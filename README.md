@@ -14,6 +14,7 @@ On Linux x86-64 with AVX2/BMI2, Bash, curl, tar and sha256sum:
 ```sh
 bash build.sh
 ./out/kitesurf < fixtures/hello.html > out/hello.svg
+./out/kitesurf < fixtures/styles.html > out/styles.svg
 python3 test-browser.py
 ```
 
@@ -21,14 +22,19 @@ Open the output as an SVG. This milestone parses a bounded subset of
 local HTML into a tree and renders text to a static SVG display list.
 It supports nested elements, comments, raw script/style text handling,
 basic block and inline layout, headings, bold, a small entity set,
-and three inline style properties (color, font size, font weight).
+and local author CSS from `<style>` and inline styles. The stylesheet
+subset supports tag, universal, class and ID selectors, same-element
+compounds and comma-separated lists. Color, font size and font weight
+inherit; display supports none, inline and block. The cascade compares
+importance, specificity and source order per property. At-rules,
+combinators, pseudo-classes, and external stylesheets aren't supported.
 Text metrics are approximate, and the SVG viewer provides glyph drawing.
 The engine does not preserve input SVG, execute scripts, or emit links.
 
 ### What isn't built yet
 
-- Spec-compatible HTML tree construction, stylesheet loading, selectors
-  and cascade, broad CSS layout (tables, flex and grid), text shaping,
+- Spec-compatible HTML tree construction, external stylesheet loading,
+  full CSS selectors and layout (tables, flex and grid), text shaping,
   images, and native pixel output.
 - Navigation, origins and policy, cookies, fetch/networking, and a
   browser-grade isolation model.
@@ -36,9 +42,9 @@ The engine does not preserve input SVG, execute scripts, or emit links.
   headless API or an interactive UI.
 
 This is not a drop-in Kitesurf replacement and is not for untrusted pages.
-Use local trusted fixtures only. Next target: author stylesheets and
-better block layout with reference fixtures, then a local navigation
-and paint API before introducing page scripts.
+Use local trusted fixtures only. Next target: improve block and inline
+layout against reference fixtures, then a local navigation and paint API
+before introducing page scripts.
 
 ## Verification
 

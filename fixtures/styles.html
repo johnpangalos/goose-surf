@@ -1,0 +1,32 @@
+<!doctype html>
+<head>
+<style>
+  /* Independent precedence for each property. */
+  p { color: red; font-size: 15px; }
+  .note { color: #369; }
+  p.note { font-size: 20px; }
+  #first { color: #260a3a; }
+  p, .note { font-weight: bold; }
+  .hidden { display: none; }
+  span.block { display: block; }
+  .note { font-weight: normal; }
+</style>
+<style>
+  .note { color: #5522cc; }
+  #first { color: #147c65; }
+  .alert { color: #aa0000 !important; }
+  @media all { .note { font-size: 72px; } }
+  div .note { font-size: 71px; }
+</style>
+</head>
+<body>
+<p class="note" id="first">First <span>Inherited</span></p>
+<p class="note">Second</p>
+<p class="note" style="color:#fa0;font-size:23px">Inline</p>
+<p class="alert" style="color:blue">Important</p>
+<p class="alert" style="color:blue ! IMPORTANT">InlineImportant</p>
+<p class="hidden">OmitMe <strong>OmitChildren</strong></p>
+<p class="hidden" style="display:block">Shown</p>
+<p>Before <span class="block">Block</span> After</p>
+<template><div><style>#first {color:#000000 !important;}</style></div></template>
+</body>

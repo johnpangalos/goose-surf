@@ -33,3 +33,25 @@ assert run(b"<div>" * 65).returncode != 0
 assert run(b"<br>" * 8192).returncode != 0
 assert run(b"<p>same test</p>").stdout == run(b"<p>same test</p>").stdout
 print("Renderer smoke, style, text escaping, bounds and deterministic-output checks passed")
+
+nodes = check(open("fixtures/styles.html", "rb").read())
+words = {t.text: t for t in nodes}
+for label, color, size in [
+    ("First", "#147c65", "20"),
+    ("Inherited", "#147c65", "20"),
+    ("Second", "#5522cc", "20"),
+    ("Inline", "#ffaa00", "23"),
+    ("Important", "#aa0000", "15"),
+    ("InlineImportant", "#0000ff", "15"),
+]:
+    assert words[label].get("fill") == color, (label, words[label].attrib)
+    assert words[label].get("font-size") == size, (label, words[label].attrib)
+assert "OmitMe" not in words and "OmitChildren" not in words
+assert "Shown" in words and words["First"].get("font-weight") is None
+assert int(words["Before"].get("y")) < int(words["Block"].get("y")) < int(words["After"].get("y"))
+assert run(b"<style>" + b"p{color:red}" * 257 + b"</style><p>X</p>").returncode != 0
+assert check(b"<style>p{color:red</style><p>X</p>")[0].get("fill") == "#171717"
+assert check(b"<style>p{color:red;color:invalid}</style><p>X</p>")[0].get("fill") == "#ff0000"
+assert check(b"<style>.A{color:red}</style><p class=a>X</p>")[0].get("fill") == "#171717"
+assert check(b"<style>.A{color:red}</style><p CLASS='b A   c'>X</p>")[0].get("fill") == "#ff0000"
+print("Stylesheet selector, cascade, inheritance, display and bounded-parser checks passed")
