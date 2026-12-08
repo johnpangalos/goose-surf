@@ -436,7 +436,14 @@ fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
     out.append("</text>\n");
 }
 
-fn flush_word(out: u8[>..]&, s: const u8[:], p: Paint&, word: Fragment[>..]&) {
+struct TextRun {
+    start: i64,
+    end: i64,
+    x: i64,
+    y: i64,
+    style: Style,
+}
+fn flush_word(paint: TextRun[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
     var width = 0;
     for f in word { width += f.width; }
@@ -445,18 +452,18 @@ fn flush_word(out: u8[>..]&, s: const u8[:], p: Paint&, word: Fragment[>..]&) {
     p.pending_space = 0;
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        draw_fragment(out,s[f.start..f.end],p,f.style);
+        paint.push(TextRun{f.start,f.end,p.x,p.y,f.style});
         p.x += f.width;
     }
     word.clear();
 }
 
-fn collect_text(out: u8[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
+fn collect_text(paint: TextRun[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
     let s = source[offset..end];
     var i = 0;
     while i < s.len {
         if whitespace(s[i]) {
-            flush_word(out,source,p,word);
+            flush_word(paint,p,word);
             if p.x > 24 && p.pending_space == 0 { p.pending_space = st.size/2; }
             i = blank(s,i,s.len);
             continue;
@@ -476,9 +483,9 @@ fn collect_text(out: u8[>..]&, source: const u8[:], offset: i64, end: i64, p: Pa
         word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st});
     }
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, out: u8[>..]&, word: Fragment[>..]&) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: TextRun[>..]&, word: Fragment[>..]&) {
     let n = tree[id];
-    if n.kind == 2 { collect_text(out,s,n.start,n.end,p,inherited,word); return; }
+    if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
     if eq(name,"head") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg") { return; }
     var st = inherited;
@@ -499,18 +506,18 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         st = c.st;
     }
     let is_block = display == 2 || (display < 0 && (heading || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
-    if eq(name,"br") { flush_word(out,s,p,word); new_line(p,st.size); return; }
+    if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
     if is_block {
-        flush_word(out,s,p,word);
+        flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
     }
     var child = n.first;
     while child >= 0 {
-        layout(s,tree,rules,child,p,st,out,word);
+        layout(s,tree,rules,child,p,st,paint,word);
         child = tree[child].next;
     }
     if is_block {
-        flush_word(out,s,p,word);
+        flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
     }
 }
@@ -524,14 +531,91 @@ fn stylesheet_active(s: const u8[:], tree: const Node[:], owner: i64) -> bool {
     }
     return true;
 }
+// Kitesurf Bitmap: rasterized from DejaVu Sans Mono; see FONT-LICENSE.
+fn bitmap_rows() -> const u8[:] {
+    return "00000000000000000000000000000000101010101010001010000000000028282800000000000000000000000014147e2c28fe4850000000000010387450301c16543c101000000060909066184c12120c00000000003860602070dace4c7e000000000010101000000000000000000000081810103030301010180800000020101018181818181010200000000010543838541000000000000000000000101010fe1010100000000000000000000000001810300000000000000000003800000000000000000000000000000010100000000000040c081810102020604000000000386c44465646446c38000000000078181818181818187e0000000000384c0404081830607c0000000000384c040c380c04447800000000000c1c3c2c6c4cfe0c0c00000000007c4040780c04044c78000000000038644078644444643800000000007c040c080818103020000000000038644464386446643c0000000000386c44446e3c044c380000000000000000101000001010000000000000000010100000181030000000000000061c60601c0600000000000000000000fe00fe000000000000000000c0700e0e78c0000000000000384c040810100010100000000000003c66c29eb2b29e40603c000000183828286c647c46c20000000000784444447c4446467c00000000003c644040404040643c0000000000784c44464646444c7800000000007c4040407c4040407e00000000007e6060607c6060606000000000003c6440404e4646663c0000000000464646467e4646464600000000007c101010101010107c00000000003c0c0c0c0c0c0c48780000000000464c587070584c4446000000000060606060606060607e0000000000c6e6eeeeded6c6c6c6000000000066666656565e4e4e460000000000386c44464646446c3800000000007c4646467c404040400000000000386c44464646446c380c04000000784c444c784c444642000000000038644060380406443c0000000000fe101010101010101000000000004444444444444464380000000000c64644646c2828381800000000008282d2da7e6e6c6c6400000000004664283818382c44c60000000000c6442c38181010101000000000007e040c08183020607e0000000018101010101010101010180000000040602020101018080c04000000381818181818181818183800000000182c4400000000000000000000000000000000000000000000fe0020100000000000000000000000000000007804043c444c7c0000000040404078644646466478000000000000003c20604060203c000000000404043c6c4444446c3c000000000000003864467e40643c000000001c10107c101010101010000000000000003c6c4444446c3c044c38004040407c644444444444000000001000007010101010107e00000000180000381818181818181818700060606064687078686466000000007010101010101010101c000000000000007c565252525252000000000000007c64444444444400000000000000386444464464380000000000000078644446446478404040000000003c6c4444446c3c040404000000003e3020202020200000000000000038646038044438000000000030307c30303030101c0000000000000044444444446c3c000000000000004644642c283818000000000000008282d25e6c6c6c00000000000000442c3818386c46000000000000004644642c283818103060000000007c0c081030607c000000000c1810101070101010180c000000101010101010101010101010000070101010180c18101010700000000000000000721c00000000000000000000000004fe040000000000103844fafaf2f6eeee7c28100000";
+}
+fn hex_digit(c: u8) -> i64 {
+    if c < 58 { return (c-48) as i64; }
+    return (c-87) as i64;
+}
+fn glyph(pixels: u8[>..]&, x: i64, base: i64, st: Style, id: i64) {
+    let rows = bitmap_rows();
+    let w = st.size/2;
+    let h = st.size;
+    let y = base - h*11/14;
+    if x >= 800 || y >= 600 || y+h <= 0 { return; }
+    for dy in h {
+        let py = y+dy;
+        if py < 0 || py >= 600 { continue; }
+        let row = id*28 + (dy*14/h)*2;
+        let mask = hex_digit(rows[row])*16 + hex_digit(rows[row+1]);
+        for dx in w {
+            let px = x+dx;
+            if px < 0 || px >= 800 { continue; }
+            let bit = 128 >> (dx*8/w);
+            var active = (mask & bit) != 0;
+            if st.bold && dx > 0 {
+                active = active || (mask & (128 >> ((dx-1)*8/w))) != 0;
+            }
+            if active {
+                let i = (py*800+px)*3;
+                pixels[i] = (st.color/65536) as u8;
+                pixels[i+1] = (st.color/256%256) as u8;
+                pixels[i+2] = (st.color%256) as u8;
+            }
+        }
+    }
+}
+fn render_ppm(source: const u8[:], paint: const TextRun[:]) {
+    var pixels: u8[>..] = [];
+    for i in 1440000 { pixels.push(255); }
+    for run in paint {
+        if run.x >= 800 || run.y-run.style.size >= 600 { continue; }
+        let s = source[run.start..run.end];
+        var i = 0;
+        var x = run.x;
+        while i < s.len && x < 800 {
+            let c = s[i];
+            var id = 96;
+            var step = 1;
+            if c == 38 {
+                let e = entity_length(s,i);
+                id = 6;
+                if e > 0 {
+                    step = e;
+                    if at(s,i,"&lt;") { id = 28; }
+                    else if at(s,i,"&gt;") { id = 30; }
+                    else if at(s,i,"&quot;") { id = 2; }
+                    else if at(s,i,"&nbsp;") { id = 0; }
+                }
+            } else if c >= 32 && c <= 126 { id = (c-32) as i64; }
+            else if c < 32 || (c >= 128 && c < 192) { i += 1; continue; }
+            else if i+2 < s.len && c == 226 && s[i+1] == 134 && s[i+2] == 146 { id = 95; step = 3; }
+            glyph(pixels,x,run.y,run.style,id);
+            x += run.style.size/2;
+            i += step;
+        }
+    }
+    write_stdout("P6\n800 600\n255\n");
+    write_stdout(pixels[0..]);
+}
 fn main() {
+    var ppm = false;
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm] < page.html"); }
+    if arg_count() == 2 {
+        var option: u8[>..] = [];
+        arg(1,option);
+        if !eq(option[0..],"--ppm") { abort("usage: kitesurf [--ppm] < page.html"); }
+        ppm = true;
+    }
     var html: u8[>..] = [];
     read_stdin(html, 262145);
     if html.len > 262144 { abort("input exceeds 256 KiB"); }
     var tree: Node[>..] = [];
     parse(html[0..],tree);
     var p = Paint{24,48,0,0};
-    var svg: u8[>..] = [];
+    var paint: TextRun[>..] = [];
     var rules: Rule[>..] = [];
     for n in tree {
         if n.kind == 1 && n.first >= 0 && eq(html[n.start..n.end],"style") {
@@ -542,8 +626,14 @@ fn main() {
         }
     }
     var word: Fragment[>..] = [];
-    layout(html[0..],tree[0..],rules[0..],0,p,Style{16,1513239,false},svg,word);
-    flush_word(svg,html[0..],p,word);
+    layout(html[0..],tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
+    flush_word(paint,p,word);
+    if ppm { render_ppm(html[0..],paint[0..]); return; }
+    var svg: u8[>..] = [];
+    for run in paint {
+        var pos = Paint{run.x,run.y,0,0};
+        draw_fragment(svg,html[run.start..run.end],pos,run.style);
+    }
     var header: u8[>..] = [];
     header.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"");
     number(header,p.y+32);

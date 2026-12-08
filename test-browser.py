@@ -88,3 +88,28 @@ assert point(b"<p style='font-size:15px'>abcdef Z</p>", "Z") == point(
 )
 assert point(b"abc<span>def</span><div>Z</div>", "Z") == point(b"abcdef<div>Z</div>", "Z")
 print("Unbroken styled words, exact fit, hidden fragments, odd sizes, and block boundaries passed")
+
+def bitmap(html):
+    result = subprocess.run([EXE, "--ppm"], input=html, capture_output=True, timeout=5)
+    assert result.returncode == 0, result.stderr
+    header = b"P6\n800 600\n255\n"
+    assert result.stdout.startswith(header)
+    rgb = result.stdout[len(header):]
+    assert len(rgb) == 800 * 600 * 3
+    return rgb
+
+def colors(rgb):
+    return set(zip(rgb[0::3], rgb[1::3], rgb[2::3]))
+
+white = (255, 255, 255)
+red = (255, 0, 0)
+assert colors(bitmap(b"")) == {white}
+example = b"<style>.red{color:red}</style><p class=red>A &amp; B</p><p style='display:none'>C</p>"
+pixels = bitmap(example)
+assert colors(pixels) == {red, white}
+assert pixels == bitmap(example)
+assert pixels == bitmap(b"<p style='color:red'>A &amp; B</p>")
+assert colors(bitmap(b"<br>" * 25 + b"<p style='color:red'>A</p>")) == {white}
+assert colors(bitmap(b"<p style='color:red'>" + b"A" * 1000 + b"</p>")) == {red, white}
+assert subprocess.run([EXE, "--unknown"], capture_output=True, timeout=5).returncode != 0
+print("Direct bitmap size, color, hidden content, clipping, and determinism checks passed")

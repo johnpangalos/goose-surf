@@ -184,3 +184,5 @@ Patched Rust crates (scripts/patches/)
     blitz, stylo, parley, fontique, taffy, selectors, usvg, vello_cpu,
     boa, and related crates. Each crate keeps its upstream license. The
     crates are fetched at the versions pinned in Cargo.lock.
+
+Kitesurf Bitmap glyphs are derived from DejaVu Sans Mono. See FONT-LICENSE.
