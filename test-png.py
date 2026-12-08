@@ -39,7 +39,7 @@ for html in (b"", Path("fixtures/hello.html").read_bytes(),
     assert rgb(png) == run("--ppm", html).split(b"\n", 3)[3]
 
 a = b'<a id="next" href="b.html">Next</a>'
-b = b'<p style="color:red">Second page</p>'
+b = b'<p style="color:red;background-color:#aac">Second page</p>'
 session = b"KITESURF/1\npage /a.html %d\n%s\npage /b.html %d\n%s\nrun\nopen /a.html\nfollow next\n" % (len(a), a, len(b), b)
 assert run("--browse-png", session) == run("--png", b)
 print("PNG framing, chunk CRCs, zlib, exact RGB, and navigation screenshots passed")

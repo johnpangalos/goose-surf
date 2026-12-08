@@ -18,6 +18,7 @@ bash build.sh
 ./out/kitesurf --png < fixtures/hello.html > out/hello.png
 ./out/kitesurf --ppm < fixtures/hello.html > out/hello.ppm
 python3 test-browser.py
+python3 test-background.py
 python3 test-png.py
 ```
 
@@ -34,7 +35,10 @@ and local author CSS from `<style>` and inline styles. The stylesheet
 subset supports tag, universal, class and ID selectors, same-element
 compounds and comma-separated lists. Color, font size and font weight
 inherit; display supports none, inline and block. The cascade compares
-importance, specificity and source order per property. At-rules,
+importance, specificity and source order per property. Nonempty block boxes
+can paint a non-inherited `background-color` in SVG, PPM and PNG, before
+their contents. Box geometry is approximate; inline backgrounds, the
+`background` shorthand and padding are not implemented. At-rules,
 combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are

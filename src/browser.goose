@@ -226,6 +226,8 @@ struct Cascade {
     bold_rank: i64,
     display_rank: i64,
     display: i64, // -1 default, 0 none, 1 inline, 2 block
+    background_rank: i64,
+    background: i64, // -1 transparent
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -362,6 +364,9 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
             if eq(key,"color") && rank >= c.color_rank {
                 let value = color(v);
                 if value >= 0 { c.st.color = value; c.color_rank = rank; }
+            } else if eq(key,"background-color") && rank >= c.background_rank {
+                let value = color(v);
+                if value >= 0 || eq(v,"transparent") { c.background = value; c.background_rank = rank; }
             } else if eq(key,"font-weight") && rank >= c.bold_rank {
                 if eq(v,"bold") || eq(v,"700") { c.st.bold = true; c.bold_rank = rank; }
                 else if eq(v,"normal") || eq(v,"400") { c.st.bold = false; c.bold_rank = rank; }
@@ -440,14 +445,15 @@ fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
     out.append("</text>\n");
 }
 
-struct TextRun {
+struct PaintOp {
     start: i64,
     end: i64,
     x: i64,
     y: i64,
     style: Style,
+    height: i64, // Rectangle height when start < 0.
 }
-fn flush_word(paint: TextRun[>..]&, p: Paint&, word: Fragment[>..]&) {
+fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
     var width = 0;
     for f in word { width += f.width; }
@@ -456,13 +462,13 @@ fn flush_word(paint: TextRun[>..]&, p: Paint&, word: Fragment[>..]&) {
     p.pending_space = 0;
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        paint.push(TextRun{f.start,f.end,p.x,p.y,f.style});
+        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0});
         p.x += f.width;
     }
     word.clear();
 }
 
-fn collect_text(paint: TextRun[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
+fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
     let s = source[offset..end];
     var i = 0;
     while i < s.len {
@@ -487,7 +493,7 @@ fn collect_text(paint: TextRun[>..]&, source: const u8[:], offset: i64, end: i64
         word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st});
     }
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: TextRun[>..]&, word: Fragment[>..]&) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
@@ -498,8 +504,9 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if eq(name,"strong") || eq(name,"b") { st.bold = true; }
     if eq(name,"a") { st.color = 2171312; }
     var display = -1;
+    var background = -1;
     if n.kind == 1 {
-        var c = Cascade{st,-1,-1,-1,-1,-1};
+        var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1};
         for r in rules {
             let score = best_selector(s,r,n);
             if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -507,6 +514,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
         if c.display == 0 { return; }
         display = c.display;
+        background = c.background;
         st = c.st;
     }
     let is_block = display == 2 || (display < 0 && (heading || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
@@ -514,6 +522,15 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block {
         flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
+    }
+    let block_start = p.y;
+    var background_index = -1;
+    var top = block_start-st.size;
+    if top < 0 { top = 0; }
+    if is_block && background >= 0 {
+        // Reserve the paint position before laying out descendants.
+        background_index = paint.len;
+        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0});
     }
     var child = n.first;
     while child >= 0 {
@@ -523,6 +540,9 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block {
         flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
+    }
+    if background_index >= 0 && p.y > block_start {
+        paint[background_index].height = p.y-st.size-top;
     }
 }
 fn stylesheet_active(s: const u8[:], tree: const Node[:], owner: i64) -> bool {
@@ -629,10 +649,28 @@ fn write_png(pixels: const u8[:]) {
     write_stdout(out[0..]);
 }
 
-fn render_bitmap(source: const u8[:], paint: const TextRun[:], png: bool) {
+fn render_bitmap(source: const u8[:], paint: const PaintOp[:], png: bool) {
     var pixels: u8[>..] = [];
     for i in 1440000 { pixels.push(255); }
     for run in paint {
+        if run.start < 0 {
+            var end = run.y+run.height;
+            if end > 600 { end = 600; }
+            if end <= run.y { continue; }
+            let r = (run.style.color/65536) as u8;
+            let g = (run.style.color/256%256) as u8;
+            let b = (run.style.color%256) as u8;
+            for dy in end-run.y {
+                var i = ((run.y+dy)*800+24)*3;
+                for dx in 746 {
+                    pixels[i] = r;
+                    pixels[i+1] = g;
+                    pixels[i+2] = b;
+                    i += 3;
+                }
+            }
+            continue;
+        }
         if run.x >= 800 || run.y-run.style.size >= 600 { continue; }
         let s = source[run.start..run.end];
         var i = 0;
@@ -667,7 +705,7 @@ fn render_page(html: const u8[:], format: i64) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var p = Paint{24,48,0,0};
-    var paint: TextRun[>..] = [];
+    var paint: PaintOp[>..] = [];
     var rules: Rule[>..] = [];
     for n in tree {
         if n.kind == 1 && n.first >= 0 && eq(html[n.start..n.end],"style") {
@@ -683,6 +721,18 @@ fn render_page(html: const u8[:], format: i64) {
     if format != 0 { render_bitmap(html,paint[0..],format == 2); return; }
     var svg: u8[>..] = [];
     for run in paint {
+        if run.start < 0 {
+            if run.height > 0 {
+                svg.append("<rect x=\"24\" y=\"");
+                number(svg,run.y);
+                svg.append("\" width=\"746\" height=\"");
+                number(svg,run.height);
+                svg.append("\" fill=\"");
+                rgb(svg,run.style.color);
+                svg.append("\"/>\n");
+            }
+            continue;
+        }
         var pos = Paint{run.x,run.y,0,0};
         draw_fragment(svg,html[run.start..run.end],pos,run.style);
     }
