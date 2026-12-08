@@ -55,3 +55,21 @@ assert check(b"<style>p{color:red;color:invalid}</style><p>X</p>")[0].get("fill"
 assert check(b"<style>.A{color:red}</style><p class=a>X</p>")[0].get("fill") == "#171717"
 assert check(b"<style>.A{color:red}</style><p CLASS='b A   c'>X</p>")[0].get("fill") == "#ff0000"
 print("Stylesheet selector, cascade, inheritance, display and bounded-parser checks passed")
+
+def point(html, word):
+    token = next(t for t in check(html) if t.text == word)
+    return int(token.get("x")), int(token.get("y"))
+
+cases = [
+    (point(b"A <span> B</span>", "B") == point(b"A B", "B"), "one space across inline nodes"),
+    (point(b"A<br><br>B", "B")[1] > point(b"A<br>B", "B")[1], "consecutive breaks"),
+    (point(b"&quot; Z", "Z") == point(b'" Z', "Z"), "entity width"),
+    (point("é Z".encode(), "Z") == point(b"e Z", "Z"), "UTF-8 scalar width"),
+]
+assert all(ok for ok, _ in cases), [name for ok, name in cases if not ok]
+assert point(b"<br>B", "B")[1] > point(b"B", "B")[1]
+assert point(b"A <br> B", "B")[0] == point(b"B", "B")[0]
+assert point(b"x" * 93 + b" <span> Z</span>", "Z") == (24, 72)
+assert point(b"x" * 93 + b"<span>Z</span>", "Z")[1] == 48
+assert point(b"<span style='font-size:30px'>Tall</span><br>Z", "Z")[1] == 86
+print("Inline whitespace, explicit breaks, line height, and approximate wrap checks passed")

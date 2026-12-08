@@ -19,6 +19,8 @@ struct Node {
 struct Paint {
     x: i64,
     y: i64,
+    pending_space: i64,
+    line_height: i64,
 }
 
 struct Style {
@@ -391,14 +393,45 @@ fn rgb(out: u8[>..]&, c: i64) {
         n /= 16;
     }
 }
+fn new_line(p: Paint&, fallback: i64) {
+    var height = p.line_height;
+    if height == 0 { height = fallback; }
+    p.x = 24;
+    p.y += height+8;
+    p.pending_space = 0;
+    p.line_height = 0;
+}
+fn entity_length(s: const u8[:], i: i64) -> i64 {
+    if at(s,i,"&lt;") || at(s,i,"&gt;") { return 4; }
+    if at(s,i,"&amp;") { return 5; }
+    if at(s,i,"&quot;") || at(s,i,"&nbsp;") { return 6; }
+    return 0;
+}
 fn emit_text(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
     var i = 0;
     while i < s.len {
-        if whitespace(s[i]) { if p.x > 24 { p.x += st.size/2; } i = blank(s,i,s.len); continue; }
+        if whitespace(s[i]) {
+            if p.x > 24 && p.pending_space == 0 { p.pending_space = st.size/2; }
+            i = blank(s,i,s.len);
+            continue;
+        }
         let start = i;
-        while i < s.len && !whitespace(s[i]) { i += 1; }
-        let width = (i-start)*st.size/2;
-        if p.x > 24 && p.x+width > 770 { p.x = 24; p.y += st.size+8; }
+        var glyphs = 0;
+        while i < s.len && !whitespace(s[i]) {
+            var entity = 0;
+            if s[i] == 38 { entity = entity_length(s,i); }
+            if entity > 0 { glyphs += 1; i += entity; }
+            else {
+                if s[i] >= 32 && (s[i] < 128 || s[i] >= 192) { glyphs += 1; }
+                i += 1;
+            }
+        }
+        if glyphs == 0 { continue; }
+        let width = glyphs*st.size/2;
+        if p.pending_space > 0 && p.x+p.pending_space+width > 770 { new_line(p,st.size); }
+        p.x += p.pending_space;
+        p.pending_space = 0;
+        if st.size > p.line_height { p.line_height = st.size; }
         out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
         out.append("\" font-size=\""); number(out,st.size); out.append("\" fill=\""); rgb(out,st.color);
         if st.bold { out.append("\" font-weight=\"bold"); }
@@ -445,13 +478,14 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         st = c.st;
     }
     let is_block = display == 2 || (display < 0 && (heading || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
-    if (is_block || eq(name,"br")) && p.x != 24 { p.x = 24; p.y += st.size+8; }
+    if eq(name,"br") { new_line(p,st.size); return; }
+    if is_block && p.x != 24 { new_line(p,st.size); }
     var child = n.first;
     while child >= 0 {
         layout(s,tree,rules,child,p,st,out);
         child = tree[child].next;
     }
-    if is_block && p.x != 24 { p.x = 24; p.y += st.size+8; }
+    if is_block && p.x != 24 { new_line(p,st.size); }
 }
 fn stylesheet_active(s: const u8[:], tree: const Node[:], owner: i64) -> bool {
     var p = owner;
@@ -469,7 +503,7 @@ fn main() {
     if html.len > 262144 { abort("input exceeds 256 KiB"); }
     var tree: Node[>..] = [];
     parse(html[0..],tree);
-    var p = Paint{24,48};
+    var p = Paint{24,48,0,0};
     var svg: u8[>..] = [];
     var rules: Rule[>..] = [];
     for n in tree {

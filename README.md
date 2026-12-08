@@ -28,7 +28,9 @@ compounds and comma-separated lists. Color, font size and font weight
 inherit; display supports none, inline and block. The cascade compares
 importance, specificity and source order per property. At-rules,
 combinators, pseudo-classes, and external stylesheets aren't supported.
-Text metrics are approximate, and the SVG viewer provides glyph drawing.
+Inline whitespace collapses across elements, explicit line breaks are preserved,
+and the renderer wraps at spaces using approximate character widths. It does
+not shape text or split long unbroken words. The SVG viewer draws the glyphs.
 The engine does not preserve input SVG, execute scripts, or emit links.
 
 ### What isn't built yet
