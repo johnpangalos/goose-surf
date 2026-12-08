@@ -571,7 +571,65 @@ fn glyph(pixels: u8[>..]&, x: i64, base: i64, st: Style, id: i64) {
         }
     }
 }
-fn render_ppm(source: const u8[:], paint: const TextRun[:]) {
+fn be32(out: u8[>..]&, v: i64) {
+    for shift in [24,16,8,0] { out.push(((v >> shift) & 255) as u8); }
+}
+fn png_crc_byte(crc: i64, data: u8) -> i64 {
+    var v = crc ^ (data as i64);
+    for i in 8 {
+        if (v & 1) != 0 { v = (v >> 1) ^ 3988292384; }
+        else { v >>= 1; }
+    }
+    return v;
+}
+fn png_chunk(out: u8[>..]&, tag: const u8[:], bytes: const u8[:]) {
+    be32(out,bytes.len);
+    out.append(tag);
+    out.append(bytes);
+    var crc = 4294967295;
+    for c in tag { crc = png_crc_byte(crc,c); }
+    for c in bytes { crc = png_crc_byte(crc,c); }
+    be32(out,crc ^ 4294967295);
+}
+fn write_png(pixels: const u8[:]) {
+    var idat: u8[>..] = [];
+    idat.push(120); idat.push(1);
+    // Stored DEFLATE blocks; use 24 RGB rows per block (< 65536 bytes).
+    var a = 1;
+    var b = 0;
+    for group in 25 {
+        let n = 57624;
+        var last: u8 = 0;
+        if group == 24 { last = 1; }
+        idat.push(last);
+        idat.push((n % 256) as u8); idat.push((n / 256) as u8);
+        let inv = 65535 - n;
+        idat.push((inv % 256) as u8); idat.push((inv / 256) as u8);
+        for row in 24 {
+            idat.push(0); // PNG filter None
+            b = (b+a) % 65521;
+            let start = (group*24+row)*2400;
+            let line = pixels[start..start+2400];
+            idat.append(line);
+            for c in line {
+                a = (a+(c as i64)) % 65521;
+                b = (b+a) % 65521;
+            }
+        }
+    }
+    be32(idat,b*65536+a);
+    var out: u8[>..] = [];
+    for c in [137,80,78,71,13,10,26,10] { out.push(c as u8); }
+    var ihdr: u8[>..] = [];
+    be32(ihdr,800); be32(ihdr,600);
+    for c in [8,2,0,0,0] { ihdr.push(c as u8); }
+    png_chunk(out,"IHDR",ihdr[0..]);
+    png_chunk(out,"IDAT",idat[0..]);
+    png_chunk(out,"IEND","");
+    write_stdout(out[0..]);
+}
+
+fn render_bitmap(source: const u8[:], paint: const TextRun[:], png: bool) {
     var pixels: u8[>..] = [];
     for i in 1440000 { pixels.push(255); }
     for run in paint {
@@ -601,10 +659,11 @@ fn render_ppm(source: const u8[:], paint: const TextRun[:]) {
             i += step;
         }
     }
+    if png { write_png(pixels[0..]); return; }
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
 }
-fn render_page(html: const u8[:], ppm: bool) {
+fn render_page(html: const u8[:], format: i64) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var p = Paint{24,48,0,0};
@@ -621,7 +680,7 @@ fn render_page(html: const u8[:], ppm: bool) {
     var word: Fragment[>..] = [];
     layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
     flush_word(paint,p,word);
-    if ppm { render_ppm(html,paint[0..]); return; }
+    if format != 0 { render_bitmap(html,paint[0..],format == 2); return; }
     var svg: u8[>..] = [];
     for run in paint {
         var pos = Paint{run.x,run.y,0,0};
@@ -702,7 +761,7 @@ fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>.
     let n = tree[selected];
     resolve_path(base,html[n.href_start..n.href_end],out);
 }
-fn browse(s: const u8[:]) {
+fn browse(s: const u8[:], format: i64) {
     if s.len < 12 || !exact(s[0..11],"KITESURF/1\n") { abort("invalid session header"); }
     var cursor = 11;
     var pages: Page[>..] = [];
@@ -760,25 +819,27 @@ fn browse(s: const u8[:]) {
     }
     if current < 0 { abort("session has no current page"); }
     let p = pages[history[current]];
-    render_page(s[p.start..p.end],true);
+    render_page(s[p.start..p.end],format);
 }
 
 fn main() {
-    var ppm = false;
+    var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--browse]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
-        ppm = exact(option[0..],"--ppm");
-        session = exact(option[0..],"--browse");
-        if !ppm && !session { abort("usage: kitesurf [--ppm|--browse]"); }
+        let o = option[0..];
+        session = exact(o,"--browse") || exact(o,"--browse-png");
+        if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
+        if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }
     var input: u8[>..] = [];
     read_stdin(input,limit+1);
     if input.len > limit { abort("input exceeds byte limit"); }
-    if session { browse(input[0..]); }
-    else { render_page(input[0..],ppm); }
+    if session { browse(input[0..],format); }
+    else { render_page(input[0..],format); }
 }

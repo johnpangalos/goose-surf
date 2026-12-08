@@ -8,7 +8,7 @@ That is an engine milestone, not a finished headless browser.
   deterministic native snapshot tests.
 - **Local browsing (first slice complete):** bounded in-memory bundle sessions
   with ID-based link following, relative paths, back/forward, and deterministic
-  final screenshots. Still need interactive input and a persistent client API.
+  final PNG and PPM screenshots. Still need interactive input and a persistent client API.
 - **Isolation and loading:** define origins, request and redirect policy,
   time/byte budgets, and process boundaries before enabling network input.
 - **Page execution:** build the script/DOM and event integration against
@@ -20,3 +20,15 @@ That is an engine milestone, not a finished headless browser.
 
 All runtime changes use GooseW → Wasm → Wtime AOT. Publish only tested
 changes. Keep the trusted local renderer usable as capabilities are added.
+
+
+## First upstream browser acceptance test
+
+Use the [upstream todo fixture and suites](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples)
+at the pinned revision in isolated local test infrastructure, not a moving
+Docker tag. Through a CDP client, navigate, verify the seeded tasks and count,
+fill the labeled input, submit one POST, verify the newly visible third task
+and cleared input, and capture PNG screenshots. Upstream's screenshot case
+covers the seeded state; also capture the post-submit state. This is one
+working browser flow, not complete upstream or Chromium parity. The separate
+PDF and broader CDP cases must be tracked separately. Not yet passing.

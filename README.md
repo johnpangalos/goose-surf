@@ -15,16 +15,19 @@ On Linux x86-64 with AVX2/BMI2, Bash, curl, tar and sha256sum:
 bash build.sh
 ./out/kitesurf < fixtures/hello.html > out/hello.svg
 ./out/kitesurf < fixtures/styles.html > out/styles.svg
+./out/kitesurf --png < fixtures/hello.html > out/hello.png
 ./out/kitesurf --ppm < fixtures/hello.html > out/hello.ppm
 python3 test-browser.py
+python3 test-png.py
 ```
 
 The renderer parses a bounded subset of local HTML and lays it out once.
 Both output modes consume the same positioned text runs. SVG delegates
-glyph drawing to its viewer. The PPM mode draws directly into an 800 × 600
+glyph drawing to its viewer. The PNG and PPM modes draw directly into an 800 × 600
 RGB framebuffer, clamping drawing to the viewport. It uses bundled bitmap
 glyphs for printable ASCII and the right arrow, plus a fallback glyph.
-No font library or image converter is required at runtime.
+PNG uses stored (uncompressed) DEFLATE blocks and is roughly 1.44 MB at
+this viewport. No font library or image converter is required at runtime.
 It supports nested elements, comments, raw script/style text handling,
 basic block and inline layout, headings, bold, a small entity set,
 and local author CSS from `<style>` and inline styles. The stylesheet
@@ -41,7 +44,8 @@ The engine does not preserve input SVG, execute scripts, or emit live links in i
 ### Try a local browsing session
 
 `./out/kitesurf --browse < session.ks > out/final.ppm` renders the final
-page in a headless session. Start the input with `KITESURF/1\n` (where
+page in a headless session. Use `--browse-png` for PNG instead of PPM.
+Start the input with `KITESURF/1\n` (where
 `\n` means a newline), then list pages as `page /index.html BYTE_COUNT`
 followed by a newline, exactly that many HTML bytes, and another newline.
 A line containing `run` starts the command list. Commands are newline
