@@ -14,6 +14,8 @@ struct Node {
     class_end: i64,
     id_start: i64,
     id_end: i64,
+    href_start: i64,
+    href_end: i64,
 }
 
 struct Paint {
@@ -75,7 +77,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -153,6 +155,8 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                     n.class_start = value; n.class_end = q;
                 } else if n.id_start < 0 && eq(s[key..keyend],"id") {
                     n.id_start = value; n.id_end = q;
+                } else if n.href_start < 0 && eq(s[key..keyend],"href") {
+                    n.href_start = value; n.href_end = q;
                 }
                 if q < end && (delimiter == 34 || delimiter == 39) { q += 1; }
             }
@@ -600,35 +604,24 @@ fn render_ppm(source: const u8[:], paint: const TextRun[:]) {
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
 }
-fn main() {
-    var ppm = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm] < page.html"); }
-    if arg_count() == 2 {
-        var option: u8[>..] = [];
-        arg(1,option);
-        if !eq(option[0..],"--ppm") { abort("usage: kitesurf [--ppm] < page.html"); }
-        ppm = true;
-    }
-    var html: u8[>..] = [];
-    read_stdin(html, 262145);
-    if html.len > 262144 { abort("input exceeds 256 KiB"); }
+fn render_page(html: const u8[:], ppm: bool) {
     var tree: Node[>..] = [];
-    parse(html[0..],tree);
+    parse(html,tree);
     var p = Paint{24,48,0,0};
     var paint: TextRun[>..] = [];
     var rules: Rule[>..] = [];
     for n in tree {
         if n.kind == 1 && n.first >= 0 && eq(html[n.start..n.end],"style") {
-            if stylesheet_active(html[0..],tree[0..],n.parent) {
+            if stylesheet_active(html,tree[0..],n.parent) {
                 let raw = tree[n.first];
-                style_rules(html[0..],raw.start,raw.end,rules);
+                style_rules(html,raw.start,raw.end,rules);
             }
         }
     }
     var word: Fragment[>..] = [];
-    layout(html[0..],tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
+    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
     flush_word(paint,p,word);
-    if ppm { render_ppm(html[0..],paint[0..]); return; }
+    if ppm { render_ppm(html,paint[0..]); return; }
     var svg: u8[>..] = [];
     for run in paint {
         var pos = Paint{run.x,run.y,0,0};
@@ -641,4 +634,151 @@ fn main() {
     write_stdout(header[0..]);
     write_stdout(svg[0..]);
     write_stdout("</svg>\n");
+}
+struct Page {
+    path_start: i64,
+    path_end: i64,
+    start: i64,
+    end: i64,
+}
+fn line_end(s: const u8[:], start: i64) -> i64 {
+    var p = start;
+    while p < s.len && s[p] != 10 { p += 1; }
+    if p == s.len || p-start > 256 { abort("invalid session line"); }
+    return p;
+}
+fn path_byte(c: u8) -> bool {
+    let a = lower(c);
+    return a >= 97 && a <= 122 || c >= 48 && c <= 57 || c == 95 || c == 45 || c == 46 || c == 47;
+}
+fn resolve_path(base: const u8[:], target: const u8[:], out: u8[>..]&) {
+    if target.len == 0 || target.len > 192 { abort("invalid bundled path"); }
+    for c in target { if !path_byte(c) { abort("only bundled local paths are allowed"); } }
+    out.push(47);
+    var i = 0;
+    if target[0] == 47 { i = 1; }
+    else {
+        var end = base.len;
+        while end > 1 && base[end-1] != 47 { end -= 1; }
+        if end > 1 { out.append(base[1..end-1]); }
+    }
+    while i < target.len {
+        let start = i;
+        while i < target.len && target[i] != 47 { i += 1; }
+        let piece = target[start..i];
+        if piece.len == 0 { abort("empty bundled path segment"); }
+        if exact(piece,"..") {
+            if out.len == 1 { abort("path escapes bundle root"); }
+            while out.len > 1 && out[out.len-1] != 47 { out.pop(); }
+            if out.len > 1 { out.pop(); }
+        } else if !exact(piece,".") {
+            if out.len > 1 { out.push(47); }
+            out.append(piece);
+        }
+        if i < target.len { i += 1; if i == target.len { abort("path must identify a page"); } }
+    }
+    if out.len <= 1 || out.len > 192 { abort("invalid resolved page path"); }
+}
+fn page_id(s: const u8[:], pages: const Page[:], path: const u8[:]) -> i64 {
+    for i in pages.len {
+        let p = pages[i];
+        if exact(s[p.path_start..p.path_end],path) { return i; }
+    }
+    return -1;
+}
+fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>..]&) {
+    var tree: Node[>..] = [];
+    parse(html,tree);
+    var selected = -1;
+    for i in tree.len {
+        let n = tree[i];
+        if n.kind != 1 || n.id_start < 0 || n.href_start < 0 { continue; }
+        if !eq(html[n.start..n.end],"a") || !exact(html[n.id_start..n.id_end],id) { continue; }
+        if !stylesheet_active(html,tree[0..],n.parent) { continue; }
+        if selected >= 0 { abort("ambiguous link ID"); }
+        selected = i;
+    }
+    if selected < 0 { abort("link ID not found"); }
+    let n = tree[selected];
+    resolve_path(base,html[n.href_start..n.href_end],out);
+}
+fn browse(s: const u8[:]) {
+    if s.len < 12 || !exact(s[0..11],"KITESURF/1\n") { abort("invalid session header"); }
+    var cursor = 11;
+    var pages: Page[>..] = [];
+    while true {
+        let end = line_end(s,cursor);
+        if exact(s[cursor..end],"run") { cursor = end+1; break; }
+        if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 { abort("invalid page frame"); }
+        let start = cursor+5;
+        var sep = start;
+        while sep < end && s[sep] != 32 { sep += 1; }
+        if sep == end || sep+1 == end { abort("missing page length"); }
+        let path = s[start..sep];
+        var norm: u8[>..] = [];
+        resolve_path("/",path,norm);
+        if !exact(path,norm[0..]) || page_id(s,pages[0..],path) >= 0 { abort("duplicate or noncanonical page path"); }
+        var size = 0;
+        var k = sep+1;
+        while k < end {
+            if s[k] < 48 || s[k] > 57 { abort("invalid page length"); }
+            size = size*10 + (s[k]-48) as i64;
+            if size > 262144 { abort("page exceeds 256 KiB"); }
+            k += 1;
+        }
+        let stop = end+1+size;
+        if stop >= s.len || s[stop] != 10 { abort("truncated page frame"); }
+        pages.push(Page{start,sep,end+1,stop});
+        cursor = stop+1;
+    }
+    var history: i64[>..] = [];
+    var current = -1;
+    var count = 0;
+    while cursor < s.len {
+        count += 1;
+        if count > 128 { abort("session exceeds 128 commands"); }
+        let end = line_end(s,cursor);
+        let cmd = s[cursor..end];
+        cursor = end+1;
+        if exact(cmd,"back") { if current > 0 { current -= 1; } continue; }
+        if exact(cmd,"forward") { if current+1 < history.len { current += 1; } continue; }
+        var target: u8[>..] = [];
+        if cmd.len > 5 && exact(cmd[0..5],"open ") {
+            let path = cmd[5..];
+            if path[0] != 47 { abort("open requires an absolute bundled path"); }
+            resolve_path("/",path,target);
+        } else if cmd.len > 7 && exact(cmd[0..7],"follow ") {
+            if current < 0 { abort("follow requires a current page"); }
+            let p = pages[history[current]];
+            follow_link(s[p.start..p.end],cmd[7..],s[p.path_start..p.path_end],target);
+        } else { abort("unknown session command"); }
+        let id = page_id(s,pages[0..],target[0..]);
+        if id < 0 { abort("bundled page not found"); }
+        while history.len > current+1 { history.pop(); }
+        history.push(id);
+        current += 1;
+    }
+    if current < 0 { abort("session has no current page"); }
+    let p = pages[history[current]];
+    render_page(s[p.start..p.end],true);
+}
+
+fn main() {
+    var ppm = false;
+    var session = false;
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--browse]"); }
+    if arg_count() == 2 {
+        var option: u8[>..] = [];
+        arg(1,option);
+        ppm = exact(option[0..],"--ppm");
+        session = exact(option[0..],"--browse");
+        if !ppm && !session { abort("usage: kitesurf [--ppm|--browse]"); }
+    }
+    var limit = 262144;
+    if session { limit = 2097152; }
+    var input: u8[>..] = [];
+    read_stdin(input,limit+1);
+    if input.len > limit { abort("input exceeds byte limit"); }
+    if session { browse(input[0..]); }
+    else { render_page(input[0..],ppm); }
 }

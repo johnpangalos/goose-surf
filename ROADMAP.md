@@ -6,13 +6,14 @@ That is an engine milestone, not a finished headless browser.
 - **Static rendering:** reference-test tree construction, cascade, inline and
   block layout, text metrics, images, scrolling, and paint order. Keep the
   deterministic native snapshot tests.
-- **Local browsing:** load trusted local pages, resolve relative URLs, follow
-  links, keep history, and expose deterministic navigation and screenshots.
+- **Local browsing (first slice complete):** bounded in-memory bundle sessions
+  with ID-based link following, relative paths, back/forward, and deterministic
+  final screenshots. Still need interactive input and a persistent client API.
 - **Isolation and loading:** define origins, request and redirect policy,
   time/byte budgets, and process boundaries before enabling network input.
 - **Page execution:** build the script/DOM and event integration against
   fixtures. Do not execute arbitrary sites until the isolation gates pass.
-- **Kitesurf compatibility:** pin the upstream reference, inventory the
+- **Kitesurf compatibility:** use [upstream commit 7c050cb](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be) as the reference. Inventory the
   public APIs and supported scenarios, and run equivalent end-to-end tests
   for navigation, evaluation, input and screenshots as applicable. Report
   unsupported APIs explicitly; a passing static demo is not completion.

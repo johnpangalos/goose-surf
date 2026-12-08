@@ -36,14 +36,31 @@ combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are
 approximate; the renderer does not shape text or split long unbroken words.
-The engine does not preserve input SVG, execute scripts, or emit links.
+The engine does not preserve input SVG, execute scripts, or emit live links in images.
+
+### Try a local browsing session
+
+`./out/kitesurf --browse < session.ks > out/final.ppm` renders the final
+page in a headless session. Start the input with `KITESURF/1\n` (where
+`\n` means a newline), then list pages as `page /index.html BYTE_COUNT`
+followed by a newline, exactly that many HTML bytes, and another newline.
+A line containing `run` starts the command list. Commands are newline
+terminated: `open /index.html`, `follow LINK_ID`, `back`, and `forward`.
+`follow` selects an anchor by exact ID and resolves its href relative to
+the current page. It is not a mouse click or a visibility test.
+
+Only explicitly bundled pages can load. No disk or network lookup takes
+place; schemes, escaped paths, and root escapes are refused. Sessions
+are capped at 2 MiB, 32 pages, 256 KiB per page, and 128 commands.
+`python3 test-navigation.py` runs example sessions and compares the resulting
+screenshots byte-for-byte against direct rendering.
 
 ### What isn't built yet
 
 - Spec-compatible HTML tree construction, external stylesheet loading,
   full CSS selectors and layout (tables, flex and grid), text shaping,
   images, scrolling, and general-purpose raster painting.
-- Navigation, origins and policy, cookies, fetch/networking, and a
+- HTTP navigation, origins and policy, cookies, fetch/networking, and a
   browser-grade isolation model.
 - JavaScript, DOM APIs, events, and either a CDP/Playwright-compatible
   headless API or an interactive UI.
