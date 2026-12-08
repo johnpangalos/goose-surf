@@ -1,0 +1,7 @@
+/out/
+/toolchain/
+/upstream/
+/utf8_chunks
+/utf8_chunks.goose
+/utf8_chunks.wasm
+__pycache__/
