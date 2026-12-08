@@ -29,7 +29,7 @@ inherit; display supports none, inline and block. The cascade compares
 importance, specificity and source order per property. At-rules,
 combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
-and the renderer wraps at spaces using approximate character widths. It does
+and wrapping keeps words together across styled fragments using approximate widths. It does
 not shape text or split long unbroken words. The SVG viewer draws the glyphs.
 The engine does not preserve input SVG, execute scripts, or emit links.
 

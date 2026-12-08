@@ -73,3 +73,18 @@ assert point(b"x" * 93 + b" <span> Z</span>", "Z") == (24, 72)
 assert point(b"x" * 93 + b"<span>Z</span>", "Z")[1] == 48
 assert point(b"<span style='font-size:30px'>Tall</span><br>Z", "Z")[1] == 86
 print("Inline whitespace, explicit breaks, line height, and approximate wrap checks passed")
+
+prefix = b"<p>" + b"x " * 44
+plain = point(prefix + b"abcdef</p>", "abcdef")
+styled = check(prefix + b"abc<span style='color:red'>def</span></p>")
+abc, end = styled[-2:]
+assert (int(abc.get("x")), int(abc.get("y"))) == plain == (24, 72)
+assert (end.text, end.get("x"), end.get("y"), end.get("fill")) == ("def", "48", "72", "#ff0000")
+assert point(prefix + b"abc<!--ignored--><i style='display:none'>hidden</i>def</p>", "abc") == plain
+fits = b"<p>" + b"x " * 43
+assert point(fits + b"abc<span>def</span></p>", "abc") == point(fits + b"abcdef</p>", "abcdef")
+assert point(b"<p style='font-size:15px'>abcdef Z</p>", "Z") == point(
+    b"<p style='font-size:15px'>abc<span>def</span> Z</p>", "Z"
+)
+assert point(b"abc<span>def</span><div>Z</div>", "Z") == point(b"abcdef<div>Z</div>", "Z")
+print("Unbroken styled words, exact fit, hidden fragments, odd sizes, and block boundaries passed")

@@ -407,10 +407,56 @@ fn entity_length(s: const u8[:], i: i64) -> i64 {
     if at(s,i,"&quot;") || at(s,i,"&nbsp;") { return 6; }
     return 0;
 }
-fn emit_text(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
+struct Fragment {
+    start: i64,
+    end: i64,
+    width: i64,
+    style: Style,
+}
+fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
+    out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
+    out.append("\" font-size=\""); number(out,st.size); out.append("\" fill=\""); rgb(out,st.color);
+    if st.bold { out.append("\" font-weight=\"bold"); }
+    out.append("\">");
+    var j = 0;
+    while j < s.len {
+        let c = s[j];
+        if c == 38 {
+            if at(s,j,"&amp;") { out.append("&amp;"); j += 5; continue; }
+            if at(s,j,"&lt;") { out.append("&lt;"); j += 4; continue; }
+            if at(s,j,"&gt;") { out.append("&gt;"); j += 4; continue; }
+            if at(s,j,"&quot;") { out.push(34); j += 6; continue; }
+            if at(s,j,"&nbsp;") { out.append("&#160;"); j += 6; continue; }
+            out.append("&amp;");
+        } else if c == 60 { out.append("&lt;"); }
+        else if c == 62 { out.append("&gt;"); }
+        else if c >= 32 { out.push(c); }
+        j += 1;
+    }
+    out.append("</text>\n");
+}
+
+fn flush_word(out: u8[>..]&, s: const u8[:], p: Paint&, word: Fragment[>..]&) {
+    if word.len == 0 { return; }
+    var width = 0;
+    for f in word { width += f.width; }
+    if p.pending_space > 0 && p.x+p.pending_space+width > 770 { new_line(p,word[0].style.size); }
+    p.x += p.pending_space;
+    p.pending_space = 0;
+    for f in word {
+        if f.style.size > p.line_height { p.line_height = f.style.size; }
+        draw_fragment(out,s[f.start..f.end],p,f.style);
+        p.x += f.width;
+    }
+    word.clear();
+}
+
+fn collect_text(out: u8[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
+    let s = source[offset..end];
     var i = 0;
     while i < s.len {
         if whitespace(s[i]) {
+            flush_word(out,source,p,word);
             if p.x > 24 && p.pending_space == 0 { p.pending_space = st.size/2; }
             i = blank(s,i,s.len);
             continue;
@@ -427,37 +473,12 @@ fn emit_text(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
             }
         }
         if glyphs == 0 { continue; }
-        let width = glyphs*st.size/2;
-        if p.pending_space > 0 && p.x+p.pending_space+width > 770 { new_line(p,st.size); }
-        p.x += p.pending_space;
-        p.pending_space = 0;
-        if st.size > p.line_height { p.line_height = st.size; }
-        out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
-        out.append("\" font-size=\""); number(out,st.size); out.append("\" fill=\""); rgb(out,st.color);
-        if st.bold { out.append("\" font-weight=\"bold"); }
-        out.append("\">");
-        var j = start;
-        while j < i {
-            let c = s[j];
-            if c == 38 {
-                if at(s,j,"&amp;") { out.append("&amp;"); j += 5; continue; }
-                if at(s,j,"&lt;") { out.append("&lt;"); j += 4; continue; }
-                if at(s,j,"&gt;") { out.append("&gt;"); j += 4; continue; }
-                if at(s,j,"&quot;") { out.push(34); j += 6; continue; }
-                if at(s,j,"&nbsp;") { out.append("&#160;"); j += 6; continue; }
-                out.append("&amp;");
-            } else if c == 60 { out.append("&lt;"); }
-            else if c == 62 { out.append("&gt;"); }
-            else if c >= 32 { out.push(c); }
-            j += 1;
-        }
-        out.append("</text>\n");
-        p.x += width;
+        word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st});
     }
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, out: u8[>..]&) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, out: u8[>..]&, word: Fragment[>..]&) {
     let n = tree[id];
-    if n.kind == 2 { emit_text(out,s[n.start..n.end],p,inherited); return; }
+    if n.kind == 2 { collect_text(out,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
     if eq(name,"head") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg") { return; }
     var st = inherited;
@@ -478,14 +499,20 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         st = c.st;
     }
     let is_block = display == 2 || (display < 0 && (heading || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
-    if eq(name,"br") { new_line(p,st.size); return; }
-    if is_block && p.x != 24 { new_line(p,st.size); }
+    if eq(name,"br") { flush_word(out,s,p,word); new_line(p,st.size); return; }
+    if is_block {
+        flush_word(out,s,p,word);
+        if p.x != 24 { new_line(p,st.size); }
+    }
     var child = n.first;
     while child >= 0 {
-        layout(s,tree,rules,child,p,st,out);
+        layout(s,tree,rules,child,p,st,out,word);
         child = tree[child].next;
     }
-    if is_block && p.x != 24 { new_line(p,st.size); }
+    if is_block {
+        flush_word(out,s,p,word);
+        if p.x != 24 { new_line(p,st.size); }
+    }
 }
 fn stylesheet_active(s: const u8[:], tree: const Node[:], owner: i64) -> bool {
     var p = owner;
@@ -514,7 +541,9 @@ fn main() {
             }
         }
     }
-    layout(html[0..],tree[0..],rules[0..],0,p,Style{16,1513239,false},svg);
+    var word: Fragment[>..] = [];
+    layout(html[0..],tree[0..],rules[0..],0,p,Style{16,1513239,false},svg,word);
+    flush_word(svg,html[0..],p,word);
     var header: u8[>..] = [];
     header.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"");
     number(header,p.y+32);
