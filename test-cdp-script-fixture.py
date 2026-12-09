@@ -3,6 +3,8 @@ import base64
 import hashlib
 import html as markup
 import json
+from subprocess import check_output
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from session_test_support import Client, render
 
@@ -349,3 +351,62 @@ with Fixture(tabs=True) as c, Client("--todo-api") as broker:
     c.sess = None
     c.close()
 print("Fixture keyboard: bounded text, Tab focus, Enter submits once, exact UTF-8, navigation reset passed")
+
+# Move the control with real native layout. The old coordinates now hit
+# ordinary text, not the submit button. A hidden button contributes no hits.
+moved = PAGE.replace(b'<button type="submit">Add</button>',
+    b'<span>Padding between controls</span><button hidden>Ghost</button>'
+    b'<button type="submit"><strong>Add</strong></button>')
+paint = ET.fromstring(check_output([str(ROOT.parent.parent / "out" / "kitesurf")], input=moved))
+assert not any(e.text == "Ghost" for e in paint)
+add, = [e for e in paint if e.text == "Add"]
+x, y = int(add.attrib["x"])+4, int(add.attrib["y"])-4
+assert x > 304
+
+with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
+    assert broker.line() == b"api-ready"
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("DOM.enable")
+    c.navigate()
+    get = c.call("Fixture.takeRequest")
+    c.resolve(get["ticket"],200,b'[]')
+
+    def mouse(phase, x, y, code=None, **extra):
+        params = {"type":"mouse"+phase,"x":x,"y":y,"button":"left","buttons":int(phase=="Pressed"),"clickCount":1}
+        params.update(extra)
+        c.call("Input.dispatchMouseEvent",params,code=code)
+
+    mouse("Released",x,y)  # No matching press.
+    mouse("Pressed",284,90)
+    mouse("Released",284,90)  # Old button position.
+    mouse("Pressed",x,y)
+    mouse("Released",1,1)  # Another target.
+    mouse("Pressed",800,y,code=-32602)
+    mouse("Pressed",x,y,code=-32602,button="right")
+    assert c.call("Fixture.takeRequest") == {}
+    mouse("Pressed",100,84)
+    mouse("Released",100,84)
+    c.call("Input.insertText",{"text":"Clicked"})
+    mouse("Pressed",x,y)
+    assert c.call("Fixture.takeRequest") == {}
+    mouse("Released",x,y)
+    c.event("DOM.documentUpdated")
+    mouse("Released",x,y)
+    posted = c.call("Fixture.takeRequest")
+    wire = posted["wire"].encode()
+    assert wire.split(b"\n",1)[1] == b'/api/todos{"title":"Clicked"}'
+    assert c.call("Fixture.takeRequest") == {}
+    status, body = broker_reply(broker,wire)
+    c.resolve(posted["ticket"],status,body)
+    assert [c.text(n) for n in c.query("#todos li")] == ["Clicked"]
+    mouse("Pressed",x,y)
+    c.navigate()
+    get = c.call("Fixture.takeRequest")
+    c.resolve(get["ticket"],200,b'[]')
+    mouse("Released",x,y)
+    assert c.call("Fixture.takeRequest") == {}
+    c.close()
+print("Fixture mouse: rendered geometry, input focus, matched click submits exactly once, and navigation reset passed")

@@ -163,12 +163,18 @@ byte-for-byte against a separate static render. It checks stale and cross-tab
 node IDs, explicit detach, implicit detach on tab close, and sibling survival.
 The fixture permits one read-only inspector per tab and no observer mutation
 or subscriptions; screenshot limits are shared with the control sessions.
-The genuine Playwright keyboard smoke uses `keyboard.press('Tab')` and
-`keyboard.insertText()` to paint a draft in the unmodified todo fixture. A
+The genuine Playwright input smoke uses `mouse.click()` to focus the input,
+`keyboard.insertText()` to paint a draft, and Tab to move to the next control
+in the unmodified todo fixture. A
 native protocol test drives Tab, text and Enter, verifies exactly one offline
 POST and checks the resulting DOM. This is a document-order fixture subset:
 no page key listeners, tab indices, selection, editing shortcuts, reverse Tab,
-or implicit Enter form submission. Read-only observers cannot send input.
+or implicit Enter form submission. Native click tests move the button in the
+layout and require a matching primary press and release on a painted control;
+they verify exactly one offline POST and no retained press after navigation.
+Pointer hit-testing reuses the screenshot layout, not a second geometry model.
+No scrolling, drag, pointer listeners, or general element hit-testing. Read-only
+observers cannot send input.
 The two-tab transport publishes auto-attach notifications before acknowledging
 startup/creation, matching the reference client ordering even when pipe
 reads split between messages.

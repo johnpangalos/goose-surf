@@ -331,7 +331,10 @@ pinned Playwright Core 1.65.1 package and default browser overrides disabled.
 See [how to run it](ROADMAP.md#real-playwright-navigation-over-private-pipes).
 The two-tab mode also supports forward Tab between visible fixture inputs
 and buttons, bounded text insertion into the focused input, and Enter on
-a supported fixture button. No mode opens a WebSocket. Playwright locators,
+a supported fixture button. A primary mouse click can focus a rendered input
+or activate painted button text. Coordinates are integer pixels within the
+800×600 fixture viewport; drag, wheel, and pointer listeners are unsupported.
+No mode opens a WebSocket. Playwright locators,
 general JavaScript, and live websites are not supported.
 
 ## Verification

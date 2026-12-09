@@ -472,6 +472,7 @@ struct Fragment {
     width: i64,
     style: Style,
     literal: bool,
+    control: i64,
 }
 fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style, literal: bool) {
     out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
@@ -507,6 +508,7 @@ struct PaintOp {
     height: i64, // Rectangle height when start < 0.
     width: i64,
     literal: bool, // Text offset in the control value arena.
+    control: i64, // Original fixture node, or -1 for non-controls.
 }
 fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
@@ -517,13 +519,13 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     p.pending_space = 0;
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0,0,f.literal});
+        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,f.style.size,f.width,f.literal,f.control});
         p.x += f.width;
     }
     word.clear();
 }
 
-fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&, literal: bool) {
+fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&, literal: bool, control: i64) {
     let s = source[offset..end];
     var i = 0;
     while i < s.len {
@@ -545,7 +547,7 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
             }
         }
         if glyphs == 0 { continue; }
-        word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st,literal});
+        word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st,literal,control});
     }
 }
 fn skip_rendered_element(name: const u8[:]) -> bool {
@@ -571,10 +573,10 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
     p.x += p.pending_space;
     p.pending_space = 0;
     let top = p.y-16;
-    paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false},24,176,false});
+    paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false},24,176,false,id});
     var background = 16777215;
     if field_readonly(s,tree,id) { background = 15790320; }
-    paint.push(PaintOp{-1,-1,p.x+1,top+1,Style{0,background,false},22,174,false});
+    paint.push(PaintOp{-1,-1,p.x+1,top+1,Style{0,background,false},22,174,false,id});
     let start = literals.len;
     append_field_value(s,tree[id],edits,field_bytes,field_slot(edits,id),literals);
     // Keep at most 20 glyph cells, without cutting in the middle of UTF-8.
@@ -589,17 +591,17 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
         cells += 1;
     }
     while literals.len > cursor { literals.pop(); }
-    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y,Style{16,1513239,false},0,0,true}); }
+    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y,Style{16,1513239,false},16,(cells*8),true,id}); }
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
     let n = tree[id];
-    if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false); return; }
+    if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false,parent_button); return; }
     if n.kind == 3 {
         let start = literals.len;
         literals.append(s[n.start..n.end]);
-        collect_text(paint,literals[0..],start,literals.len,p,inherited,word,true);
+        collect_text(paint,literals[0..],start,literals.len,p,inherited,word,true,parent_button);
         return;
     }
     let name = s[n.start..n.end];
@@ -631,22 +633,24 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
-        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,746,false});
+        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,746,false,-1});
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
         paint_input(s,tree,id,p,paint,literals,edits,field_bytes);
     }
+    var button = parent_button;
+    if eq(name,"button") { button = id; }
     let text_slot = field_slot(text_edits,id);
     if text_slot >= 0 {
         let start = literals.len;
         let offset = 192*text_slot;
         literals.append(text_bytes[offset..offset+text_edits[text_slot].len]);
-        collect_text(paint,literals[0..],start,literals.len,p,st,word,true);
+        collect_text(paint,literals[0..],start,literals.len,p,st,word,true,button);
     } else {
         var child = n.first;
         while child >= 0 {
-            layout(s,tree,rules,child,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes);
+            layout(s,tree,rules,child,button,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes);
             child = tree[child].next;
         }
     }
@@ -859,15 +863,19 @@ fn render_with_edits(source: const u8[:], format: i64, edits: const FieldEdit[:]
     }
     render_dom(source,tree[0..],format,edits,field_bytes,text_edits,text_bytes);
 }
-fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
+fn layout_dom(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&) -> i64 {
     var p = Paint{24,48,0,0};
-    var paint: PaintOp[>..] = [];
     var rules: Rule[>..] = [];
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
-    var literals: u8[>..] = [];
-    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes);
+    layout(html,tree,rules[0..],0,-1,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes);
     flush_word(paint,p,word);
+    return p.y;
+}
+fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    let last_y = layout_dom(html,tree,edits,field_bytes,text_edits,text_bytes,paint,literals);
     if format != 0 { render_bitmap(html,literals[0..],paint[0..],format); return; }
     var svg: u8[>..] = [];
     for run in paint {
@@ -893,7 +901,7 @@ fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const 
     }
     var header: u8[>..] = [];
     header.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"");
-    number(header,p.y+32);
+    number(header,last_y+32);
     header.append("\" font-family=\"sans-serif\">\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n");
     write_stdout(header[0..]);
     write_stdout(svg[0..]);
@@ -3069,6 +3077,7 @@ root struct CdpTab {
     request: LocalRequest,
     dom_base: i64,
     focused: i64,
+    pressed: i64, // Node ID + 1; zero means no supported control pressed.
 }
 fn cdp_clear_tab(tab: CdpTab&) {
     tab.tree.clear();
@@ -3086,6 +3095,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.request = LocalRequest{0,0,0,false,false};
     tab.dom_base = 0;
     tab.focused = -1;
+    tab.pressed = 0;
 }
 fn cdp_target(serial: i64) -> CdpTarget {
     return CdpTarget{serial,false,false,false,false,false,false,0,false,false};
@@ -3234,6 +3244,49 @@ fn cdp_activate_button(html: const u8[:], node: i64, tab: CdpTab&, dom_next: i64
     tab.dom_base = dom_next;
     return true;
 }
+// Only primary clicks on painted input rectangles or button text cells.
+// Render and hit-test the same projected tree and the same native layout.
+fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64) -> i64 {
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    var no_text_edits: FieldEdit[>..] = [];
+    layout_dom(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"",paint,literals);
+    var i = paint.len;
+    while i > 0 {
+        i -= 1;
+        let run = paint[i];
+        if run.start < 0 && run.control < 0 { continue; }
+        var top = run.y;
+        if run.start >= 0 { top -= run.height*11/14; }
+        if x >= run.x && x < run.x+run.width && y >= top && y < top+run.height {
+            if run.control > 0 && run.control < tab.original.len { return run.control; }
+            return -1;
+        }
+    }
+    return -1;
+}
+fn cdp_fixture_mouse(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> i64 {
+    let kind = cdp_field(pf,pn,"type");
+    var phase = 0;
+    var button = "none";
+    var buttons = 0;
+    if cdp_equal(params,kind,"mousePressed") { phase = 1; button = "left"; buttons = 1; }
+    else if cdp_equal(params,kind,"mouseReleased") { phase = 2; button = "left"; }
+    else if !cdp_equal(params,kind,"mouseMoved") { return -1; }
+    if !cdp_equal(params,cdp_field(pf,pn,"button"),button) ||
+       cdp_id_value(params,cdp_field(pf,pn,"buttons")) != buttons { return -1; }
+    if phase > 0 && cdp_id_value(params,cdp_field(pf,pn,"clickCount")) != 1 { return -1; }
+    for f in pf {
+        let k = pn[f.key_start..f.key_end];
+        if exact(k,"x") || exact(k,"y") || exact(k,"type") || exact(k,"button") || exact(k,"buttons") { continue; }
+        if phase > 0 && exact(k,"clickCount") { continue; }
+        if exact(k,"modifiers") && cdp_id_value(params,f) == 0 { continue; }
+        if exact(k,"force") && ((phase == 1 && exact(params[f.start..f.end],"0.5")) ||
+           (phase != 1 && cdp_id_value(params,f) == 0)) { continue; }
+        return -1;
+    }
+    return phase;
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
@@ -3313,6 +3366,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         cdp_loader(target,loader_id);
         target.loaded = true;
         tab.focused = -1;
+        tab.pressed = 0;
         dom_next += 8192; tab.dom_base = dom_next;
         tab.original.clear();
         parse(html,tab.original);
@@ -3341,6 +3395,38 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if target.page_enabled { cdp_page_event("Page.loadEventFired",sess,frame[0..],loader_id[0..],"",tick); }
         if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if tabs && exact(m,"Input.dispatchMouseEvent") {
+        if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
+        let phase = cdp_fixture_mouse(params,pf,pn);
+        let x = cdp_id_value(params,cdp_field(pf,pn,"x"));
+        let y = cdp_id_value(params,cdp_field(pf,pn,"y"));
+        if phase < 0 || x < 0 || x >= 800 || y < 0 || y >= 600 {
+            tab.pressed = 0;
+            cdp_error(id,sess,32602,"Unsupported fixture mouse event"); return;
+        }
+        if phase == 0 { cdp_ok(id,sess,"{}"); return; }
+        let node = cdp_fixture_hit(tab,x,y);
+        if phase == 1 {
+            tab.pressed = 0;
+            if node > 0 && !field_disabled(html,tab.original[0..],node) { tab.pressed = node+1; }
+        } else {
+            let pressed = tab.pressed;
+            tab.pressed = 0;
+            if node > 0 && pressed == node+1 && !field_disabled(html,tab.original[0..],node) {
+                let n = tab.original[node];
+                if eq(html[n.start..n.end],"button") {
+                    if !cdp_activate_button(html,node,tab,dom_next) {
+                        cdp_error(id,sess,32000,"No available fixture mouse action"); return;
+                    }
+                    tab.focused = node;
+                    cdp_ok(id,sess,"{}");
+                    if target.dom_enabled { cdp_dom_updated(sess); }
+                    return;
+                }
+                tab.focused = node;
+            } else if pressed == 0 && node < 0 { tab.focused = -1; }
+        }
+        cdp_ok(id,sess,"{}");
     } else if tabs && (exact(m,"Input.dispatchKeyEvent") || exact(m,"Input.insertText")) {
         if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
         if exact(m,"Input.dispatchKeyEvent") {
@@ -3531,8 +3617,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         page = pages[0];
     }
 
-    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1};
-    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1};
+    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0};
+    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0};
     var targets: CdpTarget[>..] = [];
     var next = 0;
     targets.push(cdp_target(0));
