@@ -177,6 +177,68 @@ with Client() as c:
     c.command(b"quit",b"bye")
     assert c.p.wait(timeout=5) == 0
 
+post_form = (b"<form action='/api/todos' method='POST'>"
+             b"<p>New todo <input id='new' name='task' value='milk &amp; eggs'></p>"
+             b"<button id='add'>Add</button></form>")
+with Client() as c:
+    c.send(bundle([(b"/form", post_form), (b"/a", A)]))
+    assert c.line() == b"ready"
+    c.command(b"open /form")
+    def intent(value):
+        payload = b"/api/todos" + b"task" + value
+        c.command(b"click button#add", b"post 10 4 " + str(len(value)).encode())
+        deadline = time.monotonic() + 5
+        while len(c.pending) < len(payload):
+            c.fill(deadline)
+        assert c.pending[:len(payload)] == payload
+        c.pending = c.pending[len(payload):]
+    intent(b"milk & eggs")
+    value = "Write café & <tests>".encode()
+    c.command(b"fill #new " + value)
+    intent(value)
+    c.frame(b"value #new", b"value", value)
+    c.command(b"fill #new ")
+    intent(b"")
+    c.command(b"click #new", b"unsupported")
+    c.command(b"click #missing", b"missing")
+    c.command(b"open /a")
+    c.command(b"back")
+    intent(b"milk & eggs")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+invalid_clicks = [
+    (post_form.replace(b"/api/todos", path), b"unsupported") for path in
+    (b"https://example.test/todos", b"//example.test/todos", b"/x/../y",
+     b"/x/./y", b"/x//y", b"/x/", b"/x?y", b"/x%2fy", b"relative", b"/", b"/x&sol;y")
+]
+invalid_clicks += [
+    (post_form.replace(a, b), expected) for a,b,expected in [
+        (b"method='POST'", b"method='get'", b"unsupported"),
+        (b"method='POST'", b"method method='POST'", b"unsupported"),
+        (b"id='add'", b"id='add' type='button'", b"unsupported"),
+        (b"id='add'", b"id='add' formaction='/other'", b"unsupported"),
+        (b"id='add'", b"id='add' disabled", b"readonly"),
+        (b"id='add'", b"id='add' hidden", b"missing"),
+        (b"name='task'", b"name='task' hidden", b"unsupported"),
+        (b"name='task'", b"name='task' type='password'", b"unsupported"),
+        (b"name='task'", b"name='task' required", b"unsupported"),
+        (b"name='task'", b"name='task' style='display:none'", b"unsupported"),
+        (b"name='task'", b"name", b"unsupported"),
+        (b"</form>", b"<input name='other'></form>", b"unsupported"),
+        (b"</form>", b"</form><input form='external' name='other'>", b"unsupported"),
+        (b"milk &amp; eggs", b"x"*193, b"limit"),
+    ]
+]
+with Client() as c:
+    c.send(bundle([(b"/reject%d" % i, html) for i,(html,_) in enumerate(invalid_clicks)]))
+    assert c.line() == b"ready"
+    for i,(_, expected) in enumerate(invalid_clicks):
+        c.command(b"open /reject%d" % i)
+        c.command(b"click #add", expected)
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
 assert b"notes" not in render(A, mode="")
 assert b"Read &lt;notes&gt;" not in render(B, mode="")
 
@@ -211,4 +273,4 @@ for data in [b"bundle 2097153\n", b"bundle 50\nx", b"bundle x\n", b"wrong\n",
     assert result.returncode != 0, data[:50]
     assert b"png " not in result.stdout, data[:50]
 
-print("Live native sessions: navigation, queries, text inputs, exact PNG frames, and bounds passed")
+print("Live native sessions: navigation, queries, text inputs, local POST intents, exact PNG frames, and bounds passed")

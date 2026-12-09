@@ -20,6 +20,14 @@ struct Node {
     type_end: i64,
     value_start: i64,
     value_end: i64,
+    name_start: i64,
+    name_end: i64,
+    action_start: i64,
+    action_end: i64,
+    method_start: i64,
+    method_end: i64,
+    form_complex: bool,
+    form_associated: bool,
     disabled: bool,
     readonly: bool,
     hidden: bool,
@@ -84,7 +92,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false, false, false};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -147,11 +155,24 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 if eq(attr,"disabled") { n.disabled = true; }
                 if eq(attr,"readonly") { n.readonly = true; }
                 if eq(attr,"hidden") { n.hidden = true; }
-                // Bare type/value are empty and preserve first-attribute precedence.
+                if eq(attr,"form") { n.form_associated = true; }
+                if eq(attr,"form") || eq(attr,"formaction") || eq(attr,"formmethod") ||
+                    eq(attr,"formenctype") || eq(attr,"formtarget") || eq(attr,"formnovalidate") ||
+                    eq(attr,"enctype") || eq(attr,"target") || eq(attr,"onsubmit") || eq(attr,"onclick") ||
+                    eq(attr,"required") || eq(attr,"pattern") || eq(attr,"maxlength") || eq(attr,"minlength") {
+                    n.form_complex = true;
+                }
+                // Bare attributes are empty and preserve first-attribute precedence.
                 var record_type = false;
                 var record_value = false;
                 if n.type_start < 0 && eq(attr,"type") { n.type_start = q; n.type_end = q; record_type = true; }
                 if n.value_start < 0 && eq(attr,"value") { n.value_start = q; n.value_end = q; record_value = true; }
+                let record_name = n.name_start < 0 && eq(attr,"name");
+                if record_name { n.name_start = q; n.name_end = q; }
+                let record_action = n.action_start < 0 && eq(attr,"action");
+                if record_action { n.action_start = q; n.action_end = q; }
+                let record_method = n.method_start < 0 && eq(attr,"method");
+                if record_method { n.method_start = q; n.method_end = q; }
                 q = blank(s,q,end);
                 if q == end || s[q] != 61 { continue; }
                 q = blank(s,q+1,end);
@@ -165,6 +186,9 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 } else {
                     while q < end && !whitespace(s[q]) { q += 1; }
                 }
+                if record_name { n.name_start = value; n.name_end = q; }
+                if record_action { n.action_start = value; n.action_end = q; }
+                if record_method { n.method_start = value; n.method_end = q; }
                 if record_type { n.type_start = value; n.type_end = q; }
                 if record_value { n.value_start = value; n.value_end = q; }
                 if n.style_start < 0 && eq(attr,"style") {
@@ -1141,6 +1165,97 @@ fn field_command(html: const u8[:], cmd: const u8[:], filling: bool, edits: Fiel
     response_header("value",value.len);
     write_stdout(value[0..]);
 }
+// This protocol reports a local form intent; it never sends a request.
+fn local_action(path: const u8[:]) -> bool {
+    if path.len < 2 || path.len > 192 || path[0] != 47 { return false; }
+    var start = 1;
+    for i in path.len {
+        if i == 0 { continue; }
+        if !path_byte(path[i]) { return false; }
+        if path[i] == 47 {
+            if i == start || exact(path[start..i],".") || exact(path[start..i],"..") { return false; }
+            start = i+1;
+        }
+    }
+    return start < path.len && !exact(path[start..],".") && !exact(path[start..],"..");
+}
+fn containing_form(html: const u8[:], tree: const Node[:], id: i64) -> i64 {
+    var p = tree[id].parent;
+    while p > 0 {
+        if eq(html[tree[p].start..tree[p].end],"form") { return p; }
+        p = tree[p].parent;
+    }
+    return -1;
+}
+fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
+    var tree: Node[>..] = [];
+    var rules: Rule[>..] = [];
+    parse(html,tree);
+    document_styles(html,tree[0..],rules);
+    let id = find_rendered(html,tree[0..],rules[0..],0,selector);
+    if id < 0 { write_stdout("missing\n"); return; }
+    let b = tree[id];
+    if !eq(html[b.start..b.end],"button") || b.form_complex || b.name_start >= 0 ||
+        (b.type_start >= 0 && !eq(html[b.type_start..b.type_end],"submit")) {
+        write_stdout("unsupported\n"); return;
+    }
+    if field_readonly(html,tree[0..],id) { write_stdout("readonly\n"); return; }
+    let f = containing_form(html,tree[0..],id);
+    if f < 0 { write_stdout("unsupported\n"); return; }
+    let form = tree[f];
+    if form.form_complex || containing_form(html,tree[0..],f) >= 0 ||
+        form.method_start < 0 || !eq(html[form.method_start..form.method_end],"post") ||
+        form.action_start < 0 || !local_action(html[form.action_start..form.action_end]) {
+        write_stdout("unsupported\n"); return;
+    }
+    var field = -1;
+    for i in tree.len {
+        let n = tree[i];
+        if n.kind != 1 || i == id { continue; }
+        if n.form_associated { write_stdout("unsupported\n"); return; }
+        if containing_form(html,tree[0..],i) != f { continue; }
+        let tag = html[n.start..n.end];
+        if n.form_complex || eq(tag,"select") || eq(tag,"textarea") || eq(tag,"object") ||
+            eq(tag,"form") || eq(tag,"button") {
+            write_stdout("unsupported\n"); return;
+        }
+        if !eq(tag,"input") { continue; }
+        if !plain_input(html,n) || field >= 0 || n.name_start < 0 || n.name_end == n.name_start ||
+            field_readonly(html,tree[0..],i) {
+            write_stdout("unsupported\n"); return;
+        }
+        field = i;
+    }
+    if field < 0 { write_stdout("unsupported\n"); return; }
+    let n = tree[field];
+    let name = html[n.name_start..n.name_end];
+    if name.len > 64 { write_stdout("limit\n"); return; }
+    for c in name {
+        if !is_name(c) || c == 58 { write_stdout("unsupported\n"); return; }
+    }
+    // Require the one field to be rendered, even if never filled.
+    var p = field;
+    while p > 0 {
+        let item = tree[p];
+        if item.hidden || skip_rendered_element(html[item.start..item.end]) ||
+            compute_cascade(html,rules[0..],item,Style{16,1513239,false}).display == 0 {
+            write_stdout("unsupported\n"); return;
+        }
+        p = item.parent;
+    }
+    var value: u8[>..] = [];
+    append_field_value(html,n,edits,bytes,field_slot(edits,field),value);
+    if value.len > 192 { write_stdout("limit\n"); return; }
+    for c in value { if c < 32 || c == 127 { write_stdout("invalid\n"); return; } }
+    let action = html[form.action_start..form.action_end];
+    var header: u8[>..] = [];
+    header.append("post ");
+    number(header,action.len); header.push(32);
+    number(header,name.len); header.push(32);
+    number(header,value.len); header.push(10);
+    write_stdout(header[0..]);
+    write_stdout(action); write_stdout(name); write_stdout(value[0..]);
+}
 fn live_session() {
     var line: u8[>..] = [];
     pipe_line(line);
@@ -1175,11 +1290,13 @@ fn live_session() {
         let text_query = cmd.len > 5 && exact(cmd[0..5],"text ");
         let filling = cmd.len >= 5 && exact(cmd[0..5],"fill ");
         let reading = cmd.len > 6 && exact(cmd[0..6],"value ");
-        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query || filling || reading {
+        let clicking = cmd.len > 6 && exact(cmd[0..6],"click ");
+        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query || filling || reading || clicking {
             if current < 0 { abort("no current page"); }
             let p = pages[history[current]];
             if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
             else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
+            else if clicking { click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]); }
             else if text_query { text_response(s[p.start..p.end],cmd[5..]); }
             else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {

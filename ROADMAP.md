@@ -11,8 +11,9 @@ That is an engine milestone, not a finished headless browser.
   final PNG and PPM screenshots. The live pipe protocol supports repeated
   navigation, title reads, simple selector-based text queries, and screenshots
   in one process. Plain text inputs support read, fill, and snapshots with
-  the new value. Button interaction, form events, richer selectors, and
-  transport-level compatibility are still open.
+  the new value. One explicit local POST form shape reports a length-framed
+  intent on button activation; nothing is sent. Form events, richer selectors,
+  and transport-level compatibility are still open.
 - **Isolation and loading:** define origins, request and redirect policy,
   time/byte budgets, and process boundaries before enabling network input.
 - **Page execution:** build the script/DOM and event integration against
@@ -36,3 +37,16 @@ and cleared input, and capture PNG screenshots. Upstream's screenshot case
 covers the seeded state; also capture the post-submit state. This is one
 working browser flow, not complete upstream or Chromium parity. The separate
 PDF and broader CDP cases must be tracked separately. Not yet passing.
+
+## Loading and execution gates
+
+A `post` frame is an untrusted request *proposal*, not authorization to
+transmit it. A future host broker should match a fixed synthetic origin,
+canonical path and method against an explicit fixture table before looking at
+the body. Reject redirects, ambiguous paths, unsupported body formats and
+out-of-budget requests. Never derive host destinations from embedded HTML.
+Keep the renderer on inherited pipes only with an empty environment and
+verified no filesystem or network access; apply process, wall time and
+output budgets outside the guest. The current trusted-bundle CLI is not that
+isolation boundary. Test the broker and OS boundary separately before adding
+live loading or arbitrary script execution.

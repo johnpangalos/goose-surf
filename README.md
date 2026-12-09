@@ -107,7 +107,16 @@ inside the bundle. After `ready\n`, send one LF-terminated command at a time:
   `missing\n`, `unsupported\n`, `readonly\n`, `invalid\n` or `limit\n`.
   Plain text inputs paint a fixed-size box and up to 20 glyph cells of the
   current value. The value can be longer than its visible prefix. There is
-  no caret, scrolling, input event, validation, or form submission yet.
+  no caret, scrolling, input event, or validation yet.
+- `click SELECTOR`: selector-based activation of a visible submit `button`
+  inside a trusted fixture form with an explicit POST method, a canonical
+  root-relative action, and exactly one visible, editable, named text input.
+  Returns `post PATH_BYTES NAME_BYTES VALUE_BYTES\n` followed by the path,
+  field name, and current field value, concatenated with no separators.
+  Each click emits one intent. It does not navigate, clear or mutate the form,
+  encode an HTTP body, or send a request. Unmatched, disabled, or unsupported
+  controls return a nonfatal status. External URLs, path normalization, form
+  associations, overrides, and extra controls are outside this subset.
 - `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
 - `quit`: returns `bye\n` and exits successfully.
 
