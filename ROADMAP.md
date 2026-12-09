@@ -103,8 +103,38 @@ dispatch or HTTP transport.
 - The pinned Puppeteer 25.17.0 example also needs query/evaluation handles,
   wait-for-function, keyboard and pointer input, PNG and inline
   `Page.printToPDF`. It does not use PDF streaming in the upstream suite.
-- Next: collect the clients' exact startup and interaction messages against
-  a reference, then implement the needed method/event sequence. Integrate
-  existing page state rather than teaching the protocol layer the todo
-  example. Keep the synthetic fixture socket and renderer offline until
-  isolation and allowlist tests pass.
+### Observed Playwright reference trace
+
+`tools/reference-playwright.mjs` runs the pinned Playwright Core 1.65.1
+client against a fresh **Chrome Headless Shell 159.0.8154.6 reference**, never
+Kitesurf. It serves the checked-in todo HTML/JS and a seeded GET on loopback,
+checks one role locator, and closes the page and disposable browser.
+
+```sh
+DEBUG=pw:protocol DEBUG_COLORS=0 node tools/reference-playwright.mjs \
+  /path/to/verified/playwright-core /path/to/chrome-headless-shell 2>reference.log
+```
+
+The runner uses Chrome's sandbox by default; only in an already isolated
+disposable environment for this synthetic data, an explicit
+`KITESURF_REFERENCE_NO_SANDBOX=1` permits running the reference without the
+Chrome sandbox. Never use a signed-in profile for this test.
+
+- **Connect and attach:** `Browser.getVersion`, browser-level
+  `Target.setAutoAttach` and `Target.attachedToTarget`, then frame-tree and
+  lifecycle setup, `Runtime.enable`, execution-context creation and an
+  isolated world. The trace attaches the initial blank page before opening
+  a second page; the Kitesurf fixture currently has only one explicit target.
+- **Navigate:** `Page.navigate` is followed by frame/context changes and
+  lifecycle events. The trace includes local resource requests and load.
+- **Locate:** real Playwright sent `Runtime.evaluate` to install its
+  helpers, then `Runtime.callFunctionOn` and `Runtime.releaseObject`.
+  Adding more DOM queries does not implement this path.
+- **Close:** `Target.closeTarget` and `Target.detachedFromTarget`.
+
+Next implement and verify standard target/session startup on synthetic input.
+Record real-client transport/navigation smoke separately from unchanged
+locator tests, which need safe runtime and remote object semantics. The
+reference run is not evidence that Playwright can connect to Kitesurf.
+Keep Kitesurf off sockets and untrusted inputs until isolation and allowlist
+tests pass.
