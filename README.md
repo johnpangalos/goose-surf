@@ -281,7 +281,9 @@ The URL refers to the supplied document: it is never resolved or fetched.
 `DOM.getDocument` and `DOM.describeNode` inspect the same parsed tree used
 for the PNG. The supported inspection depth is 0–2. `DOM.querySelector`
 and `DOM.querySelectorAll` support tag, universal, class and ID compounds,
-including up to four space-separated descendant steps (e.g. `#todos li`).
+with descendant and direct-child combinators (e.g. `#todos > li`). They use
+the same matcher as the stylesheet cascade, with up to eight compounds and
+128 selector bytes. Selector lists and CSS comments remain style-only.
 They expose the renderer's parse tree, not a standards-complete browser DOM.
 Node IDs are invalidated on navigation; enabled sessions get
 `DOM.documentUpdated`. No mutation, evaluation or external resources are

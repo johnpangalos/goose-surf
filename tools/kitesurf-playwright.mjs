@@ -157,7 +157,7 @@ try {
   const observer=await context.newCDPSession(second);
   const {root:document}=await observer.send('DOM.getDocument',{depth:0});
   assert.equal(document.nodeName,'#document');
-  const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'#title'});
+  const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'form#new-todo > input#title'});
   assert(title>0);
   const {node}=await observer.send('DOM.describeNode',{nodeId:title});
   assert.equal(node.nodeName,'INPUT');
@@ -176,7 +176,7 @@ try {
   assert.deepEqual(await read("document.querySelector('#title').value"),
     {type:'string',value:'A keyboard draft'});
   assert.deepEqual(await read('document.querySelector("body h1").textContent'),{type:'string',value:'Todos'});
-  assert.deepEqual(await read("document.querySelectorAll('#todos li').length"),{type:'number',value:0});
+  assert.deepEqual(await read("document.querySelectorAll('#todos > li').length"),{type:'number',value:0});
   assert.deepEqual(await read("document.querySelector('#missing')?.textContent"),{type:'undefined'});
   await assert.rejects(read("document.querySelector('#title').value = 'bad'"),/Unsupported read-only fixture expression/);
   const draft=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
@@ -198,7 +198,7 @@ try {
   assert.deepEqual(await relayCommand('Fixture.takeRequest'),{});
   const seedReply=await broker.request(seed.wire);
   assert.equal(seedReply.status,200);
-  const count=async()=> (await read("document.querySelectorAll('#todos li').length")).value;
+  const count=async()=> (await read("document.querySelectorAll('#todos > li').length")).value;
   const displayed=async()=> (await read("document.querySelector('#count').textContent")).value;
   const value=async()=> (await read("document.querySelector('#title').value")).value;
   assert.equal(await count(),0,'page changed before the seed reply');

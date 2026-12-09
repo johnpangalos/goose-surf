@@ -193,7 +193,8 @@ the input-to-render path, not the upstream locator or WebSocket suite.
 The two-tab mode parses a bounded set of read-only `Runtime.evaluate`
 expressions against its own DOM and live input state. Tests read nested text,
 input value, and selector counts, including through an unmodified Playwright
-CDP session. Invalid selectors, writes, arbitrary calls, and results over 4
+CDP session. CDP and scalar evaluation now share the stylesheet matcher for
+bounded descendant and direct-child chains. Invalid selectors, writes, arbitrary calls, and results over 4
 KiB are rejected. External URLs are refused. This does not pass the upstream
 locator test: there is no general evaluation, isolated-world execution,
 remote object support, or WebSocket server. No test transport response is

@@ -125,6 +125,10 @@ with Cdp(dom_html) as c:
     todos = [n["nodeId"] for n in ul["children"]]
     all_li = c.ok("DOM.querySelectorAll",{"nodeId":root,"selector":"#todos li"},sess)
     assert all_li == {"nodeIds":todos}
+    assert c.ok("DOM.querySelectorAll",{"nodeId":ul["nodeId"],"selector":"UL> LI"},sess) == all_li
+    # Result scope restricts the subjects, not the ancestors used for matching.
+    assert c.ok("DOM.querySelectorAll",{"nodeId":todos[1],"selector":"ul > li > b"},sess)["nodeIds"]
+    assert c.ok("DOM.querySelectorAll",{"nodeId":root,"selector":"ul > b"},sess) == {"nodeIds":[]}
     assert c.ok("DOM.querySelector",{"nodeId":root,"selector":"UL li.chosen"},sess) == {"nodeId":todos[0]}
     assert c.ok("DOM.querySelectorAll",{"nodeId":ul["nodeId"],"selector":"LI"},sess) == {"nodeIds":todos}
     assert c.ok("DOM.querySelector",{"nodeId":ul["nodeId"],"selector":"#outside"},sess) == {"nodeId":0}
@@ -134,7 +138,7 @@ with Cdp(dom_html) as c:
     assert first["children"][0]["nodeValue"] == "One & two"
     assert second["children"][0]["nodeValue"] == 'Zażółć\n"quote" \\ '
     assert second["children"][1]["children"][0]["nodeValue"] == "nested"
-    for unsupported in ["ul > li","li:nth-child(2)","li, b","#","* * * * *"]:
+    for unsupported in ["ul >> li","ul >","li:nth-child(2)","li, b","#","* " * 8 + "*","x" * 129]:
         c.error(-32602,"DOM.querySelector",{"nodeId":root,"selector":unsupported},sess)
     c.error(-32000,"DOM.querySelector",{"nodeId":first["children"][0]["nodeId"],"selector":"*"},sess)
     c.error(-32602,"DOM.getDocument",{"depth":-1},sess)

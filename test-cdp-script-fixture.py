@@ -404,7 +404,7 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
     assert [c.text(n) for n in c.query("#todos li")] == ["Clicked"]
     read = lambda expression, **extra: c.call("Runtime.evaluate", {"expression":expression, **extra})["result"]
     assert read(' document . querySelector( "#todos li" ) . textContent ') == {"type":"string","value":"Clicked"}
-    assert read("document.querySelectorAll('body #todos li').length") == {"type":"number","value":1}
+    assert read("document.querySelectorAll('body > #todos > li').length") == {"type":"number","value":1}
     assert read("document.querySelector('#title').value",returnByValue=True) == {"type":"string","value":""}
     assert read("document.querySelector('#absent')?.textContent") == {"type":"undefined"}
     c.call("Runtime.evaluate",{"expression":"document.querySelector('#absent').textContent"},code=-32000)
@@ -443,3 +443,24 @@ with Fixture(source=large,tabs=True) as c:
         "result":{"type":"number","value":2}}
     c.close()
 print("Fixture scalar evaluation: nested decoded text, UTF-8, strict result limit and survival passed")
+
+# Use the same mixed ancestry fixture tested by the stylesheet cascade.
+with Fixture(source=(ROOT.parent / "selector-chains.html").read_bytes(),tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    for selector, ids in (
+        (".outer > .branch .target", ["deep"]),
+        (".outer > .target", ["direct"]),
+        (".outer .target", ["deep", "tie", "direct"]),
+        (".outer > .gone", ["gone"]),
+        (".outer > .near .target", []),
+    ):
+        result = c.query(selector)
+        assert [node for ident in ids for node in c.query("#" + ident)] == result
+        r = c.call("Runtime.evaluate",{"expression":f"document.querySelectorAll('{selector}').length"})
+        assert r["result"] == {"type":"number","value":len(ids)}, (selector,r)
+    c.close()
+print("Stylesheet and DOM/evaluation selector chains share ancestry matching")

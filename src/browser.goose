@@ -380,32 +380,47 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
     }
     return score;
 }
-struct StyleCompound { start: i64, end: i64, child: bool, }
-fn style_selector(s: const u8[:], start: i64, end: i64, tree: const Node[:], id: i64) -> i64 {
-    var parts: StyleCompound[>..] = [];
-    var p = css_blank(s,start,end);
+struct SelectorPart { start: i64, end: i64, child: bool, }
+fn selector_blank(s: const u8[:], start: i64, end: i64, comments: bool) -> i64 {
+    if comments { return css_blank(s,start,end); }
+    return blank(s,start,end);
+}
+// Parse one chain. Style lists are split by the caller; DOM queries accept
+// one chain only. The language is a deliberately bounded CSS subset.
+fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: SelectorPart[>..]&) -> bool {
+    var p = selector_blank(s,start,end,comments);
     var child = false;
     while p < end {
         let first = p;
-        while p < end && (ident_byte(s[p]) || s[p] == 42 || s[p] == 35 || s[p] == 46) { p += 1; }
-        if p == first || parts.len == 8 { return -1; }
-        parts.push(StyleCompound{first,p,child});
+        if s[p] == 42 { p += 1; }
+        else { while p < end && ident_byte(s[p]) { p += 1; } }
+        while p < end && (s[p] == 35 || s[p] == 46) {
+            p += 1;
+            let name = p;
+            while p < end && ident_byte(s[p]) { p += 1; }
+            if p == name { return false; }
+        }
+        if p == first || parts.len == 8 || p-first > 128 { return false; }
+        parts.push(SelectorPart{first,p,child});
         var spaced = false;
         while p < end {
             if whitespace(s[p]) { spaced = true; p += 1; }
-            else if p+1 < end && s[p] == 47 && s[p+1] == 42 { p = comment_end(s,p,end); }
+            else if comments && p+1 < end && s[p] == 47 && s[p+1] == 42 { p = comment_end(s,p,end); }
             else { break; }
         }
         if p == end { break; }
         child = s[p] == 62;
         if child {
-            p = css_blank(s,p+1,end);
-            if p == end { return -1; }
-        } else if !spaced { return -1; }
+            p = selector_blank(s,p+1,end,comments);
+            if p == end { return false; }
+        } else if !spaced { return false; }
     }
-    if parts.len == 0 { return -1; }
+    return parts.len > 0;
+}
+fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i64, parts: const SelectorPart[:]) -> i64 {
+    if tree[id].kind != 1 { return -1; }
     let right = parts[parts.len-1];
-    let last_score = match_selector(s,s,right.start,right.end,tree[id]);
+    let last_score = match_selector(html,s,right.start,right.end,tree[id]);
     if parts.len == 1 || last_score < 0 { return last_score; }
     var ancestors: i64[>..] = [];
     var node = tree[id].parent;
@@ -428,7 +443,7 @@ fn style_selector(s: const u8[:], start: i64, end: i64, tree: const Node[:], id:
             }
             var score = -1;
             if left >= 0 {
-                let one = match_selector(s,s,part.start,part.end,tree[ancestors[level]]);
+                let one = match_selector(html,s,part.start,part.end,tree[ancestors[level]]);
                 if one >= 0 { score = left+one; }
             }
             prior[i] = score;
@@ -447,8 +462,11 @@ fn best_selector(s: const u8[:], r: Rule, tree: const Node[:], id: i64) -> i64 {
     var best = -1;
     while p < r.selector_end {
         let end = css_until(s,p,r.selector_end,44,44);
-        let score = style_selector(s,p,end,tree,id);
-        if score > best { best = score; }
+        var parts: SelectorPart[>..] = [];
+        if selector_chain(s,p,end,true,parts) {
+            let score = selector_score(s,s,tree,id,parts[0..]);
+            if score > best { best = score; }
+        }
         p = end+1;
     }
     return best;
@@ -2967,25 +2985,8 @@ recursive fn cdp_dom_node(html: const u8[:], tree: const Node[:], ix: i64, base:
     }
     out.push(125);
 }
-struct DomCompound { start: i64, end: i64, }
-fn cdp_dom_selector(s: const u8[:], parts: DomCompound[>..]&) -> bool {
-    if s.len == 0 || s.len > 128 { return false; }
-    var p = blank(s,0,s.len);
-    while p < s.len {
-        let start = p;
-        if s[p] == 42 { p += 1; }
-        else { while p < s.len && ident_byte(s[p]) { p += 1; } }
-        while p < s.len && (s[p] == 35 || s[p] == 46) {
-            p += 1;
-            let name = p;
-            while p < s.len && ident_byte(s[p]) { p += 1; }
-            if p == name { return false; }
-        }
-        if p == start || (p < s.len && !whitespace(s[p])) || parts.len == 4 { return false; }
-        parts.push(DomCompound{start,p});
-        p = blank(s,p,s.len);
-    }
-    return parts.len > 0;
+fn cdp_dom_selector(s: const u8[:], parts: SelectorPart[>..]&) -> bool {
+    return s.len <= 128 && selector_chain(s,0,s.len,false,parts);
 }
 fn cdp_dom_next(tree: const Node[:], scope: i64, i: i64) -> i64 {
     if tree[i].first >= 0 { return tree[i].first; }
@@ -2994,20 +2995,7 @@ fn cdp_dom_next(tree: const Node[:], scope: i64, i: i64) -> i64 {
     if a != scope { return tree[a].next; }
     return -1;
 }
-fn cdp_dom_matches(html: const u8[:], tree: const Node[:], seen: i64, s: const u8[:], parts: const DomCompound[:]) -> bool {
-    if tree[seen].kind != 1 { return false; }
-    let last = parts[parts.len-1];
-    if match_selector(html,s,last.start,last.end,tree[seen]) < 0 { return false; }
-    var part = parts.len-2;
-    var a = tree[seen].parent;
-    while part >= 0 && a > 0 {
-        let piece = parts[part];
-        if match_selector(html,s,piece.start,piece.end,tree[a]) >= 0 { part -= 1; }
-        a = tree[a].parent;
-    }
-    return part < 0;
-}
-fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, s: const u8[:], parts: const DomCompound[:], all: bool, out: u8[>..]&) {
+fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, s: const u8[:], parts: const SelectorPart[:], all: bool, out: u8[>..]&) {
     if all { out.append("{\"nodeIds\":["); }
     else { out.append("{\"nodeId\":"); }
     var count = 0;
@@ -3015,7 +3003,7 @@ fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, 
     while i >= 0 {
         let seen = i;
         i = cdp_dom_next(tree,scope,i);
-        if !cdp_dom_matches(html,tree,seen,s,parts) { continue; }
+        if selector_score(html,s,tree,seen,parts) < 0 { continue; }
         if count > 0 { out.push(44); }
         number(out,base+seen+1);
         count += 1;
@@ -3419,13 +3407,13 @@ fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) ->
         if !value && !cdp_eval_token(expression,p,"textContent") { return 0; }
     }
     if blank(expression,p,expression.len) != expression.len { return 0; }
-    var parts: DomCompound[>..] = [];
+    var parts: SelectorPart[>..] = [];
     if !cdp_dom_selector(selector[0..],parts) { return 0; }
     var i = tab.tree[0].first;
     var count = 0;
     var matched = -1;
     while i >= 0 {
-        if cdp_dom_matches(tab.source[0..],tab.tree[0..],i,selector[0..],parts[0..]) {
+        if selector_score(tab.source[0..],selector[0..],tab.tree[0..],i,parts[0..]) >= 0 {
             if !all { matched = i; break; }
             count += 1;
         }
@@ -3688,7 +3676,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_error(id,sess,32000,"Unknown fixture query root"); return;
         }
         var selector: u8[>..] = [];
-        var parts: DomCompound[>..] = [];
+        var parts: SelectorPart[>..] = [];
         if pf.len != 2 || !cdp_string(params,cdp_field(pf,pn,"selector"),selector) ||
            !cdp_dom_selector(selector[0..],parts) {
             cdp_error(id,sess,32602,"Unsupported fixture selector"); return;
