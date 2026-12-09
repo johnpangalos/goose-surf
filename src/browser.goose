@@ -2738,7 +2738,7 @@ fn cdp_error(id: i64, session: const u8[:], code: i64, message: const u8[:]) {
     out.append("}}\n");
     write_stdout(out[0..]);
 }
-fn cdp_target_info(target_id: const u8[:], loaded: bool, attached: bool, out: u8[>..]&) {
+fn cdp_target_info(target_id: const u8[:], loaded: bool, attached: bool, tabs: bool, out: u8[>..]&) {
     out.append("{\"targetId\":");
     fixture_quote(out,target_id);
     out.append(",\"type\":\"page\",\"title\":\"\",\"url\":");
@@ -2746,16 +2746,18 @@ fn cdp_target_info(target_id: const u8[:], loaded: bool, attached: bool, out: u8
     else { out.append("\"about:blank\""); }
     out.append(",\"attached\":");
     if attached { out.append("true"); } else { out.append("false"); }
-    out.append(",\"canAccessOpener\":false}");
+    out.append(",\"canAccessOpener\":false");
+    if tabs { out.append(",\"browserContextId\":\"fixture-default\""); }
+    out.push(125);
 }
-fn cdp_target_result(id: i64, session: const u8[:], target_id: const u8[:], loaded: bool, attached: bool) {
+fn cdp_target_result(id: i64, session: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, tabs: bool) {
     var result: u8[>..] = [];
     result.append("{\"targetInfo\":");
-    cdp_target_info(target_id,loaded,attached,result);
+    cdp_target_info(target_id,loaded,attached,tabs,result);
     result.push(125);
     cdp_ok(id,session,result[0..]);
 }
-fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, session: const u8[:], waiting: bool) {
+fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, session: const u8[:], waiting: bool, tabs: bool) {
     var out: u8[>..] = [];
     out.append("{\"method\":");
     fixture_quote(out,event);
@@ -2767,7 +2769,7 @@ fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, at
         else { out.append(",\"waitingForDebugger\":false,"); }
     }
     out.append("\"targetInfo\":");
-    cdp_target_info(target_id,loaded,attached,out);
+    cdp_target_info(target_id,loaded,attached,tabs,out);
     out.append("}}\n");
     write_stdout(out[0..]);
 }
@@ -3039,6 +3041,8 @@ struct CdpTarget {
     lifecycle: bool,
     dom_enabled: bool,
     navigation: i64,
+    runtime_enabled: bool,
+    blank_preload: bool,
 }
 root struct CdpTab {
     tree: Node[>..],
@@ -3073,7 +3077,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.dom_base = 0;
 }
 fn cdp_target(serial: i64) -> CdpTarget {
-    return CdpTarget{serial,false,false,false,false,false,false,0};
+    return CdpTarget{serial,false,false,false,false,false,false,0,false,false};
 }
 fn cdp_identifier(out: u8[>..]&, prefix: const u8[:], serial: i64) {
     out.append(prefix);
@@ -3094,12 +3098,12 @@ fn cdp_tab_for(value: const u8[:], targets: const CdpTarget[:], session: bool) -
     }
     return -1;
 }
-fn cdp_notify_target(target: CdpTarget, event: const u8[:]) {
+fn cdp_notify_target(target: CdpTarget, event: const u8[:], tabs: bool) {
     var name: u8[>..] = [];
     var session: u8[>..] = [];
     cdp_identifier(name,"page-",target.serial);
     if exact(event,"Target.attachedToTarget") { cdp_identifier(session,"session-",target.serial); }
-    cdp_target_event(event,name[0..],target.loaded,target.attached,session[0..],target.waiting);
+    cdp_target_event(event,name[0..],target.loaded,target.attached,session[0..],target.waiting,tabs);
 }
 fn cdp_close_target(target: CdpTarget, discover: bool) {
     var event: u8[>..] = [];
@@ -3123,6 +3127,36 @@ fn cdp_close_target(target: CdpTarget, discover: bool) {
         write_stdout(event[0..]);
     }
 }
+// No JavaScript evaluator is exposed. These notices identify the committed
+// fixture document to a CDP client without exposing a remote object.
+fn cdp_runtime_notice(session: const u8[:], frame: const u8[:], target: CdpTarget, clear: bool) {
+    var event: u8[>..] = [];
+    if clear { event.append("{\"method\":\"Runtime.executionContextsCleared\",\"params\":{},\"sessionId\":"); }
+    else {
+        event.append("{\"method\":\"Runtime.executionContextCreated\",\"params\":{\"context\":{\"id\":");
+        number(event,target.serial*256+target.navigation+1);
+        event.append(",\"origin\":");
+        if target.loaded { fixture_quote(event,"http://fixture.test"); } else { fixture_quote(event,"://"); }
+        event.append(",\"name\":\"\",\"auxData\":{\"isDefault\":true,\"type\":\"default\",\"frameId\":");
+        fixture_quote(event,frame);
+        event.append("}}},\"sessionId\":");
+    }
+    fixture_quote(event,session);
+    event.append("}\n");
+    write_stdout(event[0..]);
+}
+fn cdp_empty_world(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> bool {
+    if pf.len != 2 || !cdp_equal(params,cdp_field(pf,pn,"source"),"") { return false; }
+    var world: u8[>..] = [];
+    let prefix = "__playwright_utility_world_page@";
+    if !cdp_string(params,cdp_field(pf,pn,"worldName"),world) || world.len != prefix.len+32 ||
+        !exact(world[0..prefix.len],prefix) { return false; }
+    for i in 32 {
+        let c = world[prefix.len+i];
+        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return false; }
+    }
+    return true;
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&) {
@@ -3132,10 +3166,10 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
     var loader_id: u8[>..] = [];
     cdp_loader(target,loader_id);
     var frame: u8[>..] = [];
-    if tabs { cdp_identifier(frame,"fixture-frame-",target.serial); }
+    if tabs { cdp_identifier(frame,"page-",target.serial); }
     else { frame.append("fixture-frame"); }
     if exact(m,"Target.getTargetInfo") && pf.len == 0 {
-        cdp_target_result(id,sess,target_id[0..],target.loaded,target.attached);
+        cdp_target_result(id,sess,target_id[0..],target.loaded,target.attached,tabs);
     } else if exact(m,"Page.enable") && pf.len == 0 {
         target.page_enabled = true;
         cdp_ok(id,sess,"{}");
@@ -3156,10 +3190,32 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"DOMContentLoaded",target.navigation);
             cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"load",target.navigation);
         }
+    } else if tabs && pf.len == 0 && (exact(m,"Log.enable") || exact(m,"Network.enable") || exact(m,"Inspector.enable")) {
+        // This fixture has no inspector diagnostics, external I/O, or console
+        // events. Subscribing to these empty streams creates no capability.
+        cdp_ok(id,sess,"{}");
+    } else if tabs && pf.len == 0 && exact(m,"Runtime.enable") {
+        let notice = !target.runtime_enabled;
+        target.runtime_enabled = true;
+        cdp_ok(id,sess,"{}");
+        if notice { cdp_runtime_notice(sess,frame[0..],target,false); }
+    } else if tabs && exact(m,"Target.setAutoAttach") && pf.len == 3 &&
+        cdp_flag(params,cdp_field(pf,pn,"autoAttach")) == 1 &&
+        cdp_flag(params,cdp_field(pf,pn,"waitForDebuggerOnStart")) == 1 &&
+        cdp_flag(params,cdp_field(pf,pn,"flatten")) == 1 {
+        // Tabs have no child frames, workers, or other subordinate targets.
+        cdp_ok(id,sess,"{}");
+    } else if tabs && exact(m,"Page.addScriptToEvaluateOnNewDocument") && !target.blank_preload &&
+        cdp_empty_world(params,pf,pn) {
+        // An empty source has nothing to execute; expose only its registration.
+        target.blank_preload = true;
+        cdp_ok(id,sess,"{\"identifier\":\"empty-fixture-preload\"}");
     } else if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
         target.waiting = false;
         cdp_ok(id,sess,"{}");
-    } else if exact(m,"Page.navigate") && pf.len == 1 &&
+    } else if exact(m,"Page.navigate") && (pf.len == 1 ||
+        (tabs && pf.len == 3 && cdp_equal(params,cdp_field(pf,pn,"frameId"),frame[0..]) &&
+         cdp_equal(params,cdp_field(pf,pn,"referrerPolicy"),"unsafeUrl"))) &&
         cdp_equal(params,cdp_field(pf,pn,"url"),"http://fixture.test/") {
         if target.waiting { cdp_error(id,sess,32000,"Resume the fixture target before navigation"); return; }
         tick += 1;
@@ -3182,9 +3238,13 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         fixture_quote(result,loader_id[0..]);
         result.push(125);
         cdp_ok(id,sess,result[0..]);
+        if target.runtime_enabled { cdp_runtime_notice(sess,frame[0..],target,true); }
         if target.lifecycle {
             cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"init",tick);
             cdp_page_event("Page.frameNavigated",sess,frame[0..],loader_id[0..],"",tick);
+        }
+        if target.runtime_enabled { cdp_runtime_notice(sess,frame[0..],target,false); }
+        if target.lifecycle {
             cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"DOMContentLoaded",target.navigation);
             if target.page_enabled { cdp_page_event("Page.domContentEventFired",sess,frame[0..],loader_id[0..],"",tick); }
             cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"load",target.navigation);
@@ -3434,7 +3494,7 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             cdp_ok(id,"","{}");
             if auto_attach && tabs && targets[0].serial == 1 {
                 targets[0].attached = true;
-                cdp_notify_target(targets[0],"Target.attachedToTarget");
+                cdp_notify_target(targets[0],"Target.attachedToTarget",tabs);
             }
         } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
             let enabled = cdp_flag(params,cdp_field(pf[0..],pn[0..],"discover"));
@@ -3444,7 +3504,7 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             cdp_ok(id,"","{}");
             if discover && !before {
                 for target in targets[0..] {
-                    if target.serial > 0 { cdp_notify_target(target,"Target.targetCreated"); }
+                    if target.serial > 0 { cdp_notify_target(target,"Target.targetCreated",tabs); }
                 }
             }
         } else if exact(m,"Target.createTarget") && pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"about:blank") {
@@ -3459,11 +3519,11 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             fixture_quote(result,name[0..]);
             result.push(125);
             cdp_ok(id,"",result[0..]);
-            if discover { cdp_notify_target(targets[free],"Target.targetCreated"); }
+            if discover { cdp_notify_target(targets[free],"Target.targetCreated",tabs); }
             if auto_attach {
                 targets[free].attached = true;
                 targets[free].waiting = wait_for_start;
-                cdp_notify_target(targets[free],"Target.attachedToTarget");
+                cdp_notify_target(targets[free],"Target.attachedToTarget",tabs);
             }
         } else if exact(m,"Target.getTargets") && pf.len == 0 {
             var result: u8[>..] = [];
@@ -3475,7 +3535,7 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
                 any = true;
                 name.clear();
                 cdp_identifier(name,"page-",target.serial);
-                cdp_target_info(name[0..],target.loaded,target.attached,result);
+                cdp_target_info(name[0..],target.loaded,target.attached,tabs,result);
             }
             result.append("]}");
             cdp_ok(id,"",result[0..]);
@@ -3486,7 +3546,7 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             }
             if selected < 0 { cdp_error(id,"",32601,"Unknown fixture target"); continue; }
             let target = targets[selected];
-            cdp_target_result(id,"",name[0..],target.loaded,target.attached);
+            cdp_target_result(id,"",name[0..],target.loaded,target.attached,tabs);
         } else if exact(m,"Target.attachToTarget") && pf.len == 2 && selected >= 0 {
             if cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten")) != 1 || targets[selected].attached {
                 cdp_error(id,"",32602,"A fresh flattened session is required"); continue;
@@ -3498,7 +3558,7 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             result.append("{\"sessionId\":");
             fixture_quote(result,session_id[0..]);
             result.push(125);
-            cdp_notify_target(targets[selected],"Target.attachedToTarget");
+            cdp_notify_target(targets[selected],"Target.attachedToTarget",tabs);
             cdp_ok(id,"",result[0..]);
         } else if exact(m,"Target.closeTarget") && pf.len == 1 && selected >= 0 {
             cdp_close_target(targets[selected],discover);

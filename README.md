@@ -325,9 +325,12 @@ loader, node, and request identifiers cannot be reused across tabs in this
 mode. Closing a tab drops its pending request and makes its session invalid.
 The process still caps the total at 128 commands and eight PNGs.
 
-These fixture commands are not standard CDP. None of the modes exposes a
-WebSocket or implements a Playwright or Puppeteer connection. See
-[the compatibility plan](ROADMAP.md#client-protocol-checkpoints).
+The fixture-only commands are not standard CDP. The two-tab mode supports
+a narrow real Playwright navigation smoke test over private pipes with the
+pinned Playwright Core 1.65.1 package and default browser overrides disabled.
+See [how to run it](ROADMAP.md#real-playwright-navigation-over-private-pipes).
+No mode opens a WebSocket; Playwright locators, general JavaScript, and live
+websites are not supported.
 
 ## Verification
 

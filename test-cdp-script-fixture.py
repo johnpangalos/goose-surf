@@ -191,6 +191,17 @@ with Fixture(tabs=True) as c:
     default_sess, created_sess = start["sessionId"],created["sessionId"]
     assert default_sess != created_sess
     c.sess = created_sess
+    frame = c.call("Page.getFrameTree")["frameTree"]["frame"]
+    assert frame["id"] == target
+    c.call("Page.navigate",{"url":"http://fixture.test/","frameId":default["targetId"],"referrerPolicy":"unsafeUrl"},code=-32601)
+    c.call("Page.navigate",{"url":"http://fixture.test/","frameId":target,"referrer":"https://outside.invalid/"},code=-32601)
+    c.call("Network.enable",{"maxTotalBufferSize":1000},code=-32601)
+    c.call("Runtime.evaluate",{"expression":"42"},code=-32601)
+    world = "__playwright_utility_world_page@"+"a"*32
+    c.call("Page.addScriptToEvaluateOnNewDocument",{"source":"42","worldName":world},code=-32601)
+    c.call("Page.createIsolatedWorld",{"worldName":world,"frameId":target,"grantUniveralAccess":True},code=-32601)
+    assert c.call("Page.addScriptToEvaluateOnNewDocument",{"source":"","worldName":world}) == {"identifier":"empty-fixture-preload"}
+    c.call("Page.addScriptToEvaluateOnNewDocument",{"source":"","worldName":world},code=-32601)
     c.call("Page.navigate",{"url":"http://fixture.test/"},code=-32000)
     c.call("Runtime.runIfWaitingForDebugger")
     frames, roots, requests = [], [], []

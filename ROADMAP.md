@@ -148,3 +148,17 @@ blank page and allows one more. Tests interleave two sessions of the pinned
 app and demonstrate independent DOM, inputs, broker replies and pixels.
 This is fixture state isolation, not a process or content sandbox. The
 transport and real JavaScript execution remain unimplemented.
+
+### Real Playwright navigation over private pipes
+
+`node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR` uses unmodified
+Playwright Core 1.65.1 and its local `connectOverCDP(transport, {noDefaults:
+true})` overload. The transport forwards newline-delimited native CDP
+messages over stdin/stdout with no network endpoint and no Chrome process.
+The test asserts that Playwright sees the initial tab, opens a separate one,
+navigates it to the supplied fixture (no HTTP response), and closes it
+without affecting the first tab. It also checks that external URLs and
+page evaluation are refused. This does not pass the upstream locator test:
+the fixture reports lifecycle and document identity, but there is no
+general evaluation, isolated-world execution, remote object support, or
+WebSocket server. No test transport response is fabricated by the adapter.
