@@ -2122,6 +2122,16 @@ fn js_document(bundle: const u8[:], page: Page, resources: const Page[:], progra
     // Parse all blocks before running any load operation.
     js_dispatch(html,tree[0..],-1,program[0..],storage[0..],edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
 }
+fn js_activate(html: const u8[:], tree: const Node[:], id: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&) -> bool {
+    if id < 0 || field_readonly(html,tree,id) { return false; }
+    if js_dispatch(html,tree,id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"") == 0 {
+        let form = fixture_submit_owner(html,tree,id);
+        if form < 0 { return false; }
+        let event = js_dispatch(html,tree,-2-form,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
+        if event != 2 { return false; }
+    }
+    return true;
+}
 fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&) -> bool {
     if program.len == 0 { return false; }
     var tree: Node[>..] = [];
@@ -2129,15 +2139,7 @@ fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[
     parse(html,tree);
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
-    if id < 0 || field_readonly(html,tree[0..],id) { return false; }
-    if js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"") == 0 {
-        let form = fixture_submit_owner(html,tree[0..],id);
-        if form < 0 { return false; }
-        let event = js_dispatch(html,tree[0..],-2-form,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
-        // If not canceled, caller processes the existing bounded default
-        // form proposal using the post-handler field state. No network here.
-        if event != 2 { return false; }
-    }
+    if !js_activate(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire) { return false; }
     write_stdout("ok\n");
     return true;
 }
@@ -2836,7 +2838,7 @@ recursive fn cdp_dom_node(html: const u8[:], tree: const Node[:], ix: i64, base:
         out.append(",\"nodeType\":3,\"nodeName\":\"#text\",\"localName\":\"\",\"nodeValue\":");
         let parent = tree[n.parent];
         let raw = parent.kind == 1 && (eq(html[parent.start..parent.end],"script") || eq(html[parent.start..parent.end],"style"));
-        cdp_dom_decoded(html,n.start,n.end,!raw,out);
+        cdp_dom_decoded(html,n.start,n.end,!raw && n.kind != 3,out);
     } else {
         out.append(",\"nodeType\":1,\"nodeName\":\"");
         for c in html[n.start..n.end] {
@@ -2902,16 +2904,21 @@ fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, 
     if all { out.append("{\"nodeIds\":["); }
     else { out.append("{\"nodeId\":"); }
     var count = 0;
-    // The parser adds nodes in preorder. Stop at the first node outside scope.
-    for i in scope+1..tree.len {
-        var a = tree[i].parent;
-        while a > scope { a = tree[a].parent; }
-        if a != scope { break; }
-        if tree[i].kind != 1 { continue; }
+    var i = tree[scope].first;
+    while i >= 0 {
+        var next = tree[i].first;
+        if next < 0 {
+            var a = i;
+            while a != scope && tree[a].next < 0 { a = tree[a].parent; }
+            if a != scope { next = tree[a].next; }
+        }
+        let seen = i;
+        i = next;
+        if tree[seen].kind != 1 { continue; }
         let last = parts[parts.len-1];
-        if match_selector(html,s,last.start,last.end,tree[i]) < 0 { continue; }
+        if match_selector(html,s,last.start,last.end,tree[seen]) < 0 { continue; }
         var part = parts.len-2;
-        a = tree[i].parent;
+        var a = tree[seen].parent;
         while part >= 0 && a > 0 {
             let piece = parts[part];
             if match_selector(html,s,piece.start,piece.end,tree[a]) >= 0 { part -= 1; }
@@ -2919,7 +2926,7 @@ fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, 
         }
         if part >= 0 { continue; }
         if count > 0 { out.push(44); }
-        number(out,base+i+1);
+        number(out,base+seen+1);
         count += 1;
         if !all { break; }
     }
@@ -2934,18 +2941,87 @@ fn cdp_dom_updated(session: const u8[:]) {
     event.append(",\"params\":{}}\n");
     write_stdout(event[0..]);
 }
-fn cdp_fixture() {
+fn cdp_project(html: const u8[:], tree: Node[>..]&, source: u8[>..]&, rows: const DynamicRow[:], row_bytes: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
+    tree.clear();
+    source.clear();
+    parse(html,tree);
+    attach_rows(html,tree,rows,row_bytes,source);
+    for i in edits.len {
+        let id = edits[i].node;
+        var child = tree[id].first;
+        while child >= 0 {
+            tree[child].kind = -1;
+            child = tree[child].next;
+        }
+        tree[id].first = -1;
+        tree[id].last = -1;
+        if edits[i].len > 0 {
+            let start = source.len;
+            source.append(bytes[192*i..192*i+edits[i].len]);
+            append_node(tree,make_node(3,id,start,source.len));
+        }
+    }
+}
+fn cdp_fixture_visible(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+    var rules: Rule[>..] = [];
+    document_styles(html,tree,rules);
+    var p = id;
+    while p > 0 {
+        let item = tree[p];
+        if item.kind != 1 || item.hidden || skip_rendered_element(html[item.start..item.end]) ||
+            compute_cascade(html,rules[0..],item,Style{16,1513239,false}).display == 0 { return false; }
+        p = item.parent;
+    }
+    return true;
+}
+fn cdp_fixture_click_allowed(html: const u8[:], tree: const Node[:], id: i64, program: const ScriptEdit[:]) -> bool {
+    let n = tree[id];
+    if !eq(html[n.start..n.end],"button") || field_readonly(html,tree,id) { return false; }
+    for op in program { if op.trigger == id { return true; } }
+    let form = fixture_submit_owner(html,tree,id);
+    if form < 0 { return false; }
+    for op in program { if op.trigger == -2-form && op.kind == 3 { return true; } }
+    return false;
+}
+fn cdp_fixture(scripted: bool) {
     var header: u8[>..] = [];
     pipe_line(header);
     let h = header[0..];
-    if h.len < 10 || !exact(h[0..9],"document ") { abort("expected CDP fixture document header"); }
     var at = 9;
+    if scripted {
+        if h.len < 8 || !exact(h[0..7],"bundle ") { abort("expected CDP fixture bundle header"); }
+        at = 7;
+    } else if h.len < 10 || !exact(h[0..9],"document ") { abort("expected CDP fixture document header"); }
     let size = fixture_size(h,at,262144);
-    if at != h.len { abort("invalid CDP fixture document header"); }
-    var html: u8[>..] = [];
-    if !read_stdin(html,size) || html.len != size { abort("truncated CDP fixture document"); }
-    if !utf8_text(html[0..],true) { abort("invalid UTF-8 CDP fixture document"); }
+    if at != h.len { abort("invalid CDP fixture header"); }
+    var payload: u8[>..] = [];
+    if !read_stdin(payload,size) || payload.len != size { abort("truncated CDP fixture document"); }
+    let bundle = payload[0..];
+    if !utf8_text(bundle,true) { abort("invalid UTF-8 CDP fixture document"); }
+    var page = Page{0,0,0,bundle.len};
+    var resources: Page[>..] = [];
+    if scripted {
+        var pages: Page[>..] = [];
+        if parse_bundle(bundle,pages,resources,true) != size ||
+            pages.len != 1 || !exact(bundle[pages[0].path_start..pages[0].path_end],"/") {
+            abort("expected one CDP fixture root document");
+        }
+        page = pages[0];
+    }
+    let html = bundle[page.start..page.end];
     var tree: Node[>..] = [];
+    var source: u8[>..] = [];
+    var original: Node[>..] = [];
+    var program: ScriptEdit[>..] = [];
+    var script_bytes: u8[>..] = [];
+    var edits: FieldEdit[>..] = [];
+    var field_bytes: u8[>..] = [];
+    var text_edits: FieldEdit[>..] = [];
+    var text_bytes: u8[>..] = [];
+    var rows: DynamicRow[>..] = [];
+    var row_bytes: u8[>..] = [];
+    var request = LocalRequest{0,0,0,false,false};
+    var wire: u8[>..] = [];
     var dom_base = 0;
     var dom_enabled = false;
     var line: u8[>..] = [];
@@ -3068,8 +3144,15 @@ fn cdp_fixture() {
             cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"http://fixture.test/") {
             loaded = true;
             dom_base += 8192;
-            tree.clear();
-            parse(html[0..],tree);
+            original.clear();
+            parse(html,original);
+            edits.clear(); field_bytes.clear(); text_edits.clear(); text_bytes.clear();
+            rows.clear(); row_bytes.clear(); program.clear(); script_bytes.clear();
+            request.ticket = 0; wire.clear();
+            if scripted {
+                js_document(bundle,page,resources[0..],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,true);
+            }
+            cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
             cdp_ok(id,sess,"{\"frameId\":\"fixture-frame\",\"loaderId\":\"fixture-loader\"}");
             if page_enabled {
                 var event: u8[>..] = [];
@@ -3091,7 +3174,7 @@ fn cdp_fixture() {
             var node = 0;
             if !root {
                 node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
-                if node < 0 || node >= tree.len { cdp_error(id,sess,32000,"Unknown fixture node"); continue; }
+                if node < 0 || node >= tree.len || tree[node].kind < 0 { cdp_error(id,sess,32000,"Unknown fixture node"); continue; }
             }
             let raw_depth = cdp_field(pf[0..],pn[0..],"depth");
             var depth = 1;
@@ -3108,13 +3191,13 @@ fn cdp_fixture() {
             var result: u8[>..] = [];
             if root { dom_enabled = true; result.append("{\"root\":"); }
             else { result.append("{\"node\":"); }
-            cdp_dom_node(html[0..],tree[0..],node,dom_base,depth,result);
+            cdp_dom_node(source[0..],tree[0..],node,dom_base,depth,result);
             result.push(125);
             cdp_ok(id,sess,result[0..]);
         } else if exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") {
             if !loaded { cdp_error(id,sess,32000,"No loaded fixture"); continue; }
             let node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
-            if node < 0 || node >= tree.len || tree[node].kind >= 2 {
+            if node < 0 || node >= tree.len || (tree[node].kind < 0 || tree[node].kind >= 2) {
                 cdp_error(id,sess,32000,"Unknown fixture query root"); continue;
             }
             var selector: u8[>..] = [];
@@ -3124,16 +3207,87 @@ fn cdp_fixture() {
                 cdp_error(id,sess,32602,"Unsupported fixture selector"); continue;
             }
             var result: u8[>..] = [];
-            cdp_dom_query(html[0..],tree[0..],node,dom_base,selector[0..],parts[0..],exact(m,"DOM.querySelectorAll"),result);
+            cdp_dom_query(source[0..],tree[0..],node,dom_base,selector[0..],parts[0..],exact(m,"DOM.querySelectorAll"),result);
             cdp_ok(id,sess,result[0..]);
+        } else if scripted && loaded && (exact(m,"Fixture.fill") || exact(m,"Fixture.click") || exact(m,"Fixture.value")) {
+            let fill = exact(m,"Fixture.fill");
+            let click = exact(m,"Fixture.click");
+            let node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
+            var expected = 1;
+            if fill { expected = 2; }
+            if pf.len != expected { cdp_error(id,sess,32602,"Unexpected fixture input parameters"); continue; }
+            if node <= 0 || node >= original.len || tree[node].kind != 1 ||
+               !cdp_fixture_visible(html,original[0..],node) {
+                cdp_error(id,sess,32000,"No visible fixture control"); continue;
+            }
+            if click {
+                if request.ticket != 0 || !cdp_fixture_click_allowed(html,original[0..],node,program[0..]) ||
+                   !js_activate(html,original[0..],node,program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire) {
+                    cdp_error(id,sess,32000,"No available fixture click handler"); continue;
+                }
+                cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
+                dom_base += 8192;
+                cdp_ok(id,sess,"{}");
+                if dom_enabled { cdp_dom_updated(sess); }
+            } else if !plain_input(html,original[node]) {
+                cdp_error(id,sess,32000,"Not a fixture text input");
+            } else if fill {
+                var value: u8[>..] = [];
+                if field_readonly(html,original[0..],node) ||
+                   !cdp_string(params,cdp_field(pf[0..],pn[0..],"value"),value) ||
+                   value.len > 192 || !apply_leaf_text(node,value[0..],edits,field_bytes) {
+                    cdp_error(id,sess,32602,"Invalid fixture value"); continue;
+                }
+                cdp_ok(id,sess,"{}");
+            } else {
+                var value: u8[>..] = [];
+                append_field_value(html,original[node],edits[0..],field_bytes[0..],field_slot(edits[0..],node),value);
+                var result: u8[>..] = [];
+                result.append("{\"value\":");
+                cdp_dom_string(result,value[0..]);
+                result.push(125);
+                cdp_ok(id,sess,result[0..]);
+            }
+        } else if scripted && loaded && exact(m,"Fixture.takeRequest") && pf.len == 0 {
+            if request.ticket == 0 || request.sent { cdp_ok(id,sess,"{}"); continue; }
+            request.sent = true;
+            var result: u8[>..] = [];
+            result.append("{\"ticket\":"); number(result,request.ticket);
+            result.append(",\"wire\":"); cdp_dom_string(result,wire[0..]);
+            result.push(125);
+            cdp_ok(id,sess,result[0..]);
+        } else if scripted && loaded && exact(m,"Fixture.resolve") && pf.len == 3 {
+            let ticket = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"ticket"));
+            let status = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"status"));
+            let raw = cdp_field(pf[0..],pn[0..],"body");
+            if raw.start < 0 || ticket <= 0 || ticket != request.ticket || !request.sent {
+                cdp_error(id,sess,32000,"No matching fixture request"); continue;
+            }
+            let callback = request.callback;
+            let post = request.post;
+            request.ticket = 0;
+            wire.clear();
+            var titles: ApiTitle[>..] = [];
+            var title_bytes: u8[>..] = [];
+            if (post && status != 201) || (!post && status != 200) ||
+                !api_results(params[raw.start..raw.end],post,titles,title_bytes) {
+                cdp_error(id,sess,32602,"Invalid fixture broker response"); continue;
+            }
+            for title in titles {
+                js_dispatch(html,original[0..],callback,program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,title_bytes[title.start..title.end]);
+            }
+            cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
+            dom_base += 8192;
+            cdp_ok(id,sess,"{}");
+            if dom_enabled { cdp_dom_updated(sess); }
         } else if exact(m,"Page.captureScreenshot") && (pf.len == 0 ||
             (pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"format"),"png"))) {
             if !loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or screenshot budget exhausted"); continue; }
             snapshots += 1;
             cdp_envelope(id,sess);
             write_stdout(",\"result\":{\"data\":\"");
-            var edits: FieldEdit[>..] = [];
-            render_dom(html[0..],tree[0..],4,edits[0..],"",edits[0..],"");
+            var no_text_edits: FieldEdit[>..] = [];
+            render_dom(source[0..],tree[0..],4,edits[0..],field_bytes[0..],no_text_edits[0..],"");
             write_stdout("\"}}\n");
         } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
     }
@@ -3143,12 +3297,13 @@ fn cdp_fixture() {
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
-        if exact(o,"--cdp-fixture") { cdp_fixture(); return; }
+        if exact(o,"--cdp-fixture") { cdp_fixture(false); return; }
+        if exact(o,"--cdp-script-fixture") { cdp_fixture(true); return; }
         if exact(o,"--session") { live_session(false,false); return; }
         if exact(o,"--script-session") { live_session(true,false); return; }
         if exact(o,"--script-fetch-session") { live_session(true,true); return; }
@@ -3157,7 +3312,7 @@ fn main() {
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

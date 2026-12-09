@@ -289,8 +289,27 @@ Unknown methods, parameters, URLs and stale sessions fail explicitly.
 Limits include 4 KiB per command, 128 commands, one target and eight PNGs.
 Run `python3 test-cdp-fixture.py` for direct native protocol and pixel checks.
 
-This does not expose a WebSocket and does not run scripts in CDP mode.
-It is not yet a Playwright or Puppeteer connection. See
+The default CDP fixture does not run scripts. The separate opt-in
+`--cdp-script-fixture` accepts a `bundle BYTE_COUNT\n` frame (up to 256 KiB)
+with a single root page `/` and optional bundled scripts. It runs only the
+existing trusted script subset. After loading `http://fixture.test/`,
+use the following **fixture-only** commands on the page session:
+
+- `Fixture.fill {nodeId,value}`, `Fixture.value {nodeId}`, and
+  `Fixture.click {nodeId}` address visible supported inputs and buttons.
+- `Fixture.takeRequest {}` returns one pending `{ticket,wire}` or `{}`.
+  The caller may pass the request bytes to the offline todo API on pipes.
+- `Fixture.resolve {ticket,status,body}` receives the offline result, with
+  the raw JSON object or array in `body`. Stale IDs and wrong responses
+  fail; navigation drops pending requests. Only matching replies run the
+  page continuation. Successful clicks and replies invalidate node IDs.
+
+DOM queries and screenshot capture see the same changed page. No commands
+make network requests or evaluate arbitrary JavaScript. Run
+`python3 test-cdp-script-fixture.py` for the unchanged upstream todo app,
+delayed broker replies, control actions and byte-identical native PNGs.
+These fixture commands are not standard CDP. Neither mode exposes a
+WebSocket or implements a Playwright or Puppeteer connection. See
 [the compatibility plan](ROADMAP.md#client-protocol-checkpoints).
 
 ## Verification
