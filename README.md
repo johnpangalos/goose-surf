@@ -277,6 +277,14 @@ by one CDP request per line. It supports browser identity, one target's
 discovery and flattened attach/detach, navigation to the exact synthetic
 `http://fixture.test/` URL, and a PNG response from the native renderer.
 The URL refers to the supplied document: it is never resolved or fetched.
+`DOM.getDocument` and `DOM.describeNode` inspect the same parsed tree used
+for the PNG. The supported inspection depth is 0–2. `DOM.querySelector`
+and `DOM.querySelectorAll` support tag, universal, class and ID compounds,
+including up to four space-separated descendant steps (e.g. `#todos li`).
+They expose the renderer's parse tree, not a standards-complete browser DOM.
+Node IDs are invalidated on navigation; enabled sessions get
+`DOM.documentUpdated`. No mutation, evaluation or external resources are
+available through this adapter.
 Unknown methods, parameters, URLs and stale sessions fail explicitly.
 Limits include 4 KiB per command, 128 commands, one target and eight PNGs.
 Run `python3 test-cdp-fixture.py` for direct native protocol and pixel checks.

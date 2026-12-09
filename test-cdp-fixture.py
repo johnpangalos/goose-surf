@@ -10,9 +10,9 @@ START = b"document %d\n%s" % (len(HTML), HTML)
 
 
 class Cdp(Client):
-    def __init__(self):
+    def __init__(self, html=HTML):
         super().__init__(MODE)
-        self.send(START)
+        self.send(b"document %d\n%s" % (len(html), html))
         self.id = 0
 
     def request(self, method, params=None, session=None):
@@ -100,13 +100,65 @@ with Cdp() as c:
         assert c.msg()["error"]["code"] == code, raw
     assert c.ok("Browser.close") == {}
 
+dom_html = (
+    '<title>DOM fixture</title><ul id="todos"><li class="chosen">One &amp; two</li>'
+    '<li>Zażółć\n"quote" \\ <b>nested</b></li></ul><li id="outside">Outside</li>'
+    '<script>document.getElementById("outside").textContent = "Not run";</script>'
+).encode()
+with Cdp(dom_html) as c:
+    target = c.ok("Target.createTarget", {"url":"about:blank"})["targetId"]
+    req = c.request("Target.attachToTarget", {"targetId":target,"flatten":True})
+    sess = c.msg()["params"]["sessionId"]
+    assert c.msg() == {"id":req,"result":{"sessionId":sess}}
+    c.error(-32000,"DOM.getDocument",session=sess)
+    c.ok("DOM.enable",session=sess)
+    c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+    assert c.msg() == {"method":"DOM.documentUpdated","sessionId":sess,"params":{}}
+    doc = c.ok("DOM.getDocument",{"depth":2},sess)["root"]
+    root = doc["nodeId"]
+    assert (doc["nodeType"],doc["nodeName"],doc["childNodeCount"]) == (9,"#document",4)
+    title, ul, outside, script = doc["children"]
+    assert ul["nodeName"] == "UL" and ul["attributes"] == ["id","todos"]
+    assert title["children"][0]["nodeValue"] == "DOM fixture"
+    assert outside["children"][0]["nodeValue"] == "Outside"
+    assert "Not run" in script["children"][0]["nodeValue"]
+    todos = [n["nodeId"] for n in ul["children"]]
+    all_li = c.ok("DOM.querySelectorAll",{"nodeId":root,"selector":"#todos li"},sess)
+    assert all_li == {"nodeIds":todos}
+    assert c.ok("DOM.querySelector",{"nodeId":root,"selector":"UL li.chosen"},sess) == {"nodeId":todos[0]}
+    assert c.ok("DOM.querySelectorAll",{"nodeId":ul["nodeId"],"selector":"LI"},sess) == {"nodeIds":todos}
+    assert c.ok("DOM.querySelector",{"nodeId":ul["nodeId"],"selector":"#outside"},sess) == {"nodeId":0}
+    assert c.ok("DOM.querySelectorAll",{"nodeId":root,"selector":".absent"},sess) == {"nodeIds":[]}
+    first = c.ok("DOM.describeNode",{"nodeId":todos[0],"depth":1},sess)["node"]
+    second = c.ok("DOM.describeNode",{"nodeId":todos[1],"depth":2},sess)["node"]
+    assert first["children"][0]["nodeValue"] == "One & two"
+    assert second["children"][0]["nodeValue"] == 'Zażółć\n"quote" \\ '
+    assert second["children"][1]["children"][0]["nodeValue"] == "nested"
+    for unsupported in ["ul > li","li:nth-child(2)","li, b","#","* * * * *"]:
+        c.error(-32602,"DOM.querySelector",{"nodeId":root,"selector":unsupported},sess)
+    c.error(-32000,"DOM.querySelector",{"nodeId":first["children"][0]["nodeId"],"selector":"*"},sess)
+    c.error(-32602,"DOM.getDocument",{"depth":-1},sess)
+    c.error(-32602,"DOM.getDocument",{"depth":3},sess)
+    c.error(-32602,"DOM.getDocument",{"pierce":True},sess)
+    c.error(-32601,"DOM.setNodeValue",{"nodeId":todos[0],"value":"mutate"},sess)
+    out = c.ok("Page.captureScreenshot",session=sess)
+    assert base64.b64decode(out["data"],validate=True) == render(dom_html)
+    c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+    assert c.msg()["method"] == "DOM.documentUpdated"
+    c.error(-32000,"DOM.describeNode",{"nodeId":todos[0]},sess)
+    assert c.ok("DOM.getDocument",{"depth":0},sess)["root"]["nodeId"] != root
+    c.ok("DOM.disable",session=sess)
+    c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+    assert c.ok("Browser.close") == {}
+
 for bad, error in [
     (b"document 262145\n", b"budget"),
     (b"document 4\nabc", b"truncated"),
+    (b"document 1\n\xff", b"UTF-8"),
     (START+b'{', b"truncated CDP"),
     (START+b'x'*4097+b"\n", b"4 KiB"),
 ]:
     r = subprocess.run(["./out/kitesurf",MODE],input=bad,capture_output=True,timeout=5)
     assert r.returncode != 0 and error in r.stderr
 
-print("Native offline CDP fixture: discovery, target/session lifecycle, exact PNG, request validation and bounds passed")
+print("Native offline CDP fixture: discovery, target/session lifecycle, read-only DOM, stale nodes, exact PNG, request validation and bounds passed")

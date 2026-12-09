@@ -87,7 +87,10 @@ live loading or arbitrary script execution.
 
 The offline fixture now exercises actual CDP JSON commands for one target,
 flat sessions, a synthetic page, and a base64 PNG. The native test checks the
-image against independently rendered pixels; it does not run a real client.
+image against independently rendered pixels. Read-only DOM commands now
+report and query the parsed tree that produces the screenshot, with scoped
+document-order matches and navigation invalidation. The fixture still does
+not run a real client or expose the scripted todo page state through CDP.
 
 - The pinned Playwright 1.65.1 example connects via WebSocket, reuses the
   default context, opens and closes one page per test, and clears cookies.
