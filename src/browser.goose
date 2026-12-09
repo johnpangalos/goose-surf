@@ -28,6 +28,7 @@ struct Node {
     method_end: i64,
     form_complex: bool,
     form_associated: bool,
+    external_script: bool,
     disabled: bool,
     readonly: bool,
     hidden: bool,
@@ -92,7 +93,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false, false, false};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false, false, false, false};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -155,6 +156,7 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 if eq(attr,"disabled") { n.disabled = true; }
                 if eq(attr,"readonly") { n.readonly = true; }
                 if eq(attr,"hidden") { n.hidden = true; }
+                if eq(attr,"src") { n.external_script = true; }
                 if eq(attr,"form") { n.form_associated = true; }
                 if eq(attr,"form") || eq(attr,"formaction") || eq(attr,"formmethod") ||
                     eq(attr,"formenctype") || eq(attr,"formtarget") || eq(attr,"formnovalidate") ||
@@ -1272,6 +1274,32 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
     write_stdout(header[0..]);
     write_stdout(action); write_stdout(name); write_stdout(value[0..]);
 }
+fn editable_text_node(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+    let n = tree[id];
+    let name = html[n.start..n.end];
+    if !eq(name,"p") && !eq(name,"span") && !eq(name,"div") &&
+       !eq(name,"li") && !heading_tag(name) {
+        return false;
+    }
+    var child = n.first;
+    while child >= 0 {
+        if tree[child].kind != 2 { return false; }
+        child = tree[child].next;
+    }
+    return true;
+}
+fn apply_leaf_text(id: i64, value: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) -> bool {
+    var slot = field_slot(edits[0..],id);
+    if slot < 0 {
+        if edits.len >= 32 { return false; }
+        slot = edits.len;
+        edits.push(FieldEdit{id,0});
+        for i in 192 { bytes.push(0); }
+    }
+    edits[slot].len = value.len;
+    for i in value.len { bytes[192*slot+i] = value[i]; }
+    return true;
+}
 fn set_text(html: const u8[:], cmd: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) {
     var end = 0;
     while end < cmd.len && cmd[end] != 32 { end += 1; }
@@ -1285,30 +1313,168 @@ fn set_text(html: const u8[:], cmd: const u8[:], edits: FieldEdit[>..]&, bytes: 
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,cmd[0..end]);
     if id < 0 { write_stdout("missing\n"); return; }
-    let n = tree[id];
-    let name = html[n.start..n.end];
-    if !eq(name,"p") && !eq(name,"span") && !eq(name,"div") &&
-       !eq(name,"li") && !heading_tag(name) {
-        write_stdout("unsupported\n"); return;
-    }
-    var child = n.first;
-    while child >= 0 {
-        if tree[child].kind != 2 { write_stdout("unsupported\n"); return; }
-        child = tree[child].next;
-    }
-    var slot = field_slot(edits[0..],id);
-    if slot < 0 {
-        if edits.len >= 32 { write_stdout("limit\n"); return; }
-        slot = edits.len;
-        edits.push(FieldEdit{id,0});
-        for i in 192 { bytes.push(0); }
-    }
-    edits[slot].len = value.len;
-    for i in value.len { bytes[192*slot+i] = value[i]; }
+    if !editable_text_node(html,tree[0..],id) { write_stdout("unsupported\n"); return; }
+    if !apply_leaf_text(id,value,edits,bytes) { write_stdout("limit\n"); return; }
     write_stdout("ok\n");
 }
 
-fn live_session() {
+// Fixed, opt-in grammar for trusted local script fixtures. Parsing builds a
+// bounded program of DOM operations; there is no general JavaScript VM here.
+struct ScriptEdit {
+    trigger: i64, // -1 at load; otherwise the clicked button's node index.
+    target: i64,
+    start: i64,
+    end: i64,
+}
+fn js_space(source: const u8[:], p: i64&) {
+    while p < source.len && whitespace(source[p]) { p += 1; }
+}
+fn js_match(source: const u8[:], p: i64&, token: const u8[:]) -> bool {
+    js_space(source,p);
+    if p+token.len > source.len || !exact(source[p..p+token.len],token) { return false; }
+    p += token.len;
+    return true;
+}
+fn js_expect(source: const u8[:], p: i64&, token: const u8[:]) {
+    if !js_match(source,p,token) { abort("unsupported fixture script syntax"); }
+}
+fn js_string(source: const u8[:], p: i64&, out: u8[>..]&) {
+    js_space(source,p);
+    if p == source.len || (source[p] != 34 && source[p] != 39) { abort("expected fixture script string"); }
+    let quote = source[p];
+    p += 1;
+    let start = out.len;
+    while p < source.len {
+        var c = source[p];
+        p += 1;
+        if c == quote {
+            if !printable_utf8(out[start..]) { abort("invalid fixture script text"); }
+            return;
+        }
+        if c == 92 {
+            if p == source.len { abort("unterminated fixture script escape"); }
+            c = source[p];
+            p += 1;
+            if c != 34 && c != 39 && c != 92 { abort("unsupported fixture script escape"); }
+        }
+        if out.len >= 192 { abort("fixture script text budget exceeded"); }
+        out.push(c);
+    }
+    abort("unterminated fixture script string");
+}
+fn js_element(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&) -> i64 {
+    js_expect(source,p,"document");
+    js_expect(source,p,".");
+    js_expect(source,p,"getElementById");
+    js_expect(source,p,"(");
+    var id: u8[>..] = [];
+    js_string(source,p,id);
+    js_expect(source,p,")");
+    if id.len > 0 {
+        for i in tree.len {
+            let item = tree[i];
+            if item.kind == 1 && item.id_start >= 0 &&
+               exact(html[item.id_start..item.id_end],id[0..]) &&
+               stylesheet_active(html,tree,item.parent) { return i; }
+        }
+    }
+    abort("fixture script element not found");
+    return -1;
+}
+fn js_assignment(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, target: i64, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    if !editable_text_node(html,tree,target) { abort("fixture script target is not a text leaf"); }
+    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
+    js_expect(source,p,"=");
+    var text: u8[>..] = [];
+    js_string(source,p,text);
+    while js_match(source,p,"+") { js_string(source,p,text); }
+    js_expect(source,p,";");
+    let start = storage.len;
+    storage.append(text[0..]);
+    program.push(ScriptEdit{trigger,target,start,storage.len});
+}
+fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    var p = 0;
+    while true {
+        js_space(source,p);
+        if p == source.len { return; }
+        let target = js_element(html,tree,source,p);
+        js_expect(source,p,".");
+        if js_match(source,p,"textContent") {
+            js_assignment(html,tree,source,p,target,-1,program,storage);
+        } else {
+            js_expect(source,p,"addEventListener");
+            let button = tree[target];
+            if !eq(html[button.start..button.end],"button") || button.type_start < 0 ||
+               !eq(html[button.type_start..button.type_end],"button") {
+                abort("fixture script click requires type=button");
+            }
+            js_expect(source,p,"(");
+            var event: u8[>..] = [];
+            js_string(source,p,event);
+            if !exact(event[0..],"click") { abort("unsupported fixture script event"); }
+            js_expect(source,p,",");
+            js_expect(source,p,"(");
+            js_expect(source,p,")");
+            js_expect(source,p,"=>");
+            js_expect(source,p,"{");
+            let first = program.len;
+            while !js_match(source,p,"}") {
+                let item = js_element(html,tree,source,p);
+                js_expect(source,p,".");
+                js_expect(source,p,"textContent");
+                js_assignment(html,tree,source,p,item,target,program,storage);
+            }
+            if program.len == first { abort("empty fixture script handler"); }
+            js_expect(source,p,")");
+            js_expect(source,p,";");
+        }
+    }
+}
+fn js_dispatch(trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) -> bool {
+    var handled = false;
+    for op in program {
+        if op.trigger != trigger { continue; }
+        if !apply_leaf_text(op.target,storage[op.start..op.end],edits,bytes) {
+            abort("fixture script edit budget exceeded");
+        }
+        handled = true;
+    }
+    return handled;
+}
+fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&) {
+    var tree: Node[>..] = [];
+    parse(html,tree);
+    var total = 0;
+    var scripts = 0;
+    for n in tree {
+        if n.kind != 1 || n.first < 0 || !eq(html[n.start..n.end],"script") ||
+           n.external_script || !stylesheet_active(html,tree[0..],n.parent) { continue; }
+        if n.type_start >= 0 && n.type_end > n.type_start &&
+           !eq(html[n.type_start..n.type_end],"text/javascript") { continue; }
+        let body = tree[n.first];
+        total += body.end-body.start;
+        scripts += 1;
+        if total > 8192 || scripts > 8 { abort("fixture script source budget exceeded"); }
+        js_compile(html,tree[0..],html[body.start..body.end],program,storage);
+    }
+    // Parse all blocks before running any load operation.
+    js_dispatch(-1,program[0..],storage[0..],edits,bytes);
+}
+fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) -> bool {
+    if program.len == 0 { return false; }
+    var tree: Node[>..] = [];
+    var rules: Rule[>..] = [];
+    parse(html,tree);
+    document_styles(html,tree[0..],rules);
+    let id = find_rendered(html,tree[0..],rules[0..],0,selector);
+    if id < 0 || field_readonly(html,tree[0..],id) { return false; }
+    if !js_dispatch(id,program,storage,edits,bytes) { return false; }
+    write_stdout("ok\n");
+    return true;
+}
+
+fn live_session(scripted: bool) {
     var line: u8[>..] = [];
     pipe_line(line);
     if line.len <= 7 || !exact(line[0..7],"bundle ") { abort("expected bundle header"); }
@@ -1330,6 +1496,8 @@ fn live_session() {
     var field_bytes: u8[>..] = [];
     var text_edits: FieldEdit[>..] = [];
     var text_bytes: u8[>..] = [];
+    var program: ScriptEdit[>..] = [];
+    var script_bytes: u8[>..] = [];
     write_stdout("ready\n");
     flush_stdout();
     for count in 128 {
@@ -1351,8 +1519,15 @@ fn live_session() {
             let p = pages[history[current]];
             if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
             else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
-            else if clicking { click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]); }
-            else if setting { set_text(s[p.start..p.end],cmd[8..],text_edits,text_bytes); }
+            else if clicking {
+                if !scripted || !js_click(s[p.start..p.end],cmd[6..],program[0..],script_bytes[0..],text_edits,text_bytes) {
+                    click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]);
+                }
+            }
+            else if setting {
+                if scripted { write_stdout("unsupported\n"); }
+                else { set_text(s[p.start..p.end],cmd[8..],text_edits,text_bytes); }
+            }
             else if text_query { text_response(s[p.start..p.end],cmd[5..],text_edits[0..],text_bytes[0..]); }
             else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {
@@ -1368,6 +1543,12 @@ fn live_session() {
                 field_bytes.clear();
                 text_edits.clear();
                 text_bytes.clear();
+                program.clear();
+                script_bytes.clear();
+                if scripted {
+                    let p = pages[history[current]];
+                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes);
+                }
             }
             write_stdout("ok\n");
         }
@@ -1494,17 +1675,18 @@ fn todo_fixture() {
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--todo-fixture]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
-        if exact(o,"--session") { live_session(); return; }
+        if exact(o,"--session") { live_session(false); return; }
+        if exact(o,"--script-session") { live_session(true); return; }
         if exact(o,"--todo-fixture") { todo_fixture(); return; }
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--todo-fixture]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

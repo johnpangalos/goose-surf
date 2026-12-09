@@ -38,6 +38,17 @@ covers the seeded state; also capture the post-submit state. This is one
 working browser flow, not complete upstream or Chromium parity. The separate
 PDF and broader CDP cases must be tracked separately. Not yet passing.
 
+## Page execution: trusted-script slice
+
+An opt-in fixture mode parses a bounded inline JavaScript syntax subset:
+leaf text assignment, string concatenation, and explicit button click
+listeners. A changed script changes native screenshots without host text
+writes; default sessions and no-script controls remain inert. The callback
+implementation is narrow and synchronous. Next build generic DOM child
+creation/removal, readable input values, form submit events and cancellation,
+then a bounded offline fetch/promise path against the upstream fixture
+contract. The pinned app is still not runnable unchanged.
+
 ## Loading and execution gates
 
 A test-only Goose broker now implements the seeded todo route on local pipes.

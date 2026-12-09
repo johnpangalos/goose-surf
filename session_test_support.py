@@ -14,8 +14,8 @@ def render(html, mode="--png"):
     return subprocess.run(args, input=html, check=True, capture_output=True, timeout=5).stdout
 
 class Client:
-    def __init__(self):
-        self.p = subprocess.Popen([EXE, "--session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    def __init__(self, mode="--session"):
+        self.p = subprocess.Popen([EXE, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE)
         self.pending = b""
 

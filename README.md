@@ -135,6 +135,26 @@ This is a trusted local control protocol, not CDP; it exposes no HTTP,
 filesystem access, scripts, or arbitrary DOM mutation.
 
 
+## Trusted inline script experiment
+
+`./out/kitesurf --script-session` opts into a tiny JavaScript-syntax subset
+for trusted local bundles only. The default `--session` still ignores scripts.
+An inline classic script can assign a string literal (or a concatenation of
+literals) to `document.getElementById("id").textContent` on a supported leaf.
+It can register a zero-argument arrow function for `"click"` on an explicit
+`<button type="button">`; the body may contain the same assignments. The host
+opens/clicks/reads; it cannot set text directly in this mode. A changed script
+changes what native screenshots show without changing host bindings.
+
+Limits are eight inline scripts, 8 KiB of source, 32 assignments total, and
+192 UTF-8 bytes per value. The fixture runner compiles all eligible blocks
+before applying any load assignments. Unsupported syntax fails the session;
+external scripts, non-JavaScript script types, and inert templates are
+ignored. This is not a general JavaScript engine: no variables, loops,
+arbitrary calls, fetch, promises, or browser event bubbling. No network or
+filesystem authority is introduced. Use `python3 test-script.py` for the
+changed-source, no-script, disabled-button, negative, and exact PNG checks.
+
 ## Offline todo fixture
 
 `./out/kitesurf --todo-fixture` is a test-only companion mode for one synthetic
