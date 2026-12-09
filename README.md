@@ -187,6 +187,22 @@ count, and clears the input. `python3 test-fixture.py` verifies both native
 entry points, rejection behavior, and exact before/after screenshots. Add
 `--capture` to also keep the verified screenshots in `out/`.
 
+## Offline API with upstream response shapes
+
+`./out/kitesurf --todo-api` is separate from the stateful string fixture.
+It starts with `api-ready\n`. The exact `get /api/todos\n` command returns
+the same two `{id,title}` seed objects on every call. Send
+`postjson PATH_BYTES BODY_BYTES\n` then the exact path and JSON body with
+no separator. Only `/api/todos` and a JSON object with one string `title`
+are accepted. Success returns one `{id,title}` object, with a deterministic
+new ID starting at 3 rather than a wall-clock timestamp. It does not change
+the seed returned by GET. Replies use `json STATUS BYTE_COUNT\n` followed
+by that many JSON bytes. Invalid titles get 400; unmatched routes get 404.
+Lengths are bounded to 192 path bytes, 1280 body bytes and 192 decoded
+printable UTF-8 bytes for the title; a session takes 32 commands including
+quit. No files, HTTP, redirects, or network. Not yet wired to page scripts.
+Run `python3 test-todo-api.py` for the native protocol and response checks.
+
 ## Verification
 
 The build verifies pinned GooseW v2026.6-1 and Wtime AOT v0.9.1

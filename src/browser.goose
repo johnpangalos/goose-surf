@@ -1780,18 +1780,21 @@ fn fixture_add(tasks: FixtureTask[>..]&, storage: u8[>..]&, value: const u8[:]) 
     storage.append(value);
     tasks.push(FixtureTask{start,storage.len});
 }
+fn fixture_quote(json: u8[>..]&, value: const u8[:]) {
+    json.push(34);
+    for c in value {
+        if c == 34 || c == 92 { json.push(92); }
+        json.push(c);
+    }
+    json.push(34);
+}
 fn fixture_json(tasks: const FixtureTask[:], storage: const u8[:], status: const u8[:]) {
     var json: u8[>..] = [];
     json.push(91);
     for i in tasks.len {
         if i > 0 { json.push(44); }
-        json.push(34);
         let t = tasks[i];
-        for c in storage[t.start..t.end] {
-            if c == 34 || c == 92 { json.push(92); }
-            json.push(c);
-        }
-        json.push(34);
+        fixture_quote(json,storage[t.start..t.end]);
     }
     json.push(93);
     response_header(status,json.len);
@@ -1851,10 +1854,167 @@ fn todo_fixture() {
     abort("fixture exceeds 32 commands");
 }
 
+fn json_blank(source: const u8[:], p: i64&) {
+    while p < source.len {
+        let c = source[p];
+        if c != 32 && c != 9 && c != 10 && c != 13 { return; }
+        p += 1;
+    }
+}
+fn json_char(source: const u8[:], p: i64&, c: u8) -> bool {
+    json_blank(source,p);
+    if p == source.len || source[p] != c { return false; }
+    p += 1;
+    return true;
+}
+fn json_hex4(source: const u8[:], p: i64&) -> i64 {
+    if source.len-p < 4 { return -1; }
+    var n = 0;
+    for i in 4 {
+        let ch = lower(source[p+i]);
+        if ch >= 48 && ch <= 57 { n = n*16+(ch-48) as i64; }
+        else if ch >= 97 && ch <= 102 { n = n*16+(ch-87) as i64; }
+        else { return -1; }
+    }
+    p += 4;
+    return n;
+}
+fn json_scalar(out: u8[>..]&, n: i64) {
+    if n < 128 { out.push(n as u8); }
+    else if n < 2048 {
+        out.push((192+n/64) as u8);
+        out.push((128+n%64) as u8);
+    } else if n < 65536 {
+        out.push((224+n/4096) as u8);
+        out.push((128+n/64%64) as u8);
+        out.push((128+n%64) as u8);
+    } else {
+        out.push((240+n/262144) as u8);
+        out.push((128+n/4096%64) as u8);
+        out.push((128+n/64%64) as u8);
+        out.push((128+n%64) as u8);
+    }
+}
+fn api_json_string(source: const u8[:], p: i64&, out: u8[>..]&, max: i64) -> bool {
+    if !json_char(source,p,34) { return false; }
+    while p < source.len {
+        let ch = source[p];
+        p += 1;
+        if ch == 34 { return printable_utf8(out[0..]); }
+        if ch < 32 { return false; }
+        if ch != 92 {
+            out.push(ch);
+        } else {
+            if p == source.len { return false; }
+            let esc = source[p];
+            p += 1;
+            if esc == 34 || esc == 47 || esc == 92 { out.push(esc); }
+            else if esc == 117 {
+                var n = json_hex4(source,p);
+                if n < 0 { return false; }
+                if n >= 55296 && n <= 56319 {
+                    if p+2 > source.len || source[p] != 92 || source[p+1] != 117 { return false; }
+                    p += 2;
+                    let low = json_hex4(source,p);
+                    if low < 56320 || low > 57343 { return false; }
+                    n = 65536+(n-55296)*1024+low-56320;
+                } else if n >= 56320 && n <= 57343 { return false; }
+                json_scalar(out,n);
+            } else {
+                // Short control escapes such as newline are valid JSON,
+                // but unsupported in this single-line DOM fixture.
+                return false;
+            }
+        }
+        if out.len > max { return false; }
+    }
+    return false;
+}
+fn api_title(source: const u8[:], title: u8[>..]&) -> bool {
+    var p = 0;
+    var name: u8[>..] = [];
+    if !json_char(source,p,123) || !api_json_string(source,p,name,16) ||
+       !exact(name[0..],"title") || !json_char(source,p,58) ||
+       !api_json_string(source,p,title,192) || !json_char(source,p,125) { return false; }
+    json_blank(source,p);
+    return p == source.len;
+}
+fn api_object(out: u8[>..]&, id: i64, title: const u8[:]) {
+    out.append("{\"id\":");
+    number(out,id);
+    out.append(",\"title\":");
+    fixture_quote(out,title);
+    out.push(125);
+}
+fn api_seed(out: u8[>..]&) {
+    out.push(91);
+    api_object(out,1,"Buy milk");
+    out.push(44);
+    api_object(out,2,"Walk the dog");
+    out.push(93);
+}
+fn api_emit(status: const u8[:], content: const u8[:]) {
+    response_header(status,content.len);
+    write_stdout(content);
+}
+// Upstream-shaped, stateless GET and single-object POST on one synthetic
+// route. The pipe command encodes method/content type; no HTTP is listened on.
+fn todo_api() {
+    var line: u8[>..] = [];
+    var payload: u8[>..] = [];
+    var content: u8[>..] = [];
+    var title: u8[>..] = [];
+    var next_id = 3;
+    write_stdout("api-ready\n");
+    flush_stdout();
+    for count in 32 {
+        line.clear();
+        pipe_line(line);
+        let l = line[0..];
+        if exact(l,"quit") {
+            write_stdout("bye\n");
+            flush_stdout();
+            return;
+        }
+        if exact(l,"get /api/todos") {
+            content.clear();
+            api_seed(content);
+            api_emit("json 200",content[0..]);
+        } else if l.len >= 9 && exact(l[0..9],"postjson ") {
+            var p = 9;
+            let path_len = fixture_size(l,p,192);
+            if p == l.len { abort("missing API body length"); }
+            p += 1;
+            let body_len = fixture_size(l,p,1280);
+            if p != l.len || path_len == 0 { abort("invalid API fixture frame"); }
+            let size = path_len+body_len;
+            payload.clear();
+            if !read_stdin(payload,size) || payload.len != size { abort("truncated API fixture frame"); }
+            if !exact(payload[0..path_len],"/api/todos") {
+                api_emit("json 404","{\"error\":\"not found\"}");
+            } else {
+                title.clear();
+                if !api_title(payload[path_len..],title) {
+                    api_emit("json 400","{\"error\":\"invalid title\"}");
+                } else {
+                    content.clear();
+                    api_object(content,next_id,title[0..]);
+                    next_id += 1;
+                    api_emit("json 201",content[0..]);
+                }
+            }
+        } else {
+            api_emit("json 404","{\"error\":\"not found\"}");
+        }
+        flush_stdout();
+    }
+    abort("API fixture exceeds 32 commands");
+}
+
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture|--todo-api]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
@@ -1862,10 +2022,11 @@ fn main() {
         if exact(o,"--session") { live_session(false); return; }
         if exact(o,"--script-session") { live_session(true); return; }
         if exact(o,"--todo-fixture") { todo_fixture(); return; }
+        if exact(o,"--todo-api") { todo_api(); return; }
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture|--todo-api]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

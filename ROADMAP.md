@@ -48,9 +48,11 @@ native screenshots without host text writes; default sessions and no-script
 controls remain inert. The callback implementation is narrow and synchronous.
 Explicit and default browser form-submit buttons now dispatch a synchronous
 submit listener; preventDefault suppresses the fallback POST proposal.
-Next implement the upstream-shaped offline GET/POST object contract and a
-bounded script fetch/promise path. The pinned app is still not runnable
-unchanged.
+The separate offline API serves the upstream-shaped object contract on pipes:
+stateless seed GET, and one 201 object for a JSON title POST. Next connect
+a bounded script fetch/promise path to this broker and exercise the
+changed-source, no-script, and exactly-two-POST controls. The pinned app is
+still not runnable unchanged.
 
 ## Loading and execution gates
 
