@@ -380,12 +380,74 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
     }
     return score;
 }
-fn best_selector(s: const u8[:], r: Rule, n: Node) -> i64 {
+struct StyleCompound { start: i64, end: i64, child: bool, }
+fn style_selector(s: const u8[:], start: i64, end: i64, tree: const Node[:], id: i64) -> i64 {
+    var parts: StyleCompound[>..] = [];
+    var p = css_blank(s,start,end);
+    var child = false;
+    while p < end {
+        let first = p;
+        while p < end && (ident_byte(s[p]) || s[p] == 42 || s[p] == 35 || s[p] == 46) { p += 1; }
+        if p == first || parts.len == 8 { return -1; }
+        parts.push(StyleCompound{first,p,child});
+        var spaced = false;
+        while p < end {
+            if whitespace(s[p]) { spaced = true; p += 1; }
+            else if p+1 < end && s[p] == 47 && s[p+1] == 42 { p = comment_end(s,p,end); }
+            else { break; }
+        }
+        if p == end { break; }
+        child = s[p] == 62;
+        if child {
+            p = css_blank(s,p+1,end);
+            if p == end { return -1; }
+        } else if !spaced { return -1; }
+    }
+    if parts.len == 0 { return -1; }
+    let right = parts[parts.len-1];
+    let last_score = match_selector(s,s,right.start,right.end,tree[id]);
+    if parts.len == 1 || last_score < 0 { return last_score; }
+    var ancestors: i64[>..] = [];
+    var node = tree[id].parent;
+    while node > 0 { ancestors.push(node); node = tree[node].parent; }
+    if ancestors.len < parts.len-1 { return -1; }
+    // Track viable prefixes at the last ancestor and at any earlier ancestor.
+    // This avoids either exponential backtracking or greedy false negatives.
+    var prior: i64[>..] = [];
+    var earlier: i64[>..] = [];
+    for i in parts.len-1 { prior.push(-1); earlier.push(-1); }
+    var level = ancestors.len-1;
+    while level >= 0 {
+        var i = parts.len-2;
+        while i >= 0 {
+            let part = parts[i];
+            var left = 0;
+            if i > 0 {
+                if part.child { left = prior[i-1]; }
+                else { left = earlier[i-1]; }
+            }
+            var score = -1;
+            if left >= 0 {
+                let one = match_selector(s,s,part.start,part.end,tree[ancestors[level]]);
+                if one >= 0 { score = left+one; }
+            }
+            prior[i] = score;
+            if score >= 0 { earlier[i] = score; }
+            i -= 1;
+        }
+        level -= 1;
+    }
+    var prefix = earlier[parts.len-2];
+    if right.child { prefix = prior[parts.len-2]; }
+    if prefix < 0 { return -1; }
+    return prefix+last_score;
+}
+fn best_selector(s: const u8[:], r: Rule, tree: const Node[:], id: i64) -> i64 {
     var p = r.selector_start;
     var best = -1;
     while p < r.selector_end {
         let end = css_until(s,p,r.selector_end,44,44);
-        let score = match_selector(s,s,p,end,n);
+        let score = style_selector(s,p,end,tree,id);
         if score > best { best = score; }
         p = end+1;
     }
@@ -559,10 +621,11 @@ fn heading_tag(name: const u8[:]) -> bool {
 fn block_tag(name: const u8[:], display: i64) -> bool {
     return display == 2 || (display < 0 && (heading_tag(name) || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
 }
-fn compute_cascade(s: const u8[:], rules: const Rule[:], n: Node, st: Style) -> Cascade {
+fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
+    let n = tree[id];
     var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1};
     for r in rules {
-        let score = best_selector(s,r,n);
+        let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
     }
     if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
@@ -614,7 +677,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var display = -1;
     var background = -1;
     if n.kind == 1 {
-        let c = compute_cascade(s,rules,n,st);
+        let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
         display = c.display;
         background = c.background;
@@ -1108,7 +1171,7 @@ recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rul
     if n.kind >= 2 { return -1; }
     if n.kind == 1 {
         let name = s[n.start..n.end];
-        if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,n,Style{16,1513239,false}).display == 0 { return -1; }
+        if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,tree,id,Style{16,1513239,false}).display == 0 { return -1; }
         if match_selector(s,selector,0,selector.len,n) >= 0 { return id; }
     }
     var child = n.first;
@@ -1124,7 +1187,7 @@ recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rul
     if n.kind >= 2 { append_normalized(s[n.start..n.end],out,space,n.kind == 3); return; }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
-    let c = compute_cascade(s,rules,n,Style{16,1513239,false});
+    let c = compute_cascade(s,rules,tree,id,Style{16,1513239,false});
     if c.display == 0 { return; }
     if eq(name,"br") { space = out.len > 0; return; }
     let is_block = block_tag(name,c.display);
@@ -1337,7 +1400,7 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
     while p > 0 {
         let item = tree[p];
         if item.hidden || skip_rendered_element(html[item.start..item.end]) ||
-            compute_cascade(html,rules,item,Style{16,1513239,false}).display == 0 {
+            compute_cascade(html,rules,tree,p,Style{16,1513239,false}).display == 0 {
             write_stdout("unsupported\n"); return;
         }
         p = item.parent;
@@ -2995,7 +3058,7 @@ fn cdp_visible_with_rules(html: const u8[:], tree: const Node[:], rules: const R
     while p > 0 {
         let item = tree[p];
         if item.kind != 1 || item.hidden || skip_rendered_element(html[item.start..item.end]) ||
-            compute_cascade(html,rules[0..],item,Style{16,1513239,false}).display == 0 { return false; }
+            compute_cascade(html,rules,tree,p,Style{16,1513239,false}).display == 0 { return false; }
         p = item.parent;
     }
     return true;

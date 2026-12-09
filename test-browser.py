@@ -134,3 +134,35 @@ assert bitmap(b"<input type=password value=secret><input hidden value=secret>") 
 assert bitmap(b"<input value='" + b"A"*40 + b"'>") == bitmap(b"<input value='" + b"A"*20 + b"'>")
 assert bitmap(b"<input value='&amp;amp;'>") != bitmap(b"<input value='&amp;'>")
 print("Literal input paint, exact border pixels, clipping, and hidden inputs passed")
+
+# A nearer .branch does not satisfy the child step; the outer .branch still can.
+from pathlib import Path
+fixture = Path("fixtures/selector-chains.html").read_bytes()
+svg = ET.fromstring(run(fixture).stdout)
+styles = {t.text: (t.get("fill"), t.get("font-size")) for t in svg.findall("s:text", NS)}
+assert styles == {
+    "Deep": ("#aa1111", "30"), "Tie": ("#331177", "16"),
+    "Specific": ("#338822", "16"), "Priority": ("#ff0000", "16"),
+    "Direct": ("#0000ff", "16"), "Shown": ("#171717", "16"),
+    "Outside": ("#000000", "16"),
+}, styles
+assert sum(r.get("fill") == "#ddeeff" for r in svg.findall("s:rect", NS)) == 3
+assert bitmap(b"<style>section > p{color:red}</style><section><p>A</p></section>") == bitmap(
+    b"<section><p style='color:red'>A</p></section>"
+)
+for unsupported in (b"section >> p", b"section > > p", b"section + p", b"section p >",
+                    b"section/* comment only */p", b"* " * 8 + b"p"):
+    markup = b"<style>" + unsupported + b"{color:red}</style><section><p>A</p></section>"
+    assert check(markup)[0].get("fill") == "#171717", unsupported
+
+from session_test_support import Client, bundle, render
+with Client() as c:
+    c.send(bundle([(b"/selectors", fixture)]))
+    assert c.line() == b"ready"
+    c.command(b"open /selectors")
+    c.command(b"text #gone", b"missing")
+    c.frame(b"text #shown", b"text", b"Shown")
+    c.frame(b"snapshot", b"png", render(fixture))
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+print("CSS ancestry, specificity, malformed selectors and native session visibility passed")

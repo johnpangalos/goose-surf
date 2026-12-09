@@ -1,0 +1,25 @@
+<!doctype html>
+<style>
+  .target { color: black }
+  .outer > .branch .target { color: #a11 }
+  .outer > .target { color: blue }
+  .outer .near > .target { font-size: 30px }
+  .outer .target, #absent .target { background-color: #def }
+  .outer/* a comment */ .marker > .target { color: #481 }
+  .outer .marker .target { color: #317 }
+  #context .winner { color: red }
+  .outer .near > .winner { color: blue }
+  .outer > .gone { display: none }
+</style>
+<section class="outer" id="context">
+  <div class="branch">
+    <div><div class="branch near"><p id="deep" class="target">Deep</p></div></div>
+  </div>
+  <div class="marker"><p id="tie" class="target">Tie</p></div>
+  <div class="near"><p id="specific" class="winner" style="color:#382">Specific</p>
+  <p id="priority" class="winner">Priority</p></div>
+  <p id="direct" class="target">Direct</p>
+  <p class="gone" id="gone">Hidden</p>
+  <div><p class="gone" id="shown">Shown</p></div>
+</section>
+<p id="outside" class="target">Outside</p>

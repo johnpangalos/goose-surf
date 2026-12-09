@@ -6,6 +6,9 @@ That is an engine milestone, not a finished headless browser.
 - **Static rendering:** reference-test tree construction, cascade, inline and
   block layout, text metrics, images, scrolling, and paint order. Keep the
   deterministic native snapshot tests.
+  The CSS cascade now supports bounded descendant and direct-child chains,
+  including matching across repeated ancestor classes. The same rules
+  drive paint and control visibility in the trusted local browser.
 - **Local browsing (first slice complete):** bounded in-memory bundle sessions
   with ID-based link following, relative paths, back/forward, and deterministic
   final PNG and PPM screenshots. The live pipe protocol supports repeated
