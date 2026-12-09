@@ -200,7 +200,7 @@ with Fixture(tabs=True) as c:
     c.call("Page.navigate",{"url":"http://fixture.test/","frameId":default["targetId"],"referrerPolicy":"unsafeUrl"},code=-32601)
     c.call("Page.navigate",{"url":"http://fixture.test/","frameId":target,"referrer":"https://outside.invalid/"},code=-32601)
     c.call("Network.enable",{"maxTotalBufferSize":1000},code=-32601)
-    c.call("Runtime.evaluate",{"expression":"42"},code=-32601)
+    c.call("Runtime.evaluate",{"expression":"42"},code=-32000)
     world = "__playwright_utility_world_page@"+"a"*32
     c.call("Page.addScriptToEvaluateOnNewDocument",{"source":"42","worldName":world},code=-32601)
     c.call("Page.createIsolatedWorld",{"worldName":world,"frameId":target,"grantUniveralAccess":True},code=-32601)
@@ -402,6 +402,23 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
     status, body = broker_reply(broker,wire)
     c.resolve(posted["ticket"],status,body)
     assert [c.text(n) for n in c.query("#todos li")] == ["Clicked"]
+    read = lambda expression, **extra: c.call("Runtime.evaluate", {"expression":expression, **extra})["result"]
+    assert read(' document . querySelector( "#todos li" ) . textContent ') == {"type":"string","value":"Clicked"}
+    assert read("document.querySelectorAll('body #todos li').length") == {"type":"number","value":1}
+    assert read("document.querySelector('#title').value",returnByValue=True) == {"type":"string","value":""}
+    assert read("document.querySelector('#absent')?.textContent") == {"type":"undefined"}
+    c.call("Runtime.evaluate",{"expression":"document.querySelector('#absent').textContent"},code=-32000)
+    c.call("Runtime.evaluate",{"expression":"document.querySelector('#title').value","contextId":999},code=-32602)
+    for invalid in (
+        "document.cookie",
+        "document.querySelector('#title')",
+        "document.querySelectorAll('#todos li').length + 1",
+        "document.querySelector('input[type=text]').value",
+        "document.querySelector('#title').value = 'Injected'",
+        "document.querySelector('#title').value; fetch('/api/todos')",
+    ):
+        c.call("Runtime.evaluate",{"expression":invalid},code=-32601)
+    assert c.call("Fixture.takeRequest") == {}
     mouse("Pressed",x,y)
     c.navigate()
     get = c.call("Fixture.takeRequest")
@@ -409,4 +426,20 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
     mouse("Released",x,y)
     assert c.call("Fixture.takeRequest") == {}
     c.close()
-print("Fixture mouse: rendered geometry, input focus, matched click submits exactly once, and navigation reset passed")
+print("Fixture pointer + scalar reads: moved control, exact click submit, strict grammar, and navigation reset passed")
+
+
+large = PAGE.replace(b'<h1>Todos</h1>', b'<h1>Polish &amp; text <b>\xc5\xbc</b></h1><p id="big">' + b"x"*4097 + b'</p>')
+with Fixture(source=large,tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    assert c.call("Runtime.evaluate",{"expression":"document.querySelector('h1').textContent"}) == {
+        "result":{"type":"string","value":"Polish & text ż"}}
+    c.call("Runtime.evaluate",{"expression":"document.querySelector('#big').textContent"},code=-32000)
+    assert c.call("Runtime.evaluate",{"expression":"document.querySelectorAll('p').length"}) == {
+        "result":{"type":"number","value":2}}
+    c.close()
+print("Fixture scalar evaluation: nested decoded text, UTF-8, strict result limit and survival passed")

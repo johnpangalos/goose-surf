@@ -334,8 +334,11 @@ and buttons, bounded text insertion into the focused input, and Enter on
 a supported fixture button. A primary mouse click can focus a rendered input
 or activate painted button text. Coordinates are integer pixels within the
 800×600 fixture viewport; drag, wheel, and pointer listeners are unsupported.
-No mode opens a WebSocket. Playwright locators,
-general JavaScript, and live websites are not supported.
+The same mode accepts read-only CDP `Runtime.evaluate` for a small expression
+grammar: `document.querySelector("...").textContent`, plain-input `.value`,
+and `document.querySelectorAll("...").length`. Optional chaining is supported
+on the single-node read. Results are scalars; no remote objects, statements,
+automatic Playwright locators, live websites, or WebSocket server.
 
 ## Verification
 

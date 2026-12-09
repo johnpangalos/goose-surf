@@ -2924,31 +2924,35 @@ fn cdp_dom_selector(s: const u8[:], parts: DomCompound[>..]&) -> bool {
     }
     return parts.len > 0;
 }
+fn cdp_dom_next(tree: const Node[:], scope: i64, i: i64) -> i64 {
+    if tree[i].first >= 0 { return tree[i].first; }
+    var a = i;
+    while a != scope && tree[a].next < 0 { a = tree[a].parent; }
+    if a != scope { return tree[a].next; }
+    return -1;
+}
+fn cdp_dom_matches(html: const u8[:], tree: const Node[:], seen: i64, s: const u8[:], parts: const DomCompound[:]) -> bool {
+    if tree[seen].kind != 1 { return false; }
+    let last = parts[parts.len-1];
+    if match_selector(html,s,last.start,last.end,tree[seen]) < 0 { return false; }
+    var part = parts.len-2;
+    var a = tree[seen].parent;
+    while part >= 0 && a > 0 {
+        let piece = parts[part];
+        if match_selector(html,s,piece.start,piece.end,tree[a]) >= 0 { part -= 1; }
+        a = tree[a].parent;
+    }
+    return part < 0;
+}
 fn cdp_dom_query(html: const u8[:], tree: const Node[:], scope: i64, base: i64, s: const u8[:], parts: const DomCompound[:], all: bool, out: u8[>..]&) {
     if all { out.append("{\"nodeIds\":["); }
     else { out.append("{\"nodeId\":"); }
     var count = 0;
     var i = tree[scope].first;
     while i >= 0 {
-        var next = tree[i].first;
-        if next < 0 {
-            var a = i;
-            while a != scope && tree[a].next < 0 { a = tree[a].parent; }
-            if a != scope { next = tree[a].next; }
-        }
         let seen = i;
-        i = next;
-        if tree[seen].kind != 1 { continue; }
-        let last = parts[parts.len-1];
-        if match_selector(html,s,last.start,last.end,tree[seen]) < 0 { continue; }
-        var part = parts.len-2;
-        var a = tree[seen].parent;
-        while part >= 0 && a > 0 {
-            let piece = parts[part];
-            if match_selector(html,s,piece.start,piece.end,tree[a]) >= 0 { part -= 1; }
-            a = tree[a].parent;
-        }
-        if part >= 0 { continue; }
+        i = cdp_dom_next(tree,scope,i);
+        if !cdp_dom_matches(html,tree,seen,s,parts) { continue; }
         if count > 0 { out.push(44); }
         number(out,base+seen+1);
         count += 1;
@@ -3148,8 +3152,8 @@ fn cdp_close_target(target: CdpTarget, discover: bool) {
         write_stdout(event[0..]);
     }
 }
-// No JavaScript evaluator is exposed. These notices identify the committed
-// fixture document to a CDP client without exposing a remote object.
+// These notices identify the committed fixture document to a CDP client.
+// The bounded read-only evaluator never creates remote objects.
 fn cdp_runtime_notice(session: const u8[:], frame: const u8[:], target: CdpTarget, clear: bool) {
     var event: u8[>..] = [];
     if clear { event.append("{\"method\":\"Runtime.executionContextsCleared\",\"params\":{},\"sessionId\":"); }
@@ -3287,6 +3291,104 @@ fn cdp_fixture_mouse(params: const u8[:], pf: const CdpField[:], pn: const u8[:]
     }
     return phase;
 }
+// Parse the tiny trusted expression grammar without executing arbitrary JS.
+// Result statuses: 1 scalar, 0 outside grammar, -1 too large/invalid value.
+fn cdp_eval_token(source: const u8[:], p: i64&, token: const u8[:]) -> bool {
+    let q = blank(source,p,source.len);
+    if q+token.len > source.len || !exact(source[q..q+token.len],token) { return false; }
+    p = q+token.len;
+    return true;
+}
+fn cdp_eval_selector(source: const u8[:], p: i64&, selector: u8[>..]&) -> bool {
+    p = blank(source,p,source.len);
+    if p == source.len || (source[p] != 34 && source[p] != 39) { return false; }
+    let quote = source[p];
+    p += 1;
+    while p < source.len {
+        let c = source[p];
+        p += 1;
+        if c == quote { return true; }
+        // The CSS subset contains no string tokens or escapes.
+        if c == 92 || c < 32 || selector.len == 128 { return false; }
+        selector.push(c);
+    }
+    return false;
+}
+fn cdp_eval_text(html: const u8[:], tree: const Node[:], scope: i64, result: u8[>..]&) -> bool {
+    var i = tree[scope].first;
+    while i >= 0 {
+        let n = tree[i];
+        if n.kind == 2 || n.kind == 3 {
+            let parent = tree[n.parent];
+            let literal = n.kind == 3 || (parent.kind == 1 &&
+                (eq(html[parent.start..parent.end],"script") || eq(html[parent.start..parent.end],"style")));
+            let raw = html[n.start..n.end];
+            if literal {
+                if result.len+raw.len > 4096 { return false; }
+                result.append(raw);
+            } else {
+                var j = 0;
+                while j < raw.len {
+                    j += decode_text_byte(raw,j,result);
+                    if result.len > 4096 { return false; }
+                }
+            }
+        }
+        i = cdp_dom_next(tree,scope,i);
+    }
+    return true;
+}
+fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) -> i64 {
+    var p = 0;
+    if !cdp_eval_token(expression,p,"document") || !cdp_eval_token(expression,p,".") { return 0; }
+    let all = cdp_eval_token(expression,p,"querySelectorAll");
+    if !all && !cdp_eval_token(expression,p,"querySelector") { return 0; }
+    var selector: u8[>..] = [];
+    if !cdp_eval_token(expression,p,"(") || !cdp_eval_selector(expression,p,selector) ||
+       !cdp_eval_token(expression,p,")") { return 0; }
+    let optional = !all && cdp_eval_token(expression,p,"?.");
+    if !optional && !cdp_eval_token(expression,p,".") { return 0; }
+    var value = false;
+    if all {
+        if !cdp_eval_token(expression,p,"length") { return 0; }
+    } else {
+        value = cdp_eval_token(expression,p,"value");
+        if !value && !cdp_eval_token(expression,p,"textContent") { return 0; }
+    }
+    if blank(expression,p,expression.len) != expression.len { return 0; }
+    var parts: DomCompound[>..] = [];
+    if !cdp_dom_selector(selector[0..],parts) { return 0; }
+    var i = tab.tree[0].first;
+    var count = 0;
+    var matched = -1;
+    while i >= 0 {
+        if cdp_dom_matches(tab.source[0..],tab.tree[0..],i,selector[0..],parts[0..]) {
+            if !all { matched = i; break; }
+            count += 1;
+        }
+        i = cdp_dom_next(tab.tree[0..],0,i);
+    }
+    if all {
+        result.append("{\"result\":{\"type\":\"number\",\"value\":");
+        number(result,count);
+        result.append("}}");
+    } else if matched < 0 {
+        if !optional { return -1; }
+        result.append("{\"result\":{\"type\":\"undefined\"}}");
+    } else {
+        var str: u8[>..] = [];
+        if value {
+            let n = tab.tree[matched];
+            if !plain_input(tab.source[0..],n) { return -1; }
+            append_field_value(tab.source[0..],n,tab.edits[0..],tab.field_bytes[0..],field_slot(tab.edits[0..],matched),str);
+            if str.len > 4096 { return -1; }
+        } else if !cdp_eval_text(tab.source[0..],tab.tree[0..],matched,str) { return -1; }
+        result.append("{\"result\":{\"type\":\"string\",\"value\":");
+        cdp_dom_string(result,str[0..]);
+        result.append("}}");
+    }
+    return 1;
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
@@ -3298,7 +3400,8 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
              exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") ||
-             exact(m,"Page.captureScreenshot") || exact(m,"Page.getFrameTree")) {
+             exact(m,"Page.captureScreenshot") || exact(m,"Page.getFrameTree") ||
+             (tabs && exact(m,"Runtime.evaluate"))) {
             cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
         }
     }
@@ -3336,6 +3439,24 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         // This fixture has no inspector diagnostics, external I/O, or console
         // events. Subscribing to these empty streams creates no capability.
         cdp_ok(id,sess,"{}");
+    } else if tabs && exact(m,"Runtime.evaluate") {
+        var expression: u8[>..] = [];
+        if !cdp_string(params,cdp_field(pf,pn,"expression"),expression) {
+            cdp_error(id,sess,32602,"Invalid fixture expression"); return;
+        }
+        for f in pf {
+            let k = pn[f.key_start..f.key_end];
+            if exact(k,"expression") { continue; }
+            if exact(k,"returnByValue") && cdp_flag(params,f) == 1 { continue; }
+            if exact(k,"contextId") && cdp_id_value(params,f) == target.serial*256+target.navigation+1 { continue; }
+            cdp_error(id,sess,32602,"Unsupported fixture evaluation parameter"); return;
+        }
+        if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
+        var result: u8[>..] = [];
+        let status = cdp_eval_readonly(expression[0..],tab,result);
+        if status == 0 { cdp_error(id,sess,32601,"Unsupported read-only fixture expression"); return; }
+        if status < 0 { cdp_error(id,sess,32000,"Unavailable or oversized fixture value"); return; }
+        cdp_ok(id,sess,result[0..]);
     } else if tabs && pf.len == 0 && exact(m,"Runtime.enable") {
         let notice = !target.runtime_enabled;
         target.runtime_enabled = true;

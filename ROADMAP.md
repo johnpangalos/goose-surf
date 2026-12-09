@@ -178,7 +178,11 @@ observers cannot send input.
 The two-tab transport publishes auto-attach notifications before acknowledging
 startup/creation, matching the reference client ordering even when pipe
 reads split between messages.
-External URLs and page evaluation remain refused. This does not pass the upstream locator test:
-the fixture reports lifecycle and document identity, but there is no
-general evaluation, isolated-world execution, remote object support, or
-WebSocket server. No test transport response is fabricated by the adapter.
+The two-tab mode parses a bounded set of read-only `Runtime.evaluate`
+expressions against its own DOM and live input state. Tests read nested text,
+input value, and selector counts, including through an unmodified Playwright
+CDP session. Invalid selectors, writes, arbitrary calls, and results over 4
+KiB are rejected. External URLs are refused. This does not pass the upstream
+locator test: there is no general evaluation, isolated-world execution,
+remote object support, or WebSocket server. No test transport response is
+fabricated by the adapter.
