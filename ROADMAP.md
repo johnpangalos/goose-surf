@@ -42,12 +42,13 @@ PDF and broader CDP cases must be tracked separately. Not yet passing.
 
 An opt-in fixture mode parses a bounded inline JavaScript syntax subset:
 leaf text assignment, string concatenation, and explicit button click
-listeners. A changed script changes native screenshots without host text
-writes; default sessions and no-script controls remain inert. The callback
-implementation is narrow and synchronous. Next build generic DOM child
-creation/removal, readable input values, form submit events and cancellation,
-then a bounded offline fetch/promise path against the upstream fixture
-contract. The pinned app is still not runnable unchanged.
+listeners. It now inserts list-item nodes with literal text, reads direct
+child counts, and reads or clears a text input. A changed script changes
+native screenshots without host text writes; default sessions and no-script
+controls remain inert. The callback implementation is narrow and synchronous.
+Next add form submit events and cancellation, then a bounded offline
+fetch/promise path against the upstream fixture contract. The pinned app is
+still not runnable unchanged.
 
 ## Loading and execution gates
 

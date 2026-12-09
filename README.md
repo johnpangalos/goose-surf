@@ -142,18 +142,24 @@ for trusted local bundles only. The default `--session` still ignores scripts.
 An inline classic script can assign a string literal (or a concatenation of
 literals) to `document.getElementById("id").textContent` on a supported leaf.
 It can register a zero-argument arrow function for `"click"` on an explicit
-`<button type="button">`; the body may contain the same assignments. The host
-opens/clicks/reads; it cannot set text directly in this mode. A changed script
-changes what native screenshots show without changing host bindings.
+`<button type="button">`. On load or in a handler, code may read or set a
+plain text input's `.value`, read an element's `.children.length`, and append
+an actual list item to an existing `ul` or `ol`:
+`list.append(Object.assign(document.createElement("li"), {textContent: value}));`
+Here `list` must be a direct `document.getElementById(...)` expression, and
+`value` is a literal string, input read, or child count, optionally followed
+by literal suffixes. Appended text is literal and is not parsed as HTML.
+The test client opens/clicks/reads; it cannot set text directly in this mode.
 
-Limits are eight inline scripts, 8 KiB of source, 32 assignments total, and
-192 UTF-8 bytes per value. The fixture runner compiles all eligible blocks
-before applying any load assignments. Unsupported syntax fails the session;
-external scripts, non-JavaScript script types, and inert templates are
-ignored. This is not a general JavaScript engine: no variables, loops,
-arbitrary calls, fetch, promises, or browser event bubbling. No network or
-filesystem authority is introduced. Use `python3 test-script.py` for the
-changed-source, no-script, disabled-button, negative, and exact PNG checks.
+Limits are eight inline scripts, 8 KiB of source, 32 operations, 32 added
+list items and 192 UTF-8 bytes per value. The fixture runner compiles all
+eligible blocks before applying load operations. Unsupported syntax fails the
+session; external scripts, non-JavaScript script types, and inert templates
+are ignored. This is not a general JavaScript engine: no variable declarations,
+loops, arbitrary calls, fetch, promises, or bubbling. No network or filesystem
+authority is introduced. Run `python3 test-script.py` and
+`python3 test-script-dom.py` for script-owned text and list changes, subsequent
+input clearing, exact PNGs, negative controls and limits.
 
 ## Offline todo fixture
 

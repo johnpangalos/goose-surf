@@ -1,7 +1,7 @@
 import os;
 
 struct Node {
-    kind: i64, // 0 root, 1 element, 2 text
+    kind: i64, // 0 root, 1 element, 2 HTML text, 3 literal text
     parent: i64,
     first: i64,
     last: i64,
@@ -590,6 +590,12 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
 recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false); return; }
+    if n.kind == 3 {
+        let start = literals.len;
+        literals.append(s[n.start..n.end]);
+        collect_text(paint,literals[0..],start,literals.len,p,inherited,word,true);
+        return;
+    }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
     var st = inherited;
@@ -830,11 +836,21 @@ fn document_styles(html: const u8[:], tree: const Node[:], rules: Rule[>..]&) {
 }
 fn render_page(html: const u8[:], format: i64) {
     var edits: FieldEdit[>..] = [];
-    render_with_edits(html,format,edits[0..],"",edits[0..],"");
+    var rows: DynamicRow[>..] = [];
+    render_with_edits(html,format,edits[0..],"",edits[0..],"",rows[0..],"");
 }
-fn render_with_edits(html: const u8[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
+fn render_with_edits(source: const u8[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], rows: const DynamicRow[:], row_bytes: const u8[:]) {
     var tree: Node[>..] = [];
-    parse(html,tree);
+    var combined: u8[>..] = [];
+    parse(source,tree);
+    if rows.len > 0 {
+        attach_rows(source,tree,rows,row_bytes,combined);
+        render_dom(combined[0..],tree[0..],format,edits,field_bytes,text_edits,text_bytes);
+        return;
+    }
+    render_dom(source,tree[0..],format,edits,field_bytes,text_edits,text_bytes);
+}
+fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
     var p = Paint{24,48,0,0};
     var paint: PaintOp[>..] = [];
     var rules: Rule[>..] = [];
@@ -1058,7 +1074,7 @@ fn title_response(html: const u8[:]) {
 // Text lookup uses the same display cascade and inert subtree checks as paint.
 recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, selector: const u8[:]) -> i64 {
     let n = tree[id];
-    if n.kind == 2 { return -1; }
+    if n.kind >= 2 { return -1; }
     if n.kind == 1 {
         let name = s[n.start..n.end];
         if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,n,Style{16,1513239,false}).display == 0 { return -1; }
@@ -1074,7 +1090,7 @@ recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rul
 }
 recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&, edits: const FieldEdit[:], bytes: const u8[:]) {
     let n = tree[id];
-    if n.kind == 2 { append_normalized(s[n.start..n.end],out,space,false); return; }
+    if n.kind >= 2 { append_normalized(s[n.start..n.end],out,space,n.kind == 3); return; }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
     let c = compute_cascade(s,rules,n,Style{16,1513239,false});
@@ -1095,10 +1111,19 @@ recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rul
     }
     if is_block { space = out.len > 0; }
 }
-fn text_response(html: const u8[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
+fn text_response(source: const u8[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:], rows: const DynamicRow[:], row_bytes: const u8[:]) {
     var tree: Node[>..] = [];
+    var combined: u8[>..] = [];
+    parse(source,tree);
+    if rows.len > 0 {
+        attach_rows(source,tree,rows,row_bytes,combined);
+        text_dom(combined[0..],tree[0..],selector,edits,bytes);
+        return;
+    }
+    text_dom(source,tree[0..],selector,edits,bytes);
+}
+fn text_dom(html: const u8[:], tree: const Node[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
     var rules: Rule[>..] = [];
-    parse(html,tree);
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
     if id < 0 { write_stdout("missing\n"); return; }
@@ -1325,6 +1350,29 @@ struct ScriptEdit {
     target: i64,
     start: i64,
     end: i64,
+    kind: i64, // 0 leaf text, 1 append li, 2 input value.
+    read_kind: i64, // 0 literal, 1 input value, 2 child count.
+    from: i64,
+}
+struct DynamicRow {
+    parent: i64,
+    start: i64,
+    end: i64,
+}
+fn attach_rows(html: const u8[:], tree: Node[>..]&, rows: const DynamicRow[:], bytes: const u8[:], source: u8[>..]&) {
+    // Append ranges, not markup. Retain all original node indices and CSS
+    // offsets, and never feed dynamic text back to the HTML tokenizer.
+    source.append(html);
+    let tag = source.len;
+    source.append("li");
+    let payload = source.len;
+    source.append(bytes);
+    for row in rows {
+        let child = append_node(tree,make_node(1,row.parent,tag,tag+2));
+        if row.end > row.start {
+            append_node(tree,make_node(3,child,payload+row.start,payload+row.end));
+        }
+    }
 }
 fn js_space(source: const u8[:], p: i64&) {
     while p < source.len && whitespace(source[p]) { p += 1; }
@@ -1381,17 +1429,73 @@ fn js_element(html: const u8[:], tree: const Node[:], source: const u8[:], p: i6
     abort("fixture script element not found");
     return -1;
 }
-fn js_assignment(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, target: i64, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
-    if !editable_text_node(html,tree,target) { abort("fixture script target is not a text leaf"); }
+fn js_value(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, target: i64, trigger: i64, kind: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
     if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
-    js_expect(source,p,"=");
+    if kind == 1 { js_expect(source,p,":"); }
+    else { js_expect(source,p,"="); }
     var text: u8[>..] = [];
-    js_string(source,p,text);
+    var from = -1;
+    var read_kind = 0;
+    js_space(source,p);
+    if p < source.len && (source[p] == 34 || source[p] == 39) {
+        js_string(source,p,text);
+    } else {
+        from = js_element(html,tree,source,p);
+        js_expect(source,p,".");
+        if js_match(source,p,"value") {
+            if !plain_input(html,tree[from]) { abort("fixture script value requires a plain text input"); }
+            read_kind = 1;
+        } else {
+            js_expect(source,p,"children");
+            js_expect(source,p,".");
+            js_expect(source,p,"length");
+            read_kind = 2;
+        }
+    }
     while js_match(source,p,"+") { js_string(source,p,text); }
+    if kind == 1 {
+        js_expect(source,p,"}");
+        js_expect(source,p,")");
+        js_expect(source,p,")");
+    }
     js_expect(source,p,";");
     let start = storage.len;
     storage.append(text[0..]);
-    program.push(ScriptEdit{trigger,target,start,storage.len});
+    program.push(ScriptEdit{trigger,target,start,storage.len,kind,read_kind,from});
+}
+fn js_property(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, target: i64, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    if js_match(source,p,"textContent") {
+        if !editable_text_node(html,tree,target) { abort("fixture script target is not a text leaf"); }
+        js_value(html,tree,source,p,target,trigger,0,program,storage);
+    } else if js_match(source,p,"append") {
+        let n = tree[target];
+        if !eq(html[n.start..n.end],"ul") && !eq(html[n.start..n.end],"ol") {
+            abort("fixture script append requires ul or ol");
+        }
+        js_expect(source,p,"(");
+        js_expect(source,p,"Object");
+        js_expect(source,p,".");
+        js_expect(source,p,"assign");
+        js_expect(source,p,"(");
+        js_expect(source,p,"document");
+        js_expect(source,p,".");
+        js_expect(source,p,"createElement");
+        js_expect(source,p,"(");
+        var tag: u8[>..] = [];
+        js_string(source,p,tag);
+        if !eq(tag[0..],"li") { abort("fixture script can only create li"); }
+        js_expect(source,p,")");
+        js_expect(source,p,",");
+        js_expect(source,p,"{");
+        js_expect(source,p,"textContent");
+        js_value(html,tree,source,p,target,trigger,1,program,storage);
+    } else {
+        js_expect(source,p,"value");
+        if !plain_input(html,tree[target]) || field_readonly(html,tree,target) {
+            abort("fixture script value target is not editable");
+        }
+        js_value(html,tree,source,p,target,trigger,2,program,storage);
+    }
 }
 fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&) {
     var p = 0;
@@ -1400,10 +1504,9 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
         if p == source.len { return; }
         let target = js_element(html,tree,source,p);
         js_expect(source,p,".");
-        if js_match(source,p,"textContent") {
-            js_assignment(html,tree,source,p,target,-1,program,storage);
+        if !js_match(source,p,"addEventListener") {
+            js_property(html,tree,source,p,target,-1,program,storage);
         } else {
-            js_expect(source,p,"addEventListener");
             let button = tree[target];
             if !eq(html[button.start..button.end],"button") || button.type_start < 0 ||
                !eq(html[button.type_start..button.type_end],"button") {
@@ -1422,8 +1525,7 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
             while !js_match(source,p,"}") {
                 let item = js_element(html,tree,source,p);
                 js_expect(source,p,".");
-                js_expect(source,p,"textContent");
-                js_assignment(html,tree,source,p,item,target,program,storage);
+                js_property(html,tree,source,p,item,target,program,storage);
             }
             if program.len == first { abort("empty fixture script handler"); }
             js_expect(source,p,")");
@@ -1431,18 +1533,41 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
         }
     }
 }
-fn js_dispatch(trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) -> bool {
+fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> bool {
     var handled = false;
     for op in program {
         if op.trigger != trigger { continue; }
-        if !apply_leaf_text(op.target,storage[op.start..op.end],edits,bytes) {
-            abort("fixture script edit budget exceeded");
+        var value: u8[>..] = [];
+        if op.read_kind == 1 {
+            append_field_value(html,tree[op.from],fields[0..],field_bytes[0..],field_slot(fields[0..],op.from),value);
+        } else if op.read_kind == 2 {
+            var count = 0;
+            var child = tree[op.from].first;
+            while child >= 0 {
+                if tree[child].kind == 1 { count += 1; }
+                child = tree[child].next;
+            }
+            for row in rows { if row.parent == op.from { count += 1; } }
+            number(value,count);
+        }
+        if value.len+op.end-op.start > 192 { abort("fixture script text budget exceeded"); }
+        value.append(storage[op.start..op.end]);
+        if !printable_utf8(value[0..]) { abort("invalid fixture script text"); }
+        if op.kind == 1 {
+            if rows.len >= 32 || tree.len+2*(rows.len+1) > 8192 { abort("fixture script node budget exceeded"); }
+            let start = row_bytes.len;
+            row_bytes.append(value[0..]);
+            rows.push(DynamicRow{op.target,start,row_bytes.len});
+        } else if op.kind == 2 {
+            if !apply_leaf_text(op.target,value[0..],fields,field_bytes) { abort("fixture script edit budget exceeded"); }
+        } else {
+            if !apply_leaf_text(op.target,value[0..],edits,bytes) { abort("fixture script edit budget exceeded"); }
         }
         handled = true;
     }
     return handled;
 }
-fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&) {
+fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var total = 0;
@@ -1459,9 +1584,9 @@ fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, 
         js_compile(html,tree[0..],html[body.start..body.end],program,storage);
     }
     // Parse all blocks before running any load operation.
-    js_dispatch(-1,program[0..],storage[0..],edits,bytes);
+    js_dispatch(html,tree[0..],-1,program[0..],storage[0..],edits,bytes,fields,field_bytes,rows,row_bytes);
 }
-fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) -> bool {
+fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> bool {
     if program.len == 0 { return false; }
     var tree: Node[>..] = [];
     var rules: Rule[>..] = [];
@@ -1469,7 +1594,7 @@ fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
     if id < 0 || field_readonly(html,tree[0..],id) { return false; }
-    if !js_dispatch(id,program,storage,edits,bytes) { return false; }
+    if !js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes) { return false; }
     write_stdout("ok\n");
     return true;
 }
@@ -1498,6 +1623,8 @@ fn live_session(scripted: bool) {
     var text_bytes: u8[>..] = [];
     var program: ScriptEdit[>..] = [];
     var script_bytes: u8[>..] = [];
+    var rows: DynamicRow[>..] = [];
+    var row_bytes: u8[>..] = [];
     write_stdout("ready\n");
     flush_stdout();
     for count in 128 {
@@ -1520,7 +1647,7 @@ fn live_session(scripted: bool) {
             if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
             else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
             else if clicking {
-                if !scripted || !js_click(s[p.start..p.end],cmd[6..],program[0..],script_bytes[0..],text_edits,text_bytes) {
+                if !scripted || !js_click(s[p.start..p.end],cmd[6..],program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes) {
                     click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]);
                 }
             }
@@ -1528,12 +1655,12 @@ fn live_session(scripted: bool) {
                 if scripted { write_stdout("unsupported\n"); }
                 else { set_text(s[p.start..p.end],cmd[8..],text_edits,text_bytes); }
             }
-            else if text_query { text_response(s[p.start..p.end],cmd[5..],text_edits[0..],text_bytes[0..]); }
+            else if text_query { text_response(s[p.start..p.end],cmd[5..],text_edits[0..],text_bytes[0..],rows[0..],row_bytes[0..]); }
             else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {
                 snapshots += 1;
                 if snapshots > 16 { abort("session exceeds 16 snapshots"); }
-                render_with_edits(s[p.start..p.end],3,edits[0..],field_bytes[0..],text_edits[0..],text_bytes[0..]);
+                render_with_edits(s[p.start..p.end],3,edits[0..],field_bytes[0..],text_edits[0..],text_bytes[0..],rows[0..],row_bytes[0..]);
             }
         } else {
             let previous = current;
@@ -1545,9 +1672,11 @@ fn live_session(scripted: bool) {
                 text_bytes.clear();
                 program.clear();
                 script_bytes.clear();
+                rows.clear();
+                row_bytes.clear();
                 if scripted {
                     let p = pages[history[current]];
-                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes);
+                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes);
                 }
             }
             write_stdout("ok\n");
