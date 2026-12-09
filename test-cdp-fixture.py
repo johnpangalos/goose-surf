@@ -162,3 +162,65 @@ for bad, error in [
     assert r.returncode != 0 and error in r.stderr
 
 print("Native offline CDP fixture: discovery, target/session lifecycle, read-only DOM, stale nodes, exact PNG, request validation and bounds passed")
+
+# Browser-level argument shape taken from the pinned Playwright trace.
+auto = {"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True}
+with Cdp() as c:
+    for bad in [{**auto,"flatten":False},{**auto,"filter":[]},
+                {**auto,"waitForDebuggerOnStart":"true"},{**auto,"autoAttach":False}]:
+        c.error(-32602,"Target.setAutoAttach",bad)
+    assert c.ok("Target.setAutoAttach",auto) == {}
+    target = c.ok("Target.createTarget",{"url":"about:blank"})["targetId"]
+    attached = c.msg()
+    assert attached["method"] == "Target.attachedToTarget"
+    sess, info = attached["params"]["sessionId"], attached["params"]["targetInfo"]
+    assert attached["params"]["waitingForDebugger"] is True
+    assert (info["targetId"],info["url"],info["attached"]) == (target,"about:blank",True)
+    assert c.ok("Target.getTargetInfo") == {"targetInfo":info}
+    assert c.ok("Target.getTargetInfo",session=sess) == {"targetInfo":info}
+    assert c.ok("Target.getTargetInfo",{"targetId":target}) == {"targetInfo":info}
+    c.error(-32000,"Target.setAutoAttach",auto)
+    c.error(-32602,"Target.attachToTarget",{"targetId":target,"flatten":True})
+    c.error(-32000,"Page.navigate",{"url":"http://fixture.test/"},sess)
+    c.error(-32601,"Runtime.evaluate",{"expression":"42"},sess)
+    c.error(-32601,"Page.addScriptToEvaluateOnNewDocument",{"source":"42"},sess)
+    c.error(-32602,"Page.setLifecycleEventsEnabled",{"enabled":1},sess)
+    assert c.ok("Page.enable",session=sess) == {}
+    frame = c.ok("Page.getFrameTree",session=sess)["frameTree"]["frame"]
+    assert frame["id"] == "fixture-frame" and frame["url"] == "about:blank"
+    assert c.ok("Page.setLifecycleEventsEnabled",{"enabled":True},sess) == {}
+    for name in ("commit","DOMContentLoaded","load"):
+        event = c.msg()
+        assert event["method"] == "Page.lifecycleEvent" and event["sessionId"] == sess
+        assert (event["params"]["name"],event["params"]["loaderId"],event["params"]["frameId"]) == (
+            name,frame["loaderId"],frame["id"])
+    assert c.ok("Page.setLifecycleEventsEnabled",{"enabled":True},sess) == {}
+    assert c.ok("Runtime.runIfWaitingForDebugger",session=sess) == {}
+    for _ in range(2):
+        c.error(-32601,"Page.navigate",{"url":"https://example.test/"},sess)
+        nav = c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+        assert nav["frameId"] == frame["id"] and nav["loaderId"] != frame["loaderId"]
+        expected = ["Page.lifecycleEvent","Page.frameNavigated","Page.lifecycleEvent",
+                    "Page.domContentEventFired","Page.lifecycleEvent","Page.loadEventFired"]
+        events = [c.msg() for _ in expected]
+        assert [e["method"] for e in events] == expected
+        assert all(e["sessionId"] == sess for e in events)
+        for i,name in [(0,"init"),(2,"DOMContentLoaded"),(4,"load")]:
+            assert (events[i]["params"]["name"],events[i]["params"]["loaderId"]) == (name,nav["loaderId"])
+        frame = c.ok("Page.getFrameTree",session=sess)["frameTree"]["frame"]
+        assert frame == events[1]["params"]["frame"]
+        assert (frame["url"],frame["loaderId"]) == ("http://fixture.test/",nav["loaderId"])
+    assert c.ok("Page.setLifecycleEventsEnabled",{"enabled":False},sess) == {}
+    c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+    assert c.msg()["method"] == "Page.loadEventFired"
+    i = c.request("Target.closeTarget",{"targetId":target})
+    assert c.msg()["params"]["sessionId"] == sess
+    assert c.msg() == {"id":i,"result":{"success":True}}
+    assert c.ok("Target.setAutoAttach",{**auto,"waitForDebuggerOnStart":False}) == {}
+    replacement = c.ok("Target.createTarget",{"url":"about:blank"})["targetId"]
+    params = c.msg()["params"]
+    assert replacement != target and params["sessionId"] != sess and not params["waitingForDebugger"]
+    c.error(-32001,"Page.getFrameTree",session=sess)
+    assert c.ok("Page.getFrameTree",session=params["sessionId"])["frameTree"]["frame"]["url"] == "about:blank"
+    assert c.ok("Browser.close") == {}
+print("Native offline CDP startup: strict flattened auto-attach, pause/resume, frame/loader identity and opt-in lifecycle ordering passed")

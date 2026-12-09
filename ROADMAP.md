@@ -138,3 +138,10 @@ locator tests, which need safe runtime and remote object semantics. The
 reference run is not evidence that Playwright can connect to Kitesurf.
 Keep Kitesurf off sockets and untrusted inputs until isolation and allowlist
 tests pass.
+
+The offline pipe fixture now runs the trace-shaped flattened auto-attach
+request for one explicitly created blank target, supports target/frame lookups
+and a real pause/resume gate, and emits opt-in lifecycle events with a new loader
+ID on every navigation. The tests replay the pinned client's parameter shapes,
+not the client itself. An automatically opened default page, multiple concurrent
+targets, the transport, and real JavaScript execution remain unimplemented.

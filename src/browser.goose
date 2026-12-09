@@ -2748,7 +2748,14 @@ fn cdp_target_info(target_id: const u8[:], loaded: bool, attached: bool, out: u8
     if attached { out.append("true"); } else { out.append("false"); }
     out.append(",\"canAccessOpener\":false}");
 }
-fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, session: const u8[:]) {
+fn cdp_target_result(id: i64, session: const u8[:], target_id: const u8[:], loaded: bool, attached: bool) {
+    var result: u8[>..] = [];
+    result.append("{\"targetInfo\":");
+    cdp_target_info(target_id,loaded,attached,result);
+    result.push(125);
+    cdp_ok(id,session,result[0..]);
+}
+fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, session: const u8[:], waiting: bool) {
     var out: u8[>..] = [];
     out.append("{\"method\":");
     fixture_quote(out,event);
@@ -2756,7 +2763,8 @@ fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, at
     if session.len > 0 {
         out.append("\"sessionId\":");
         fixture_quote(out,session);
-        out.append(",\"waitingForDebugger\":false,");
+        if waiting { out.append(",\"waitingForDebugger\":true,"); }
+        else { out.append(",\"waitingForDebugger\":false,"); }
     }
     out.append("\"targetInfo\":");
     cdp_target_info(target_id,loaded,attached,out);
@@ -2983,6 +2991,44 @@ fn cdp_fixture_click_allowed(html: const u8[:], tree: const Node[:], id: i64, pr
     for op in program { if op.trigger == -2-form && op.kind == 3 { return true; } }
     return false;
 }
+fn cdp_flag(s: const u8[:], field: CdpField) -> i64 {
+    if field.start >= 0 {
+        if exact(s[field.start..field.end],"true") { return 1; }
+        if exact(s[field.start..field.end],"false") { return 0; }
+    }
+    return -1;
+}
+fn cdp_frame_info(loaded: bool, loader: const u8[:], out: u8[>..]&) {
+    out.append("{\"id\":\"fixture-frame\",\"mimeType\":\"text/html\",\"loaderId\":");
+    fixture_quote(out,loader);
+    if loaded { out.append(",\"url\":\"http://fixture.test/\",\"securityOrigin\":\"http://fixture.test\"}"); }
+    else { out.append(",\"url\":\"about:blank\",\"securityOrigin\":\"://\"}"); }
+}
+fn cdp_page_event(method: const u8[:], session: const u8[:], loader: const u8[:], name: const u8[:], tick: i64) {
+    var out: u8[>..] = [];
+    out.append("{\"method\":");
+    fixture_quote(out,method);
+    out.append(",\"sessionId\":");
+    fixture_quote(out,session);
+    out.append(",\"params\":{");
+    if exact(method,"Page.frameNavigated") {
+        out.append("\"frame\":");
+        cdp_frame_info(true,loader,out);
+        out.append(",\"type\":\"Navigation\"");
+    } else {
+        if name.len > 0 {
+            out.append("\"frameId\":\"fixture-frame\",\"loaderId\":");
+            fixture_quote(out,loader);
+            out.append(",\"name\":");
+            fixture_quote(out,name);
+            out.push(44);
+        }
+        out.append("\"timestamp\":");
+        number(out,tick);
+    }
+    out.append("}}\n");
+    write_stdout(out[0..]);
+}
 fn cdp_fixture(scripted: bool) {
     var header: u8[>..] = [];
     pipe_line(header);
@@ -3031,6 +3077,12 @@ fn cdp_fixture(scripted: bool) {
     var attached = false;
     var loaded = false;
     var page_enabled = false;
+    var lifecycle = false;
+    var auto_attach = false;
+    var wait_for_start = false;
+    var waiting = false;
+    var tick = 0;
+    var loader_id: u8[>..] = [];
     var discover = false;
     var snapshots = 0;
     for count in 128 {
@@ -3066,6 +3118,18 @@ fn cdp_fixture(scripted: bool) {
                 cdp_ok(id,"","{\"protocolVersion\":\"1.3\",\"product\":\"Kitesurf-Goose/0.1\",\"revision\":\"offline-fixture\",\"userAgent\":\"Kitesurf-Goose/0.1\",\"jsVersion\":\"fixture-subset\"}");
             } else if exact(m,"Target.getBrowserContexts") && pf.len == 0 {
                 cdp_ok(id,"","{\"browserContextIds\":[]}");
+            } else if exact(m,"Target.setAutoAttach") {
+                let auto = cdp_flag(params,cdp_field(pf[0..],pn[0..],"autoAttach"));
+                let wait = cdp_flag(params,cdp_field(pf[0..],pn[0..],"waitForDebuggerOnStart"));
+                let flat = cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten"));
+                if pf.len != 3 || auto < 0 || wait < 0 || flat != 1 || (auto == 0 && wait == 1) {
+                    cdp_error(id,"",32602,"Only bounded flattened auto-attach is supported"); continue;
+                }
+                // Do not change ownership of an already attached fixture session.
+                if target_id.len > 0 { cdp_error(id,"",32000,"Configure auto-attach before creating a target"); continue; }
+                auto_attach = auto == 1;
+                wait_for_start = wait == 1;
+                cdp_ok(id,"","{}");
             } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
                 let v = cdp_field(pf[0..],pn[0..],"discover");
                 if v.start >= 0 && (exact(params[v.start..v.end],"true") || exact(params[v.start..v.end],"false")) {
@@ -3073,7 +3137,7 @@ fn cdp_fixture(scripted: bool) {
                     discover = params[v.start] == 116;
                     cdp_ok(id,"","{}");
                     if discover && !before && target_id.len > 0 {
-                        cdp_target_event("Target.targetCreated",target_id[0..],loaded,attached,"");
+                        cdp_target_event("Target.targetCreated",target_id[0..],loaded,attached,"",false);
                     }
                 } else { cdp_error(id,"",32602,"Expected discover boolean"); }
             } else if exact(m,"Target.createTarget") && pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"about:blank") {
@@ -3083,18 +3147,29 @@ fn cdp_fixture(scripted: bool) {
                 number(target_id,next);
                 session_id.append("session-");
                 number(session_id,next);
+                loader_id.append("blank-");
+                number(loader_id,next);
                 var result: u8[>..] = [];
                 result.append("{\"targetId\":");
                 fixture_quote(result,target_id[0..]);
                 result.push(125);
                 cdp_ok(id,"",result[0..]);
-                if discover { cdp_target_event("Target.targetCreated",target_id[0..],false,false,""); }
+                if discover { cdp_target_event("Target.targetCreated",target_id[0..],false,false,"",false); }
+                if auto_attach {
+                    attached = true;
+                    waiting = wait_for_start;
+                    cdp_target_event("Target.attachedToTarget",target_id[0..],false,true,session_id[0..],waiting);
+                }
             } else if exact(m,"Target.getTargets") && pf.len == 0 {
                 var result: u8[>..] = [];
                 result.append("{\"targetInfos\":[");
                 if target_id.len > 0 { cdp_target_info(target_id[0..],loaded,attached,result); }
                 result.append("]}");
                 cdp_ok(id,"",result[0..]);
+            } else if exact(m,"Target.getTargetInfo") &&
+                target_id.len > 0 && pf.len <= 1 &&
+                (pf.len == 0 || cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..])) {
+                cdp_target_result(id,"",target_id[0..],loaded,attached);
             } else if exact(m,"Target.attachToTarget") && pf.len == 2 && target_id.len > 0 &&
                 cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
                 let v = cdp_field(pf[0..],pn[0..],"flatten");
@@ -3106,7 +3181,7 @@ fn cdp_fixture(scripted: bool) {
                 result.append("{\"sessionId\":");
                 fixture_quote(result,session_id[0..]);
                 result.push(125);
-                cdp_target_event("Target.attachedToTarget",target_id[0..],loaded,true,session_id[0..]);
+                cdp_target_event("Target.attachedToTarget",target_id[0..],loaded,true,session_id[0..],false);
                 cdp_ok(id,"",result[0..]);
             } else if exact(m,"Target.closeTarget") && pf.len == 1 && target_id.len > 0 &&
                 cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
@@ -3128,6 +3203,9 @@ fn cdp_fixture(scripted: bool) {
                 }
                 target_id.clear();
                 session_id.clear();
+                loader_id.clear();
+                waiting = false;
+                lifecycle = false;
                 loaded = false;
                 page_enabled = false;
                 dom_enabled = false;
@@ -3137,11 +3215,38 @@ fn cdp_fixture(scripted: bool) {
             } else if exact(m,"Browser.close") && pf.len == 0 {
                 cdp_ok(id,"","{}"); flush_stdout(); return;
             } else { cdp_error(id,"",32601,"Unsupported browser fixture method or parameters"); }
+        } else if exact(m,"Target.getTargetInfo") && pf.len == 0 {
+            cdp_target_result(id,sess,target_id[0..],loaded,attached);
         } else if exact(m,"Page.enable") && pf.len == 0 {
             page_enabled = true;
             cdp_ok(id,sess,"{}");
+        } else if exact(m,"Page.getFrameTree") && pf.len == 0 {
+            var result: u8[>..] = [];
+            result.append("{\"frameTree\":{\"frame\":");
+            cdp_frame_info(loaded,loader_id[0..],result);
+            result.append("}}");
+            cdp_ok(id,sess,result[0..]);
+        } else if exact(m,"Page.setLifecycleEventsEnabled") {
+            let enabled = cdp_flag(params,cdp_field(pf[0..],pn[0..],"enabled"));
+            if pf.len != 1 || enabled < 0 { cdp_error(id,sess,32602,"Expected enabled boolean"); continue; }
+            let replay = !lifecycle && enabled == 1;
+            lifecycle = enabled == 1;
+            cdp_ok(id,sess,"{}");
+            if replay {
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"commit",tick);
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"DOMContentLoaded",tick);
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"load",tick);
+            }
+        } else if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
+            waiting = false;
+            cdp_ok(id,sess,"{}");
         } else if exact(m,"Page.navigate") && pf.len == 1 &&
             cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"http://fixture.test/") {
+            if waiting { cdp_error(id,sess,32000,"Resume the fixture target before navigation"); continue; }
+            tick += 1;
+            loader_id.clear();
+            loader_id.append("fixture-loader-");
+            number(loader_id,tick);
             loaded = true;
             dom_base += 8192;
             original.clear();
@@ -3153,14 +3258,19 @@ fn cdp_fixture(scripted: bool) {
                 js_document(bundle,page,resources[0..],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,true);
             }
             cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
-            cdp_ok(id,sess,"{\"frameId\":\"fixture-frame\",\"loaderId\":\"fixture-loader\"}");
-            if page_enabled {
-                var event: u8[>..] = [];
-                event.append("{\"method\":\"Page.loadEventFired\",\"sessionId\":");
-                fixture_quote(event,sess);
-                event.append(",\"params\":{\"timestamp\":0}}\n");
-                write_stdout(event[0..]);
+            var result: u8[>..] = [];
+            result.append("{\"frameId\":\"fixture-frame\",\"loaderId\":");
+            fixture_quote(result,loader_id[0..]);
+            result.push(125);
+            cdp_ok(id,sess,result[0..]);
+            if lifecycle {
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"init",tick);
+                cdp_page_event("Page.frameNavigated",sess,loader_id[0..],"",tick);
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"DOMContentLoaded",tick);
+                if page_enabled { cdp_page_event("Page.domContentEventFired",sess,loader_id[0..],"",tick); }
+                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"load",tick);
             }
+            if page_enabled { cdp_page_event("Page.loadEventFired",sess,loader_id[0..],"",tick); }
             if dom_enabled { cdp_dom_updated(sess); }
         } else if exact(m,"DOM.enable") && pf.len == 0 {
             dom_enabled = true;

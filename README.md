@@ -289,6 +289,15 @@ Unknown methods, parameters, URLs and stale sessions fail explicitly.
 Limits include 4 KiB per command, 128 commands, one target and eight PNGs.
 Run `python3 test-cdp-fixture.py` for direct native protocol and pixel checks.
 
+Before creating a target, a client can opt in to flattened
+`Target.setAutoAttach` and request a startup pause. `Page.navigate` then
+requires `Runtime.runIfWaitingForDebugger`. `Target.getTargetInfo` and
+`Page.getFrameTree` describe the single fixture, even before loading it.
+`Page.setLifecycleEventsEnabled` replays the current document state and
+reports subsequent navigation, DOM ready, and load events. Lifecycle
+timestamps are logical navigation counters, not real elapsed time. There is
+no implicit initial target, subframe support, or general Runtime evaluation.
+
 The default CDP fixture does not run scripts. The separate opt-in
 `--cdp-script-fixture` accepts a `bundle BYTE_COUNT\n` frame (up to 256 KiB)
 with a single root page `/` and optional bundled scripts. It runs only the
