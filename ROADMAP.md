@@ -55,9 +55,11 @@ callbacks. Tests relay bytes only, verify delayed updates, exact PNGs, a
 changed-source control, an inert no-script control, and exactly two POSTs.
 Explicit root/relative classic script sources now resolve to separate bounded
 script frames, with no external I/O. The offline broker test also runs from
-a separate script resource. Next support the pinned app's lexical bindings,
-callbacks and async subset. The pinned app is still not runnable unchanged;
-CDN loading and arbitrary sites remain disabled.
+a separate script resource. The narrow lexical/async subset now runs the
+pinned HTML and JavaScript unchanged in the offline test. The next acceptance
+gate is real browser-client compatibility: inventory the exact CDP methods
+used by the pinned client and implement the bounded endpoint and isolation
+needed to test them. CDN loading and arbitrary sites remain disabled.
 
 ## Loading and execution gates
 

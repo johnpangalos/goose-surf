@@ -1560,9 +1560,7 @@ fn js_promise(source: const u8[:], p: i64&, name: const u8[:]) {
     js_expect(source,p,")");
     js_expect(source,p,"=>");
 }
-fn js_fetch(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
-    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
-    let post = trigger < -1;
+fn js_request_args(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, post: bool, bindings: const LexBinding[:]) -> i64 {
     js_expect(source,p,"(");
     var path: u8[>..] = [];
     js_string(source,p,path);
@@ -1599,15 +1597,23 @@ fn js_fetch(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&
         js_expect(source,p,"{");
         js_expect(source,p,"title");
         js_expect(source,p,":");
-        from = js_element(html,tree,source,p);
+        from = lex_node(html,tree,source,p,bindings);
         if !plain_input(html,tree[from]) { abort("fixture fetch requires a plain text input"); }
         js_expect(source,p,".");
         js_expect(source,p,"value");
         js_expect(source,p,"}");
         js_expect(source,p,")");
+        js_match(source,p,",");
         js_expect(source,p,"}");
     }
     js_expect(source,p,")");
+    return from;
+}
+fn js_fetch(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
+    let post = trigger < -1;
+    var empty: LexBinding[>..] = [];
+    let from = js_request_args(html,tree,source,p,post,empty[0..]);
     js_promise(source,p,"response");
     js_expect(source,p,"response");
     js_expect(source,p,".");
@@ -1647,8 +1653,317 @@ fn js_fetch(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&
         js_expect(source,p,";");
     }
 }
+// Restricted lexical compiler for trusted local scripts. Bindings are
+// resolved at compile time. Pure unary DOM callbacks are inlined into the
+// existing bounded operation stream, not interpreted as arbitrary functions.
+struct LexName { start: i64, end: i64, }
+struct LexBinding { name: LexName, node: i64, }
+struct LexFunction { name: LexName, start: i64, end: i64, }
+fn lex_name_byte(c: u8, first: bool) -> bool {
+    let a = lower(c);
+    return (a >= 97 && a <= 122) || c == 95 || c == 36 || (!first && c >= 48 && c <= 57);
+}
+fn lex_name(source: const u8[:], p: i64&) -> LexName {
+    js_space(source,p);
+    let start = p;
+    if p == source.len || !lex_name_byte(source[p],true) { abort("expected fixture binding name"); }
+    p += 1;
+    while p < source.len && lex_name_byte(source[p],false) { p += 1; }
+    if p-start > 48 { abort("fixture binding name too long"); }
+    return LexName{start,p};
+}
+fn lex_is(source: const u8[:], a: LexName, b: LexName) -> bool {
+    return exact(source[a.start..a.end],source[b.start..b.end]);
+}
+fn lex_keyword(source: const u8[:], p: i64&, token: const u8[:]) -> bool {
+    js_space(source,p);
+    if p+token.len < source.len && lex_name_byte(source[p+token.len],false) { return false; }
+    return js_match(source,p,token);
+}
+fn lex_word(source: const u8[:], p: i64&, token: const u8[:]) {
+    if !lex_keyword(source,p,token) { abort("unsupported lexical fixture syntax"); }
+}
+fn lex_same(source: const u8[:], p: i64&, name: LexName) {
+    if !lex_is(source,lex_name(source,p),name) { abort("unexpected fixture binding"); }
+}
+fn lex_lookup(source: const u8[:], name: LexName, bindings: const LexBinding[:]) -> i64 {
+    for entry in bindings { if lex_is(source,entry.name,name) { return entry.node; } }
+    return -1;
+}
+fn lex_bind(source: const u8[:], name: LexName, node: i64, bindings: LexBinding[>..]&) {
+    if bindings.len >= 16 || lex_lookup(source,name,bindings[0..]) >= 0 ||
+       exact(source[name.start..name.end],"document") || exact(source[name.start..name.end],"fetch") ||
+       exact(source[name.start..name.end],"JSON") {
+        abort("unsupported or duplicate fixture binding");
+    }
+    bindings.push(LexBinding{name,node});
+}
+fn lex_node(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, bindings: const LexBinding[:]) -> i64 {
+    js_space(source,p);
+    let start = p;
+    let name = lex_name(source,p);
+    if exact(source[name.start..name.end],"document") {
+        p = start;
+        return js_element(html,tree,source,p);
+    }
+    let node = lex_lookup(source,name,bindings);
+    if node < 0 { abort("unknown fixture element binding"); }
+    return node;
+}
+fn lex_push(op: ScriptEdit, program: ScriptEdit[>..]&) {
+    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
+    program.push(op);
+}
+fn lex_value(source: const u8[:], p: i64&, bindings: const LexBinding[:], item: LexName, has_item: bool, storage: u8[>..]&, target: i64, kind: i64) -> ScriptEdit {
+    var text: u8[>..] = [];
+    var from = -1;
+    var read_kind = 0;
+    js_space(source,p);
+    if p < source.len && (source[p] == 34 || source[p] == 39) { js_string(source,p,text); }
+    else {
+        let name = lex_name(source,p);
+        js_expect(source,p,".");
+        if has_item && lex_is(source,name,item) {
+            lex_word(source,p,"title");
+            read_kind = 3;
+        } else {
+            from = lex_lookup(source,name,bindings);
+            if from < 0 { abort("unknown fixture expression binding"); }
+            lex_word(source,p,"children");
+            js_expect(source,p,".");
+            lex_word(source,p,"length");
+            read_kind = 2;
+        }
+    }
+    while js_match(source,p,"+") { js_string(source,p,text); }
+    js_expect(source,p,";");
+    let start = storage.len;
+    if start+text.len > 8192 { abort("fixture literal storage budget exceeded"); }
+    storage.append(text[0..]);
+    return ScriptEdit{0,target,start,storage.len,kind,read_kind,from};
+}
+fn lex_function(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, bindings: const LexBinding[:], ops: ScriptEdit[>..]&, storage: u8[>..]&) {
+    js_expect(source,p,"(");
+    let item = lex_name(source,p);
+    if lex_lookup(source,item,bindings) >= 0 { abort("fixture callback parameter shadows element binding"); }
+    js_expect(source,p,")");
+    js_expect(source,p,"=>");
+    js_expect(source,p,"{");
+    // Up to one detached LI with one required text assignment, then one
+    // append. It is lowered to a single literal node insertion operation.
+    var detached = LexName{0,0};
+    var value = ScriptEdit{0,0,0,0,0,0,0};
+    var state = 0;
+    let first = ops.len;
+    while !js_match(source,p,"}") {
+        if lex_keyword(source,p,"const") {
+            if state != 0 { abort("fixture callback has multiple detached nodes"); }
+            detached = lex_name(source,p);
+            if lex_is(source,detached,item) || lex_lookup(source,detached,bindings) >= 0 {
+                abort("fixture detached node shadows a binding");
+            }
+            js_expect(source,p,"=");
+            lex_word(source,p,"document");
+            js_expect(source,p,".");
+            lex_word(source,p,"createElement");
+            js_expect(source,p,"(");
+            var tag: u8[>..] = [];
+            js_string(source,p,tag);
+            if !eq(tag[0..],"li") { abort("fixture script can only create li"); }
+            js_expect(source,p,")");
+            js_expect(source,p,";");
+            state = 1;
+        } else {
+            let name = lex_name(source,p);
+            js_expect(source,p,".");
+            if state > 0 && lex_is(source,name,detached) {
+                if state != 1 { abort("unsupported detached node assignment"); }
+                lex_word(source,p,"textContent");
+                js_expect(source,p,"=");
+                value = lex_value(source,p,bindings,item,true,storage,0,1);
+                // Detached values are snapshots at assignment. Restrict
+                // them to immutable item/literal expressions before append.
+                if value.read_kind == 2 { abort("detached fixture text must be item text or literal"); }
+                state = 2;
+            } else {
+                let target = lex_lookup(source,name,bindings);
+                if target < 0 { abort("unknown fixture callback target"); }
+                if lex_keyword(source,p,"append") {
+                    let n = tree[target];
+                    if state != 2 || (!eq(html[n.start..n.end],"ul") && !eq(html[n.start..n.end],"ol")) {
+                        abort("unsupported fixture callback append");
+                    }
+                    js_expect(source,p,"(");
+                    lex_same(source,p,detached);
+                    js_expect(source,p,")");
+                    js_expect(source,p,";");
+                    value.target = target;
+                    lex_push(value,ops);
+                    state = 3;
+                } else {
+                    lex_word(source,p,"textContent");
+                    if !editable_text_node(html,tree,target) { abort("fixture script target is not a text leaf"); }
+                    js_expect(source,p,"=");
+                    lex_push(lex_value(source,p,bindings,item,true,storage,target,0),ops);
+                }
+            }
+        }
+    }
+    if (state > 0 && state != 3) || ops.len == first { abort("incomplete fixture callback"); }
+}
+fn lex_function_id(source: const u8[:], name: LexName, funcs: const LexFunction[:]) -> i64 {
+    for i in funcs.len { if lex_is(source,name,funcs[i].name) { return i; } }
+    return -1;
+}
+fn lex_apply(source: const u8[:], name: LexName, funcs: const LexFunction[:], ops: const ScriptEdit[:], trigger: i64, program: ScriptEdit[>..]&) {
+    let id = lex_function_id(source,name,funcs);
+    if id < 0 { abort("unknown fixture callback"); }
+    let f = funcs[id];
+    for op in ops[f.start..f.end] {
+        var n = op;
+        n.trigger = trigger;
+        lex_push(n,program);
+    }
+}
+fn lex_arrow(source: const u8[:], p: i64&) -> LexName {
+    js_expect(source,p,"(");
+    let name = lex_name(source,p);
+    js_expect(source,p,")");
+    js_expect(source,p,"=>");
+    return name;
+}
+fn lex_dot_then(source: const u8[:], p: i64&) -> LexName {
+    js_expect(source,p,".");
+    lex_word(source,p,"then");
+    js_expect(source,p,"(");
+    return lex_arrow(source,p);
+}
+fn lex_json_call(source: const u8[:], p: i64&, response: LexName) {
+    lex_same(source,p,response);
+    js_expect(source,p,".");
+    lex_word(source,p,"json");
+    js_expect(source,p,"(");
+    js_expect(source,p,")");
+}
+fn lex_submit(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, form: i64, globals: const LexBinding[:], funcs: const LexFunction[:], ops: const ScriptEdit[:], program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    let owner = tree[form];
+    if !eq(html[owner.start..owner.end],"form") { abort("fixture script submit requires a form"); }
+    let event_trigger = -2-form;
+    js_expect(source,p,".");
+    lex_word(source,p,"addEventListener");
+    js_expect(source,p,"(");
+    var event_type: u8[>..] = [];
+    js_string(source,p,event_type);
+    if !exact(event_type[0..],"submit") { abort("lexical fixture handler requires submit"); }
+    js_expect(source,p,",");
+    lex_word(source,p,"async");
+    let event = lex_arrow(source,p);
+    if lex_lookup(source,event,globals) >= 0 { abort("fixture event shadows a binding"); }
+    js_expect(source,p,"{");
+    lex_same(source,p,event);
+    js_expect(source,p,".");
+    lex_word(source,p,"preventDefault");
+    js_expect(source,p,"(");
+    js_expect(source,p,")");
+    js_expect(source,p,";");
+    lex_push(ScriptEdit{event_trigger,form,0,0,3,0,-1},program);
+    var locals: LexBinding[>..] = [];
+    locals.append(globals);
+    var response = LexName{0,0};
+    while true {
+        lex_word(source,p,"const");
+        let name = lex_name(source,p);
+        if lex_is(source,name,event) || lex_lookup(source,name,locals[0..]) >= 0 {
+            abort("duplicate fixture submit binding");
+        }
+        js_expect(source,p,"=");
+        if lex_keyword(source,p,"await") { response = name; break; }
+        let input = js_element(html,tree,source,p);
+        js_expect(source,p,";");
+        lex_bind(source,name,input,locals);
+    }
+    lex_word(source,p,"fetch");
+    let from = js_request_args(html,tree,source,p,true,locals[0..]);
+    js_expect(source,p,";");
+    let trigger = 100000+program.len;
+    lex_push(ScriptEdit{event_trigger,trigger,0,0,4,0,from},program);
+    let callback = lex_name(source,p);
+    js_expect(source,p,"(");
+    lex_word(source,p,"await");
+    lex_json_call(source,p,response);
+    js_expect(source,p,")");
+    js_expect(source,p,";");
+    lex_apply(source,callback,funcs,ops,trigger,program);
+    while !js_match(source,p,"}") {
+        let target = lex_node(html,tree,source,p,locals[0..]);
+        js_expect(source,p,".");
+        lex_word(source,p,"value");
+        if !plain_input(html,tree[target]) || field_readonly(html,tree,target) {
+            abort("fixture script value target is not editable");
+        }
+        js_expect(source,p,"=");
+        lex_push(lex_value(source,p,locals[0..],response,false,storage,target,2),program);
+        program[program.len-1].trigger = trigger;
+    }
+    js_expect(source,p,")");
+    js_expect(source,p,";");
+}
+fn lex_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    var bindings: LexBinding[>..] = [];
+    var funcs: LexFunction[>..] = [];
+    var ops: ScriptEdit[>..] = [];
+    var p = 0;
+    while true {
+        js_space(source,p);
+        if p == source.len { return; }
+        if lex_keyword(source,p,"const") {
+            let name = lex_name(source,p);
+            if lex_lookup(source,name,bindings[0..]) >= 0 || lex_function_id(source,name,funcs[0..]) >= 0 {
+                abort("duplicate fixture script declaration");
+            }
+            js_expect(source,p,"=");
+            js_space(source,p);
+            if p < source.len && source[p] == 40 {
+                if funcs.len >= 8 { abort("fixture callback count exceeds limit"); }
+                let start = ops.len;
+                lex_function(html,tree,source,p,bindings[0..],ops,storage);
+                funcs.push(LexFunction{name,start,ops.len});
+            } else {
+                let node = js_element(html,tree,source,p);
+                lex_bind(source,name,node,bindings);
+            }
+            js_expect(source,p,";");
+        } else if lex_keyword(source,p,"fetch") {
+            js_request_args(html,tree,source,p,false,bindings[0..]);
+            let response = lex_dot_then(source,p);
+            lex_json_call(source,p,response);
+            js_expect(source,p,")");
+            let array = lex_dot_then(source,p);
+            lex_same(source,p,array);
+            js_expect(source,p,".");
+            lex_word(source,p,"forEach");
+            js_expect(source,p,"(");
+            let name = lex_name(source,p);
+            js_expect(source,p,")");
+            js_expect(source,p,")");
+            js_expect(source,p,";");
+            let trigger = 100000+program.len;
+            lex_push(ScriptEdit{-1,trigger,0,0,4,0,-1},program);
+            lex_apply(source,name,funcs[0..],ops[0..],trigger,program);
+        } else {
+            let target = lex_node(html,tree,source,p,bindings[0..]);
+            lex_submit(html,tree,source,p,target,bindings[0..],funcs[0..],ops[0..],program,storage);
+        }
+    }
+}
+
 fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, fetching: bool) {
     var p = 0;
+    if fetching && lex_keyword(source,p,"const") {
+        lex_compile(html,tree,source,program,storage);
+        return;
+    }
+    p = 0;
     while true {
         js_space(source,p);
         if p == source.len { return; }

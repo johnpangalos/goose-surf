@@ -225,8 +225,7 @@ within a session.
 
 Only the exact local route, one pending request, 4 KiB per response, and up to
 16 objects (each with one integer ID and one printable title) are supported.
-Default sessions still ignore scripts. There is no network transport
-or support for the unchanged upstream app yet.
+Default sessions still ignore scripts. There is no network transport.
 Run `python3 test-script-fetch.py` for two real POSTs, delayed updates, a
 changed-script control, and byte-exact PNGs with and without edited source.
 
@@ -249,6 +248,26 @@ inert template scripts are ignored. Referenced resources use the same
 source, operation, and script count limits as inline scripts. Up to 16
 scripts can be bundled, each up to 8 KiB. Run `python3 test-script-resource.py`
 for ordered execution, path and frame rejections, and exact screenshots.
+
+## Pinned upstream todo source, offline
+
+`python3 test-upstream-todo.py` runs the exact HTML and JavaScript template
+bytes from [Cloudflare's pinned todo fixture](https://github.com/cloudflare/kitesurf/blob/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples/app/server.ts)
+in the native GooseW/Wtime build. It checks hashes of the extracted sources
+and drives the root document, original external script, delayed seed GET,
+two async form submissions, input clearing, and exact before/after PNGs.
+A renamed and edited script changes the result, while omitting the script
+leaves the list empty and emits no request. The host relays broker bytes but
+does not edit the document. Use `--capture` to save a verified final PNG.
+
+A restricted lexical compiler resolves constant DOM references and inlines
+named unary DOM callbacks. It lowers one detached LI with text and append,
+`.then(...).then((items) => items.forEach(callback))`, and the tested async
+submit shape into the bounded operation stream and one local continuation.
+This is not a general JavaScript engine, Promise/event loop implementation,
+upstream HTTP server, browser-protocol test, or Chromium parity claim. In
+particular, the offline broker keeps deterministic IDs and never opens a
+socket. Other scripts and origins are out of scope.
 
 ## Verification
 
