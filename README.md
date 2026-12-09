@@ -200,8 +200,35 @@ the seed returned by GET. Replies use `json STATUS BYTE_COUNT\n` followed
 by that many JSON bytes. Invalid titles get 400; unmatched routes get 404.
 Lengths are bounded to 192 path bytes, 1280 body bytes and 192 decoded
 printable UTF-8 bytes for the title; a session takes 32 commands including
-quit. No files, HTTP, redirects, or network. Not yet wired to page scripts.
+quit. No files, HTTP, redirects, or network.
 Run `python3 test-todo-api.py` for the native protocol and response checks.
+
+## Trusted script fetch on pipes
+
+`--script-fetch-session` adds a narrow fixture grammar to `--script-session`:
+a top-level `fetch("/api/todos")`, or a JSON title POST from a submit listener
+after `event.preventDefault()`. The POST body reads a plain input at dispatch.
+The fixed `.then((response) => response.json()).then(...)` pattern can apply
+existing DOM operations to `item.title` from the POST result or each GET
+array item. No general Promise implementation or async/await is provided.
+
+After a navigation or click, issue `request\n`. When one is pending, the
+renderer returns `fetch TICKET BYTE_COUNT\n` and that many bytes of native
+broker input. The host forwards those bytes to `--todo-api`, then sends
+`resolve TICKET STATUS BYTE_COUNT\n` followed immediately by the broker's
+JSON bytes. No ready request returns `missing`; a click while pending returns
+`busy`. A valid reply runs the page callback; its effects are not visible
+until resolution. Malformed or wrong-status replies consume the request
+without running the callback. Unissued, wrong, canceled, or replayed tickets
+get `stale`. Navigation invalidates pending requests; tickets are never reused
+within a session.
+
+Only the exact local route, one pending request, 4 KiB per response, and up to
+16 objects (each with one integer ID and one printable title) are supported.
+Default sessions still ignore scripts. There is no network transport,
+external script loading, or support for the unchanged upstream app yet.
+Run `python3 test-script-fetch.py` for two real POSTs, delayed updates, a
+changed-script control, and byte-exact PNGs with and without edited source.
 
 ## Verification
 

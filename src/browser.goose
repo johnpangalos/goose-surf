@@ -1372,9 +1372,17 @@ struct ScriptEdit {
     target: i64,
     start: i64,
     end: i64,
-    kind: i64, // 0 leaf text, 1 append li, 2 input value, 3 prevent default.
+    kind: i64, // 0 leaf, 1 append li, 2 value, 3 prevent default, 4 fetch.
     read_kind: i64, // 0 literal, 1 input value, 2 child count.
     from: i64,
+}
+// A single in-flight synthetic request. Ticket IDs survive navigation.
+struct LocalRequest {
+    next_id: i64,
+    ticket: i64,
+    callback: i64,
+    post: bool,
+    sent: bool,
 }
 struct DynamicRow {
     parent: i64,
@@ -1461,6 +1469,10 @@ fn js_value(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&
     js_space(source,p);
     if p < source.len && (source[p] == 34 || source[p] == 39) {
         js_string(source,p,text);
+    } else if trigger >= 100000 && js_match(source,p,"item") {
+        js_expect(source,p,".");
+        js_expect(source,p,"title");
+        read_kind = 3;
     } else {
         from = js_element(html,tree,source,p);
         js_expect(source,p,".");
@@ -1519,11 +1531,111 @@ fn js_property(html: const u8[:], tree: const Node[:], source: const u8[:], p: i
         js_value(html,tree,source,p,target,trigger,2,program,storage);
     }
 }
-fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&) {
+fn js_promise(source: const u8[:], p: i64&, name: const u8[:]) {
+    js_expect(source,p,".");
+    js_expect(source,p,"then");
+    js_expect(source,p,"(");
+    js_expect(source,p,"(");
+    js_expect(source,p,name);
+    js_expect(source,p,")");
+    js_expect(source,p,"=>");
+}
+fn js_fetch(html: const u8[:], tree: const Node[:], source: const u8[:], p: i64&, trigger: i64, program: ScriptEdit[>..]&, storage: u8[>..]&) {
+    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
+    let post = trigger < -1;
+    js_expect(source,p,"(");
+    var path: u8[>..] = [];
+    js_string(source,p,path);
+    if !exact(path[0..],"/api/todos") { abort("unsupported local fetch route"); }
+    var from = -1;
+    if post {
+        js_expect(source,p,",");
+        js_expect(source,p,"{");
+        js_expect(source,p,"method");
+        js_expect(source,p,":");
+        var method: u8[>..] = [];
+        js_string(source,p,method);
+        if !exact(method[0..],"POST") { abort("unsupported local fetch method"); }
+        js_expect(source,p,",");
+        js_expect(source,p,"headers");
+        js_expect(source,p,":");
+        js_expect(source,p,"{");
+        var header: u8[>..] = [];
+        js_string(source,p,header);
+        js_expect(source,p,":");
+        var mime: u8[>..] = [];
+        js_string(source,p,mime);
+        if !exact(header[0..],"content-type") || !exact(mime[0..],"application/json") {
+            abort("unsupported local fetch content type");
+        }
+        js_expect(source,p,"}");
+        js_expect(source,p,",");
+        js_expect(source,p,"body");
+        js_expect(source,p,":");
+        js_expect(source,p,"JSON");
+        js_expect(source,p,".");
+        js_expect(source,p,"stringify");
+        js_expect(source,p,"(");
+        js_expect(source,p,"{");
+        js_expect(source,p,"title");
+        js_expect(source,p,":");
+        from = js_element(html,tree,source,p);
+        if !plain_input(html,tree[from]) { abort("fixture fetch requires a plain text input"); }
+        js_expect(source,p,".");
+        js_expect(source,p,"value");
+        js_expect(source,p,"}");
+        js_expect(source,p,")");
+        js_expect(source,p,"}");
+    }
+    js_expect(source,p,")");
+    js_promise(source,p,"response");
+    js_expect(source,p,"response");
+    js_expect(source,p,".");
+    js_expect(source,p,"json");
+    js_expect(source,p,"(");
+    js_expect(source,p,")");
+    js_expect(source,p,")");
+    let callback = 100000+program.len;
+    program.push(ScriptEdit{trigger,callback,0,0,4,0,from});
+    if post {
+        js_promise(source,p,"item");
+    } else {
+        js_promise(source,p,"items");
+        js_expect(source,p,"{");
+        js_expect(source,p,"items");
+        js_expect(source,p,".");
+        js_expect(source,p,"forEach");
+        js_expect(source,p,"(");
+        js_expect(source,p,"(");
+        js_expect(source,p,"item");
+        js_expect(source,p,")");
+        js_expect(source,p,"=>");
+    }
+    js_expect(source,p,"{");
+    let first = program.len;
+    while !js_match(source,p,"}") {
+        let target = js_element(html,tree,source,p);
+        js_expect(source,p,".");
+        js_property(html,tree,source,p,target,callback,program,storage);
+    }
+    if program.len == first { abort("empty fixture fetch callback"); }
+    js_expect(source,p,")");
+    js_expect(source,p,";");
+    if !post {
+        js_expect(source,p,"}");
+        js_expect(source,p,")");
+        js_expect(source,p,";");
+    }
+}
+fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, fetching: bool) {
     var p = 0;
     while true {
         js_space(source,p);
         if p == source.len { return; }
+        if fetching && js_match(source,p,"fetch") {
+            js_fetch(html,tree,source,p,-1,program,storage);
+            continue;
+        }
         let target = js_element(html,tree,source,p);
         js_expect(source,p,".");
         if !js_match(source,p,"addEventListener") {
@@ -1554,6 +1666,7 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
             js_expect(source,p,"=>");
             js_expect(source,p,"{");
             let first = program.len;
+            var canceled = false;
             while !js_match(source,p,"}") {
                 if submit && js_match(source,p,"event") {
                     js_expect(source,p,".");
@@ -1563,6 +1676,9 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
                     js_expect(source,p,";");
                     if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
                     program.push(ScriptEdit{trigger,target,0,0,3,0,-1});
+                    canceled = true;
+                } else if fetching && submit && canceled && js_match(source,p,"fetch") {
+                    js_fetch(html,tree,source,p,trigger,program,storage);
                 } else {
                     let item = js_element(html,tree,source,p);
                     js_expect(source,p,".");
@@ -1575,12 +1691,36 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
         }
     }
 }
-fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> i64 {
+fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&, item_title: const u8[:]) -> i64 {
     var result = 0;
     for op in program {
         if op.trigger != trigger { continue; }
         if result == 0 { result = 1; }
         if op.kind == 3 { result = 2; continue; }
+        if op.kind == 4 {
+            if request.ticket != 0 { abort("fixture fetch already pending"); }
+            request.next_id += 1;
+            request.ticket = request.next_id;
+            request.callback = op.target;
+            request.post = op.from >= 0;
+            request.sent = false;
+            wire.clear();
+            if !request.post { wire.append("get /api/todos\n"); }
+            else {
+                var value: u8[>..] = [];
+                append_field_value(html,tree[op.from],fields[0..],field_bytes[0..],field_slot(fields[0..],op.from),value);
+                if value.len > 192 || !printable_utf8(value[0..]) { abort("invalid fixture fetch title"); }
+                var body: u8[>..] = [];
+                body.append("{\"title\":");
+                fixture_quote(body,value[0..]);
+                body.push(125);
+                wire.append("postjson 10 ");
+                number(wire,body.len);
+                wire.append("\n/api/todos");
+                wire.append(body[0..]);
+            }
+            continue;
+        }
         var value: u8[>..] = [];
         if op.read_kind == 1 {
             append_field_value(html,tree[op.from],fields[0..],field_bytes[0..],field_slot(fields[0..],op.from),value);
@@ -1593,7 +1733,7 @@ fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: co
             }
             for row in rows { if row.parent == op.from { count += 1; } }
             number(value,count);
-        }
+        } else if op.read_kind == 3 { value.append(item_title); }
         if value.len+op.end-op.start > 192 { abort("fixture script text budget exceeded"); }
         value.append(storage[op.start..op.end]);
         if !printable_utf8(value[0..]) { abort("invalid fixture script text"); }
@@ -1610,7 +1750,7 @@ fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: co
     }
     return result;
 }
-fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) {
+fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&, fetching: bool) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var total = 0;
@@ -1624,12 +1764,12 @@ fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, 
         total += body.end-body.start;
         scripts += 1;
         if total > 8192 || scripts > 8 { abort("fixture script source budget exceeded"); }
-        js_compile(html,tree[0..],html[body.start..body.end],program,storage);
+        js_compile(html,tree[0..],html[body.start..body.end],program,storage,fetching);
     }
     // Parse all blocks before running any load operation.
-    js_dispatch(html,tree[0..],-1,program[0..],storage[0..],edits,bytes,fields,field_bytes,rows,row_bytes);
+    js_dispatch(html,tree[0..],-1,program[0..],storage[0..],edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
 }
-fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> bool {
+fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&) -> bool {
     if program.len == 0 { return false; }
     var tree: Node[>..] = [];
     var rules: Rule[>..] = [];
@@ -1637,10 +1777,10 @@ fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
     if id < 0 || field_readonly(html,tree[0..],id) { return false; }
-    if js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes) == 0 {
+    if js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"") == 0 {
         let form = fixture_submit_owner(html,tree[0..],id);
         if form < 0 { return false; }
-        let event = js_dispatch(html,tree[0..],-2-form,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes);
+        let event = js_dispatch(html,tree[0..],-2-form,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
         // If not canceled, caller processes the existing bounded default
         // form proposal using the post-handler field state. No network here.
         if event != 2 { return false; }
@@ -1649,7 +1789,7 @@ fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[
     return true;
 }
 
-fn live_session(scripted: bool) {
+fn live_session(scripted: bool, fetching: bool) {
     var line: u8[>..] = [];
     pipe_line(line);
     if line.len <= 7 || !exact(line[0..7],"bundle ") { abort("expected bundle header"); }
@@ -1675,6 +1815,8 @@ fn live_session(scripted: bool) {
     var script_bytes: u8[>..] = [];
     var rows: DynamicRow[>..] = [];
     var row_bytes: u8[>..] = [];
+    var request = LocalRequest{0,0,0,false,false};
+    var wire: u8[>..] = [];
     write_stdout("ready\n");
     flush_stdout();
     for count in 128 {
@@ -1685,6 +1827,60 @@ fn live_session(scripted: bool) {
             write_stdout("bye\n");
             flush_stdout();
             return;
+        }
+        if fetching && exact(cmd,"request") {
+            if request.ticket == 0 || request.sent { write_stdout("missing\n"); }
+            else {
+                var header: u8[>..] = [];
+                header.append("fetch ");
+                number(header,request.ticket);
+                header.push(32);
+                number(header,wire.len);
+                header.push(10);
+                write_stdout(header[0..]);
+                write_stdout(wire[0..]);
+                request.sent = true;
+            }
+            flush_stdout();
+            continue;
+        }
+        if fetching && cmd.len >= 8 && exact(cmd[0..8],"resolve ") {
+            var at = 8;
+            let ticket = fixture_size(cmd,at,128);
+            if at == cmd.len { abort("missing fetch status"); }
+            at += 1;
+            let status = fixture_size(cmd,at,599);
+            if at == cmd.len { abort("missing fetch response size"); }
+            at += 1;
+            let size = fixture_size(cmd,at,4096);
+            if at != cmd.len { abort("invalid fetch response header"); }
+            var body: u8[>..] = [];
+            if !read_stdin(body,size) || body.len != size { abort("truncated fetch response"); }
+            if current < 0 || ticket == 0 || ticket != request.ticket || !request.sent {
+                write_stdout("stale\n");
+            } else {
+                let p = pages[history[current]];
+                let callback = request.callback;
+                let post = request.post;
+                request.ticket = 0;
+                wire.clear();
+                var titles: ApiTitle[>..] = [];
+                var title_bytes: u8[>..] = [];
+                if (post && status != 201) || (!post && status != 200) ||
+                    !api_results(body[0..],post,titles,title_bytes) {
+                    write_stdout("invalid\n");
+                } else {
+                    let html = s[p.start..p.end];
+                    var tree: Node[>..] = [];
+                    parse(html,tree);
+                    for title in titles {
+                        js_dispatch(html,tree[0..],callback,program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,title_bytes[title.start..title.end]);
+                    }
+                    write_stdout("ok\n");
+                }
+            }
+            flush_stdout();
+            continue;
         }
         let text_query = cmd.len > 5 && exact(cmd[0..5],"text ");
         let filling = cmd.len >= 5 && exact(cmd[0..5],"fill ");
@@ -1697,7 +1893,8 @@ fn live_session(scripted: bool) {
             if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
             else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
             else if clicking {
-                if !scripted || !js_click(s[p.start..p.end],cmd[6..],program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes) {
+                if request.ticket != 0 { write_stdout("busy\n"); }
+                else if !scripted || !js_click(s[p.start..p.end],cmd[6..],program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire) {
                     click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]);
                 }
             }
@@ -1724,9 +1921,11 @@ fn live_session(scripted: bool) {
                 script_bytes.clear();
                 rows.clear();
                 row_bytes.clear();
+                request.ticket = 0;
+                wire.clear();
                 if scripted {
                     let p = pages[history[current]];
-                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes);
+                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,fetching);
                 }
             }
             write_stdout("ok\n");
@@ -1939,6 +2138,53 @@ fn api_title(source: const u8[:], title: u8[>..]&) -> bool {
     json_blank(source,p);
     return p == source.len;
 }
+struct ApiTitle {
+    start: i64,
+    end: i64,
+}
+fn api_id(source: const u8[:], p: i64&) -> bool {
+    json_blank(source,p);
+    let start = p;
+    while p < source.len && source[p] >= 48 && source[p] <= 57 { p += 1; }
+    return p > start && p-start <= 16 && (p-start == 1 || source[start] != 48);
+}
+fn api_record(source: const u8[:], p: i64&, title: u8[>..]&) -> bool {
+    if !json_char(source,p,123) { return false; }
+    var seen_id = false;
+    var seen_title = false;
+    var key: u8[>..] = [];
+    for i in 2 {
+        if i != 0 && !json_char(source,p,44) { return false; }
+        key.clear();
+        if !api_json_string(source,p,key,16) || !json_char(source,p,58) { return false; }
+        if exact(key[0..],"id") && !seen_id {
+            if !api_id(source,p) { return false; }
+            seen_id = true;
+        } else if exact(key[0..],"title") && !seen_title {
+            if !api_json_string(source,p,title,192) { return false; }
+            seen_title = true;
+        } else { return false; }
+    }
+    return seen_id && seen_title && json_char(source,p,125);
+}
+fn api_results(body: const u8[:], post: bool, titles: ApiTitle[>..]&, bytes: u8[>..]&) -> bool {
+    var p = 0;
+    var title: u8[>..] = [];
+    if !post && !json_char(body,p,91) { return false; }
+    if post || !json_char(body,p,93) {
+        while true {
+            title.clear();
+            if titles.len >= 16 || !api_record(body,p,title) { return false; }
+            let start = bytes.len;
+            bytes.append(title[0..]);
+            titles.push(ApiTitle{start,bytes.len});
+            if post || json_char(body,p,93) { break; }
+            if !json_char(body,p,44) { return false; }
+        }
+    }
+    json_blank(body,p);
+    return p == body.len;
+}
 fn api_object(out: u8[>..]&, id: i64, title: const u8[:]) {
     out.append("{\"id\":");
     number(out,id);
@@ -2014,19 +2260,20 @@ fn todo_api() {
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture|--todo-api]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
-        if exact(o,"--session") { live_session(false); return; }
-        if exact(o,"--script-session") { live_session(true); return; }
+        if exact(o,"--session") { live_session(false,false); return; }
+        if exact(o,"--script-session") { live_session(true,false); return; }
+        if exact(o,"--script-fetch-session") { live_session(true,true); return; }
         if exact(o,"--todo-fixture") { todo_fixture(); return; }
         if exact(o,"--todo-api") { todo_api(); return; }
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--todo-fixture|--todo-api]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

@@ -49,10 +49,13 @@ controls remain inert. The callback implementation is narrow and synchronous.
 Explicit and default browser form-submit buttons now dispatch a synchronous
 submit listener; preventDefault suppresses the fallback POST proposal.
 The separate offline API serves the upstream-shaped object contract on pipes:
-stateless seed GET, and one 201 object for a JSON title POST. Next connect
-a bounded script fetch/promise path to this broker and exercise the
-changed-source, no-script, and exactly-two-POST controls. The pinned app is
-still not runnable unchanged.
+stateless seed GET, and one 201 object for a JSON title POST. Opt-in trusted
+inline fetch now consumes real broker replies and runs page-owned DOM
+callbacks. Tests relay bytes only, verify delayed updates, exact PNGs, a
+changed-source control, an inert no-script control, and exactly two POSTs.
+Next support explicitly bundled same-origin script resources and the pinned
+app's lexical bindings, callbacks and async subset. The pinned app is still
+not runnable unchanged; CDN loading and arbitrary sites remain disabled.
 
 ## Loading and execution gates
 
