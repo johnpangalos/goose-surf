@@ -98,6 +98,20 @@ try {
   });
   assert.equal(expected.status,0,expected.stderr?.toString());
   assert.deepEqual(Buffer.from(data,'base64'),expected.stdout,'inspected tab screenshot differs from independent static render');
+  await assert.rejects(second.keyboard.insertText('Unfocused'),/No focused editable fixture input/);
+  await second.keyboard.press('Tab');
+  await second.keyboard.insertText('A keyboard ');
+  await second.keyboard.insertText('draft');
+  const draft=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
+  const draftPage=html.toString().replace('id="title"', 'id="title" value="A keyboard draft"');
+  const renderedDraft=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
+    input:draftPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
+  });
+  assert.equal(renderedDraft.status,0,renderedDraft.stderr?.toString());
+  assert.deepEqual(Buffer.from(draft,'base64'),renderedDraft.stdout,'keyboard draft was not rendered exactly');
+  await assert.rejects(observer.send('Input.insertText',{text:'Observer cannot type'}),/Unsupported read-only fixture method/);
+  await second.keyboard.press('Tab');
+  await assert.rejects(second.keyboard.insertText('Button cannot type'),/No focused editable fixture input/);
   await assert.rejects(observer.send('Runtime.evaluate',{expression:'1'}),/Unsupported read-only fixture method/);
   await assert.rejects(observer.send('Page.navigate',{url:'http://fixture.test/'}),/Unsupported read-only fixture method/);
   await assert.rejects(observer.send('Target.closeTarget',{targetId:'page-2'}),/Unsupported read-only fixture method/);
@@ -124,13 +138,13 @@ try {
     ['Runtime.evaluate',-32601],['Target.closeTarget',-32601],['Target.attachToTarget',-32000],
     ['DOM.describeNode',-32000],
   ]);
-  assert(errors.every(e=>expectedErrors.get(e.method)===e.code));
+  assert(errors.every(e=>e.method==='Input.insertText' ? [-32000,-32601].includes(e.code) : expectedErrors.get(e.method)===e.code));
   await second.close();
   assert.deepEqual(context.pages(),[initial]);
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified two offline tabs, real read-only CDP DOM and exact PNG, and observer lifetime isolation.');
+  console.log('Playwright 1.65.1 verified two offline tabs, real read-only CDP DOM and exact PNG, keyboard entry, and observer lifetime isolation.');
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;

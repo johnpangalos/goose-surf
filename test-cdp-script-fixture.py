@@ -178,12 +178,14 @@ print("Scripted CDP: unchanged pinned app, delayed GET, two submits, shared DOM/
 with Fixture(tabs=True) as c:
     default, = c.call("Target.getTargets")["targetInfos"]
     assert default["url"] == "about:blank" and not default["attached"]
-    c.call("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
     start = c.event("Target.attachedToTarget",None)["params"]
+    assert c.response() == {}
     assert start["targetInfo"]["targetId"] == default["targetId"]
     assert start["waitingForDebugger"] is False
-    target = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    c.issue("Target.createTarget",{"url":"about:blank"})
     created = c.event("Target.attachedToTarget",None)["params"]
+    target = c.response()["targetId"]
     assert created["targetInfo"]["targetId"] == target
     assert created["waitingForDebugger"] is True
     c.call("Target.createTarget",{"url":"about:blank"},code=-32000)
@@ -243,8 +245,9 @@ with Fixture(tabs=True) as c:
     c.issue("Page.getFrameTree")
     c.sess = None # Errors for unknown session IDs are browser-scoped.
     c.response(code=-32001)
-    reopened = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    c.issue("Target.createTarget",{"url":"about:blank"})
     new = c.event("Target.attachedToTarget",None)["params"]
+    reopened = c.response()["targetId"]
     assert reopened != target and new["sessionId"] != created_sess
     c.sess = new["sessionId"]
     c.call("Runtime.runIfWaitingForDebugger")
@@ -264,10 +267,12 @@ with Fixture(tabs=True) as c:
 print("Two-tab CDP fixture: default-target attach, independent documents, pixels, inputs, request tickets, and slot reuse passed")
 
 with Fixture(tabs=True) as c:
-    c.call("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
     c.event("Target.attachedToTarget",None)
-    target = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    assert c.response() == {}
+    c.issue("Target.createTarget",{"url":"about:blank"})
     attached = c.event("Target.attachedToTarget",None)["params"]
+    target = c.response()["targetId"]
     assert attached["waitingForDebugger"]
     control = attached["sessionId"]
     browser = c.call("Target.attachToBrowserTarget")["sessionId"]
@@ -299,3 +304,48 @@ with Fixture(tabs=True) as c:
     c.response(code=-32001)
     c.close()
 print("Read-only CDP observer: cannot resume, close, consume requests or subscribe; detached IDs are rejected")
+
+# Real Playwright covers the standard keyboard transport; the trusted native
+# fixture adapter separately inspects the exact offline submit and its reply.
+with Fixture(tabs=True) as c, Client("--todo-api") as broker:
+    assert broker.line() == b"api-ready"
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("DOM.enable")
+    c.navigate()
+    get = c.call("Fixture.takeRequest")
+    c.resolve(get["ticket"],200,b'[]')
+    c.call("Input.insertText",{"text":"no focus"},code=-32000)
+    c.call("Input.dispatchKeyEvent",{"key":"Tab","type":"rawKeyDown","modifiers":2},code=-32602)
+    c.call("Input.insertText",{"text":"still no focus"},code=-32000)
+    c.call("Input.dispatchKeyEvent",{"key":"Tab","type":"rawKeyDown"})
+    c.call("Input.dispatchKeyEvent",{"key":"Tab","type":"keyUp"})
+    c.call("Input.insertText",{"text":"Test "})
+    c.call("Input.insertText",{"text":"żółć"})
+    field, = c.query("#title")
+    assert c.call("Fixture.value",{"nodeId":field}) == {"value":"Test żółć"}
+    c.call("Input.insertText",{"text":"x"*192},code=-32602)
+    c.call("Input.dispatchKeyEvent",{"key":"Enter","type":"rawKeyDown"},code=-32601)
+    assert c.call("Fixture.takeRequest") == {}
+    c.call("Input.dispatchKeyEvent",{"key":"Tab","type":"rawKeyDown"})
+    c.call("Input.dispatchKeyEvent",{"key":"Enter","type":"keyDown","text":"\r"})
+    c.event("DOM.documentUpdated")
+    c.call("Input.dispatchKeyEvent",{"key":"Enter","type":"keyUp"})
+    posted = c.call("Fixture.takeRequest")
+    wire = posted["wire"].encode()
+    header, data = wire.split(b"\n",1)
+    assert header == b"postjson 10 %d" % (len(data)-10)
+    assert data[:10] == b"/api/todos" and json.loads(data[10:]) == {"title":"Test żółć"}
+    assert c.call("Fixture.takeRequest") == {}
+    status, body = broker_reply(broker,wire)
+    assert status == 201 and json.loads(body)["title"] == "Test żółć"
+    c.resolve(posted["ticket"],status,body)
+    assert [c.text(n) for n in c.query("#todos li")] == ["Test żółć"]
+    assert c.call("Fixture.value",{"nodeId":c.query("#title")[0]}) == {"value":""}
+    c.navigate()
+    c.call("Input.insertText",{"text":"navigation reset focus"},code=-32000)
+    c.sess = None
+    c.close()
+print("Fixture keyboard: bounded text, Tab focus, Enter submits once, exact UTF-8, navigation reset passed")

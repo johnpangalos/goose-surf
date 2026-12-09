@@ -1164,9 +1164,9 @@ fn plain_input(html: const u8[:], n: Node) -> bool {
     return n.kind == 1 && eq(html[n.start..n.end],"input") &&
         (n.type_start < 0 || n.type_end == n.type_start || eq(html[n.type_start..n.type_end],"text"));
 }
-fn field_readonly(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+fn field_disabled(html: const u8[:], tree: const Node[:], id: i64) -> bool {
     let n = tree[id];
-    if n.disabled || n.readonly { return true; }
+    if n.disabled { return true; }
     var ancestor = n.parent;
     while ancestor > 0 {
         let item = tree[ancestor];
@@ -1174,6 +1174,9 @@ fn field_readonly(html: const u8[:], tree: const Node[:], id: i64) -> bool {
         ancestor = item.parent;
     }
     return false;
+}
+fn field_readonly(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+    return tree[id].readonly || field_disabled(html,tree,id);
 }
 fn field_slot(edits: const FieldEdit[:], id: i64) -> i64 {
     for i in edits.len { if edits[i].node == id { return i; } }
@@ -1326,7 +1329,7 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
     while p > 0 {
         let item = tree[p];
         if item.hidden || skip_rendered_element(html[item.start..item.end]) ||
-            compute_cascade(html,rules[0..],item,Style{16,1513239,false}).display == 0 {
+            compute_cascade(html,rules,item,Style{16,1513239,false}).display == 0 {
             write_stdout("unsupported\n"); return;
         }
         p = item.parent;
@@ -2627,6 +2630,9 @@ recursive fn cdp_skip_json(s: const u8[:], p: i64&, depth: i64) -> bool {
     if p == s.len { return false; }
     let ch = s[p];
     if ch == 34 {
+        // Chromium sends the canonical JSON carriage-return string for Enter.
+        // Leave it raw here; no fixture string decoder accepts it as text.
+        if p+4 <= s.len && exact(s[p..p+4], "\"\\r\"") { p += 4; return true; }
         var str: u8[>..] = [];
         return api_json_string(s,p,str,4096);
     }
@@ -2972,9 +2978,7 @@ fn cdp_project(html: const u8[:], tree: Node[>..]&, source: u8[>..]&, rows: cons
         }
     }
 }
-fn cdp_fixture_visible(html: const u8[:], tree: const Node[:], id: i64) -> bool {
-    var rules: Rule[>..] = [];
-    document_styles(html,tree,rules);
+fn cdp_visible_with_rules(html: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64) -> bool {
     var p = id;
     while p > 0 {
         let item = tree[p];
@@ -2983,6 +2987,11 @@ fn cdp_fixture_visible(html: const u8[:], tree: const Node[:], id: i64) -> bool 
         p = item.parent;
     }
     return true;
+}
+fn cdp_fixture_visible(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+    var rules: Rule[>..] = [];
+    document_styles(html,tree,rules);
+    return cdp_visible_with_rules(html,tree,rules[0..],id);
 }
 fn cdp_fixture_click_allowed(html: const u8[:], tree: const Node[:], id: i64, program: const ScriptEdit[:]) -> bool {
     let n = tree[id];
@@ -3059,6 +3068,7 @@ root struct CdpTab {
     wire: u8[>..],
     request: LocalRequest,
     dom_base: i64,
+    focused: i64,
 }
 fn cdp_clear_tab(tab: CdpTab&) {
     tab.tree.clear();
@@ -3075,6 +3085,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.wire.clear();
     tab.request = LocalRequest{0,0,0,false,false};
     tab.dom_base = 0;
+    tab.focused = -1;
 }
 fn cdp_target(serial: i64) -> CdpTarget {
     return CdpTarget{serial,false,false,false,false,false,false,0,false,false};
@@ -3178,6 +3189,51 @@ fn cdp_empty_world(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
     }
     return true;
 }
+// These are fixture controls, not a generic browser focus model.
+fn cdp_fixture_tab(html: const u8[:], tree: const Node[:], after: i64) -> i64 {
+    var rules: Rule[>..] = [];
+    document_styles(html,tree,rules);
+    for id in tree.len {
+        let n = tree[id];
+        if id > after && n.kind == 1 && (plain_input(html,n) || eq(html[n.start..n.end],"button")) &&
+            !field_disabled(html,tree,id) && cdp_visible_with_rules(html,tree,rules[0..],id) { return id; }
+    }
+    return -1;
+}
+fn cdp_fixture_key(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> i64 {
+    let key = cdp_field(pf,pn,"key");
+    var name = "";
+    var vk = 0;
+    if cdp_equal(params,key,"Tab") { name = "Tab"; vk = 9; }
+    else if cdp_equal(params,key,"Enter") { name = "Enter"; vk = 13; }
+    else { return -1; }
+    let phase = cdp_field(pf,pn,"type");
+    let up = cdp_equal(params,phase,"keyUp");
+    if !up && !cdp_equal(params,phase,"rawKeyDown") &&
+        !(vk == 13 && cdp_equal(params,phase,"keyDown")) { return -1; }
+    for f in pf {
+        let k = pn[f.key_start..f.key_end];
+        if exact(k,"key") || exact(k,"type") { continue; }
+        if exact(k,"code") && cdp_equal(params,f,name) { continue; }
+        if exact(k,"windowsVirtualKeyCode") && cdp_id_value(params,f) == vk { continue; }
+        if (exact(k,"modifiers") || exact(k,"location")) && cdp_id_value(params,f) == 0 { continue; }
+        if (exact(k,"autoRepeat") || exact(k,"isKeypad")) && cdp_flag(params,f) == 0 { continue; }
+        if exact(k,"commands") && exact(params[f.start..f.end],"[]") { continue; }
+        if !up && (exact(k,"text") || exact(k,"unmodifiedText")) &&
+            (cdp_equal(params,f,"") || (vk == 13 && exact(params[f.start..f.end],"\"\\r\""))) { continue; }
+        return -1;
+    }
+    if up { return 0; }
+    return vk;
+}
+fn cdp_activate_button(html: const u8[:], node: i64, tab: CdpTab&, dom_next: i64&) -> bool {
+    if tab.request.ticket != 0 || !cdp_fixture_click_allowed(html,tab.original[0..],node,tab.program[0..]) ||
+       !js_activate(html,tab.original[0..],node,tab.program[0..],tab.script_bytes[0..],tab.text_edits,tab.text_bytes,tab.edits,tab.field_bytes,tab.rows,tab.row_bytes,tab.request,tab.wire) { return false; }
+    cdp_project(html,tab.tree,tab.source,tab.rows[0..],tab.row_bytes[0..],tab.text_edits[0..],tab.text_bytes[0..]);
+    dom_next += 8192;
+    tab.dom_base = dom_next;
+    return true;
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
@@ -3256,6 +3312,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         loader_id.clear();
         cdp_loader(target,loader_id);
         target.loaded = true;
+        tab.focused = -1;
         dom_next += 8192; tab.dom_base = dom_next;
         tab.original.clear();
         parse(html,tab.original);
@@ -3284,6 +3341,44 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if target.page_enabled { cdp_page_event("Page.loadEventFired",sess,frame[0..],loader_id[0..],"",tick); }
         if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if tabs && (exact(m,"Input.dispatchKeyEvent") || exact(m,"Input.insertText")) {
+        if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
+        if exact(m,"Input.dispatchKeyEvent") {
+            let key = cdp_fixture_key(params,pf,pn);
+            if key < 0 { cdp_error(id,sess,32602,"Unsupported fixture keyboard event"); return; }
+            if key == 9 { tab.focused = cdp_fixture_tab(html,tab.original[0..],tab.focused); }
+            if key == 13 && tab.focused > 0 {
+                let n = tab.original[tab.focused];
+                if eq(html[n.start..n.end],"button") {
+                    if !cdp_activate_button(html,tab.focused,tab,dom_next) {
+                        cdp_error(id,sess,32000,"No available fixture keyboard action"); return;
+                    }
+                    cdp_ok(id,sess,"{}");
+                    if target.dom_enabled { cdp_dom_updated(sess); }
+                    return;
+                }
+                cdp_error(id,sess,32601,"Implicit fixture submission is not supported"); return;
+            }
+            cdp_ok(id,sess,"{}");
+        } else {
+            var addition: u8[>..] = [];
+            if pf.len != 1 || !cdp_string(params,cdp_field(pf,pn,"text"),addition) ||
+                !printable_utf8(addition[0..]) || addition.len > 192 {
+                cdp_error(id,sess,32602,"Invalid fixture text"); return;
+            }
+            let node = tab.focused;
+            if node <= 0 || !plain_input(html,tab.original[node]) || field_readonly(html,tab.original[0..],node) {
+                cdp_error(id,sess,32000,"No focused editable fixture input"); return;
+            }
+            var value: u8[>..] = [];
+            append_field_value(html,tab.original[node],tab.edits[0..],tab.field_bytes[0..],field_slot(tab.edits[0..],node),value);
+            if value.len+addition.len > 192 { cdp_error(id,sess,32602,"Fixture text exceeds byte limit"); return; }
+            value.append(addition[0..]);
+            if !apply_leaf_text(node,value[0..],tab.edits,tab.field_bytes) {
+                cdp_error(id,sess,32000,"Fixture edit limit reached"); return;
+            }
+            cdp_ok(id,sess,"{}");
+        }
     } else if exact(m,"DOM.enable") && pf.len == 0 {
         target.dom_enabled = true;
         cdp_ok(id,sess,"{}");
@@ -3343,12 +3438,9 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_error(id,sess,32000,"No visible fixture control"); return;
         }
         if click {
-            if tab.request.ticket != 0 || !cdp_fixture_click_allowed(html,tab.original[0..],node,tab.program[0..]) ||
-               !js_activate(html,tab.original[0..],node,tab.program[0..],tab.script_bytes[0..],tab.text_edits,tab.text_bytes,tab.edits,tab.field_bytes,tab.rows,tab.row_bytes,tab.request,tab.wire) {
+            if !cdp_activate_button(html,node,tab,dom_next) {
                 cdp_error(id,sess,32000,"No available fixture click handler"); return;
             }
-            cdp_project(html,tab.tree,tab.source,tab.rows[0..],tab.row_bytes[0..],tab.text_edits[0..],tab.text_bytes[0..]);
-            dom_next += 8192; tab.dom_base = dom_next;
             cdp_ok(id,sess,"{}");
             if target.dom_enabled { cdp_dom_updated(sess); }
         } else if !plain_input(html,tab.original[node]) {
@@ -3439,8 +3531,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         page = pages[0];
     }
 
-    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0};
-    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0};
+    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1};
+    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1};
     var targets: CdpTarget[>..] = [];
     var next = 0;
     targets.push(cdp_target(0));
@@ -3573,11 +3665,11 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             }
             auto_attach = auto == 1;
             wait_for_start = wait == 1;
-            cdp_ok(id,"","{}");
             if auto_attach && tabs && targets[0].serial == 1 {
                 targets[0].attached = true;
                 cdp_notify_target(targets[0],"Target.attachedToTarget",tabs);
             }
+            cdp_ok(id,"","{}");
         } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
             let enabled = cdp_flag(params,cdp_field(pf[0..],pn[0..],"discover"));
             if enabled < 0 { cdp_error(id,"",32602,"Expected discover boolean"); continue; }
@@ -3600,13 +3692,16 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             result.append("{\"targetId\":");
             fixture_quote(result,name[0..]);
             result.push(125);
-            cdp_ok(id,"",result[0..]);
+            // Clients may look up the newly attached page as soon as the reply arrives.
+            let attach_before_reply = tabs && auto_attach;
+            if !attach_before_reply { cdp_ok(id,"",result[0..]); }
             if discover { cdp_notify_target(targets[free],"Target.targetCreated",tabs); }
             if auto_attach {
                 targets[free].attached = true;
                 targets[free].waiting = wait_for_start;
                 cdp_notify_target(targets[free],"Target.attachedToTarget",tabs);
             }
+            if attach_before_reply { cdp_ok(id,"",result[0..]); }
         } else if exact(m,"Target.getTargets") && pf.len == 0 {
             var result: u8[>..] = [];
             result.append("{\"targetInfos\":[");
