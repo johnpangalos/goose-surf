@@ -113,3 +113,24 @@ assert colors(bitmap(b"<br>" * 25 + b"<p style='color:red'>A</p>")) == {white}
 assert colors(bitmap(b"<p style='color:red'>" + b"A" * 1000 + b"</p>")) == {red, white}
 assert subprocess.run([EXE, "--unknown"], capture_output=True, timeout=5).returncode != 0
 print("Direct bitmap size, color, hidden content, clipping, and determinism checks passed")
+
+# Plain controls use the shared paint list, not an embedded/live SVG element.
+field = b"<input value='&lt;safe&gt; &amp;amp;' />"
+result = run(field)
+svg = ET.fromstring(result.stdout)
+rects = svg.findall("{*}rect")
+assert len(rects) == 3, result.stdout
+assert (rects[1].get("x"), rects[1].get("y"), rects[1].get("width"), rects[1].get("height")) == ("24", "32", "176", "24")
+assert svg.find("{*}text").text == "<safe> &amp;"
+assert not svg.findall("{*}safe")
+rgb = bitmap(field)
+def pixel(x, y):
+    i = (y*800+x)*3
+    return tuple(rgb[i:i+3])
+assert pixel(23,32) == white and pixel(24,32) == (115,115,115)
+assert pixel(199,55) == (115,115,115) and pixel(200,55) == white
+assert pixel(25,33) == white
+assert bitmap(b"<input type=password value=secret><input hidden value=secret>") == bitmap(b"")
+assert bitmap(b"<input value='" + b"A"*40 + b"'>") == bitmap(b"<input value='" + b"A"*20 + b"'>")
+assert bitmap(b"<input value='&amp;amp;'>") != bitmap(b"<input value='&amp;'>")
+print("Literal input paint, exact border pixels, clipping, and hidden inputs passed")

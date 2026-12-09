@@ -159,6 +159,24 @@ with Client() as c:
     c.command(b"quit", b"bye")
     assert c.p.wait(timeout=5) == 0
 
+visual = b"<h1>Local form</h1><p>New todo <input id='new' value='Milk'></p>"
+replacement = b"Write &amp; tests <next>"
+quoted = visual.replace(b"Milk", b"Write &amp;amp; tests &lt;next&gt;")
+with Client() as c:
+    c.send(bundle([(b"/form",visual),(b"/a",A)]))
+    assert c.line() == b"ready"
+    c.command(b"open /form")
+    before, after = render(visual), render(quoted)
+    assert before != after
+    c.frame(b"snapshot",b"png",before)
+    c.command(b"fill #new " + replacement)
+    c.frame(b"snapshot",b"png",after)
+    c.command(b"open /a")
+    c.command(b"back")
+    c.frame(b"snapshot",b"png",before)
+    c.command(b"quit",b"bye")
+    assert c.p.wait(timeout=5) == 0
+
 assert b"notes" not in render(A, mode="")
 assert b"Read &lt;notes&gt;" not in render(B, mode="")
 

@@ -105,8 +105,9 @@ inside the bundle. After `ready\n`, send one LF-terminated command at a time:
   controls other than plain text inputs are unsupported. Disabled/readonly
   inputs can be read but not filled. Nonfatal rejection replies are
   `missing\n`, `unsupported\n`, `readonly\n`, `invalid\n` or `limit\n`.
-  These values are session state only: no widget painting, input events,
-  validation, or form submission yet.
+  Plain text inputs paint a fixed-size box and up to 20 glyph cells of the
+  current value. The value can be longer than its visible prefix. There is
+  no caret, scrolling, input event, validation, or form submission yet.
 - `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
 - `quit`: returns `bye\n` and exits successfully.
 

@@ -10,8 +10,9 @@ That is an engine milestone, not a finished headless browser.
   with ID-based link following, relative paths, back/forward, and deterministic
   final PNG and PPM screenshots. The live pipe protocol supports repeated
   navigation, title reads, simple selector-based text queries, and screenshots
-  in one process. Plain text input state supports read and fill. Form painting,
-  input events, richer selectors, and transport-level compatibility are still open.
+  in one process. Plain text inputs support read, fill, and snapshots with
+  the new value. Button interaction, form events, richer selectors, and
+  transport-level compatibility are still open.
 - **Isolation and loading:** define origins, request and redirect policy,
   time/byte budgets, and process boundaries before enabling network input.
 - **Page execution:** build the script/DOM and event integration against

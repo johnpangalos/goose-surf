@@ -440,22 +440,24 @@ struct Fragment {
     width: i64,
     style: Style,
 }
-fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style) {
+fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style, literal: bool) {
     out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
     out.append("\" font-size=\""); number(out,st.size); out.append("\" fill=\""); rgb(out,st.color);
     if st.bold { out.append("\" font-weight=\"bold"); }
+    if literal { out.append("\" xml:space=\"preserve"); }
     out.append("\">");
     var j = 0;
     while j < s.len {
         let c = s[j];
-        if c == 38 {
+        if c == 38 && !literal {
             if at(s,j,"&amp;") { out.append("&amp;"); j += 5; continue; }
             if at(s,j,"&lt;") { out.append("&lt;"); j += 4; continue; }
             if at(s,j,"&gt;") { out.append("&gt;"); j += 4; continue; }
             if at(s,j,"&quot;") { out.push(34); j += 6; continue; }
             if at(s,j,"&nbsp;") { out.append("&#160;"); j += 6; continue; }
             out.append("&amp;");
-        } else if c == 60 { out.append("&lt;"); }
+        } else if c == 38 { out.append("&amp;"); }
+        else if c == 60 { out.append("&lt;"); }
         else if c == 62 { out.append("&gt;"); }
         else if c >= 32 { out.push(c); }
         j += 1;
@@ -470,6 +472,8 @@ struct PaintOp {
     y: i64,
     style: Style,
     height: i64, // Rectangle height when start < 0.
+    width: i64,
+    literal: bool, // Text offset in the control value arena.
 }
 fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
@@ -480,7 +484,7 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     p.pending_space = 0;
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0});
+        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0,0,false});
         p.x += f.width;
     }
     word.clear();
@@ -529,7 +533,34 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], n: Node, st: Style) -> 
     if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
     return c;
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&) {
+fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: PaintOp[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
+    if p.x+p.pending_space+176 > 770 { new_line(p,16); }
+    p.x += p.pending_space;
+    p.pending_space = 0;
+    let top = p.y-16;
+    paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false},24,176,false});
+    var background = 16777215;
+    if field_readonly(s,tree,id) { background = 15790320; }
+    paint.push(PaintOp{-1,-1,p.x+1,top+1,Style{0,background,false},22,174,false});
+    let start = literals.len;
+    append_field_value(s,tree[id],edits,field_bytes,field_slot(edits,id),literals);
+    // Keep at most 20 glyph cells, without cutting in the middle of UTF-8.
+    var cursor = start;
+    var cells = 0;
+    while cursor < literals.len && cells < 20 {
+        let c = literals[cursor];
+        cursor += 1;
+        if c >= 192 {
+            while cursor < literals.len && literals[cursor] >= 128 && literals[cursor] < 192 { cursor += 1; }
+        }
+        cells += 1;
+    }
+    while literals.len > cursor { literals.pop(); }
+    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y,Style{16,1513239,false},0,0,true}); }
+    if p.line_height < 24 { p.line_height = 24; }
+    p.x += 176;
+}
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
@@ -561,11 +592,15 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
-        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0});
+        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,746,false});
+    }
+    if plain_input(s,n) {
+        flush_word(paint,p,word);
+        paint_input(s,tree,id,p,paint,literals,edits,field_bytes);
     }
     var child = n.first;
     while child >= 0 {
-        layout(s,tree,rules,child,p,st,paint,word);
+        layout(s,tree,rules,child,p,st,paint,word,literals,edits,field_bytes);
         child = tree[child].next;
     }
     if is_block {
@@ -689,7 +724,33 @@ fn write_png(pixels: const u8[:], framed: bool) {
     write_stdout(out[0..]);
 }
 
-fn render_bitmap(source: const u8[:], paint: const PaintOp[:], format: i64) {
+fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
+    var i = 0;
+    var x = run.x;
+    while i < s.len && x < 800 {
+        let c = s[i];
+        var id = 96;
+        var step = 1;
+        if c == 38 && !run.literal {
+            let e = entity_length(s,i);
+            id = 6;
+            if e > 0 {
+                step = e;
+                if at(s,i,"&lt;") { id = 28; }
+                else if at(s,i,"&gt;") { id = 30; }
+                else if at(s,i,"&quot;") { id = 2; }
+                else if at(s,i,"&nbsp;") { id = 0; }
+            }
+        } else if run.literal && i+1 < s.len && c == 194 && s[i+1] == 160 { id = 0; step = 2; }
+        else if c >= 32 && c <= 126 { id = (c-32) as i64; }
+        else if c < 32 || (c >= 128 && c < 192) { i += 1; continue; }
+        else if i+2 < s.len && c == 226 && s[i+1] == 134 && s[i+2] == 146 { id = 95; step = 3; }
+        glyph(pixels,x,run.y,run.style,id);
+        x += run.style.size/2;
+        i += step;
+    }
+}
+fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], format: i64) {
     var pixels: u8[>..] = [];
     for i in 1440000 { pixels.push(255); }
     for run in paint {
@@ -700,9 +761,12 @@ fn render_bitmap(source: const u8[:], paint: const PaintOp[:], format: i64) {
             let r = (run.style.color/65536) as u8;
             let g = (run.style.color/256%256) as u8;
             let b = (run.style.color%256) as u8;
+            var right = run.x+run.width;
+            if right > 800 { right = 800; }
+            if right <= run.x { continue; }
             for dy in end-run.y {
-                var i = ((run.y+dy)*800+24)*3;
-                for dx in 746 {
+                var i = ((run.y+dy)*800+run.x)*3;
+                for dx in right-run.x {
                     pixels[i] = r;
                     pixels[i+1] = g;
                     pixels[i+2] = b;
@@ -712,30 +776,8 @@ fn render_bitmap(source: const u8[:], paint: const PaintOp[:], format: i64) {
             continue;
         }
         if run.x >= 800 || run.y-run.style.size >= 600 { continue; }
-        let s = source[run.start..run.end];
-        var i = 0;
-        var x = run.x;
-        while i < s.len && x < 800 {
-            let c = s[i];
-            var id = 96;
-            var step = 1;
-            if c == 38 {
-                let e = entity_length(s,i);
-                id = 6;
-                if e > 0 {
-                    step = e;
-                    if at(s,i,"&lt;") { id = 28; }
-                    else if at(s,i,"&gt;") { id = 30; }
-                    else if at(s,i,"&quot;") { id = 2; }
-                    else if at(s,i,"&nbsp;") { id = 0; }
-                }
-            } else if c >= 32 && c <= 126 { id = (c-32) as i64; }
-            else if c < 32 || (c >= 128 && c < 192) { i += 1; continue; }
-            else if i+2 < s.len && c == 226 && s[i+1] == 134 && s[i+2] == 146 { id = 95; step = 3; }
-            glyph(pixels,x,run.y,run.style,id);
-            x += run.style.size/2;
-            i += step;
-        }
+        if run.literal { paint_glyphs(pixels,literals[run.start..run.end],run); }
+        else { paint_glyphs(pixels,source[run.start..run.end],run); }
     }
     if format >= 2 { write_png(pixels[0..],format == 3); return; }
     write_stdout("P6\n800 600\n255\n");
@@ -752,6 +794,10 @@ fn document_styles(html: const u8[:], tree: const Node[:], rules: Rule[>..]&) {
     }
 }
 fn render_page(html: const u8[:], format: i64) {
+    var edits: FieldEdit[>..] = [];
+    render_with_fields(html,format,edits[0..],"");
+}
+fn render_with_fields(html: const u8[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:]) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var p = Paint{24,48,0,0};
@@ -759,16 +805,21 @@ fn render_page(html: const u8[:], format: i64) {
     var rules: Rule[>..] = [];
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
-    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
+    var literals: u8[>..] = [];
+    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes);
     flush_word(paint,p,word);
-    if format != 0 { render_bitmap(html,paint[0..],format); return; }
+    if format != 0 { render_bitmap(html,literals[0..],paint[0..],format); return; }
     var svg: u8[>..] = [];
     for run in paint {
         if run.start < 0 {
             if run.height > 0 {
-                svg.append("<rect x=\"24\" y=\"");
+                svg.append("<rect x=\"");
+                number(svg,run.x);
+                svg.append("\" y=\"");
                 number(svg,run.y);
-                svg.append("\" width=\"746\" height=\"");
+                svg.append("\" width=\"");
+                number(svg,run.width);
+                svg.append("\" height=\"");
                 number(svg,run.height);
                 svg.append("\" fill=\"");
                 rgb(svg,run.style.color);
@@ -777,7 +828,8 @@ fn render_page(html: const u8[:], format: i64) {
             continue;
         }
         var pos = Paint{run.x,run.y,0,0};
-        draw_fragment(svg,html[run.start..run.end],pos,run.style);
+        if run.literal { draw_fragment(svg,literals[run.start..run.end],pos,run.style,true); }
+        else { draw_fragment(svg,html[run.start..run.end],pos,run.style,false); }
     }
     var header: u8[>..] = [];
     header.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"");
@@ -1018,6 +1070,38 @@ struct FieldEdit {
     node: i64,
     len: i64,
 }
+fn plain_input(html: const u8[:], n: Node) -> bool {
+    return n.kind == 1 && eq(html[n.start..n.end],"input") &&
+        (n.type_start < 0 || n.type_end == n.type_start || eq(html[n.type_start..n.type_end],"text"));
+}
+fn field_readonly(html: const u8[:], tree: const Node[:], id: i64) -> bool {
+    let n = tree[id];
+    if n.disabled || n.readonly { return true; }
+    var ancestor = n.parent;
+    while ancestor > 0 {
+        let item = tree[ancestor];
+        if item.disabled && eq(html[item.start..item.end],"fieldset") { return true; }
+        ancestor = item.parent;
+    }
+    return false;
+}
+fn field_slot(edits: const FieldEdit[:], id: i64) -> i64 {
+    for i in edits.len { if edits[i].node == id { return i; } }
+    return -1;
+}
+fn append_field_value(html: const u8[:], n: Node, edits: const FieldEdit[:], bytes: const u8[:], slot: i64, value: u8[>..]&) {
+    if slot >= 0 {
+        let start = 192*slot;
+        value.append(bytes[start..start+edits[slot].len]);
+    } else if n.value_start >= 0 {
+        let raw = html[n.value_start..n.value_end];
+        var i = 0;
+        while i < raw.len {
+            if raw[i] == 10 || raw[i] == 13 { i += 1; }
+            else { i += decode_text_byte(raw,i,value); }
+        }
+    }
+}
 fn field_command(html: const u8[:], cmd: const u8[:], filling: bool, edits: FieldEdit[>..]&, bytes: u8[>..]&) {
     var selector_end = cmd.len;
     if filling {
@@ -1032,23 +1116,10 @@ fn field_command(html: const u8[:], cmd: const u8[:], filling: bool, edits: Fiel
     let id = find_rendered(html,tree[0..],rules[0..],0,cmd[0..selector_end]);
     if id < 0 { write_stdout("missing\n"); return; }
     let n = tree[id];
-    if !eq(html[n.start..n.end],"input") { write_stdout("unsupported\n"); return; }
-    if n.type_start >= 0 && n.type_end > n.type_start && !eq(html[n.type_start..n.type_end],"text") {
-        write_stdout("unsupported\n");
-        return;
-    }
-    var slot = -1;
-    for i in edits.len {
-        if edits[i].node == id { slot = i; break; }
-    }
+    if !plain_input(html,n) { write_stdout("unsupported\n"); return; }
+    var slot = field_slot(edits[0..],id);
     if filling {
-        if n.disabled || n.readonly { write_stdout("readonly\n"); return; }
-        var ancestor = n.parent;
-        while ancestor > 0 {
-            let item = tree[ancestor];
-            if item.disabled && eq(html[item.start..item.end],"fieldset") { write_stdout("readonly\n"); return; }
-            ancestor = item.parent;
-        }
+        if field_readonly(html,tree[0..],id) { write_stdout("readonly\n"); return; }
         let raw = cmd[selector_end+1..];
         if raw.len > 192 { write_stdout("limit\n"); return; }
         for c in raw {
@@ -1065,22 +1136,8 @@ fn field_command(html: const u8[:], cmd: const u8[:], filling: bool, edits: Fiel
         write_stdout("ok\n");
         return;
     }
-    if slot >= 0 {
-        let start = 192*slot;
-        let len = edits[slot].len;
-        response_header("value",len);
-        write_stdout(bytes[start..start+len]);
-        return;
-    }
     var value: u8[>..] = [];
-    if n.value_start >= 0 {
-        let raw = html[n.value_start..n.value_end];
-        var i = 0;
-        while i < raw.len {
-            if raw[i] == 10 || raw[i] == 13 { i += 1; }
-            else { i += decode_text_byte(raw,i,value); }
-        }
-    }
+    append_field_value(html,n,edits[0..],bytes[0..],slot,value);
     response_header("value",value.len);
     write_stdout(value[0..]);
 }
@@ -1128,7 +1185,7 @@ fn live_session() {
             else {
                 snapshots += 1;
                 if snapshots > 16 { abort("session exceeds 16 snapshots"); }
-                render_page(s[p.start..p.end],3);
+                render_with_fields(s[p.start..p.end],3,edits[0..],field_bytes[0..]);
             }
         } else {
             let previous = current;
