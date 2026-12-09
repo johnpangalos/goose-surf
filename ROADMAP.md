@@ -81,3 +81,23 @@ verified no filesystem or network access; apply process, wall time and
 output budgets outside the guest. The current trusted-bundle CLI is not that
 isolation boundary. Test the broker and OS boundary separately before adding
 live loading or arbitrary script execution.
+
+
+## Client protocol checkpoints
+
+The offline fixture now exercises actual CDP JSON commands for one target,
+flat sessions, a synthetic page, and a base64 PNG. The native test checks the
+image against independently rendered pixels; it does not run a real client.
+
+- The pinned Playwright 1.65.1 example connects via WebSocket, reuses the
+  default context, opens and closes one page per test, and clears cookies.
+  Its flow uses navigation, title, role and label queries, aggregate and
+  last-item locators, input fill/click, and screenshot capture.
+- The pinned Puppeteer 25.17.0 example also needs query/evaluation handles,
+  wait-for-function, keyboard and pointer input, PNG and inline
+  `Page.printToPDF`. It does not use PDF streaming in the upstream suite.
+- Next: collect the clients' exact startup and interaction messages against
+  a reference, then implement the needed method/event sequence. Integrate
+  existing page state rather than teaching the protocol layer the todo
+  example. Keep the synthetic fixture socket and renderer offline until
+  isolation and allowlist tests pass.

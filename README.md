@@ -269,6 +269,22 @@ upstream HTTP server, browser-protocol test, or Chromium parity claim. In
 particular, the offline broker keeps deterministic IDs and never opens a
 socket. Other scripts and origins are out of scope.
 
+## Offline CDP fixture
+
+`--cdp-fixture` is a test-only newline-delimited JSON adapter on stdin/stdout.
+Start with `document BYTE_COUNT\n` and that many trusted HTML bytes, followed
+by one CDP request per line. It supports browser identity, one target's
+discovery and flattened attach/detach, navigation to the exact synthetic
+`http://fixture.test/` URL, and a PNG response from the native renderer.
+The URL refers to the supplied document: it is never resolved or fetched.
+Unknown methods, parameters, URLs and stale sessions fail explicitly.
+Limits include 4 KiB per command, 128 commands, one target and eight PNGs.
+Run `python3 test-cdp-fixture.py` for direct native protocol and pixel checks.
+
+This does not expose a WebSocket and does not run scripts in CDP mode.
+It is not yet a Playwright or Puppeteer connection. See
+[the compatibility plan](ROADMAP.md#client-protocol-checkpoints).
+
 ## Verification
 
 The build verifies pinned GooseW v2026.6-1 and Wtime AOT v0.9.1

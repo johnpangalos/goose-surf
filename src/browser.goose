@@ -732,7 +732,7 @@ fn response_header(tag: const u8[:], len: i64) {
     header.push(10);
     write_stdout(header[0..]);
 }
-fn write_png(pixels: const u8[:], framed: bool) {
+fn write_png(pixels: const u8[:], format: i64) {
     var idat: u8[>..] = [];
     idat.push(120); idat.push(1);
     // Stored DEFLATE blocks; use 24 RGB rows per block (< 65536 bytes).
@@ -767,8 +767,11 @@ fn write_png(pixels: const u8[:], framed: bool) {
     png_chunk(out,"IHDR",ihdr[0..]);
     png_chunk(out,"IDAT",idat[0..]);
     png_chunk(out,"IEND","");
-    if framed { response_header("png",out.len); }
-    write_stdout(out[0..]);
+    if format == 4 { cdp_base64(out[0..]); }
+    else {
+        if format == 3 { response_header("png",out.len); }
+        write_stdout(out[0..]);
+    }
 }
 
 fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
@@ -826,7 +829,7 @@ fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintO
         if run.literal { paint_glyphs(pixels,literals[run.start..run.end],run); }
         else { paint_glyphs(pixels,source[run.start..run.end],run); }
     }
-    if format >= 2 { write_png(pixels[0..],format == 3); return; }
+    if format >= 2 { write_png(pixels[0..],format); return; }
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
 }
@@ -2608,14 +2611,347 @@ fn todo_api() {
     abort("API fixture exceeds 32 commands");
 }
 
+// Bounded offline CDP messages. There is deliberately no listener or socket.
+struct CdpField {
+    key_start: i64,
+    key_end: i64,
+    start: i64,
+    end: i64,
+}
+recursive fn cdp_skip_json(s: const u8[:], p: i64&, depth: i64) -> bool {
+    if depth > 12 { return false; }
+    json_blank(s,p);
+    if p == s.len { return false; }
+    let ch = s[p];
+    if ch == 34 {
+        var str: u8[>..] = [];
+        return api_json_string(s,p,str,4096);
+    }
+    if ch == 123 || ch == 91 {
+        p += 1;
+        var end: u8 = 93;
+        if ch == 123 { end = 125; }
+        if json_char(s,p,end) { return true; }
+        while true {
+            if ch == 123 {
+                var key: u8[>..] = [];
+                if !api_json_string(s,p,key,128) || !json_char(s,p,58) { return false; }
+            }
+            if !cdp_skip_json(s,p,depth+1) { return false; }
+            if json_char(s,p,end) { return true; }
+            if !json_char(s,p,44) { return false; }
+        }
+    }
+    if ch == 116 && p+4 <= s.len && exact(s[p..p+4],"true") { p += 4; return true; }
+    if ch == 102 && p+5 <= s.len && exact(s[p..p+5],"false") { p += 5; return true; }
+    if ch == 110 && p+4 <= s.len && exact(s[p..p+4],"null") { p += 4; return true; }
+    if ch == 45 { p += 1; }
+    let start = p;
+    while p < s.len && s[p] >= 48 && s[p] <= 57 { p += 1; }
+    if p == start || (p-start > 1 && s[start] == 48) { return false; }
+    if p < s.len && s[p] == 46 {
+        p += 1;
+        let frac = p;
+        while p < s.len && s[p] >= 48 && s[p] <= 57 { p += 1; }
+        if p == frac { return false; }
+    }
+    if p < s.len && lower(s[p]) == 101 {
+        p += 1;
+        if p < s.len && (s[p] == 43 || s[p] == 45) { p += 1; }
+        let exp = p;
+        while p < s.len && s[p] >= 48 && s[p] <= 57 { p += 1; }
+        if p == exp { return false; }
+    }
+    return true;
+}
+fn cdp_field(fields: const CdpField[:], names: const u8[:], key: const u8[:]) -> CdpField {
+    for f in fields { if exact(names[f.key_start..f.key_end],key) { return f; } }
+    return CdpField{0,0,-1,-1};
+}
+fn cdp_object(s: const u8[:], fields: CdpField[>..]&, names: u8[>..]&) -> bool {
+    var p = 0;
+    var key: u8[>..] = [];
+    if !json_char(s,p,123) { return false; }
+    if !json_char(s,p,125) {
+        while true {
+            key.clear();
+            if fields.len >= 24 || !api_json_string(s,p,key,96) || !json_char(s,p,58) ||
+               cdp_field(fields[0..],names[0..],key[0..]).start >= 0 { return false; }
+            json_blank(s,p);
+            let start = p;
+            if !cdp_skip_json(s,p,0) { return false; }
+            let name = names.len;
+            names.append(key[0..]);
+            fields.push(CdpField{name,names.len,start,p});
+            if json_char(s,p,125) { break; }
+            if !json_char(s,p,44) { return false; }
+        }
+    }
+    json_blank(s,p);
+    return p == s.len;
+}
+fn cdp_string(s: const u8[:], f: CdpField, output: u8[>..]&) -> bool {
+    if f.start < 0 { return false; }
+    var p = f.start;
+    return api_json_string(s,p,output,256) && p == f.end;
+}
+fn cdp_equal(s: const u8[:], f: CdpField, expected: const u8[:]) -> bool {
+    var actual: u8[>..] = [];
+    return cdp_string(s,f,actual) && exact(actual[0..],expected);
+}
+fn cdp_id_value(s: const u8[:], f: CdpField) -> i64 {
+    if f.start < 0 || f.end-f.start > 9 { return -1; }
+    var n = 0;
+    for c in s[f.start..f.end] {
+        if c < 48 || c > 57 { return -1; }
+        n = n*10+(c-48) as i64;
+    }
+    return n;
+}
+fn cdp_envelope(id: i64, session: const u8[:]) {
+    var out: u8[>..] = [];
+    out.append("{\"id\":");
+    if id < 0 { out.append("null"); }
+    else { number(out,id); }
+    if session.len > 0 {
+        out.append(",\"sessionId\":");
+        fixture_quote(out,session);
+    }
+    write_stdout(out[0..]);
+}
+fn cdp_ok(id: i64, session: const u8[:], data: const u8[:]) {
+    cdp_envelope(id,session);
+    write_stdout(",\"result\":");
+    write_stdout(data);
+    write_stdout("}\n");
+}
+fn cdp_error(id: i64, session: const u8[:], code: i64, message: const u8[:]) {
+    cdp_envelope(id,session);
+    var out: u8[>..] = [];
+    out.append(",\"error\":{\"code\":-");
+    number(out,code);
+    out.append(",\"message\":");
+    fixture_quote(out,message);
+    out.append("}}\n");
+    write_stdout(out[0..]);
+}
+fn cdp_target_info(target_id: const u8[:], loaded: bool, attached: bool, out: u8[>..]&) {
+    out.append("{\"targetId\":");
+    fixture_quote(out,target_id);
+    out.append(",\"type\":\"page\",\"title\":\"\",\"url\":");
+    if loaded { out.append("\"http://fixture.test/\""); }
+    else { out.append("\"about:blank\""); }
+    out.append(",\"attached\":");
+    if attached { out.append("true"); } else { out.append("false"); }
+    out.append(",\"canAccessOpener\":false}");
+}
+fn cdp_target_event(event: const u8[:], target_id: const u8[:], loaded: bool, attached: bool, session: const u8[:]) {
+    var out: u8[>..] = [];
+    out.append("{\"method\":");
+    fixture_quote(out,event);
+    out.append(",\"params\":{");
+    if session.len > 0 {
+        out.append("\"sessionId\":");
+        fixture_quote(out,session);
+        out.append(",\"waitingForDebugger\":false,");
+    }
+    out.append("\"targetInfo\":");
+    cdp_target_info(target_id,loaded,attached,out);
+    out.append("}}\n");
+    write_stdout(out[0..]);
+}
+fn cdp_base64(bytes: const u8[:]) {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var out: u8[>..] = [];
+    var p = 0;
+    while p < bytes.len {
+        let n = bytes.len-p;
+        let a = bytes[p] as i64;
+        var b = 0;
+        var c = 0;
+        if n > 1 { b = bytes[p+1] as i64; }
+        if n > 2 { c = bytes[p+2] as i64; }
+        out.push(alphabet[a/4]);
+        out.push(alphabet[(a%4)*16+b/16]);
+        if n > 1 { out.push(alphabet[(b%16)*4+c/64]); }
+        else { out.push(61); }
+        if n > 2 { out.push(alphabet[c%64]); }
+        else { out.push(61); }
+        p += 3;
+    }
+    write_stdout(out[0..]);
+}
+fn cdp_read(line: u8[>..]&) -> bool {
+    var byte: u8[>..] = [];
+    while line.len <= 4096 {
+        byte.clear();
+        if !read_stdin(byte,1) || byte.len != 1 {
+            if line.len != 0 { abort("truncated CDP fixture command"); }
+            return false;
+        }
+        if byte[0] == 10 { return true; }
+        line.push(byte[0]);
+    }
+    abort("CDP fixture command exceeds 4 KiB");
+    return false;
+}
+fn cdp_fixture() {
+    var header: u8[>..] = [];
+    pipe_line(header);
+    let h = header[0..];
+    if h.len < 10 || !exact(h[0..9],"document ") { abort("expected CDP fixture document header"); }
+    var at = 9;
+    let size = fixture_size(h,at,262144);
+    if at != h.len { abort("invalid CDP fixture document header"); }
+    var html: u8[>..] = [];
+    if !read_stdin(html,size) || html.len != size { abort("truncated CDP fixture document"); }
+    var line: u8[>..] = [];
+    var target_id: u8[>..] = [];
+    var session_id: u8[>..] = [];
+    var next = 0;
+    var attached = false;
+    var loaded = false;
+    var page_enabled = false;
+    var discover = false;
+    var snapshots = 0;
+    for count in 128 {
+        flush_stdout();
+        line.clear();
+        if !cdp_read(line) { return; }
+        let s = line[0..];
+        var fields: CdpField[>..] = [];
+        var names: u8[>..] = [];
+        if !cdp_object(s,fields,names) { cdp_error(-1,"",32700,"Invalid fixture JSON"); continue; }
+        let id = cdp_id_value(s,cdp_field(fields[0..],names[0..],"id"));
+        var method: u8[>..] = [];
+        if id < 0 || !cdp_string(s,cdp_field(fields[0..],names[0..],"method"),method) {
+            cdp_error(id,"",32600,"Invalid fixture request"); continue;
+        }
+        var session: u8[>..] = [];
+        let f = cdp_field(fields[0..],names[0..],"sessionId");
+        if f.start >= 0 && (!cdp_string(s,f,session) || !attached || !exact(session[0..],session_id[0..])) {
+            cdp_error(id,"",32001,"Unknown fixture session"); continue;
+        }
+        let sess = session[0..];
+        let raw = cdp_field(fields[0..],names[0..],"params");
+        var parameter_bytes: u8[>..] = [];
+        if raw.start >= 0 { parameter_bytes.append(s[raw.start..raw.end]); }
+        else { parameter_bytes.append("{}"); }
+        let params = parameter_bytes[0..];
+        var pf: CdpField[>..] = [];
+        var pn: u8[>..] = [];
+        if !cdp_object(params,pf,pn) { cdp_error(id,sess,32602,"Invalid fixture parameters"); continue; }
+        let m = method[0..];
+        if sess.len == 0 {
+            if exact(m,"Browser.getVersion") && pf.len == 0 {
+                cdp_ok(id,"","{\"protocolVersion\":\"1.3\",\"product\":\"Kitesurf-Goose/0.1\",\"revision\":\"offline-fixture\",\"userAgent\":\"Kitesurf-Goose/0.1\",\"jsVersion\":\"fixture-subset\"}");
+            } else if exact(m,"Target.getBrowserContexts") && pf.len == 0 {
+                cdp_ok(id,"","{\"browserContextIds\":[]}");
+            } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
+                let v = cdp_field(pf[0..],pn[0..],"discover");
+                if v.start >= 0 && (exact(params[v.start..v.end],"true") || exact(params[v.start..v.end],"false")) {
+                    let before = discover;
+                    discover = params[v.start] == 116;
+                    cdp_ok(id,"","{}");
+                    if discover && !before && target_id.len > 0 {
+                        cdp_target_event("Target.targetCreated",target_id[0..],loaded,attached,"");
+                    }
+                } else { cdp_error(id,"",32602,"Expected discover boolean"); }
+            } else if exact(m,"Target.createTarget") && pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"about:blank") {
+                if target_id.len > 0 { cdp_error(id,"",32000,"Only one fixture target is supported"); continue; }
+                next += 1;
+                target_id.append("page-");
+                number(target_id,next);
+                session_id.append("session-");
+                number(session_id,next);
+                var result: u8[>..] = [];
+                result.append("{\"targetId\":");
+                fixture_quote(result,target_id[0..]);
+                result.push(125);
+                cdp_ok(id,"",result[0..]);
+                if discover { cdp_target_event("Target.targetCreated",target_id[0..],false,false,""); }
+            } else if exact(m,"Target.getTargets") && pf.len == 0 {
+                var result: u8[>..] = [];
+                result.append("{\"targetInfos\":[");
+                if target_id.len > 0 { cdp_target_info(target_id[0..],loaded,attached,result); }
+                result.append("]}");
+                cdp_ok(id,"",result[0..]);
+            } else if exact(m,"Target.attachToTarget") && pf.len == 2 && target_id.len > 0 &&
+                cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
+                let v = cdp_field(pf[0..],pn[0..],"flatten");
+                if v.start < 0 || !exact(params[v.start..v.end],"true") || attached {
+                    cdp_error(id,"",32602,"A fresh flattened session is required"); continue;
+                }
+                attached = true;
+                var result: u8[>..] = [];
+                result.append("{\"sessionId\":");
+                fixture_quote(result,session_id[0..]);
+                result.push(125);
+                cdp_target_event("Target.attachedToTarget",target_id[0..],loaded,true,session_id[0..]);
+                cdp_ok(id,"",result[0..]);
+            } else if exact(m,"Target.closeTarget") && pf.len == 1 && target_id.len > 0 &&
+                cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
+                var event: u8[>..] = [];
+                if attached {
+                    event.append("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":");
+                    fixture_quote(event,session_id[0..]);
+                    event.append(",\"targetId\":");
+                    fixture_quote(event,target_id[0..]);
+                    event.append("}}\n");
+                    write_stdout(event[0..]);
+                    event.clear();
+                }
+                if discover {
+                    event.append("{\"method\":\"Target.targetDestroyed\",\"params\":{\"targetId\":");
+                    fixture_quote(event,target_id[0..]);
+                    event.append("}}\n");
+                    write_stdout(event[0..]);
+                }
+                target_id.clear();
+                session_id.clear();
+                loaded = false;
+                page_enabled = false;
+                attached = false;
+                cdp_ok(id,"","{\"success\":true}");
+            } else if exact(m,"Browser.close") && pf.len == 0 {
+                cdp_ok(id,"","{}"); flush_stdout(); return;
+            } else { cdp_error(id,"",32601,"Unsupported browser fixture method or parameters"); }
+        } else if exact(m,"Page.enable") && pf.len == 0 {
+            page_enabled = true;
+            cdp_ok(id,sess,"{}");
+        } else if exact(m,"Page.navigate") && pf.len == 1 &&
+            cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"http://fixture.test/") {
+            loaded = true;
+            cdp_ok(id,sess,"{\"frameId\":\"fixture-frame\",\"loaderId\":\"fixture-loader\"}");
+            if page_enabled {
+                var event: u8[>..] = [];
+                event.append("{\"method\":\"Page.loadEventFired\",\"sessionId\":");
+                fixture_quote(event,sess);
+                event.append(",\"params\":{\"timestamp\":0}}\n");
+                write_stdout(event[0..]);
+            }
+        } else if exact(m,"Page.captureScreenshot") && (pf.len == 0 ||
+            (pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"format"),"png"))) {
+            if !loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or screenshot budget exhausted"); continue; }
+            snapshots += 1;
+            cdp_envelope(id,sess);
+            write_stdout(",\"result\":{\"data\":\"");
+            render_page(html[0..],4);
+            write_stdout("\"}}\n");
+        } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
+    }
+    abort("CDP fixture exceeds 128 commands");
+}
+
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
+        if exact(o,"--cdp-fixture") { cdp_fixture(); return; }
         if exact(o,"--session") { live_session(false,false); return; }
         if exact(o,"--script-session") { live_session(true,false); return; }
         if exact(o,"--script-fetch-session") { live_session(true,true); return; }
@@ -2624,7 +2960,7 @@ fn main() {
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }
