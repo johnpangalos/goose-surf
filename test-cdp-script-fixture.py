@@ -262,3 +262,40 @@ with Fixture(tabs=True) as c:
     screenshot(c,["Default tab only"])
     c.close()
 print("Two-tab CDP fixture: default-target attach, independent documents, pixels, inputs, request tickets, and slot reuse passed")
+
+with Fixture(tabs=True) as c:
+    c.call("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    c.event("Target.attachedToTarget",None)
+    target = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    attached = c.event("Target.attachedToTarget",None)["params"]
+    assert attached["waitingForDebugger"]
+    control = attached["sessionId"]
+    browser = c.call("Target.attachToBrowserTarget")["sessionId"]
+    c.call("Target.attachToBrowserTarget",code=-32601)
+    c.sess = browser
+    c.call("Browser.close",code=-32601)
+    c.call("Target.detachFromTarget",{"sessionId":control},code=-32001)
+    observer = c.call("Target.attachToTarget",{"targetId":target,"flatten":True})["sessionId"]
+    c.sess = observer
+    c.call("Runtime.runIfWaitingForDebugger") # Read-only detach handshake is inert.
+    c.call("DOM.enable",code=-32601)
+    c.call("Fixture.takeRequest",code=-32601)
+    c.sess = control
+    c.call("Page.navigate",{"url":"http://fixture.test/"},code=-32000)
+    c.call("Runtime.runIfWaitingForDebugger")
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    c.sess = observer
+    root = c.root()
+    assert c.call("DOM.querySelectorAll",{"nodeId":root,"selector":"#todos li"}) == {"nodeIds":[]}
+    c.sess = control
+    c.call("Page.navigate",{"url":"http://fixture.test/"}) # Observer gets no DOM subscription.
+    c.sess = browser
+    c.issue("Target.detachFromTarget",{"sessionId":observer})
+    assert c.event("Target.detachedFromTarget",browser)["params"] == {"sessionId":observer}
+    assert c.response() == {}
+    c.sess = observer
+    c.issue("DOM.getDocument")
+    c.sess = None
+    c.response(code=-32001)
+    c.close()
+print("Read-only CDP observer: cannot resume, close, consume requests or subscribe; detached IDs are rejected")

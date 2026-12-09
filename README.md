@@ -326,7 +326,7 @@ mode. Closing a tab drops its pending request and makes its session invalid.
 The process still caps the total at 128 commands and eight PNGs.
 
 The fixture-only commands are not standard CDP. The two-tab mode supports
-a narrow real Playwright navigation smoke test over private pipes with the
+real Playwright navigation and read-only CDP inspection over private pipes with the
 pinned Playwright Core 1.65.1 package and default browser overrides disabled.
 See [how to run it](ROADMAP.md#real-playwright-navigation-over-private-pipes).
 No mode opens a WebSocket; Playwright locators, general JavaScript, and live

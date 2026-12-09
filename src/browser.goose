@@ -3145,6 +3145,27 @@ fn cdp_runtime_notice(session: const u8[:], frame: const u8[:], target: CdpTarge
     event.append("}\n");
     write_stdout(event[0..]);
 }
+// A fixture connection can have one browser observer and one read-only
+// observer per target. Observer IDs are never reused on this connection.
+fn cdp_inspector_id(out: u8[>..]&, serial: i64) {
+    cdp_identifier(out,"inspect-",serial);
+}
+fn cdp_session_result(id: i64, scope: const u8[:], child: const u8[:]) {
+    var result: u8[>..] = [];
+    result.append("{\"sessionId\":");
+    fixture_quote(result,child);
+    result.push(125);
+    cdp_ok(id,scope,result[0..]);
+}
+fn cdp_inspector_detached(serial: i64) {
+    var event: u8[>..] = [];
+    var child: u8[>..] = [];
+    cdp_inspector_id(child,serial);
+    event.append("{\"method\":\"Target.detachedFromTarget\",\"sessionId\":\"inspect-browser\",\"params\":{\"sessionId\":");
+    fixture_quote(event,child[0..]);
+    event.append("}}\n");
+    write_stdout(event[0..]);
+}
 fn cdp_empty_world(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> bool {
     if pf.len != 2 || !cdp_equal(params,cdp_field(pf,pn,"source"),"") { return false; }
     var world: u8[>..] = [];
@@ -3159,7 +3180,19 @@ fn cdp_empty_world(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
 }
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
-    scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&) {
+    scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
+    if observer {
+        if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
+            // Detaching a Playwright observer must not resume the control session.
+            cdp_ok(id,sess,"{}");
+            return;
+        }
+        if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
+             exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") ||
+             exact(m,"Page.captureScreenshot") || exact(m,"Page.getFrameTree")) {
+            cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
+        }
+    }
     let html = bundle[page.start..page.end];
     var target_id: u8[>..] = [];
     cdp_identifier(target_id,"page-",target.serial);
@@ -3278,7 +3311,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_error(id,sess,32602,"Only fixture depths 0 through 2 are supported"); return;
         }
         var result: u8[>..] = [];
-        if root { target.dom_enabled = true; result.append("{\"root\":"); }
+        if root { if !observer { target.dom_enabled = true; } result.append("{\"root\":"); }
         else { result.append("{\"node\":"); }
         cdp_dom_node(tab.source[0..],tab.tree[0..],node,tab.dom_base,depth,result);
         result.push(125);
@@ -3423,6 +3456,9 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
     var auto_attach = false;
     var wait_for_start = false;
     var discover = false;
+    var inspect_browser = false;
+    var inspect_next = 0;
+    var inspectors: i64[>..] = [0,0];
     var line: u8[>..] = [];
     for count in 128 {
         flush_stdout();
@@ -3440,9 +3476,28 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         var session: u8[>..] = [];
         let f = cdp_field(fields[0..],names[0..],"sessionId");
         var slot = -1;
+        var observer = false;
+        var browser_observer = false;
         if f.start >= 0 {
-            if cdp_string(s,f,session) { slot = cdp_tab_for(session[0..],targets[0..],true); }
-            if slot < 0 { cdp_error(id,"",32001,"Unknown fixture session"); continue; }
+            if !cdp_string(s,f,session) {
+                cdp_error(id,"",32600,"Invalid fixture session"); continue;
+            }
+            slot = cdp_tab_for(session[0..],targets[0..],true);
+            if slot < 0 && inspect_browser {
+                browser_observer = exact(session[0..],"inspect-browser");
+                if !browser_observer {
+                    var child: u8[>..] = [];
+                    for i in targets.len {
+                        if inspectors[i] <= 0 { continue; }
+                        child.clear();
+                        cdp_inspector_id(child,inspectors[i]);
+                        if exact(child[0..],session[0..]) { slot = i; observer = true; break; }
+                    }
+                }
+            }
+            if slot < 0 && !browser_observer {
+                cdp_error(id,"",32001,"Unknown fixture session"); continue;
+            }
         }
         let sess = session[0..];
         let raw = cdp_field(fields[0..],names[0..],"params");
@@ -3458,11 +3513,11 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         if slot >= 0 {
             if slot == 0 {
                 first.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer);
                 next_ticket = first.request.next_id;
             } else {
                 second.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer);
                 next_ticket = second.request.next_id;
             }
             continue;
@@ -3473,7 +3528,34 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         if target_field.start >= 0 && cdp_string(params,target_field,name) {
             selected = cdp_tab_for(name[0..],targets[0..],false);
         }
-        if exact(m,"Browser.getVersion") && pf.len == 0 {
+        if browser_observer {
+            var child: u8[>..] = [];
+            if exact(m,"Target.attachToTarget") && selected >= 0 && pf.len == 2 &&
+               cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten")) == 1 {
+                if inspectors[selected] > 0 { cdp_error(id,sess,32000,"Fixture observer already attached"); continue; }
+                inspect_next += 1;
+                inspectors[selected] = inspect_next;
+                cdp_inspector_id(child,inspect_next);
+                cdp_session_result(id,sess,child[0..]);
+            } else if exact(m,"Target.detachFromTarget") && pf.len == 1 {
+                var found = -1;
+                for i in targets.len {
+                    if inspectors[i] <= 0 { continue; }
+                    child.clear();
+                    cdp_inspector_id(child,inspectors[i]);
+                    if cdp_equal(params,cdp_field(pf[0..],pn[0..],"sessionId"),child[0..]) { found = i; break; }
+                }
+                if found < 0 { cdp_error(id,sess,32001,"Unknown fixture observer"); continue; }
+                cdp_inspector_detached(inspectors[found]);
+                inspectors[found] = 0;
+                cdp_ok(id,sess,"{}");
+            } else { cdp_error(id,sess,32601,"Unsupported fixture observer method"); }
+            continue;
+        }
+        if tabs && exact(m,"Target.attachToBrowserTarget") && pf.len == 0 && !inspect_browser {
+            inspect_browser = true;
+            cdp_session_result(id,"","inspect-browser");
+        } else if exact(m,"Browser.getVersion") && pf.len == 0 {
             cdp_ok(id,"","{\"protocolVersion\":\"1.3\",\"product\":\"Kitesurf-Goose/0.1\",\"revision\":\"offline-fixture\",\"userAgent\":\"Kitesurf-Goose/0.1\",\"jsVersion\":\"fixture-subset\"}");
         } else if exact(m,"Target.getBrowserContexts") && pf.len == 0 {
             cdp_ok(id,"","{\"browserContextIds\":[]}");
@@ -3561,6 +3643,10 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             cdp_notify_target(targets[selected],"Target.attachedToTarget",tabs);
             cdp_ok(id,"",result[0..]);
         } else if exact(m,"Target.closeTarget") && pf.len == 1 && selected >= 0 {
+            if inspectors[selected] > 0 {
+                cdp_inspector_detached(inspectors[selected]);
+                inspectors[selected] = 0;
+            }
             cdp_close_target(targets[selected],discover);
             targets[selected] = cdp_target(0);
             if selected == 0 { cdp_clear_tab(first); }

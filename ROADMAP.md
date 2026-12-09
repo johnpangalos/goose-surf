@@ -157,8 +157,13 @@ true})` overload. The transport forwards newline-delimited native CDP
 messages over stdin/stdout with no network endpoint and no Chrome process.
 The test asserts that Playwright sees the initial tab, opens a separate one,
 navigates it to the supplied fixture (no HTTP response), and closes it
-without affecting the first tab. It also checks that external URLs and
-page evaluation are refused. This does not pass the upstream locator test:
+without affecting the first tab. Through Playwright's public
+`context.newCDPSession(page)`, it queries the DOM and compares the native PNG
+byte-for-byte against a separate static render. It checks stale and cross-tab
+node IDs, explicit detach, implicit detach on tab close, and sibling survival.
+The fixture permits one read-only inspector per tab and no observer mutation
+or subscriptions; screenshot limits are shared with the control sessions.
+External URLs and page evaluation remain refused. This does not pass the upstream locator test:
 the fixture reports lifecycle and document identity, but there is no
 general evaluation, isolated-world execution, remote object support, or
 WebSocket server. No test transport response is fabricated by the adapter.

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -85,14 +85,52 @@ try {
   assert.equal(await second.goto('http://fixture.test/',{timeout:5000}),null);
   assert.equal(second.url(),'http://fixture.test/');
   assert.equal(initial.url(),'about:blank');
+  const observer=await context.newCDPSession(second);
+  const {root:document}=await observer.send('DOM.getDocument',{depth:0});
+  assert.equal(document.nodeName,'#document');
+  const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'#title'});
+  assert(title>0);
+  const {node}=await observer.send('DOM.describeNode',{nodeId:title});
+  assert.equal(node.nodeName,'INPUT');
+  const {data}=await observer.send('Page.captureScreenshot',{format:'png'});
+  const expected=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
+    input:html,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
+  });
+  assert.equal(expected.status,0,expected.stderr?.toString());
+  assert.deepEqual(Buffer.from(data,'base64'),expected.stdout,'inspected tab screenshot differs from independent static render');
+  await assert.rejects(observer.send('Runtime.evaluate',{expression:'1'}),/Unsupported read-only fixture method/);
+  await assert.rejects(observer.send('Page.navigate',{url:'http://fixture.test/'}),/Unsupported read-only fixture method/);
+  await assert.rejects(observer.send('Target.closeTarget',{targetId:'page-2'}),/Unsupported read-only fixture method/);
+  await assert.rejects(context.newCDPSession(second),/Fixture observer already attached/);
+  await observer.detach();
+  await assert.rejects(observer.send('DOM.getDocument'),/closed|detached/i);
+  assert.equal(second.url(),'http://fixture.test/');
+  const replacement=await context.newCDPSession(second);
+  assert.equal((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,document.nodeId);
+  assert.equal(await initial.goto('http://fixture.test/',{timeout:5000}),null);
+  const sibling=await context.newCDPSession(initial);
+  const siblingRoot=(await sibling.send('DOM.getDocument',{depth:0})).root.nodeId;
+  assert.notEqual(siblingRoot,document.nodeId);
+  await assert.rejects(sibling.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
+  assert.equal(await second.goto('http://fixture.test/',{timeout:5000}),null);
+  await assert.rejects(replacement.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
+  assert.notEqual((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,document.nodeId);
   await assert.rejects(second.evaluate(()=>1),/Unsupported page fixture|Execution context was destroyed/);
   await assert.rejects(second.goto('https://outside.invalid/',{timeout:1500}),/Unsupported page fixture/);
   assert.equal(second.url(),'http://fixture.test/');
   assert(errors.some(e=>e.method==='Page.navigate' && e.code===-32601));
-  assert(errors.every(e=>e.code===-32601 && ['Page.createIsolatedWorld','Page.navigate','Runtime.callFunctionOn'].includes(e.method)));
+  const expectedErrors=new Map([
+    ['Page.createIsolatedWorld',-32601],['Page.navigate',-32601],['Runtime.callFunctionOn',-32601],
+    ['Runtime.evaluate',-32601],['Target.closeTarget',-32601],['Target.attachToTarget',-32000],
+    ['DOM.describeNode',-32000],
+  ]);
+  assert(errors.every(e=>expectedErrors.get(e.method)===e.code));
   await second.close();
   assert.deepEqual(context.pages(),[initial]);
-  console.log('Playwright 1.65.1 connected over private pipes, opened and navigated an offline tab, and closed it.');
+  await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
+  assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
+  await sibling.detach();
+  console.log('Playwright 1.65.1 verified two offline tabs, real read-only CDP DOM and exact PNG, and observer lifetime isolation.');
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;
