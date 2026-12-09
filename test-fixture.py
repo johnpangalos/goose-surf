@@ -1,6 +1,9 @@
 """Goose native renderer -> exact local POST frame -> Goose fixture broker."""
 import json
+from pathlib import Path
 import subprocess
+import sys
+from session_test_support import Client, bundle, render
 
 EXE = "./out/kitesurf"
 
@@ -87,3 +90,59 @@ for bad in (b"post 10 4 193\n", b"post 193 4 1\n", b"post 10 65 1\n",
     assert r.returncode != 0 and b"bye\n" not in r.stdout, bad[:50]
 
 print("Native fixture broker: actual browser POST frame, JSON state, 22 denials, and bounds passed")
+
+# Keep the renderer alive while the verified local broker processes a button
+# intent, then use only host-issued text commands to reflect the JSON reply.
+app = (b"<title>Todos</title><style>h1{color:#235357} #count{color:#284666} "
+       b"li{color:#274547} form{display:block;background-color:#f0f8f6}</style>"
+       b"<h1>Todos</h1><p id='count'>2</p>"
+       b"<ul id='items'><li>Buy milk</li><li>Walk the dog</li><li id='new-item'></li></ul>" + html)
+task = 'Write tests &amp; <next>'
+with Client() as c:
+    c.send(bundle([(b"/todo", app)]))
+    assert c.line() == b"ready"
+    c.command(b"open /todo")
+    c.frame(b"title", b"title", b"Todos")
+    c.frame(b"text #count", b"text", b"2")
+    c.frame(b"text #items", b"text", b"Buy milk Walk the dog")
+    before = render(app)
+    def capture(name, expected):
+        c.command(b"snapshot", b"png " + str(len(expected)).encode())
+        actual = c.payload(len(expected))
+        assert actual == expected
+        if "--capture" in sys.argv[1:]:
+            Path(f"out/todo-{name}.png").write_bytes(actual)
+
+    capture("before", before)
+    c.command(b"fill #new " + task.encode())
+    c.send(b"click #add\n")
+    header = c.line()
+    tag, *lengths = header.split(b" ")
+    assert tag == b"post" and len(lengths) == 3
+    wire = header + b"\n" + c.payload(sum(map(int,lengths)), max_size=448)
+    assert wire == post(task.encode())
+    reply = run("--todo-fixture", wire + b"get /api/todos\nquit\n")
+    assert reply.returncode == 0, reply.stderr
+    ready, rest = pop_line(reply.stdout)
+    assert ready == b"fixture-ready"
+    header, rest = pop_line(rest)
+    kind, status, size = header.split(b" ")
+    assert (kind, status) == (b"json", b"201")
+    size = int(size)
+    tasks = json.loads(rest[:size])
+    assert tasks == seed + [task]
+    assert json_response(rest[size:], 200, tasks) == b"bye\n"
+    c.command(b"settext #new-item " + tasks[-1].encode())
+    c.command(b"settext #count " + str(len(tasks)).encode())
+    c.command(b"fill #new ")
+    c.frame(b"text #items", b"text", ("Buy milk Walk the dog " + task).encode())
+    c.frame(b"text #count", b"text", b"3")
+    c.frame(b"value #new", b"value", b"")
+    expected = render(app.replace(b">2</p>", b">3</p>").replace(
+        b"id='new-item'></li>", b"id='new-item'>Write tests &amp;amp; &lt;next&gt;</li>"))
+    assert expected != before
+    capture("after", expected)
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+print("Offline todo loop: real click, broker response, visible third task, count and cleared input")

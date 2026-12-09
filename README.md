@@ -117,6 +117,12 @@ inside the bundle. After `ready\n`, send one LF-terminated command at a time:
   encode an HTTP body, or send a request. Unmatched, disabled, or unsupported
   controls return a nonfatal status. External URLs, path normalization, form
   associations, overrides, and extra controls are outside this subset.
+- `settext SELECTOR VALUE`: replace the text of one visible leaf `p`, `span`,
+  `div`, `li`, or heading, including an empty leaf. The trailing separator is
+  required to clear text. Accepts literal UTF-8 (no markup parsing), up to 192
+  bytes per edit and 32 edited nodes. Edits affect queries and paint and
+  reset after navigating to a different history entry. Hidden and non-leaf
+  elements are not editable. This is a trusted host command, not scripting.
 - `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
 - `quit`: returns `bye\n` and exits successfully.
 
@@ -138,9 +144,11 @@ array, or pipe the exact `post` frame from a browser session. Only the exact
 `/api/todos` route and `task` field are accepted. A valid POST appends one
 nonempty UTF-8 task and returns `json 201 BYTE_COUNT\n` with the updated array.
 A denied request does not mutate state. Limits are 16 tasks total, 192 value
-bytes, and 32 commands including quit. The process does not load content,
-send HTTP, or refresh the rendered DOM. `python3 test-fixture.py` drives both
-native entry points and verifies their wire output and rejection behavior.
+bytes, and 32 commands including quit. The broker does not load content, send HTTP, or mutate the renderer. The
+test host reads the real reply, uses `settext` to paint the third item and new
+count, and clears the input. `python3 test-fixture.py` verifies both native
+entry points, rejection behavior, and exact before/after screenshots. Add
+`--capture` to also keep the verified screenshots in `out/`.
 
 ## Verification
 

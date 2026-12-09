@@ -463,6 +463,7 @@ struct Fragment {
     end: i64,
     width: i64,
     style: Style,
+    literal: bool,
 }
 fn draw_fragment(out: u8[>..]&, s: const u8[:], p: Paint&, st: Style, literal: bool) {
     out.append("<text x=\""); number(out,p.x); out.append("\" y=\""); number(out,p.y);
@@ -508,13 +509,13 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     p.pending_space = 0;
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0,0,false});
+        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,0,0,f.literal});
         p.x += f.width;
     }
     word.clear();
 }
 
-fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&) {
+fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64, p: Paint&, st: Style, word: Fragment[>..]&, literal: bool) {
     let s = source[offset..end];
     var i = 0;
     while i < s.len {
@@ -528,7 +529,7 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
         var glyphs = 0;
         while i < s.len && !whitespace(s[i]) {
             var entity = 0;
-            if s[i] == 38 { entity = entity_length(s,i); }
+            if !literal && s[i] == 38 { entity = entity_length(s,i); }
             if entity > 0 { glyphs += 1; i += entity; }
             else {
                 if s[i] >= 32 && (s[i] < 128 || s[i] >= 192) { glyphs += 1; }
@@ -536,7 +537,7 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
             }
         }
         if glyphs == 0 { continue; }
-        word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st});
+        word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st,literal});
     }
 }
 fn skip_rendered_element(name: const u8[:]) -> bool {
@@ -584,9 +585,9 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
     let n = tree[id];
-    if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
+    if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false); return; }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
     var st = inherited;
@@ -622,10 +623,18 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         flush_word(paint,p,word);
         paint_input(s,tree,id,p,paint,literals,edits,field_bytes);
     }
-    var child = n.first;
-    while child >= 0 {
-        layout(s,tree,rules,child,p,st,paint,word,literals,edits,field_bytes);
-        child = tree[child].next;
+    let text_slot = field_slot(text_edits,id);
+    if text_slot >= 0 {
+        let start = literals.len;
+        let offset = 192*text_slot;
+        literals.append(text_bytes[offset..offset+text_edits[text_slot].len]);
+        collect_text(paint,literals[0..],start,literals.len,p,st,word,true);
+    } else {
+        var child = n.first;
+        while child >= 0 {
+            layout(s,tree,rules,child,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes);
+            child = tree[child].next;
+        }
     }
     if is_block {
         flush_word(paint,p,word);
@@ -819,9 +828,9 @@ fn document_styles(html: const u8[:], tree: const Node[:], rules: Rule[>..]&) {
 }
 fn render_page(html: const u8[:], format: i64) {
     var edits: FieldEdit[>..] = [];
-    render_with_fields(html,format,edits[0..],"");
+    render_with_edits(html,format,edits[0..],"",edits[0..],"");
 }
-fn render_with_fields(html: const u8[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:]) {
+fn render_with_edits(html: const u8[:], format: i64, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var p = Paint{24,48,0,0};
@@ -830,7 +839,7 @@ fn render_with_fields(html: const u8[:], format: i64, edits: const FieldEdit[:],
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
     var literals: u8[>..] = [];
-    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes);
+    layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes);
     flush_word(paint,p,word);
     if format != 0 { render_bitmap(html,literals[0..],paint[0..],format); return; }
     var svg: u8[>..] = [];
@@ -1015,7 +1024,7 @@ fn decode_text_byte(raw: const u8[:], i: i64, value: u8[>..]&) -> i64 {
     else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); return 6; }
     else { value.push(raw[i]); return 1; }
 }
-fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&) {
+fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&, literal: bool) {
     var i = 0;
     while i < raw.len {
         if whitespace(raw[i]) {
@@ -1024,7 +1033,8 @@ fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&) {
             continue;
         }
         if space { value.push(32); space = false; }
-        i += decode_text_byte(raw,i,value);
+        if literal { value.push(raw[i]); i += 1; }
+        else { i += decode_text_byte(raw,i,value); }
     }
 }
 fn title_response(html: const u8[:]) {
@@ -1037,7 +1047,7 @@ fn title_response(html: const u8[:]) {
         let raw_node = tree[n.first];
         let raw = html[raw_node.start..raw_node.end];
         var space = false;
-        append_normalized(raw,value,space);
+        append_normalized(raw,value,space,false);
         break;
     }
     response_header("title",value.len);
@@ -1060,9 +1070,9 @@ recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rul
     }
     return -1;
 }
-recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&) {
+recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&, edits: const FieldEdit[:], bytes: const u8[:]) {
     let n = tree[id];
-    if n.kind == 2 { append_normalized(s[n.start..n.end],out,space); return; }
+    if n.kind == 2 { append_normalized(s[n.start..n.end],out,space,false); return; }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
     let c = compute_cascade(s,rules,n,Style{16,1513239,false});
@@ -1070,14 +1080,20 @@ recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rul
     if eq(name,"br") { space = out.len > 0; return; }
     let is_block = block_tag(name,c.display);
     if is_block { space = out.len > 0; }
-    var child = n.first;
-    while child >= 0 {
-        rendered_text(s,tree,rules,child,out,space);
-        child = tree[child].next;
+    let slot = field_slot(edits,id);
+    if slot >= 0 {
+        let offset = 192*slot;
+        append_normalized(bytes[offset..offset+edits[slot].len],out,space,true);
+    } else {
+        var child = n.first;
+        while child >= 0 {
+            rendered_text(s,tree,rules,child,out,space,edits,bytes);
+            child = tree[child].next;
+        }
     }
     if is_block { space = out.len > 0; }
 }
-fn text_response(html: const u8[:], selector: const u8[:]) {
+fn text_response(html: const u8[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
     var tree: Node[>..] = [];
     var rules: Rule[>..] = [];
     parse(html,tree);
@@ -1086,7 +1102,7 @@ fn text_response(html: const u8[:], selector: const u8[:]) {
     if id < 0 { write_stdout("missing\n"); return; }
     var output: u8[>..] = [];
     var space = false;
-    rendered_text(html,tree[0..],rules[0..],id,output,space);
+    rendered_text(html,tree[0..],rules[0..],id,output,space,edits,bytes);
     response_header("text",output.len);
     write_stdout(output[0..]);
 }
@@ -1256,6 +1272,42 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
     write_stdout(header[0..]);
     write_stdout(action); write_stdout(name); write_stdout(value[0..]);
 }
+fn set_text(html: const u8[:], cmd: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&) {
+    var end = 0;
+    while end < cmd.len && cmd[end] != 32 { end += 1; }
+    if end == 0 || end == cmd.len { write_stdout("invalid\n"); return; }
+    let value = cmd[end+1..];
+    if value.len > 192 { write_stdout("limit\n"); return; }
+    if !printable_utf8(value) { write_stdout("invalid\n"); return; }
+    var tree: Node[>..] = [];
+    var rules: Rule[>..] = [];
+    parse(html,tree);
+    document_styles(html,tree[0..],rules);
+    let id = find_rendered(html,tree[0..],rules[0..],0,cmd[0..end]);
+    if id < 0 { write_stdout("missing\n"); return; }
+    let n = tree[id];
+    let name = html[n.start..n.end];
+    if !eq(name,"p") && !eq(name,"span") && !eq(name,"div") &&
+       !eq(name,"li") && !heading_tag(name) {
+        write_stdout("unsupported\n"); return;
+    }
+    var child = n.first;
+    while child >= 0 {
+        if tree[child].kind != 2 { write_stdout("unsupported\n"); return; }
+        child = tree[child].next;
+    }
+    var slot = field_slot(edits[0..],id);
+    if slot < 0 {
+        if edits.len >= 32 { write_stdout("limit\n"); return; }
+        slot = edits.len;
+        edits.push(FieldEdit{id,0});
+        for i in 192 { bytes.push(0); }
+    }
+    edits[slot].len = value.len;
+    for i in value.len { bytes[192*slot+i] = value[i]; }
+    write_stdout("ok\n");
+}
+
 fn live_session() {
     var line: u8[>..] = [];
     pipe_line(line);
@@ -1276,6 +1328,8 @@ fn live_session() {
     var snapshots = 0;
     var edits: FieldEdit[>..] = [];
     var field_bytes: u8[>..] = [];
+    var text_edits: FieldEdit[>..] = [];
+    var text_bytes: u8[>..] = [];
     write_stdout("ready\n");
     flush_stdout();
     for count in 128 {
@@ -1291,18 +1345,20 @@ fn live_session() {
         let filling = cmd.len >= 5 && exact(cmd[0..5],"fill ");
         let reading = cmd.len > 6 && exact(cmd[0..6],"value ");
         let clicking = cmd.len > 6 && exact(cmd[0..6],"click ");
-        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query || filling || reading || clicking {
+        let setting = cmd.len >= 8 && exact(cmd[0..8],"settext ");
+        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query || filling || reading || clicking || setting {
             if current < 0 { abort("no current page"); }
             let p = pages[history[current]];
             if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
             else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
             else if clicking { click_response(s[p.start..p.end],cmd[6..],edits[0..],field_bytes[0..]); }
-            else if text_query { text_response(s[p.start..p.end],cmd[5..]); }
+            else if setting { set_text(s[p.start..p.end],cmd[8..],text_edits,text_bytes); }
+            else if text_query { text_response(s[p.start..p.end],cmd[5..],text_edits[0..],text_bytes[0..]); }
             else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {
                 snapshots += 1;
                 if snapshots > 16 { abort("session exceeds 16 snapshots"); }
-                render_with_fields(s[p.start..p.end],3,edits[0..],field_bytes[0..]);
+                render_with_edits(s[p.start..p.end],3,edits[0..],field_bytes[0..],text_edits[0..],text_bytes[0..]);
             }
         } else {
             let previous = current;
@@ -1310,6 +1366,8 @@ fn live_session() {
             if previous != current {
                 edits.clear();
                 field_bytes.clear();
+                text_edits.clear();
+                text_bytes.clear();
             }
             write_stdout("ok\n");
         }
@@ -1335,7 +1393,7 @@ fn fixture_size(line: const u8[:], index: i64&, max: i64) -> i64 {
     if index == start || (index-start > 1 && line[start] == 48) { abort("invalid fixture length"); }
     return n;
 }
-fn fixture_utf8(value: const u8[:]) -> bool {
+fn printable_utf8(value: const u8[:]) -> bool {
     var p = 0;
     while p < value.len {
         let c = value[p];
@@ -1417,7 +1475,7 @@ fn todo_fixture() {
             let path = payload[0..path_len];
             let name = payload[path_len..path_len+name_len];
             let value = payload[path_len+name_len..];
-            if !exact(path,"/api/todos") || !exact(name,"task") || value.len == 0 || !fixture_utf8(value) {
+            if !exact(path,"/api/todos") || !exact(name,"task") || value.len == 0 || !printable_utf8(value) {
                 write_stdout("denied\n");
             } else if tasks.len >= 16 {
                 write_stdout("limit\n");

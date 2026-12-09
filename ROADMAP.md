@@ -42,9 +42,11 @@ PDF and broader CDP cases must be tracked separately. Not yet passing.
 
 A test-only Goose broker now implements the seeded todo route on local pipes.
 The renderer's actual button intent drives one state change in the broker.
-Neither process opens a network connection; the broker's reply does not
-update the renderer's DOM. This is a transport/policy test, not the upstream
-HTTP, CDP, or scripting acceptance test.
+The test host consumes the real broker reply, sets leaf text for the third
+task and count, clears the input, then verifies exact before and after PNGs.
+The commands are explicit host calls: the page does not run its own script
+and neither process opens a network connection. This is an offline
+integration test, not the upstream HTTP, CDP, or scripting acceptance test.
 
 A `post` frame is an untrusted request *proposal*, not authorization to
 transmit it. A future host broker should match a fixed synthetic origin,

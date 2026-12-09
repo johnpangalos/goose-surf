@@ -1,65 +1,11 @@
 """Talk to the same native process over pipes without closing stdin."""
-import os
-import select
 import subprocess
-import time
+from session_test_support import EXE, Client, bundle, render
 
-EXE = "./out/kitesurf"
 A = b"<title>  Home \n &amp; notes  </title><h1>Home</h1><a id='go' href='b'>Read</a>"
 B = b"<svg><title>not the page title</title></svg><title>Read &lt;notes&gt;</title><p style='background-color:#aac'>Read</p>"
 C = b"<p>No title here</p>"
 PAGES = [(b"/a", A), (b"/b", B), (b"/c", C)]
-
-def bundle(pages):
-    body = b"KITESURF/1\n" + b"".join(b"page %s %d\n%s\n" % (path, len(html), html) for path, html in pages) + b"run\n"
-    return b"bundle %d\n%s" % (len(body), body)
-
-def render(html, mode="--png"):
-    args = [EXE] + ([mode] if mode else [])
-    return subprocess.run(args, input=html, check=True, capture_output=True, timeout=5).stdout
-
-class Client:
-    def __init__(self):
-        self.p = subprocess.Popen([EXE, "--session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE)
-        self.pending = b""
-
-    def send(self, data):
-        self.p.stdin.write(data)
-        self.p.stdin.flush()
-
-    def fill(self, deadline):
-        assert select.select([self.p.stdout], [], [], max(0, deadline - time.monotonic()))[0], "no response while stdin remains open"
-        data = os.read(self.p.stdout.fileno(), 65536)
-        assert data, "unexpected EOF"
-        self.pending += data
-
-    def line(self):
-        deadline = time.monotonic() + 5
-        while b"\n" not in self.pending:
-            self.fill(deadline)
-        line, self.pending = self.pending.split(b"\n", 1)
-        return line
-
-    def command(self, cmd, expected=b"ok"):
-        self.send(cmd + b"\n")
-        assert (seen := self.line()) == expected, (cmd, seen, expected)
-
-    def frame(self, cmd, kind, expected):
-        self.command(cmd, kind + b" " + str(len(expected)).encode())
-        deadline = time.monotonic() + 5
-        while len(self.pending) < len(expected):
-            self.fill(deadline)
-        data, self.pending = self.pending[:len(expected)], self.pending[len(expected):]
-        assert data == expected
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        if self.p.poll() is None:
-            self.p.kill()
-        self.p.communicate(timeout=5)
 
 with Client() as c:
     c.send(bundle(PAGES))
@@ -187,11 +133,7 @@ with Client() as c:
     def intent(value):
         payload = b"/api/todos" + b"task" + value
         c.command(b"click button#add", b"post 10 4 " + str(len(value)).encode())
-        deadline = time.monotonic() + 5
-        while len(c.pending) < len(payload):
-            c.fill(deadline)
-        assert c.pending[:len(payload)] == payload
-        c.pending = c.pending[len(payload):]
+        assert c.payload(len(payload), max_size=448) == payload
     intent(b"milk & eggs")
     value = "Write café & <tests>".encode()
     c.command(b"fill #new " + value)
@@ -236,6 +178,47 @@ with Client() as c:
     for i,(_, expected) in enumerate(invalid_clicks):
         c.command(b"open /reject%d" % i)
         c.command(b"click #add", expected)
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+editable = (b"<style>.gone{display:none}</style><div id='outer'>"
+            b"<p id='leaf'>old &amp; text</p><p id='empty'></p>"
+            b"<p id='hidden' class='gone'>hidden</p><input id='input'></div>")
+with Client() as c:
+    c.send(bundle([(b"/edit", editable), (b"/a", A)]))
+    assert c.line() == b"ready"
+    c.command(b"open /edit")
+    c.command(b"settext #leaf  caf\xc3\xa9  &amp; <b> ")
+    c.frame(b"text #leaf", b"text", b"caf\xc3\xa9 &amp; <b>")
+    c.command(b"settext #empty two")
+    c.frame(b"text #outer", b"text", b"caf\xc3\xa9 &amp; <b> two")
+    for selector, value, status in [
+        (b"#missing", b"x", b"missing"), (b"#hidden", b"x", b"missing"),
+        (b"#outer", b"x", b"unsupported"), (b"#input", b"x", b"unsupported"),
+        (b"#leaf", b"x"*193, b"limit"), (b"#leaf", b"\xc0\x80", b"invalid"),
+        (b"#leaf", b"x\x00", b"invalid"),
+    ]:
+        c.command(b"settext " + selector + b" " + value, status)
+    c.frame(b"text #leaf", b"text", b"caf\xc3\xa9 &amp; <b>")
+    c.command(b"settext #leaf ")
+    c.frame(b"text #leaf", b"text", b"")
+    c.command(b"open /a")
+    c.command(b"back")
+    c.frame(b"text #leaf", b"text", b"old & text")
+    c.frame(b"text #empty", b"text", b"")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+with Client() as c:
+    c.send(bundle([(b"/many", b"".join(b"<span id='t%d'>old</span>" % i for i in range(33)))]))
+    assert c.line() == b"ready"
+    c.command(b"open /many")
+    for i in range(32):
+        c.command(b"settext #t%d new" % i)
+    c.command(b"settext #t32 over", b"limit")
+    c.command(b"settext #t0 overwrite")
+    c.frame(b"text #t0", b"text", b"overwrite")
+    c.frame(b"text #t32", b"text", b"old")
     c.command(b"quit", b"bye")
     assert c.p.wait(timeout=5) == 0
 
