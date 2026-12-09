@@ -93,9 +93,20 @@ inside the bundle. After `ready\n`, send one LF-terminated command at a time:
 - `text SELECTOR`: returns `text BYTE_COUNT\n` plus normalized text of the
   first element matching a simple compound selector (tag, `*`, class and
   ID). Returns `missing\n` when no supported match is found. Excludes
-  inert and `display:none` subtrees; treats supported block breaks and
+  inert, `hidden` and `display:none` subtrees; treats supported block breaks and
   `<br>` as whitespace. This is the renderer's text model, not JavaScript
   `innerText`: it does not depend on viewport clipping or return form values.
+- `value SELECTOR`: returns `value BYTE_COUNT\n` plus the current text-input
+  value. `fill SELECTOR VALUE` replaces that value and returns `ok\n`. The
+  separator after the selector is required, even for an empty replacement.
+  The selector for `fill` has no spaces. Replacement bytes are literal text,
+  not HTML. Edits are capped at 32 fields and 192 bytes each, and reset when
+  you navigate to another history entry. Hidden controls are not found;
+  controls other than plain text inputs are unsupported. Disabled/readonly
+  inputs can be read but not filled. Nonfatal rejection replies are
+  `missing\n`, `unsupported\n`, `readonly\n`, `invalid\n` or `limit\n`.
+  These values are session state only: no widget painting, input events,
+  validation, or form submission yet.
 - `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
 - `quit`: returns `bye\n` and exits successfully.
 
@@ -105,7 +116,7 @@ the process with an error on stderr. Limits: 2 MiB per bundle, 256 bytes
 per command line, 128 commands including quit and 16 screenshots.
 `python3 test-session.py` drives the native binary over open pipes.
 This is a trusted local control protocol, not CDP; it exposes no HTTP,
-filesystem access, scripts, or DOM mutation.
+filesystem access, scripts, or arbitrary DOM mutation.
 
 
 ## Verification

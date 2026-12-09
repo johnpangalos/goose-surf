@@ -107,6 +107,58 @@ with Client() as c:
     c.command(b"quit", b"bye")
     assert c.p.wait(timeout=5) == 0
 
+form = (b"<form><input id='new' type='TEXT' value=' &amp;  milk '>"
+        b"<input id='other'><input id='locked' readonly='false' value='locked'>"
+        b"<fieldset disabled><input id='disabled' value='disabled'></fieldset>"
+        b"<input id='off' hidden><input id='secret' type='password' value='not returned'>"
+        b"<input id='check' type='checkbox'><button id='submit'>Add</button></form>")
+with Client() as c:
+    c.send(bundle([(b"/form", form), (b"/a", A)]))
+    assert c.line() == b"ready"
+    c.command(b"open /form")
+    c.frame(b"value #new", b"value", b" &  milk ")
+    c.frame(b"value #other", b"value", b"")
+    typed = ' café &amp;  <x> '.encode()
+    c.command(b"fill input#new " + typed)
+    c.frame(b"value #new", b"value", typed)
+    c.command(b"back")
+    c.frame(b"value #new", b"value", typed)
+    c.command(b"fill #new ")
+    c.frame(b"value #new", b"value", b"")
+    c.command(b"fill #new cropped" + b"x"*193, b"limit")
+    c.command(b"fill #new bad\x00", b"invalid")
+    c.frame(b"value #new", b"value", b"")
+    for selector, expected in [(b"#locked", b"locked"), (b"#disabled", b"disabled")]:
+        c.command(b"fill " + selector + b" override", b"readonly")
+        c.frame(b"value " + selector, b"value", expected)
+    for selector in (b"#check", b"#submit", b"#secret"):
+        c.command(b"value " + selector, b"unsupported")
+        c.command(b"fill " + selector + b" value", b"unsupported")
+    c.command(b"value #off", b"missing")
+    c.command(b"fill #missing value", b"missing")
+    c.command(b"fill #new old page edit")
+    c.command(b"open /a")
+    c.command(b"value #new", b"missing")
+    c.command(b"back")
+    c.frame(b"value #new", b"value", b" &  milk ")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+with Client() as c:
+    fields = b"".join(b"<input id='i%d'>" % i for i in range(33))
+    c.send(bundle([(b"/fields", fields)]))
+    assert c.line() == b"ready"
+    c.command(b"open /fields")
+    for i in range(32):
+        c.command(b"fill #i%d changed" % i)
+    c.command(b"fill #i32 overflow", b"limit")
+    c.command(b"fill #i0 replaced")
+    c.frame(b"value #i0", b"value", b"replaced")
+    c.frame(b"value #i31", b"value", b"changed")
+    c.frame(b"value #i32", b"value", b"")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
 assert b"notes" not in render(A, mode="")
 assert b"Read &lt;notes&gt;" not in render(B, mode="")
 
@@ -141,4 +193,4 @@ for data in [b"bundle 2097153\n", b"bundle 50\nx", b"bundle x\n", b"wrong\n",
     assert result.returncode != 0, data[:50]
     assert b"png " not in result.stdout, data[:50]
 
-print("Live native pipe sessions, exact title/snapshot frames, history, and bounds passed")
+print("Live native sessions: navigation, queries, text inputs, exact PNG frames, and bounds passed")

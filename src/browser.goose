@@ -16,6 +16,13 @@ struct Node {
     id_end: i64,
     href_start: i64,
     href_end: i64,
+    type_start: i64,
+    type_end: i64,
+    value_start: i64,
+    value_end: i64,
+    disabled: bool,
+    readonly: bool,
+    hidden: bool,
 }
 
 struct Paint {
@@ -77,7 +84,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -136,6 +143,15 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 while q < end && is_name(s[q]) { q += 1; }
                 if q == key { q += 1; continue; }
                 let keyend = q;
+                let attr = s[key..keyend];
+                if eq(attr,"disabled") { n.disabled = true; }
+                if eq(attr,"readonly") { n.readonly = true; }
+                if eq(attr,"hidden") { n.hidden = true; }
+                // Bare type/value are empty and preserve first-attribute precedence.
+                var record_type = false;
+                var record_value = false;
+                if n.type_start < 0 && eq(attr,"type") { n.type_start = q; n.type_end = q; record_type = true; }
+                if n.value_start < 0 && eq(attr,"value") { n.value_start = q; n.value_end = q; record_value = true; }
                 q = blank(s,q,end);
                 if q == end || s[q] != 61 { continue; }
                 q = blank(s,q+1,end);
@@ -149,7 +165,9 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 } else {
                     while q < end && !whitespace(s[q]) { q += 1; }
                 }
-                if n.style_start < 0 && eq(s[key..keyend],"style") {
+                if record_type { n.type_start = value; n.type_end = q; }
+                if record_value { n.value_start = value; n.value_end = q; }
+                if n.style_start < 0 && eq(attr,"style") {
                     n.style_start = value; n.style_end = q;
                 } else if n.class_start < 0 && eq(s[key..keyend],"class") {
                     n.class_start = value; n.class_end = q;
@@ -515,7 +533,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
-    if skip_rendered_element(name) { return; }
+    if n.hidden || skip_rendered_element(name) { return; }
     var st = inherited;
     let heading = heading_tag(name);
     if heading { st.size = 38 - ((name[1]-49) as i64)*4; st.bold = true; }
@@ -913,6 +931,14 @@ fn pipe_line(line: u8[>..]&) {
     }
     abort("session command exceeds 256 bytes");
 }
+fn decode_text_byte(raw: const u8[:], i: i64, value: u8[>..]&) -> i64 {
+    if at(raw,i,"&lt;") { value.push(60); return 4; }
+    else if at(raw,i,"&gt;") { value.push(62); return 4; }
+    else if at(raw,i,"&amp;") { value.push(38); return 5; }
+    else if at(raw,i,"&quot;") { value.push(34); return 6; }
+    else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); return 6; }
+    else { value.push(raw[i]); return 1; }
+}
 fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&) {
     var i = 0;
     while i < raw.len {
@@ -922,12 +948,7 @@ fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&) {
             continue;
         }
         if space { value.push(32); space = false; }
-        if at(raw,i,"&lt;") { value.push(60); i += 4; }
-        else if at(raw,i,"&gt;") { value.push(62); i += 4; }
-        else if at(raw,i,"&amp;") { value.push(38); i += 5; }
-        else if at(raw,i,"&quot;") { value.push(34); i += 6; }
-        else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); i += 6; }
-        else { value.push(raw[i]); i += 1; }
+        i += decode_text_byte(raw,i,value);
     }
 }
 fn title_response(html: const u8[:]) {
@@ -952,7 +973,7 @@ recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rul
     if n.kind == 2 { return -1; }
     if n.kind == 1 {
         let name = s[n.start..n.end];
-        if skip_rendered_element(name) || compute_cascade(s,rules,n,Style{16,1513239,false}).display == 0 { return -1; }
+        if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,n,Style{16,1513239,false}).display == 0 { return -1; }
         if match_selector(s,selector,0,selector.len,n) >= 0 { return id; }
     }
     var child = n.first;
@@ -967,7 +988,7 @@ recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rul
     let n = tree[id];
     if n.kind == 2 { append_normalized(s[n.start..n.end],out,space); return; }
     let name = s[n.start..n.end];
-    if skip_rendered_element(name) { return; }
+    if n.hidden || skip_rendered_element(name) { return; }
     let c = compute_cascade(s,rules,n,Style{16,1513239,false});
     if c.display == 0 { return; }
     if eq(name,"br") { space = out.len > 0; return; }
@@ -993,6 +1014,76 @@ fn text_response(html: const u8[:], selector: const u8[:]) {
     response_header("text",output.len);
     write_stdout(output[0..]);
 }
+struct FieldEdit {
+    node: i64,
+    len: i64,
+}
+fn field_command(html: const u8[:], cmd: const u8[:], filling: bool, edits: FieldEdit[>..]&, bytes: u8[>..]&) {
+    var selector_end = cmd.len;
+    if filling {
+        selector_end = 0;
+        while selector_end < cmd.len && cmd[selector_end] != 32 { selector_end += 1; }
+        if selector_end == 0 || selector_end == cmd.len { write_stdout("invalid\n"); return; }
+    }
+    var tree: Node[>..] = [];
+    var rules: Rule[>..] = [];
+    parse(html,tree);
+    document_styles(html,tree[0..],rules);
+    let id = find_rendered(html,tree[0..],rules[0..],0,cmd[0..selector_end]);
+    if id < 0 { write_stdout("missing\n"); return; }
+    let n = tree[id];
+    if !eq(html[n.start..n.end],"input") { write_stdout("unsupported\n"); return; }
+    if n.type_start >= 0 && n.type_end > n.type_start && !eq(html[n.type_start..n.type_end],"text") {
+        write_stdout("unsupported\n");
+        return;
+    }
+    var slot = -1;
+    for i in edits.len {
+        if edits[i].node == id { slot = i; break; }
+    }
+    if filling {
+        if n.disabled || n.readonly { write_stdout("readonly\n"); return; }
+        var ancestor = n.parent;
+        while ancestor > 0 {
+            let item = tree[ancestor];
+            if item.disabled && eq(html[item.start..item.end],"fieldset") { write_stdout("readonly\n"); return; }
+            ancestor = item.parent;
+        }
+        let raw = cmd[selector_end+1..];
+        if raw.len > 192 { write_stdout("limit\n"); return; }
+        for c in raw {
+            if c < 32 || c == 127 { write_stdout("invalid\n"); return; }
+        }
+        if slot < 0 {
+            if edits.len >= 32 { write_stdout("limit\n"); return; }
+            slot = edits.len;
+            edits.push(FieldEdit{id,0});
+            for i in 192 { bytes.push(0); }
+        }
+        edits[slot].len = raw.len;
+        for i in raw.len { bytes[192*slot+i] = raw[i]; }
+        write_stdout("ok\n");
+        return;
+    }
+    if slot >= 0 {
+        let start = 192*slot;
+        let len = edits[slot].len;
+        response_header("value",len);
+        write_stdout(bytes[start..start+len]);
+        return;
+    }
+    var value: u8[>..] = [];
+    if n.value_start >= 0 {
+        let raw = html[n.value_start..n.value_end];
+        var i = 0;
+        while i < raw.len {
+            if raw[i] == 10 || raw[i] == 13 { i += 1; }
+            else { i += decode_text_byte(raw,i,value); }
+        }
+    }
+    response_header("value",value.len);
+    write_stdout(value[0..]);
+}
 fn live_session() {
     var line: u8[>..] = [];
     pipe_line(line);
@@ -1011,6 +1102,8 @@ fn live_session() {
     var history: i64[>..] = [];
     var current = -1;
     var snapshots = 0;
+    var edits: FieldEdit[>..] = [];
+    var field_bytes: u8[>..] = [];
     write_stdout("ready\n");
     flush_stdout();
     for count in 128 {
@@ -1023,10 +1116,14 @@ fn live_session() {
             return;
         }
         let text_query = cmd.len > 5 && exact(cmd[0..5],"text ");
-        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query {
+        let filling = cmd.len >= 5 && exact(cmd[0..5],"fill ");
+        let reading = cmd.len > 6 && exact(cmd[0..6],"value ");
+        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query || filling || reading {
             if current < 0 { abort("no current page"); }
             let p = pages[history[current]];
-            if text_query { text_response(s[p.start..p.end],cmd[5..]); }
+            if filling { field_command(s[p.start..p.end],cmd[5..],true,edits,field_bytes); }
+            else if reading { field_command(s[p.start..p.end],cmd[6..],false,edits,field_bytes); }
+            else if text_query { text_response(s[p.start..p.end],cmd[5..]); }
             else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {
                 snapshots += 1;
@@ -1034,7 +1131,12 @@ fn live_session() {
                 render_page(s[p.start..p.end],3);
             }
         } else {
+            let previous = current;
             current = navigate(s,pages[0..],cmd,history,current);
+            if previous != current {
+                edits.clear();
+                field_bytes.clear();
+            }
             write_stdout("ok\n");
         }
         flush_stdout();
