@@ -53,9 +53,11 @@ stateless seed GET, and one 201 object for a JSON title POST. Opt-in trusted
 inline fetch now consumes real broker replies and runs page-owned DOM
 callbacks. Tests relay bytes only, verify delayed updates, exact PNGs, a
 changed-source control, an inert no-script control, and exactly two POSTs.
-Next support explicitly bundled same-origin script resources and the pinned
-app's lexical bindings, callbacks and async subset. The pinned app is still
-not runnable unchanged; CDN loading and arbitrary sites remain disabled.
+Explicit root/relative classic script sources now resolve to separate bounded
+script frames, with no external I/O. The offline broker test also runs from
+a separate script resource. Next support the pinned app's lexical bindings,
+callbacks and async subset. The pinned app is still not runnable unchanged;
+CDN loading and arbitrary sites remain disabled.
 
 ## Loading and execution gates
 

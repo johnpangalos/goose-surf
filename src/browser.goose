@@ -28,7 +28,9 @@ struct Node {
     method_end: i64,
     form_complex: bool,
     form_associated: bool,
-    external_script: bool,
+    src_start: i64,
+    src_end: i64,
+    unsupported_script_attrs: bool,
     disabled: bool,
     readonly: bool,
     hidden: bool,
@@ -93,7 +95,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, false, false, false, false};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, -1, -1, false, false, false, false};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -156,7 +158,10 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 if eq(attr,"disabled") { n.disabled = true; }
                 if eq(attr,"readonly") { n.readonly = true; }
                 if eq(attr,"hidden") { n.hidden = true; }
-                if eq(attr,"src") { n.external_script = true; }
+                let record_src = n.src_start < 0 && eq(attr,"src");
+                if record_src { n.src_start = q; n.src_end = q; }
+                if eq(name,"script") && (eq(attr,"async") || eq(attr,"defer") ||
+                    eq(attr,"nomodule") || eq(attr,"integrity")) { n.unsupported_script_attrs = true; }
                 if eq(attr,"form") { n.form_associated = true; }
                 if eq(attr,"form") || eq(attr,"formaction") || eq(attr,"formmethod") ||
                     eq(attr,"formenctype") || eq(attr,"formtarget") || eq(attr,"formnovalidate") ||
@@ -188,6 +193,7 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 } else {
                     while q < end && !whitespace(s[q]) { q += 1; }
                 }
+                if record_src { n.src_start = value; n.src_end = q; }
                 if record_name { n.name_start = value; n.name_end = q; }
                 if record_action { n.action_start = value; n.action_end = q; }
                 if record_method { n.method_start = value; n.method_end = q; }
@@ -941,7 +947,7 @@ fn page_id(s: const u8[:], pages: const Page[:], path: const u8[:]) -> i64 {
     }
     return -1;
 }
-fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>..]&) {
+fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>..]&, allow_root: bool) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var selected = -1;
@@ -955,50 +961,63 @@ fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>.
     }
     if selected < 0 { abort("link ID not found"); }
     let n = tree[selected];
-    resolve_path(base,html[n.href_start..n.href_end],out);
+    let path = html[n.href_start..n.href_end];
+    if allow_root && exact(path,"/") { out.push(47); }
+    else { resolve_path(base,path,out); }
 }
-fn parse_bundle(s: const u8[:], pages: Page[>..]&) -> i64 {
+fn parse_bundle(s: const u8[:], pages: Page[>..]&, scripts: Page[>..]&, allow_scripts: bool) -> i64 {
     if s.len < 12 || !exact(s[0..11],"KITESURF/1\n") { abort("invalid session header"); }
     var cursor = 11;
     while true {
         let end = line_end(s,cursor);
         if exact(s[cursor..end],"run") { return end+1; }
-        if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 { abort("invalid page frame"); }
-        let start = cursor+5;
+        let script = end-cursor >= 11 && exact(s[cursor..cursor+7],"script ");
+        if script {
+            if !allow_scripts || scripts.len >= 16 { abort("invalid script resource frame"); }
+        } else if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 {
+            abort("invalid page frame");
+        }
+        var start = cursor+5;
+        if script { start = cursor+7; }
         var sep = start;
         while sep < end && s[sep] != 32 { sep += 1; }
         if sep == end || sep+1 == end { abort("missing page length"); }
         let path = s[start..sep];
         var norm: u8[>..] = [];
-        resolve_path("/",path,norm);
-        if !exact(path,norm[0..]) || page_id(s,pages[0..],path) >= 0 { abort("duplicate or noncanonical page path"); }
+        if allow_scripts && !script && exact(path,"/") { norm.push(47); }
+        else { resolve_path("/",path,norm); }
+        if !exact(path,norm[0..]) || page_id(s,pages[0..],path) >= 0 ||
+            page_id(s,scripts[0..],path) >= 0 { abort("duplicate or noncanonical bundle path"); }
         var size = 0;
         var k = sep+1;
         while k < end {
             if s[k] < 48 || s[k] > 57 { abort("invalid page length"); }
             size = size*10 + (s[k]-48) as i64;
+            if script && size > 8192 { abort("script resource exceeds 8 KiB"); }
             if size > 262144 { abort("page exceeds 256 KiB"); }
             k += 1;
         }
         let stop = end+1+size;
         if stop >= s.len || s[stop] != 10 { abort("truncated page frame"); }
-        pages.push(Page{start,sep,end+1,stop});
+        if script { scripts.push(Page{start,sep,end+1,stop}); }
+        else { pages.push(Page{start,sep,end+1,stop}); }
         cursor = stop+1;
     }
     return cursor;
 }
-fn navigate(s: const u8[:], pages: const Page[:], cmd: const u8[:], history: i64[>..]&, current: i64) -> i64 {
+fn navigate(s: const u8[:], pages: const Page[:], cmd: const u8[:], history: i64[>..]&, current: i64, allow_root: bool) -> i64 {
     if exact(cmd,"back") { if current > 0 { return current-1; } return current; }
     if exact(cmd,"forward") { if current+1 < history.len { return current+1; } return current; }
     var target: u8[>..] = [];
     if cmd.len > 5 && exact(cmd[0..5],"open ") {
         let path = cmd[5..];
         if path[0] != 47 { abort("open requires an absolute bundled path"); }
-        resolve_path("/",path,target);
+        if allow_root && exact(path,"/") { target.push(47); }
+        else { resolve_path("/",path,target); }
     } else if cmd.len > 7 && exact(cmd[0..7],"follow ") {
         if current < 0 { abort("follow requires a current page"); }
         let p = pages[history[current]];
-        follow_link(s[p.start..p.end],cmd[7..],s[p.path_start..p.path_end],target);
+        follow_link(s[p.start..p.end],cmd[7..],s[p.path_start..p.path_end],target,allow_root);
     } else { abort("unknown session command"); }
     let id = page_id(s,pages,target[0..]);
     if id < 0 { abort("bundled page not found"); }
@@ -1008,7 +1027,8 @@ fn navigate(s: const u8[:], pages: const Page[:], cmd: const u8[:], history: i64
 }
 fn browse(s: const u8[:], format: i64) {
     var pages: Page[>..] = [];
-    var cursor = parse_bundle(s,pages);
+    var scripts: Page[>..] = [];
+    var cursor = parse_bundle(s,pages,scripts,false);
     var history: i64[>..] = [];
     var current = -1;
     var count = 0;
@@ -1016,7 +1036,7 @@ fn browse(s: const u8[:], format: i64) {
         count += 1;
         if count > 128 { abort("session exceeds 128 commands"); }
         let end = line_end(s,cursor);
-        current = navigate(s,pages[0..],s[cursor..end],history,current);
+        current = navigate(s,pages[0..],s[cursor..end],history,current,false);
         cursor = end+1;
     }
     if current < 0 { abort("session has no current page"); }
@@ -1750,21 +1770,36 @@ fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: co
     }
     return result;
 }
-fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&, fetching: bool) {
+fn js_document(bundle: const u8[:], page: Page, resources: const Page[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&, request: LocalRequest&, wire: u8[>..]&, fetching: bool) {
+    let html = bundle[page.start..page.end];
     var tree: Node[>..] = [];
     parse(html,tree);
     var total = 0;
     var scripts = 0;
     for n in tree {
-        if n.kind != 1 || n.first < 0 || !eq(html[n.start..n.end],"script") ||
-           n.external_script || !stylesheet_active(html,tree[0..],n.parent) { continue; }
+        if n.kind != 1 || !eq(html[n.start..n.end],"script") ||
+           !stylesheet_active(html,tree[0..],n.parent) { continue; }
         if n.type_start >= 0 && n.type_end > n.type_start &&
            !eq(html[n.type_start..n.type_end],"text/javascript") { continue; }
-        let body = tree[n.first];
-        total += body.end-body.start;
-        scripts += 1;
-        if total > 8192 || scripts > 8 { abort("fixture script source budget exceeded"); }
-        js_compile(html,tree[0..],html[body.start..body.end],program,storage,fetching);
+        if n.src_start >= 0 {
+            if !fetching { continue; }
+            if n.unsupported_script_attrs { abort("unsupported bundled script attributes"); }
+            var path: u8[>..] = [];
+            resolve_path(bundle[page.path_start..page.path_end],html[n.src_start..n.src_end],path);
+            let id = page_id(bundle,resources,path[0..]);
+            if id < 0 { abort("bundled script resource not found"); }
+            let resource = resources[id];
+            total += resource.end-resource.start;
+            scripts += 1;
+            if total > 8192 || scripts > 8 { abort("fixture script source budget exceeded"); }
+            js_compile(html,tree[0..],bundle[resource.start..resource.end],program,storage,fetching);
+        } else if n.first >= 0 {
+            let body = tree[n.first];
+            total += body.end-body.start;
+            scripts += 1;
+            if total > 8192 || scripts > 8 { abort("fixture script source budget exceeded"); }
+            js_compile(html,tree[0..],html[body.start..body.end],program,storage,fetching);
+        }
     }
     // Parse all blocks before running any load operation.
     js_dispatch(html,tree[0..],-1,program[0..],storage[0..],edits,bytes,fields,field_bytes,rows,row_bytes,request,wire,"");
@@ -1803,7 +1838,8 @@ fn live_session(scripted: bool, fetching: bool) {
     if size == 0 || !read_stdin(source,size) || source.len != size { abort("truncated bundle payload"); }
     let s = source[0..];
     var pages: Page[>..] = [];
-    if parse_bundle(s,pages) != size { abort("bundle must end at run marker"); }
+    var resources: Page[>..] = [];
+    if parse_bundle(s,pages,resources,fetching) != size { abort("bundle must end at run marker"); }
     var history: i64[>..] = [];
     var current = -1;
     var snapshots = 0;
@@ -1911,7 +1947,7 @@ fn live_session(scripted: bool, fetching: bool) {
             }
         } else {
             let previous = current;
-            current = navigate(s,pages[0..],cmd,history,current);
+            current = navigate(s,pages[0..],cmd,history,current,fetching);
             if previous != current {
                 edits.clear();
                 field_bytes.clear();
@@ -1925,7 +1961,7 @@ fn live_session(scripted: bool, fetching: bool) {
                 wire.clear();
                 if scripted {
                     let p = pages[history[current]];
-                    js_document(s[p.start..p.end],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,fetching);
+                    js_document(s,p,resources[0..],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,fetching);
                 }
             }
             write_stdout("ok\n");

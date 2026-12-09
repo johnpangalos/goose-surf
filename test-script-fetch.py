@@ -29,13 +29,18 @@ document.getElementById("frm").addEventListener("submit", (event) => {
 """)
 
 
-def pack(script):
+def pack(script, external=False):
+    if external:
+        html = PAGE + b'<script src="/app.js"></script>'
+        body = (b"KITESURF/1\npage /p %d\n%s\nscript /app.js %d\n%s\n"
+                b"page /away 11\n<p>Away</p>\nrun\n") % (len(html), html, len(script), script)
+        return b"bundle %d\n%s" % (len(body), body)
     html = PAGE + (b"<script>" + script + b"</script>" if script else b"")
     return bundle([(b"/p", html), (b"/away", b"<p>Away</p>")])
 
 
-def start(client, script=SCRIPT):
-    client.send(pack(script))
+def start(client, script=SCRIPT, external=False):
+    client.send(pack(script, external))
     assert client.line() == b"ready"
     client.command(b"open /p")
 
@@ -73,7 +78,7 @@ for suffix in (b"", b" checked"):
     script = SCRIPT if not suffix else SCRIPT.replace(b"textContent: item.title", b'textContent: item.title + "'+suffix+b'"')
     with Client("--script-fetch-session") as c, Client("--todo-api") as broker:
         assert broker.line() == b"api-ready"
-        start(c, script)
+        start(c, script, external=bool(suffix))
         c.frame(b"text #items", b"text", b"")
         screenshot(c, [], b"Waiting")
         c.command(b"click #add", b"busy")

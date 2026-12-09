@@ -225,10 +225,30 @@ within a session.
 
 Only the exact local route, one pending request, 4 KiB per response, and up to
 16 objects (each with one integer ID and one printable title) are supported.
-Default sessions still ignore scripts. There is no network transport,
-external script loading, or support for the unchanged upstream app yet.
+Default sessions still ignore scripts. There is no network transport
+or support for the unchanged upstream app yet.
 Run `python3 test-script-fetch.py` for two real POSTs, delayed updates, a
 changed-script control, and byte-exact PNGs with and without edited source.
+
+## Bundled classic-script resources
+
+In `--script-fetch-session`, a bundle can also contain
+`script PATH BYTE_COUNT\n` plus exactly those bytes and a trailing newline.
+An eligible classic `<script src="/app.js"></script>` reads only a matching
+script frame. Absolute paths and paths relative to the document directory
+share the bundle's exact case-sensitive namespace; a page is not a script
+resource and a script is not navigable. This mode also accepts `page /` and
+`open /` for the upstream fixture's root document. Other modes do not
+accept script frames and retain their prior path rules.
+
+There is no filesystem lookup, HTTP, alternate origin, redirect, query,
+fragment, URL escape, or `<base>` support. A missing resource or an
+unsupported external attribute (`async`, `defer`, `nomodule`, or
+`integrity`) aborts the trusted session. Non-JavaScript script types and
+inert template scripts are ignored. Referenced resources use the same
+source, operation, and script count limits as inline scripts. Up to 16
+scripts can be bundled, each up to 8 KiB. Run `python3 test-script-resource.py`
+for ordered execution, path and frame rejections, and exact screenshots.
 
 ## Verification
 
