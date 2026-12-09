@@ -19,6 +19,7 @@ bash build.sh
 ./out/kitesurf --ppm < fixtures/hello.html > out/hello.ppm
 python3 test-browser.py
 python3 test-background.py
+python3 test-session.py
 python3 test-png.py
 ```
 
@@ -76,6 +77,30 @@ screenshots byte-for-byte against direct rendering.
 This is not a drop-in Kitesurf replacement and is not for untrusted pages.
 Use local trusted fixtures only. See [the roadmap](ROADMAP.md) for what
 remains before this can replace Kitesurf.
+
+### Control a live local process
+
+`./out/kitesurf --session` accepts a bundle and then responds to commands
+without waiting for stdin to close. Use binary pipes and flush client writes.
+Start with `bundle BYTE_COUNT\n`, then send exactly that many bytes of the
+same `KITESURF/1` bundle through its `run\n` marker, with no trailing commands
+inside the bundle. After `ready\n`, send one LF-terminated command at a time:
+
+- `open /path`, `follow LINK_ID`, `back`, `forward`: returns `ok\n`.
+- `title`: returns `title BYTE_COUNT\n` then that many title bytes. It
+  reads the first eligible title, collapses ASCII whitespace and decodes the
+  supported entities; a missing title returns zero bytes.
+- `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
+- `quit`: returns `bye\n` and exits successfully.
+
+Payloads have no trailing delimiter. The process flushes after each response;
+read the complete response before the next command. Invalid requests terminate
+the process with an error on stderr. Limits: 2 MiB per bundle, 256 bytes
+per command line, 128 commands including quit and 16 screenshots.
+`python3 test-session.py` drives the native binary over open pipes.
+This is a trusted local control protocol, not CDP; it exposes no HTTP,
+filesystem access, scripts, or DOM mutation.
+
 
 ## Verification
 

@@ -8,7 +8,9 @@ That is an engine milestone, not a finished headless browser.
   deterministic native snapshot tests.
 - **Local browsing (first slice complete):** bounded in-memory bundle sessions
   with ID-based link following, relative paths, back/forward, and deterministic
-  final PNG and PPM screenshots. Still need interactive input and a persistent client API.
+  final PNG and PPM screenshots. The live pipe protocol supports repeated
+  navigation, title reads, and screenshots in one process. DOM queries,
+  interactive input, and transport-level compatibility are still open.
 - **Isolation and loading:** define origins, request and redirect policy,
   time/byte budgets, and process boundaries before enabling network input.
 - **Page execution:** build the script/DOM and event integration against

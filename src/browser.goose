@@ -497,7 +497,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
-    if eq(name,"head") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg") { return; }
+    if eq(name,"head") || eq(name,"title") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg") { return; }
     var st = inherited;
     let heading = name.len == 2 && lower(name[0]) == 104 && name[1] >= 49 && name[1] <= 54;
     if heading { st.size = 38 - ((name[1]-49) as i64)*4; st.bold = true; }
@@ -611,7 +611,15 @@ fn png_chunk(out: u8[>..]&, tag: const u8[:], bytes: const u8[:]) {
     for c in bytes { crc = png_crc_byte(crc,c); }
     be32(out,crc ^ 4294967295);
 }
-fn write_png(pixels: const u8[:]) {
+fn response_header(tag: const u8[:], len: i64) {
+    var header: u8[>..] = [];
+    header.append(tag);
+    header.push(32);
+    number(header,len);
+    header.push(10);
+    write_stdout(header[0..]);
+}
+fn write_png(pixels: const u8[:], framed: bool) {
     var idat: u8[>..] = [];
     idat.push(120); idat.push(1);
     // Stored DEFLATE blocks; use 24 RGB rows per block (< 65536 bytes).
@@ -646,10 +654,11 @@ fn write_png(pixels: const u8[:]) {
     png_chunk(out,"IHDR",ihdr[0..]);
     png_chunk(out,"IDAT",idat[0..]);
     png_chunk(out,"IEND","");
+    if framed { response_header("png",out.len); }
     write_stdout(out[0..]);
 }
 
-fn render_bitmap(source: const u8[:], paint: const PaintOp[:], png: bool) {
+fn render_bitmap(source: const u8[:], paint: const PaintOp[:], format: i64) {
     var pixels: u8[>..] = [];
     for i in 1440000 { pixels.push(255); }
     for run in paint {
@@ -697,7 +706,7 @@ fn render_bitmap(source: const u8[:], paint: const PaintOp[:], png: bool) {
             i += step;
         }
     }
-    if png { write_png(pixels[0..]); return; }
+    if format >= 2 { write_png(pixels[0..],format == 3); return; }
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
 }
@@ -718,7 +727,7 @@ fn render_page(html: const u8[:], format: i64) {
     var word: Fragment[>..] = [];
     layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
     flush_word(paint,p,word);
-    if format != 0 { render_bitmap(html,paint[0..],format == 2); return; }
+    if format != 0 { render_bitmap(html,paint[0..],format); return; }
     var svg: u8[>..] = [];
     for run in paint {
         if run.start < 0 {
@@ -811,13 +820,12 @@ fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>.
     let n = tree[selected];
     resolve_path(base,html[n.href_start..n.href_end],out);
 }
-fn browse(s: const u8[:], format: i64) {
+fn parse_bundle(s: const u8[:], pages: Page[>..]&) -> i64 {
     if s.len < 12 || !exact(s[0..11],"KITESURF/1\n") { abort("invalid session header"); }
     var cursor = 11;
-    var pages: Page[>..] = [];
     while true {
         let end = line_end(s,cursor);
-        if exact(s[cursor..end],"run") { cursor = end+1; break; }
+        if exact(s[cursor..end],"run") { return end+1; }
         if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 { abort("invalid page frame"); }
         let start = cursor+5;
         var sep = start;
@@ -840,6 +848,30 @@ fn browse(s: const u8[:], format: i64) {
         pages.push(Page{start,sep,end+1,stop});
         cursor = stop+1;
     }
+    return cursor;
+}
+fn navigate(s: const u8[:], pages: const Page[:], cmd: const u8[:], history: i64[>..]&, current: i64) -> i64 {
+    if exact(cmd,"back") { if current > 0 { return current-1; } return current; }
+    if exact(cmd,"forward") { if current+1 < history.len { return current+1; } return current; }
+    var target: u8[>..] = [];
+    if cmd.len > 5 && exact(cmd[0..5],"open ") {
+        let path = cmd[5..];
+        if path[0] != 47 { abort("open requires an absolute bundled path"); }
+        resolve_path("/",path,target);
+    } else if cmd.len > 7 && exact(cmd[0..7],"follow ") {
+        if current < 0 { abort("follow requires a current page"); }
+        let p = pages[history[current]];
+        follow_link(s[p.start..p.end],cmd[7..],s[p.path_start..p.path_end],target);
+    } else { abort("unknown session command"); }
+    let id = page_id(s,pages,target[0..]);
+    if id < 0 { abort("bundled page not found"); }
+    while history.len > current+1 { history.pop(); }
+    history.push(id);
+    return current+1;
+}
+fn browse(s: const u8[:], format: i64) {
+    var pages: Page[>..] = [];
+    var cursor = parse_bundle(s,pages);
     var history: i64[>..] = [];
     var current = -1;
     var count = 0;
@@ -847,43 +879,114 @@ fn browse(s: const u8[:], format: i64) {
         count += 1;
         if count > 128 { abort("session exceeds 128 commands"); }
         let end = line_end(s,cursor);
-        let cmd = s[cursor..end];
+        current = navigate(s,pages[0..],s[cursor..end],history,current);
         cursor = end+1;
-        if exact(cmd,"back") { if current > 0 { current -= 1; } continue; }
-        if exact(cmd,"forward") { if current+1 < history.len { current += 1; } continue; }
-        var target: u8[>..] = [];
-        if cmd.len > 5 && exact(cmd[0..5],"open ") {
-            let path = cmd[5..];
-            if path[0] != 47 { abort("open requires an absolute bundled path"); }
-            resolve_path("/",path,target);
-        } else if cmd.len > 7 && exact(cmd[0..7],"follow ") {
-            if current < 0 { abort("follow requires a current page"); }
-            let p = pages[history[current]];
-            follow_link(s[p.start..p.end],cmd[7..],s[p.path_start..p.path_end],target);
-        } else { abort("unknown session command"); }
-        let id = page_id(s,pages[0..],target[0..]);
-        if id < 0 { abort("bundled page not found"); }
-        while history.len > current+1 { history.pop(); }
-        history.push(id);
-        current += 1;
     }
     if current < 0 { abort("session has no current page"); }
     let p = pages[history[current]];
     render_page(s[p.start..p.end],format);
 }
 
+fn pipe_line(line: u8[>..]&) {
+    var single: u8[>..] = [];
+    while line.len <= 256 {
+        single.clear();
+        if !read_stdin(single,1) || single.len != 1 { abort("truncated session command"); }
+        if single[0] == 10 { return; }
+        line.push(single[0]);
+    }
+    abort("session command exceeds 256 bytes");
+}
+fn title_response(html: const u8[:]) {
+    var tree: Node[>..] = [];
+    parse(html,tree);
+    var value: u8[>..] = [];
+    for n in tree {
+        if n.kind != 1 || !eq(html[n.start..n.end],"title") || !stylesheet_active(html,tree[0..],n.parent) { continue; }
+        if n.first < 0 { break; }
+        let raw_node = tree[n.first];
+        let raw = html[raw_node.start..raw_node.end];
+        var i = 0;
+        var space = false;
+        while i < raw.len {
+            if whitespace(raw[i]) {
+                space = value.len > 0;
+                i += 1;
+                continue;
+            }
+            if space { value.push(32); space = false; }
+            if at(raw,i,"&lt;") { value.push(60); i += 4; }
+            else if at(raw,i,"&gt;") { value.push(62); i += 4; }
+            else if at(raw,i,"&amp;") { value.push(38); i += 5; }
+            else if at(raw,i,"&quot;") { value.push(34); i += 6; }
+            else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); i += 6; }
+            else { value.push(raw[i]); i += 1; }
+        }
+        break;
+    }
+    response_header("title",value.len);
+    write_stdout(value[0..]);
+}
+fn live_session() {
+    var line: u8[>..] = [];
+    pipe_line(line);
+    if line.len <= 7 || !exact(line[0..7],"bundle ") { abort("expected bundle header"); }
+    var size = 0;
+    for c in line[7..] {
+        if c < 48 || c > 57 { abort("invalid bundle size"); }
+        size = size*10 + (c-48) as i64;
+        if size > 2097152 { abort("bundle exceeds 2 MiB"); }
+    }
+    var source: u8[>..] = [];
+    if size == 0 || !read_stdin(source,size) || source.len != size { abort("truncated bundle payload"); }
+    let s = source[0..];
+    var pages: Page[>..] = [];
+    if parse_bundle(s,pages) != size { abort("bundle must end at run marker"); }
+    var history: i64[>..] = [];
+    var current = -1;
+    var snapshots = 0;
+    write_stdout("ready\n");
+    flush_stdout();
+    for count in 128 {
+        line.clear();
+        pipe_line(line);
+        let cmd = line[0..];
+        if exact(cmd,"quit") {
+            write_stdout("bye\n");
+            flush_stdout();
+            return;
+        }
+        if exact(cmd,"title") || exact(cmd,"snapshot") {
+            if current < 0 { abort("no current page"); }
+            let p = pages[history[current]];
+            if exact(cmd,"title") { title_response(s[p.start..p.end]); }
+            else {
+                snapshots += 1;
+                if snapshots > 16 { abort("session exceeds 16 snapshots"); }
+                render_page(s[p.start..p.end],3);
+            }
+        } else {
+            current = navigate(s,pages[0..],cmd,history,current);
+            write_stdout("ok\n");
+        }
+        flush_stdout();
+    }
+    abort("session exceeds 128 commands");
+}
+
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
+        if exact(o,"--session") { live_session(); return; }
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

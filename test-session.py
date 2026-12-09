@@ -1,0 +1,118 @@
+"""Talk to the same native process over pipes without closing stdin."""
+import os
+import select
+import subprocess
+import time
+
+EXE = "./out/kitesurf"
+A = b"<title>  Home \n &amp; notes  </title><h1>Home</h1><a id='go' href='b'>Read</a>"
+B = b"<svg><title>not the page title</title></svg><title>Read &lt;notes&gt;</title><p style='background-color:#aac'>Read</p>"
+C = b"<p>No title here</p>"
+PAGES = [(b"/a", A), (b"/b", B), (b"/c", C)]
+
+def bundle(pages):
+    body = b"KITESURF/1\n" + b"".join(b"page %s %d\n%s\n" % (path, len(html), html) for path, html in pages) + b"run\n"
+    return b"bundle %d\n%s" % (len(body), body)
+
+def render(html, mode="--png"):
+    args = [EXE] + ([mode] if mode else [])
+    return subprocess.run(args, input=html, check=True, capture_output=True, timeout=5).stdout
+
+class Client:
+    def __init__(self):
+        self.p = subprocess.Popen([EXE, "--session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE)
+        self.pending = b""
+
+    def send(self, data):
+        self.p.stdin.write(data)
+        self.p.stdin.flush()
+
+    def fill(self, deadline):
+        assert select.select([self.p.stdout], [], [], max(0, deadline - time.monotonic()))[0], "no response while stdin remains open"
+        data = os.read(self.p.stdout.fileno(), 65536)
+        assert data, "unexpected EOF"
+        self.pending += data
+
+    def line(self):
+        deadline = time.monotonic() + 5
+        while b"\n" not in self.pending:
+            self.fill(deadline)
+        line, self.pending = self.pending.split(b"\n", 1)
+        return line
+
+    def command(self, cmd, expected=b"ok"):
+        self.send(cmd + b"\n")
+        assert (seen := self.line()) == expected, (cmd, seen, expected)
+
+    def frame(self, cmd, kind, expected):
+        self.command(cmd, kind + b" " + str(len(expected)).encode())
+        deadline = time.monotonic() + 5
+        while len(self.pending) < len(expected):
+            self.fill(deadline)
+        data, self.pending = self.pending[:len(expected)], self.pending[len(expected):]
+        assert data == expected
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.p.poll() is None:
+            self.p.kill()
+        self.p.communicate(timeout=5)
+
+with Client() as c:
+    c.send(bundle(PAGES))
+    assert c.line() == b"ready"
+    c.command(b"open /a")
+    c.frame(b"title", b"title", b"Home & notes")
+    c.frame(b"snapshot", b"png", render(A))
+    c.command(b"follow go")
+    c.frame(b"title", b"title", b"Read <notes>")
+    c.frame(b"snapshot", b"png", render(B))
+    c.command(b"back")
+    c.frame(b"title", b"title", b"Home & notes")
+    c.command(b"forward")
+    c.frame(b"title", b"title", b"Read <notes>")
+    c.command(b"back")
+    c.command(b"open /c")
+    c.command(b"forward")
+    c.frame(b"title", b"title", b"")
+    c.frame(b"snapshot", b"png", render(C))
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+assert b"notes" not in render(A, mode="")
+assert b"Read &lt;notes&gt;" not in render(B, mode="")
+
+with Client() as c:
+    # Larger than a typical pipe buffer; verify bounded reads across writes.
+    c.send(bundle([(b"/big", b"<!--"+b"x"*100_000+b"--><title>Big</title>")]))
+    assert c.line() == b"ready"
+    c.command(b"open /big")
+    c.frame(b"title", b"title", b"Big")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
+with Client() as c:
+    c.send(bundle(PAGES))
+    assert c.line() == b"ready"
+    c.command(b"open /a")
+    png = render(A)
+    for _ in range(16):
+        c.frame(b"snapshot", b"png", png)
+    c.send(b"snapshot\n")
+    assert c.p.wait(timeout=5) != 0
+    assert b"16 snapshots" in c.p.stderr.read()
+    assert c.p.stdout.read() == b""
+
+GOOD = bundle(PAGES)
+for data in [b"bundle 2097153\n", b"bundle 50\nx", b"bundle x\n", b"wrong\n",
+             bundle(PAGES + PAGES[:1]), b"bundle 18\nKITESURF/1\nrun\nabc",
+             GOOD + b"title\n", GOOD + b"snapshot\n", GOOD + b"open /nope\n",
+             GOOD + b"open https://example.test/\n", GOOD + b"open /a\n" + b"x"*257 + b"\n",
+             GOOD + b"open /a\nback", GOOD + b"open /a\n" + b"back\n"*128]:
+    result = subprocess.run([EXE, "--session"], input=data, capture_output=True, timeout=5)
+    assert result.returncode != 0, data[:50]
+    assert b"png " not in result.stdout, data[:50]
+
+print("Live native pipe sessions, exact title/snapshot frames, history, and bounds passed")
