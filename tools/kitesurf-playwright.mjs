@@ -22,6 +22,61 @@ const child = spawn(fileURLToPath(new URL('out/kitesurf',root)),['--cdp-tabs-fix
   stdio:['pipe','pipe','pipe'], cwd:fileURLToPath(root), env:{LANG:'C.UTF-8'},
 });
 const sent = new Map(), errors = [];
+const relayReplies = new Map(), controlSessions = new Map();
+let relayId = 9000000, createdTargetId;
+function relayCommand(method, params = {}, raw = '') {
+  const sessionId = controlSessions.get(createdTargetId);
+  assert(sessionId, 'native control session was not attached');
+  const id = relayId++;
+  const envelope = JSON.stringify({id,sessionId,method,params});
+  const line = raw ? envelope.slice(0,-2) + ',"body":' + raw + '}}' : envelope;
+  assert(Buffer.byteLength(line) <= 4096);
+  return new Promise((ok,bad)=>{
+    relayReplies.set(id,{ok,bad,sessionId});
+    child.stdin.write(line+'\n');
+  });
+}
+function startBroker() {
+  const api = spawn(fileURLToPath(new URL('out/kitesurf',root)),['--todo-api'],{
+    stdio:['pipe','pipe','inherit'],cwd:fileURLToPath(root),env:{LANG:'C.UTF-8'},
+  });
+  const result = new Promise((ok,bad)=>{
+    api.once('error',bad);
+    api.once('close',(code,signal)=>ok({code,signal}));
+  });
+  // Cleanup always observes this promise even if the process fails to launch.
+  result.catch(()=>{});
+  api.stdin.on('error',fail);
+  const stdout = api.stdout[Symbol.asyncIterator]();
+  let unread = Buffer.alloc(0);
+  async function more() {
+    const {value,done}=await stdout.next();
+    assert(!done,'unexpected end of native broker output');
+    unread = Buffer.concat([unread,value]);
+    assert(unread.length <= 8192,'native broker output overflow');
+  }
+  async function line() {
+    while (unread.indexOf(10)<0) await more();
+    const end=unread.indexOf(10);
+    const head=unread.subarray(0,end).toString('ascii');
+    unread=unread.subarray(end+1);
+    return head;
+  }
+  return {
+    api,result,line,
+    async request(wire) {
+      api.stdin.write(wire,'utf8');
+      const header=/^json (200|201) ([1-9][0-9]{0,3})$/.exec(await line());
+      assert(header,'unexpected native broker response');
+      const size=Number(header[2]);
+      assert(size<=4096);
+      while (unread.length<size) await more();
+      const raw=unread.subarray(0,size);
+      unread=unread.subarray(size);
+      return {status:Number(header[1]),raw:new TextDecoder('utf-8',{fatal:true}).decode(raw)};
+    },
+  };
+}
 let buffer = '', stderr = '', closing = false, fault;
 const outputCap = 2_100_000; // one 800x600 RGBA PNG fits base64 framing
 const protocol = {
@@ -42,9 +97,12 @@ function fail(error) {
   fault ??= error;
   protocol.close();
   child.kill();
+  broker?.api.kill();
 }
 const exited = new Promise(done=>child.once('close',(code,signal)=>{
   closing = true;
+  for (const {bad} of relayReplies.values()) bad(new Error('Native fixture pipe closed'));
+  relayReplies.clear();
   protocol.onclose?.(fault?.message);
   done({code,signal});
 }));
@@ -61,7 +119,18 @@ child.stdout.on('data',part=>{
       assert(end <= outputCap,'Native CDP response exceeds test transport budget');
       const msg=JSON.parse(buffer.slice(0,end));
       buffer=buffer.slice(end+1);
+      const relay=relayReplies.get(msg.id);
+      if (relay) {
+        assert.equal(msg.sessionId,relay.sessionId);
+        relayReplies.delete(msg.id);
+        if (msg.error) relay.bad(new Error(msg.error.message));
+        else relay.ok(msg.result);
+        continue;
+      }
+      if (msg.method==='Target.attachedToTarget' && msg.sessionId===undefined)
+        controlSessions.set(msg.params.targetInfo.targetId,msg.params.sessionId);
       const method=sent.get(msg.id);
+      if (method==='Target.createTarget') createdTargetId=msg.result?.targetId;
       if (msg.id !== undefined) sent.delete(msg.id);
       if (msg.error) errors.push({method,code:msg.error.code});
       protocol.onmessage?.(msg);
@@ -71,7 +140,7 @@ child.stdout.on('data',part=>{
 });
 child.stdin.write(Buffer.concat([Buffer.from(`bundle ${bundle.length}\n`),bundle]));
 const watchdog = setTimeout(()=>fail(new Error('Native Playwright smoke timed out')),12_000);
-let browser;
+let browser, broker;
 try {
   browser = await chromium.connectOverCDP(protocol,{timeout:5000,noDefaults:true});
   assert.equal(browser.contexts().length,1);
@@ -120,6 +189,60 @@ try {
   await assert.rejects(observer.send('Input.insertText',{text:'Observer cannot type'}),/Unsupported read-only fixture method/);
   await second.keyboard.press('Tab');
   await assert.rejects(second.keyboard.insertText('Button cannot type'),/No focused editable fixture input/);
+  // Private API relay only. Playwright drove the UI; the broker never writes DOM.
+  broker=startBroker();
+  assert.equal(await broker.line(),'api-ready');
+  await assert.rejects(observer.send('Fixture.takeRequest'),/Unsupported read-only fixture method/);
+  const seed=await relayCommand('Fixture.takeRequest');
+  assert.equal(seed.wire,'get /api/todos\n');
+  assert.deepEqual(await relayCommand('Fixture.takeRequest'),{});
+  const seedReply=await broker.request(seed.wire);
+  assert.equal(seedReply.status,200);
+  const count=async()=> (await read("document.querySelectorAll('#todos li').length")).value;
+  const displayed=async()=> (await read("document.querySelector('#count').textContent")).value;
+  const value=async()=> (await read("document.querySelector('#title').value")).value;
+  assert.equal(await count(),0,'page changed before the seed reply');
+  await relayCommand('Fixture.resolve',{ticket:seed.ticket,status:seedReply.status},seedReply.raw);
+  // Resolving the GET intentionally invalidates DOM IDs. Refresh this one for
+  // later observer detach and cross-tab checks.
+  const seededRoot=(await observer.send('DOM.getDocument',{depth:0})).root.nodeId;
+  assert.notEqual(seededRoot,document.nodeId);
+  assert.equal(await count(),2);
+  assert.equal(await displayed(),'2 todos');
+  assert.equal(await value(),'A keyboard draft');
+  await second.keyboard.press('Enter');
+  const submission=await relayCommand('Fixture.takeRequest');
+  assert.equal(submission.wire,'postjson 10 28\n/api/todos{"title":"A keyboard draft"}');
+  assert.deepEqual(await relayCommand('Fixture.takeRequest'),{});
+  const created=await broker.request(submission.wire);
+  assert.equal(created.status,201);
+  assert.equal(await count(),2,'submission became visible before the broker reply');
+  assert.equal(await value(),'A keyboard draft','input cleared before success');
+  await relayCommand('Fixture.resolve',{ticket:submission.ticket,status:created.status},created.raw);
+  assert.deepEqual(await relayCommand('Fixture.takeRequest'),{});
+  assert.equal(await count(),3);
+  assert.equal(await displayed(),'3 todos');
+  assert.equal(await value(),'');
+  const finalDocument=(await observer.send('DOM.getDocument',{depth:0})).root.nodeId;
+  const finalRows=(await observer.send('DOM.querySelectorAll',{nodeId:finalDocument,selector:'#todos li'})).nodeIds;
+  const titles=['Buy milk','Walk the dog','A keyboard draft'];
+  assert.equal(finalRows.length,titles.length);
+  for (const [i,nodeId] of finalRows.entries()) {
+    const {node:row}=await observer.send('DOM.describeNode',{nodeId,depth:1});
+    assert.equal(row.children.map(child=>child.nodeValue).join(''),titles[i]);
+  }
+  const exactPage=html.toString()
+    .replace('aria-label="Todos"></ul>', 'aria-label="Todos">'+titles.map(title=>'<li>'+title+'</li>').join('')+'</ul>')
+    .replace('<p id="count"></p>','<p id="count">3 todos</p>');
+  const renderedFinal=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
+    input:exactPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
+  });
+  assert.equal(renderedFinal.status,0,renderedFinal.stderr?.toString());
+  const finalScreenshot=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
+  assert.deepEqual(Buffer.from(finalScreenshot,'base64'),renderedFinal.stdout);
+  broker.api.stdin.end('quit\n');
+  assert.equal(await broker.line(),'bye');
+  assert.deepEqual(await broker.result,{code:0,signal:null});
   await assert.rejects(observer.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:100,y:84,button:'none',buttons:0}),/Unsupported read-only fixture method/);
   await assert.rejects(observer.send('Runtime.evaluate',{expression:'1'}),/Unsupported read-only fixture expression/);
   await assert.rejects(observer.send('Page.navigate',{url:'http://fixture.test/'}),/Unsupported read-only fixture method/);
@@ -129,11 +252,11 @@ try {
   await assert.rejects(observer.send('DOM.getDocument'),/closed|detached/i);
   assert.equal(second.url(),'http://fixture.test/');
   const replacement=await context.newCDPSession(second);
-  assert.equal((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,document.nodeId);
+  assert.equal((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,finalDocument);
   assert.equal(await initial.goto('http://fixture.test/',{timeout:5000}),null);
   const sibling=await context.newCDPSession(initial);
   const siblingRoot=(await sibling.send('DOM.getDocument',{depth:0})).root.nodeId;
-  assert.notEqual(siblingRoot,document.nodeId);
+  assert.notEqual(siblingRoot,finalDocument);
   await assert.rejects(sibling.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
   assert.equal(await second.goto('http://fixture.test/',{timeout:5000}),null);
   await assert.rejects(replacement.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
@@ -145,7 +268,7 @@ try {
   const expectedErrors=new Map([
     ['Page.createIsolatedWorld',-32601],['Page.navigate',-32601],['Runtime.callFunctionOn',-32601],
     ['Runtime.evaluate',-32601],['Target.closeTarget',-32601],['Target.attachToTarget',-32000],
-    ['DOM.describeNode',-32000],['Input.dispatchMouseEvent',-32601],
+    ['DOM.describeNode',-32000],['Input.dispatchMouseEvent',-32601],['Fixture.takeRequest',-32601],
   ]);
   assert(errors.every(e=>e.method==='Input.insertText' ? [-32000,-32601].includes(e.code) : expectedErrors.get(e.method)===e.code));
   await second.close();
@@ -153,11 +276,12 @@ try {
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified two offline tabs, real read-only CDP DOM and scalar reads, exact PNG, pointer focus, keyboard entry, and observer lifetime isolation.');
+  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG, and observer isolation.');
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;
 } finally {
+  if (broker && broker.api.exitCode===null && broker.api.signalCode===null) broker.api.kill();
   if(browser) await browser.close().catch(()=>{});
   protocol.close();
   const status=await exited;

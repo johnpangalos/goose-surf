@@ -181,6 +181,15 @@ observers cannot send input.
 The two-tab transport publishes auto-attach notifications before acknowledging
 startup/creation, matching the reference client ordering even when pipe
 reads split between messages.
+The private-pipe Playwright test also runs one complete todo submission on
+the unchanged pinned app. Ordinary Playwright mouse and keyboard input
+focuses, types, and submits. A test-only control relay forwards the real
+native broker's request and response bytes without setting DOM state. The
+test requires two seeded rows, exactly one POST, no change before either
+reply is applied, the third row and cleared input, and byte-identical final
+PNG versus an independent static render. This is offline acceptance for
+the input-to-render path, not the upstream locator or WebSocket suite.
+
 The two-tab mode parses a bounded set of read-only `Runtime.evaluate`
 expressions against its own DOM and live input state. Tests read nested text,
 input value, and selector counts, including through an unmodified Playwright
