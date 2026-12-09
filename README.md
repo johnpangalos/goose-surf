@@ -317,7 +317,15 @@ DOM queries and screenshot capture see the same changed page. No commands
 make network requests or evaluate arbitrary JavaScript. Run
 `python3 test-cdp-script-fixture.py` for the unchanged upstream todo app,
 delayed broker replies, control actions and byte-identical native PNGs.
-These fixture commands are not standard CDP. Neither mode exposes a
+The opt-in `--cdp-tabs-fixture` uses the same bundle, with one pre-existing
+blank tab and room for one more. Browser auto-attach connects the default tab
+without pausing it. If requested, newly created tabs pause until resumed.
+Each tab owns its own document, inputs, and pending API reply. Session, frame,
+loader, node, and request identifiers cannot be reused across tabs in this
+mode. Closing a tab drops its pending request and makes its session invalid.
+The process still caps the total at 128 commands and eight PNGs.
+
+These fixture commands are not standard CDP. None of the modes exposes a
 WebSocket or implements a Playwright or Puppeteer connection. See
 [the compatibility plan](ROADMAP.md#client-protocol-checkpoints).
 

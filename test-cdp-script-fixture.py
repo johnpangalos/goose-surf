@@ -14,13 +14,15 @@ assert hashlib.sha256(SCRIPT).hexdigest() == "a9f6dd2be5de6103d1488b7037b67afacd
 
 
 class Fixture(Client):
-    def __init__(self, source=PAGE, script=SCRIPT):
-        super().__init__("--cdp-script-fixture")
+    def __init__(self, source=PAGE, script=SCRIPT, *, tabs=False):
+        super().__init__("--cdp-tabs-fixture" if tabs else "--cdp-script-fixture")
         payload = (b"KITESURF/1\npage / %d\n%s\nscript /app.js %d\n%s\nrun\n"
                    % (len(source), source, len(script), script))
         self.send(b"bundle %d\n%s" % (len(payload), payload))
         self.id = 0
         self.sess = None
+        if tabs:
+            return
         target = self.call("Target.createTarget", {"url":"about:blank"})["targetId"]
         self.issue("Target.attachToTarget", {"targetId":target,"flatten":True})
         sess = self.event("Target.attachedToTarget", None)["params"]["sessionId"]
@@ -170,3 +172,82 @@ with Fixture(script=uncanceled) as c:
     assert c.call("Fixture.takeRequest") == {}
     c.close()
 print("Scripted CDP: unchanged pinned app, delayed GET, two submits, shared DOM/PNG, stale replies and inert control passed")
+
+# The default tab and the explicitly created tab share the read-only app
+# bundle, but neither can read or mutate the other's document or API request.
+with Fixture(tabs=True) as c:
+    default, = c.call("Target.getTargets")["targetInfos"]
+    assert default["url"] == "about:blank" and not default["attached"]
+    c.call("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    start = c.event("Target.attachedToTarget",None)["params"]
+    assert start["targetInfo"]["targetId"] == default["targetId"]
+    assert start["waitingForDebugger"] is False
+    target = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    created = c.event("Target.attachedToTarget",None)["params"]
+    assert created["targetInfo"]["targetId"] == target
+    assert created["waitingForDebugger"] is True
+    c.call("Target.createTarget",{"url":"about:blank"},code=-32000)
+    c.call("Target.createTarget",{"url":"http://fixture.test/"},code=-32601)
+    default_sess, created_sess = start["sessionId"],created["sessionId"]
+    assert default_sess != created_sess
+    c.sess = created_sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"},code=-32000)
+    c.call("Runtime.runIfWaitingForDebugger")
+    frames, roots, requests = [], [], []
+    for session in (default_sess,created_sess):
+        c.sess = session
+        c.call("DOM.enable")
+        c.navigate()
+        frames.append(c.call("Page.getFrameTree")["frameTree"]["frame"])
+        roots.append(c.root())
+        requests.append(c.call("Fixture.takeRequest"))
+        assert requests[-1]["wire"] == "get /api/todos\n"
+    assert frames[0]["id"] != frames[1]["id"]
+    assert frames[0]["loaderId"] != frames[1]["loaderId"]
+    assert roots[0] != roots[1]
+    assert requests[0]["ticket"] != requests[1]["ticket"]
+    c.call("DOM.describeNode",{"nodeId":roots[0]},code=-32000)
+    second_body = b'[{"id":11,"title":"Second tab only"}]'
+    c.resolve(requests[0]["ticket"],200,second_body,code=-32000)
+    c.resolve(requests[1]["ticket"],200,second_body)
+    screenshot(c,["Second tab only"])
+    c.sess = default_sess
+    c.call("DOM.describeNode",{"nodeId":roots[1]},code=-32000)
+    assert c.query("#todos li") == []
+    c.resolve(requests[0]["ticket"],200,b'[{"id":7,"title":"Default tab only"}]')
+    field, = c.query("#title")
+    c.call("Fixture.fill",{"nodeId":field,"value":"Default draft"})
+    c.sess = created_sess
+    c.call("Fixture.value",{"nodeId":field},code=-32000)
+    assert c.call("Fixture.value",{"nodeId":c.query("#title")[0]}) == {"value":""}
+    assert [c.text(n) for n in c.query("#todos li")] == ["Second tab only"]
+    c.navigate() # Leave the second tab's request pending while closing it.
+    discarded = c.call("Fixture.takeRequest")["ticket"]
+    c.sess = None
+    c.issue("Target.closeTarget",{"targetId":target})
+    detached = c.event("Target.detachedFromTarget",None)["params"]
+    assert detached == {"targetId":target,"sessionId":created_sess}
+    assert c.response() == {"success":True}
+    c.sess = created_sess
+    c.issue("Page.getFrameTree")
+    c.sess = None # Errors for unknown session IDs are browser-scoped.
+    c.response(code=-32001)
+    reopened = c.call("Target.createTarget",{"url":"about:blank"})["targetId"]
+    new = c.event("Target.attachedToTarget",None)["params"]
+    assert reopened != target and new["sessionId"] != created_sess
+    c.sess = new["sessionId"]
+    c.call("Runtime.runIfWaitingForDebugger")
+    c.call("DOM.enable")
+    c.navigate()
+    fresh = c.call("Fixture.takeRequest")["ticket"]
+    assert fresh > discarded
+    assert c.query("#todos li") == []
+    assert c.call("Fixture.value",{"nodeId":c.query("#title")[0]}) == {"value":""}
+    c.resolve(discarded,200,second_body,code=-32000)
+    c.sess = default_sess
+    assert [c.text(n) for n in c.query("#todos li")] == ["Default tab only"]
+    assert c.call("Fixture.value",{"nodeId":c.query("#title")[0]}) == {"value":"Default draft"}
+    c.call("Fixture.fill",{"nodeId":c.query("#title")[0],"value":""})
+    screenshot(c,["Default tab only"])
+    c.close()
+print("Two-tab CDP fixture: default-target attach, independent documents, pixels, inputs, request tickets, and slot reuse passed")

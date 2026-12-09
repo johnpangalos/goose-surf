@@ -2998,13 +2998,13 @@ fn cdp_flag(s: const u8[:], field: CdpField) -> i64 {
     }
     return -1;
 }
-fn cdp_frame_info(loaded: bool, loader: const u8[:], out: u8[>..]&) {
-    out.append("{\"id\":\"fixture-frame\",\"mimeType\":\"text/html\",\"loaderId\":");
+fn cdp_frame_info(frame: const u8[:], loaded: bool, loader: const u8[:], out: u8[>..]&) {
+    out.append("{\"id\":"); fixture_quote(out,frame); out.append(",\"mimeType\":\"text/html\",\"loaderId\":");
     fixture_quote(out,loader);
     if loaded { out.append(",\"url\":\"http://fixture.test/\",\"securityOrigin\":\"http://fixture.test\"}"); }
     else { out.append(",\"url\":\"about:blank\",\"securityOrigin\":\"://\"}"); }
 }
-fn cdp_page_event(method: const u8[:], session: const u8[:], loader: const u8[:], name: const u8[:], tick: i64) {
+fn cdp_page_event(method: const u8[:], session: const u8[:], frame: const u8[:], loader: const u8[:], name: const u8[:], tick: i64) {
     var out: u8[>..] = [];
     out.append("{\"method\":");
     fixture_quote(out,method);
@@ -3013,11 +3013,11 @@ fn cdp_page_event(method: const u8[:], session: const u8[:], loader: const u8[:]
     out.append(",\"params\":{");
     if exact(method,"Page.frameNavigated") {
         out.append("\"frame\":");
-        cdp_frame_info(true,loader,out);
+        cdp_frame_info(frame,true,loader,out);
         out.append(",\"type\":\"Navigation\"");
     } else {
         if name.len > 0 {
-            out.append("\"frameId\":\"fixture-frame\",\"loaderId\":");
+            out.append("\"frameId\":"); fixture_quote(out,frame); out.append(",\"loaderId\":");
             fixture_quote(out,loader);
             out.append(",\"name\":");
             fixture_quote(out,name);
@@ -3029,7 +3029,298 @@ fn cdp_page_event(method: const u8[:], session: const u8[:], loader: const u8[:]
     out.append("}}\n");
     write_stdout(out[0..]);
 }
-fn cdp_fixture(scripted: bool) {
+
+struct CdpTarget {
+    serial: i64,
+    attached: bool,
+    loaded: bool,
+    waiting: bool,
+    page_enabled: bool,
+    lifecycle: bool,
+    dom_enabled: bool,
+    navigation: i64,
+}
+root struct CdpTab {
+    tree: Node[>..],
+    source: u8[>..],
+    original: Node[>..],
+    program: ScriptEdit[>..],
+    script_bytes: u8[>..],
+    edits: FieldEdit[>..],
+    field_bytes: u8[>..],
+    text_edits: FieldEdit[>..],
+    text_bytes: u8[>..],
+    rows: DynamicRow[>..],
+    row_bytes: u8[>..],
+    wire: u8[>..],
+    request: LocalRequest,
+    dom_base: i64,
+}
+fn cdp_clear_tab(tab: CdpTab&) {
+    tab.tree.clear();
+    tab.source.clear();
+    tab.original.clear();
+    tab.program.clear();
+    tab.script_bytes.clear();
+    tab.edits.clear();
+    tab.field_bytes.clear();
+    tab.text_edits.clear();
+    tab.text_bytes.clear();
+    tab.rows.clear();
+    tab.row_bytes.clear();
+    tab.wire.clear();
+    tab.request = LocalRequest{0,0,0,false,false};
+    tab.dom_base = 0;
+}
+fn cdp_target(serial: i64) -> CdpTarget {
+    return CdpTarget{serial,false,false,false,false,false,false,0};
+}
+fn cdp_identifier(out: u8[>..]&, prefix: const u8[:], serial: i64) {
+    out.append(prefix);
+    number(out,serial);
+}
+fn cdp_loader(target: CdpTarget, out: u8[>..]&) {
+    if target.navigation == 0 { cdp_identifier(out,"blank-",target.serial); }
+    else { cdp_identifier(out,"fixture-loader-",target.navigation); }
+}
+fn cdp_tab_for(value: const u8[:], targets: const CdpTarget[:], session: bool) -> i64 {
+    for i in targets.len {
+        let target = targets[i];
+        if target.serial == 0 || (session && !target.attached) { continue; }
+        var name: u8[>..] = [];
+        if session { cdp_identifier(name,"session-",target.serial); }
+        else { cdp_identifier(name,"page-",target.serial); }
+        if exact(name[0..],value) { return i; }
+    }
+    return -1;
+}
+fn cdp_notify_target(target: CdpTarget, event: const u8[:]) {
+    var name: u8[>..] = [];
+    var session: u8[>..] = [];
+    cdp_identifier(name,"page-",target.serial);
+    if exact(event,"Target.attachedToTarget") { cdp_identifier(session,"session-",target.serial); }
+    cdp_target_event(event,name[0..],target.loaded,target.attached,session[0..],target.waiting);
+}
+fn cdp_close_target(target: CdpTarget, discover: bool) {
+    var event: u8[>..] = [];
+    var name: u8[>..] = [];
+    var session: u8[>..] = [];
+    cdp_identifier(name,"page-",target.serial);
+    cdp_identifier(session,"session-",target.serial);
+    if target.attached {
+        event.append("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":");
+        fixture_quote(event,session[0..]);
+        event.append(",\"targetId\":");
+        fixture_quote(event,name[0..]);
+        event.append("}}\n");
+        write_stdout(event[0..]);
+        event.clear();
+    }
+    if discover {
+        event.append("{\"method\":\"Target.targetDestroyed\",\"params\":{\"targetId\":");
+        fixture_quote(event,name[0..]);
+        event.append("}}\n");
+        write_stdout(event[0..]);
+    }
+}
+fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
+    tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
+    scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&) {
+    let html = bundle[page.start..page.end];
+    var target_id: u8[>..] = [];
+    cdp_identifier(target_id,"page-",target.serial);
+    var loader_id: u8[>..] = [];
+    cdp_loader(target,loader_id);
+    var frame: u8[>..] = [];
+    if tabs { cdp_identifier(frame,"fixture-frame-",target.serial); }
+    else { frame.append("fixture-frame"); }
+    if exact(m,"Target.getTargetInfo") && pf.len == 0 {
+        cdp_target_result(id,sess,target_id[0..],target.loaded,target.attached);
+    } else if exact(m,"Page.enable") && pf.len == 0 {
+        target.page_enabled = true;
+        cdp_ok(id,sess,"{}");
+    } else if exact(m,"Page.getFrameTree") && pf.len == 0 {
+        var result: u8[>..] = [];
+        result.append("{\"frameTree\":{\"frame\":");
+        cdp_frame_info(frame[0..],target.loaded,loader_id[0..],result);
+        result.append("}}");
+        cdp_ok(id,sess,result[0..]);
+    } else if exact(m,"Page.setLifecycleEventsEnabled") {
+        let enabled = cdp_flag(params,cdp_field(pf,pn,"enabled"));
+        if pf.len != 1 || enabled < 0 { cdp_error(id,sess,32602,"Expected enabled boolean"); return; }
+        let replay = !target.lifecycle && enabled == 1;
+        target.lifecycle = enabled == 1;
+        cdp_ok(id,sess,"{}");
+        if replay {
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"commit",target.navigation);
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"DOMContentLoaded",target.navigation);
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"load",target.navigation);
+        }
+    } else if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
+        target.waiting = false;
+        cdp_ok(id,sess,"{}");
+    } else if exact(m,"Page.navigate") && pf.len == 1 &&
+        cdp_equal(params,cdp_field(pf,pn,"url"),"http://fixture.test/") {
+        if target.waiting { cdp_error(id,sess,32000,"Resume the fixture target before navigation"); return; }
+        tick += 1;
+        target.navigation = tick;
+        loader_id.clear();
+        cdp_loader(target,loader_id);
+        target.loaded = true;
+        dom_next += 8192; tab.dom_base = dom_next;
+        tab.original.clear();
+        parse(html,tab.original);
+        tab.edits.clear(); tab.field_bytes.clear(); tab.text_edits.clear(); tab.text_bytes.clear();
+        tab.rows.clear(); tab.row_bytes.clear(); tab.program.clear(); tab.script_bytes.clear();
+        tab.request.ticket = 0; tab.wire.clear();
+        if scripted {
+            js_document(bundle,page,resources,tab.program,tab.script_bytes,tab.text_edits,tab.text_bytes,tab.edits,tab.field_bytes,tab.rows,tab.row_bytes,tab.request,tab.wire,true);
+        }
+        cdp_project(html,tab.tree,tab.source,tab.rows[0..],tab.row_bytes[0..],tab.text_edits[0..],tab.text_bytes[0..]);
+        var result: u8[>..] = [];
+        result.append("{\"frameId\":"); fixture_quote(result,frame[0..]); result.append(",\"loaderId\":");
+        fixture_quote(result,loader_id[0..]);
+        result.push(125);
+        cdp_ok(id,sess,result[0..]);
+        if target.lifecycle {
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"init",tick);
+            cdp_page_event("Page.frameNavigated",sess,frame[0..],loader_id[0..],"",tick);
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"DOMContentLoaded",target.navigation);
+            if target.page_enabled { cdp_page_event("Page.domContentEventFired",sess,frame[0..],loader_id[0..],"",tick); }
+            cdp_page_event("Page.lifecycleEvent",sess,frame[0..],loader_id[0..],"load",target.navigation);
+        }
+        if target.page_enabled { cdp_page_event("Page.loadEventFired",sess,frame[0..],loader_id[0..],"",tick); }
+        if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if exact(m,"DOM.enable") && pf.len == 0 {
+        target.dom_enabled = true;
+        cdp_ok(id,sess,"{}");
+    } else if exact(m,"DOM.disable") && pf.len == 0 {
+        target.dom_enabled = false;
+        cdp_ok(id,sess,"{}");
+    } else if exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") {
+        if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
+        let root = exact(m,"DOM.getDocument");
+        var node = 0;
+        if !root {
+            node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"))-tab.dom_base-1;
+            if node < 0 || node >= tab.tree.len || tab.tree[node].kind < 0 { cdp_error(id,sess,32000,"Unknown fixture node"); return; }
+        }
+        let raw_depth = cdp_field(pf,pn,"depth");
+        var depth = 1;
+        if !root { depth = 0; }
+        var expected = 0;
+        if !root { expected = 1; }
+        if raw_depth.start >= 0 {
+            depth = cdp_id_value(params,raw_depth);
+            expected += 1;
+        }
+        if depth < 0 || depth > 2 || pf.len != expected {
+            cdp_error(id,sess,32602,"Only fixture depths 0 through 2 are supported"); return;
+        }
+        var result: u8[>..] = [];
+        if root { target.dom_enabled = true; result.append("{\"root\":"); }
+        else { result.append("{\"node\":"); }
+        cdp_dom_node(tab.source[0..],tab.tree[0..],node,tab.dom_base,depth,result);
+        result.push(125);
+        cdp_ok(id,sess,result[0..]);
+    } else if exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") {
+        if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
+        let node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"))-tab.dom_base-1;
+        if node < 0 || node >= tab.tree.len || (tab.tree[node].kind < 0 || tab.tree[node].kind >= 2) {
+            cdp_error(id,sess,32000,"Unknown fixture query root"); return;
+        }
+        var selector: u8[>..] = [];
+        var parts: DomCompound[>..] = [];
+        if pf.len != 2 || !cdp_string(params,cdp_field(pf,pn,"selector"),selector) ||
+           !cdp_dom_selector(selector[0..],parts) {
+            cdp_error(id,sess,32602,"Unsupported fixture selector"); return;
+        }
+        var result: u8[>..] = [];
+        cdp_dom_query(tab.source[0..],tab.tree[0..],node,tab.dom_base,selector[0..],parts[0..],exact(m,"DOM.querySelectorAll"),result);
+        cdp_ok(id,sess,result[0..]);
+    } else if scripted && target.loaded && (exact(m,"Fixture.fill") || exact(m,"Fixture.click") || exact(m,"Fixture.value")) {
+        let fill = exact(m,"Fixture.fill");
+        let click = exact(m,"Fixture.click");
+        let node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"))-tab.dom_base-1;
+        var expected = 1;
+        if fill { expected = 2; }
+        if pf.len != expected { cdp_error(id,sess,32602,"Unexpected fixture input parameters"); return; }
+        if node <= 0 || node >= tab.original.len || tab.tree[node].kind != 1 ||
+           !cdp_fixture_visible(html,tab.original[0..],node) {
+            cdp_error(id,sess,32000,"No visible fixture control"); return;
+        }
+        if click {
+            if tab.request.ticket != 0 || !cdp_fixture_click_allowed(html,tab.original[0..],node,tab.program[0..]) ||
+               !js_activate(html,tab.original[0..],node,tab.program[0..],tab.script_bytes[0..],tab.text_edits,tab.text_bytes,tab.edits,tab.field_bytes,tab.rows,tab.row_bytes,tab.request,tab.wire) {
+                cdp_error(id,sess,32000,"No available fixture click handler"); return;
+            }
+            cdp_project(html,tab.tree,tab.source,tab.rows[0..],tab.row_bytes[0..],tab.text_edits[0..],tab.text_bytes[0..]);
+            dom_next += 8192; tab.dom_base = dom_next;
+            cdp_ok(id,sess,"{}");
+            if target.dom_enabled { cdp_dom_updated(sess); }
+        } else if !plain_input(html,tab.original[node]) {
+            cdp_error(id,sess,32000,"Not a fixture text input");
+        } else if fill {
+            var value: u8[>..] = [];
+            if field_readonly(html,tab.original[0..],node) ||
+               !cdp_string(params,cdp_field(pf,pn,"value"),value) ||
+               value.len > 192 || !apply_leaf_text(node,value[0..],tab.edits,tab.field_bytes) {
+                cdp_error(id,sess,32602,"Invalid fixture value"); return;
+            }
+            cdp_ok(id,sess,"{}");
+        } else {
+            var value: u8[>..] = [];
+            append_field_value(html,tab.original[node],tab.edits[0..],tab.field_bytes[0..],field_slot(tab.edits[0..],node),value);
+            var result: u8[>..] = [];
+            result.append("{\"value\":");
+            cdp_dom_string(result,value[0..]);
+            result.push(125);
+            cdp_ok(id,sess,result[0..]);
+        }
+    } else if scripted && target.loaded && exact(m,"Fixture.takeRequest") && pf.len == 0 {
+        if tab.request.ticket == 0 || tab.request.sent { cdp_ok(id,sess,"{}"); return; }
+        tab.request.sent = true;
+        var result: u8[>..] = [];
+        result.append("{\"ticket\":"); number(result,tab.request.ticket);
+        result.append(",\"wire\":"); cdp_dom_string(result,tab.wire[0..]);
+        result.push(125);
+        cdp_ok(id,sess,result[0..]);
+    } else if scripted && target.loaded && exact(m,"Fixture.resolve") && pf.len == 3 {
+        let ticket = cdp_id_value(params,cdp_field(pf,pn,"ticket"));
+        let status = cdp_id_value(params,cdp_field(pf,pn,"status"));
+        let raw = cdp_field(pf,pn,"body");
+        if raw.start < 0 || ticket <= 0 || ticket != tab.request.ticket || !tab.request.sent {
+            cdp_error(id,sess,32000,"No matching fixture request"); return;
+        }
+        let callback = tab.request.callback;
+        let post = tab.request.post;
+        tab.request.ticket = 0;
+        tab.wire.clear();
+        var titles: ApiTitle[>..] = [];
+        var title_bytes: u8[>..] = [];
+        if (post && status != 201) || (!post && status != 200) ||
+            !api_results(params[raw.start..raw.end],post,titles,title_bytes) {
+            cdp_error(id,sess,32602,"Invalid fixture broker response"); return;
+        }
+        for title in titles {
+            js_dispatch(html,tab.original[0..],callback,tab.program[0..],tab.script_bytes[0..],tab.text_edits,tab.text_bytes,tab.edits,tab.field_bytes,tab.rows,tab.row_bytes,tab.request,tab.wire,title_bytes[title.start..title.end]);
+        }
+        cdp_project(html,tab.tree,tab.source,tab.rows[0..],tab.row_bytes[0..],tab.text_edits[0..],tab.text_bytes[0..]);
+        dom_next += 8192; tab.dom_base = dom_next;
+        cdp_ok(id,sess,"{}");
+        if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if exact(m,"Page.captureScreenshot") && (pf.len == 0 ||
+        (pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"format"),"png"))) {
+        if !target.loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or screenshot budget exhausted"); return; }
+        snapshots += 1;
+        cdp_envelope(id,sess);
+        write_stdout(",\"result\":{\"data\":\"");
+        var no_text_edits: FieldEdit[>..] = [];
+        render_dom(tab.source[0..],tab.tree[0..],4,tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"");
+        write_stdout("\"}}\n");
+    } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
+}
+fn cdp_fixture(scripted: bool, tabs: bool) {
     var header: u8[>..] = [];
     pipe_line(header);
     let h = header[0..];
@@ -3054,37 +3345,25 @@ fn cdp_fixture(scripted: bool) {
         }
         page = pages[0];
     }
-    let html = bundle[page.start..page.end];
-    var tree: Node[>..] = [];
-    var source: u8[>..] = [];
-    var original: Node[>..] = [];
-    var program: ScriptEdit[>..] = [];
-    var script_bytes: u8[>..] = [];
-    var edits: FieldEdit[>..] = [];
-    var field_bytes: u8[>..] = [];
-    var text_edits: FieldEdit[>..] = [];
-    var text_bytes: u8[>..] = [];
-    var rows: DynamicRow[>..] = [];
-    var row_bytes: u8[>..] = [];
-    var request = LocalRequest{0,0,0,false,false};
-    var wire: u8[>..] = [];
-    var dom_base = 0;
-    var dom_enabled = false;
-    var line: u8[>..] = [];
-    var target_id: u8[>..] = [];
-    var session_id: u8[>..] = [];
+
+    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0};
+    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0};
+    var targets: CdpTarget[>..] = [];
     var next = 0;
-    var attached = false;
-    var loaded = false;
-    var page_enabled = false;
-    var lifecycle = false;
+    targets.push(cdp_target(0));
+    if tabs {
+        next = 1;
+        targets[0] = cdp_target(next);
+        targets.push(cdp_target(0));
+    }
+    var next_ticket = 0;
+    var dom_next = 0;
+    var tick = 0;
+    var snapshots = 0;
     var auto_attach = false;
     var wait_for_start = false;
-    var waiting = false;
-    var tick = 0;
-    var loader_id: u8[>..] = [];
     var discover = false;
-    var snapshots = 0;
+    var line: u8[>..] = [];
     for count in 128 {
         flush_stdout();
         line.clear();
@@ -3100,8 +3379,10 @@ fn cdp_fixture(scripted: bool) {
         }
         var session: u8[>..] = [];
         let f = cdp_field(fields[0..],names[0..],"sessionId");
-        if f.start >= 0 && (!cdp_string(s,f,session) || !attached || !exact(session[0..],session_id[0..])) {
-            cdp_error(id,"",32001,"Unknown fixture session"); continue;
+        var slot = -1;
+        if f.start >= 0 {
+            if cdp_string(s,f,session) { slot = cdp_tab_for(session[0..],targets[0..],true); }
+            if slot < 0 { cdp_error(id,"",32001,"Unknown fixture session"); continue; }
         }
         let sess = session[0..];
         let raw = cdp_field(fields[0..],names[0..],"params");
@@ -3113,293 +3394,121 @@ fn cdp_fixture(scripted: bool) {
         var pn: u8[>..] = [];
         if !cdp_object(params,pf,pn) { cdp_error(id,sess,32602,"Invalid fixture parameters"); continue; }
         let m = method[0..];
-        if sess.len == 0 {
-            if exact(m,"Browser.getVersion") && pf.len == 0 {
-                cdp_ok(id,"","{\"protocolVersion\":\"1.3\",\"product\":\"Kitesurf-Goose/0.1\",\"revision\":\"offline-fixture\",\"userAgent\":\"Kitesurf-Goose/0.1\",\"jsVersion\":\"fixture-subset\"}");
-            } else if exact(m,"Target.getBrowserContexts") && pf.len == 0 {
-                cdp_ok(id,"","{\"browserContextIds\":[]}");
-            } else if exact(m,"Target.setAutoAttach") {
-                let auto = cdp_flag(params,cdp_field(pf[0..],pn[0..],"autoAttach"));
-                let wait = cdp_flag(params,cdp_field(pf[0..],pn[0..],"waitForDebuggerOnStart"));
-                let flat = cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten"));
-                if pf.len != 3 || auto < 0 || wait < 0 || flat != 1 || (auto == 0 && wait == 1) {
-                    cdp_error(id,"",32602,"Only bounded flattened auto-attach is supported"); continue;
-                }
-                // Do not change ownership of an already attached fixture session.
-                if target_id.len > 0 { cdp_error(id,"",32000,"Configure auto-attach before creating a target"); continue; }
-                auto_attach = auto == 1;
-                wait_for_start = wait == 1;
-                cdp_ok(id,"","{}");
-            } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
-                let v = cdp_field(pf[0..],pn[0..],"discover");
-                if v.start >= 0 && (exact(params[v.start..v.end],"true") || exact(params[v.start..v.end],"false")) {
-                    let before = discover;
-                    discover = params[v.start] == 116;
-                    cdp_ok(id,"","{}");
-                    if discover && !before && target_id.len > 0 {
-                        cdp_target_event("Target.targetCreated",target_id[0..],loaded,attached,"",false);
-                    }
-                } else { cdp_error(id,"",32602,"Expected discover boolean"); }
-            } else if exact(m,"Target.createTarget") && pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"about:blank") {
-                if target_id.len > 0 { cdp_error(id,"",32000,"Only one fixture target is supported"); continue; }
-                next += 1;
-                target_id.append("page-");
-                number(target_id,next);
-                session_id.append("session-");
-                number(session_id,next);
-                loader_id.append("blank-");
-                number(loader_id,next);
-                var result: u8[>..] = [];
-                result.append("{\"targetId\":");
-                fixture_quote(result,target_id[0..]);
-                result.push(125);
-                cdp_ok(id,"",result[0..]);
-                if discover { cdp_target_event("Target.targetCreated",target_id[0..],false,false,"",false); }
-                if auto_attach {
-                    attached = true;
-                    waiting = wait_for_start;
-                    cdp_target_event("Target.attachedToTarget",target_id[0..],false,true,session_id[0..],waiting);
-                }
-            } else if exact(m,"Target.getTargets") && pf.len == 0 {
-                var result: u8[>..] = [];
-                result.append("{\"targetInfos\":[");
-                if target_id.len > 0 { cdp_target_info(target_id[0..],loaded,attached,result); }
-                result.append("]}");
-                cdp_ok(id,"",result[0..]);
-            } else if exact(m,"Target.getTargetInfo") &&
-                target_id.len > 0 && pf.len <= 1 &&
-                (pf.len == 0 || cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..])) {
-                cdp_target_result(id,"",target_id[0..],loaded,attached);
-            } else if exact(m,"Target.attachToTarget") && pf.len == 2 && target_id.len > 0 &&
-                cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
-                let v = cdp_field(pf[0..],pn[0..],"flatten");
-                if v.start < 0 || !exact(params[v.start..v.end],"true") || attached {
-                    cdp_error(id,"",32602,"A fresh flattened session is required"); continue;
-                }
-                attached = true;
-                var result: u8[>..] = [];
-                result.append("{\"sessionId\":");
-                fixture_quote(result,session_id[0..]);
-                result.push(125);
-                cdp_target_event("Target.attachedToTarget",target_id[0..],loaded,true,session_id[0..],false);
-                cdp_ok(id,"",result[0..]);
-            } else if exact(m,"Target.closeTarget") && pf.len == 1 && target_id.len > 0 &&
-                cdp_equal(params,cdp_field(pf[0..],pn[0..],"targetId"),target_id[0..]) {
-                var event: u8[>..] = [];
-                if attached {
-                    event.append("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":");
-                    fixture_quote(event,session_id[0..]);
-                    event.append(",\"targetId\":");
-                    fixture_quote(event,target_id[0..]);
-                    event.append("}}\n");
-                    write_stdout(event[0..]);
-                    event.clear();
-                }
-                if discover {
-                    event.append("{\"method\":\"Target.targetDestroyed\",\"params\":{\"targetId\":");
-                    fixture_quote(event,target_id[0..]);
-                    event.append("}}\n");
-                    write_stdout(event[0..]);
-                }
-                target_id.clear();
-                session_id.clear();
-                loader_id.clear();
-                waiting = false;
-                lifecycle = false;
-                loaded = false;
-                page_enabled = false;
-                dom_enabled = false;
-                tree.clear();
-                attached = false;
-                cdp_ok(id,"","{\"success\":true}");
-            } else if exact(m,"Browser.close") && pf.len == 0 {
-                cdp_ok(id,"","{}"); flush_stdout(); return;
-            } else { cdp_error(id,"",32601,"Unsupported browser fixture method or parameters"); }
-        } else if exact(m,"Target.getTargetInfo") && pf.len == 0 {
-            cdp_target_result(id,sess,target_id[0..],loaded,attached);
-        } else if exact(m,"Page.enable") && pf.len == 0 {
-            page_enabled = true;
-            cdp_ok(id,sess,"{}");
-        } else if exact(m,"Page.getFrameTree") && pf.len == 0 {
-            var result: u8[>..] = [];
-            result.append("{\"frameTree\":{\"frame\":");
-            cdp_frame_info(loaded,loader_id[0..],result);
-            result.append("}}");
-            cdp_ok(id,sess,result[0..]);
-        } else if exact(m,"Page.setLifecycleEventsEnabled") {
-            let enabled = cdp_flag(params,cdp_field(pf[0..],pn[0..],"enabled"));
-            if pf.len != 1 || enabled < 0 { cdp_error(id,sess,32602,"Expected enabled boolean"); continue; }
-            let replay = !lifecycle && enabled == 1;
-            lifecycle = enabled == 1;
-            cdp_ok(id,sess,"{}");
-            if replay {
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"commit",tick);
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"DOMContentLoaded",tick);
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"load",tick);
-            }
-        } else if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
-            waiting = false;
-            cdp_ok(id,sess,"{}");
-        } else if exact(m,"Page.navigate") && pf.len == 1 &&
-            cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"http://fixture.test/") {
-            if waiting { cdp_error(id,sess,32000,"Resume the fixture target before navigation"); continue; }
-            tick += 1;
-            loader_id.clear();
-            loader_id.append("fixture-loader-");
-            number(loader_id,tick);
-            loaded = true;
-            dom_base += 8192;
-            original.clear();
-            parse(html,original);
-            edits.clear(); field_bytes.clear(); text_edits.clear(); text_bytes.clear();
-            rows.clear(); row_bytes.clear(); program.clear(); script_bytes.clear();
-            request.ticket = 0; wire.clear();
-            if scripted {
-                js_document(bundle,page,resources[0..],program,script_bytes,text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,true);
-            }
-            cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
-            var result: u8[>..] = [];
-            result.append("{\"frameId\":\"fixture-frame\",\"loaderId\":");
-            fixture_quote(result,loader_id[0..]);
-            result.push(125);
-            cdp_ok(id,sess,result[0..]);
-            if lifecycle {
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"init",tick);
-                cdp_page_event("Page.frameNavigated",sess,loader_id[0..],"",tick);
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"DOMContentLoaded",tick);
-                if page_enabled { cdp_page_event("Page.domContentEventFired",sess,loader_id[0..],"",tick); }
-                cdp_page_event("Page.lifecycleEvent",sess,loader_id[0..],"load",tick);
-            }
-            if page_enabled { cdp_page_event("Page.loadEventFired",sess,loader_id[0..],"",tick); }
-            if dom_enabled { cdp_dom_updated(sess); }
-        } else if exact(m,"DOM.enable") && pf.len == 0 {
-            dom_enabled = true;
-            cdp_ok(id,sess,"{}");
-        } else if exact(m,"DOM.disable") && pf.len == 0 {
-            dom_enabled = false;
-            cdp_ok(id,sess,"{}");
-        } else if exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") {
-            if !loaded { cdp_error(id,sess,32000,"No loaded fixture"); continue; }
-            let root = exact(m,"DOM.getDocument");
-            var node = 0;
-            if !root {
-                node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
-                if node < 0 || node >= tree.len || tree[node].kind < 0 { cdp_error(id,sess,32000,"Unknown fixture node"); continue; }
-            }
-            let raw_depth = cdp_field(pf[0..],pn[0..],"depth");
-            var depth = 1;
-            if !root { depth = 0; }
-            var expected = 0;
-            if !root { expected = 1; }
-            if raw_depth.start >= 0 {
-                depth = cdp_id_value(params,raw_depth);
-                expected += 1;
-            }
-            if depth < 0 || depth > 2 || pf.len != expected {
-                cdp_error(id,sess,32602,"Only fixture depths 0 through 2 are supported"); continue;
-            }
-            var result: u8[>..] = [];
-            if root { dom_enabled = true; result.append("{\"root\":"); }
-            else { result.append("{\"node\":"); }
-            cdp_dom_node(source[0..],tree[0..],node,dom_base,depth,result);
-            result.push(125);
-            cdp_ok(id,sess,result[0..]);
-        } else if exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") {
-            if !loaded { cdp_error(id,sess,32000,"No loaded fixture"); continue; }
-            let node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
-            if node < 0 || node >= tree.len || (tree[node].kind < 0 || tree[node].kind >= 2) {
-                cdp_error(id,sess,32000,"Unknown fixture query root"); continue;
-            }
-            var selector: u8[>..] = [];
-            var parts: DomCompound[>..] = [];
-            if pf.len != 2 || !cdp_string(params,cdp_field(pf[0..],pn[0..],"selector"),selector) ||
-               !cdp_dom_selector(selector[0..],parts) {
-                cdp_error(id,sess,32602,"Unsupported fixture selector"); continue;
-            }
-            var result: u8[>..] = [];
-            cdp_dom_query(source[0..],tree[0..],node,dom_base,selector[0..],parts[0..],exact(m,"DOM.querySelectorAll"),result);
-            cdp_ok(id,sess,result[0..]);
-        } else if scripted && loaded && (exact(m,"Fixture.fill") || exact(m,"Fixture.click") || exact(m,"Fixture.value")) {
-            let fill = exact(m,"Fixture.fill");
-            let click = exact(m,"Fixture.click");
-            let node = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"nodeId"))-dom_base-1;
-            var expected = 1;
-            if fill { expected = 2; }
-            if pf.len != expected { cdp_error(id,sess,32602,"Unexpected fixture input parameters"); continue; }
-            if node <= 0 || node >= original.len || tree[node].kind != 1 ||
-               !cdp_fixture_visible(html,original[0..],node) {
-                cdp_error(id,sess,32000,"No visible fixture control"); continue;
-            }
-            if click {
-                if request.ticket != 0 || !cdp_fixture_click_allowed(html,original[0..],node,program[0..]) ||
-                   !js_activate(html,original[0..],node,program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire) {
-                    cdp_error(id,sess,32000,"No available fixture click handler"); continue;
-                }
-                cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
-                dom_base += 8192;
-                cdp_ok(id,sess,"{}");
-                if dom_enabled { cdp_dom_updated(sess); }
-            } else if !plain_input(html,original[node]) {
-                cdp_error(id,sess,32000,"Not a fixture text input");
-            } else if fill {
-                var value: u8[>..] = [];
-                if field_readonly(html,original[0..],node) ||
-                   !cdp_string(params,cdp_field(pf[0..],pn[0..],"value"),value) ||
-                   value.len > 192 || !apply_leaf_text(node,value[0..],edits,field_bytes) {
-                    cdp_error(id,sess,32602,"Invalid fixture value"); continue;
-                }
-                cdp_ok(id,sess,"{}");
+
+        if slot >= 0 {
+            if slot == 0 {
+                first.request.next_id = next_ticket;
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots);
+                next_ticket = first.request.next_id;
             } else {
-                var value: u8[>..] = [];
-                append_field_value(html,original[node],edits[0..],field_bytes[0..],field_slot(edits[0..],node),value);
-                var result: u8[>..] = [];
-                result.append("{\"value\":");
-                cdp_dom_string(result,value[0..]);
-                result.push(125);
-                cdp_ok(id,sess,result[0..]);
+                second.request.next_id = next_ticket;
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots);
+                next_ticket = second.request.next_id;
             }
-        } else if scripted && loaded && exact(m,"Fixture.takeRequest") && pf.len == 0 {
-            if request.ticket == 0 || request.sent { cdp_ok(id,sess,"{}"); continue; }
-            request.sent = true;
+            continue;
+        }
+        let target_field = cdp_field(pf[0..],pn[0..],"targetId");
+        var name: u8[>..] = [];
+        var selected = -1;
+        if target_field.start >= 0 && cdp_string(params,target_field,name) {
+            selected = cdp_tab_for(name[0..],targets[0..],false);
+        }
+        if exact(m,"Browser.getVersion") && pf.len == 0 {
+            cdp_ok(id,"","{\"protocolVersion\":\"1.3\",\"product\":\"Kitesurf-Goose/0.1\",\"revision\":\"offline-fixture\",\"userAgent\":\"Kitesurf-Goose/0.1\",\"jsVersion\":\"fixture-subset\"}");
+        } else if exact(m,"Target.getBrowserContexts") && pf.len == 0 {
+            cdp_ok(id,"","{\"browserContextIds\":[]}");
+        } else if exact(m,"Target.setAutoAttach") {
+            let auto = cdp_flag(params,cdp_field(pf[0..],pn[0..],"autoAttach"));
+            let wait = cdp_flag(params,cdp_field(pf[0..],pn[0..],"waitForDebuggerOnStart"));
+            let flat = cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten"));
+            if pf.len != 3 || auto < 0 || wait < 0 || flat != 1 || (auto == 0 && wait == 1) {
+                cdp_error(id,"",32602,"Only bounded flattened auto-attach is supported"); continue;
+            }
+            // Only the opt-in default page may exist during startup configuration.
+            if (targets[0].serial > 0 && (!tabs || targets[0].serial != 1 || targets[0].attached)) ||
+                (tabs && targets[1].serial > 0) {
+                cdp_error(id,"",32000,"Configure auto-attach before creating a target"); continue;
+            }
+            auto_attach = auto == 1;
+            wait_for_start = wait == 1;
+            cdp_ok(id,"","{}");
+            if auto_attach && tabs && targets[0].serial == 1 {
+                targets[0].attached = true;
+                cdp_notify_target(targets[0],"Target.attachedToTarget");
+            }
+        } else if exact(m,"Target.setDiscoverTargets") && pf.len == 1 {
+            let enabled = cdp_flag(params,cdp_field(pf[0..],pn[0..],"discover"));
+            if enabled < 0 { cdp_error(id,"",32602,"Expected discover boolean"); continue; }
+            let before = discover;
+            discover = enabled == 1;
+            cdp_ok(id,"","{}");
+            if discover && !before {
+                for target in targets[0..] {
+                    if target.serial > 0 { cdp_notify_target(target,"Target.targetCreated"); }
+                }
+            }
+        } else if exact(m,"Target.createTarget") && pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"url"),"about:blank") {
+            var free = -1;
+            for i in targets.len { if targets[i].serial == 0 { free = i; break; } }
+            if free < 0 { cdp_error(id,"",32000,"Fixture target limit reached"); continue; }
+            next += 1;
+            targets[free] = cdp_target(next);
             var result: u8[>..] = [];
-            result.append("{\"ticket\":"); number(result,request.ticket);
-            result.append(",\"wire\":"); cdp_dom_string(result,wire[0..]);
+            cdp_identifier(name,"page-",next);
+            result.append("{\"targetId\":");
+            fixture_quote(result,name[0..]);
             result.push(125);
-            cdp_ok(id,sess,result[0..]);
-        } else if scripted && loaded && exact(m,"Fixture.resolve") && pf.len == 3 {
-            let ticket = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"ticket"));
-            let status = cdp_id_value(params,cdp_field(pf[0..],pn[0..],"status"));
-            let raw = cdp_field(pf[0..],pn[0..],"body");
-            if raw.start < 0 || ticket <= 0 || ticket != request.ticket || !request.sent {
-                cdp_error(id,sess,32000,"No matching fixture request"); continue;
+            cdp_ok(id,"",result[0..]);
+            if discover { cdp_notify_target(targets[free],"Target.targetCreated"); }
+            if auto_attach {
+                targets[free].attached = true;
+                targets[free].waiting = wait_for_start;
+                cdp_notify_target(targets[free],"Target.attachedToTarget");
             }
-            let callback = request.callback;
-            let post = request.post;
-            request.ticket = 0;
-            wire.clear();
-            var titles: ApiTitle[>..] = [];
-            var title_bytes: u8[>..] = [];
-            if (post && status != 201) || (!post && status != 200) ||
-                !api_results(params[raw.start..raw.end],post,titles,title_bytes) {
-                cdp_error(id,sess,32602,"Invalid fixture broker response"); continue;
+        } else if exact(m,"Target.getTargets") && pf.len == 0 {
+            var result: u8[>..] = [];
+            result.append("{\"targetInfos\":[");
+            var any = false;
+            for target in targets[0..] {
+                if target.serial <= 0 { continue; }
+                if any { result.push(44); }
+                any = true;
+                name.clear();
+                cdp_identifier(name,"page-",target.serial);
+                cdp_target_info(name[0..],target.loaded,target.attached,result);
             }
-            for title in titles {
-                js_dispatch(html,original[0..],callback,program[0..],script_bytes[0..],text_edits,text_bytes,edits,field_bytes,rows,row_bytes,request,wire,title_bytes[title.start..title.end]);
+            result.append("]}");
+            cdp_ok(id,"",result[0..]);
+        } else if exact(m,"Target.getTargetInfo") && pf.len <= 1 {
+            if pf.len == 0 {
+                for i in targets.len { if targets[i].serial > 0 { selected = i; break; } }
+                if selected >= 0 { cdp_identifier(name,"page-",targets[selected].serial); }
             }
-            cdp_project(html,tree,source,rows[0..],row_bytes[0..],text_edits[0..],text_bytes[0..]);
-            dom_base += 8192;
-            cdp_ok(id,sess,"{}");
-            if dom_enabled { cdp_dom_updated(sess); }
-        } else if exact(m,"Page.captureScreenshot") && (pf.len == 0 ||
-            (pf.len == 1 && cdp_equal(params,cdp_field(pf[0..],pn[0..],"format"),"png"))) {
-            if !loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or screenshot budget exhausted"); continue; }
-            snapshots += 1;
-            cdp_envelope(id,sess);
-            write_stdout(",\"result\":{\"data\":\"");
-            var no_text_edits: FieldEdit[>..] = [];
-            render_dom(source[0..],tree[0..],4,edits[0..],field_bytes[0..],no_text_edits[0..],"");
-            write_stdout("\"}}\n");
-        } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
+            if selected < 0 { cdp_error(id,"",32601,"Unknown fixture target"); continue; }
+            let target = targets[selected];
+            cdp_target_result(id,"",name[0..],target.loaded,target.attached);
+        } else if exact(m,"Target.attachToTarget") && pf.len == 2 && selected >= 0 {
+            if cdp_flag(params,cdp_field(pf[0..],pn[0..],"flatten")) != 1 || targets[selected].attached {
+                cdp_error(id,"",32602,"A fresh flattened session is required"); continue;
+            }
+            targets[selected].attached = true;
+            var result: u8[>..] = [];
+            var session_id: u8[>..] = [];
+            cdp_identifier(session_id,"session-",targets[selected].serial);
+            result.append("{\"sessionId\":");
+            fixture_quote(result,session_id[0..]);
+            result.push(125);
+            cdp_notify_target(targets[selected],"Target.attachedToTarget");
+            cdp_ok(id,"",result[0..]);
+        } else if exact(m,"Target.closeTarget") && pf.len == 1 && selected >= 0 {
+            cdp_close_target(targets[selected],discover);
+            targets[selected] = cdp_target(0);
+            if selected == 0 { cdp_clear_tab(first); }
+            else { cdp_clear_tab(second); }
+            cdp_ok(id,"","{\"success\":true}");
+        } else if exact(m,"Browser.close") && pf.len == 0 {
+            cdp_ok(id,"","{}"); flush_stdout(); return;
+        } else { cdp_error(id,"",32601,"Unsupported browser fixture method or parameters"); }
     }
     abort("CDP fixture exceeds 128 commands");
 }
@@ -3407,13 +3516,14 @@ fn cdp_fixture(scripted: bool) {
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture|--cdp-tabs-fixture]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
-        if exact(o,"--cdp-fixture") { cdp_fixture(false); return; }
-        if exact(o,"--cdp-script-fixture") { cdp_fixture(true); return; }
+        if exact(o,"--cdp-fixture") { cdp_fixture(false,false); return; }
+        if exact(o,"--cdp-tabs-fixture") { cdp_fixture(true,true); return; }
+        if exact(o,"--cdp-script-fixture") { cdp_fixture(true,false); return; }
         if exact(o,"--session") { live_session(false,false); return; }
         if exact(o,"--script-session") { live_session(true,false); return; }
         if exact(o,"--script-fetch-session") { live_session(true,true); return; }
@@ -3422,7 +3532,7 @@ fn main() {
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--script-session|--script-fetch-session|--todo-fixture|--todo-api|--cdp-fixture|--cdp-script-fixture|--cdp-tabs-fixture]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }

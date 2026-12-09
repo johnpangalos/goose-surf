@@ -143,5 +143,8 @@ The offline pipe fixture now runs the trace-shaped flattened auto-attach
 request for one explicitly created blank target, supports target/frame lookups
 and a real pause/resume gate, and emits opt-in lifecycle events with a new loader
 ID on every navigation. The tests replay the pinned client's parameter shapes,
-not the client itself. An automatically opened default page, multiple concurrent
-targets, the transport, and real JavaScript execution remain unimplemented.
+not the client itself. The test-only two-tab mode now starts with an existing
+blank page and allows one more. Tests interleave two sessions of the pinned
+app and demonstrate independent DOM, inputs, broker replies and pixels.
+This is fixture state isolation, not a process or content sandbox. The
+transport and real JavaScript execution remain unimplemented.
