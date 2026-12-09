@@ -464,3 +464,44 @@ with Fixture(source=(ROOT.parent / "selector-chains.html").read_bytes(),tabs=Tru
         assert r["result"] == {"type":"number","value":len(ids)}, (selector,r)
     c.close()
 print("Stylesheet and DOM/evaluation selector chains share ancestry matching")
+
+with Fixture(tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    first = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.issue("Target.createTarget",{"url":"about:blank"})
+    second = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    target = c.response()["targetId"]
+    opts = {"transferMode":"ReturnAsStream"}
+    for sess in (first,second):
+        c.sess = sess
+        c.call("Runtime.runIfWaitingForDebugger")
+        c.call("Page.navigate",{"url":"http://fixture.test/"})
+    first_read = c.call("Page.printToPDF",opts)
+    c.sess = first
+    other = {"handle":first_read["stream"]}
+    c.call("IO.read",other,code=-32000)
+    c.call("IO.close",other,code=-32000)
+    own = {"handle":c.call("Page.printToPDF",opts)["stream"]}
+    assert own != other
+    assert c.call("IO.read",{"size":5,**own}) == {
+        "base64Encoded":True,"data":"JVBERi0=","eof":False,
+    }
+    c.sess = second
+    assert c.call("IO.read",{"size":5,**other})["data"] == "JVBERi0="
+    c.sess = None
+    c.issue("Target.closeTarget",{"targetId":target})
+    c.event("Target.detachedFromTarget",None)
+    assert c.response() == {"success":True}
+    c.issue("Target.createTarget",{"url":"about:blank"})
+    replacement = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    c.response()
+    c.sess = replacement
+    c.call("Runtime.runIfWaitingForDebugger")
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    c.call("IO.read",other,code=-32000)
+    c.sess = first
+    assert c.call("IO.read",{"size":3,**own})["data"] == "MS40"
+    assert c.call("IO.close",own) == {}
+    c.close()
+print("PDF streams are private to the issuing control session and do not survive tab replacement")

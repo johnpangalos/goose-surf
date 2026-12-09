@@ -866,20 +866,23 @@ fn pdf_object(out: u8[>..]&, offsets: i64[>..]&, body: const u8[:]) {
     out.append(" 0 obj\n");
     out.append(body);
 }
-fn write_fixture_pdf(pixels: const u8[:]) {
-    var out: u8[>..] = [];
+fn encode_fixture_pdf(pixels: const u8[:], out: u8[>..]&, letter: bool) {
     var offsets: i64[>..] = [];
     out.append("%PDF-1.4\n%");
     for c in [226,227,207,211,10] { out.push(c as u8); }
     pdf_object(out,offsets,"<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
     pdf_object(out,offsets,"<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n");
-    pdf_object(out,offsets,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 450] /Resources << /XObject << /Frame 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+    pdf_object(out,offsets,"<< /Type /Page /Parent 2 0 R /MediaBox ");
+    if letter { out.append("[0 0 612 792]"); }
+    else { out.append("[0 0 600 450]"); }
+    out.append(" /Resources << /XObject << /Frame 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
     pdf_object(out,offsets,"<< /Type /XObject /Subtype /Image /Width 800 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate false /Length ");
     number(out,pixels.len);
     out.append(" >>\nstream\n");
     out.append(pixels);
     out.append("\nendstream\nendobj\n");
-    let draw = "q\n600 0 0 450 0 0 cm\n/Frame Do\nQ\n";
+    var draw = "q\n600 0 0 450 0 0 cm\n/Frame Do\nQ\n";
+    if letter { draw = "q\n600 0 0 450 0 342 cm\n/Frame Do\nQ\n"; }
     pdf_object(out,offsets,"<< /Length ");
     number(out,draw.len);
     out.append(" >>\nstream\n");
@@ -898,7 +901,6 @@ fn write_fixture_pdf(pixels: const u8[:]) {
     out.append("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n");
     number(out,xref);
     out.append("\n%%EOF\n");
-    cdp_base64(out[0..]);
 }
 
 fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
@@ -927,8 +929,7 @@ fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
         i += step;
     }
 }
-fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], format: i64) {
-    var pixels: u8[>..] = [];
+fn paint_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], pixels: u8[>..]&) {
     for i in 1440000 { pixels.push(255); }
     for run in paint {
         if run.start < 0 {
@@ -956,7 +957,16 @@ fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintO
         if run.literal { paint_glyphs(pixels,literals[run.start..run.end],run); }
         else { paint_glyphs(pixels,source[run.start..run.end],run); }
     }
-    if format == 5 { write_fixture_pdf(pixels[0..]); return; }
+}
+fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], format: i64) {
+    var pixels: u8[>..] = [];
+    paint_bitmap(source,literals,paint,pixels);
+    if format == 5 {
+        var pdf: u8[>..] = [];
+        encode_fixture_pdf(pixels[0..],pdf,false);
+        cdp_base64(pdf[0..]);
+        return;
+    }
     if format >= 2 { write_png(pixels[0..],format); return; }
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
@@ -3176,6 +3186,9 @@ root struct CdpTab {
     dom_base: i64,
     focused: i64,
     pressed: i64, // Node ID + 1; zero means no supported control pressed.
+    pdf_bytes: u8[>..],
+    pdf_cursor: i64,
+    pdf_serial: i64,
 }
 fn cdp_clear_tab(tab: CdpTab&) {
     tab.tree.clear();
@@ -3194,6 +3207,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.dom_base = 0;
     tab.focused = -1;
     tab.pressed = 0;
+    cdp_clear_pdf(tab);
 }
 fn cdp_target(serial: i64) -> CdpTarget {
     return CdpTarget{serial,false,false,false,false,false,false,0,false,false};
@@ -3483,6 +3497,63 @@ fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) ->
     }
     return 1;
 }
+fn cdp_clear_pdf(tab: CdpTab&) {
+    tab.pdf_bytes.clear();
+    tab.pdf_cursor = 0;
+    tab.pdf_serial = 0;
+}
+// Accept either the viewport-only stream or a standard client request for
+// zero-margin Letter, screen colors and backgrounds, and one untagged page.
+fn cdp_pdf_stream_kind(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> i64 {
+    if !cdp_equal(params,cdp_field(pf,pn,"transferMode"),"ReturnAsStream") { return -1; }
+    if pf.len == 1 { return 0; }
+    if pf.len != 17 { return -1; }
+    for f in pf {
+        let k = pn[f.key_start..f.key_end];
+        if exact(k,"transferMode") { continue; }
+        if (exact(k,"landscape") || exact(k,"displayHeaderFooter") || exact(k,"preferCSSPageSize") ||
+            exact(k,"generateTaggedPDF") || exact(k,"generateDocumentOutline")) && cdp_flag(params,f) == 0 { continue; }
+        if (exact(k,"headerTemplate") || exact(k,"footerTemplate") || exact(k,"pageRanges")) && cdp_equal(params,f,"") { continue; }
+        if exact(k,"printBackground") && cdp_flag(params,f) == 1 { continue; }
+        if exact(k,"scale") && cdp_id_value(params,f) == 1 { continue; }
+        if exact(k,"paperWidth") && exact(params[f.start..f.end],"8.5") { continue; }
+        if exact(k,"paperHeight") && cdp_id_value(params,f) == 11 { continue; }
+        if (exact(k,"marginTop") || exact(k,"marginBottom") ||
+            exact(k,"marginLeft") || exact(k,"marginRight")) && cdp_id_value(params,f) == 0 { continue; }
+        return -1;
+    }
+    return 1;
+}
+fn cdp_pdf_stream(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:], tab: CdpTab&) {
+    let read = exact(m,"IO.read");
+    var size = 262144;
+    let size_field = cdp_field(pf,pn,"size");
+    if read && size_field.start >= 0 { size = cdp_id_value(params,size_field); }
+    let handle = cdp_field(pf,pn,"handle");
+    if handle.start < 0 || size <= 0 || size > 262144 ||
+       !(pf.len == 1 || (read && pf.len == 2 && size_field.start >= 0)) {
+        cdp_error(id,sess,32602,"Only bounded sequential PDF reads are supported"); return;
+    }
+    var name: u8[>..] = [];
+    cdp_identifier(name,"pdf-",tab.pdf_serial);
+    if tab.pdf_serial == 0 || !cdp_equal(params,handle,name[0..]) {
+        cdp_error(id,sess,32000,"Unknown fixture PDF stream"); return;
+    }
+    if !read {
+        cdp_clear_pdf(tab);
+        cdp_ok(id,sess,"{}");
+        return;
+    }
+    let start = tab.pdf_cursor;
+    var end = start+size;
+    if end > tab.pdf_bytes.len { end = tab.pdf_bytes.len; }
+    tab.pdf_cursor = end;
+    cdp_envelope(id,sess);
+    write_stdout(",\"result\":{\"base64Encoded\":true,\"data\":\"");
+    cdp_base64(tab.pdf_bytes[start..end]);
+    if end == tab.pdf_bytes.len { write_stdout("\",\"eof\":true}}\n"); }
+    else { write_stdout("\",\"eof\":false}}\n"); }
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
@@ -3580,6 +3651,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         loader_id.clear();
         cdp_loader(target,loader_id);
         target.loaded = true;
+        cdp_clear_pdf(tab);
         tab.focused = -1;
         tab.pressed = 0;
         dom_next += 8192; tab.dom_base = dom_next;
@@ -3795,16 +3867,39 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         dom_next += 8192; tab.dom_base = dom_next;
         cdp_ok(id,sess,"{}");
         if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if exact(m,"IO.read") || exact(m,"IO.close") {
+        cdp_pdf_stream(id,m,sess,params,pf,pn,tab);
     } else if exact(m,"Page.printToPDF") || exact(m,"Page.captureScreenshot") {
         let pdf = exact(m,"Page.printToPDF");
+        var stream = -1;
         if pdf && pf.len != 0 && !(pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"transferMode"),"ReturnAsBase64")) {
-            cdp_error(id,sess,32602,"Only inline fixture PDF with default options is supported"); return;
+            if !observer { stream = cdp_pdf_stream_kind(params,pf,pn); }
+            if stream < 0 { cdp_error(id,sess,32602,"Unsupported fixture PDF options or observer stream"); return; }
+            if tab.pdf_serial != 0 { cdp_error(id,sess,32000,"Close the previous fixture PDF stream first"); return; }
         }
         if !pdf && pf.len != 0 && !(pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"format"),"png")) {
             cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); return;
         }
         if !target.loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or capture budget exhausted"); return; }
         snapshots += 1;
+        if stream >= 0 {
+            var paint: PaintOp[>..] = [];
+            var literals: u8[>..] = [];
+            var pixels: u8[>..] = [];
+            var no_text_edits: FieldEdit[>..] = [];
+            layout_dom(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"",paint,literals);
+            paint_bitmap(tab.source[0..],literals[0..],paint[0..],pixels);
+            encode_fixture_pdf(pixels[0..],tab.pdf_bytes,stream == 1);
+            tab.pdf_serial = snapshots;
+            var name: u8[>..] = [];
+            cdp_identifier(name,"pdf-",tab.pdf_serial);
+            var result: u8[>..] = [];
+            result.append("{\"stream\":");
+            fixture_quote(result,name[0..]);
+            result.push(125);
+            cdp_ok(id,sess,result[0..]);
+            return;
+        }
         cdp_envelope(id,sess);
         write_stdout(",\"result\":{\"data\":\"");
         var no_text_edits: FieldEdit[>..] = [];
@@ -3840,8 +3935,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         page = pages[0];
     }
 
-    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0};
-    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0};
+    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0};
+    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0};
     var targets: CdpTarget[>..] = [];
     var next = 0;
     targets.push(cdp_target(0));

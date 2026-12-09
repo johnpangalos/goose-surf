@@ -86,7 +86,7 @@ with Cdp() as c:
     assert event["method"] == "Page.loadEventFired" and event["sessionId"] == sess
     assert c.ok("Target.getTargets")["targetInfos"][0]["url"] == "http://fixture.test/"
     c.error(-32601,"Page.captureScreenshot",{"format":"jpeg"},sess)
-    for options in ({"transferMode":"ReturnAsStream"}, {"landscape":True},
+    for options in ({"transferMode":"ReturnAsStream","landscape":True}, {"landscape":True},
                     {"paperWidth":10}, {"transferMode":True}):
         c.error(-32602,"Page.printToPDF",options,sess)
     expected_ppm = render(HTML,"--ppm")
@@ -109,7 +109,33 @@ with Cdp() as c:
             x, y = [i % 800 for i in ink], [i // 800 for i in ink]
             return min(x),min(y),max(x),max(y)
         assert all(abs(a-b) <= 1 for a,b in zip(ink_bounds(raster),ink_bounds(expected_ppm)))
-    for i in range(6):
+    stream_opts = {"transferMode":"ReturnAsStream"}
+    handle = c.ok("Page.printToPDF",stream_opts,sess)["stream"]
+    c.error(-32000,"Page.printToPDF",stream_opts,sess)
+    c.error(-32602,"IO.read",{"handle":handle,"size":262145},sess)
+    c.error(-32602,"IO.read",{"handle":handle,"offset":0},sess)
+    c.error(-32601,"IO.read",{"handle":handle})
+    c.error(-32000,"IO.read",{"handle":handle+"0"},sess)
+    chunks = []
+    for i in range(12):
+        chunk = c.ok("IO.read",{"handle":handle,"size":173333},sess)
+        assert chunk["base64Encoded"] is True
+        decoded = base64.b64decode(chunk["data"],validate=True)
+        assert 0 < len(decoded) <= 173333
+        chunks.append(decoded)
+        if chunk["eof"]:
+            break
+    assert chunk["eof"] is True
+    assert b"".join(chunks) == pdf
+    assert c.ok("IO.read",{"handle":handle},sess) == {"base64Encoded":True,"data":"","eof":True}
+    assert c.ok("IO.close",{"handle":handle},sess) == {}
+    c.error(-32000,"IO.read",{"handle":handle},sess)
+    pending = c.ok("Page.printToPDF",stream_opts,sess)["stream"]
+    assert pending != handle
+    c.ok("Page.navigate",{"url":"http://fixture.test/"},sess)
+    assert c.msg()["method"] == "Page.loadEventFired"
+    c.error(-32000,"IO.read",{"handle":pending},sess)
+    for i in range(4):
         result = c.ok("Page.captureScreenshot", {"format":"png"},sess)
         assert base64.b64decode(result["data"],validate=True) == render(HTML)
     c.error(-32000,"Page.captureScreenshot",session=sess)

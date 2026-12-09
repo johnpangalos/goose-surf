@@ -206,12 +206,28 @@ fabricated by the adapter.
 
 On a loaded trusted fixture, raw CDP `Page.printToPDF` returns the current
 800 × 600 viewport as a single 600 × 450 pt raster PDF. Empty parameters or
-`transferMode: "ReturnAsBase64"` are accepted; all other options, including
-streaming, are rejected. It shares the existing process-wide budget of eight
+`transferMode: "ReturnAsBase64"` are accepted for inline output. Streaming has its own restricted options. It shares the existing process-wide budget of eight
 capture commands with PNG, including requests from read-only observers.
 Native coverage checks the cross-reference table, exact RGB image, and,
 when installed, Poppler's page metadata and raster orientation. Unmodified
 Playwright sends the raw command over the private pipe and checks the PDF
 image after the todo submission. This does not implement print CSS, layout
-beyond the viewport, selectable text, standard letter sizing, or client
-PDF helpers that require streaming or other options.
+beyond the viewport, selectable text, standard letter sizing, or all options exposed by
+client PDF helpers.
+
+### Offline streamed PDF
+
+A control session can also open a single forward-only PDF stream and read
+up to 256 KiB at a time with `IO.read`, then release it with `IO.close`.
+Handles are target-scoped and invalidated on navigation and close. Observer
+sessions may still get inline PDF but cannot create or access streams. Both
+paths share the eight-capture limit and the same renderer. The native tests
+verify chunk reassembly, EOF, limits, stale handles, and tab isolation.
+
+Unmodified Playwright 1.65.1 calls `page.pdf({format: 'Letter',
+printBackground: true})` on the submitted offline todo app and gets a one-page
+US Letter PDF containing the exact viewport pixels in the top-left corner.
+The supported Letter template uses zero margins, scale 1, no headers or
+footers, and no tagged PDF, outline, page ranges, or CSS page sizing. Other
+profiles fail explicitly. This is a viewport snapshot, not general printing,
+pagination, print media styling, or full Puppeteer compatibility.

@@ -253,7 +253,16 @@ try {
   assert.deepEqual(bytes.subarray(image+8,image+8+1_440_000),
     ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n')),
     'PDF did not print the post-submit page');
-  await assert.rejects(observer.send('Page.printToPDF',{transferMode:'ReturnAsStream'}),/Only inline fixture PDF/);
+  await assert.rejects(observer.send('Page.printToPDF',{transferMode:'ReturnAsStream'}),/Unsupported fixture PDF options or observer stream/);
+  const letterPDF=await second.pdf({format:'Letter',printBackground:true});
+  assert(letterPDF.includes('/MediaBox [0 0 612 792]'));
+  assert(letterPDF.includes('600 0 0 450 0 342 cm'));
+  assert(letterPDF.subarray(-6).equals(Buffer.from('%%EOF\n')));
+  const letterImage=letterPDF.indexOf('\nstream\n');
+  assert(letterImage>0);
+  assert.deepEqual(letterPDF.subarray(letterImage+8,letterImage+8+1_440_000),
+    ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n')));
+  await assert.rejects(second.pdf({format:'A4',printBackground:true}),/Unsupported fixture PDF options/);
   broker.api.stdin.end('quit\n');
   assert.equal(await broker.line(),'bye');
   assert.deepEqual(await broker.result,{code:0,signal:null});
@@ -291,7 +300,7 @@ try {
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and PDF image, and observer isolation.');
+  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.');
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;
