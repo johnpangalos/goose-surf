@@ -129,6 +129,19 @@ This is a trusted local control protocol, not CDP; it exposes no HTTP,
 filesystem access, scripts, or arbitrary DOM mutation.
 
 
+## Offline todo fixture
+
+`./out/kitesurf --todo-fixture` is a test-only companion mode for one synthetic
+origin with no network. It starts with `fixture-ready\n` and two todo strings.
+Send `get /api/todos\n` for `json 200 BYTE_COUNT\n` plus a UTF-8 JSON string
+array, or pipe the exact `post` frame from a browser session. Only the exact
+`/api/todos` route and `task` field are accepted. A valid POST appends one
+nonempty UTF-8 task and returns `json 201 BYTE_COUNT\n` with the updated array.
+A denied request does not mutate state. Limits are 16 tasks total, 192 value
+bytes, and 32 commands including quit. The process does not load content,
+send HTTP, or refresh the rendered DOM. `python3 test-fixture.py` drives both
+native entry points and verifies their wire output and rejection behavior.
+
 ## Verification
 
 The build verifies pinned GooseW v2026.6-1 and Wtime AOT v0.9.1

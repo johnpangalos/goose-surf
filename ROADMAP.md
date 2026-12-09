@@ -40,6 +40,12 @@ PDF and broader CDP cases must be tracked separately. Not yet passing.
 
 ## Loading and execution gates
 
+A test-only Goose broker now implements the seeded todo route on local pipes.
+The renderer's actual button intent drives one state change in the broker.
+Neither process opens a network connection; the broker's reply does not
+update the renderer's DOM. This is a transport/policy test, not the upstream
+HTTP, CDP, or scripting acceptance test.
+
 A `post` frame is an untrusted request *proposal*, not authorization to
 transmit it. A future host broker should match a fixed synthetic origin,
 canonical path and method against an explicit fixture table before looking at

@@ -1318,19 +1318,135 @@ fn live_session() {
     abort("session exceeds 128 commands");
 }
 
+struct FixtureTask {
+    start: i64,
+    end: i64,
+}
+fn fixture_size(line: const u8[:], index: i64&, max: i64) -> i64 {
+    let start = index;
+    var n = 0;
+    while index < line.len && line[index] != 32 {
+        let c = line[index];
+        if c < 48 || c > 57 { abort("invalid fixture length"); }
+        n = n*10 + (c-48) as i64;
+        if n > max { abort("fixture length exceeds budget"); }
+        index += 1;
+    }
+    if index == start || (index-start > 1 && line[start] == 48) { abort("invalid fixture length"); }
+    return n;
+}
+fn fixture_utf8(value: const u8[:]) -> bool {
+    var p = 0;
+    while p < value.len {
+        let c = value[p];
+        if c < 32 || c == 127 { return false; }
+        if c < 128 { p += 1; continue; }
+        var width = 0;
+        if c >= 194 && c <= 223 { width = 2; }
+        else if c >= 224 && c <= 239 { width = 3; }
+        else if c >= 240 && c <= 244 { width = 4; }
+        if width == 0 || p+width > value.len { return false; }
+        let next = value[p+1];
+        if (c == 224 && next < 160) || (c == 237 && next > 159) ||
+           (c == 240 && next < 144) || (c == 244 && next > 143) { return false; }
+        for i in width-1 {
+            let tail = value[p+i+1];
+            if tail < 128 || tail > 191 { return false; }
+        }
+        p += width;
+    }
+    return true;
+}
+fn fixture_add(tasks: FixtureTask[>..]&, storage: u8[>..]&, value: const u8[:]) {
+    let start = storage.len;
+    storage.append(value);
+    tasks.push(FixtureTask{start,storage.len});
+}
+fn fixture_json(tasks: const FixtureTask[:], storage: const u8[:], status: const u8[:]) {
+    var json: u8[>..] = [];
+    json.push(91);
+    for i in tasks.len {
+        if i > 0 { json.push(44); }
+        json.push(34);
+        let t = tasks[i];
+        for c in storage[t.start..t.end] {
+            if c == 34 || c == 92 { json.push(92); }
+            json.push(c);
+        }
+        json.push(34);
+    }
+    json.push(93);
+    response_header(status,json.len);
+    write_stdout(json[0..]);
+}
+// Test-only, one synthetic origin over local pipes. No address, HTTP, files,
+// redirects, request headers, or ambient authority exist in this transport.
+fn todo_fixture() {
+    var line: u8[>..] = [];
+    var payload: u8[>..] = [];
+    var tasks: FixtureTask[>..] = [];
+    var storage: u8[>..] = [];
+    fixture_add(tasks,storage,"Buy milk");
+    fixture_add(tasks,storage,"Walk the dog");
+    write_stdout("fixture-ready\n");
+    flush_stdout();
+    for count in 32 {
+        line.clear();
+        pipe_line(line);
+        let l = line[0..];
+        if exact(l,"quit") {
+            write_stdout("bye\n");
+            flush_stdout();
+            return;
+        }
+        if exact(l,"get /api/todos") {
+            fixture_json(tasks[0..],storage[0..],"json 200");
+        } else if l.len > 5 && exact(l[0..5],"post ") {
+            var p = 5;
+            let path_len = fixture_size(l,p,192);
+            if p == l.len { abort("missing fixture name length"); }
+            p += 1;
+            let name_len = fixture_size(l,p,64);
+            if p == l.len { abort("missing fixture value length"); }
+            p += 1;
+            let value_len = fixture_size(l,p,192);
+            if p != l.len || path_len == 0 || name_len == 0 { abort("invalid fixture frame"); }
+            let size = path_len+name_len+value_len;
+            payload.clear();
+            if !read_stdin(payload,size) || payload.len != size { abort("truncated fixture frame"); }
+            let path = payload[0..path_len];
+            let name = payload[path_len..path_len+name_len];
+            let value = payload[path_len+name_len..];
+            if !exact(path,"/api/todos") || !exact(name,"task") || value.len == 0 || !fixture_utf8(value) {
+                write_stdout("denied\n");
+            } else if tasks.len >= 16 {
+                write_stdout("limit\n");
+            } else {
+                fixture_add(tasks,storage,value);
+                fixture_json(tasks[0..],storage[0..],"json 201");
+            }
+        } else {
+            write_stdout("denied\n");
+        }
+        flush_stdout();
+    }
+    abort("fixture exceeds 32 commands");
+}
+
 fn main() {
     var format = 0;
     var session = false;
-    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session]"); }
+    if arg_count() > 2 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--todo-fixture]"); }
     if arg_count() == 2 {
         var option: u8[>..] = [];
         arg(1,option);
         let o = option[0..];
         if exact(o,"--session") { live_session(); return; }
+        if exact(o,"--todo-fixture") { todo_fixture(); return; }
         session = exact(o,"--browse") || exact(o,"--browse-png");
         if exact(o,"--ppm") || exact(o,"--browse") { format = 1; }
         if exact(o,"--png") || exact(o,"--browse-png") { format = 2; }
-        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session]"); }
+        if format == 0 { abort("usage: kitesurf [--ppm|--png|--browse|--browse-png|--session|--todo-fixture]"); }
     }
     var limit = 262144;
     if session { limit = 2097152; }
