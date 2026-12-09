@@ -46,9 +46,11 @@ listeners. It now inserts list-item nodes with literal text, reads direct
 child counts, and reads or clears a text input. A changed script changes
 native screenshots without host text writes; default sessions and no-script
 controls remain inert. The callback implementation is narrow and synchronous.
-Next add form submit events and cancellation, then a bounded offline
-fetch/promise path against the upstream fixture contract. The pinned app is
-still not runnable unchanged.
+Explicit and default browser form-submit buttons now dispatch a synchronous
+submit listener; preventDefault suppresses the fallback POST proposal.
+Next implement the upstream-shaped offline GET/POST object contract and a
+bounded script fetch/promise path. The pinned app is still not runnable
+unchanged.
 
 ## Loading and execution gates
 

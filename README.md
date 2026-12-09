@@ -151,6 +151,15 @@ Here `list` must be a direct `document.getElementById(...)` expression, and
 by literal suffixes. Appended text is literal and is not parsed as HTML.
 The test client opens/clicks/reads; it cannot set text directly in this mode.
 
+An eligible submit button dispatches the enclosing form's
+`addEventListener("submit", (event) => { ... })` handlers in registration
+order. `event.preventDefault();` suppresses the built-in POST proposal, even
+if the form has no explicit action. Otherwise the proposal uses values
+after the synchronous handlers run, subject to the existing fixture form
+and route checks. No request is sent. Hidden/disabled submitters and
+forms that need constraint validation or unsupported controls do not
+dispatch through this subset. Implicit Enter submission is not implemented.
+
 Limits are eight inline scripts, 8 KiB of source, 32 operations, 32 added
 list items and 192 UTF-8 bytes per value. The fixture runner compiles all
 eligible blocks before applying load operations. Unsupported syntax fails the
@@ -160,6 +169,8 @@ loops, arbitrary calls, fetch, promises, or bubbling. No network or filesystem
 authority is introduced. Run `python3 test-script.py` and
 `python3 test-script-dom.py` for script-owned text and list changes, subsequent
 input clearing, exact PNGs, negative controls and limits.
+`python3 test-submit.py` covers submit ordering, cancellation, and the
+uncanceled proposal.
 
 ## Offline todo fixture
 

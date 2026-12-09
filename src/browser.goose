@@ -1230,6 +1230,29 @@ fn containing_form(html: const u8[:], tree: const Node[:], id: i64) -> i64 {
     }
     return -1;
 }
+fn submit_button(html: const u8[:], b: Node) -> bool {
+    return b.kind == 1 && eq(html[b.start..b.end],"button") && !b.form_complex &&
+        (b.type_start < 0 || eq(html[b.type_start..b.type_end],"submit"));
+}
+fn fixture_submit_owner(html: const u8[:], tree: const Node[:], id: i64) -> i64 {
+    if !submit_button(html,tree[id]) || field_readonly(html,tree,id) { return -1; }
+    let f = containing_form(html,tree,id);
+    if f < 0 || tree[f].form_complex || containing_form(html,tree,f) >= 0 { return -1; }
+    // Never approximate submission for a form that needs features outside
+    // this fixture model (constraints, controls requiring other value types,
+    // re-associated owners, or nested forms).
+    for i in tree.len {
+        let n = tree[i];
+        if n.kind != 1 { continue; }
+        if n.form_associated { return -1; }
+        if containing_form(html,tree,i) != f { continue; }
+        let name = html[n.start..n.end];
+        if n.form_complex || eq(name,"textarea") || eq(name,"select") ||
+           eq(name,"object") || eq(name,"form") ||
+           (eq(name,"input") && !plain_input(html,n)) { return -1; }
+    }
+    return f;
+}
 fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEdit[:], bytes: const u8[:]) {
     var tree: Node[>..] = [];
     var rules: Rule[>..] = [];
@@ -1238,8 +1261,7 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
     if id < 0 { write_stdout("missing\n"); return; }
     let b = tree[id];
-    if !eq(html[b.start..b.end],"button") || b.form_complex || b.name_start >= 0 ||
-        (b.type_start >= 0 && !eq(html[b.type_start..b.type_end],"submit")) {
+    if !submit_button(html,b) || b.name_start >= 0 {
         write_stdout("unsupported\n"); return;
     }
     if field_readonly(html,tree[0..],id) { write_stdout("readonly\n"); return; }
@@ -1346,11 +1368,11 @@ fn set_text(html: const u8[:], cmd: const u8[:], edits: FieldEdit[>..]&, bytes: 
 // Fixed, opt-in grammar for trusted local script fixtures. Parsing builds a
 // bounded program of DOM operations; there is no general JavaScript VM here.
 struct ScriptEdit {
-    trigger: i64, // -1 at load; otherwise the clicked button's node index.
+    trigger: i64, // -1 load; nonnegative click; -2 minus form ID for submit.
     target: i64,
     start: i64,
     end: i64,
-    kind: i64, // 0 leaf text, 1 append li, 2 input value.
+    kind: i64, // 0 leaf text, 1 append li, 2 input value, 3 prevent default.
     read_kind: i64, // 0 literal, 1 input value, 2 child count.
     from: i64,
 }
@@ -1507,25 +1529,45 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
         if !js_match(source,p,"addEventListener") {
             js_property(html,tree,source,p,target,-1,program,storage);
         } else {
-            let button = tree[target];
-            if !eq(html[button.start..button.end],"button") || button.type_start < 0 ||
-               !eq(html[button.type_start..button.type_end],"button") {
-                abort("fixture script click requires type=button");
-            }
             js_expect(source,p,"(");
             var event: u8[>..] = [];
             js_string(source,p,event);
-            if !exact(event[0..],"click") { abort("unsupported fixture script event"); }
+            let name = event[0..];
+            let submit = exact(name,"submit");
+            var trigger = target;
+            let owner = tree[target];
+            if submit {
+                if !eq(html[owner.start..owner.end],"form") { abort("fixture script submit requires a form"); }
+                trigger = -2-target;
+            } else if exact(name,"click") {
+                if !eq(html[owner.start..owner.end],"button") || owner.type_start < 0 ||
+                   !eq(html[owner.type_start..owner.type_end],"button") {
+                    abort("fixture script click requires type=button");
+                }
+            } else {
+                abort("unsupported fixture script event");
+            }
             js_expect(source,p,",");
             js_expect(source,p,"(");
+            if submit { js_expect(source,p,"event"); }
             js_expect(source,p,")");
             js_expect(source,p,"=>");
             js_expect(source,p,"{");
             let first = program.len;
             while !js_match(source,p,"}") {
-                let item = js_element(html,tree,source,p);
-                js_expect(source,p,".");
-                js_property(html,tree,source,p,item,target,program,storage);
+                if submit && js_match(source,p,"event") {
+                    js_expect(source,p,".");
+                    js_expect(source,p,"preventDefault");
+                    js_expect(source,p,"(");
+                    js_expect(source,p,")");
+                    js_expect(source,p,";");
+                    if program.len >= 32 { abort("fixture script exceeds 32 operations"); }
+                    program.push(ScriptEdit{trigger,target,0,0,3,0,-1});
+                } else {
+                    let item = js_element(html,tree,source,p);
+                    js_expect(source,p,".");
+                    js_property(html,tree,source,p,item,trigger,program,storage);
+                }
             }
             if program.len == first { abort("empty fixture script handler"); }
             js_expect(source,p,")");
@@ -1533,10 +1575,12 @@ fn js_compile(html: const u8[:], tree: const Node[:], source: const u8[:], progr
         }
     }
 }
-fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> bool {
-    var handled = false;
+fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: const ScriptEdit[:], storage: const u8[:], edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) -> i64 {
+    var result = 0;
     for op in program {
         if op.trigger != trigger { continue; }
+        if result == 0 { result = 1; }
+        if op.kind == 3 { result = 2; continue; }
         var value: u8[>..] = [];
         if op.read_kind == 1 {
             append_field_value(html,tree[op.from],fields[0..],field_bytes[0..],field_slot(fields[0..],op.from),value);
@@ -1563,9 +1607,8 @@ fn js_dispatch(html: const u8[:], tree: const Node[:], trigger: i64, program: co
         } else {
             if !apply_leaf_text(op.target,value[0..],edits,bytes) { abort("fixture script edit budget exceeded"); }
         }
-        handled = true;
     }
-    return handled;
+    return result;
 }
 fn js_document(html: const u8[:], program: ScriptEdit[>..]&, storage: u8[>..]&, edits: FieldEdit[>..]&, bytes: u8[>..]&, fields: FieldEdit[>..]&, field_bytes: u8[>..]&, rows: DynamicRow[>..]&, row_bytes: u8[>..]&) {
     var tree: Node[>..] = [];
@@ -1594,7 +1637,14 @@ fn js_click(html: const u8[:], selector: const u8[:], program: const ScriptEdit[
     document_styles(html,tree[0..],rules);
     let id = find_rendered(html,tree[0..],rules[0..],0,selector);
     if id < 0 || field_readonly(html,tree[0..],id) { return false; }
-    if !js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes) { return false; }
+    if js_dispatch(html,tree[0..],id,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes) == 0 {
+        let form = fixture_submit_owner(html,tree[0..],id);
+        if form < 0 { return false; }
+        let event = js_dispatch(html,tree[0..],-2-form,program,storage,edits,bytes,fields,field_bytes,rows,row_bytes);
+        // If not canceled, caller processes the existing bounded default
+        // form proposal using the post-handler field state. No network here.
+        if event != 2 { return false; }
+    }
     write_stdout("ok\n");
     return true;
 }

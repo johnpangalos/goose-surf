@@ -85,7 +85,7 @@ CASES = (
     (page(ASSIGN.replace(b"'OK'", b"'\xc0\x80'")), b"invalid fixture script text"),
     (page(ASSIGN.replace(b"'OK'", b"'\\q'")), b"unsupported fixture script escape"),
     (page(ASSIGN[:-1]), b"syntax"),
-    (page(SCRIPT.replace(b'"click"', b'"submit"')), b"unsupported fixture script event"),
+    (page(SCRIPT.replace(b'"click"', b'"submit"')), b"submit requires a form"),
     (page(SCRIPT).replace(b"id='do' type='button'", b"id='do' type='submit'"), b"type=button"),
     (page(ASSIGN*33), b"32 operations"),
     (page(b" "*8193), b"source budget"),
