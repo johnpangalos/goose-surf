@@ -859,6 +859,48 @@ fn write_png(pixels: const u8[:], format: i64) {
     }
 }
 
+// A single trusted fixture viewport, painted by the native bitmap backend.
+fn pdf_object(out: u8[>..]&, offsets: i64[>..]&, body: const u8[:]) {
+    offsets.push(out.len);
+    number(out,offsets.len);
+    out.append(" 0 obj\n");
+    out.append(body);
+}
+fn write_fixture_pdf(pixels: const u8[:]) {
+    var out: u8[>..] = [];
+    var offsets: i64[>..] = [];
+    out.append("%PDF-1.4\n%");
+    for c in [226,227,207,211,10] { out.push(c as u8); }
+    pdf_object(out,offsets,"<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    pdf_object(out,offsets,"<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n");
+    pdf_object(out,offsets,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 450] /Resources << /XObject << /Frame 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+    pdf_object(out,offsets,"<< /Type /XObject /Subtype /Image /Width 800 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate false /Length ");
+    number(out,pixels.len);
+    out.append(" >>\nstream\n");
+    out.append(pixels);
+    out.append("\nendstream\nendobj\n");
+    let draw = "q\n600 0 0 450 0 0 cm\n/Frame Do\nQ\n";
+    pdf_object(out,offsets,"<< /Length ");
+    number(out,draw.len);
+    out.append(" >>\nstream\n");
+    out.append(draw);
+    out.append("endstream\nendobj\n");
+    let xref = out.len;
+    out.append("xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        var divisor = 1000000000;
+        while divisor > 0 {
+            out.push((48 + offset/divisor%10) as u8);
+            divisor /= 10;
+        }
+        out.append(" 00000 n \n");
+    }
+    out.append("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n");
+    number(out,xref);
+    out.append("\n%%EOF\n");
+    cdp_base64(out[0..]);
+}
+
 fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
     var i = 0;
     var x = run.x;
@@ -914,6 +956,7 @@ fn render_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintO
         if run.literal { paint_glyphs(pixels,literals[run.start..run.end],run); }
         else { paint_glyphs(pixels,source[run.start..run.end],run); }
     }
+    if format == 5 { write_fixture_pdf(pixels[0..]); return; }
     if format >= 2 { write_png(pixels[0..],format); return; }
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
@@ -3451,7 +3494,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
              exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") ||
-             exact(m,"Page.captureScreenshot") || exact(m,"Page.getFrameTree") ||
+             exact(m,"Page.captureScreenshot") || exact(m,"Page.printToPDF") || exact(m,"Page.getFrameTree") ||
              (tabs && exact(m,"Runtime.evaluate"))) {
             cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
         }
@@ -3752,14 +3795,22 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         dom_next += 8192; tab.dom_base = dom_next;
         cdp_ok(id,sess,"{}");
         if target.dom_enabled { cdp_dom_updated(sess); }
-    } else if exact(m,"Page.captureScreenshot") && (pf.len == 0 ||
-        (pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"format"),"png"))) {
-        if !target.loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or screenshot budget exhausted"); return; }
+    } else if exact(m,"Page.printToPDF") || exact(m,"Page.captureScreenshot") {
+        let pdf = exact(m,"Page.printToPDF");
+        if pdf && pf.len != 0 && !(pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"transferMode"),"ReturnAsBase64")) {
+            cdp_error(id,sess,32602,"Only inline fixture PDF with default options is supported"); return;
+        }
+        if !pdf && pf.len != 0 && !(pf.len == 1 && cdp_equal(params,cdp_field(pf,pn,"format"),"png")) {
+            cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); return;
+        }
+        if !target.loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or capture budget exhausted"); return; }
         snapshots += 1;
         cdp_envelope(id,sess);
         write_stdout(",\"result\":{\"data\":\"");
         var no_text_edits: FieldEdit[>..] = [];
-        render_dom(tab.source[0..],tab.tree[0..],4,tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"");
+        var fmt = 4;
+        if pdf { fmt = 5; }
+        render_dom(tab.source[0..],tab.tree[0..],fmt,tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"");
         write_stdout("\"}}\n");
     } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
 }

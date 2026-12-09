@@ -1,6 +1,8 @@
 """Offline CDP message contract tests against the native Goose entry point."""
 import base64
 import json
+import re
+import shutil
 import subprocess
 from session_test_support import Client, render
 
@@ -40,6 +42,21 @@ class Cdp(Client):
         assert reply["id"] == i and reply["error"]["code"] == code, reply
 
 
+def pdf_pixels(data):
+    assert data.startswith(b"%PDF-1.4\n")
+    xref_offset = int(data.rsplit(b"startxref\n", 1)[1].splitlines()[0])
+    rows = data[xref_offset:].splitlines()
+    assert rows[:3] == [b"xref", b"0 6", b"0000000000 65535 f "]
+    for i, row in enumerate(rows[3:8], 1):
+        assert re.fullmatch(rb"[0-9]{10} 00000 n ", row)
+        assert data[int(row[:10]):].startswith(b"%d 0 obj\n" % i)
+    image = re.search(rb"/Subtype /Image /Width 800 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate false /Length ([0-9]+) >>\nstream\n", data)
+    assert image and int(image[1]) == 1_440_000
+    end = image.end() + 1_440_000
+    assert data[end:].startswith(b"\nendstream\nendobj\n")
+    return data[image.end():end]
+
+
 with Cdp() as c:
     assert c.ok("Browser.getVersion")["product"] == "Kitesurf-Goose/0.1"
     assert c.ok("Target.getBrowserContexts") == {"browserContextIds":[]}
@@ -59,6 +76,7 @@ with Cdp() as c:
     assert c.msg() == {"id":i,"result":{"sessionId":sess}}
     assert c.ok("Page.enable", session=sess) == {}
     c.error(-32000,"Page.captureScreenshot",session=sess)
+    c.error(-32000,"Page.printToPDF",session=sess)
     c.error(-32601,"Runtime.evaluate",{"expression":"document.title"},sess)
     c.error(-32601,"Page.navigate",{"url":"https://example.test/"},sess)
     c.error(-32601,"Page.navigate",{"url":"http://fixture.test/#foo"},sess)
@@ -68,10 +86,34 @@ with Cdp() as c:
     assert event["method"] == "Page.loadEventFired" and event["sessionId"] == sess
     assert c.ok("Target.getTargets")["targetInfos"][0]["url"] == "http://fixture.test/"
     c.error(-32601,"Page.captureScreenshot",{"format":"jpeg"},sess)
-    for i in range(8):
+    for options in ({"transferMode":"ReturnAsStream"}, {"landscape":True},
+                    {"paperWidth":10}, {"transferMode":True}):
+        c.error(-32602,"Page.printToPDF",options,sess)
+    expected_ppm = render(HTML,"--ppm")
+    pdf = base64.b64decode(c.ok("Page.printToPDF",session=sess)["data"],validate=True)
+    again = c.ok("Page.printToPDF",{"transferMode":"ReturnAsBase64"},sess)["data"]
+    assert pdf == base64.b64decode(again,validate=True)
+    assert pdf_pixels(pdf) == expected_ppm.split(b"\n",3)[3]
+    if shutil.which("pdfinfo") and shutil.which("pdftoppm"):
+        info = subprocess.run(["pdfinfo","-"],input=pdf,check=True,capture_output=True,timeout=5).stdout
+        assert re.search(rb"Pages:\s+1\b",info)
+        assert re.search(rb"Page size:\s+600 x 450 pts",info)
+        raster = subprocess.run(["pdftoppm","-r","96","-"],input=pdf,check=True,capture_output=True,timeout=5).stdout
+        assert raster.startswith(b"P6\n800 600\n255\n")
+        # Poppler can smooth the image edge by a pixel; verify the image
+        # orientation and position independently of its resampling.
+        def ink_bounds(ppm):
+            rgb = ppm.split(b"\n",3)[3]
+            assert len(rgb) == 1_440_000
+            ink = [i for i in range(800*600) if rgb[3*i:3*i+3] != b"\xff"*3]
+            x, y = [i % 800 for i in ink], [i // 800 for i in ink]
+            return min(x),min(y),max(x),max(y)
+        assert all(abs(a-b) <= 1 for a,b in zip(ink_bounds(raster),ink_bounds(expected_ppm)))
+    for i in range(6):
         result = c.ok("Page.captureScreenshot", {"format":"png"},sess)
         assert base64.b64decode(result["data"],validate=True) == render(HTML)
     c.error(-32000,"Page.captureScreenshot",session=sess)
+    c.error(-32000,"Page.printToPDF",session=sess)
     i = c.request("Target.closeTarget",{"targetId":target})
     assert c.msg() == {"method":"Target.detachedFromTarget","params":{"sessionId":sess,"targetId":target}}
     assert c.msg() == {"method":"Target.targetDestroyed","params":{"targetId":target}}
@@ -165,7 +207,7 @@ for bad, error in [
     r = subprocess.run(["./out/kitesurf",MODE],input=bad,capture_output=True,timeout=5)
     assert r.returncode != 0 and error in r.stderr
 
-print("Native offline CDP fixture: discovery, target/session lifecycle, read-only DOM, stale nodes, exact PNG, request validation and bounds passed")
+print("Native offline CDP fixture: discovery, target/session lifecycle, read-only DOM, stale nodes, exact PNG and PDF image, request validation and bounds passed")
 
 # Browser-level argument shape taken from the pinned Playwright trace.
 auto = {"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True}

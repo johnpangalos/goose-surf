@@ -240,6 +240,20 @@ try {
   assert.equal(renderedFinal.status,0,renderedFinal.stderr?.toString());
   const finalScreenshot=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
   assert.deepEqual(Buffer.from(finalScreenshot,'base64'),renderedFinal.stdout);
+  // Raw inline CDP, not Playwright's higher-level streaming PDF API.
+  const finalPDF=(await observer.send('Page.printToPDF',{transferMode:'ReturnAsBase64'})).data;
+  const bytes=Buffer.from(finalPDF,'base64');
+  const ppm=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--ppm'],{
+    input:exactPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
+  });
+  assert.equal(ppm.status,0,ppm.stderr?.toString());
+  assert.equal(bytes.subarray(0,8).toString(),'%PDF-1.4');
+  const image=bytes.indexOf('\nstream\n');
+  assert(image>0);
+  assert.deepEqual(bytes.subarray(image+8,image+8+1_440_000),
+    ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n')),
+    'PDF did not print the post-submit page');
+  await assert.rejects(observer.send('Page.printToPDF',{transferMode:'ReturnAsStream'}),/Only inline fixture PDF/);
   broker.api.stdin.end('quit\n');
   assert.equal(await broker.line(),'bye');
   assert.deepEqual(await broker.result,{code:0,signal:null});
@@ -269,6 +283,7 @@ try {
     ['Page.createIsolatedWorld',-32601],['Page.navigate',-32601],['Runtime.callFunctionOn',-32601],
     ['Runtime.evaluate',-32601],['Target.closeTarget',-32601],['Target.attachToTarget',-32000],
     ['DOM.describeNode',-32000],['Input.dispatchMouseEvent',-32601],['Fixture.takeRequest',-32601],
+    ['Page.printToPDF',-32602],
   ]);
   assert(errors.every(e=>e.method==='Input.insertText' ? [-32000,-32601].includes(e.code) : expectedErrors.get(e.method)===e.code));
   await second.close();
@@ -276,7 +291,7 @@ try {
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG, and observer isolation.');
+  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and PDF image, and observer isolation.');
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;

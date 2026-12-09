@@ -39,7 +39,8 @@ fill the labeled input, submit one POST, verify the newly visible third task
 and cleared input, and capture PNG screenshots. Upstream's screenshot case
 covers the seeded state; also capture the post-submit state. This is one
 working browser flow, not complete upstream or Chromium parity. The separate
-PDF and broader CDP cases must be tracked separately. Not yet passing.
+PDF and broader CDP cases are tracked separately below. The unmodified
+upstream client suite is not yet passing.
 
 ## Page execution: trusted-script slice
 
@@ -199,3 +200,18 @@ KiB are rejected. External URLs are refused. This does not pass the upstream
 locator test: there is no general evaluation, isolated-world execution,
 remote object support, or WebSocket server. No test transport response is
 fabricated by the adapter.
+
+
+### Offline inline PDF
+
+On a loaded trusted fixture, raw CDP `Page.printToPDF` returns the current
+800 × 600 viewport as a single 600 × 450 pt raster PDF. Empty parameters or
+`transferMode: "ReturnAsBase64"` are accepted; all other options, including
+streaming, are rejected. It shares the existing process-wide budget of eight
+capture commands with PNG, including requests from read-only observers.
+Native coverage checks the cross-reference table, exact RGB image, and,
+when installed, Poppler's page metadata and raster orientation. Unmodified
+Playwright sends the raw command over the private pipe and checks the PDF
+image after the todo submission. This does not implement print CSS, layout
+beyond the viewport, selectable text, standard letter sizing, or client
+PDF helpers that require streaming or other options.
