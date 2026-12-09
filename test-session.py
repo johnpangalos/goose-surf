@@ -81,6 +81,32 @@ with Client() as c:
     c.frame(b"snapshot", b"png", render(C))
     c.command(b"quit", b"bye")
     assert c.p.wait(timeout=5) == 0
+# Query the same renderer's supported selector and display subset. Distinguish
+# an empty element from a miss; then continue navigating in the same process.
+doc = (b"<style>.gone{display:none!important}.first{display:block}</style>"
+       b"<head><title id='meta'>Title</title></head>"
+       b"<div class='first' style='display:none'><p id='hidden'>Hidden</p></div>"
+       b"<div id='fixture'>  Inter<span>active</span>  <br>"
+       b"<p>One &amp; two<span class='gone' style='display:inline'>bad</span></p>"
+       b"<script>bad</script><template><p class='answer'>bad</p></template>"
+       b"<p class='answer'>caf\xc3\xa9 &lt;3</p><p class='answer'>other</p>"
+       b"<input id='empty' /></div>")
+with Client() as c:
+    c.send(bundle([(b"/query", doc), (b"/a", A)]))
+    assert c.line() == b"ready"
+    c.command(b"open /query")
+    c.frame(b"text DIV#fixture", b"text", "Interactive One & two café <3 other".encode())
+    c.frame(b"text p.answer", b"text", "café <3".encode())
+    c.frame(b"text input#empty", b"text", b"")
+    for selector in (b"#hidden", b"#meta", b".gone", b".Answer", b"#missing", b"div p", b"p,div"):
+        c.command(b"text " + selector, b"missing")
+    c.command(b"open /a")
+    c.command(b"text .answer", b"missing")
+    c.command(b"back")
+    c.frame(b"text .answer", b"text", "café <3".encode())
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+
 assert b"notes" not in render(A, mode="")
 assert b"Read &lt;notes&gt;" not in render(B, mode="")
 

@@ -301,7 +301,7 @@ fn has_class(classes: const u8[:], target: const u8[:]) -> bool {
 }
 fn ident_byte(c: u8) -> bool { return is_name(c) && c != 58; }
 // Only same-element CSS compounds: tag, *, .class, #id, and combinations.
-fn match_selector(s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
+fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
     let edge = rblank(s,start,end);
     var p = css_blank(s,start,edge);
     if p == edge || edge-p > 128 { return -1; }
@@ -310,7 +310,7 @@ fn match_selector(s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
     else if ident_byte(s[p]) {
         let a = p;
         while p < edge && ident_byte(s[p]) { p += 1; }
-        if !eq(s[a..p],s[n.start..n.end]) { return -1; }
+        if !eq(s[a..p],html[n.start..n.end]) { return -1; }
         score += 1;
     } else if s[p] != 46 && s[p] != 35 { return -1; }
     while p < edge {
@@ -321,10 +321,10 @@ fn match_selector(s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
         while p < edge && ident_byte(s[p]) { p += 1; }
         if a == p { return -1; }
         if sigil == 46 {
-            if n.class_start < 0 || !has_class(s[n.class_start..n.class_end],s[a..p]) { return -1; }
+            if n.class_start < 0 || !has_class(html[n.class_start..n.class_end],s[a..p]) { return -1; }
             score += 256;
         } else {
-            if n.id_start < 0 || !exact(s[n.id_start..n.id_end],s[a..p]) { return -1; }
+            if n.id_start < 0 || !exact(html[n.id_start..n.id_end],s[a..p]) { return -1; }
             score += 65536;
         }
     }
@@ -335,7 +335,7 @@ fn best_selector(s: const u8[:], r: Rule, n: Node) -> i64 {
     var best = -1;
     while p < r.selector_end {
         let end = css_until(s,p,r.selector_end,44,44);
-        let score = match_selector(s,p,end,n);
+        let score = match_selector(s,s,p,end,n);
         if score > best { best = score; }
         p = end+1;
     }
@@ -493,31 +493,44 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
         word.push(Fragment{offset+start,offset+i,glyphs*(st.size/2),st});
     }
 }
+fn skip_rendered_element(name: const u8[:]) -> bool {
+    return eq(name,"head") || eq(name,"title") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg");
+}
+fn heading_tag(name: const u8[:]) -> bool {
+    return name.len == 2 && lower(name[0]) == 104 && name[1] >= 49 && name[1] <= 54;
+}
+fn block_tag(name: const u8[:], display: i64) -> bool {
+    return display == 2 || (display < 0 && (heading_tag(name) || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
+}
+fn compute_cascade(s: const u8[:], rules: const Rule[:], n: Node, st: Style) -> Cascade {
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1};
+    for r in rules {
+        let score = best_selector(s,r,n);
+        if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
+    }
+    if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
+    return c;
+}
 recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word); return; }
     let name = s[n.start..n.end];
-    if eq(name,"head") || eq(name,"title") || eq(name,"style") || eq(name,"script") || eq(name,"template") || eq(name,"svg") { return; }
+    if skip_rendered_element(name) { return; }
     var st = inherited;
-    let heading = name.len == 2 && lower(name[0]) == 104 && name[1] >= 49 && name[1] <= 54;
+    let heading = heading_tag(name);
     if heading { st.size = 38 - ((name[1]-49) as i64)*4; st.bold = true; }
     if eq(name,"strong") || eq(name,"b") { st.bold = true; }
     if eq(name,"a") { st.color = 2171312; }
     var display = -1;
     var background = -1;
     if n.kind == 1 {
-        var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1};
-        for r in rules {
-            let score = best_selector(s,r,n);
-            if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
-        }
-        if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
+        let c = compute_cascade(s,rules,n,st);
         if c.display == 0 { return; }
         display = c.display;
         background = c.background;
         st = c.st;
     }
-    let is_block = display == 2 || (display < 0 && (heading || eq(name,"p") || eq(name,"div") || eq(name,"section") || eq(name,"li")));
+    let is_block = block_tag(name,display);
     if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
     if is_block {
         flush_word(paint,p,word);
@@ -710,20 +723,23 @@ fn render_bitmap(source: const u8[:], paint: const PaintOp[:], format: i64) {
     write_stdout("P6\n800 600\n255\n");
     write_stdout(pixels[0..]);
 }
+fn document_styles(html: const u8[:], tree: const Node[:], rules: Rule[>..]&) {
+    for n in tree {
+        if n.kind == 1 && n.first >= 0 && eq(html[n.start..n.end],"style") {
+            if stylesheet_active(html,tree,n.parent) {
+                let raw = tree[n.first];
+                style_rules(html,raw.start,raw.end,rules);
+            }
+        }
+    }
+}
 fn render_page(html: const u8[:], format: i64) {
     var tree: Node[>..] = [];
     parse(html,tree);
     var p = Paint{24,48,0,0};
     var paint: PaintOp[>..] = [];
     var rules: Rule[>..] = [];
-    for n in tree {
-        if n.kind == 1 && n.first >= 0 && eq(html[n.start..n.end],"style") {
-            if stylesheet_active(html,tree[0..],n.parent) {
-                let raw = tree[n.first];
-                style_rules(html,raw.start,raw.end,rules);
-            }
-        }
-    }
+    document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
     layout(html,tree[0..],rules[0..],0,p,Style{16,1513239,false},paint,word);
     flush_word(paint,p,word);
@@ -897,6 +913,23 @@ fn pipe_line(line: u8[>..]&) {
     }
     abort("session command exceeds 256 bytes");
 }
+fn append_normalized(raw: const u8[:], value: u8[>..]&, space: bool&) {
+    var i = 0;
+    while i < raw.len {
+        if whitespace(raw[i]) {
+            space = value.len > 0;
+            i += 1;
+            continue;
+        }
+        if space { value.push(32); space = false; }
+        if at(raw,i,"&lt;") { value.push(60); i += 4; }
+        else if at(raw,i,"&gt;") { value.push(62); i += 4; }
+        else if at(raw,i,"&amp;") { value.push(38); i += 5; }
+        else if at(raw,i,"&quot;") { value.push(34); i += 6; }
+        else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); i += 6; }
+        else { value.push(raw[i]); i += 1; }
+    }
+}
 fn title_response(html: const u8[:]) {
     var tree: Node[>..] = [];
     parse(html,tree);
@@ -906,26 +939,59 @@ fn title_response(html: const u8[:]) {
         if n.first < 0 { break; }
         let raw_node = tree[n.first];
         let raw = html[raw_node.start..raw_node.end];
-        var i = 0;
         var space = false;
-        while i < raw.len {
-            if whitespace(raw[i]) {
-                space = value.len > 0;
-                i += 1;
-                continue;
-            }
-            if space { value.push(32); space = false; }
-            if at(raw,i,"&lt;") { value.push(60); i += 4; }
-            else if at(raw,i,"&gt;") { value.push(62); i += 4; }
-            else if at(raw,i,"&amp;") { value.push(38); i += 5; }
-            else if at(raw,i,"&quot;") { value.push(34); i += 6; }
-            else if at(raw,i,"&nbsp;") { value.push(194); value.push(160); i += 6; }
-            else { value.push(raw[i]); i += 1; }
-        }
+        append_normalized(raw,value,space);
         break;
     }
     response_header("title",value.len);
     write_stdout(value[0..]);
+}
+// Text lookup uses the same display cascade and inert subtree checks as paint.
+recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, selector: const u8[:]) -> i64 {
+    let n = tree[id];
+    if n.kind == 2 { return -1; }
+    if n.kind == 1 {
+        let name = s[n.start..n.end];
+        if skip_rendered_element(name) || compute_cascade(s,rules,n,Style{16,1513239,false}).display == 0 { return -1; }
+        if match_selector(s,selector,0,selector.len,n) >= 0 { return id; }
+    }
+    var child = n.first;
+    while child >= 0 {
+        let found = find_rendered(s,tree,rules,child,selector);
+        if found >= 0 { return found; }
+        child = tree[child].next;
+    }
+    return -1;
+}
+recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&) {
+    let n = tree[id];
+    if n.kind == 2 { append_normalized(s[n.start..n.end],out,space); return; }
+    let name = s[n.start..n.end];
+    if skip_rendered_element(name) { return; }
+    let c = compute_cascade(s,rules,n,Style{16,1513239,false});
+    if c.display == 0 { return; }
+    if eq(name,"br") { space = out.len > 0; return; }
+    let is_block = block_tag(name,c.display);
+    if is_block { space = out.len > 0; }
+    var child = n.first;
+    while child >= 0 {
+        rendered_text(s,tree,rules,child,out,space);
+        child = tree[child].next;
+    }
+    if is_block { space = out.len > 0; }
+}
+fn text_response(html: const u8[:], selector: const u8[:]) {
+    var tree: Node[>..] = [];
+    var rules: Rule[>..] = [];
+    parse(html,tree);
+    document_styles(html,tree[0..],rules);
+    let id = find_rendered(html,tree[0..],rules[0..],0,selector);
+    if id < 0 { write_stdout("missing\n"); return; }
+    var output: u8[>..] = [];
+    var space = false;
+    rendered_text(html,tree[0..],rules[0..],id,output,space);
+    response_header("text",output.len);
+    write_stdout(output[0..]);
 }
 fn live_session() {
     var line: u8[>..] = [];
@@ -956,10 +1022,12 @@ fn live_session() {
             flush_stdout();
             return;
         }
-        if exact(cmd,"title") || exact(cmd,"snapshot") {
+        let text_query = cmd.len > 5 && exact(cmd[0..5],"text ");
+        if exact(cmd,"title") || exact(cmd,"snapshot") || text_query {
             if current < 0 { abort("no current page"); }
             let p = pages[history[current]];
-            if exact(cmd,"title") { title_response(s[p.start..p.end]); }
+            if text_query { text_response(s[p.start..p.end],cmd[5..]); }
+            else if exact(cmd,"title") { title_response(s[p.start..p.end]); }
             else {
                 snapshots += 1;
                 if snapshots > 16 { abort("session exceeds 16 snapshots"); }

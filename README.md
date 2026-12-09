@@ -90,6 +90,12 @@ inside the bundle. After `ready\n`, send one LF-terminated command at a time:
 - `title`: returns `title BYTE_COUNT\n` then that many title bytes. It
   reads the first eligible title, collapses ASCII whitespace and decodes the
   supported entities; a missing title returns zero bytes.
+- `text SELECTOR`: returns `text BYTE_COUNT\n` plus normalized text of the
+  first element matching a simple compound selector (tag, `*`, class and
+  ID). Returns `missing\n` when no supported match is found. Excludes
+  inert and `display:none` subtrees; treats supported block breaks and
+  `<br>` as whitespace. This is the renderer's text model, not JavaScript
+  `innerText`: it does not depend on viewport clipping or return form values.
 - `snapshot`: returns `png BYTE_COUNT\n` then exactly one PNG.
 - `quit`: returns `bye\n` and exits successfully.
 
