@@ -1,0 +1,17 @@
+<!doctype html>
+<style>
+  p[data-key^="ready" i][data-key$="-go"] { color: #080 }
+  p[data-key|=ready][data-key*="&"][data-words~="goose" i] { color: blue }
+  p[data-key*=""] { color: red }
+  p[data-key^ =ready] { color: red }
+  p[data-words~="green GOOSE"] { color: red }
+  p[data-words~="goose" i][data-key$="&GO" i] { font-size: 30px }
+</style>
+<section>
+  <p id="one" data-key="READY-go" data-words="notgoose">One</p>
+  <p id="two" data-key="ready-set&amp;go" data-words="green  GOOSE">Two</p>
+  <p id="three" data-key="ready" data-words="green GOOSE">Three</p>
+  <p id="four" data-key="readiness-go" data-words="gooseberry">Four</p>
+  <p id="empty-key" data-key="" data-words="">EmptyKey</p>
+  <p id="no-key">Unmatched</p>
+</section>

@@ -180,3 +180,13 @@ assert bitmap(b"<style>p[data-role='one, two']{color:red}</style><p data-role='o
     b"<p data-role='one, two' style='color:red'>A</p>"
 )
 print("Attribute selectors paint the expected cascade and do not match inside unrelated attributes")
+
+
+attribute_values = Path("fixtures/attribute-value-selectors.html").read_bytes()
+paints = {t.text: (t.get("fill"), t.get("font-size")) for t in check(attribute_values)}
+assert paints == {
+    "One": ("#008800","16"), "Two": ("#0000ff","30"),
+    "Three": ("#171717","16"), "Four": ("#171717","16"),
+    "EmptyKey": ("#171717","16"), "Unmatched": ("#171717","16"),
+}, paints
+print("Attribute-value operators also control actual CSS paint and cascade")

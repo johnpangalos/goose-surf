@@ -242,8 +242,11 @@ Attribute names are ASCII case-insensitive, values support explicit ASCII
 `type` and `method`, sensitive for other names. It decodes the renderer’s
 existing five named HTML entities, not the full HTML attribute grammar.
 Attribute matching scans the original start tag only, capped at 4 KiB.
-Substring operators, namespace selectors, CSS escapes, and pseudo-classes
-are still unsupported. This does not add Playwright locator support.
+Prefix, suffix, substring, word and dash-prefix value operators (`^=`,
+`$=`, `*=`, `~=` and `|=`) share the same bounded matcher, including
+empty-value, whitespace, and case-flag rules. Namespace selectors, CSS
+escapes, and pseudo-classes remain unsupported. This does not add Playwright
+locator support.
 
 Run the optional differential check against the pinned disposable Chrome
 reference with `node tools/reference-attribute-selectors.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.

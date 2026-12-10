@@ -61,6 +61,22 @@ try {
   }
   await cdp.detach();
   console.log('Chrome reference matched 10 ordered attribute queries and 4 computed-style cases and 6 CDP attribute lists.');
+  await page.setContent(await readFile(new URL('../fixtures/attribute-value-selectors.html',import.meta.url),'utf8'));
+  const operatorCases = JSON.parse(await readFile(new URL('../fixtures/attribute-value-queries.json',import.meta.url),'utf8'));
+  for (const [selector, expected] of operatorCases)
+    assert.deepEqual(await page.evaluate(s=>[...document.querySelectorAll(s)].map(n=>n.id),selector),expected,selector);
+  for (const [id, color, size] of [
+    ['one','rgb(0, 136, 0)','16px'], ['two','rgb(0, 0, 255)','30px'],
+    ['three','rgb(0, 0, 0)','16px'], ['four','rgb(0, 0, 0)','16px'],
+    ['empty-key','rgb(0, 0, 0)','16px'], ['no-key','rgb(0, 0, 0)','16px'],
+  ]) {
+    assert.deepEqual(await page.evaluate(id=>{
+      const css=getComputedStyle(document.getElementById(id));
+      return [css.color,css.fontSize];
+    },id),[color,size],id);
+  }
+  console.log('Chrome also matched 14 ordered attribute-value queries and 6 paint decisions.');
+
 } finally {
   await browser.close();
 }

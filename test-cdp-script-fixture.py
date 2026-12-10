@@ -415,7 +415,7 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
         "document.querySelector('#title');",
         "document.querySelectorAll('#title')",
         "document.querySelectorAll('#todos li').length + 1",
-        "document.querySelector('input[type^=text]').value",
+        "document.querySelector('input[type^ =text]').value",
         "document.querySelector('#title').value = 'Injected'",
         "document.querySelector('#title').value; fetch('/api/todos')",
     ):
@@ -548,10 +548,24 @@ with Fixture(source=(ROOT.parent / "attribute-selectors.html").read_bytes(),tabs
     c.call("DOM.getAttributes",{"nodeId":element,"depth":1},code=-32602)
     c.call("DOM.setAttributeValue",{"nodeId":element,"name":"type","value":"text"},code=-32601)
     root = c.root()
-    for sel in ("[name^=t]","[name=123]","[name=title z]","[name=]","[name","[=title]","[type=submit i] [ ]"):
+    for sel in ("[name^ =t]","[name$]","[name!t]","[name=123]","[name=title z]","[name=]","[name","[=title]","[type=submit i] [ ]"):
         c.call("DOM.querySelectorAll",{"nodeId":root,"selector":sel},code=-32602)
     c.close()
 print("Stylesheet, DOM and bounded evaluation share attribute selector grammar and matching")
+
+with Fixture(source=(ROOT.parent / "attribute-value-selectors.html").read_bytes(),tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    for selector, ids in json.loads((ROOT.parent / "attribute-value-queries.json").read_text()):
+        result = c.query(selector)
+        assert [node for ident in ids for node in c.query("#" + ident)] == result, (selector,result)
+        length = c.call("Runtime.evaluate",{"expression":f"document.querySelectorAll('{selector}').length"})
+        assert length["result"] == {"type":"number","value":len(ids)}, (selector,length)
+    c.close()
+print("CDP and bounded evaluation match ordered attribute-value queries")
 
 # Geometry comes from the same layout as the SVG/bitmap, including nested
 # padding and zero-size boxes. Hidden/unsupported/stale nodes never resolve.

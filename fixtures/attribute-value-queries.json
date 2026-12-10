@@ -1,0 +1,16 @@
+[
+  ["[data-key^=\"ready\" i]", ["one", "two", "three"]],
+  ["[data-key^=ready]", ["two", "three"]],
+  ["[data-key$=\"-go\"]", ["one", "four"]],
+  ["[data-key$=\"&GO\" i]", ["two"]],
+  ["[data-key*=\"SET&\" i]", ["two"]],
+  ["section > p[data-key|=ready]", ["two", "three"]],
+  ["[data-key|=ready i]", ["one", "two", "three"]],
+  ["[data-words~=goose i]", ["two", "three"]],
+  ["[data-words~=goose]", []],
+  ["[data-words~=\"green GOOSE\"]", []],
+  ["[data-key*=\"\"]", []],
+  ["[data-key^=\"\"]", []],
+  ["[data-key$=\"\"]", []],
+  ["[data-words~=\"\"]", []]
+]

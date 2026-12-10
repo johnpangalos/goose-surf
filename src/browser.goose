@@ -416,6 +416,7 @@ struct SelectorAttribute {
     value_start: i64,
     value_end: i64,
     case_mode: i64, // 0 HTML default, 1 ASCII insensitive, 2 sensitive.
+    op: u8, // 0 presence, ASCII first byte of the operator otherwise.
 }
 fn selector_identifier_start(s: const u8[:], start: i64, end: i64) -> bool {
     if start >= end { return false; }
@@ -429,7 +430,7 @@ fn selector_identifier_start(s: const u8[:], start: i64, end: i64) -> bool {
     return (c >= 97 && c <= 122) || c == 95;
 }
 fn parse_selector_attribute(s: const u8[:], start: i64, end: i64) -> SelectorAttribute {
-    let bad = SelectorAttribute{-1,0,0,-1,-1,0};
+    let bad = SelectorAttribute{-1,0,0,-1,-1,0,0};
     var p = blank(s,start+1,end);
     let name = p;
     if !selector_identifier_start(s,p,end) { return bad; }
@@ -437,8 +438,13 @@ fn parse_selector_attribute(s: const u8[:], start: i64, end: i64) -> SelectorAtt
     let name_end = p;
     p = blank(s,p,end);
     if p == end { return bad; }
-    if s[p] == 93 { return SelectorAttribute{p+1,name,name_end,-1,-1,0}; }
-    if s[p] != 61 { return bad; }
+    if s[p] == 93 { return SelectorAttribute{p+1,name,name_end,-1,-1,0,0}; }
+    let op = s[p];
+    if op != 61 {
+        if op != 126 && op != 124 && op != 94 && op != 36 && op != 42 { return bad; }
+        p += 1;
+        if p == end || s[p] != 61 { return bad; }
+    }
     p = blank(s,p+1,end);
     if p == end { return bad; }
     let quote = s[p];
@@ -468,7 +474,7 @@ fn parse_selector_attribute(s: const u8[:], start: i64, end: i64) -> SelectorAtt
         p = blank(s,p+1,end);
     }
     if p == end || s[p] != 93 { return bad; }
-    return SelectorAttribute{p+1,name,name_end,value,right,mode};
+    return SelectorAttribute{p+1,name,name_end,value,right,mode,op};
 }
 // A source-only attribute token. Keep selector matching and inspection on
 // the same token boundaries; neither interprets projected text as markup.
@@ -509,7 +515,38 @@ fn next_source_attribute(html: const u8[:], end: i64, p: i64&) -> AttributeToken
     }
     return AttributeToken{start,right,val,last};
 }
-fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], value: const u8[:], present_only: bool, mode: i64) -> bool {
+fn selector_value_equal(a: const u8[:], b: const u8[:], fold: bool) -> bool {
+    if fold { return eq(a,b); }
+    return exact(a,b);
+}
+fn selector_attribute_value(raw: const u8[:], value: const u8[:], op: u8, fold: bool) -> bool {
+    if op == 61 { return selector_value_equal(raw,value,fold); }
+    if op == 124 {
+        if raw.len < value.len { return false; }
+        if raw.len > value.len && raw[value.len] != 45 { return false; }
+        return selector_value_equal(raw[..value.len],value,fold);
+    }
+    if value.len == 0 || raw.len < value.len { return false; }
+    if op == 94 { return selector_value_equal(raw[..value.len],value,fold); }
+    if op == 36 { return selector_value_equal(raw[raw.len-value.len..],value,fold); }
+    if op == 42 {
+        // The source tag and selector compound bounds cap both sides of this scan.
+        for i in raw.len-value.len+1 {
+            if selector_value_equal(raw[i..i+value.len],value,fold) { return true; }
+        }
+        return false;
+    }
+    // ~= matches an entire CSS-whitespace-delimited word.
+    var p = blank(raw,0,raw.len);
+    while p < raw.len {
+        let start = p;
+        while p < raw.len && !whitespace(raw[p]) { p += 1; }
+        if selector_value_equal(raw[start..p],value,fold) { return true; }
+        p = blank(raw,p,raw.len);
+    }
+    return false;
+}
+fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], value: const u8[:], op: u8, mode: i64) -> bool {
     if n.tag_end < 0 { return false; }
     // Like the DOM parser, the first attribute wins.
     let end = n.tag_end;
@@ -519,18 +556,16 @@ fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], val
         let attr = next_source_attribute(html,end,p);
         let matches = attr.end > attr.start && eq(html[attr.start..attr.end],name);
         if matches {
-            if present_only { return true; }
+            if op == 0 { return true; }
             let raw = html[attr.value_start..attr.value_end];
             var decoded: u8[>..] = [];
             var i = 0;
             while i < raw.len {
                 i += decode_text_byte(raw,i,decoded);
-                if decoded.len > value.len { return false; }
+                if op == 61 && decoded.len > value.len { return false; }
             }
-            if mode == 1 || (mode == 0 && (eq(name,"type") || eq(name,"method"))) {
-                return eq(decoded[0..],value);
-            }
-            return exact(decoded[0..],value);
+            let fold = mode == 1 || (mode == 0 && (eq(name,"type") || eq(name,"method")));
+            return selector_attribute_value(decoded[0..],value,op,fold);
         }
     }
     return false;
@@ -556,7 +591,7 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
             var value_start = 0;
             var value_end = 0;
             if attr.value_start >= 0 { value_start = attr.value_start; value_end = attr.value_end; }
-            if !selector_attribute_matches(html,n,s[attr.name_start..attr.name_end],s[value_start..value_end],attr.value_start < 0,attr.case_mode) { return -1; }
+            if !selector_attribute_matches(html,n,s[attr.name_start..attr.name_end],s[value_start..value_end],attr.op,attr.case_mode) { return -1; }
             score += 256;
             p = attr.next;
             continue;
