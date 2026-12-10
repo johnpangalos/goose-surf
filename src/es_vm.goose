@@ -97,6 +97,7 @@ fn truthy(es: const Es&, v: Val) -> bool {
         VK_BOOL => v.r != 0,
         VK_NUM => !(v.n == 0.0 || v.n != v.n),
         VK_STR => es.strs[v.r].len > 0,
+        VK_BIG => !big_zero(es, v.r),
         _ => true,
     }
 }
@@ -109,6 +110,7 @@ fn typeof_atom(es: Es&, v: Val) -> i64 {
         VK_NUM => A_NUMBER,
         VK_STR => A_STRING,
         VK_SYM => A_SYMBOL,
+        VK_BIG => A_BIGINT,
         VK_OBJ => { if es.objs[v.r].callable { A_FUNCTION } else { A_OBJECT } },
         _ => A_UNDEFINED,
     }
@@ -154,6 +156,7 @@ recursive fn to_number(es: Es&, v: Val) -> f64, bool {
         VK_BOOL => { if v.r != 0 { return 1.0, true; } return 0.0, true; },
         VK_STR => { return units_to_num(str_units(es, v.r)), true; },
         VK_SYM => { throw_type(es, "Cannot convert a Symbol value to a number"); return 0.0, false; },
+        VK_BIG => { throw_type(es, "Cannot convert a BigInt value to a number"); return 0.0, false; },
         VK_OBJ => {
             let p, ok = to_primitive(es, v, 1);
             if !ok { return 0.0, false; }
@@ -171,6 +174,7 @@ recursive fn to_string(es: Es&, v: Val) -> i64, bool {
         VK_NULL => { return A_NULL, true; },
         VK_BOOL => { if v.r != 0 { return A_TRUE, true; } return A_FALSE, true; },
         VK_SYM => { throw_type(es, "Cannot convert a Symbol value to a string"); return A_EMPTY, false; },
+        VK_BIG => { return big_text(es, v.r, 10), true; },
         VK_OBJ => {
             let p, ok = to_primitive(es, v, 2);
             if !ok { return A_EMPTY, false; }
@@ -211,6 +215,7 @@ recursive fn to_object(es: Es&, v: Val) -> i64, bool {
         VK_BOOL => { let o = obj_new(es, P_BOOLEAN, OC_BOOLEAN); es.objs[o].pv = v; return o, true; },
         VK_NUM => { let o = obj_new(es, P_NUMBER, OC_NUMBER); es.objs[o].pv = v; return o, true; },
         VK_STR => { let o = obj_new(es, P_STRING, OC_STRING); es.objs[o].pv = v; return o, true; },
+        VK_BIG => { let o = obj_new(es, P_BIGINT, OC_NUMBER); es.objs[o].pv = v; return o, true; },
         VK_SYM => { let o = obj_new(es, P_SYMBOL, OC_SYMBOL); es.objs[o].pv = v; return o, true; },
         _ => { throw_type(es, "Cannot convert to object"); return -1, false; },
     }
@@ -256,6 +261,10 @@ recursive fn loose_eq(es: Es&, a: Val, b: Val) -> bool, bool {
     if (a.k == VK_STR && b.k == VK_NUM) {
         return units_to_num(str_units(es, a.r)) == b.n, true;
     }
+    if a.k == VK_BIG && b.k == VK_NUM { return big_vs_num(es, a.r, b.n) == 0, true; }
+    if a.k == VK_NUM && b.k == VK_BIG { return big_vs_num(es, b.r, a.n) == 0, true; }
+    if a.k == VK_BIG && b.k == VK_STR { return big_parse(es, b.r) == a.r, true; }
+    if a.k == VK_STR && b.k == VK_BIG { return big_parse(es, a.r) == b.r, true; }
     if a.k == VK_BOOL {
         var n = 0.0;
         if a.r != 0 { n = 1.0; }
@@ -266,12 +275,12 @@ recursive fn loose_eq(es: Es&, a: Val, b: Val) -> bool, bool {
         if b.r != 0 { n = 1.0; }
         return loose_eq(es, a, v_num(n));
     }
-    if (a.k == VK_NUM || a.k == VK_STR || a.k == VK_SYM) && b.k == VK_OBJ {
+    if (a.k == VK_NUM || a.k == VK_STR || a.k == VK_SYM || a.k == VK_BIG) && b.k == VK_OBJ {
         let p, ok = to_primitive(es, b, 0);
         if !ok { return false, false; }
         return loose_eq(es, a, p);
     }
-    if a.k == VK_OBJ && (b.k == VK_NUM || b.k == VK_STR || b.k == VK_SYM) {
+    if a.k == VK_OBJ && (b.k == VK_NUM || b.k == VK_STR || b.k == VK_SYM || b.k == VK_BIG) {
         let p, ok = to_primitive(es, a, 0);
         if !ok { return false, false; }
         return loose_eq(es, p, b);
@@ -384,6 +393,7 @@ recursive fn get(es: Es&, base: Val, key: i64) -> Val, bool {
     if base.k == VK_NUM { return get_from(es, P_NUMBER, key, base); }
     if base.k == VK_BOOL { return get_from(es, P_BOOLEAN, key, base); }
     if base.k == VK_SYM { return get_from(es, P_SYMBOL, key, base); }
+    if base.k == VK_BIG { return get_from(es, P_BIGINT, key, base); }
     var b: u8[>..] = [];
     b.append("Cannot read properties of ");
     if base.k == VK_NULL { b.append("null"); } else { b.append("undefined"); }
@@ -512,6 +522,7 @@ recursive fn set(es: Es&, base: Val, key: i64, v: Val) -> bool {
     if base.k == VK_NUM { proto = P_NUMBER; }
     if base.k == VK_BOOL { proto = P_BOOLEAN; }
     if base.k == VK_SYM { proto = P_SYMBOL; }
+    if base.k == VK_BIG { proto = P_BIGINT; }
     var o = proto;
     while o >= 0 {
         let p = own(es, o, key);
@@ -1572,6 +1583,8 @@ recursive fn op_add(es: Es&, a: Val, b: Val) -> Val, bool {
         if !ok4 { return v_undef(), false; }
         return v_str(str_concat(es, sa, sb)), true;
     }
+    if pa.k == VK_BIG && pb.k == VK_BIG { return big_add(es, pa.r, pb.r, false), true; }
+    if pa.k == VK_BIG || pb.k == VK_BIG { throw_type(es, MIX_ERROR); return v_undef(), false; }
     let na, ok5 = to_number(es, pa);
     if !ok5 { return v_undef(), false; }
     let nb, ok6 = to_number(es, pb);
@@ -1595,16 +1608,66 @@ fn fmod(a: f64, b: f64) -> f64 {
 }
 fn abs_f(x: f64) -> f64 { if x < 0.0 { return -x; } return x; }
 
+// A number or a BigInt.
+recursive fn to_numeric(es: Es&, v: Val) -> Val, bool {
+    if v.k == VK_NUM || v.k == VK_BIG { return v, true; }
+    let p, ok = to_primitive(es, v, 1);
+    if !ok { return v_undef(), false; }
+    if p.k == VK_BIG { return p, true; }
+    let n, ok2 = to_number(es, p);
+    return v_num(n), ok2;
+}
+fn big_arith(es: Es&, op: i64, a: i64, b: i64) -> Val, bool {
+    match op {
+        OP_SUB => { return big_add(es, a, b, true), true; },
+        OP_MUL => { return big_mul(es, a, b), true; },
+        OP_DIV, OP_MOD => {
+            if big_zero(es, b) { throw_range(es, "Division by zero"); return v_undef(), false; }
+            return big_div(es, a, b, op == OP_MOD), true;
+        },
+        OP_EXP => {
+            if big_neg(es, b) { throw_range(es, "Exponent must be positive"); return v_undef(), false; }
+            var n = big_to_num(es, b);
+            if n > 1000000.0 { throw_range(es, "Maximum BigInt size exceeded"); return v_undef(), false; }
+            var e = n as! i64;
+            var base = a;
+            var r = big_one(es);
+            while e > 0 {
+                if (e & 1) == 1 { let t = big_mul(es, r, base); r = t.r; }
+                e = e >> 1;
+                if e > 0 { let t = big_mul(es, base, base); base = t.r; }
+            }
+            return v_big(r), true;
+        },
+        OP_SHL, OP_SAR => {
+            let n = big_to_num(es, b);
+            if abs_f(n) > 1073741824.0 {
+                if (op == OP_SHL) == (n > 0.0) && !big_zero(es, a) { throw_range(es, "Maximum BigInt size exceeded"); return v_undef(), false; }
+                if big_neg(es, a) { return v_big(atom(es, "-1")), true; }
+                return v_big(atom(es, "0")), true;
+            }
+            if op == OP_SHL { return big_shift(es, a, n as! i64), true; }
+            return big_shift(es, a, -(n as! i64)), true;
+        },
+        OP_SHR => { throw_type(es, "BigInts have no unsigned right shift, use >> instead"); return v_undef(), false; },
+        OP_BAND => { return big_bits(es, 0, a, b), true; },
+        OP_BOR => { return big_bits(es, 1, a, b), true; },
+        OP_BXOR => { return big_bits(es, 2, a, b), true; },
+        _ => { return v_undef(), true; },
+    }
+}
 recursive fn op_arith(es: Es&, op: i64, a: Val, b: Val) -> Val, bool {
     var x: f64 = 0.0;
     var y: f64 = 0.0;
     if a.k == VK_NUM && b.k == VK_NUM { x = a.n; y = b.n; }
     else {
-        let xa, ok1 = to_number(es, a);
+        let pa, ok1 = to_numeric(es, a);
         if !ok1 { return v_undef(), false; }
-        let yb, ok2 = to_number(es, b);
+        let pb, ok2 = to_numeric(es, b);
         if !ok2 { return v_undef(), false; }
-        x = xa; y = yb;
+        if pa.k == VK_BIG && pb.k == VK_BIG { let r, ok3 = big_arith(es, op, pa.r, pb.r); return r, ok3; }
+        if pa.k == VK_BIG || pb.k == VK_BIG { throw_type(es, MIX_ERROR); return v_undef(), false; }
+        x = pa.n; y = pb.n;
     }
     match op {
         OP_SUB => { return v_num(x - y), true; },
@@ -1646,6 +1709,26 @@ recursive fn op_less(es: Es&, a: Val, b: Val, left_first: bool) -> i64, bool {
     }
     if pa.k == VK_STR && pb.k == VK_STR {
         if str_cmp(es, pa.r, pb.r) < 0 { return 1, true; }
+        return 0, true;
+    }
+    if pa.k == VK_BIG || pb.k == VK_BIG {
+        // strings beside a BigInt are read as one
+        if pa.k == VK_STR { let s = big_parse(es, pa.r); if s < 0 { return -1, true; } pa = v_big(s); }
+        if pb.k == VK_STR { let s = big_parse(es, pb.r); if s < 0 { return -1, true; } pb = v_big(s); }
+        var c: i64 = 0;
+        if pa.k == VK_BIG && pb.k == VK_BIG { c = big_compare(es, pa.r, pb.r); }
+        else if pa.k == VK_BIG {
+            let y, ok4 = to_number(es, pb);
+            if !ok4 { return 0, false; }
+            c = big_vs_num(es, pa.r, y);
+        } else {
+            let x, ok4 = to_number(es, pa);
+            if !ok4 { return 0, false; }
+            c = big_vs_num(es, pb.r, x);
+            if c != 2 { c = -c; }
+        }
+        if c == 2 { return -1, true; }
+        if c < 0 { return 1, true; }
         return 0, true;
     }
     let x, ok3 = to_number(es, pa);
@@ -2233,10 +2316,20 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_NEG => {
                 let a = es.stack[es.sp - 1];
                 es.frames[fi].pc = pc;
-                let n, ok2 = to_number(es, a);
-                if ok2 { es.stack[es.sp - 1] = v_num(-n); } else { ok = false; }
+                let n, ok2 = to_numeric(es, a);
+                if !ok2 { ok = false; }
+                else if n.k == VK_BIG { let z = atom(es, "0"); let r = big_add(es, z, n.r, true); es.stack[es.sp - 1] = r; }
+                else { es.stack[es.sp - 1] = v_num(-n.n); }
             },
-            OP_PLUS, OP_TO_NUMERIC => {
+            OP_TO_NUMERIC => {
+                let a = es.stack[es.sp - 1];
+                if a.k != VK_NUM && a.k != VK_BIG {
+                    es.frames[fi].pc = pc;
+                    let n, ok2 = to_numeric(es, a);
+                    if ok2 { es.stack[es.sp - 1] = n; } else { ok = false; }
+                }
+            },
+            OP_PLUS => {
                 let a = es.stack[es.sp - 1];
                 if a.k != VK_NUM {
                     es.frames[fi].pc = pc;
@@ -2248,12 +2341,18 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_BNOT => {
                 let a = es.stack[es.sp - 1];
                 es.frames[fi].pc = pc;
-                let n, ok2 = to_number(es, a);
-                if ok2 { es.stack[es.sp - 1] = v_int(~to_int32(n)); } else { ok = false; }
+                let n, ok2 = to_numeric(es, a);
+                if !ok2 { ok = false; }
+                else if n.k == VK_BIG { let one = atom(es, "-1"); let r = big_add(es, one, n.r, true); es.stack[es.sp - 1] = r; }
+                else { es.stack[es.sp - 1] = v_int(~to_int32(n.n)); }
             },
             OP_TYPEOF => { let a = es.stack[es.sp - 1]; es.stack[es.sp - 1] = v_str(typeof_atom(es, a)); },
-            OP_INC => { let a = es.stack[es.sp - 1]; es.stack[es.sp - 1] = v_num(a.n + 1.0); },
-            OP_DEC => { let a = es.stack[es.sp - 1]; es.stack[es.sp - 1] = v_num(a.n - 1.0); },
+            OP_INC, OP_DEC => {
+                let a = es.stack[es.sp - 1];
+                if a.k == VK_BIG { let one = big_one(es); let r = big_add(es, a.r, one, op == OP_DEC); es.stack[es.sp - 1] = r; }
+                else if op == OP_INC { es.stack[es.sp - 1] = v_num(a.n + 1.0); }
+                else { es.stack[es.sp - 1] = v_num(a.n - 1.0); }
+            },
             OP_TO_KEY => {
                 let a = es.stack[es.sp - 1];
                 if a.k != VK_STR && a.k != VK_SYM {

@@ -1251,10 +1251,15 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
 }
 
 // ---------------------------------------------------------------------------
-// BigInt, approximated by numbers
+// BigInt
 
 fn init_bigint(es: Es&) {
-    let pbi = obj_new(es, P_OBJECT, OC_PLAIN);
-    let bi = def_ctor(es, "BigInt", 1301, 1, pbi);
-    es.objs[bi].ctor = false;
+    P_BIGINT = obj_new(es, P_OBJECT, OC_PLAIN);
+    let bi = def_ctor(es, "BigInt", 1301, 1, P_BIGINT);
+    def_fn(es, P_BIGINT, "toString", 1302, 0);
+    def_fn(es, P_BIGINT, "toLocaleString", 1303, 0);
+    def_fn(es, P_BIGINT, "valueOf", 1304, 0);
+    def_fn(es, bi, "asIntN", 1305, 2);
+    def_fn(es, bi, "asUintN", 1306, 2);
+    put_prop(es, P_BIGINT, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "BigInt")), PF_CONF);
 }

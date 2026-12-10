@@ -1,5 +1,6 @@
 // Bytecode compiler: AST -> per-function templates.
 import es_parse;
+import es_bigint;
 
 // Opcodes.
 const OP_NOP: i64 = 0;
@@ -232,6 +233,12 @@ fn plist_patch(c: Cs&, head: i64, target: i64) {
     }
 }
 
+fn const_big(es: Es&, text: i64) -> i64 {
+    let b = big_parse(es, text);
+    let id = es.consts.len;
+    es.consts.push(v_big(b));
+    return id;
+}
 fn const_num(es: Es&, n: f64) -> i64 {
     let id = es.consts.len;
     es.consts.push(v_num(n));
@@ -626,7 +633,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if id < 0 { emit(c, OP_UNDEF); return; }
     let n = p.nodes[id];
     match n.k {
-        N_NUM => { emit1(c, OP_CONST, const_num(es, n.n)); },
+        N_NUM => { if n.a >= 0 { emit1(c, OP_CONST, const_big(es, n.a)); } else { emit1(c, OP_CONST, const_num(es, n.n)); } },
         N_STR => { emit1(c, OP_STR, n.a); },
         N_NULL => { emit(c, OP_NULL); },
         N_TRUE => { emit(c, OP_TRUE); },
@@ -870,7 +877,8 @@ recursive fn compile_key(c: Cs&, p: const Ps&, es: Es&, key: i64, computed: bool
     }
     let k = p.nodes[key];
     if k.k == N_NUM {
-        let s = num_to_str(es, k.n);
+        var s: i64 = 0;
+        if k.a >= 0 { let b = big_parse(es, k.a); s = big_text(es, b, 10); } else { s = num_to_str(es, k.n); }
         emit1(c, OP_STR, intern(es, s));
         return;
     }

@@ -17,6 +17,7 @@ struct Tok {
     end: i64 = 0,
     nl: bool = false,       // newline before token
     n: f64 = 0.0,
+    big: bool = false,      // a BigInt literal, its text in sv
     sv: i64 = -1,           // atom (ident name, string cooked value)
     raw: i64 = -1,          // template raw atom
     tail: bool = false,     // template chunk ends with backtick
@@ -426,8 +427,15 @@ fn lex_ident(p: Ps&, es: Es&) {
     else { p.tok.sv = atom(es, p.s[start..p.pos]); }
 }
 
-fn lex_number(p: Ps&) {
+fn lex_big(p: Ps&, es: Es&, start: i64) {
+    var t: u8[>..] = [];
+    for k in start..p.pos { if p.s[k] != '_' { t.push(p.s[k]); } }
+    p.tok.big = true;
+    p.tok.sv = atom(es, t[..]);
+}
+fn lex_number(p: Ps&, es: Es&) {
     let start = p.pos;
+    p.tok.big = false;
     var v: f64 = 0.0;
     let c = p.s[p.pos];
     if c == '0' && p.pos + 1 < p.s.len {
@@ -444,7 +452,7 @@ fn lex_number(p: Ps&) {
                 v = v * (radix as f64) + (h as f64);
                 p.pos += 1;
             }
-            if p.pos < p.s.len && p.s[p.pos] == 'n' { p.pos += 1; }
+            if p.pos < p.s.len && p.s[p.pos] == 'n' { lex_big(p, es, start); p.pos += 1; }
             p.tok.t = T_NUM;
             p.tok.n = v;
             return;
@@ -470,6 +478,7 @@ fn lex_number(p: Ps&) {
         p.pos += 1;
     }
     if p.pos < p.s.len && p.s[p.pos] == 'n' {
+        lex_big(p, es, start);
         p.pos += 1;
         p.tok.t = T_NUM;
         p.tok.n = parse_decimal(t[..], false);
@@ -680,7 +689,7 @@ recursive fn next(p: Ps&, es: Es&) {
     if id_start(c) && c != '\\' || (c == '\\' && p.pos + 1 < p.s.len && p.s[p.pos + 1] == 'u') {
         lex_ident(p, es);
     } else if c >= '0' && c <= '9' || (c == '.' && p.pos + 1 < p.s.len && p.s[p.pos + 1] >= '0' && p.s[p.pos + 1] <= '9') {
-        lex_number(p);
+        lex_number(p, es);
     } else if c == '"' || c == '\'' {
         lex_string(p, es, c);
     } else if c == '`' {
@@ -1444,9 +1453,12 @@ recursive fn parse_property_name(p: Ps&, es: Es&) -> i64, bool {
     }
     if p.tok.t == T_NUM {
         let n = p.tok.n;
+        var big: i64 = -1;
+        if p.tok.big { big = p.tok.sv; }
         next(p, es);
         let id = node(p, N_NUM, pos);
         p.nodes[id].n = n;
+        p.nodes[id].a = big;
         return id, false;
     }
     ps_error(p, "Unexpected token");
@@ -1728,6 +1740,7 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
     if t == T_NUM {
         let id = node(p, N_NUM, pos);
         p.nodes[id].n = p.tok.n;
+        if p.tok.big { p.nodes[id].a = p.tok.sv; }
         next(p, es);
         finish(p, id);
         return id;

@@ -784,8 +784,55 @@ recursive fn native_call(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id < 1200 { return native_reflect(es, id, f, this, ab, argc, construct, nt); }
     if id < 1300 { return native_console(es, id, this, ab, argc); }
     if id == 1301 {
+        if construct { throw_type(es, "BigInt is not a constructor"); return v_undef(), false; }
+        let p, ok = to_primitive(es, arg(es, ab, argc, 0), 1);
+        if !ok { return v_undef(), false; }
+        if p.k == VK_NUM {
+            if !num_is_finite(p.n) || floor(p.n) != p.n {
+                var m: u8[>..] = [];
+                m.append("The number ");
+                units_to_utf8(m, str_units(es, num_to_str(es, p.n)));
+                m.append(" cannot be converted to a BigInt because it is not an integer");
+                throw_range(es, m[..]);
+                return v_undef(), false;
+            }
+            return big_of_num(es, p.n), true;
+        }
+        let b, ok2 = to_bigint(es, p);
+        return v_big(b), ok2;
+    }
+    if id >= 1302 && id <= 1304 { // toString, toLocaleString, valueOf
+        var b = this;
+        if this.k == VK_OBJ && es.objs[this.r].pv.k == VK_BIG { b = es.objs[this.r].pv; }
+        if b.k != VK_BIG { throw_type(es, "BigInt.prototype method called on a value that is not a BigInt"); return v_undef(), false; }
+        if id == 1304 { return b, true; }
+        var radix = 10.0;
+        let a0 = arg(es, ab, argc, 0);
+        if id == 1302 && a0.k != VK_UNDEF {
+            let n, ok = to_number(es, a0);
+            if !ok { return v_undef(), false; }
+            radix = trunc_f(n);
+            if !(radix >= 2.0 && radix <= 36.0) { throw_range(es, "toString() radix must be between 2 and 36"); return v_undef(), false; }
+        }
+        let s = big_text(es, b.r, radix as! i64);
+        if id == 1302 || radix != 10.0 { return v_str(s), true; }
+        // thousands, as en-US groups them
+        let st = es.strs[s];
+        let u0 = es.units.len;
+        for i in st.len {
+            let c = es.units[st.start + i];
+            if i > 0 && (st.len - i) % 3 == 0 && es.units[st.start + i - 1] as i64 != '-' { es.units.push(','); }
+            es.units.push(c);
+        }
+        return v_str(str_from_tail(es, u0)), true;
+    }
+    if id == 1305 || id == 1306 { // asIntN, asUintN
         let n, ok = to_number(es, arg(es, ab, argc, 0));
-        return v_num(n), ok;
+        if !ok { return v_undef(), false; }
+        if n < 0.0 || n > 9007199254740991.0 { throw_range(es, "Invalid value: not (convertible to) a safe integer"); return v_undef(), false; }
+        let b, ok2 = to_bigint(es, arg(es, ab, argc, 1));
+        if !ok2 { return v_undef(), false; }
+        return big_wrap(es, b, n as! i64, id == 1305), true;
     }
     return native_host(es, id, f, this, ab, argc, construct, nt);
 }

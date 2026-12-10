@@ -505,7 +505,7 @@ fn locale_compare(es: const Es&, a: i64, b: i64) -> i64 {
 recursive fn this_number(es: Es&, this: Val) -> f64, bool {
     if this.k == VK_NUM { return this.n, true; }
     if this.k == VK_OBJ && es.objs[this.r].cls == OC_NUMBER { return es.objs[this.r].pv.n, true; }
-    throw_type(es, "Number.prototype method requires that 'this' be a Number");
+    throw_type(es, "Number.prototype.valueOf requires that 'this' be a Number");
     return 0.0, false;
 }
 
@@ -662,7 +662,12 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
     match id {
         500 => {
             var n = 0.0;
-            if argc > 0 { let x, ok = to_number(es, a0); if !ok { return v_undef(), false; } n = x; }
+            if argc > 0 {
+                let x, ok = to_numeric(es, a0);
+                if !ok { return v_undef(), false; }
+                n = x.n;
+                if x.k == VK_BIG { n = big_to_num(es, x.r); }
+            }
             if construct {
                 let o, ok = ordinary_create_from(es, nt, P_NUMBER, OC_NUMBER);
                 if !ok { return v_undef(), false; }
@@ -1168,13 +1173,15 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     }
     if v.k == VK_OBJ {
         let cls = es.objs[v.r].cls;
-        if cls == OC_NUMBER { let n, ok = to_number(es, v); if !ok { return false, false; } v = v_num(n); }
+        if cls == OC_NUMBER && es.objs[v.r].pv.k == VK_BIG { v = es.objs[v.r].pv; }
+        else if cls == OC_NUMBER { let n, ok = to_number(es, v); if !ok { return false, false; } v = v_num(n); }
         else if cls == OC_STRING { let s, ok = to_string(es, v); if !ok { return false, false; } v = v_str(s); }
         else if cls == OC_BOOLEAN { v = es.objs[v.r].pv; }
     }
     if v.k == VK_NULL { push_ascii(es.jout, "null"); return true, true; }
     if v.k == VK_BOOL { if v.r != 0 { push_ascii(es.jout, "true"); } else { push_ascii(es.jout, "false"); } return true, true; }
     if v.k == VK_STR { json_quote(es, v.r); return true, true; }
+    if v.k == VK_BIG { throw_type(es, "Do not know how to serialize a BigInt"); return false, false; }
     if v.k == VK_NUM {
         if num_is_finite(v.n) { var sc: u8[>..] = []; num_to_units(es.jout, v.n, sc); }
         else { push_ascii(es.jout, "null"); }
@@ -1838,6 +1845,7 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
         return;
     }
     if v.k == VK_NUM { if is_neg_zero(v.n) { es.ibuf.append("-0"); return; } let s = num_to_str(es, v.n); ib_str(es, s); return; }
+    if v.k == VK_BIG { let s = big_text(es, v.r, 10); ib_str(es, s); es.ibuf.push('n'); return; }
     if v.k == VK_UNDEF { es.ibuf.append("undefined"); return; }
     if v.k == VK_NULL { es.ibuf.append("null"); return; }
     if v.k == VK_BOOL { if v.r != 0 { es.ibuf.append("true"); } else { es.ibuf.append("false"); } return; }

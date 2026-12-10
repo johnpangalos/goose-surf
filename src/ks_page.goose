@@ -266,6 +266,7 @@ fn out_type_name(es: Es&, v: Val) {
     else if v.k == VK_BOOL { out(es, "boolean"); }
     else if v.k == VK_NUM { out(es, "number"); }
     else if v.k == VK_STR { out(es, "string"); }
+    else if v.k == VK_BIG { out(es, "bigint"); }
     else if v.k == VK_SYM { out(es, "symbol"); }
     else if v.k == VK_OBJ && es.objs[v.r].callable { out(es, "function"); }
     else { out(es, "object"); }
@@ -363,6 +364,11 @@ recursive fn out_remote(es: Es&, v: Val, group: i64) {
             out(es, ",\"unserializableValue\":\""); out(es, t);
             out(es, "\",\"description\":\""); out(es, t); out(es, "\"");
         }
+    }
+    else if v.k == VK_BIG {
+        let t = big_text(es, v.r, 10);
+        out(es, ",\"unserializableValue\":\""); out_raw(es, t);
+        out(es, "n\",\"description\":\""); out_raw(es, t); out(es, "n\"");
     }
     else if v.k == VK_SYM {
         out(es, ",\"description\":\"Symbol()\",\"objectId\":\"");
@@ -532,9 +538,10 @@ recursive fn call_arg(es: Es&, a: Val) -> Val, bool {
         if str_eq_ascii(es, u, "NaN") { return v_num(0.0 / 0.0), true; }
         if str_eq_ascii(es, u, "Infinity") { return v_num(1.0 / 0.0), true; }
         if str_eq_ascii(es, u, "-Infinity") { return v_num(-1.0 / 0.0), true; }
-        // BigInt literals are numbers here.
-        let st = es.strs[u];
-        return v_num(units_to_num(es.units[st.start..st.start + max(0, st.len - 1)])), true;
+        let digits = str_slice(es, u, 0, es.strs[u].len - 1);
+        let b = big_parse(es, digits);
+        if b < 0 { return v_undef(), true; }
+        return v_big(b), true;
     }
     if param_str(es, a, "objectId") >= 0 { let v, ok = handle_of(es, a); return v, ok; }
     return param(es, a, "value"), true;

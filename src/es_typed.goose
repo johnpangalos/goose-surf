@@ -76,14 +76,24 @@ fn bytes_write(es: Es&, at: i64, k: i64, x: f64, little: bool) {
     }
 }
 
+fn bytes_store(es: Es&, at: i64, u: u64, little: bool) {
+    for i in 8 {
+        var j = i;
+        if !little { j = 7 - i; }
+        es.bytes[at + j] = ((u >> ((i * 8) as! u64)) & 255) as! u8;
+    }
+}
 fn typed_at(es: const Es&, o: i64, i: i64) -> i64 {
     let x = es.objs[o];
     return es.objs[x.b].a + x.c + i * typed_size(x.a);
 }
 // Element i of a view, undefined when out of range.
-fn typed_get(es: const Es&, o: i64, i: i64) -> Val {
+fn typed_get(es: Es&, o: i64, i: i64) -> Val {
     if i < 0 || i >= es.objs[o].d { return v_undef(); }
-    return v_num(bytes_read(es, typed_at(es, o, i), es.objs[o].a, true));
+    let kd = es.objs[o].a;
+    let at = typed_at(es, o, i);
+    if kd == TK_I64 || kd == TK_U64 { return big_of_u64(es, bytes_load(es, at, 8, true), kd == TK_I64); }
+    return v_num(bytes_read(es, at, kd, true));
 }
 fn typed_put(es: Es&, o: i64, i: i64, x: f64) {
     if i < 0 || i >= es.objs[o].d { return; }
@@ -92,6 +102,26 @@ fn typed_put(es: Es&, o: i64, i: i64, x: f64) {
     bytes_write(es, at, k, x, true);
 }
 
+// ToBigInt: the atom.
+recursive fn to_bigint(es: Es&, v: Val) -> i64, bool {
+    let p, ok = to_primitive(es, v, 1);
+    if !ok { return 0, false; }
+    if p.k == VK_BIG { return p.r, true; }
+    if p.k == VK_BOOL { if p.r != 0 { return big_one(es), true; } return atom(es, "0"), true; }
+    if p.k == VK_STR {
+        let b = big_parse(es, p.r);
+        if b >= 0 { return b, true; }
+    }
+    if p.k == VK_SYM { throw_type(es, "Cannot convert Symbol() to a BigInt"); return 0, false; }
+    let s, ok2 = to_string(es, p);
+    if !ok2 { return 0, false; }
+    var m: u8[>..] = [];
+    m.append("Cannot convert ");
+    units_to_utf8(m, str_units(es, s));
+    m.append(" to a BigInt");
+    if p.k == VK_STR { throw_syntax(es, m[..]); } else { throw_type(es, m[..]); }
+    return 0, false;
+}
 // Property hooks of views: value, handled?, no exception?
 fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key_is_sym(key) { return v_undef(), false, true; }
@@ -104,6 +134,12 @@ recursive fn host_set(es: Es&, o: i64, key: i64, v: Val, receiver: Val) -> bool,
     if key_is_sym(key) { return false, true; }
     let i = str_index(es, key);
     if i < 0 { return false, true; }
+    if es.objs[o].a >= TK_I64 {
+        let b, ok = to_bigint(es, v);
+        if !ok { return true, false; }
+        if i < es.objs[o].d { let u = big_to_u64(es, b); bytes_store(es, typed_at(es, o, i), u, true); }
+        return true, true;
+    }
     let n, ok = to_number(es, v);
     if !ok { return true, false; }
     typed_put(es, o, i, n);
@@ -184,12 +220,22 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_undef(), true;
     }
     if id == 1469 { // bytesGet(buffer, at, kind, little)
-        return v_num(bytes_read(es, es.objs[a0.r].a + (a1.n as! i64), a2.n as! i64, truthy(es, a3))), true;
+        let at = es.objs[a0.r].a + (a1.n as! i64);
+        let little = truthy(es, a3);
+        if a2.n >= 9.0 { return big_of_u64(es, bytes_load(es, at, 8, little), a2.n == 9.0), true; }
+        return v_num(bytes_read(es, at, a2.n as! i64, little)), true;
     }
     if id == 1470 { // bytesSet(buffer, at, kind, value, little)
+        let lit = truthy(es, a4);
+        if a2.n >= 9.0 {
+            let b, ok = to_bigint(es, a3);
+            if !ok { return v_undef(), false; }
+            let u = big_to_u64(es, b);
+            bytes_store(es, es.objs[a0.r].a + (a1.n as! i64), u, lit);
+            return v_undef(), true;
+        }
         let n, ok = to_number(es, a3);
         if !ok { return v_undef(), false; }
-        let lit = truthy(es, a4);
         bytes_write(es, es.objs[a0.r].a + (a1.n as! i64), a2.n as! i64, n, lit);
         return v_undef(), true;
     }

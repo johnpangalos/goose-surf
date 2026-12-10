@@ -1,4 +1,11 @@
 // Page-initiated HTTP: redirects, cookies, interception, CDP Network events.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { subscribe } from 'node:diagnostics_channel';
+
+// How many body bytes a fetch received, before decompression.
+const fetching = new AsyncLocalStorage(), counters = new WeakMap();
+subscribe('undici:request:create', ({ request }) => { const c = fetching.getStore(); if (c) counters.set(request, c); });
+subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => { const c = counters.get(request); if (c) { c.bytes += chunk.length; c.framing += chunk.length.toString(16).length + 4; } });
 
 const MAX_REDIRECTS = 20;
 const MAX_BODY = 64 * 1024 * 1024;
@@ -150,7 +157,7 @@ export class PageNetwork {
         });
         if (this.offline) return fail('net::ERR_INTERNET_DISCONNECTED');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
-        let response = null;
+        let response = null, wire = null;
         if (this.patterns?.some(p => (!p.requestStage || p.requestStage === 'Request') && (!p.resourceType || p.resourceType === type) && globToRegExp(p.urlPattern ?? '*').test(hop))) {
           const verdict = await this.#pause(id, request, type, control.signal, frame);
           if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
@@ -177,11 +184,12 @@ export class PageNetwork {
             }
           }
           let r;
+          wire = { bytes: 0, framing: 5 };
           try {
-            r = await fetch(request.url === hop ? bare : request.url, {
+            r = await fetching.run(wire, () => fetch(request.url === hop ? bare : request.url, {
               method: request.method, headers: request.headers, redirect: 'manual', signal: control.signal,
               body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
-            });
+            }));
           } catch (e) { return fail(errorText(e)); }
           const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
           for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
@@ -244,7 +252,7 @@ export class PageNetwork {
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), opaque: script && tainted && mode === 'no-cors' };
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
-        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: 17 + response.statusText.length + 2 + response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0) + (Number(get('content-length')) || bytes.length) });
+        else page.emit('Network', 'Network.loadingFinished', { requestId: id, timestamp: performance.now() / 1000, encodedDataLength: 17 + response.statusText.length + response.headers.reduce((n, [k, v]) => n + k.length + v.length + 4, 0) + (wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length) });
         return last;
       }
       return fail('net::ERR_TOO_MANY_REDIRECTS');
