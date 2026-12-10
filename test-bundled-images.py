@@ -153,3 +153,47 @@ cdp_start([page(b"/", b"<p>utf-8</p>"), asset,
            (b"script", b"/invalid.js", b"\xff")], okay=False)
 cdp_start([page(b"/", b"<p>utf-8</p>"), image(b"/malformed.ppm", ppm(2, 2, RED))], okay=False)
 print("CDP accepts RGB bytes without weakening document and script UTF-8 validation")
+
+# CSS sizing changes both paint and flow. A single explicit dimension keeps
+# the intrinsic ratio, and a clipped destination still samples both source rows.
+styled = b'''<style>img{width:4px} #tall {width:auto;height:3px}</style>
+<img src="/a.ppm"><img id="tall" src="/a.ppm">
+<div style="margin-left:775px"><img src="/a.ppm"></div>'''
+src = bundle([page(b"/index.html", styled), image(b"/a.ppm", pixels)], b"open /index.html")
+expected = bytearray(WHITE * (800 * 600))
+paint(expected, 24, 32, ((RED, RED, GREEN, GREEN), (RED, RED, GREEN, GREEN),
+                         (BLUE, BLUE, INK, INK), (BLUE, BLUE, INK, INK)))
+paint(expected, 24, 36, ((RED, GREEN, GREEN), (BLUE, INK, INK), (BLUE, INK, INK)))
+paint(expected, 799, 39, ((RED,), (RED,), (BLUE,), (BLUE,)))
+assert as_rgb(browse(src)) == expected
+assert png_rgb(browse(src, png=True)) == expected
+
+# Replaced block boxes use the same padding, border and auto margins as
+# normal blocks. Its inner pixels use the border-box content size.
+boxed = b'''<div style="width:24px"><img src="/a.ppm"
+style="box-sizing:border-box;width:10px;height:8px; padding:1px;
+border:2px solid #ff0000;margin:auto;background-color:#0000ff"></div>'''
+src = bundle([page(b"/index.html", boxed), image(b"/a.ppm", pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb, 30, 32) == WHITE and pixel(rgb, 31, 32) == RED
+assert pixel(rgb, 33, 34) == BLUE and pixel(rgb, 34, 35) == RED
+assert pixel(rgb, 36, 36) == INK and pixel(rgb, 41, 36) == WHITE
+
+# A 1-pixel asset cannot bypass the raster budget by scaling up repeatedly.
+src = bundle([page(b"/index.html",b'<img style="width:256px" src="/a.ppm">'
+                   b'<img src="/a.ppm">'), image(b"/a.ppm",other)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,279,287) == BLUE and pixel(rgb,24,288) == WHITE
+
+# Zero-size CSS preserves normal box handling, but never samples the raster.
+src = bundle([page(b"/index.html",b'<img style="width:0px" src="/a.ppm">'
+                   b'<img src="/a.ppm">'), image(b"/a.ppm",other)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,24,32) == BLUE and pixel(rgb,24,33) == WHITE
+# A max-width constrains the requested width before deriving auto height.
+src = bundle([page(b"/index.html",b'<img style="width:8px;max-width:6px" src="/a.ppm">'
+                   b'<img src="/a.ppm">'), image(b"/a.ppm",pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,29,37) == INK and pixel(rgb,30,37) == WHITE
+assert pixel(rgb,24,38) == RED and pixel(rgb,24,39) == BLUE
+print("Scaled images: exact aspect, source sampling, clipping, box paint and raster work budget")

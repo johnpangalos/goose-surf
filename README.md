@@ -389,12 +389,16 @@ payload bytes; a newline follows the payload. Images must use the exact
 `P6\nW H\n255\n` header and packed 8-bit RGB, with width and height in
 1–128. For example, `<img src="tiles/name.ppm">` in `/demo/page.html`
 reads only `/demo/tiles/name.ppm` from the bundle. This is a trusted,
-offline subset: intrinsic-sized block placement in PPM/PNG screenshots,
-no external fetch, no general image codecs, and no SVG image path.
+offline subset: block images use intrinsic size unless bounded pixel CSS
+width/height is supplied. An automatic axis retains the intrinsic ratio
+when only one axis is specified. The renderer samples the nearest RGB pixel;
+no external fetch, general image codecs, inline images, or SVG image path.
+Each paint charges the larger of the source and scaled pixel counts against
+the 65,536-pixel budget per render.
 
 The scripted offline CDP modes accept the same image frames in the
 single-root fixture. Screenshot, inline and streamed PDF output,
 `DOM.getBoxModel`, and pointer coordinates share their image-aware
 layout. HTML and script frames still require valid UTF-8. To test the
-image variant with the pinned Playwright package, pass `--images` to
-`tools/kitesurf-playwright.mjs` after the package directory.
+image variant with the pinned Playwright package, pass `--images` or
+`--scaled-images` to `tools/kitesurf-playwright.mjs` after the package directory.

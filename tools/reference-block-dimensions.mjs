@@ -153,7 +153,22 @@ try {
       margin:quad(...outside),width:border[2],height:border[3]},selector);
   }
   await limits.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, and six size-limit models.');
+  // The reference uses an inline, locally specified PNG with the PPM fixture's
+  // intrinsic dimensions. No image request or data URL is enabled in Kitesurf.
+  const tileSrc='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/xm5/gMAGwoECNv1EsEAAAAASUVORK5CYII=';
+  await page.setContent('<style>body{margin:0}img{display:block}</style>'
+    + '<img id="w" style="width:4px" src="'+tileSrc+'">'
+    + '<img id="h" style="height:3px" src="'+tileSrc+'">'
+    + '<div style="width:24px"><img id="boxed" style="width:10px;height:8px;'
+    + 'box-sizing:border-box;padding:1px;border:2px solid red;margin:auto" src="'+tileSrc+'"></div>'
+    + '<img id="capped" style="width:8px;max-width:6px" src="'+tileSrc+'">');
+  await page.evaluate(() => Promise.all(Array.from(document.images, image => image.decode())));
+  const imageRects = await page.locator('img').evaluateAll(nodes => nodes.map(node => {
+    const {x,y,width,height}=node.getBoundingClientRect();
+    return [x,y,width,height];
+  }));
+  assert.deepEqual(imageRects, [[0,0,4,4],[0,4,3,3],[7,7,10,8],[0,15,6,6]]);
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, six size-limit models, and four replaced-image rectangles.');
 } finally {
   await browser.close();
 }

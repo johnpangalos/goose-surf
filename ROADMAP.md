@@ -373,3 +373,15 @@ The Playwright image variant checks those outputs byte-for-byte, including
 an input shifted by the raster while the upstream script remains unchanged.
 General image decoding, inline sizing, SVG export and live resources are
 not included yet.
+
+
+### CSS sizing for bundled raster images
+
+Raster blocks now use bounded CSS width and height, an intrinsic ratio
+for a single explicit axis, and the same padding, border, horizontal
+margin and box-sizing calculations as normal-flow blocks. The renderer
+samples source pixel centers after scaling and clips to the viewport.
+The per-render work limit charges the larger of source and scaled pixel
+area. Native pixel regressions, Chrome geometry cases and an offline
+Playwright path cover scaling, shifted input hit-testing, and exact screenshots/PDFs.
+No percentage sizing, inline placement, other codecs or external fetching.

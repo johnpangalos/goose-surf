@@ -937,6 +937,8 @@ struct PaintOp {
     width: i64,
     literal: bool, // Text offset in the control value arena.
     control: i64, // Original fixture node, or -1 for non-controls.
+    raster_width: i64 = 0,
+    raster_height: i64 = 0,
 }
 fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
@@ -1065,16 +1067,12 @@ fn raster_id(bundle: const u8[:], images: const RasterRef[:], base: const u8[:],
     return -1;
 }
 
-fn paint_bundled_image(bundle: const u8[:], image: RasterRef, p: Paint&, st: Style, paint: PaintOp[>..]&, literals: u8[>..]&) -> Rectangle {
+fn paint_bundled_image(bundle: const u8[:], image: RasterRef, box: Rectangle, st: Style, paint: PaintOp[>..]&, literals: u8[>..]&) {
     let count = image.width*image.height;
-    let at = literals.len;
+    let offset = literals.len;
     literals.append(bundle[image.rgb_start..image.rgb_start+3*count]);
-    let top = p.y-st.size;
-    let box = Rectangle{p.left,top,image.width,image.height};
     // start == -2 marks a raster payload; end is its RGB arena offset.
-    paint.push(PaintOp{-2,at,box.x,box.y,st,box.height,box.width,true,-1});
-    p.y += image.height;
-    return box;
+    paint.push(PaintOp{-2,offset,box.x,box.y,st,box.height,box.width,true,-1,image.width,image.height});
 }
 
 recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], image_pixels: i64&) {
@@ -1120,27 +1118,38 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         bounds = c.bounds;
         st = c.st;
     }
+    var asset = -1;
+    var raster_width = 0;
+    var raster_height = 0;
     if eq(name,"img") {
         if n.src_start < 0 || images.len == 0 { return; }
-        let asset = raster_id(bundle,images,base,s[n.src_start..n.src_end]);
+        asset = raster_id(bundle,images,base,s[n.src_start..n.src_end]);
         if asset < 0 { return; }
         let image = images[asset];
-        let count = image.width*image.height;
-        if image_pixels+count > 65536 { return; }
-        image_pixels += count;
-        flush_word(paint,p,word);
-        if p.x != p.left { new_line(p,st.size); }
-        let frame = paint_bundled_image(bundle,image,p,st,paint,literals);
-        if box.node == id {
-            box.border = frame;
-            box.padding = frame;
-            box.content = frame;
-            box.margin = frame;
-            box.found = true;
+        let h_inset = if border_box { spacing.left.value+spacing.right.value+2*border_width } else { 0 };
+        let v_inset = if border_box { spacing.top.value+spacing.bottom.value+2*border_width } else { 0 };
+        raster_width = if width >= 0 { content_dimension(width,h_inset) } else { image.width };
+        raster_height = if height >= 0 { content_dimension(height,v_inset) } else { image.height };
+        // One explicit axis preserves the intrinsic ratio, rounded to whole pixels.
+        // When the explicit axis is constrained, derive from the constrained size.
+        if width < 0 && height >= 0 {
+            raster_height = clamp_content_dimension(raster_height,bounds.min_height.value,bounds.max_height.value,v_inset);
+            raster_width = (raster_height*image.width+image.height/2)/image.height;
         }
-        return;
+        raster_width = clamp_content_dimension(raster_width,bounds.min_width.value,bounds.max_width.value,h_inset);
+        if height < 0 { raster_height = (raster_width*image.height+image.width/2)/image.width; }
+        raster_height = clamp_content_dimension(raster_height,bounds.min_height.value,bounds.max_height.value,v_inset);
+        if raster_width > 0 && raster_height > 0 {
+            // Charge the larger footprint, bounding both copying and scaled paint work.
+            var count = image.width*image.height;
+            if raster_width*raster_height > count { count = raster_width*raster_height; }
+            if image_pixels+count > 65536 { return; }
+            image_pixels += count;
+        }
+        width = raster_width+h_inset;
+        height = raster_height+v_inset;
     }
-    let is_block = block_tag(name,display);
+    let is_block = asset >= 0 || block_tag(name,display);
     if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
     let parent_left = p.left;
     let parent_right = p.right;
@@ -1214,7 +1223,12 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var button = parent_button;
     if eq(name,"button") { button = id; }
     let text_slot = field_slot(text_edits,id);
-    if text_slot >= 0 {
+    if asset >= 0 {
+        if raster_width > 0 && raster_height > 0 {
+            let frame = Rectangle{p.left,p.y-st.size,raster_width,raster_height};
+            paint_bundled_image(bundle,images[asset],frame,st,paint,literals);
+        }
+    } else if text_slot >= 0 {
         let start = literals.len;
         let offset = 192*text_slot;
         literals.append(text_bytes[offset..offset+text_edits[text_slot].len]);
@@ -1465,7 +1479,10 @@ fn paint_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp
                 for dx in run.width {
                     let x = run.x+dx;
                     if x < 0 || x >= 800 { continue; }
-                    let source_offset = run.end+(dy*run.width+dx)*3;
+                    // Sample the source pixel nearest the destination pixel's center.
+                    let sx = (2*dx+1)*run.raster_width/(2*run.width);
+                    let sy = (2*dy+1)*run.raster_height/(2*run.height);
+                    let source_offset = run.end+(sy*run.raster_width+sx)*3;
                     let dest = (y*800+x)*3;
                     pixels[dest] = literals[source_offset];
                     pixels[dest+1] = literals[source_offset+1];
