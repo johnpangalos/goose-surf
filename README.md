@@ -35,6 +35,7 @@ the Node side: the WebSocket, targets, navigation, cookies and network access.
 ```sh
 python3 test-js-engine.py            # the JavaScript engine against Node
 python3 test-engine-offline.py       # native engine over pipes; no network host
+node test-engine-input.mjs          # native input over pipes, no network host
 node test/playwright-features.mjs    # needs playwright-core
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```

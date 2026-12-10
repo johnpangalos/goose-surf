@@ -9,7 +9,11 @@ l(BigInt.asUintN(64,-1n), BigInt.asIntN(8,255n), BigInt.asIntN(64,2n**63n), BigI
 l(Number(2n**53n+1n), Number(2n**1023n), Number(2n**1024n), Number(-12345678901234567890123n), parseInt('12n'), +(1n).toString());
 l((255n).toString(16), (-255n).toString(2), (10n**25n).toString(36), (1234567n).toLocaleString(), String(5n), `${6n}`, 'a'+7n);
 let x=5n; x++; l(x, x++, ++x, x--, -x); x**=3n; l(x); x<<=2n; l(x);
-for (const c of ['1n+1','+1n','Math.max(1n)','1n/0n','2n**-1n','BigInt(1.5)','BigInt("abc")','new BigInt(1)','JSON.stringify({a:1n})','1n>>>0n','BigInt(undefined)','BigInt(Symbol())','Number.prototype.valueOf.call(1n)']) try { l(c, eval(c)); } catch(e) { l(c, e.name, e.message); }
+for (const c of ['1n+1','+1n','Math.max(1n)','1n/0n','2n**-1n','BigInt(1.5)','BigInt("abc")','new BigInt(1)','JSON.stringify({a:1n})','1n>>>0n','BigInt(undefined)','BigInt(Symbol())','Number.prototype.valueOf.call(1n)']) try { l(c, eval(c)); } catch(e) {
+  // V8 versions disagree on the diagnostic text for negative exponents.
+  if (c === '2n**-1n') l(c, e.name);
+  else l(c, e.name, e.message);
+}
 const m=new Map([[1n,'a']]); l(m.get(1n), m.get(1), new Set([1n,1n,2n]).size, [1n,2n].includes(2n), [1n].indexOf(1n), Object.is(1n,1n));
 l(Object(1n)+1n, typeof Object(1n), 1n.constructor===BigInt, ({1n:2})[1], Object.prototype.toString.call(1n));
 l(10n**100n%(10n**9n+7n), (3n**500n)%(2n**61n-1n), 65536n*65536n-1n, 18446744073709551615n/4294967296n, (2n**128n-1n)/(2n**64n-1n), (2n**96n)/(2n**48n+1n));

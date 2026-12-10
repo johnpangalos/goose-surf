@@ -482,5 +482,10 @@ over stdin/stdout with a synthetic document and no network broker. It
 asserts DOM state after a JavaScript microtask, embedded PNG dimensions,
 standards/quirks/standards geometry on successive commits, and deterministic
 96×64 PNG, baseline JPEG, and lossless WebP screenshot outputs.
+`node test-engine-input.mjs` exercises forward and reverse keyboard focus,
+Unicode editing, and pointer activation through the native CDP pipe. It
+checks the exact changed paint pixel and a byte-identical screenshot after
+committing a fresh document. Optional pinned Playwright and Chrome paths
+compare the same input operations against Chromium without network loads.
 The added Node CDP network adapter is experimental; its presence does
 not satisfy the isolation or full upstream acceptance gates.
