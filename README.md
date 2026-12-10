@@ -357,7 +357,10 @@ offset; box quads, pointer coordinates, PNGs, and viewport PDFs use the
 current viewport. A new navigation resets it. Nested scrolling, horizontal
 scroll, wheel listeners and full-page snapshots are not supported. Run the
 Playwright smoke with `--scroll` to wheel to a below-fold form and submit it, or
-`--key-scroll` to check keyboard scrolling and focused text inputs.
+`--key-scroll` to check keyboard scrolling and focused text inputs. Tab and Shift+Tab
+also reveal offscreen form controls in the active tab: they center completely
+offscreen controls when space permits and scroll only enough for partially
+visible ones. The `--focus-scroll` smoke checks this and navigation reset.
 
 The opt-in `--cdp-tabs-fixture` uses the same bundle, with one pre-existing
 blank tab and room for one more. Browser auto-attach connects the default tab

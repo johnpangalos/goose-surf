@@ -466,3 +466,10 @@ Tab and Shift+Tab traverse the supported form controls in both directions.
 Hidden and disabled inputs are skipped; leaving either end clears focus
 instead of trapping it. Unmodified pointer and keyboard fixture commands
 keep their existing behavior.
+
+Tab and Shift+Tab now scroll the newly focused fixture control into view.
+The renderer centers fully offscreen controls where the root extent allows,
+and moves only as far as needed for partially visible controls. Native
+fixtures and Chrome verify the difference, including reverse traversal,
+page bounds, tab isolation, and layout after navigation. There is still no
+scroll animation or generic focus styling.

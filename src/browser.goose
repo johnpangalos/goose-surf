@@ -4324,6 +4324,45 @@ fn cdp_scroll_by(tab: CdpTab&, delta: i64, maximum: i64) {
     if tab.scroll_y > maximum { tab.scroll_y = maximum; }
     tab.pressed = 0;
 }
+fn cdp_control_top(run: PaintOp) -> i64 {
+    if run.start >= 0 { return run.y-run.height*11/14; }
+    return run.y;
+}
+fn cdp_reveal_focus(tab: CdpTab&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) {
+    if tab.focused <= 0 { return; }
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    var box = box_for(tab.focused);
+    let flow = cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let maximum = cdp_content_height(flow,paint[0..])-600;
+    var top = 0;
+    var bottom = 0;
+    var found = false;
+    if box.found && box.border.height > 0 {
+        top = box.border.y;
+        bottom = top+box.border.height;
+        found = true;
+    } else {
+        // Inline button geometry in the fixture consists of painted text.
+        for run in paint {
+            if run.control != tab.focused || run.style.invisible || run.height <= 0 { continue; }
+            let start = cdp_control_top(run);
+            let end = start+run.height;
+            if !found || start < top { top = start; }
+            if !found || end > bottom { bottom = end; }
+            found = true;
+        }
+    }
+    var offset = tab.scroll_y;
+    if offset > maximum { offset = maximum; }
+    if found {
+        let edge = offset+600;
+        if bottom <= offset || top >= edge { offset = top+(bottom-top)/2-300; }
+        else if top < offset && bottom <= edge { offset = top; }
+        else if bottom > edge && top >= offset { offset = bottom-600; }
+    }
+    if offset != tab.scroll_y { cdp_scroll_by(tab,offset-tab.scroll_y,maximum); }
+}
 fn cdp_scrolled_quad(out: u8[>..]&, rect: Rectangle, y: i64) {
     var viewport = rect;
     viewport.y -= y;
@@ -4361,8 +4400,7 @@ fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64, bundle: const u8[:], images: co
         i -= 1;
         let run = paint[i];
         if run.style.invisible || (run.start == -1 && run.control < 0) { continue; }
-        var top = run.y;
-        if run.start >= 0 { top -= run.height*11/14; }
+        let top = cdp_control_top(run);
         if x >= run.x && x < run.x+run.width && document_y >= top && document_y < top+run.height {
             if run.control > 0 && run.control < tab.original.len { return run.control; }
             return -1;
@@ -4861,6 +4899,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             }
             if key == 9 || key == 109 {
                 tab.focused = cdp_fixture_tab(html,tab.original[0..],tab.focused,key == 109);
+                cdp_reveal_focus(tab,bundle,images,base);
             }
             if key == 13 && tab.focused > 0 {
                 let n = tab.original[tab.focused];

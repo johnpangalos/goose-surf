@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll' || option==='--key-scroll' || option==='--visibility') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll|--key-scroll|--visibility]');
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll' || option==='--key-scroll' || option==='--visibility' || option==='--focus-scroll') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll|--key-scroll|--visibility|--focus-scroll]');
+const focusScroll = option==='--focus-scroll';
 const visibility = option==='--visibility';
 const aligned = option==='--aligned';
 const keyScroll = option==='--key-scroll';
 const scrolled = option==='--scroll' || keyScroll;
-const withImages = option!==undefined && !aligned && !scrolled && !visibility;
+const withImages = option!==undefined && !aligned && !scrolled && !visibility && !focusScroll;
 const scrollStep=640;
 const inlineImages = option==='--inline-images';
 const tileWidth = option==='--images' ? 2 : 4;
@@ -26,7 +27,7 @@ const pinnedHtml = await readFile(new URL('index.html',fixture));
 const tileStyle = inlineImages ? ' style="display:inline;width:4px;height:20px"' :
   option==='--scaled-images' ? ' style="width:4px"' : '';
 const imageTag='<img id="fixture-tile" src="images/tile.ppm"'+tileStyle+'>';
-const html = visibility ? await readFile(new URL('fixtures/visibility.html',root)) : scrolled ? Buffer.from(pinnedHtml.toString()
+const html = focusScroll ? await readFile(new URL('fixtures/focus-scroll.html',root)) : visibility ? await readFile(new URL('fixtures/visibility.html',root)) : scrolled ? Buffer.from(pinnedHtml.toString()
   .replace('<h1>','<div id="spacer" style="height:720px"></div><h1>')
   .replace('</body>','<div style="height:720px"></div></body>')) :
   aligned ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">','<form id="new-todo" style="display:block;width:700px;text-align:right">')) :
@@ -195,7 +196,8 @@ try {
   assert.equal(second.url(),'http://fixture.test/');
   assert.equal(initial.url(),'about:blank');
   const observer=await context.newCDPSession(second);
-  if (visibility) await verifyVisibility(second,observer);
+  if (focusScroll) await verifyFocusScroll(context, initial, second, observer);
+  else if (visibility) await verifyVisibility(second,observer);
   else if (keyScroll) await verifyKeyboardScroll(second,observer);
   else await verifyBrowserFlow(context, initial, second, observer);
 } catch (error) {
@@ -507,4 +509,47 @@ async function verifyVisibility(page, observer) {
   assert.equal(await value('#tail'),'Tail last');
   await page.close();
   console.log('Playwright verified hidden input geometry, forward/reverse Tab order, hidden and disabled skips, and pointer focus.');
+}
+
+
+async function verifyFocusScroll(context, sibling, page, observer) {
+  await sibling.goto('http://fixture.test/',{timeout:5000});
+  const other=await context.newCDPSession(sibling);
+  const {root}=await observer.send('DOM.getDocument',{depth:0});
+  const {nodeId}=await observer.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#middle'});
+  const metrics=(session=observer)=>session.send('Page.getLayoutMetrics');
+  const pos=async(session=observer)=>(await metrics(session)).cssLayoutViewport.pageY;
+  const box=async()=>(await observer.send('DOM.getBoxModel',{nodeId})).model;
+  const {data:before}=await observer.send('Page.captureScreenshot',{format:'png'});
+  const middle=await box();
+  const top=middle.border[1];
+  assert(top>=600);
+  await page.keyboard.press('Tab');
+  assert.equal(await pos(),0);
+  await page.keyboard.press('Tab');
+  const centered=await pos();
+  assert.equal(centered,top+middle.height/2-300);
+  assert.equal((await box()).border[1]+middle.height/2,300);
+  assert.equal(await pos(other),0,'focus scrolling stays inside the active tab');
+  const {data:after}=await observer.send('Page.captureScreenshot',{format:'png'});
+  assert.notEqual(after,before);
+  await page.keyboard.insertText('!');
+  const {result}=await observer.send('Runtime.evaluate',{expression:"document.querySelector('#middle').value",returnByValue:true});
+  assert.equal(result.value,'middle!');
+  await page.keyboard.press('Tab');
+  assert.equal(await pos(),(await metrics()).cssContentSize.height-600);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await pos(),centered);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await pos(),0);
+  await page.mouse.move(90,50);
+  await page.mouse.wheel(0,top-590);
+  assert.equal((await box()).border[1],590);
+  await page.keyboard.press('Tab');
+  assert.equal((await box()).border[5],600);
+  assert.equal(await pos(), top+middle.height-600);
+  await page.goto('http://fixture.test/',{timeout:5000});
+  assert.equal(await pos(),0);
+  await page.close();
+  console.log('Playwright verified focus scroll on Tab and Shift+Tab, partial visibility, native PNG change, independent tabs, and reset.');
 }
