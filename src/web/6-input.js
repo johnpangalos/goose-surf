@@ -33,7 +33,7 @@ K.reveal = (n, o) => {
     const w = isRoot ? G.innerWidth : m[0], h = isRoot ? G.innerHeight : m[1];
     if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) continue;
     const dx = alignTo(inline, r[0], r[0] + r[2], vx, vx + w), dy = alignTo(block, r[1], r[1] + r[3], vy, vy + h);
-    if (dx || dy) K.scroll(p, m[7] + dx, m[6] + dy);
+    if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
   }
 };
 
@@ -404,7 +404,7 @@ K.mouse = p => {
       const root = n === document.documentElement, m = $.metrics(n);
       if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
       if (!root && ((dy > 0 && m[6] + m[1] >= m[5] - 1) || (dy < 0 && m[6] <= 0)) && !dx) continue;
-      K.scroll(n, m[7] + dx, m[6] + dy);
+      if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(n, m[7] + dx, m[6] + dy);
       break;
     }
   }

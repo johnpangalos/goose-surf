@@ -95,6 +95,7 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     let msg = parse_line(es, line);
     let t = param_str(es, msg, "t");
     if t < 0 { return; }
+    hook0(es, "wake");
     if str_eq_ascii(es, t, "cdp") {
         let m = param_str(es, msg, "method");
         let id = param_num(es, msg, "id", 0.0) as! i64;

@@ -200,6 +200,7 @@ const NK_DOCUMENT: i64 = 9;
 const NK_DOCTYPE: i64 = 10;
 const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
+struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct DNode {
     kind: i64,
     name: i64 = -1,      // atom: local name
@@ -404,6 +405,14 @@ root struct Es {
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
     shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
+    css_motion: bool = false,  // some style animates or transitions
+    css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> declarations of its running animations
+    css_moving: i64[>..] = [],              // elements with an animation-name
+    css_slot: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> its place in css_base
+    css_base: CVal[>..] = [],               // styles before animations, to see transitions by
+    css_held: bool[>..] = [],               // whether a place holds a style
+    css_moves: CssMove[>..] = [],           // values that changed under a transition
     quirk_top: bool = false,  // inside quirks mode's body top margin
     quirks: bool = false,     // the document has no doctype
     adopted: i64 = -1,          // text of the adopted style sheets

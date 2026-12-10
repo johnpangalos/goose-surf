@@ -168,6 +168,10 @@ fn web_init(es: Es&) {
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
     web_fn(es, o, "media", 1457);
+    web_fn(es, o, "motion", 1476);
+    web_fn(es, o, "animate", 1477);
+    web_fn(es, o, "keyframes", 1478);
+    web_fn(es, o, "longhands", 1479);
     web_fn(es, o, "innerText", 1458);
     web_fn(es, o, "supports", 1459);
     web_fn(es, o, "touch", 1460);

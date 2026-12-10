@@ -809,10 +809,57 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let n = hit_test(es, a0.n, a1.n);
         return v_node(es, n), true;
     }
+    if id == 1476 {
+        // motion(): [elements with animations, changes as element, property, old, new ...]
+        if !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
+        style_update(es);
+        if !es.css_motion { return v_null(), true; }
+        let o = array_new(es);
+        let els = array_new(es);
+        for i in es.css_moving.len { let w = v_node(es, es.css_moving[i]); el_push(es, els, w); }
+        let moves = array_new(es);
+        for i in es.css_moves.len {
+            let c = es.css_moves[i];
+            let w = v_node(es, c.node);
+            el_push(es, moves, w);
+            el_push(es, moves, v_str(es.css_names[c.prop]));
+            el_push(es, moves, v_str(c.was));
+            el_push(es, moves, v_str(c.now));
+        }
+        es.css_moves.clear();
+        el_push(es, o, v_obj(els));
+        el_push(es, o, v_obj(moves));
+        return v_obj(o), true;
+    }
+    if id == 1478 {
+        // keyframes(name): the rule's body, or null
+        let s = web_str(es, a0);
+        let nm = intern(es, s);
+        let body = dict_or(es.keyframes, nm, -1);
+        if body < 0 { return v_null(), true; }
+        return v_str(body), true;
+    }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
     if id == 1450 { let r = node_rect(es, n); return rect_array(es, r.x, r.y, r.w, r.h), true; }
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
+    if id == 1477 {
+        // animate(element, declarations or null): what its animations say now
+        if a1.k == VK_STR { es.css_over.insert(n, a1.r); } else { es.css_over.remove(n); }
+        es.css_motion = true;
+        dom_touch(es);
+        return v_undef(), true;
+    }
+    if id == 1479 {
+        // longhands(element, declarations): [property, computed value, ...]
+        let s = web_str(es, a1);
+        let k = style_values(es, n, s);
+        let o = array_new(es);
+        let m = es.css_moves.len - k;
+        for i in m..es.css_moves.len { let c = es.css_moves[i]; el_push(es, o, v_str(es.css_names[c.prop])); el_push(es, o, v_str(c.was)); }
+        es.css_moves.resize(m);
+        return v_obj(o), true;
+    }
     if id == 1452 {
         let name = web_str(es, a1);
         var pe: i64 = -1;

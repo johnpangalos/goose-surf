@@ -195,7 +195,6 @@ const DocumentOrShadow = {
   elementFromPoint(x, y) { return K.hitTest(x, y); },
   elementsFromPoint(x, y) { const out = []; let e = K.hitTest(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
   getSelection() { return G.getSelection(); },
-  getAnimations() { return []; },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
   get styleSheets() { return styleSheetsOf(this); },
@@ -436,8 +435,6 @@ class Element extends Node {
   scrollIntoView(opts) { K.reveal(this, opts); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
-  animate() { return { cancel() {}, finish() {}, play() {}, pause() {}, finished: Promise.resolve(), playState: 'finished', addEventListener() {}, onfinish: null }; }
-  getAnimations() { return []; }
   setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; }
   requestFullscreen() { return Promise.reject(new TypeError('fullscreen is not supported')); }
   computedStyleMap() { const el = this; return { get(p) { return $.style(el, p); } }; }

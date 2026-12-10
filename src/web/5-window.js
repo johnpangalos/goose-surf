@@ -90,7 +90,7 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo) {
 });
 const raf = new Map();
 let rafSeq = 0;
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) try { f(t); } catch (e) { report(e); } }, 16); } return id; });
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) try { f(t); } catch (e) { report(e); } }, 16); } return id; });
 expose('cancelAnimationFrame', id => { raf.delete(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
