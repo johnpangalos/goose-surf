@@ -340,8 +340,11 @@ or activate painted button text. Coordinates are integer pixels within the
 The same mode accepts read-only CDP `Runtime.evaluate` for a small expression
 grammar: `document.querySelector("...").textContent`, plain-input `.value`,
 and `document.querySelectorAll("...").length`. Optional chaining is supported
-on the single-node read. Results are scalars; no remote objects, statements,
-automatic Playwright locators, live websites, or WebSocket server.
+on the single-node read. A bare `document.querySelector("...")` with
+`returnByValue` omitted or false returns a scoped element handle (or null);
+use `DOM.requestNode`, `DOM.getBoxModel`, and `Runtime.releaseObject` with it.
+No general JS objects, statements, automatic Playwright locators, live
+websites, or WebSocket server.
 
 ## Verification
 

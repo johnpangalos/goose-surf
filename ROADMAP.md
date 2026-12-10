@@ -299,3 +299,9 @@ group aliases, cross-session sharing, JavaScript values, method calls,
 or arbitrary execution. Chrome reference verifies real protocol
 round trips; actual Playwright uses the handle to locate the input
 before clicking, releases it, and completes the offline todo fixture.
+
+The same scoped handles can be returned from a bare read-only
+`document.querySelector(...)` through `Runtime.evaluate`. The two-tab mode
+returns null when no element matches and does not serialize nodes by value
+or execute JavaScript. Playwright uses the returned handle to read the
+input box and click the unchanged upstream todo form.

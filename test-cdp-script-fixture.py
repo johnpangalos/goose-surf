@@ -411,7 +411,9 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
     c.call("Runtime.evaluate",{"expression":"document.querySelector('#title').value","contextId":999},code=-32602)
     for invalid in (
         "document.cookie",
-        "document.querySelector('#title')",
+        "document.querySelector('#title').remove()",
+        "document.querySelector('#title');",
+        "document.querySelectorAll('#title')",
         "document.querySelectorAll('#todos li').length + 1",
         "document.querySelector('input[type^=text]').value",
         "document.querySelector('#title').value = 'Injected'",
@@ -578,17 +580,27 @@ with Fixture(source=padded, tabs=True) as c:
     c.navigate()
     node, = c.query("#pad-wrap")
     c.call("DOM.resolveNode",{"nodeId":node,"executionContextId":123},code=-32602)
-    handles = [c.call("DOM.resolveNode", {"nodeId":node})["object"] for _ in range(8)]
+    expression = " document . querySelector( '#pad-wrap' ) "
+    evaluate = lambda **params: c.call("Runtime.evaluate", {"expression":expression, **params})["result"]
+    c.call("Runtime.evaluate",{"expression":expression,"returnByValue":True},code=-32601)
+    c.call("Runtime.evaluate",{"expression":expression,"returnByValue":"false"},code=-32602)
+    c.call("Runtime.evaluate",{"expression":expression,"objectGroup":"other"},code=-32602)
+    assert c.call("Runtime.evaluate",{"expression":"document.querySelector('#absent')"})["result"] == {
+        "type":"object","subtype":"null","value":None}
+    handles = [evaluate(returnByValue=False)] + [
+        c.call("DOM.resolveNode", {"nodeId":node})["object"] for _ in range(7)]
     ids = [h["objectId"] for h in handles]
     assert len(set(ids)) == 8
     assert all(h["type"] == "object" and h["subtype"] == "node" for h in handles)
     c.call("DOM.resolveNode",{"nodeId":node},code=-32000)
+    c.call("Runtime.evaluate",{"expression":expression},code=-32000)
+    assert c.call("Runtime.evaluate",{"expression":"document.querySelector('#absent')"})["result"]["value"] is None
     model = c.call("DOM.getBoxModel",{"nodeId":node})
     assert c.call("DOM.getBoxModel",{"objectId":ids[0]}) == model
     assert c.call("DOM.requestNode",{"objectId":ids[0]}) == {"nodeId":node}
     c.call("Runtime.releaseObject",{"objectId":ids[0]})
     c.call("DOM.requestNode",{"objectId":ids[0]},code=-32000)
-    reused = c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"]
+    reused = evaluate()["objectId"]
     assert reused not in ids
     c.sess = None
     browser_observer = c.call("Target.attachToBrowserTarget")["sessionId"]
@@ -596,7 +608,7 @@ with Fixture(source=padded, tabs=True) as c:
     inspector = c.call("Target.attachToTarget",{"targetId":p1["targetInfo"]["targetId"],"flatten":True})["sessionId"]
     c.sess = inspector
     c.call("DOM.requestNode",{"objectId":reused},code=-32000)
-    observer_ids = [c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"] for _ in range(8)]
+    observer_ids = [evaluate()["objectId"] for _ in range(8)]
     assert c.call("DOM.requestNode",{"objectId":observer_ids[0]}) == {"nodeId":node}
     c.sess = p1["sessionId"]
     c.call("Runtime.releaseObject",{"objectId":observer_ids[0]},code=-32000)

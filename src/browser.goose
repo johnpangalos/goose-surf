@@ -3723,7 +3723,7 @@ fn cdp_eval_text(html: const u8[:], tree: const Node[:], scope: i64, result: u8[
     }
     return true;
 }
-fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) -> i64 {
+fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, by_value: bool, result: u8[>..]&, node: i64&) -> i64 {
     var p = 0;
     if !cdp_eval_token(expression,p,"document") || !cdp_eval_token(expression,p,".") { return 0; }
     let all = cdp_eval_token(expression,p,"querySelectorAll");
@@ -3731,12 +3731,13 @@ fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) ->
     var selector: u8[>..] = [];
     if !cdp_eval_token(expression,p,"(") || !cdp_eval_selector(expression,p,selector) ||
        !cdp_eval_token(expression,p,")") { return 0; }
-    let optional = !all && cdp_eval_token(expression,p,"?.");
-    if !optional && !cdp_eval_token(expression,p,".") { return 0; }
+    let raw = !all && !by_value && blank(expression,p,expression.len) == expression.len;
+    let optional = !raw && !all && cdp_eval_token(expression,p,"?.");
+    if !raw && !optional && !cdp_eval_token(expression,p,".") { return 0; }
     var value = false;
     if all {
         if !cdp_eval_token(expression,p,"length") { return 0; }
-    } else {
+    } else if !raw {
         value = cdp_eval_token(expression,p,"value");
         if !value && !cdp_eval_token(expression,p,"textContent") { return 0; }
     }
@@ -3753,7 +3754,10 @@ fn cdp_eval_readonly(expression: const u8[:], tab: CdpTab&, result: u8[>..]&) ->
         }
         i = cdp_dom_next(tab.tree[0..],0,i);
     }
-    if all {
+    if raw {
+        if matched >= 0 { node = matched; return 2; }
+        result.append("{\"result\":{\"type\":\"object\",\"subtype\":\"null\",\"value\":null}}");
+    } else if all {
         result.append("{\"result\":{\"type\":\"number\",\"value\":");
         number(result,count);
         result.append("}}");
@@ -3854,7 +3858,7 @@ fn cdp_drop_handles(tab: CdpTab&, owner: i64) {
         if tab.handles[i].owner == owner { tab.handles[i].owner = 0; }
     }
 }
-fn cdp_resolve_node(id: i64, sess: const u8[:], tab: CdpTab&, owner: i64, node: i64) {
+fn cdp_resolve_node(id: i64, sess: const u8[:], tab: CdpTab&, owner: i64, node: i64, evaluation: bool) {
     var mine = 0;
     var free = -1;
     for i in tab.handles.len {
@@ -3870,7 +3874,9 @@ fn cdp_resolve_node(id: i64, sess: const u8[:], tab: CdpTab&, owner: i64, node: 
     var name: u8[>..] = [];
     cdp_handle_name(handle,name);
     var out: u8[>..] = [];
-    out.append("{\"object\":{\"type\":\"object\",\"subtype\":\"node\",\"objectId\":");
+    if evaluation { out.append("{\"result\":"); }
+    else { out.append("{\"object\":"); }
+    out.append("{\"type\":\"object\",\"subtype\":\"node\",\"objectId\":");
     fixture_quote(out,name[0..]);
     out.append("}}");
     cdp_ok(id,sess,out[0..]);
@@ -3970,16 +3976,22 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         if !cdp_string(params,cdp_field(pf,pn,"expression"),expression) {
             cdp_error(id,sess,32602,"Invalid fixture expression"); return;
         }
+        var by_value = false;
         for f in pf {
             let k = pn[f.key_start..f.key_end];
             if exact(k,"expression") { continue; }
-            if exact(k,"returnByValue") && cdp_flag(params,f) == 1 { continue; }
+            if exact(k,"returnByValue") && cdp_flag(params,f) >= 0 {
+                by_value = cdp_flag(params,f) == 1;
+                continue;
+            }
             if exact(k,"contextId") && cdp_id_value(params,f) == target.serial*256+target.navigation+1 { continue; }
             cdp_error(id,sess,32602,"Unsupported fixture evaluation parameter"); return;
         }
         if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
         var result: u8[>..] = [];
-        let status = cdp_eval_readonly(expression[0..],tab,result);
+        var node = -1;
+        let status = cdp_eval_readonly(expression[0..],tab,by_value,result,node);
+        if status == 2 { cdp_resolve_node(id,sess,tab,owner,node,true); return; }
         if status == 0 { cdp_error(id,sess,32601,"Unsupported read-only fixture expression"); return; }
         if status < 0 { cdp_error(id,sess,32000,"Unavailable or oversized fixture value"); return; }
         cdp_ok(id,sess,result[0..]);
@@ -4161,7 +4173,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         if node <= 0 || node >= tab.tree.len || tab.tree[node].kind != 1 {
             cdp_error(id,sess,32000,"Unknown fixture node"); return;
         }
-        if exact(m,"DOM.resolveNode") { cdp_resolve_node(id,sess,tab,owner,node); }
+        if exact(m,"DOM.resolveNode") { cdp_resolve_node(id,sess,tab,owner,node,false); }
         else { cdp_box_model(id,sess,tab,node); }
     } else if exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") {
         let object = cdp_field(pf,pn,"objectId");
