@@ -276,7 +276,7 @@ class Document extends Node {
   get compatMode() { return this.doctype ? 'CSS1Compat' : 'BackCompat'; } get characterSet() { return 'UTF-8'; } get charset() { return 'UTF-8'; } get inputEncoding() { return 'UTF-8'; } get contentType() { return 'text/html'; }
   get defaultView() { return this === G.document ? G : null; } get hidden() { return false; } get visibilityState() { return 'visible'; } get lastModified() { return ''; } get fullscreenElement() { return null; } get pointerLockElement() { return null; }
   get activeElement() { let a = $.focus(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
-  get scrollingElement() { return this.documentElement; }
+  get scrollingElement() { return this.doctype ? this.documentElement : this.body; }
   get implementation() { return { createHTMLDocument(t) { const d = new Document(); Object.setPrototypeOf(d, HTMLDocument.prototype); $.parse(d, null, `<!doctype html><html><head>${t === undefined ? '' : '<title></title>'}</head><body></body></html>`); if (t !== undefined) d.title = t; return d; }, createDocument() { return new Document(); }, createDocumentType() { return null; }, hasFeature() { return true; } }; }
   get forms() { return collection($.query(this, 'form', true)); } get images() { return collection($.query(this, 'img', true)); } get links() { return collection($.query(this, 'a[href],area[href]', true)); } get scripts() { return collection($.query(this, 'script', true)); } get all() { return collection($.query(this, '*', true)); } get anchors() { return collection($.query(this, 'a[name]', true)); }
   get currentScript() { return K.currentScript || null; }

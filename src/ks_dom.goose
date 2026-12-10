@@ -3,6 +3,8 @@ import es_vm;
 
 var A_HTML: i64 = -1; var A_HEAD: i64 = -1; var A_BODY: i64 = -1; var A_TITLE: i64 = -1;
 var A_SCRIPT: i64 = -1; var A_STYLE: i64 = -1; var A_TEMPLATE: i64 = -1; var A_TEXTAREA: i64 = -1;
+var A_H1: i64 = -1; var A_H2: i64 = -1; var A_H3: i64 = -1; var A_H4: i64 = -1; var A_H5: i64 = -1; var A_H6: i64 = -1;
+var A_DL: i64 = -1; var A_BLOCKQUOTE: i64 = -1;
 var A_P: i64 = -1; var A_LI: i64 = -1; var A_BR: i64 = -1; var A_INPUT_TAG: i64 = -1;
 var A_ID: i64 = -1; var A_CLASS: i64 = -1; var A_TYPE: i64 = -1; var A_OPTION: i64 = -1;
 var A_SELECT: i64 = -1; var A_BUTTON: i64 = -1; var A_A: i64 = -1; var A_HREF: i64 = -1;
@@ -23,6 +25,8 @@ var A_START_ATTR: i64 = -1; var A_VALUE_ATTR: i64 = -1; var A_NAME_ATTR: i64 = -
 fn dom_init(es: Es&) {
     A_HTML = atom(es, "html"); A_HEAD = atom(es, "head"); A_BODY = atom(es, "body"); A_TITLE = atom(es, "title");
     A_SCRIPT = atom(es, "script"); A_STYLE = atom(es, "style"); A_TEMPLATE = atom(es, "template"); A_TEXTAREA = atom(es, "textarea");
+    A_H1 = atom(es, "h1"); A_H2 = atom(es, "h2"); A_H3 = atom(es, "h3"); A_H4 = atom(es, "h4"); A_H5 = atom(es, "h5"); A_H6 = atom(es, "h6");
+    A_DL = atom(es, "dl"); A_BLOCKQUOTE = atom(es, "blockquote");
     A_P = atom(es, "p"); A_LI = atom(es, "li"); A_BR = atom(es, "br"); A_INPUT_TAG = atom(es, "input");
     A_ID = atom(es, "id"); A_CLASS = atom(es, "class"); A_TYPE = atom(es, "type"); A_OPTION = atom(es, "option");
     A_SELECT = atom(es, "select"); A_BUTTON = atom(es, "button"); A_A = atom(es, "a"); A_HREF = atom(es, "href");

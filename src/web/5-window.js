@@ -307,6 +307,19 @@ const imageSource = n => {
 };
 const images = new Map(); // URL -> [image, width, height]
 const decoded = (url, bytes) => { if (!images.has(url)) images.set(url, $.decodeImage(bytes || '', -1)); return images.get(url); };
+// A document loads each image URL once.
+const imageLoads = new Map(); // URL -> {result} or {waiting: [callbacks]}
+const loadImage = (url, cb) => {
+  const l = imageLoads.get(url);
+  if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
+  if (l) { l.waiting.push(cb); return; }
+  const load = { result: null, waiting: [cb] };
+  imageLoads.set(url, load);
+  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
+    if (r.error) imageLoads.delete(url); else { decoded(url, r.body); load.result = r; }
+    for (const f of load.waiting) f(r);
+  });
+};
 const sizeOfSVG = s => {
   const t = (/<svg\b[^>]*>/.exec((s || '').slice(0, 4096)) || [])[0];
   if (!t) return null;
@@ -321,7 +334,7 @@ K.image = n => {
   try { url = new URL(s, K.baseURL()).href; } catch { return; }
   const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
   K.pending++;
-  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
+  loadImage(url, r => {
     K.settle();
     if (n[imageInfo] !== info) return;
     info.done = true;

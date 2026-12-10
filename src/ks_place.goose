@@ -517,10 +517,18 @@ fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     if !clips_content(es, b) || x.kind == BX_REPL { return 0.0, 0.0; }
     return max(0.0, x.sw - (x.w - x.bl - x.br)), max(0.0, x.sh - (x.h - x.bt - x.bb));
 }
+// The element standing for the viewport's scrolling: body in quirks mode.
+fn scroll_node(es: Es&) -> i64 {
+    let h = doc_element(es);
+    if !es.quirks || h < 0 { return h; }
+    var c = es.nodes[h].first;
+    while c >= 0 { if es.nodes[c].name == A_BODY { return c; } c = es.nodes[c].next; }
+    return -1;
+}
 fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     layout_update(es);
     if n < 0 { return false; }
-    if n == doc_element(es) {
+    if n == es.doc || n == scroll_node(es) {
         let nx = max(0.0, min(x, es.doc_w - es.vw));
         let ny = max(0.0, min(y, es.doc_h - es.vh));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
@@ -815,7 +823,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         layout_update(es);
         let o = array_new(es);
         let b = es.nodes[n].box;
-        if n == doc_element(es) {
+        if n == scroll_node(es) {
             el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
             el_push(es, o, v_num(es.doc_w)); el_push(es, o, v_num(es.doc_h)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.doc_sx));
             return v_obj(o), true;
@@ -826,7 +834,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let ch = x.h - x.bt - x.bb;
         var sw = x.sw;
         var sh = x.sh;
-        if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = content_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
+        if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
+        else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = content_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
         el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
         return v_obj(o), true;

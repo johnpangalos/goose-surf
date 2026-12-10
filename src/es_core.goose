@@ -404,6 +404,8 @@ root struct Es {
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
     shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    quirk_top: bool = false,  // inside quirks mode's body top margin
+    quirks: bool = false,     // the document has no doctype
     adopted: i64 = -1,          // text of the adopted style sheets
     img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
     vw: f64 = 1280.0,

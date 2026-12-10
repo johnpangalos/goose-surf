@@ -2,9 +2,8 @@
 K.hitTest = (x, y) => (x < 0 || y < 0 || x >= G.innerWidth || y >= G.innerHeight ? null : $.hit(+x, +y));
 const scrollPending = new Set();
 K.scroll = (n, x, y) => {
-  const isDoc = $.kind(n) === 9 || n === document.documentElement;
-  const t = isDoc ? document.documentElement : n;
-  if (!t) return;
+  const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
+  const t = isDoc ? document : n;
   if ($.scrollTo(t, +x || 0, +y || 0)) {
     const ev = isDoc ? document : n;
     if (!scrollPending.has(ev)) { scrollPending.add(ev); setTimeout(() => { scrollPending.delete(ev); fireSimple(ev, 'scroll', isDoc); fireSimple(ev, 'scrollend', isDoc); K.frame(); }, 0); }

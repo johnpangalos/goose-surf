@@ -24,8 +24,13 @@ const report = join(out, 'report.json');
 const files = specs.filter(s => !words.length || words.some(w => s.file.includes(w) || w.startsWith(s.file))).map(s => s.file);
 const titles = words.filter(w => w.includes('::')).map(w => w.split('::')[1].replaceAll(' › ', ' '));
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Screenshots are compared with Chromium's own, and never saved as the truth.
+const config = join(out, 'config.ts');
+writeFileSync(config, `import base from ${JSON.stringify(join(playwright, 'tests/kitesurf/playwright.config.ts'))};
+export default { ...base, snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}-chromium{ext}', updateSnapshots: 'none' };
+`);
 const run = spawn(process.execPath, [
-  join(playwright, 'packages/playwright/cli.js'), 'test', '--config=' + join(playwright, 'tests/kitesurf/playwright.config.ts'),
+  join(playwright, 'packages/playwright/cli.js'), 'test', '--config=' + config,
   '--workers=' + (process.env.WORKERS ?? 10), '--timeout=' + (process.env.TIMEOUT ?? 10000),
   ...(titles.length ? ['--grep', titles.map(escape).join('|')] : []), ...files.map(f => '/' + escape(f) + '$'),
 ], { cwd: out, stdio: ['ignore', flags.includes('--verbose') ? 'inherit' : 'ignore', 'inherit'], env: { ...process.env, PWPAGE_IMPL: 'kitesurf', KITESURF_WS: endpoint, PWTEST_JSON_OUTPUT: report, CI: '' } });

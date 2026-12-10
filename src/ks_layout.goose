@@ -44,6 +44,9 @@ fn layout_update(es: Es&) {
     es.root_box = -1;
     for i in es.nodes.len { es.nodes[i].box = -1; }
     let h = doc_element(es);
+    es.quirks = true;
+    var k = es.nodes[es.doc].first;
+    while k >= 0 { if es.nodes[k].kind == NK_DOCTYPE { es.quirks = false; } k = es.nodes[k].next; }
     es.doc_w = es.vw;
     es.doc_h = es.vh;
     if h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
@@ -712,16 +715,35 @@ fn top_collapses(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     return x.kind == BX_BLOCK && x.pt == 0.0 && x.bt == 0.0 && !is_bfc(es, b);
 }
+fn quirk_body(es: const Es&, b: i64) -> bool {
+    let n = es.boxes[b].node;
+    return n >= 0 && !es.boxes[b].anon && es.nodes[n].name == A_BODY && es.boxes[b].parent == es.root_box;
+}
+// A default margin of the kind quirks mode drops at the top of body.
+fn quirk_margin(es: Es&, b: i64, m: f64) -> bool {
+    let n = es.boxes[b].node;
+    if n < 0 || es.boxes[b].anon || m <= 0.0 || es.nodes[n].ns != 0 { return false; }
+    let k = es.nodes[n].name;
+    var em = 1.0;
+    if k == A_H1 { em = 0.67; } else if k == A_H2 { em = 0.83; } else if k == A_H4 { em = 1.33; } else if k == A_H5 { em = 1.67; } else if k == A_H6 { em = 2.33; }
+    else if k != A_P && k != A_UL && k != A_OL && k != A_DL && k != A_PRE && k != A_H3 && k != A_BLOCKQUOTE { return false; }
+    return abs(m - em * s_fs(es, es.boxes[b].st)) < 0.02;
+}
 // The top margin of b once its first children's margins collapse into it.
 recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
-    let m = es.boxes[b].mt;
+    var m = es.boxes[b].mt;
+    if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
     if es.boxes[b].ifc || !top_collapses(es, b) { return m; }
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
     if clears(es, c) { return m; }
     box_edges(es, c, cbw);
-    return margin_join(m, collapsed_top(es, c, cbw));
+    let was = es.quirk_top;
+    if es.quirks && quirk_body(es, b) { es.quirk_top = true; }
+    let under = collapsed_top(es, c, cbw);
+    es.quirk_top = was;
+    return margin_join(m, under);
 }
 fn clears(es: const Es&, b: i64) -> bool { return !es.boxes[b].anon && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_CLEAR) != W_NONE; }
 
@@ -757,6 +779,15 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     }
     var ch = -1.0;
     if h >= 0.0 { ch = max(0.0, h - ve); }
+    else if x0.kind == BX_BLOCK && x0.anon { ch = cbh; }
+    else if es.quirks && x0.kind == BX_BLOCK && x0.out == 0 && !x0.inl {
+        // percentage heights look past auto-height blocks, up to the viewport
+        if x0.parent < 0 { ch = max(0.0, es.vh - x0.mt - x0.mb - ve); }
+        else if es.boxes[x0.parent].kind == BX_BLOCK {
+            ch = cbh;
+            if quirk_body(es, b) { ch = max(0.0, ch - x0.mt - x0.mb - ve); }
+        }
+    }
     // floats of a new formatting context start afresh
     let fm = es.fl_mark;
     let ox = es.bfc_x;
@@ -776,7 +807,19 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
         es.bfc_x = ox;
         es.bfc_y = oy;
     }
-    if h < 0.0 { h = clamp_h(es, b, content + ve, cbh); }
+    if h < 0.0 {
+        h = clamp_h(es, b, content + ve, cbh);
+        if es.quirks && x0.node >= 0 && !x0.anon && x0.out == 0 {
+            // html and body fill the viewport
+            let me = x0.node;
+            let top = doc_element(es);
+            if me == top { h = max(h, es.vh - x0.mt - x0.mb); }
+            else if es.nodes[me].name == A_BODY && es.nodes[me].parent == top {
+                let mt = collapsed_top(es, b, es.vw);
+                h = max(h, es.vh - mt - es.boxes[b].mbo);
+            }
+        }
+    }
     es.boxes[b].h = h;
     // a button centres its content
     if !x0.anon && x0.node >= 0 && es.nodes[x0.node].name == A_BUTTON && es.nodes[x0.node].ns == 0 && x0.kind == BX_BLOCK {
@@ -1151,6 +1194,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var a = strut_a;
         var d = strut_d;
         if blank { a = 0.0; d = 0.0; }
+        // in quirks mode only text gives a line the height of its block
+        var worded = true;
+        if es.quirks {
+            worded = false;
+            for j in p..e { let k = es.items[j].k; if k == IT_WORD || k == IT_BR && e - p == 1 { worded = true; } }
+            if !worded { a = 0.0; d = 0.0; }
+        }
         var tall = 0.0;
         var shift = 0.0;
         for j in om..es.opens.len { shift = es.opens[j].shift; }
@@ -1161,7 +1211,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 let s2 = shift + inl_shift(es, it.box);
                 es.opens.push(OpenI { box: it.box, x: shift, shift: s2 });
                 shift = s2;
-                if !blank { let ba, bd = inl_extent(es, es.boxes[it.box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+                if !blank && worded { let ba, bd = inl_extent(es, es.boxes[it.box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
             }
             else if it.k == IT_CLOSE {
                 if es.opens.len > om { es.opens.resize(es.opens.len - 1); }
@@ -1662,7 +1712,13 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, row: bo
             es.boxes[c].x = px + cx;
             es.boxes[c].y = py + cy;
         }
-        if es.boxes[b].b0 < 0.0 && es.boxes[c].b0 >= 0.0 { es.boxes[b].b0 = es.boxes[c].y + es.boxes[c].b0; es.boxes[b].b1 = es.boxes[b].b0; }
+        if es.boxes[b].b0 < 0.0 {
+            // the first item's baseline, or its bottom edge when it has none
+            var line = es.boxes[c].b0;
+            if line < 0.0 { line = es.boxes[c].h; }
+            es.boxes[b].b0 = es.boxes[c].y + line;
+            es.boxes[b].b1 = es.boxes[b].b0;
+        }
         pos += gap + step;
     }
 }
