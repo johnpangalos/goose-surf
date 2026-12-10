@@ -1,0 +1,97 @@
+// A dedicated worker: an engine process without a document, and a target of
+// its own for the clients of its page.
+import { Engine } from './engine.mjs';
+import { newId } from './common.mjs';
+
+const CONTEXT = 1;
+
+export class Worker {
+  id = newId();
+  sessions = new Map(); // sessionId -> Set of enabled domains
+  parents = new Map(); // sessionId -> session of the page that it hangs off
+  #frame;
+  #number;
+  #engine;
+  #waiting = new Set(); // sessions that have not let the script run yet
+  #script = null;
+  #closed = false;
+  #streams = new Map();
+
+  constructor(frame, { id, url, text, name, module }) {
+    Object.assign(this, { url, name, context: frame.page.context });
+    this.#frame = frame;
+    this.#number = id;
+    const { page } = frame;
+    this.#engine = new Engine(page.browser.program, page.browser.assets);
+    this.#engine.onevent = m => this.#event(m);
+    this.#engine.onexit = () => this.close();
+    this.#engine.commit({
+      url, html: '', ctx: CONTEXT, opts: { worker: { name }, userAgent: page.userAgent, origin: frame.origin },
+      metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
+    });
+    for (const session of page.autoAttach) this.#waiting.add(page.browser.attach(this, true, session));
+    this.#load(text, module);
+  }
+  get info() { return { targetId: this.id, type: 'worker', title: this.name || this.url, url: this.url, attached: this.sessions.size > 0, canAccessOpener: false, browserContextId: this.context.id }; }
+  async #load(text, module) {
+    if (typeof text !== 'string') {
+      const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
+      if (r.error || r.status >= 400) { this.#tell({ type: 'error', message: '' }); return; }
+      text = this.#frame.page.network.text(r);
+    }
+    this.#script = { text, module };
+    this.#run();
+  }
+  #run() {
+    if (!this.#script || this.#waiting.size || this.#closed) return;
+    this.#engine.fetched(-1, { run: this.#script });
+    this.#script = null;
+    for (const id of this.sessions.keys()) this.#frame.page.browser.send({ method: 'Inspector.workerScriptLoaded', params: {}, sessionId: id });
+  }
+  #tell(event) { if (!this.#frame.closed) this.#frame.engine?.fetched(-1, { worker: { id: this.#number, ...event } }); }
+  message(data) { if (!this.#closed) this.#engine.fetched(-1, { message: data }); }
+  emit(domain, method, params) {
+    for (const [id, domains] of this.sessions) if (domains.has(domain)) this.#frame.page.browser.send({ method, params, sessionId: id });
+  }
+  #event(m) {
+    if (m.event) {
+      this.emit(m.event.split('.')[0], m.event, m.params);
+      if (m.event === 'Runtime.exceptionThrown') this.#tell({ type: 'error', message: (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).split('\n')[0] });
+    } else if (m.post === 'fetch') this.#fetch(m.data);
+    else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
+    else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
+    else if (m.post === 'close') setImmediate(() => this.close());
+    else if (m.dialog) this.#engine.answerDialog(false, '');
+  }
+  async #fetch(data) {
+    const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };
+    tell(await this.#frame.page.network.loadForPage(this.#frame, data, { control: c => this.#streams.set(data.id, c), part: tell }));
+    this.#streams.delete(data.id);
+  }
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#engine.kill();
+    for (const c of this.#streams.values()) c.abort();
+    for (const id of [...this.sessions.keys()]) this.#frame.page.browser.detach(id);
+  }
+  detached(sessionId) {
+    if (this.#waiting.delete(sessionId)) this.#run();
+  }
+  async handle(method, p, sessionId) {
+    const domains = this.sessions.get(sessionId);
+    const [domain, name] = method.split('.');
+    if (method === 'Runtime.runIfWaitingForDebugger') { this.#waiting.delete(sessionId); this.#run(); return {}; }
+    if (name === 'enable') {
+      if (domain === 'Runtime' && !domains.has(domain)) {
+        this.#frame.page.browser.send({ method: 'Runtime.executionContextCreated', params: { context: { id: CONTEXT, origin: this.#frame.origin, name: '', uniqueId: `${this.id}.1`, auxData: { isDefault: true, type: 'worker' } } }, sessionId });
+      }
+      domains.add(domain);
+      return {};
+    }
+    if (name === 'disable') { domains.delete(domain); return {}; }
+    if (domain !== 'Runtime') return {};
+    const { uniqueContextId, ...rest } = p;
+    return this.#engine.call(method, rest);
+  }
+}

@@ -1,0 +1,492 @@
+// -------------------------------------------------------------- window
+K.readyState = 'loading';
+K.url = 'about:blank';
+K.origin = Date.now();
+K.now = () => Date.now() - K.origin;
+K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query(G.document, 'base[href]', false); if (b) try { return new URL($.attr(b, 'href'), own).href; } catch {} return own; };
+class Window extends EventTarget {}
+tag(Window, 'Window');
+Object.setPrototypeOf(G, Window.prototype);
+onHandlers(Window.prototype, [...ON, 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pageshow', 'message', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange', 'orientationchange']);
+const document = $.document();
+expose('document', document);
+for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
+// Elements are reachable from the global scope by id (and some by name).
+const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,iframe,embed,object)[name="${k}"]`, false); };
+Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
+const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
+const vp = () => $.viewport();
+getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
+getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => false);
+getter('event', () => K.currentEvent);
+getter('origin', () => G.location.origin); getter('isSecureContext', () => /^https:|^http:\/\/(localhost|127\.)/.test(K.url)); getter('frameElement', () => null); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
+expose('name', ''); expose('status', '');
+expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
+expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
+Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object.defineProperty(G.visualViewport, 'height', { get: () => vp()[1] });
+class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { G.fetch(u, { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
+tag(Navigator, 'Navigator');
+expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
+class PerformanceEntry {
+  constructor(name, entryType, startTime, duration, more) { for (const [k, v] of Object.entries({ name, entryType, startTime, duration, ...more })) Object.defineProperty(this, k, { value: v, enumerable: true, configurable: true }); }
+  toJSON() { return { ...this }; }
+}
+tag(PerformanceEntry, 'PerformanceEntry');
+for (const [n, ...f] of [['PerformanceMark'], ['PerformanceMeasure'], ['PerformanceResourceTiming'], ['PerformanceNavigationTiming']]) tag({ [n]: class extends PerformanceEntry {} }[n], n);
+let entries = [];
+const perfObservers = new Set();
+K.entry = (cls, ...a) => {
+  const e = new G[cls](...a);
+  entries.push(e);
+  for (const o of perfObservers) if (o._types.has(e.entryType)) { o._q.push(e); if (!o._due) { hide(o, '_due', true); setTimeout(() => { hide(o, '_due', false); const l = o.takeRecords(); if (l.length) try { o._cb.call(o, entryList(l), o); } catch (x) { report(x); } }, 0); } }
+  return e;
+};
+const entryList = l => ({ getEntries: () => l.slice(), getEntriesByType: t => l.filter(e => e.entryType === t), getEntriesByName: (n, t) => l.filter(e => e.name === n && (t === undefined || e.entryType === t)) });
+tag(class PerformanceObserver {
+  constructor(cb) { hide(this, '_cb', cb); hide(this, '_q', []); hide(this, '_types', new Set()); hide(this, '_due', false); }
+  static get supportedEntryTypes() { return ['mark', 'measure', 'navigation', 'resource']; }
+  observe(o = {}) { for (const t of o.entryTypes || [o.type]) this._types.add(t); perfObservers.add(this); if (o.buffered) { const l = entries.filter(e => this._types.has(e.entryType)); if (l.length) setTimeout(() => this._cb.call(this, entryList(l), this), 0); } }
+  disconnect() { perfObservers.delete(this); hide(this, '_q', []); } takeRecords() { const q = this._q; hide(this, '_q', []); return q; }
+}, 'PerformanceObserver');
+K.times = {}; // milestones of this document, in milliseconds after its start
+const TIMINGS = ['navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd'];
+class PerformanceTiming { toJSON() { const o = {}; for (const k of TIMINGS) o[k] = this[k]; return o; } }
+for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom|^load/.test(k) ? (k in K.times ? K.origin + K.times[k] : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
+tag(PerformanceTiming, 'PerformanceTiming');
+const navigationEntry = () => new G.PerformanceNavigationTiming(K.url, 'navigation', 0, K.times.loadEventEnd || 0, { initiatorType: 'navigation', type: 'navigate', redirectCount: 0, nextHopProtocol: 'http/1.1', unloadEventStart: 0, unloadEventEnd: 0, fetchStart: 0, requestStart: 0, responseStart: 0, responseEnd: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, ...Object.fromEntries(TIMINGS.filter(k => /^dom[CI]|^load/.test(k)).map(k => [k, K.times[k] || 0])) });
+const allEntries = () => [navigationEntry(), ...entries].sort((a, b) => a.startTime - b.startTime);
+class Performance extends EventTarget {
+  now() { return K.now(); }
+  mark(n, o = {}) { return K.entry('PerformanceMark', str(n), 'mark', o.startTime === undefined ? K.now() : o.startTime, 0, { detail: o.detail === undefined ? null : o.detail }); }
+  measure(n, a, b) {
+    const at = m => { if (typeof m === 'number') return m; const e = entries.filter(x => x.entryType === 'mark' && x.name === str(m)).pop(); if (e) return e.startTime; if (TIMINGS.includes(m)) return K.times[m] || 0; fail('SyntaxError', `Failed to execute 'measure' on 'Performance': The mark '${m}' does not exist.`); };
+    const o = a && typeof a === 'object' ? a : { start: a, end: b };
+    let s = o.start === undefined ? 0 : at(o.start), e = o.end === undefined ? K.now() : at(o.end);
+    if (o.duration !== undefined) { if (o.end === undefined) e = s + o.duration; else s = e - o.duration; }
+    return K.entry('PerformanceMeasure', str(n), 'measure', s, e - s, { detail: o.detail === undefined ? null : o.detail });
+  }
+  clearMarks(n) { entries = entries.filter(e => e.entryType !== 'mark' || (n !== undefined && e.name !== n)); } clearMeasures(n) { entries = entries.filter(e => e.entryType !== 'measure' || (n !== undefined && e.name !== n)); }
+  clearResourceTimings() { entries = entries.filter(e => e.entryType !== 'resource'); } setResourceTimingBufferSize() {}
+  getEntries() { return allEntries(); } getEntriesByType(t) { return allEntries().filter(e => e.entryType === t); } getEntriesByName(n, t) { return allEntries().filter(e => e.name === n && (t === undefined || e.entryType === t)); }
+  toJSON() { return { timeOrigin: this.timeOrigin, timing: this.timing.toJSON(), navigation: this.navigation.toJSON() }; }
+}
+getters(Performance.prototype, { timeOrigin: () => K.origin, timing: () => timingObject, navigation: () => navigationObject });
+const timingObject = new PerformanceTiming();
+const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
+tag(Performance, 'Performance');
+expose('performance', new Performance());
+let cryptoSeed = (Math.random() * 4294967296) >>> 0;
+const crypto = { getRandomValues(a) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 4294967296); return a; }, randomUUID() { const h = n => { let s = ''; for (let i = 0; i < n; i++) s += Math.floor(Math.random() * 16).toString(16); return s; }; return `${h(8)}-${h(4)}-4${h(3)}-${'89ab'[Math.floor(Math.random() * 4)]}${h(3)}-${h(12)}`; }, subtle: undefined };
+expose('crypto', crypto);
+expose('getSelection', () => theSelection);
+expose('getComputedStyle', function getComputedStyle(el, pseudo) {
+  if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
+  const pe = pseudo ? lc(pseudo).replace(/^:+/, '') : '';
+  const s = Object.create(CSSStyleDeclaration.prototype);
+  hide(s, SD, { map: () => new Map(), text: () => '', set() { fail('NoModificationAllowedError', 'These styles are computed, and therefore read-only.'); }, setText() {} });
+  hide(s, 'getPropertyValue', p => $.style(el, kebab(str(p)), pe));
+  return new Proxy(s, { get: (t, k) => (typeof k === 'symbol' || k === 'getPropertyValue' || (k in CSSStyleDeclaration.prototype) ? t[k] : $.style(el, kebab(k), pe)), has: () => true });
+});
+const raf = new Map();
+let rafSeq = 0;
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) try { f(t); } catch (e) { report(e); } }, 16); } return id; });
+expose('cancelAnimationFrame', id => { raf.delete(id); });
+expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
+expose('cancelIdleCallback', id => clearTimeout(id));
+expose('reportError', e => report(e));
+expose('postMessage', (d, o) => { setTimeout(() => fire(G, new MessageEvent('message', { data: structuredClone(d), origin: G.location.origin, source: G })), 0); });
+expose('alert', m => { $.dialog('alert', m === undefined ? '' : str(m), ''); });
+expose('confirm', m => $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
+expose('prompt', (m, d) => $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)));
+expose('print', () => {}); expose('stop', () => {}); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
+// Another page's window, as far as a page in another process can see it.
+const otherWindow = (id, url) => {
+  const w = new EventTarget();
+  Object.setPrototypeOf(w, Window.prototype);
+  const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
+  const go = u => tell('navigate', { url: new URL(str(u), K.baseURL()).href });
+  const loc = { get href() { return url; }, set href(v) { go(v); }, assign: go, replace: go, reload() { tell('reload'); }, toString() { return url; } };
+  Object.defineProperties(w, {
+    location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
+    close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
+    postMessage: { value(data, o) { const target = typeof o === 'string' ? o : (o && o.targetOrigin) || '/'; tell('message', { data: packValue(data), origin: G.location.origin, targetOrigin: target === '/' ? G.location.origin : target }); } },
+  });
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { value: w, configurable: true });
+  return w;
+};
+K.gone = new Set(); // windows that have closed
+const windows = new Map();
+const windowFor = (id, url) => { if (!windows.has(id)) windows.set(id, otherWindow(id, url)); return windows.get(id); };
+K.windowEvent = m => {
+  if (m.type === 'closed') { if (m.from) K.gone.add(m.from); }
+  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === G.location.origin)) fire(G, new MessageEvent('message', { data: unpackValue(m.data), origin: m.origin, source: m.from ? windowFor(m.from, '') : null }));
+};
+let windowSeq = 0;
+const named = new Map();
+expose('open', (u, t, f) => {
+  let url;
+  try { url = u === undefined || str(u) === '' ? 'about:blank' : new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${u}'.`); }
+  t = t === undefined ? '_blank' : str(t);
+  const noopener = /\bno(opener|referrer)\b/.test(str(f === undefined ? '' : f));
+  if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url); return G; }
+  if (t === '_top' || t === '_parent') { G[t.slice(1)].location = url; return G[t.slice(1)]; }
+  if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
+  if (K.frameNamed(t, url)) return K.frameWindow(K.frameNamed(t));
+  const id = `popup:${++windowSeq}`;
+  if (t !== '_blank' && t !== '') named.set(t, id);
+  $.post('open', JSON.stringify({ url, id: noopener ? 0 : windowSeq, noopener }));
+  return noopener ? null : windowFor(id, url);
+});
+expose('moveTo', () => {}); expose('resizeTo', () => {});
+const scrollArgs = (x, y) => (typeof x === 'object' && x ? [x.left, x.top] : [x, y]);
+expose('scrollTo', (x, y) => { const [l, t] = scrollArgs(x, y); K.scroll(document, l === undefined ? G.scrollX : +l, t === undefined ? G.scrollY : +t); }); expose('scroll', G.scrollTo);
+expose('scrollBy', (x, y) => { const [l, t] = scrollArgs(x, y); K.scroll(document, G.scrollX + (+l || 0), G.scrollY + (+t || 0)); });
+class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 'media', q); } get matches() { return $.media(this.media); } addListener(f) { this.addEventListener('change', f); } removeListener(f) { this.removeEventListener('change', f); } }
+onHandlers(MediaQueryList.prototype, ['change']);
+tag(MediaQueryList, 'MediaQueryList');
+expose('matchMedia', q => new MediaQueryList(str(q)));
+const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { return v === undefined ? true : !!$.supports(str(p), str(v)); }, highlights: new Map() };
+expose('CSS', CSS);
+expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });
+class DOMParser { parseFromString(s, t) { const d = new Document(); Object.setPrototypeOf(d, HTMLDocument.prototype); $.parse(d, null, str(s)); return d; } }
+tag(DOMParser, 'DOMParser');
+class XMLSerializer { serializeToString(n) { return $.html(n, true); } }
+tag(XMLSerializer, 'XMLSerializer');
+expose('customElements', new CustomElementRegistry());
+const ctorFor = (name, make) => { const f = function (...a) { return make(...a); }; f.prototype = G[name].prototype; return f; };
+expose('Image', ctorFor('HTMLImageElement', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
+expose('Option', ctorFor('HTMLOptionElement', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; if (s) o.selected = true; return o; }));
+expose('Audio', ctorFor('HTMLAudioElement', () => document.createElement('audio')));
+
+// --------------------------------------------------- layout observers
+const ro = new Set(), io = new Set();
+class ResizeObserver { constructor(cb) { hide(this, '_cb', cb); hide(this, '_t', new Map()); ro.add(this); } observe(e) { this._t.set(e, null); K.frameSoon(); } unobserve(e) { this._t.delete(e); } disconnect() { this._t.clear(); } }
+tag(ResizeObserver, 'ResizeObserver');
+class IntersectionObserver {
+  constructor(cb, o) { hide(this, '_cb', cb); hide(this, '_t', new Map()); hide(this, '_q', []); this.root = (o && o.root) || null; this.rootMargin = (o && o.rootMargin) || '0px'; this.thresholds = [].concat((o && o.threshold) ?? 0); io.add(this); }
+  observe(e) { if (!this._t.has(e)) this._t.set(e, null); K.frameSoon(); } unobserve(e) { this._t.delete(e); } disconnect() { this._t.clear(); } takeRecords() { const q = this._q; hide(this, '_q', []); return q; }
+}
+tag(IntersectionObserver, 'IntersectionObserver');
+tag(class IntersectionObserverEntry {}, 'IntersectionObserverEntry');
+K.frameSoon = () => { if (!K.frameOn) { K.frameOn = true; setTimeout(() => { K.frameOn = false; K.frame(); }, 0); } };
+K.frame = () => {
+  for (const o of ro) {
+    const list = [];
+    for (const [e, old] of o._t) { const r = $.rect(e), key = r[2] + 'x' + r[3]; if (key !== old) { o._t.set(e, key); const m = $.metrics(e); list.push({ target: e, contentRect: new DOMRect(0, 0, m[0], m[1]), borderBoxSize: [{ inlineSize: r[2], blockSize: r[3] }], contentBoxSize: [{ inlineSize: m[0], blockSize: m[1] }] }); } }
+    if (list.length) try { o._cb.call(o, list, o); } catch (e) { report(e); }
+  }
+  for (const o of io) {
+    const list = [];
+    for (const [e, old] of o._t) {
+      const r = new DOMRect(...$.rect(e)), b = o.root && $.kind(o.root) === 1 ? o.root.getBoundingClientRect() : new DOMRect(0, 0, G.innerWidth, G.innerHeight);
+      const w = Math.min(r.right, b.right) - Math.max(r.left, b.left), h = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+      const on = w >= 0 && h >= 0 && $.rects(e).length > 0, area = r.width * r.height, ratio = on ? (area ? (w * h) / area : 1) : 0;
+      const step = on ? 1 + o.thresholds.filter(t => ratio >= t).length : 0;
+      if (step !== old) { o._t.set(e, step); list.push({ target: e, isIntersecting: on && (ratio > 0 || o.thresholds.includes(0)), intersectionRatio: ratio, boundingClientRect: r, rootBounds: b, intersectionRect: on ? new DOMRect(Math.max(r.left, b.left), Math.max(r.top, b.top), w, h) : new DOMRect(), time: K.now() }); }
+    }
+    if (list.length) try { o._cb.call(o, list, o); } catch (e) { report(e); }
+  }
+};
+
+// ------------------------------------------------- storage and cookies
+const makeStorage = () => {
+  const m = new Map();
+  const api = Object.create(Storage.prototype);
+  hide(api, '_m', m);
+  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { m.delete(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
+};
+class Storage { get length() { return this._m.size; } key(i) { return [...this._m.keys()][i] ?? null; } getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; } setItem(k, v) { this._m.set(str(k), str(v)); this._save(); } removeItem(k) { this._m.delete(str(k)); this._save(); } clear() { this._m.clear(); this._save(); } _save() { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, items: [...this._m] })); } }
+tag(Storage, 'Storage');
+expose('localStorage', makeStorage()); expose('sessionStorage', makeStorage());
+hide(Storage.prototype, '_local', '');
+let cookies = new Map();
+K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
+K.cookiesNow = list => { cookies = new Map(list); };
+K.cookieSet = s => {
+  const [pair, ...attrs] = s.split(';');
+  const i = pair.indexOf('='), k = (i < 0 ? '' : pair.slice(0, i)).trim(), v = (i < 0 ? pair : pair.slice(i + 1)).trim();
+  let gone = false;
+  for (const a of attrs) { const [n, x = ''] = a.split('='); const an = lc(n.trim()); if (an === 'max-age' && +x <= 0) gone = true; if (an === 'expires' && Date.parse(x) < Date.now()) gone = true; if (an === 'httponly') return; }
+  if (gone) cookies.delete(k); else cookies.set(k, v);
+  $.post('cookie', JSON.stringify({ url: K.url, cookie: s }));
+};
+
+// --------------------------------------------------- location, history
+const navigate = (url, o) => $.post('navigate', JSON.stringify({ url, ...o }));
+const sameDoc = (url, state, push) => { if (push) { hist.length = histAt + 1; hist.push({ url, state }); histAt++; } else hist[histAt] = { url, state }; K.url = url; $.sameDocument(url, push ? 1 : 0); };
+const goTo = (u, replace) => {
+  let t;
+  try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
+  if (t.protocol === 'javascript:') { try { $.run(decodeURIComponent(t.href.slice(11))); } catch (e) { report(e); } return; }
+  const cur = new URL(K.url);
+  if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace); return; }
+  navigate(t.href, { replace: !!replace });
+};
+const hashTo = (href, replace) => {
+  const old = K.url;
+  if (href !== old) sameDoc(href, null, !replace);
+  let id = new URL(href).hash.slice(1);
+  try { id = decodeURIComponent(id); } catch {}
+  const n = id && document.getElementById(id);
+  if (n) K.reveal(n, { block: 'start' }); else if (!id || id === 'top') K.scroll(document, 0, 0);
+  if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
+};
+class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
+for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
+tag(Location, 'Location');
+const location = Object.create(Location.prototype);
+Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
+const hist = [{ url: K.url, state: null }];
+let histAt = 0;
+class History {
+  get length() { return Math.max(hist.length, K.histLen || 1); } get state() { return hist[histAt].state; } get scrollRestoration() { return 'auto'; } set scrollRestoration(v) {}
+  pushState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; if (new URL(url).origin !== new URL(K.url).origin) fail('SecurityError', `Failed to execute 'pushState' on 'History': A history state object with URL '${url}' cannot be created.`); sameDoc(url, structuredClone(s), true); }
+  replaceState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; sameDoc(url, structuredClone(s), false); }
+  go(n = 0) { if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
+}
+K.traverse = n => { const h = hist[histAt + n]; if (!h) return false; histAt += n; const old = K.url; K.url = h.url; $.sameDocument(h.url, 2); fire(G, new PopStateEvent('popstate', { state: h.state })); if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url) fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url })); return true; };
+tag(History, 'History');
+expose('history', Object.create(History.prototype));
+
+// -------------------------------------------------------- stylesheets
+const sheetObjs = new Map();
+const sheetOf = n => { if (!$.connected(n)) return null; if ($.name(n) === 'link' && (lc($.attr(n, 'rel') || '') !== 'stylesheet' || $.value(n) === null)) return null; let s = sheetObjs.get(n); if (!s) { s = new CSSStyleSheet(); s.ownerNode = n; sheetObjs.set(n, s); } return s; };
+class StyleSheet {}
+tag(StyleSheet, 'StyleSheet');
+class CSSStyleSheet extends StyleSheet {
+  constructor() { super(); this.ownerNode = null; this.disabled = false; hide(this, '_t', ''); }
+  _text() { const n = this.ownerNode; return n ? ($.name(n) === 'link' ? $.value(n) || '' : $.text(n)) : this._t; }
+  _set(t) { const n = this.ownerNode; if (n) { if ($.name(n) === 'link') $.setValue(n, t); else { $.setValue(n, t); } } else { hide(this, '_t', t); syncAdopted(); } $.touch(); }
+  get cssRules() { return splitRules(this.ownerNode && $.value(this.ownerNode) !== null ? $.value(this.ownerNode) : this._text()).map(t => new CSSRule(t)); } get rules() { return this.cssRules; } get href() { return this.ownerNode && $.name(this.ownerNode) === 'link' ? this.ownerNode.href : null; } get type() { return 'text/css'; } get media() { return []; }
+  insertRule(t, i = 0) { const l = splitRules(this._cur()); l.splice(i, 0, t); this._set(l.join('\n')); return i; } deleteRule(i) { const l = splitRules(this._cur()); l.splice(i, 1); this._set(l.join('\n')); }
+  _cur() { const n = this.ownerNode; return n && $.value(n) !== null ? $.value(n) : this._text(); }
+  replaceSync(t) { this._set(str(t)); } replace(t) { this._set(str(t)); return Promise.resolve(this); }
+}
+tag(CSSStyleSheet, 'CSSStyleSheet');
+class CSSRule { constructor(t) { this.cssText = t.trim(); } get type() { return this.cssText.startsWith('@media') ? 4 : 1; } get selectorText() { return this.cssText.slice(0, this.cssText.indexOf('{')).trim(); } get style() { const b = this.cssText.slice(this.cssText.indexOf('{') + 1, this.cssText.lastIndexOf('}')); return makeStyle({ map: () => parseDecls(b), text: () => b.trim(), set() {}, setText() {} }); } get cssRules() { return splitRules(this.cssText.slice(this.cssText.indexOf('{') + 1, this.cssText.lastIndexOf('}'))).map(t => new CSSRule(t)); } }
+tag(CSSRule, 'CSSRule'); tag(class CSSStyleRule extends CSSRule {}, 'CSSStyleRule'); tag(class CSSMediaRule extends CSSRule {}, 'CSSMediaRule');
+const splitRules = t => { const out = []; let d = 0, s = 0, q = ''; for (let i = 0; i < t.length; i++) { const c = t[i]; if (q) { if (c === '\\') i++; else if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; } else if (c === '{') d++; else if (c === '}') { if (--d <= 0) { out.push(t.slice(s, i + 1).trim()); s = i + 1; d = 0; } } else if (c === ';' && d === 0) { const r = t.slice(s, i + 1).trim(); if (r.startsWith('@')) out.push(r); s = i + 1; } } return out; };
+const styleSheetsOf = root => $.query(root, 'style,link[rel~="stylesheet" i]', true).map(sheetOf).filter(Boolean);
+// Constructed sheets are mirrored into one hidden <style> holder.
+const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => s._t).join('\n'), r); };
+K.link = n => {
+  if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.attr(n, 'disabled') !== null) return;
+  const h = $.attr(n, 'href');
+  if (!h || !$.connected(n) || n[LINKED] === h) return;
+  hide(n, LINKED, h);
+  let url;
+  try { url = new URL(h, K.baseURL()).href; } catch { return; }
+  if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+  K.pending++;
+  loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
+    const ok = !r.error && r.status < 400;
+    if (ok) { $.setValue(n, r.body || ''); }
+    fireSimple(n, ok ? 'load' : 'error');
+    K.settle();
+  });
+};
+const LINKED = Symbol('linked');
+// The candidate to load: from <picture> sources, srcset, or src.
+const pickSet = set => {
+  const scale = G.devicePixelRatio || 1, width = G.innerWidth;
+  let best = null;
+  for (const c of set.trim().split(/,\s+|,(?=\S+\s)/)) { const [u, d = '1x'] = c.trim().split(/\s+/); if (!u) continue; const x = d.endsWith('w') ? parseFloat(d) / width : parseFloat(d) || 1; if (!best || (best.x < scale ? x > best.x : x >= scale && x < best.x)) best = { u, x }; }
+  return best && best.u;
+};
+const imageSource = n => {
+  const p = $.parent(n);
+  if (p && $.name(p) === 'picture') for (const s of $.kids(p, true)) {
+    if (s === n) break;
+    if ($.name(s) !== 'source' || !$.attr(s, 'srcset')) continue;
+    const m = $.attr(s, 'media'), t = $.attr(s, 'type');
+    if ((!m || $.media(m)) && (!t || /^image\/(png|jpeg|gif|webp|svg\+xml)/.test(t))) { const u = pickSet($.attr(s, 'srcset')); if (u) return u; }
+  }
+  const set = $.attr(n, 'srcset');
+  return (set && pickSet(set)) || $.attr(n, 'src');
+};
+K.image = n => {
+  const s = imageSource(n);
+  if (!s) return;
+  if (n[imageInfo] && n[imageInfo].src === s) return;
+  let url;
+  try { url = new URL(s, K.baseURL()).href; } catch { return; }
+  const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
+  K.pending++;
+  loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
+    K.settle();
+    if (n[imageInfo] !== info) return;
+    info.done = true;
+    info.ok = !r.error && r.status < 400;
+    info.w = r.width || 0; info.h = r.height || 0;
+    if (info.ok) $.natural(n, info.w, info.h);
+    fireSimple(n, info.ok ? 'load' : 'error');
+  });
+};
+
+// ------------------------------------------ Content-Security-Policy
+let policies = [];
+const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };
+const sourceAllows = (src, u) => {
+  if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
+  if (src === "'self'") return u.origin === new URL(K.url).origin;
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) return u.protocol === lc(src) || (src === 'http:' && u.protocol === 'https:');
+  const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[^/:']+)(?::(\d+|\*))?(\/.*)?$/i.exec(src);
+  if (!m) return false;
+  const [, scheme, host, port, path] = m;
+  if (scheme && u.protocol !== lc(scheme) + ':' && !(scheme === 'http' && u.protocol === 'https:')) return false;
+  if (host !== '*' && (host.startsWith('*.') ? !u.hostname.endsWith(lc(host.slice(1))) : u.hostname !== lc(host))) return false;
+  if (port !== '*' && (port || '') !== u.port && !(port && !u.port && SPECIAL[u.protocol] === port)) return false;
+  return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
+};
+// Does every policy let the element load the URL, or with no URL its own text?
+const allowed = (n, kind, url) => {
+  for (const p of policies) {
+    const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
+    if (!name) continue;
+    const list = p.get(name), nonce = $.attr(n, 'nonce');
+    if (nonce && list.includes(`'nonce-${nonce}'`)) continue;
+    const strict = list.some(s => /^'(nonce|sha\d+)-/.test(s));
+    if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
+    const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
+    G.console.error(`Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
+    return false;
+  }
+  return true;
+};
+K.style = n => { if (policies.length && !allowed(n, 'style')) $.setValue(n, ''); };
+
+// ------------------------------------------------------------ scripts
+K.pending = 0;
+const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
+const isModule = n => lc($.attr(n, 'type') || '') === 'module';
+const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
+const runScript = (n, text) => { const prev = K.currentScript; K.currentScript = n; try { $.run(text); } catch (e) { report(e); } finally { K.currentScript = prev; } };
+// Loads a module script's graph; run() gets a function that evaluates it.
+const moduleScript = (n, run) => {
+  const src = $.attr(n, 'src');
+  if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(() => fireSimple(n, 'error')); return; }
+  K.pending++;
+  const failed = f => { if (f.fetch) fireSimple(n, 'error'); else report(f.e || f); };
+  (async () => {
+    let go = () => {};
+    try {
+      const m = src === null ? inlineModule($.text(n)) : fetchModule(new URL(src, K.baseURL()).href);
+      await loadGraph(m);
+      go = () => {
+        const done = () => { if (src !== null) fireSimple(n, 'load'); };
+        try { const wait = runModule(m); if (wait) wait.then(done, e => { report(e); done(); }); else done(); } catch (e) { report(e); done(); }
+      };
+    } catch (f) { go = () => failed(f); }
+    run(go);
+    K.settle();
+  })();
+};
+const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }); };
+// A script element became connected outside the initial parse.
+K.script = n => {
+  if (K.parsing) return;
+  const st = $.state(n);
+  if (st & 16 || !$.connected(n)) return;
+  if (isImportMap(n)) { $.setState(n, st | 16); K.importMap($.text(n)); return; }
+  if (!isClassic(n) && !isModule(n)) return;
+  const src = $.attr(n, 'src');
+  if (src === null && !$.text(n)) return;
+  $.setState(n, st | 16);
+  if (isModule(n)) { moduleScript(n, go => go()); return; }
+  if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
+  fetchScript(n, t => { if (t === null) { fireSimple(n, 'error'); return; } runScript(n, t); fireSimple(n, 'load'); });
+};
+const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange'); };
+// Templates with a shadowrootmode become shadow roots.
+const declareShadows = root => {
+  for (const t of $.query(root, 'template[shadowrootmode]', true)) {
+    const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode'));
+    if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode)) continue;
+    hide(host, SMODE, mode);
+    const s = $.shadow(host, true), content = t.content;
+    removeNode(t);
+    declareShadows(content);
+    insertNode(s, content, null);
+  }
+};
+// Run the document's scripts in order, then DOMContentLoaded and load.
+K.boot = () => {
+  K.parsing = false;
+  if ($.query(document, 'template[shadowrootmode]', false)) declareShadows(document);
+  upgradeTree(document);
+  if (!K.bypassCSP) for (const n of $.query(document, 'meta[http-equiv="content-security-policy" i]', true)) addPolicy(str($.attr(n, 'content')));
+  if (policies.length) for (const n of $.query(document, 'style', true)) K.style(n);
+  for (const n of $.query(document, 'link', true)) K.link(n);
+  for (const n of $.query(document, 'img', true)) K.image(n);
+  for (const n of K.frameElements()) K.frameChanged(n);
+  const list = $.query(document, 'script', true).filter(n => !($.state(n) & 16) && (isClassic(n) || isModule(n) || isImportMap(n)) && ($.attr(n, 'nomodule') === null || isModule(n)));
+  const jobs = [], deferred = [];
+  let phase = 0;
+  for (const n of list) {
+    $.setState(n, $.state(n) | 16);
+    if (isImportMap(n)) { K.importMap($.text(n)); continue; }
+    if (isModule(n)) {
+      if ($.attr(n, 'async') !== null) { moduleScript(n, go => go()); continue; }
+      const job = { n, run: undefined };
+      deferred.push(job);
+      moduleScript(n, go => { job.run = go; step(); });
+      continue;
+    }
+    const job = { n, ext: $.attr(n, 'src') !== null, text: undefined };
+    if (!job.ext) { if (!allowed(n, 'script')) continue; job.text = $.text(n); }
+    if (job.ext && $.attr(n, 'async') !== null) { fetchScript(n, t => { if (t === null) fireSimple(n, 'error'); else { runScript(n, t); fireSimple(n, 'load'); } }); continue; }
+    if (job.ext) fetchScript(n, t => { job.text = t; step(); });
+    (job.ext && $.attr(n, 'defer') !== null ? deferred : jobs).push(job);
+  }
+  const step = () => {
+    if (step.busy) return;
+    step.busy = true;
+    for (;;) {
+      const q = phase === 0 ? jobs : deferred;
+      if (q.length) {
+        if (q[0].text === undefined && !q[0].run) break;
+        const j = q.shift();
+        if (j.run) j.run();
+        else if (j.text === null) fireSimple(j.n, 'error');
+        else if ($.connected(j.n)) { runScript(j.n, j.text); if (j.ext) fireSimple(j.n, 'load'); }
+        continue;
+      }
+      if (phase === 0) { phase = 1; K.times.domInteractive = K.now(); setReady('interactive'); continue; }
+      if (phase === 1) { phase = 2; K.times.domContentLoadedEventStart = K.now(); $.lifecycle('DOMContentLoaded'); fireSimple(document, 'DOMContentLoaded', true); K.times.domContentLoadedEventEnd = K.now(); K.parsed = true; K.settle(true); }
+      break;
+    }
+    step.busy = false;
+  };
+  step();
+};
+// One resource finished; fire load when nothing is outstanding.
+K.settle = first => {
+  if (!first) K.pending--;
+  if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
+    K.loadedSoon = true;
+    setTimeout(() => {
+      if (K.pending > 0) { K.loadedSoon = false; return; }
+      K.times.domComplete = K.now(); setReady('complete');
+      K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
+      $.lifecycle('load');
+      fire(G, new Event('pageshow'));
+    }, 0);
+  }
+};
+// document.open, write and close made a new document in place: load it.
+K.ranWrite = d => {
+  if (d !== document) return;
+  K.parsed = false; K.loadedSoon = false; K.readyState = 'loading';
+  K.boot();
+};
+// The host calls start(url, html, options) to commit a document.
+K.start = (url, html, o) => {
+  o = o || {};
+  K.url = url; K.origin = Date.now(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  hist[0] = { url, state: null };
+  for (const [k, v] of o.cookies || []) cookies.set(k, v);
+  for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
+  K.parsing = true;
+  $.parse(document, null, html);
+};

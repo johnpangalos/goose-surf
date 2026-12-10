@@ -1,0 +1,112 @@
+// ------------------------------------------------------------ ES modules
+// $.module(text) compiles one; see compile_module_source for what it returns.
+const moduleMap = new Map(); // type and URL -> module
+const importMap = { imports: [], scopes: [] };
+K.importMap = text => {
+  const base = K.baseURL();
+  const entries = o => Object.entries(o || {}).map(([k, v]) => [/^(\/|\.\.?\/)/.test(k) ? new URL(k, base).href : k, new URL(v, base).href]).sort((a, b) => b[0].length - a[0].length);
+  try {
+    const m = JSON.parse(text);
+    importMap.imports.push(...entries(m.imports));
+    for (const [k, v] of Object.entries(m.scopes || {})) importMap.scopes.push([new URL(k, base).href, entries(v)]);
+  } catch (e) { report(e); }
+};
+const mapped = (list, key) => {
+  for (const [k, v] of list) if (k === key) return v;
+  for (const [k, v] of list) if (k.endsWith('/') && key.startsWith(k)) return new URL(key.slice(k.length), v).href;
+  return null;
+};
+const resolveModule = (spec, base) => {
+  let url = null;
+  try { url = new URL(spec, /^(\/|\.\.?\/)/.test(spec) ? base : undefined).href; } catch {}
+  const key = url ?? spec;
+  for (const [prefix, list] of importMap.scopes) if (base === prefix || (prefix.endsWith('/') && base.startsWith(prefix))) { const hit = mapped(list, key); if (hit) return hit; }
+  const hit = mapped(importMap.imports, key) ?? url;
+  if (!hit) throw new TypeError(`Failed to resolve module specifier "${spec}". Relative references must start with either "/", "./", or "../".`);
+  return hit;
+};
+const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
+const fillModule = (m, text, type) => {
+  try {
+    if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text);
+    m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
+  } catch (e) { m.failure = { e }; }
+};
+const fetchModule = (url, type) => {
+  const key = (type || '') + ' ' + url;
+  let m = moduleMap.get(key);
+  if (m) return m;
+  moduleMap.set(key, m = newModule(url));
+  m.loaded = new Promise(done => loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => {
+    if (r.error || r.status >= 400) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type);
+    done();
+  }));
+  return m;
+};
+const inlineModule = text => { const m = newModule(K.baseURL()); fillModule(m, text); return m; };
+// Waits for a module and everything it imports, then links them.
+const loadGraph = async m => {
+  const all = new Set();
+  const walk = async x => {
+    if (all.has(x)) return;
+    all.add(x);
+    if (x.loaded) await x.loaded;
+    if (x.failure) throw x.failure;
+    await Promise.all(x.deps.map(walk));
+  };
+  await walk(m);
+  const fresh = [...all].filter(x => !x.linked);
+  for (const x of fresh) {
+    x.linked = true;
+    const at = x.url, make = x.make, meta = Object.create(null);
+    meta.url = at;
+    meta.resolve = s => resolveModule(str(s), at);
+    const [body, ...getters] = make(meta, importer(() => at), ...x.deps.map(d => d.ns));
+    x.body = body;
+    let g = 0;
+    x.names = new Map(); // what each export reads
+    for (const [name, dep, imported] of x.exports) if (name !== null) x.names.set(name, dep < 0 ? getters[g++] : imported === null ? () => x.deps[dep].ns : () => x.deps[dep].ns[imported]);
+  }
+  for (const x of fresh) {
+    for (const [name, dep] of starNames(x, new Set())) if (!x.names.has(name)) x.names.set(name, () => dep.ns[name]);
+    for (const [name, get] of [...x.names].sort((a, b) => (a[0] < b[0] ? -1 : 1))) Object.defineProperty(x.ns, name, { get, enumerable: true });
+  }
+  for (const x of fresh) {
+    for (const [dep, name] of [...x.imports, ...x.exports.filter(e => e[1] >= 0 && e[0] !== null).map(e => [e[1], e[2]])]) if (name !== null && !(name in x.deps[dep].ns)) { x.failure = { e: new SyntaxError(`The requested module '${x.reqs[dep][0]}' does not provide an export named '${name}'`) }; throw x.failure; }
+    Object.preventExtensions(x.ns);
+  }
+};
+// [name, module] of everything `export *` brings in.
+const starNames = (m, seen) => {
+  const out = [];
+  seen.add(m);
+  for (const [name, dep] of m.exports) if (name === null && !seen.has(m.deps[dep])) {
+    const d = m.deps[dep];
+    for (const [n] of d.exports) if (n !== null && n !== 'default') out.push([n, d]);
+    out.push(...starNames(d, seen));
+  }
+  return out;
+};
+// Runs a linked module after those it imports. Returns a promise when any of
+// them awaits at its top level.
+const runModule = m => {
+  if (m.ran) { if (m.failure) throw m.failure.e; return m.waiting; }
+  m.ran = true;
+  const failed = e => { m.failure = { e }; m.waiting = undefined; throw e; };
+  try {
+    const waits = m.deps.map(runModule).filter(Boolean);
+    if (waits.length) m.waiting = Promise.all(waits).then(() => m.body());
+    else { const r = m.body(); if (m.async) m.waiting = r; }
+    if (m.waiting) m.waiting = m.waiting.then(() => { m.waiting = undefined; }, failed);
+    return m.waiting;
+  } catch (e) { failed(e); }
+};
+// import() for code whose URL is base().
+const importer = base => async (spec, o) => {
+  const m = fetchModule(resolveModule(str(spec), base()), o && o.with && o.with.type);
+  await loadGraph(m).catch(f => { throw f.e || f; });
+  await runModule(m);
+  return m.ns;
+};
+Object.defineProperty(G, '%import', { value: importer(() => K.baseURL()) });

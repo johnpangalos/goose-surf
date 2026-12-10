@@ -7,7 +7,36 @@ and by Wtime AOT to static Linux x86-64 executables. Bash and Python/Node
 are build/test tooling only. No Chromium, Workers service, network
 fetches, or another browser engine runs inside the executable.
 
-## Run the renderer
+## Run the browser
+
+On Linux x86-64 with AVX2/BMI2, Bash, curl, tar, sha256sum and Node:
+
+```sh
+bash build.sh
+node host/ks-serve.mjs --port 8787
+```
+
+Then connect Playwright or Puppeteer to `ws://127.0.0.1:8787/devtools/browser`:
+
+```js
+const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/browser');
+```
+
+`src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
+layout, fonts and painting, and `src/web/` the web APIs on top of them in
+JavaScript. Every frame and worker runs in a sandboxed engine process of its
+own, which can read its fonts and nothing else. `host/` is the Node side: the
+WebSocket, the targets, navigation, cookies and all network access.
+
+```sh
+python3 test-js-engine.py            # the JavaScript engine against Node
+node test/playwright-features.mjs    # needs playwright-core
+node test/playwright-suite.mjs       # Playwright's own page tests
+```
+
+## Run the first renderer
+
+The bounded, offline renderer that came before it:
 
 On Linux x86-64 with AVX2/BMI2, Bash, curl, tar and sha256sum:
 

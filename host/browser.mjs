@@ -1,0 +1,165 @@
+// The browser of one CDP connection: its contexts, targets and sessions.
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { CookieJar } from './cookies.mjs';
+import { Page, USER_AGENT } from './page.mjs';
+import { newId } from './common.mjs';
+
+class Context {
+  cookies = new CookieJar();
+  localStorage = new Map(); // origin -> items
+  downloads = null;
+  constructor(id) { this.id = id; }
+}
+
+export class Browser {
+  #pages = new Map();
+  #contexts = new Map();
+  #default = new Context(newId());
+  #sessions = new Map(); // sessionId -> page, or null for the browser itself
+  #autoAttach = false;
+  #discover = false;
+
+  constructor({ program, assets, send }) {
+    this.program = program;
+    this.assets = assets;
+    this.write = send;
+    this.#contexts.set(this.#default.id, this.#default);
+  }
+
+  send(message) { this.write(JSON.stringify(message)); }
+  // An event of the browser, for the sessions that see all targets.
+  emit(method, params) { if (this.#discover) this.send({ method, params }); }
+  close() { for (const p of this.#pages.values()) p.close(); this.#pages.clear(); }
+
+  #context(id) {
+    if (!id) return this.#default;
+    const c = this.#contexts.get(id);
+    if (!c) throw new Error(`Failed to find browser context with id ${id}`);
+    return c;
+  }
+  #page(id) {
+    const p = this.#pages.get(id);
+    if (!p) throw new Error('No target with given id found');
+    return p;
+  }
+  // Starts a session with a page, or with a worker under a session of its page.
+  attach(target, waiting = false, parent = null) {
+    const sessionId = newId();
+    target.sessions.set(sessionId, new Set());
+    if (parent) target.parents.set(sessionId, parent);
+    this.#sessions.set(sessionId, target);
+    this.send({ method: 'Target.attachedToTarget', params: { sessionId, targetInfo: target.info, waitingForDebugger: waiting }, ...(parent ? { sessionId: parent } : {}) });
+    return sessionId;
+  }
+  detach(sessionId) {
+    const target = this.#sessions.get(sessionId);
+    if (!this.#sessions.delete(sessionId) || !target) return;
+    const parent = target.parents?.get(sessionId);
+    target.sessions.delete(sessionId);
+    target.autoAttach?.delete(sessionId);
+    target.detached?.(sessionId);
+    this.send({ method: 'Target.detachedFromTarget', params: { sessionId, targetId: target.id }, ...(parent ? { sessionId: parent } : {}) });
+  }
+  #create(context, url, opening = {}) {
+    const page = new Page(this, context, opening);
+    this.#pages.set(page.id, page);
+    this.emit('Target.targetCreated', { targetInfo: page.info });
+    if (this.#autoAttach) this.attach(page);
+    if (url && url !== 'about:blank') page.main.navigate(url).catch(() => {});
+    return page;
+  }
+  page(id) { return this.#pages.get(id); }
+  openPopup(page, { url, noopener }) { return this.#create(page.context, url, { opener: page.id, openerReachable: !noopener }); }
+  closePage(page) {
+    if (!this.#pages.delete(page.id)) return false;
+    page.close();
+    for (const id of [...page.sessions.keys()]) this.detach(id);
+    for (const q of this.#pages.values()) q.pageClosed(page);
+    this.emit('Target.targetDestroyed', { targetId: page.id });
+    return true;
+  }
+  cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
+  setCookies(context, cookies) {
+    for (const c of cookies) if (!context.cookies.setParam(c)) throw Object.assign(new Error('Invalid cookie fields'), { code: -32602 });
+    this.cookiesChanged(context);
+    return {};
+  }
+  async download(page, url, name, bytes) {
+    const guid = newId().toLowerCase();
+    const to = page.context.downloads ?? this.#default.downloads;
+    this.send({ method: 'Browser.downloadWillBegin', params: { frameId: page.id, guid, url, suggestedFilename: name } });
+    let state = 'canceled';
+    if (to?.downloadPath && to.behavior !== 'deny') {
+      try {
+        await mkdir(to.downloadPath, { recursive: true });
+        // a name from the network must stay inside the directory
+        const file = to.behavior === 'allowAndName' ? guid : name.replace(/[/\\\0]/g, '_').replace(/^\.+/, '_');
+        await writeFile(join(to.downloadPath, file), bytes);
+        state = 'completed';
+      } catch {}
+    }
+    this.send({ method: 'Browser.downloadProgress', params: { guid, totalBytes: bytes.length, receivedBytes: bytes.length, state } });
+  }
+
+  // ------------------------------------------------------------ messages
+  async receive(text) {
+    let m;
+    try { m = JSON.parse(text); } catch { this.send({ error: { code: -32700, message: 'Message must be a valid JSON' } }); return; }
+    const { id, method, params = {}, sessionId } = m;
+    const base = sessionId ? { id, sessionId } : { id };
+    let replied = false;
+    const reply = result => { if (!replied) { replied = true; this.send({ ...base, result }); } };
+    try {
+      if (sessionId && !this.#sessions.has(sessionId)) throw Object.assign(new Error('Session with given id not found.'), { code: -32001 });
+      const page = sessionId ? this.#sessions.get(sessionId) : null;
+      reply(await (this.#handle(method, params, page, sessionId) ?? page?.handle(method, params, sessionId, reply) ?? Promise.reject(Object.assign(new Error(`'${method}' wasn't found`), { code: -32601 }))));
+    } catch (e) {
+      if (!replied) this.send({ ...base, error: { code: e.code && Number.isInteger(e.code) ? e.code : -32000, message: e.message } });
+    }
+  }
+  // A browser-level method; undefined when it is not one.
+  #handle(method, p, page, sessionId) {
+    switch (method) {
+      case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/148.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
+      case 'Browser.close': setImmediate(() => this.onclose?.()); return {};
+      case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 720, windowState: 'normal' } };
+      case 'Browser.setWindowBounds': case 'Browser.setContentsSize': case 'Browser.grantPermissions': case 'Browser.resetPermissions': case 'Browser.setPermission': return {};
+      case 'Browser.setDownloadBehavior': this.#context(p.browserContextId).downloads = p; return {};
+      case 'Browser.cancelDownload': return {};
+      case 'Target.setDiscoverTargets':
+        this.#discover = p.discover;
+        if (p.discover) for (const q of this.#pages.values()) this.emit('Target.targetCreated', { targetInfo: q.info });
+        return {};
+      case 'Target.setAutoAttach':
+        if (page) { if (p.autoAttach) page.autoAttach?.add(sessionId); else page.autoAttach?.delete(sessionId); return {}; }
+        this.#autoAttach = p.autoAttach;
+        if (p.autoAttach) for (const q of this.#pages.values()) if (!q.sessions.size) this.attach(q);
+        return {};
+      case 'Target.getTargets': return { targetInfos: [...this.#pages.values()].map(q => q.info) };
+      case 'Target.getTargetInfo':
+        if (p.targetId) return { targetInfo: this.#page(p.targetId).info };
+        return { targetInfo: page?.info ?? { targetId: 'browser', type: 'browser', title: '', url: '', attached: true, canAccessOpener: false } };
+      case 'Target.createBrowserContext': { const c = new Context(newId()); this.#contexts.set(c.id, c); return { browserContextId: c.id }; }
+      case 'Target.getBrowserContexts': return { browserContextIds: [...this.#contexts.keys()].filter(k => k !== this.#default.id), defaultBrowserContextId: this.#default.id };
+      case 'Target.disposeBrowserContext': {
+        const c = this.#context(p.browserContextId);
+        for (const q of [...this.#pages.values()]) if (q.context === c) this.closePage(q);
+        this.#contexts.delete(c.id);
+        return {};
+      }
+      case 'Target.createTarget': return { targetId: this.#create(this.#context(p.browserContextId), p.url).id };
+      case 'Target.closeTarget': return { success: this.closePage(this.#page(p.targetId)) };
+      case 'Target.attachToTarget': return { sessionId: this.attach(this.#page(p.targetId)) };
+      case 'Target.attachToBrowserTarget': { const s = newId(); this.#sessions.set(s, null); return { sessionId: s }; }
+      case 'Target.detachFromTarget': this.detach(p.sessionId ?? sessionId); return {};
+      case 'Target.activateTarget': case 'Target.setRemoteLocations': return {};
+      case 'Storage.getCookies': return { cookies: this.#context(p.browserContextId ?? page?.context.id).cookies.list() };
+      case 'Storage.setCookies': return this.setCookies(this.#context(p.browserContextId ?? page?.context.id), p.cookies);
+      case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
+      case 'Storage.clearDataForOrigin': for (const c of this.#contexts.values()) c.localStorage.delete(p.origin); return {};
+      case 'Security.setIgnoreCertificateErrors': return {};
+      case 'SystemInfo.getInfo': return { gpu: { devices: [], featureStatus: {}, driverBugWorkarounds: [], videoDecoding: [], videoEncoding: [] }, modelName: '', modelVersion: '', commandLine: '' };
+    }
+  }
+}

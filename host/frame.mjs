@@ -1,0 +1,381 @@
+// A frame of a page: one engine process, the document in it, and what that
+// document asks of the host. Frames inside it are engines of their own.
+import { Engine } from './engine.mjs';
+import { displayable } from './network.mjs';
+import { Worker } from './worker.mjs';
+import { basename } from 'node:path';
+import { newId, now, safeDecode } from './common.mjs';
+
+const CONTEXT_STEP = 1000;
+const escapeHTML = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+export class Frame {
+  id = newId();
+  loaderId = newId();
+  url = 'about:blank';
+  mime = 'text/html';
+  title = '';
+  referrerPolicy = '';
+  navigationSource = null; // the document that started the navigation under way
+  children = new Map(); // iframe element's key -> frame
+  workers = new Map(); // the document's worker number -> worker
+  base = 0; // id of the main world's context
+  history = []; // {id, url, title, doc}; used by the main frame
+  at = -1;
+  engine = null;
+  #doc = 0; // numbers documents, to tell same-document history entries
+  #lifecycle = [];
+  #navigation = 0;
+  #idleTimer = null;
+  #windows = new Map(); // window number -> page the document opened
+  #streams = new Map(); // fetch number -> controller of a response still arriving
+  #closed = false;
+
+  constructor(page, { parent = null, key = 0, name = '', size = null } = {}) {
+    Object.assign(this, { page, parent, key, name, size });
+    this.number = page.adopt(this);
+  }
+  get main() { return !this.parent; }
+  get closed() { return this.#closed; }
+  // The document whose origin this one has.
+  get site() { return /^about:/.test(this.url) && this.parent ? this.parent.site : this.url; }
+  get origin() {
+    try { return new URL(this.site).origin; } catch { return 'null'; }
+  }
+  *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
+
+  #start() {
+    const { browser } = this.page;
+    const engine = this.engine = new Engine(browser.program, browser.assets);
+    engine.onevent = m => { if (engine === this.engine) this.#event(m); };
+    engine.onexit = () => {
+      if (this.#closed || engine !== this.engine) return;
+      this.engine = null;
+      this.page.crashed(this);
+    };
+  }
+  call(method, params) {
+    if (!this.engine) return Promise.reject(new Error(this.#closed || !this.base ? 'Cannot find context with specified id' : 'Target crashed'));
+    return this.engine.call(method, params);
+  }
+  // Calls a function the prelude offers the host.
+  async hook(name, argument) { return JSON.parse((await this.call('Host.call', { name, argument })).json ?? 'null'); }
+  console(type, text) {
+    this.page.emit('Runtime', 'Runtime.consoleAPICalled', { type, args: [{ type: 'string', value: text }], executionContextId: this.base, timestamp: Date.now() });
+  }
+  // Ends the frame and everything in it.
+  close(reason) {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#leave(reason);
+    this.engine?.kill();
+    this.page.abandon(this);
+  }
+  // The document goes away.
+  #leave(reason) {
+    clearTimeout(this.#idleTimer);
+    this.page.network.cancel(this);
+    this.#streams.clear();
+    for (const w of this.workers.values()) w.close();
+    this.workers.clear();
+    for (const c of [...this.children.values()]) this.#remove(c, reason);
+  }
+  #remove(child, reason) {
+    this.children.delete(child.key);
+    child.close(reason);
+    if (reason === 'page closed') return;
+    this.page.dropContexts(child);
+    this.page.emit('Page', 'Page.frameDetached', { frameId: child.id, reason: 'remove' });
+  }
+
+  // ------------------------------------------------------------ events
+  #event(m) {
+    if (m.event) {
+      if (m.event === 'Page.fileChooserOpened') this.page.choosing(this, m.params);
+      else this.page.emit(m.event.split('.')[0], m.event, m.params);
+    }
+    else if (m.lifecycle) this.#reached(m.lifecycle);
+    else if (m.post) this.#post(m.post, m.data);
+    else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how);
+    else if (m.dialog) this.page.openDialog(this, m);
+  }
+  #reached(name) {
+    if (name === 'DOMContentLoaded' && this.main) this.page.emit('Page', 'Page.domContentEventFired', { timestamp: now() });
+    if (name === 'load' && this.main) this.page.emit('Page', 'Page.loadEventFired', { timestamp: now() });
+    this.#mark(name);
+    if (name === 'DOMContentLoaded') this.refreshTitle();
+    if (name === 'load') {
+      this.#stopped();
+      this.parent?.engine?.fetched(-1, { frameLoaded: this.key });
+      this.networkChanged();
+    }
+  }
+  #stopped() { this.page.emit('Page', 'Page.frameStoppedLoading', { frameId: this.id }); }
+  #mark(name) {
+    this.#lifecycle.push(name);
+    const params = { frameId: this.id, loaderId: this.loaderId, name, timestamp: now() };
+    for (const [id, domains] of this.page.sessions) if (domains.has('lifecycle')) this.page.browser.send({ method: 'Page.lifecycleEvent', params, sessionId: id });
+  }
+  replayLifecycle(sessionId) {
+    for (const name of this.#lifecycle) this.page.browser.send({ method: 'Page.lifecycleEvent', params: { frameId: this.id, loaderId: this.loaderId, name, timestamp: now() }, sessionId });
+  }
+  // networkIdle follows half a second without requests after load.
+  networkChanged() {
+    clearTimeout(this.#idleTimer);
+    if (this.#closed || this.page.network.busy(this) || !this.#lifecycle.includes('load') || this.#lifecycle.includes('networkIdle')) return;
+    this.#idleTimer = setTimeout(() => { this.#mark('networkAlmostIdle'); this.#mark('networkIdle'); }, 500);
+  }
+  async refreshTitle() {
+    if (!this.main) return;
+    try {
+      const { result } = await this.call('Runtime.evaluate', { expression: 'document.title', returnByValue: true });
+      if (result.value === this.title) return;
+      this.title = result.value;
+      if (this.at >= 0) this.history[this.at].title = this.title;
+      this.page.infoChanged();
+    } catch {}
+  }
+  #post(type, data) {
+    const { page } = this;
+    switch (type) {
+      case 'fetch': this.#fetch(data); break;
+      case 'cancel': this.#streams.get(data.id)?.abort(); break;
+      case 'navigate': this.#scripted(data.url, data); break;
+      case 'reload':
+        page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: 'reload', url: this.url, disposition: 'currentTab' });
+        this.#soon(() => this.reload());
+        break;
+      case 'history': this.#soon(() => page.main.traverse(page.main.at + data.delta).catch(() => {})); break;
+      case 'open': { const popup = page.browser.openPopup(page, data); if (data.id) this.#windows.set(data.id, popup); break; }
+      case 'window': this.#toWindow(data); break;
+      case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
+      case 'cookie': page.context.cookies.setHeader(this.site, data.cookie, true); break;
+      case 'storage': (data.kind === 'localStorage' ? page.context.localStorage : page.sessionStorage).set(this.origin, data.items); break;
+      case 'download': this.#download({ url: data.url, name: data.name }); break;
+      case 'frame': this.#frame(data); break;
+      case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
+      case 'frameSize': this.children.get(data.key)?.resize(data); break;
+      case 'focus': page.focused = this; break;
+      case 'worker': this.workers.set(data.id, new Worker(this, data)); break;
+      case 'workerMessage': this.workers.get(data.id)?.message(data.data); break;
+      case 'workerGone': this.workers.get(data.id)?.close(); this.workers.delete(data.id); break;
+    }
+  }
+  // Runs after the answer to the call that asked for it has been sent.
+  #soon(f) { const { engine } = this; setImmediate(() => { if (!this.#closed && engine === this.engine) f(); }); }
+  async #fetch(data) {
+    const { engine } = this, navigation = this.#navigation;
+    const tell = r => { if (engine === this.engine && navigation === this.#navigation) engine?.fetched(data.id, r); };
+    tell(await this.page.network.loadForPage(this, data, {
+      control: c => this.#streams.set(data.id, c),
+      part: tell,
+    }));
+    this.#streams.delete(data.id);
+  }
+
+  // ----------------------------------------------------------- windows
+  #windowAt(to) {
+    const [kind, n] = to.split(':');
+    switch (kind) {
+      case 'parent': return this.parent;
+      case 'top': return this.page.main;
+      case 'frame': return this.children.get(Number(n));
+      case 'popup': return this.#windows.get(Number(n))?.main;
+      case 'opener': return this.page.browser.page(this.page.opener)?.main;
+    }
+  }
+  #nameOf(other) {
+    if (other === this.parent) return 'parent';
+    if (other.parent === this) return `frame:${other.key}`;
+    if (other === this.page.main) return 'top';
+    if (other.page.id === this.page.opener) return 'opener';
+    for (const [n, p] of this.#windows) if (p === other.page) return `popup:${n}`;
+    return null;
+  }
+  // Another window did something this document can notice.
+  windowEvent(other, event) {
+    const from = this.#nameOf(other);
+    if (!this.#closed && (from || event.type === 'message')) this.engine?.fetched(-1, { window: { ...event, from } });
+  }
+  #toWindow({ to, type, ...data }) {
+    const other = this.#windowAt(to);
+    if (!other || other.closed) return;
+    if (type === 'navigate') this.#soon(() => other.navigate(data.url, { source: this.site, replace: !other.main }).catch(() => {}));
+    else if (type === 'reload') this.#soon(() => other.reload());
+    else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
+    else if (type === 'message') other.windowEvent(this, { type, ...data });
+  }
+  #frame({ key, url, html, name, width, height }) {
+    let child = this.children.get(key);
+    if (!child) {
+      child = new Frame(this.page, { parent: this, key, name, size: { width, height } });
+      this.children.set(key, child);
+      this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
+    }
+    if (html !== null && html !== undefined) child.load({ url: 'about:srcdoc', html });
+    else if (url === 'about:blank') child.load({ url, html: '' });
+    else child.navigate(url, { source: this.site, replace: true }).catch(() => {});
+  }
+  load({ url, html }) {
+    this.#navigation++;
+    this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
+    this.commit({ url, html, mime: 'text/html', loaderId: newId(), referrer: this.parent?.site });
+  }
+  resize({ width, height }) {
+    this.size = { width, height };
+    if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
+  }
+  #metrics() {
+    const m = this.page.metrics;
+    return this.main ? m : { ...m, width: Math.max(1, this.size?.width ?? 300), height: Math.max(1, this.size?.height ?? 150), deviceScaleFactor: m.deviceScaleFactor ?? 1 };
+  }
+  // Where the frame's contents start in the main frame's viewport.
+  async offset() {
+    if (this.main) return { x: 0, y: 0 };
+    const [outer, box] = await Promise.all([this.parent.offset(), this.parent.hook('frameBox', { key: this.key })]);
+    return { x: outer.x + (box?.x ?? 0), y: outer.y + (box?.y ?? 0) };
+  }
+  // The innermost frame at a point, and the point in its own coordinates.
+  async hit(x, y) {
+    if (!this.children.size) return { frame: this, x, y };
+    const at = await this.hook('frameAt', { x, y });
+    const child = at && this.children.get(at.key);
+    return child?.engine ? child.hit(x - at.x, y - at.y) : { frame: this, x, y };
+  }
+
+  // -------------------------------------------------------- navigation
+  #scripted(url, o) {
+    this.page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: o.method === 'POST' ? 'formSubmissionPost' : 'scriptInitiated', url, disposition: 'currentTab' });
+    const source = this.site;
+    this.#soon(() => this.navigate(url, { method: o.method, body: o.body, contentType: o.contentType, replace: o.replace, source }).catch(() => {}));
+  }
+  stop() { this.#navigation++; this.page.network.cancel(this); }
+  // Loads a URL into the frame. Resolves once it commits (or turns out not
+  // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
+  async navigate(url, { method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
+    if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
+    const { page } = this;
+    const n = ++this.#navigation;
+    const loaderId = newId();
+    page.network.cancel(this);
+    page.emit('Page', 'Page.frameStartedNavigating', { frameId: this.id, url, loaderId, navigationType: history ? 'historyDifferentDocument' : 'differentDocument' });
+    page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
+    const stop = errorText => {
+      if (!this.main && errorText !== 'net::ERR_ABORTED') this.commit({ url: 'chrome-error://chromewebdata/', html: '', mime: 'text/html', loaderId, replace: true });
+      else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
+      return { loaderId, errorText };
+    };
+    let html = '', mime = 'text/html', final = url, csp = [], policy = '';
+    const u = new URL(url);
+    if (u.protocol === 'about:') html = '';
+    else if (u.protocol === 'data:') {
+      const m = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(url);
+      if (!m) return stop('net::ERR_INVALID_URL');
+      mime = m[1].split(';')[0] || 'text/plain';
+      const raw = decodeURIComponent(m[3].replace(/%(?![\da-f]{2})/gi, '%25'));
+      html = m[2] ? Buffer.from(raw, 'base64').toString() : raw;
+    } else {
+      this.navigationSource = source;
+      const headers = contentType ? [['content-type', contentType]] : [];
+      const r = await page.network.load(this, { kind: 'document', url, method, headers, body: body && Buffer.from(body, 'latin1'), referer, loaderId, requestId: loaderId });
+      if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
+      if (r.error) return stop(r.error);
+      if (r.status === 204 || r.status === 205) return stop('net::ERR_ABORTED');
+      if (!displayable(r)) {
+        this.#download({ url: r.url, name: /filename="?([^";]+)/i.exec(r.disposition)?.[1], bytes: r.bytes });
+        return stop('net::ERR_ABORTED');
+      }
+      const header = name => r.headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
+      const frames = header('x-frame-options').join().trim().toLowerCase();
+      if (!this.main && (frames === 'deny' || (frames === 'sameorigin' && new URL(r.url).origin !== this.parent.origin))) return stop('net::ERR_BLOCKED_BY_RESPONSE');
+      final = r.url;
+      csp = header('content-security-policy');
+      policy = header('referrer-policy').join().split(',').pop().trim();
+      mime = r.mime || 'text/html';
+      html = mime.startsWith('image/') ? '' : page.network.text(r);
+    }
+    if (mime.startsWith('image/')) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
+    else if (!/html/.test(mime) && mime !== 'application/xml' && mime !== 'text/xml') html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
+    committed(loaderId);
+    this.commit({ url: final, html, mime, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
+    return { loaderId };
+  }
+  // Replaces the document.
+  commit({ url, html, mime, loaderId, replace = false, history = null, referrer = null, csp = [], policy = '' }) {
+    const { page } = this;
+    if (!this.engine) this.#start();
+    page.dropDialog(this);
+    this.#leave('navigated');
+    if (!this.main && this.base) page.dropContexts(this);
+    Object.assign(this, { url, mime, loaderId, referrerPolicy: policy, title: '' });
+    this.#lifecycle = [];
+    this.#doc++;
+    if (history !== null) this.at = history;
+    else if (replace && this.at >= 0) this.history.length = this.at + 1;
+    else { this.history.length = this.at + 1; this.at++; }
+    this.history[this.at] = { id: page.nextEntry(), url, title: '', doc: this.#doc };
+    this.base = page.nextContext(CONTEXT_STEP);
+    this.#mark('init');
+    if (this.main) page.emit('Runtime', 'Runtime.executionContextsCleared', {});
+    page.emit('Page', 'Page.frameNavigated', { frame: this.describe(), type: 'Navigation' });
+    page.announceContexts(this);
+    this.#mark('commit');
+    this.engine.commit({
+      url, html, ctx: this.base,
+      opts: {
+        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
+        histLen: page.main.history.length, cookies: page.context.cookies.forScript(this.site),
+        localStorage: page.context.localStorage.get(this.origin) ?? [], sessionStorage: page.sessionStorage.get(this.origin) ?? [],
+        ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
+      },
+      ...page.documentSetup(), metrics: this.#metrics(),
+    });
+    if (this.main) page.infoChanged();
+  }
+  #sameDocument(url, how) {
+    this.url = url;
+    if (how === 1) {
+      this.history.length = ++this.at;
+      this.history[this.at] = { id: this.page.nextEntry(), url, title: this.title, doc: this.#doc };
+    } else if (how === 0) this.history[this.at].url = url;
+    else {
+      // the nearest entry of this document with that URL
+      let best = -1;
+      for (const [i, e] of this.history.entries()) if (i !== this.at && e.doc === this.#doc && e.url === url && (best < 0 || Math.abs(i - this.at) < Math.abs(best - this.at))) best = i;
+      if (best >= 0) this.at = best;
+    }
+    this.page.emit('Page', 'Page.navigatedWithinDocument', { frameId: this.id, url, navigationType: how === 2 ? 'other' : 'historyApi' });
+    if (this.main) this.page.infoChanged();
+  }
+  reload() { return this.navigate(this.url, { history: this.at }).catch(() => {}); }
+  async traverse(at) {
+    const entry = this.history[at];
+    if (!entry) return;
+    if (entry.doc === this.#doc && at !== this.at) {
+      const { done } = await this.call('Page.traverse', { delta: at - this.at });
+      if (done) { this.at = at; return; }
+    }
+    await this.navigate(entry.url, { history: at });
+  }
+  describe() {
+    const http = /^https?:/.test(this.site);
+    return {
+      id: this.id, ...(this.parent ? { parentId: this.parent.id, name: this.name } : {}), loaderId: this.loaderId, url: this.url.split('#')[0], ...(this.url.includes('#') ? { urlFragment: '#' + this.url.split('#').slice(1).join('#') } : {}),
+      domainAndRegistry: '', securityOrigin: http ? new URL(this.site).origin : '://', mimeType: this.mime,
+      secureContextType: 'Secure', crossOriginIsolatedContextType: 'NotIsolated', gatedAPIFeatures: [],
+    };
+  }
+  describeTree(extra = {}) {
+    const children = [...this.children.values()].map(c => c.describeTree(extra));
+    return { frame: this.describe(), ...extra, ...(children.length ? { childFrames: children } : {}) };
+  }
+  async #download({ url, name, bytes }) {
+    if (!bytes) {
+      const r = await this.page.network.load(this, { kind: 'document', url });
+      if (r.error) return;
+      bytes = r.bytes;
+      name ||= /filename="?([^";]+)/i.exec(r.disposition)?.[1];
+    }
+    await this.page.browser.download(this.page, url, name || safeDecode(basename(new URL(url).pathname)) || 'download', bytes);
+  }
+}

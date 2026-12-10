@@ -1,0 +1,148 @@
+// Script evaluation, timers and the event loop.
+import es_vm;
+
+// Parse + compile source as a script. Returns template id or -1 (es.exc set to SyntaxError).
+// Source text must already be in es.src[start..end].
+fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
+    var p = Ps {};
+    p.base = start;
+    p.s.append(es.src[start..end]);
+    var flags: i64 = 0;
+    if async_top { flags = FN_ASYNC; }
+    let fi = parse_script(p, es, flags);
+    if p.err {
+        var b: u8[>..] = [];
+        b.append(p.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        return -1;
+    }
+    var c = Cs {};
+    let t = compile_script(c, p, es, fi, false);
+    if c.err {
+        var b: u8[>..] = [];
+        b.append(c.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        return -1;
+    }
+    return t;
+}
+
+// Parse + compile source as a module. Returns the template of its function
+// (or -1) and describes its imports and exports in es.mod_out:
+//   count, (specifier, type)...  its requests
+//   count, (request, name)...    the bindings it imports (name -1: namespace)
+//   count, (name, request, imported)...  its exports (request -1: a getter,
+//                                in order; name -1: export *)
+//   1 when it awaits at its top level
+fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
+    var p = Ps {};
+    p.base = start;
+    p.s.append(es.src[start..end]);
+    let fi = parse_script(p, es, FN_ASYNC | FN_MODULE | FN_STRICT);
+    if p.err {
+        var b: u8[>..] = [];
+        b.append(p.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        return -1;
+    }
+    var fl = FN_ARROW | FN_STRICT | FN_MODULE_BODY;
+    if p.tla { fl = fl | FN_ASYNC; }
+    let outer = p.funcs[fi];
+    p.funcs.push(FnRec { body: outer.body, nbody: outer.nbody, flags: fl, src_start: start, src_end: end });
+    var c = Cs {};
+    let t = compile_module(c, p, es, fi);
+    if c.err {
+        var b: u8[>..] = [];
+        b.append(c.err_msg[..]);
+        es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        return -1;
+    }
+    es.mod_out.clear();
+    es.mod_out.push(p.reqs.len / 2);
+    for r in p.reqs { es.mod_out.push(r); }
+    es.mod_out.push(p.imps.len);
+    for m in p.imps { es.mod_out.push(m.dep); es.mod_out.push(m.name); }
+    es.mod_out.push(p.exps.len);
+    for x in p.exps { es.mod_out.push(x.name); es.mod_out.push(x.dep); es.mod_out.push(x.imported); }
+    if p.tla { es.mod_out.push(1); } else { es.mod_out.push(0); }
+    return t;
+}
+
+// Evaluate source in global scope; returns completion value.
+recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool {
+    let t = compile_source(es, start, end, false);
+    if t < 0 { return v_undef(), false; }
+    let f = make_closure(es, t, -1);
+    es.objs[f].ctor = false;
+    let _m = mode;
+    return call0(es, v_obj(f), v_obj(es.global));
+}
+
+// Format an exception value for reporting into es.ibuf.
+recursive fn exception_text(es: Es&, v: Val) {
+    if v.k == VK_OBJ && es.objs[v.r].cls == OC_ERROR {
+        let sv, ok = get(es, v, A_STACK);
+        if ok && sv.k == VK_STR { ib_str(es, sv.r); return; }
+    }
+    inspect(es, v, 0, false);
+}
+
+recursive fn report_uncaught(es: Es&, v: Val) {
+    let mark = es.ibuf.len;
+    es.ibuf.append("Uncaught ");
+    exception_text(es, v);
+    es.ibuf.push('\n');
+    emit_console(es, mark);
+}
+
+// Run timers due within budget_ms of now, advancing the virtual clock.
+recursive fn run_event_loop(es: Es&, budget_ms: i64) {
+    let limit = es.now_ms + budget_ms;
+    var loop_guard: i64 = 0;
+    loop {
+        run_microtasks(es);
+        var best: i64 = -1;
+        for t, i in es.timers {
+            if !t.live { continue; }
+            if best < 0 || t.due < es.timers[best].due || (t.due == es.timers[best].due && t.id < es.timers[best].id) { best = i; }
+        }
+        if best < 0 { break; }
+        let tm = es.timers[best];
+        if tm.due > limit { break; }
+        if tm.due > es.now_ms { es.now_ms = tm.due; }
+        if tm.interval >= 0 { es.timers[best].due = es.now_ms + tm.interval; }
+        else { es.timers[best].live = false; }
+        loop_guard += 1;
+        if loop_guard > 100000 { break; }
+        if tm.fn_v.k != VK_OBJ { continue; }
+        let base = es.sp;
+        push(es, tm.fn_v);
+        push(es, v_undef());
+        var n: i64 = 0;
+        let extra = es.host_obj_cache.get(tm.id + 6000000000000);
+        if extra {
+            let ex: i64 = extra;
+            for i in es.objs[ex].el_len { push(es, el_get(es, ex, i)); n += 1; }
+        }
+        let r, ok = call_at(es, base + 2, n);
+        if !ok { let e = es.exc; host_report(es, e); }
+        es.sp = base;
+    }
+    // compact dead timers
+    var w: i64 = 0;
+    for i in es.timers.len {
+        if es.timers[i].live { es.timers[w] = es.timers[i]; w += 1; }
+    }
+    es.timers.resize(w);
+}
+
+// Run a script then drain microtasks. Reports uncaught errors to console.
+recursive fn run_script_text(es: Es&, src: const u8[:]) -> Val, bool {
+    let start = es.src.len;
+    es.src.append(src);
+    es.ktmp.clear();
+    let v, ok = eval_source(es, start, es.src.len, 1);
+    if !ok { let e = es.exc; report_uncaught(es, e); }
+    run_microtasks(es);
+    return v, ok;
+}

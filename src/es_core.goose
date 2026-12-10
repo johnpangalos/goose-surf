@@ -1,0 +1,1196 @@
+// ECMAScript runtime core: values, UTF-16 strings, atoms, objects and
+// properties. Everything lives in flat arenas inside one `Es` root struct
+// and is addressed by integer IDs.
+import std;
+import os;
+import dictionary;
+import binary;
+import math;
+import es_math;
+
+// Value kinds.
+const VK_UNDEF: i64 = 0;
+const VK_NULL: i64 = 1;
+const VK_BOOL: i64 = 2;
+const VK_NUM: i64 = 3;
+const VK_STR: i64 = 4;
+const VK_SYM: i64 = 5;
+const VK_OBJ: i64 = 6;
+const VK_HOLE: i64 = 7;   // array hole / missing
+const VK_RETSIG: i64 = 50;  // generator return() completion unwinding as es.exc
+const VK_TDZ: i64 = 8;    // uninitialized lexical binding
+
+struct Val { k: i64 = 0, r: i64 = 0, n: f64 = 0.0 }
+
+fn v_undef() -> Val { return Val { k: VK_UNDEF, r: 0, n: 0.0 }; }
+fn v_null() -> Val { return Val { k: VK_NULL, r: 0, n: 0.0 }; }
+fn v_bool(b: bool) -> Val { if b { return Val { k: VK_BOOL, r: 1, n: 0.0 }; } return Val { k: VK_BOOL, r: 0, n: 0.0 }; }
+fn v_num(n: f64) -> Val { return Val { k: VK_NUM, r: 0, n: n }; }
+fn v_int(n: i64) -> Val { return Val { k: VK_NUM, r: 0, n: n as f64 }; }
+fn v_str(id: i64) -> Val { return Val { k: VK_STR, r: id, n: 0.0 }; }
+fn v_sym(id: i64) -> Val { return Val { k: VK_SYM, r: id, n: 0.0 }; }
+fn v_obj(id: i64) -> Val { return Val { k: VK_OBJ, r: id, n: 0.0 }; }
+fn v_hole() -> Val { return Val { k: VK_HOLE, r: 0, n: 0.0 }; }
+fn v_tdz() -> Val { return Val { k: VK_TDZ, r: 0, n: 0.0 }; }
+fn is_obj(v: Val) -> bool { return v.k == VK_OBJ; }
+fn is_nullish(v: Val) -> bool { return v.k == VK_UNDEF || v.k == VK_NULL; }
+
+// Object classes.
+const OC_PLAIN: i64 = 0;
+const OC_ARRAY: i64 = 1;
+const OC_FUNC: i64 = 2;      // a = template, b = env, c = home object, d = fields/class info
+const OC_NATIVE: i64 = 3;    // a = native id, b/c/d = data
+const OC_BOUND: i64 = 4;     // a = target, elements = [this, ...args]
+const OC_ERROR: i64 = 5;
+const OC_BOOLEAN: i64 = 6;   // prim in pv
+const OC_NUMBER: i64 = 7;
+const OC_STRING: i64 = 8;
+const OC_SYMBOL: i64 = 9;
+const OC_MAP: i64 = 10;      // a = map table id
+const OC_SET: i64 = 11;
+const OC_REGEXP: i64 = 12;   // a = source str, b = flags bits, c = compiled program id
+const OC_DATE: i64 = 13;     // pv number
+const OC_PROMISE: i64 = 14;  // a = promise record
+const OC_ARGUMENTS: i64 = 15;
+const OC_GENERATOR: i64 = 16; // a = suspended frame record
+const OC_ITER: i64 = 17;     // built-in iterator: a = kind, b = target, c = index
+const OC_HOST: i64 = 18;     // a typed array, see es_typed
+const OC_WEAKMAP: i64 = 19;
+const OC_WEAKSET: i64 = 20;
+const OC_PROXY: i64 = 21;
+const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
+
+struct Obj {
+    proto: i64 = -1,
+    cls: i64 = 0,
+    extensible: bool = true,
+    callable: bool = false,
+    ctor: bool = false,
+    first: i64 = -1,
+    last: i64 = -1,
+    count: i64 = 0,
+    el_start: i64 = 0,
+    el_len: i64 = 0,
+    el_cap: i64 = 0,
+    a: i64 = -1,
+    b: i64 = -1,
+    c: i64 = -1,
+    d: i64 = -1,
+    pv: Val = Val {},
+}
+
+// Property flags.
+const PF_ENUM: i64 = 1;
+const PF_WRITE: i64 = 2;
+const PF_CONF: i64 = 4;
+const PF_ACCESSOR: i64 = 8;
+const PF_DELETED: i64 = 16;
+const PF_DEFAULT: i64 = 7;
+const PF_HIDDEN: i64 = 6; // writable + configurable, not enumerable
+
+struct Prop {
+    key: i64,
+    v: Val,
+    getter: i64 = -1,
+    setter: i64 = -1,
+    flags: i64 = 7,
+    next: i64 = -1,
+    prev: i64 = -1,
+}
+
+struct Str {
+    start: i64,
+    len: i64,
+    hash: u64 = 0,
+    hashed: bool = false,
+    atom: i64 = -1,     // interned twin, -1 unknown
+    index: i64 = -2,    // array index value, -1 none, -2 unknown
+    chain: i64 = -1,    // next atom with the same hash bucket
+}
+
+struct Sym { desc: i64 = -1, registered: bool = false }
+
+struct Env { parent: i64, start: i64, len: i64 }
+
+// Function templates: compiled code for one function.
+struct Tmpl {
+    code_start: i64 = 0,
+    code_len: i64 = 0,
+    nparams: i64 = 0,     // declared length
+    nslots: i64 = 0,      // env size
+    flags: i64 = 0,
+    name: i64 = -1,       // atom
+    src_start: i64 = 0,
+    src_end: i64 = 0,
+    src_id: i64 = 0,
+    this_slot: i64 = -1,
+    args_slot: i64 = -1,
+    newtarget_slot: i64 = -1,
+    func_slot: i64 = -1,
+    self_slot: i64 = -1,   // self binding for named function expressions
+    home_slot: i64 = -1,
+    nlocals: i64 = 0,
+    max_stack: i64 = 0,
+    line: i64 = 0,
+    world: i64 = 0,       // whose globals it sees, see Es.worlds
+}
+const TF_ARROW: i64 = 1;
+const TF_ASYNC: i64 = 2;
+const TF_GEN: i64 = 4;
+const TF_STRICT: i64 = 8;
+const TF_CTOR: i64 = 16;      // class constructor
+const TF_DERIVED: i64 = 32;   // derived class constructor
+const TF_METHOD: i64 = 64;    // method (not constructible)
+const TF_SIMPLE_PARAMS: i64 = 128;
+const TF_HAS_FIELDS: i64 = 256;
+
+struct Source { start: i64, len: i64, name: i64 }
+
+// Map/Set storage.
+struct MapEnt { key: Val, v: Val, tab: i64 = -1, next: i64 = -1, prev: i64 = -1, chain: i64 = -1, live: bool = true }
+struct MapTab { first: i64 = -1, last: i64 = -1, size: i64 = 0 }
+
+// Promise records.
+struct PromiseRec { state: i64 = 0, value: Val = Val {}, first: i64 = -1, last: i64 = -1, handled: bool = false }
+struct Reaction { kind: i64, cap: i64, handler: Val, next: i64 = -1 }
+// Microtasks / jobs.
+struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
+
+// Call frames.
+struct Frame {
+    fobj: i64,
+    tmpl: i64,
+    pc: i64,
+    base: i64,        // stack index of first operand slot
+    env: i64,
+    entry_env: i64 = -1,  // environment at entry; `env` tracks the current block
+    argc: i64,
+    args: i64,        // stack index of first argument
+    hbase: i64,       // handler stack height at entry
+    construct: bool = false,
+    newtarget: Val = Val {},
+    thisv: Val = Val {},
+    stop: bool = false,  // return to native caller when this frame returns
+    gen: i64 = -1,       // generator/async object id driving this frame
+    callsite: i64 = -1,
+}
+
+// A catch handler ignores a generator return() completion; finally does not.
+struct Handler { frame: i64, pc: i64, sp: i64, env: i64, is_catch: bool = false }
+
+// Suspended generator/async frame.
+struct Suspended {
+    frame: Frame,
+    stack_start: i64,
+    stack_len: i64,
+    h_start: i64,
+    h_len: i64,
+    state: i64 = 0,  // 0 suspended-start, 1 suspended-yield, 2 executing, 3 done
+    promise: i64 = -1,
+    async_gen: bool = false,
+    ret: Val = Val {},  // value carried by a pending return() completion
+    queue_first: i64 = -1,
+}
+
+// DOM nodes. `wrap` is the JS object for the node, created on demand.
+const NK_ELEMENT: i64 = 1;
+const NK_TEXT: i64 = 3;
+const NK_COMMENT: i64 = 8;
+const NK_DOCUMENT: i64 = 9;
+const NK_DOCTYPE: i64 = 10;
+const NK_FRAGMENT: i64 = 11;
+const OC_NODE: i64 = 40;     // a = DOM node id
+struct DNode {
+    kind: i64,
+    name: i64 = -1,      // atom: local name
+    ns: i64 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
+    parent: i64 = -1,
+    first: i64 = -1,
+    last: i64 = -1,
+    next: i64 = -1,
+    prev: i64 = -1,
+    attr: i64 = -1,      // first attribute
+    data: i64 = -1,      // string id of text/comment data
+    wrap: i64 = -1,
+    content: i64 = -1,   // template content fragment
+    shadow: i64 = -1,    // attached shadow root fragment
+    host: i64 = -1,      // for a shadow root fragment: its host element
+    value: i64 = -1,     // live control value (string id), -1 when pristine
+    state: i64 = 0,      // NS_* bits
+    sx: f64 = 0.0,       // scroll offsets
+    sy: f64 = 0.0,
+    style: i64 = -1,     // computed style and principal box in the current pass
+    box: i64 = -1,
+}
+const NS_CHECKED: i64 = 1;
+const NS_CHECK_DIRTY: i64 = 2;
+const NS_SELECTED: i64 = 4;
+const NS_SEL_DIRTY: i64 = 8;
+const NS_SCRIPT_DONE: i64 = 16;
+const NS_INDETERMINATE: i64 = 32;
+struct DAttr { name: i64, val: i64, next: i64 = -1 }
+
+// CSS values, declarations, rules and computed styles (ks_css).
+struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
+struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0 }
+struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool }
+struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64 }
+struct CssSheet { first: i64, n: i64 }
+struct ActRule { rule: i64, origin: i64, root: i64 }
+struct CssVar { name: i64, val: i64, next: i64 }
+struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1 }
+
+// Fonts and layout (ks_font, ks_layout).
+struct Face {
+    ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
+    cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0,
+}
+// One box of the layout tree. x/y are relative to the parent box's border box
+// (inline-level boxes: to the block container of their lines).
+struct LBox {
+    node: i64 = -1, st: i64 = -1, kind: i64 = 0,
+    parent: i64 = -1, first: i64 = -1, last: i64 = -1, next: i64 = -1,
+    anon: bool = false,       // no style of its own; st supplies inherited values
+    inl: bool = false,        // inline-level
+    ifc: bool = false,        // children are lines of inline content
+    out: i64 = 0,             // 0 in flow, 1 float left, 2 float right, 3 absolute, 4 fixed
+    x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0,
+    mt: f64 = 0.0, mr: f64 = 0.0, mb: f64 = 0.0, ml: f64 = 0.0,
+    pt: f64 = 0.0, pr: f64 = 0.0, pb: f64 = 0.0, pl: f64 = 0.0,
+    bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
+    mbo: f64 = 0.0,           // bottom margin after collapsing through children
+    ax: f64 = 0.0, ay: f64 = 0.0,
+    imin: f64 = -1.0, imax: f64 = -1.0,
+    b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
+    f0: i64 = 0, fn_: i64 = 0,
+    sw: f64 = 0.0, sh: f64 = 0.0,     // scrollable overflow size
+    sux: f64 = 0.0, suy: f64 = 0.0,   // static position of an out-of-flow box
+    cdy: f64 = 0.0,           // vertical shift of the content
+    txt: i64 = -1,            // text of a text box
+    ctl: i64 = 0,             // form control or replaced element kind
+    clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
+    lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
+    cspan: i64 = 1, rspan: i64 = 1,
+    marker: i64 = -1,
+}
+// k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
+struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0 }
+struct LItem { k: i64, box: i64, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true }
+struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
+struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
+struct GTrack { mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0 }
+struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64 }
+struct Clip { x0: f64, y0: f64, x1: f64, y1: f64 }
+struct DItem { k: i64, box: i64, f: i64 = -1 }
+struct ZEnt { z: f64, box: i64, sc: bool }
+struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
+struct GStop { p: f64, c: i64 }
+struct OpenI { box: i64, x: f64, shift: f64 }
+
+struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool }
+
+root struct Es {
+    units: u16[>..] = [],
+    strs: Str[>..] = [],
+    atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
+    syms: Sym[>..] = [],
+    objs: Obj[>..] = [],
+    props: Prop[>..] = [],
+    pmap: dictionary<u64, i64> = dictionary<u64, i64> {},
+    els: Val[>..] = [],
+    envs: Env[>..] = [],
+    env_vals: Val[>..] = [],
+    tmpls: Tmpl[>..] = [],
+    code: i64[>..] = [],
+    consts: Val[>..] = [],
+    sources: Source[>..] = [],
+    src: u8[>..] = [],
+    // Map/Set
+    maptabs: MapTab[>..] = [],
+    mapents: MapEnt[>..] = [],
+    mapidx: dictionary<u64, i64> = dictionary<u64, i64> {},
+    // Promises & jobs
+    promises: PromiseRec[>..] = [],
+    reactions: Reaction[>..] = [],
+    jobs: Job[>..] = [],
+    bytes: u8[>..] = [],      // contents of all array buffers
+    quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces
+    worlds: i64[>..] = [],    // objects holding the globals of worlds 1.., in front of the page's own
+    compile_world: i64 = 0,
+    world: i64 = 0,           // world of the CDP call under way
+    handle_worlds: i64[>..] = [],
+    mod_out: i64[>..] = [],   // see compile_module_source
+    rejects: i64[>..] = [],   // promises rejected with nothing handling them yet
+    job_head: i64 = 0,
+    // VM
+    stack: Val[>..] = [],
+    sp: i64 = 0,
+    frames: Frame[>..] = [],
+    fp: i64 = 0,
+    handlers: Handler[>..] = [],
+    hp: i64 = 0,
+    susp: Suspended[>..] = [],
+    saved_stack: Val[>..] = [],
+    saved_handlers: Handler[>..] = [],
+    exc: Val = Val {},
+    // scratch
+    tmp: i64[>..] = [],
+    buf: u8[>..] = [],
+    ubuf: u16[>..] = [],
+    vtmp: Val[>..] = [],
+    // well-known objects
+    global: i64 = -1,
+    global_lex: dictionary<i64, i64> = dictionary<i64, i64> {},
+    global_lex_env: i64 = -1,
+    timers: HostTimer[>..] = [],
+    timer_seq: i64 = 0,
+    now_ms: i64 = 0,
+    steps: i64 = 0,
+    step_limit: i64 = 0,
+    console: u8[>..] = [],
+    depth: i64 = 0,
+    // regex
+    re_code: i64[>..] = [],
+    re_progs: i64[>..] = [],
+    re_caps: i64[>..] = [],
+    re_stack: i64[>..] = [],
+    re_s_start: i64 = 0,
+    re_s_len: i64 = 0,
+    re_end: i64 = -1,
+    re_flags: i64 = 0,
+    re_steps: i64 = 0,
+    re_depth: i64 = 0,
+    re_ncap: i64 = 0,
+    re_prog_cache: dictionary<u64, i64> = dictionary<u64, i64> {},
+    re_ends: i64[>..] = [],
+    re_saved: i64[>..] = [],
+    // scratch stacks used with marks across re-entrant calls
+    ktmp: i64[>..] = [],
+    set_failed: bool = false,
+    clone_memo: i64[>..] = [],
+    ibuf: u8[>..] = [],
+    jout: u16[>..] = [],
+    jind: u16[>..] = [],
+    jstk: i64[>..] = [],
+    seen: dictionary<i64, i64> = dictionary<i64, i64> {},
+    seen_gen: i64 = 0,
+    // host hooks
+    host_obj_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
+    random_state: u64 = 88172645463325252,
+    // DOM
+    nodes: DNode[>..] = [],
+    attrs: DAttr[>..] = [],
+    doc: i64 = -1,
+    dom_ver: i64 = 0,
+    focus: i64 = -1,
+    hover: i64 = -1,
+    protos: dictionary<i64, i64> = dictionary<i64, i64> {},
+    sel: i64[>..] = [],
+    sel_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
+    sel_out: i64[>..] = [],
+    hp_stack: i64[>..] = [],
+    hp_reopen: i64[>..] = [],
+    hooks: i64 = -1,       // prelude hook object
+    wall_ms: f64 = 1767225600000.0,
+    // page
+    out: u8[>..] = [],          // pending output lines
+    inq: u8[>..] = [],          // input lines that arrived during a dialog
+    ctx: i64 = 1,               // main execution context id
+    handles: Val[>..] = [],     // remote objects
+    handle_group: i64[>..] = [],
+    awaits: Await[>..] = [],
+    fn_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
+    exc_seq: i64 = 0,
+    dialog_text: i64 = -1,
+    shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    adopted: i64 = -1,          // text of the adopted style sheets
+    img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
+    vw: f64 = 1280.0,
+    vh: f64 = 720.0,
+    dpr: f64 = 1.0,
+    mobile: bool = false,
+    print: bool = false,
+    dark: bool = false,
+    reduced: bool = false,
+    doc_sx: f64 = 0.0,
+    doc_sy: f64 = 0.0,
+    doc_w: f64 = 0.0,
+    doc_h: f64 = 0.0,
+    rect_out: f64[>..] = [],
+    // style
+    css_ids: dictionary<i64, i64> = dictionary<i64, i64> {},     // property atom -> id
+    css_short: dictionary<i64, i64> = dictionary<i64, i64> {},   // shorthand atom -> code
+    css_colors: dictionary<i64, i64> = dictionary<i64, i64> {},
+    css_names: i64[>..] = [],
+    css_types: u8[>..] = [],
+    css_inh: bool[>..] = [],
+    css_init: CVal[>..] = [],
+    vt: VTok[>..] = [],
+    decls: CssDecl[>..] = [],
+    rules: CssRule[>..] = [],
+    sheets: CssSheet[>..] = [],
+    sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
+    inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
+    layers: i64[>..] = [],
+    ua_sheet: i64 = -1,
+    act: ActRule[>..] = [],
+    mlist: i64[>..] = [],       // matched rules of the element being styled
+    mkeys: i64[>..] = [],
+    styles: Style[>..] = [],
+    cvals: CVal[>..] = [],
+    cvars: CssVar[>..] = [],
+    style_ver: i64 = -1,
+    root_fs: f64 = 16.0,
+    fs_base: f64 = 16.0,
+    // fonts
+    faces: Face[>..] = [],
+    fdata: u8[>..] = [],
+    gids: dictionary<i64, i64> = dictionary<i64, i64> {},
+    advs: dictionary<i64, f64> = dictionary<i64, f64> {},
+    kerns: dictionary<i64, i64> = dictionary<i64, i64> {},   // face, left, right glyph -> font units
+    family_of: dictionary<i64, i64> = dictionary<i64, i64> {},
+    // layout
+    layout_ver: i64 = -1,
+    layout_seq: i64 = 0,        // counts layouts
+    dl_ver: i64 = -1,
+    boxes: LBox[>..] = [],
+    frags: Frag[>..] = [],
+    ltext: u16[>..] = [],
+    items: LItem[>..] = [],
+    floats: FloatB[>..] = [],
+    fl_mark: i64 = 0,
+    bfc_x: f64 = 0.0,
+    bfc_y: f64 = 0.0,
+    fx: FlexI[>..] = [],
+    gt: GTrack[>..] = [],
+    gi: GItem[>..] = [],
+    gocc: i64[>..] = [],
+    clips: Clip[>..] = [],
+    dl: DItem[>..] = [],
+    zl: ZEnt[>..] = [],
+    opens: OpenI[>..] = [],
+    il_ws: bool = true,
+    // painting
+    segs: f64[>..] = [],
+    gl_flag: i64[>..] = [],
+    gl_x: f64[>..] = [],
+    gl_y: f64[>..] = [],
+    acc: f64[>..] = [],
+    gcache: dictionary<i64, i64> = dictionary<i64, i64> {},
+    gimgs: GImg[>..] = [],
+    gcov: u8[>..] = [],
+    gstops: GStop[>..] = [],
+    fb: u8[>..] = [],
+    pw: i64 = 0, ph: i64 = 0,
+    p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
+    cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
+    canvas_box: i64 = -1,
+    zin: u8[>..] = [],
+    zout: u8[>..] = [],
+    zhash: i64[>..] = [],
+    root_box: i64 = -1,
+}
+// A CDP call waiting for a promise.
+struct Await { id: i64, by_value: bool, group: i64, world: i64 = 0 }
+
+// Well-known atoms and prototypes are registered into this table.
+var P_OBJECT: i64 = -1;
+var P_FUNCTION: i64 = -1;
+var P_ARRAY: i64 = -1;
+var P_STRING: i64 = -1;
+var P_NUMBER: i64 = -1;
+var P_BOOLEAN: i64 = -1;
+var P_SYMBOL: i64 = -1;
+var P_ERROR: i64 = -1;
+var P_TYPE_ERROR: i64 = -1;
+var P_RANGE_ERROR: i64 = -1;
+var P_SYNTAX_ERROR: i64 = -1;
+var P_REFERENCE_ERROR: i64 = -1;
+var P_EVAL_ERROR: i64 = -1;
+var P_URI_ERROR: i64 = -1;
+var P_MAP: i64 = -1;
+var P_SET: i64 = -1;
+var P_WEAKMAP: i64 = -1;
+var P_WEAKSET: i64 = -1;
+var P_REGEXP: i64 = -1;
+var P_DATE: i64 = -1;
+var P_PROMISE: i64 = -1;
+var P_GENERATOR: i64 = -1;
+var P_ASYNC_GENERATOR: i64 = -1;
+var P_ARRAY_ITER: i64 = -1;
+var P_MAP_ITER: i64 = -1;
+var P_SET_ITER: i64 = -1;
+var P_STRING_ITER: i64 = -1;
+var P_REGEXP_ITER: i64 = -1;
+var P_ITERATOR: i64 = -1;
+var P_ASYNC_FUNCTION: i64 = -1;
+var P_GENERATOR_FUNCTION: i64 = -1;
+var C_OBJECT: i64 = -1;
+var C_FUNCTION: i64 = -1;
+var C_ARRAY: i64 = -1;
+var C_PROMISE: i64 = -1;
+
+// Well-known symbols.
+var SYM_ITERATOR: i64 = -1;
+var SYM_ASYNC_ITERATOR: i64 = -1;
+var SYM_HAS_INSTANCE: i64 = -1;
+var SYM_TO_PRIMITIVE: i64 = -1;
+var SYM_TO_STRING_TAG: i64 = -1;
+var SYM_SPECIES: i64 = -1;
+var SYM_UNSCOPABLES: i64 = -1;
+var SYM_MATCH: i64 = -1;
+var SYM_MATCH_ALL: i64 = -1;
+var SYM_REPLACE: i64 = -1;
+var SYM_SEARCH: i64 = -1;
+var SYM_SPLIT: i64 = -1;
+var SYM_IS_CONCAT_SPREADABLE: i64 = -1;
+
+// Common atoms.
+var A_EMPTY: i64 = -1;
+var A_LENGTH: i64 = -1;
+var A_PROTOTYPE: i64 = -1;
+var A_CONSTRUCTOR: i64 = -1;
+var A_NAME: i64 = -1;
+var A_MESSAGE: i64 = -1;
+var A_STACK: i64 = -1;
+var A_CAUSE: i64 = -1;
+var A_VALUE: i64 = -1;
+var A_DONE: i64 = -1;
+var A_NEXT: i64 = -1;
+var A_THEN: i64 = -1;
+var A_TO_STRING: i64 = -1;
+var A_VALUE_OF: i64 = -1;
+var A_GET: i64 = -1;
+var A_SET: i64 = -1;
+var A_WRITABLE: i64 = -1;
+var A_ENUMERABLE: i64 = -1;
+var A_CONFIGURABLE: i64 = -1;
+var A_UNDEFINED: i64 = -1;
+var A_NULL: i64 = -1;
+var A_TRUE: i64 = -1;
+var A_FALSE: i64 = -1;
+var A_OBJECT: i64 = -1;
+var A_FUNCTION: i64 = -1;
+var A_NUMBER: i64 = -1;
+var A_STRING: i64 = -1;
+var A_BOOLEAN: i64 = -1;
+var A_SYMBOL: i64 = -1;
+var A_BIGINT: i64 = -1;
+var A_ARGUMENTS: i64 = -1;
+var A_CALLEE: i64 = -1;
+var A_INDEX: i64 = -1;
+var A_INPUT: i64 = -1;
+var A_GROUPS: i64 = -1;
+var A_LAST_INDEX: i64 = -1;
+var A_RETURN: i64 = -1;
+var A_THROW: i64 = -1;
+var A_NAN: i64 = -1;
+var A_INFINITY: i64 = -1;
+var A_NEG_INFINITY: i64 = -1;
+var A_TO_JSON: i64 = -1;
+var A_RAW: i64 = -1;
+var A_DEFAULT: i64 = -1;
+var A_ERRORS: i64 = -1;
+var A_STATUS: i64 = -1;
+var A_REASON: i64 = -1;
+var A_FULFILLED: i64 = -1;
+var A_REJECTED: i64 = -1;
+var A_FLAGS: i64 = -1;
+var A_SOURCE: i64 = -1;
+var A_GLOBAL: i64 = -1;
+var A_ANONYMOUS: i64 = -1;
+var A_DEFAULT_CTOR: i64 = -1;
+
+// ---------------------------------------------------------------------------
+// Strings
+
+fn str_units(es: const Es&, id: i64) -> const u16[:] {
+    let s = es.strs[id];
+    return es.units[s.start..s.start + s.len];
+}
+fn str_len(es: const Es&, id: i64) -> i64 { return es.strs[id].len; }
+
+fn str_hash_units(u: const u16[:]) -> u64 {
+    var h: u64 = 14695981039346656037;
+    for c in u {
+        h = h ^ (c as u64);
+        h = h * 1099511628211;
+    }
+    return h;
+}
+fn str_hash(es: Es&, id: i64) -> u64 {
+    if es.strs[id].hashed { return es.strs[id].hash; }
+    let s = es.strs[id];
+    let h = str_hash_units(es.units[s.start..s.start + s.len]);
+    es.strs[id].hash = h;
+    es.strs[id].hashed = true;
+    return h;
+}
+
+// New string from UTF-16 units already appended at es.units[start..].
+fn str_from_tail(es: Es&, start: i64) -> i64 {
+    let id = es.strs.len;
+    es.strs.push(Str { start: start, len: es.units.len - start });
+    return id;
+}
+fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
+    let start = es.units.len;
+    es.units.append(u);
+    return str_from_tail(es, start);
+}
+// Slice of an existing string, sharing units.
+fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
+    let s = es.strs[id];
+    if lo == 0 && hi == s.len { return id; }
+    let nid = es.strs.len;
+    es.strs.push(Str { start: s.start + lo, len: hi - lo });
+    return nid;
+}
+fn utf8_to_units(out: u16[>..]&, b: const u8[:]) {
+    var i = 0;
+    while i < b.len {
+        let c: i64 = b[i];
+        var cp: i64 = 0xFFFD;
+        var n = 1;
+        if c < 0x80 { cp = c; }
+        else if c >= 0xC2 && c < 0xE0 && i + 1 < b.len && (b[i + 1] & 0xC0) == 0x80 {
+            cp = ((c & 0x1F) << 6) | ((b[i + 1] as i64) & 0x3F); n = 2;
+        } else if c >= 0xE0 && c < 0xF0 && i + 2 < b.len && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 {
+            cp = ((c & 0x0F) << 12) | (((b[i + 1] as i64) & 0x3F) << 6) | ((b[i + 2] as i64) & 0x3F); n = 3;
+            if cp < 0x800 { cp = 0xFFFD; }
+        } else if c >= 0xF0 && c < 0xF5 && i + 3 < b.len && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 && (b[i + 3] & 0xC0) == 0x80 {
+            cp = ((c & 0x07) << 18) | (((b[i + 1] as i64) & 0x3F) << 12) | (((b[i + 2] as i64) & 0x3F) << 6) | ((b[i + 3] as i64) & 0x3F); n = 4;
+            if cp < 0x10000 || cp > 0x10FFFF { cp = 0xFFFD; }
+        }
+        push_cp(out, cp);
+        i += n;
+    }
+}
+fn push_cp(out: u16[>..]&, cp: i64) {
+    if cp >= 0x10000 {
+        let v = cp - 0x10000;
+        out.push((0xD800 + (v >> 10)) as u16);
+        out.push((0xDC00 + (v & 0x3FF)) as u16);
+    } else {
+        out.push(cp as u16);
+    }
+}
+fn str_new(es: Es&, b: const u8[:]) -> i64 {
+    let start = es.units.len;
+    utf8_to_units(es.units, b);
+    return str_from_tail(es, start);
+}
+// Append UTF-8 of a string to out (lone surrogates become U+FFFD).
+fn units_to_utf8(out: u8[>..]&, u: const u16[:]) {
+    var i = 0;
+    while i < u.len {
+        var cp: i64 = u[i];
+        if cp >= 0xD800 && cp < 0xDC00 && i + 1 < u.len && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000 {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (u[i + 1] - 0xDC00);
+            i += 1;
+        } else if cp >= 0xD800 && cp < 0xE000 {
+            cp = 0xFFFD;
+        }
+        push_utf8_cp(out, cp);
+        i += 1;
+    }
+}
+fn push_utf8_cp(out: u8[>..]&, cp: i64) {
+    if cp < 0x80 { out.push(cp as u8); }
+    else if cp < 0x800 { out.push((0xC0 | (cp >> 6)) as u8); out.push((0x80 | (cp & 0x3F)) as u8); }
+    else if cp < 0x10000 {
+        out.push((0xE0 | (cp >> 12)) as u8); out.push((0x80 | ((cp >> 6) & 0x3F)) as u8); out.push((0x80 | (cp & 0x3F)) as u8);
+    } else {
+        out.push((0xF0 | (cp >> 18)) as u8); out.push((0x80 | ((cp >> 12) & 0x3F)) as u8);
+        out.push((0x80 | ((cp >> 6) & 0x3F)) as u8); out.push((0x80 | (cp & 0x3F)) as u8);
+    }
+}
+fn str_utf8(es: const Es&, id: i64, out: u8[>..]&) {
+    let s = es.strs[id];
+    units_to_utf8(out, es.units[s.start..s.start + s.len]);
+}
+fn str_eq(es: Es&, a: i64, b: i64) -> bool {
+    if a == b { return true; }
+    let sa = es.strs[a];
+    let sb = es.strs[b];
+    if sa.len != sb.len { return false; }
+    if sa.atom >= 0 && sa.atom == sb.atom { return true; }
+    if sa.atom >= 0 && sb.atom >= 0 && sa.atom != sb.atom { return false; }
+    return es.units[sa.start..sa.start + sa.len] == es.units[sb.start..sb.start + sb.len];
+}
+fn str_eq_ascii(es: const Es&, a: i64, b: const u8[:]) -> bool {
+    let s = es.strs[a];
+    if s.len != b.len { return false; }
+    for i in b.len { if es.units[s.start + i] != (b[i] as u16) { return false; } }
+    return true;
+}
+fn str_cmp(es: const Es&, a: i64, b: i64) -> i64 {
+    let sa = es.strs[a];
+    let sb = es.strs[b];
+    let n = min(sa.len, sb.len);
+    for i in n {
+        let x = es.units[sa.start + i];
+        let y = es.units[sb.start + i];
+        if x < y { return -1; }
+        if x > y { return 1; }
+    }
+    if sa.len < sb.len { return -1; }
+    if sa.len > sb.len { return 1; }
+    return 0;
+}
+fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
+    if es.strs[a].len == 0 { return b; }
+    if es.strs[b].len == 0 { return a; }
+    let sa = es.strs[a];
+    let sb = es.strs[b];
+    // Extend in place when a ends the arena.
+    if sa.start + sa.len == es.units.len {
+        let start = sa.start;
+        for i in sb.len { es.units.push(es.units[sb.start + i]); }
+        let id = es.strs.len;
+        es.strs.push(Str { start: start, len: sa.len + sb.len });
+        return id;
+    }
+    let start = es.units.len;
+    for i in sa.len { es.units.push(es.units[sa.start + i]); }
+    for i in sb.len { es.units.push(es.units[sb.start + i]); }
+    return str_from_tail(es, start);
+}
+
+// Interning: atoms are canonical string IDs used as property keys.
+fn intern(es: Es&, id: i64) -> i64 {
+    let a = es.strs[id].atom;
+    if a >= 0 { return a; }
+    let h = str_hash(es, id);
+    let found = es.atoms.get(h);
+    var head: i64 = -1;
+    if found { head = found; }
+    var cur = head;
+    while cur >= 0 {
+        if str_eq(es, cur, id) {
+            es.strs[id].atom = cur;
+            return cur;
+        }
+        cur = es.strs[cur].chain;
+    }
+    es.strs[id].atom = id;
+    es.strs[id].chain = head;
+    if head >= 0 { es.atoms.update(h, id) { it = id; }; }
+    else { es.atoms.insert(h, id); }
+    return id;
+}
+fn atom(es: Es&, b: const u8[:]) -> i64 {
+    // Fast path: look up without allocating when ASCII.
+    var h: u64 = 14695981039346656037;
+    var ascii = true;
+    for c in b {
+        if c >= 0x80 { ascii = false; }
+        h = h ^ (c as u64);
+        h = h * 1099511628211;
+    }
+    if ascii {
+        let found = es.atoms.get(h);
+        if found {
+            var cur: i64 = found;
+            while cur >= 0 {
+                if str_eq_ascii(es, cur, b) { return cur; }
+                cur = es.strs[cur].chain;
+            }
+        }
+    }
+    return intern(es, str_new(es, b));
+}
+fn atom_units(es: Es&, u: const u16[:]) -> i64 {
+    let h = str_hash_units(u);
+    let found = es.atoms.get(h);
+    if found {
+        var cur: i64 = found;
+        while cur >= 0 {
+            if es.strs[cur].len == u.len {
+                let s = es.strs[cur];
+                if es.units[s.start..s.start + s.len] == u { return cur; }
+            }
+            cur = es.strs[cur].chain;
+        }
+    }
+    return intern(es, str_new_units(es, u));
+}
+
+// Canonical array index of a string, or -1.
+fn str_index(es: Es&, id: i64) -> i64 {
+    let cached = es.strs[id].index;
+    if cached != -2 { return cached; }
+    let s = es.strs[id];
+    var r: i64 = -1;
+    if s.len > 0 && s.len <= 10 {
+        var v: i64 = 0;
+        var ok = true;
+        for i in s.len {
+            let c: i64 = es.units[s.start + i];
+            if c < 48 || c > 57 { ok = false; break; }
+            v = v * 10 + (c - 48);
+        }
+        if ok && (s.len == 1 || es.units[s.start] != 48) && v < 4294967295 { r = v; }
+    }
+    es.strs[id].index = r;
+    return r;
+}
+
+fn sym_new(es: Es&, desc: i64) -> i64 {
+    let id = es.syms.len;
+    es.syms.push(Sym { desc: desc });
+    return id;
+}
+
+// Property keys: atom id >= 0, symbol -> -(id + 1).
+fn key_sym(sym: i64) -> i64 { return -(sym + 1); }
+fn key_is_sym(key: i64) -> bool { return key < 0; }
+fn key_sym_id(key: i64) -> i64 { return -key - 1; }
+
+// ---------------------------------------------------------------------------
+// Number formatting
+
+fn num_is_nan(n: f64) -> bool { return n != n; }
+fn num_is_finite(n: f64) -> bool { return n == n && n - n == 0.0; }
+
+fn num_to_units(out: u16[>..]&, n: f64, scratch: u8[>..]&) {
+    if n != n { push_ascii(out, "NaN"); return; }
+    if n == 0.0 { out.push('0' as u16); return; }
+    if n - n != 0.0 {
+        if n < 0.0 { push_ascii(out, "-Infinity"); } else { push_ascii(out, "Infinity"); }
+        return;
+    }
+    var x = n;
+    if x < 0.0 { out.push('-' as u16); x = -x; }
+    if x < 9007199254740992.0 && x == floor(x) {
+        let iv = x as! i64;
+        scratch.clear();
+        format(scratch, iv);
+        for c in scratch { out.push(c as u16); }
+        return;
+    }
+    // Shortest round-trip digits via the runtime formatter, then reshape
+    // into ECMAScript Number::toString form.
+    scratch.clear();
+    format(scratch, x);
+    // Extract digits and exponent.
+    var digits: u8[..32] = [];
+    var exp: i64 = 0;
+    var seen_point = false;
+    var i = 0;
+    var point_pos: i64 = -1;
+    var leading = true;
+    var lead_zero_after_point: i64 = 0;
+    while i < scratch.len {
+        let c = scratch[i];
+        if c == '.' { seen_point = true; point_pos = digits.len; i += 1; continue; }
+        if c == 'e' || c == 'E' {
+            i += 1;
+            var neg = false;
+            if i < scratch.len && (scratch[i] == '-' || scratch[i] == '+') { neg = scratch[i] == '-'; i += 1; }
+            var e: i64 = 0;
+            while i < scratch.len { e = e * 10 + (scratch[i] - '0'); i += 1; }
+            if neg { exp = -e; } else { exp = e; }
+            break;
+        }
+        if c >= '0' && c <= '9' {
+            if leading && c == '0' {
+                if seen_point { lead_zero_after_point += 1; }
+                i += 1; continue;
+            }
+            leading = false;
+            if digits.len < 32 { digits.push(c); }
+            if !seen_point { }
+        }
+        i += 1;
+    }
+    // Count integer digits before the point (excluding leading zeros).
+    var int_digits: i64 = 0;
+    {
+        var j = 0;
+        var lz = true;
+        while j < scratch.len && scratch[j] != '.' && scratch[j] != 'e' && scratch[j] != 'E' {
+            if !(lz && scratch[j] == '0') { lz = false; int_digits += 1; }
+            j += 1;
+        }
+    }
+    // Strip trailing zeros.
+    while digits.len > 1 && digits[digits.len - 1] == '0' { digits.pop(); }
+    let k = digits.len;
+    // decimal point position n: value = 0.d1d2... * 10^npos
+    var npos: i64 = 0;
+    if int_digits > 0 { npos = int_digits + exp; }
+    else { npos = -lead_zero_after_point + exp; }
+    if k <= npos && npos <= 21 {
+        for d in digits { out.push(d as u16); }
+        for z in npos - k { out.push('0' as u16); }
+    } else if 0 < npos && npos <= 21 {
+        for j in npos { out.push(digits[j] as u16); }
+        out.push('.' as u16);
+        for j in npos..k { out.push(digits[j] as u16); }
+    } else if -6 < npos && npos <= 0 {
+        out.push('0' as u16); out.push('.' as u16);
+        for z in -npos { out.push('0' as u16); }
+        for d in digits { out.push(d as u16); }
+    } else {
+        out.push(digits[0] as u16);
+        if k > 1 {
+            out.push('.' as u16);
+            for j in 1..k { out.push(digits[j] as u16); }
+        }
+        out.push('e' as u16);
+        let e = npos - 1;
+        if e >= 0 { out.push('+' as u16); } else { out.push('-' as u16); }
+        scratch.clear();
+        format(scratch, abs(e));
+        for c in scratch { out.push(c as u16); }
+    }
+}
+fn push_ascii(out: u16[>..]&, s: const u8[:]) { for c in s { out.push(c as u16); } }
+
+fn num_to_str(es: Es&, n: f64) -> i64 {
+    if n == 0.0 { return atom(es, "0"); }
+    if n >= 0.0 && n < 1000.0 && n == floor(n) {
+        es.buf.clear();
+        format(es.buf, n as! i64);
+        return atom(es, es.buf[..]);
+    }
+    let start = es.units.len;
+    var scratch: u8[>..] = [];
+    num_to_units(es.units, n, scratch);
+    return str_from_tail(es, start);
+}
+
+fn is_ws_unit(c: i64) -> bool {
+    return c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 32 || c == 0xA0 || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F
+        || c == 0x3000 || c == 0xFEFF;
+}
+
+// StringToNumber.
+fn units_to_num(u: const u16[:]) -> f64 {
+    var lo = 0;
+    var hi = u.len;
+    while lo < hi && is_ws_unit(u[lo]) { lo += 1; }
+    while hi > lo && is_ws_unit(u[hi - 1]) { hi -= 1; }
+    if lo == hi { return 0.0; }
+    var b: u8[>..] = [];
+    for i in lo..hi {
+        let c = u[i];
+        if c > 127 { return 0.0 / 0.0; }
+        b.push(c as u8);
+    }
+    if b.len > 2 && b[0] == '0' && (b[1] == 'x' || b[1] == 'X' || b[1] == 'o' || b[1] == 'O' || b[1] == 'b' || b[1] == 'B') {
+        var radix: i64 = 16;
+        if b[1] == 'o' || b[1] == 'O' { radix = 8; }
+        if b[1] == 'b' || b[1] == 'B' { radix = 2; }
+        var v: f64 = 0.0;
+        for i in 2..b.len {
+            let d = digit_val(b[i]);
+            if d < 0 || d >= radix { return 0.0 / 0.0; }
+            v = v * (radix as f64) + (d as f64);
+        }
+        return v;
+    }
+    var s = 0;
+    var neg = false;
+    if b[0] == '+' || b[0] == '-' { neg = b[0] == '-'; s = 1; }
+    if b[s..] == "Infinity" { if neg { return -1.0 / 0.0; } return 1.0 / 0.0; }
+    // validate decimal literal
+    var i = s;
+    var digits = 0;
+    while i < b.len && b[i] >= '0' && b[i] <= '9' { i += 1; digits += 1; }
+    if i < b.len && b[i] == '.' { i += 1; while i < b.len && b[i] >= '0' && b[i] <= '9' { i += 1; digits += 1; } }
+    if digits == 0 { return 0.0 / 0.0; }
+    if i < b.len && (b[i] == 'e' || b[i] == 'E') {
+        i += 1;
+        if i < b.len && (b[i] == '+' || b[i] == '-') { i += 1; }
+        var ed = 0;
+        while i < b.len && b[i] >= '0' && b[i] <= '9' { i += 1; ed += 1; }
+        if ed == 0 { return 0.0 / 0.0; }
+    }
+    if i != b.len { return 0.0 / 0.0; }
+    return parse_decimal(b[s..], neg);
+}
+fn parse_decimal(b: const u8[:], neg: bool) -> f64 {
+    var t: u8[>..] = [];
+    // runtime parser rejects forms like ".5" or "5." ; normalize
+    if b.len > 0 && b[0] == '.' { t.push('0'); }
+    var i = 0;
+    while i < b.len {
+        t.push(b[i]);
+        if b[i] == '.' && (i + 1 >= b.len || !(b[i + 1] >= '0' && b[i + 1] <= '9')) { t.push('0'); }
+        i += 1;
+    }
+    let v, ok = parse_flt(t[..]);
+    if !ok { return 0.0 / 0.0; }
+    if neg { return -v; }
+    return v;
+}
+fn digit_val(c: i64) -> i64 {
+    if c >= '0' && c <= '9' { return c - '0'; }
+    if c >= 'a' && c <= 'z' { return c - 'a' + 10; }
+    if c >= 'A' && c <= 'Z' { return c - 'A' + 10; }
+    return -1;
+}
+
+fn f64_bits(x: f64) -> u64 { return binary::bits_of_f64(x); }
+fn f64_from(b: u64) -> f64 { return binary::f64_of_bits(b); }
+
+// ToInt32 / ToUint32
+fn to_int32(n: f64) -> i64 {
+    if n != n || n - n != 0.0 { return 0; }
+    var t = trunc_f(n);
+    // modulo 2^32
+    let two32 = 4294967296.0;
+    var m = t - floor(t / two32) * two32;
+    var u = m as! i64;
+    if u >= 2147483648 { u -= 4294967296; }
+    return u;
+}
+fn to_uint32(n: f64) -> i64 {
+    let v = to_int32(n);
+    if v < 0 { return v + 4294967296; }
+    return v;
+}
+fn trunc_f(n: f64) -> f64 { if n < 0.0 { return -floor(-n); } return floor(n); }
+fn to_integer_f(n: f64) -> f64 {
+    if n != n { return 0.0; }
+    if n - n != 0.0 { return n; }
+    return trunc_f(n);
+}
+
+// ---------------------------------------------------------------------------
+// Objects and properties
+
+fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
+    let id = es.objs.len;
+    es.objs.push(Obj { proto: proto, cls: cls });
+    return id;
+}
+fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
+
+fn pkey(obj: i64, key: i64) -> u64 {
+    return ((obj as! u64) << 32) ^ ((key as! u64) & 0xFFFFFFFF);
+}
+// Own property slot or -1.
+fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
+    if es.objs[obj].count == 0 { return -1; }
+    let found = es.pmap.get(pkey(obj, key));
+    if found { return found; }
+    return -1;
+}
+fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
+    let id = es.props.len;
+    let last = es.objs[obj].last;
+    es.props.push(Prop { key: key, v: v, flags: flags, prev: last });
+    if last >= 0 { es.props[last].next = id; } else { es.objs[obj].first = id; }
+    es.objs[obj].last = id;
+    es.objs[obj].count += 1;
+    es.pmap.insert(pkey(obj, key), id);
+    return id;
+}
+fn remove_prop(es: Es&, obj: i64, p: i64) {
+    let pr = es.props[p];
+    if pr.prev >= 0 { es.props[pr.prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
+    if pr.next >= 0 { es.props[pr.next].prev = pr.prev; } else { es.objs[obj].last = pr.prev; }
+    es.props[p].flags = PF_DELETED;
+    es.objs[obj].count -= 1;
+    es.pmap.remove(pkey(obj, pr.key));
+}
+// Define or overwrite a data property (no checks).
+fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
+    let p = own_prop(es, obj, key);
+    if p >= 0 {
+        es.props[p].v = v;
+        es.props[p].flags = flags;
+        es.props[p].getter = -1;
+        es.props[p].setter = -1;
+        return;
+    }
+    add_prop(es, obj, key, v, flags);
+}
+fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i64) {
+    var p = own_prop(es, obj, key);
+    if p < 0 { p = add_prop(es, obj, key, v_undef(), flags | PF_ACCESSOR); }
+    let old = es.props[p];
+    var g = getter;
+    var s = setter;
+    if (old.flags & PF_ACCESSOR) != 0 {
+        if g < 0 { g = old.getter; }
+        if s < 0 { s = old.setter; }
+    }
+    es.props[p].v = v_undef();
+    es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
+    es.props[p].getter = g;
+    es.props[p].setter = s;
+}
+fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
+    put_prop(es, obj, atom(es, name), v, PF_HIDDEN);
+}
+
+// Elements (dense array storage).
+fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
+    let o = es.objs[obj];
+    if i < 0 || i >= o.el_len { return v_hole(); }
+    return es.els[o.el_start + i];
+}
+fn el_reserve(es: Es&, obj: i64, n: i64) {
+    let o = es.objs[obj];
+    if n <= o.el_cap { return; }
+    var cap = max(o.el_cap * 2, 4);
+    while cap < n { cap *= 2; }
+    // Extend in place if at the end of the arena.
+    if o.el_start + o.el_cap == es.els.len && o.el_cap > 0 {
+        for i in cap - o.el_cap { es.els.push(v_hole()); }
+        es.objs[obj].el_cap = cap;
+        return;
+    }
+    let start = es.els.len;
+    for i in o.el_len { es.els.push(es.els[o.el_start + i]); }
+    for i in cap - o.el_len { es.els.push(v_hole()); }
+    es.objs[obj].el_start = start;
+    es.objs[obj].el_cap = cap;
+}
+fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
+    let o = es.objs[obj];
+    if i >= o.el_len {
+        el_reserve(es, obj, i + 1);
+        let s = es.objs[obj].el_start;
+        for j in o.el_len..i { es.els[s + j] = v_hole(); }
+        es.objs[obj].el_len = i + 1;
+    }
+    es.els[es.objs[obj].el_start + i] = v;
+}
+fn el_push(es: Es&, obj: i64, v: Val) {
+    el_set(es, obj, es.objs[obj].el_len, v);
+}
+fn el_truncate(es: Es&, obj: i64, n: i64) {
+    if n < es.objs[obj].el_len { es.objs[obj].el_len = n; }
+}
+fn array_new(es: Es&) -> i64 { return obj_new(es, P_ARRAY, OC_ARRAY); }
+fn array_from_vals(es: Es&, vals: const Val[:]) -> i64 {
+    let a = array_new(es);
+    el_reserve(es, a, vals.len);
+    let s = es.objs[a].el_start;
+    for v, i in vals { es.els[s + i] = v; }
+    es.objs[a].el_len = vals.len;
+    return a;
+}
+
+// Environments.
+fn env_new(es: Es&, parent: i64, n: i64) -> i64 {
+    let id = es.envs.len;
+    let start = es.env_vals.len;
+    for i in n { es.env_vals.push(v_undef()); }
+    es.envs.push(Env { parent: parent, start: start, len: n });
+    return id;
+}
+fn env_copy(es: Es&, e: i64) -> i64 {
+    let src = es.envs[e];
+    let id = es.envs.len;
+    let start = es.env_vals.len;
+    for i in src.len { es.env_vals.push(es.env_vals[src.start + i]); }
+    es.envs.push(Env { parent: src.parent, start: start, len: src.len });
+    return id;
+}

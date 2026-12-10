@@ -1,0 +1,990 @@
+// The page side of the engine: output lines, prelude hooks, remote objects
+// and the CDP domains that act on a document.
+import ks_web;
+import ks_layout;
+import ks_paint;
+import ks_pdf;
+import es_lib;
+import es_lib2;
+import es_lib3;
+import es_regex;
+import es_run;
+import os;
+
+// ------------------------------------------------------------------ output
+// Output is JSON lines collected in es.out and flushed after each step.
+fn out(es: Es&, s: const u8[:]) { es.out.append(s); }
+fn out_unit(es: Es&, c: i64) {
+    if c == '"' { es.out.append("\\\""); }
+    else if c == '\\' { es.out.append("\\\\"); }
+    else if c == 10 { es.out.append("\\n"); }
+    else if c == 13 { es.out.append("\\r"); }
+    else if c == 9 { es.out.append("\\t"); }
+    else if c < 32 { es.out.append("\\u00"); out_hex(es, c >> 4); out_hex(es, c & 15); }
+    else { push_utf8_cp(es.out, c); }
+}
+fn out_hex(es: Es&, d: i64) { if d < 10 { es.out.push((48 + d) as! u8); } else { es.out.push((87 + d) as! u8); } }
+// String value as a JSON string literal.
+fn out_q(es: Es&, s: i64) {
+    es.out.push('"');
+    if s >= 0 {
+        let st = es.strs[s];
+        var i: i64 = 0;
+        while i < st.len {
+            let c = es.units[st.start + i] as i64;
+            if c >= 0xD800 && c < 0xE000 {
+                if c < 0xDC00 && i + 1 < st.len {
+                    let d = es.units[st.start + i + 1] as i64;
+                    if d >= 0xDC00 && d < 0xE000 { push_utf8_cp(es.out, ((c - 0xD800) << 10) + (d - 0xDC00) + 0x10000); i += 2; continue; }
+                }
+                es.out.append("\\u");
+                out_hex(es, c >> 12); out_hex(es, (c >> 8) & 15); out_hex(es, (c >> 4) & 15); out_hex(es, c & 15);
+            } else { out_unit(es, c); }
+            i += 1;
+        }
+    }
+    es.out.push('"');
+}
+// String value as raw text (already JSON).
+fn out_raw(es: Es&, s: i64) {
+    let st = es.strs[s];
+    units_to_utf8(es.out, es.units[st.start..st.start + st.len]);
+}
+fn out_bytes_q(es: Es&, b: const u8[:]) { let s = str_new(es, b); out_q(es, s); }
+fn out_int(es: Es&, n: i64) { out_num(es, n as f64); }
+fn out_num(es: Es&, n: f64) {
+    if !num_is_finite(n) { out(es, "0"); return; }
+    let s = num_to_str(es, n);
+    out_raw(es, s);
+}
+fn out_bool(es: Es&, b: bool) { if b { out(es, "true"); } else { out(es, "false"); } }
+fn out_flush(es: Es&) {
+    if es.out.len > 0 { write_stdout(es.out[..]); es.out.clear(); }
+    flush_stdout();
+}
+fn event_open(es: Es&, name: const u8[:]) { out(es, "{\"event\":\""); out(es, name); out(es, "\",\"params\":"); }
+fn event_close(es: Es&) { out(es, "}\n"); }
+
+// The prelude asks the host for something (fetch, navigate, cookie...).
+fn host_post(es: Es&, kind: i64, json: i64) {
+    out(es, "{\"post\":");
+    out_q(es, kind);
+    out(es, ",\"data\":");
+    out_raw(es, json);
+    out(es, "}\n");
+}
+
+// ----------------------------------------------------------------- prelude
+fn hook_fn(es: Es&, name: const u8[:]) -> Val {
+    if es.hooks < 0 { return v_undef(); }
+    let p = own_prop(es, es.hooks, atom(es, name));
+    if p < 0 { return v_undef(); }
+    return es.props[p].v;
+}
+recursive fn hook0(es: Es&, name: const u8[:]) -> Val, bool { return hook_call(es, hook_fn(es, name), v_undef(), v_undef()); }
+recursive fn hook1(es: Es&, name: const u8[:], a: Val) -> Val, bool { return hook_call(es, hook_fn(es, name), a, v_undef()); }
+recursive fn hook2(es: Es&, name: const u8[:], a: Val, b: Val) -> Val, bool { return hook_call(es, hook_fn(es, name), a, b); }
+// Call a prelude hook; failures are reported as page errors.
+recursive fn hook_call(es: Es&, f: Val, a: Val, b: Val) -> Val, bool {
+    if !is_callable(es, f) { return v_undef(), true; }
+    let r, ok = call2(es, f, v_undef(), a, b);
+    if !ok { let e = es.exc; page_error(es, e); return v_undef(), false; }
+    return r, true;
+}
+// An exception nothing caught: window.onerror first, then Runtime.exceptionThrown.
+recursive fn host_report(es: Es&, e: Val) {
+    let f = hook_fn(es, "report");
+    if is_callable(es, f) { call1(es, f, v_undef(), e); } else { page_error(es, e); }
+}
+recursive fn page_error(es: Es&, e: Val) {
+    event_open(es, "Runtime.exceptionThrown");
+    out(es, "{\"timestamp\":");
+    out_num(es, host_now_ms(es));
+    out(es, ",\"exceptionDetails\":");
+    out_exception(es, e, A_EMPTY);
+    out(es, "}");
+    event_close(es);
+}
+
+// Console calls become Runtime.consoleAPICalled with live arguments.
+recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
+    if id == 1203 { return; }
+    if id == 1202 && argc > 0 && truthy(es, es.stack[ab]) { return; }
+    var kind: const u8[:] = "log";
+    if id == 1201 { kind = "warning"; }
+    else if id == 1202 { kind = "assert"; }
+    else if id == 1204 { kind = "error"; }
+    else if id == 1205 { kind = "info"; }
+    else if id == 1206 { kind = "debug"; }
+    else if id == 1207 { kind = "trace"; }
+    else if id == 1208 { kind = "dir"; }
+    else if id == 1209 { kind = "table"; }
+    event_open(es, "Runtime.consoleAPICalled");
+    out(es, "{\"type\":\""); out(es, kind); out(es, "\",\"args\":[");
+    var first: i64 = 0;
+    if id == 1202 { first = 1; }
+    let group = atom(es, "console");
+    for i in first..argc { if i > first { out(es, ","); } out_remote_preview(es, es.stack[ab + i], group); }
+    out(es, "],\"executionContextId\":"); out_int(es, es.ctx);
+    out(es, ",\"timestamp\":"); out_num(es, host_now_ms(es));
+    out(es, ",\"stackTrace\":{\"callFrames\":[]}}");
+    event_close(es);
+}
+
+recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
+    let a0 = arg(es, ab, argc, 0);
+    let a1 = arg(es, ab, argc, 1);
+    let a2 = arg(es, ab, argc, 2);
+    match id {
+        1490 => { page_error(es, a0); return v_undef(), true; },
+        1491 => { return page_dialog(es, web_str(es, a0), web_str(es, a1), web_str(es, a2)); },
+        1492 => {
+            event_open(es, "Page.fileChooserOpened");
+            out(es, "{\"mode\":");
+            if truthy(es, a1) { out(es, "\"selectMultiple\""); } else { out(es, "\"selectSingle\""); }
+            out(es, ",\"backendNodeId\":"); out_int(es, node_of(es, a0) + 1); out(es, "}");
+            event_close(es);
+            return v_undef(), true;
+        },
+        1493 => { out(es, "{\"lifecycle\":"); out_q(es, web_str(es, a0)); out(es, "}\n"); return v_undef(), true; },
+        1494 => { out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0)); out(es, ",\"how\":"); out_int(es, a1.n as! i64); out(es, "}\n"); return v_undef(), true; },
+        1495 => {
+            let ad = web_str(es, a0);
+            let at = node_of(es, a1);
+            if at >= 0 && at != es.doc { es.shadow_sheets.insert(at, ad); } else { es.adopted = ad; }
+            dom_touch(es);
+            return v_undef(), true;
+        },
+        1496 => {
+            let n = node_of(es, a0);
+            if n >= 0 { es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64)); dom_touch(es); }
+            return v_undef(), true;
+        },
+        1497, 1498 => {
+            // Settled promise of an awaiting CDP call.
+            let w = es.objs[f].b;
+            let aw = es.awaits[w];
+            es.world = aw.world;
+            if id == 1497 { reply_result(es, aw.id, a0, aw.by_value, aw.group); }
+            else { reply_exception(es, aw.id, a0, aw.group); }
+            return v_undef(), true;
+        },
+        1499 => {
+            // A binding installed by Runtime.addBinding.
+            event_open(es, "Runtime.bindingCalled");
+            out(es, "{\"name\":"); out_q(es, es.objs[f].b);
+            out(es, ",\"payload\":"); out_q(es, web_str(es, a0));
+            out(es, ",\"executionContextId\":"); out_int(es, es.ctx); out(es, "}");
+            event_close(es);
+            return v_undef(), true;
+        },
+        _ => { return v_undef(), true; },
+    }
+}
+fn page_natives(es: Es&) {
+    let p = own_prop(es, es.global, atom(es, "__ks"));
+    let o = es.props[p].v.r;
+    web_fn(es, o, "report", 1490);
+    web_fn(es, o, "dialog", 1491);
+    web_fn(es, o, "fileChooser", 1492);
+    web_fn(es, o, "lifecycle", 1493);
+    web_fn(es, o, "sameDocument", 1494);
+    web_fn(es, o, "adopted", 1495);
+    web_fn(es, o, "natural", 1496);
+}
+
+// alert/confirm/prompt block the page until the host answers; other input
+// lines wait in es.inq.
+recursive fn page_dialog(es: Es&, kind: i64, msg: i64, def: i64) -> Val, bool {
+    out(es, "{\"dialog\":"); out_q(es, kind);
+    out(es, ",\"message\":"); out_q(es, msg);
+    out(es, ",\"defaultPrompt\":"); out_q(es, def);
+    out(es, "}\n");
+    out_flush(es);
+    var answer: Val = v_null();
+    loop {
+        let line = read_dialog_line(es);
+        if line == 0 { break; }
+        if line == 1 { answer = v_str(es.dialog_text); break; }
+        if line == 2 { break; }
+    }
+    return answer, true;
+}
+// 0 end of input, 1 accepted (text in es.dialog_text), 2 dismissed, 3 something else.
+fn read_dialog_line(es: Es&) -> i64 {
+    var line: u8[>..] = [];
+    if !read_line(line) { return 0; }
+    if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true,\"text\":\"") {
+        let text = str_new(es, line[36..max(36, line.len - 2)]);
+        es.dialog_text = text;
+        return 1;
+    }
+    if bytes_start(line[..], "{\"t\":\"dialog\"") { return 2; }
+    es.inq.append(line[..]);
+    es.inq.push('\n');
+    return 3;
+}
+fn bytes_start(b: const u8[:], p: const u8[:]) -> bool {
+    if b.len < p.len { return false; }
+    for c, i in p { if b[i] != c { return false; } }
+    return true;
+}
+
+// ----------------------------------------------------------- remote objects
+// An objectId is the document's context id and an index into es.handles, so
+// ids do not outlive the document. Released handles have group -2.
+fn handle_new(es: Es&, v: Val, group: i64) -> i64 {
+    es.handles.push(v);
+    es.handle_group.push(group);
+    es.handle_worlds.push(es.world);
+    return es.ctx * 16777216 + es.handles.len - 1;
+}
+// Index of an objectId, or -1 when there is no such object.
+fn handle_index(es: const Es&, s: i64) -> i64 {
+    if s < 0 { return -1; }
+    let st = es.strs[s];
+    let n = units_to_num(es.units[st.start..st.start + st.len]);
+    if n != n || n < 0.0 || n > 1.0e15 { return -1; }
+    let i = (n as! i64) - es.ctx * 16777216;
+    if i < 0 || i >= es.handles.len || es.handle_group[i] == -2 { return -1; }
+    return i;
+}
+// Does the call name a context of another document?
+recursive fn stale_context(es: Es&, p: Val, name: const u8[:]) -> bool {
+    let c = param_num(es, p, name, es.ctx as f64);
+    return c < (es.ctx as f64) || c >= ((es.ctx + 1000) as f64);
+}
+// Does the number need unserializableValue? 0 no, 1 NaN, 2 Infinity, 3 -Infinity, 4 -0.
+fn odd_number(n: f64) -> i64 {
+    if n != n { return 1; }
+    if n - n != 0.0 { if n > 0.0 { return 2; } return 3; }
+    if n == 0.0 && 1.0 / n < 0.0 { return 4; }
+    return 0;
+}
+fn out_type_name(es: Es&, v: Val) {
+    if v.k == VK_UNDEF || v.k == VK_HOLE || v.k == VK_TDZ { out(es, "undefined"); }
+    else if v.k == VK_BOOL { out(es, "boolean"); }
+    else if v.k == VK_NUM { out(es, "number"); }
+    else if v.k == VK_STR { out(es, "string"); }
+    else if v.k == VK_SYM { out(es, "symbol"); }
+    else if v.k == VK_OBJ && es.objs[v.r].callable { out(es, "function"); }
+    else { out(es, "object"); }
+}
+fn subtype_of(es: const Es&, o: i64) -> const u8[:] {
+    let c = es.objs[o].cls;
+    if c == OC_ARRAY { return "array"; }
+    if c == OC_NODE { return "node"; }
+    if c == OC_ERROR { return "error"; }
+    if c == OC_REGEXP { return "regexp"; }
+    if c == OC_DATE { return "date"; }
+    if c == OC_HOST { return "typedarray"; }
+    if c == OC_BUFFER { return "arraybuffer"; }
+    if c == OC_MAP { return "map"; }
+    if c == OC_SET { return "set"; }
+    if c == OC_WEAKMAP { return "weakmap"; }
+    if c == OC_WEAKSET { return "weakset"; }
+    if c == OC_PROMISE { return "promise"; }
+    if c == OC_PROXY { return "proxy"; }
+    if c == OC_GENERATOR { return "generator"; }
+    return "";
+}
+// Constructor name of an object, without running page code.
+fn ctor_name(es: Es&, o: i64) -> i64 {
+    var p = o;
+    var guard_n: i64 = 0;
+    while p >= 0 && guard_n < 50 {
+        let c = own_prop(es, p, A_CONSTRUCTOR);
+        if c >= 0 && es.props[c].v.k == VK_OBJ {
+            let f = es.props[c].v.r;
+            let np = own(es, f, A_NAME);
+            if np >= 0 && es.props[np].v.k == VK_STR { return es.props[np].v.r; }
+        }
+        p = es.objs[p].proto;
+        guard_n += 1;
+    }
+    return atom(es, "Object");
+}
+recursive fn out_description(es: Es&, o: i64) {
+    let c = es.objs[o].cls;
+    if es.objs[o].callable { let s = function_source(es, o); out_q(es, s); return; }
+    if c == OC_ERROR {
+        let p = own_prop(es, o, A_STACK);
+        if p >= 0 && es.props[p].v.k == VK_STR { out_q(es, es.props[p].v.r); return; }
+        let s, ok = to_string(es, v_obj(o));
+        if ok { out_q(es, s); } else { out(es, "\"Error\""); }
+        return;
+    }
+    if c == OC_NODE {
+        let n = es.objs[o].a;
+        let u0 = es.units.len;
+        units_add(es, es.nodes[n].name);
+        let id = attr_get(es, n, A_ID_ATTR(es));
+        if id >= 0 { es.units.push('#'); units_add(es, id); }
+        let s = str_from_tail(es, u0);
+        out_q(es, s);
+        return;
+    }
+    if c == OC_DATE || c == OC_REGEXP {
+        let s, ok = to_string(es, v_obj(o));
+        if ok { out_q(es, s); } else { out(es, "\"\""); }
+        return;
+    }
+    let nm = ctor_name(es, o);
+    if c == OC_ARRAY {
+        let l = num_to_str(es, es.objs[o].el_len as f64);
+        var b: u8[>..] = [];
+        str_utf8(es, nm, b);
+        b.push('(');
+        str_utf8(es, l, b);
+        b.push(')');
+        out_bytes_q(es, b[..]);
+        return;
+    }
+    out_q(es, nm);
+}
+fn A_ID_ATTR(es: Es&) -> i64 { return atom(es, "id"); }
+
+// A RemoteObject; objects get a handle.
+recursive fn out_remote(es: Es&, v: Val, group: i64) {
+    out(es, "{\"type\":\"");
+    out_type_name(es, v);
+    out(es, "\"");
+    if v.k == VK_NULL { out(es, ",\"subtype\":\"null\",\"value\":null"); }
+    else if v.k == VK_BOOL { out(es, ",\"value\":"); out_bool(es, v.r != 0); }
+    else if v.k == VK_STR { out(es, ",\"value\":"); out_q(es, v.r); }
+    else if v.k == VK_NUM {
+        let odd = odd_number(v.n);
+        if odd == 0 { out(es, ",\"value\":"); out_num(es, v.n); out(es, ",\"description\":\""); out_num(es, v.n); out(es, "\""); }
+        else {
+            var t: const u8[:] = "NaN";
+            if odd == 2 { t = "Infinity"; }
+            else if odd == 3 { t = "-Infinity"; }
+            else if odd == 4 { t = "-0"; }
+            out(es, ",\"unserializableValue\":\""); out(es, t);
+            out(es, "\",\"description\":\""); out(es, t); out(es, "\"");
+        }
+    }
+    else if v.k == VK_SYM {
+        out(es, ",\"description\":\"Symbol()\",\"objectId\":\"");
+        out_int(es, handle_new(es, v, group));
+        out(es, "\"");
+    }
+    else if v.k == VK_OBJ {
+        let sub = subtype_of(es, v.r);
+        if sub.len > 0 && !es.objs[v.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
+        out(es, ",\"className\":"); out_q(es, ctor_name(es, v.r));
+        out(es, ",\"description\":"); out_description(es, v.r);
+        out(es, ",\"objectId\":\""); out_int(es, handle_new(es, v, group)); out(es, "\"");
+    }
+    out(es, "}");
+}
+// RemoteObject with a preview of its properties.
+recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
+    out_remote(es, v, group);
+    if v.k != VK_OBJ || es.objs[v.r].callable { return; }
+    let cls = es.objs[v.r].cls;
+    if cls != OC_PLAIN && cls != OC_ARRAY { return; }
+    var limit: i64 = 5;
+    if cls == OC_ARRAY { limit = 100; }
+    es.out.resize(es.out.len - 1);
+    out(es, ",\"preview\":{\"type\":\"object\"");
+    if cls == OC_ARRAY { out(es, ",\"subtype\":\"array\""); }
+    out(es, ",\"description\":"); out_description(es, v.r);
+    let mark = es.ktmp.len;
+    own_keys(es, v.r, true, false, true);
+    let n = es.ktmp.len - mark;
+    out(es, ",\"overflow\":"); out_bool(es, n > limit);
+    out(es, ",\"properties\":[");
+    for i in min(n, limit) {
+        let key = es.ktmp[mark + i];
+        if i > 0 { out(es, ","); }
+        out(es, "{\"name\":"); out_q(es, key);
+        var x = v_undef();
+        var accessor = false;
+        let idx = str_index(es, key);
+        if cls == OC_ARRAY && idx >= 0 { x = el_get(es, v.r, idx); }
+        else {
+            let p = own_prop(es, v.r, key);
+            if p >= 0 { x = es.props[p].v; accessor = es.props[p].getter >= 0 || es.props[p].setter >= 0; }
+        }
+        out(es, ",\"type\":\"");
+        if accessor { out(es, "accessor\"}"); continue; }
+        out_type_name(es, x);
+        out(es, "\"");
+        if x.k == VK_NULL { out(es, ",\"subtype\":\"null\""); }
+        out(es, ",\"value\":");
+        if x.k == VK_OBJ {
+            if es.objs[x.r].callable { out(es, "\"\""); } else { out_description(es, x.r); }
+            let sub = subtype_of(es, x.r);
+            if sub.len > 0 && !es.objs[x.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
+        } else if x.k == VK_SYM { out(es, "\"Symbol()\""); }
+        else {
+            let s, ok = to_string(es, x);
+            if ok { out_q(es, s); } else { out(es, "\"\""); }
+        }
+        out(es, "}");
+    }
+    es.ktmp.resize(mark);
+    out(es, "]}}");
+}
+// RemoteObject carrying its value. False when it cannot be serialized.
+recursive fn out_by_value(es: Es&, v: Val, group: i64) -> bool {
+    if v.k != VK_OBJ { out_remote(es, v, group); return true; }
+    let s, ok = json_stringify(es, v, v_undef(), v_undef());
+    if !ok { return false; }
+    out(es, "{\"type\":\""); out_type_name(es, v); out(es, "\"");
+    let sub = subtype_of(es, v.r);
+    if sub.len > 0 && !es.objs[v.r].callable { out(es, ",\"subtype\":\""); out(es, sub); out(es, "\""); }
+    out(es, ",\"className\":"); out_q(es, ctor_name(es, v.r));
+    out(es, ",\"description\":"); out_description(es, v.r);
+    out(es, ",\"value\":");
+    if s.k == VK_STR { out_raw(es, s.r); } else { out(es, "{}"); }
+    out(es, "}");
+    return true;
+}
+recursive fn out_exception(es: Es&, e: Val, group: i64) {
+    es.exc_seq += 1;
+    out(es, "{\"exceptionId\":"); out_int(es, es.exc_seq);
+    out(es, ",\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"url\":\"\",\"stackTrace\":{\"callFrames\":[]},\"exception\":");
+    out_remote(es, e, group);
+    out(es, "}");
+}
+
+// ----------------------------------------------------------------- replies
+fn reply_open(es: Es&, id: i64) { out(es, "{\"id\":"); out_int(es, id); out(es, ",\"result\":"); }
+fn reply_close(es: Es&) { out(es, "}\n"); }
+fn reply_empty(es: Es&, id: i64) { reply_open(es, id); out(es, "{}"); reply_close(es); }
+fn reply_error(es: Es&, id: i64, msg: const u8[:]) {
+    out(es, "{\"id\":"); out_int(es, id); out(es, ",\"error\":{\"code\":-32000,\"message\":");
+    out_bytes_q(es, msg);
+    out(es, "}}\n");
+}
+recursive fn reply_result(es: Es&, id: i64, v: Val, by_value: bool, group: i64) {
+    let at = es.out.len;
+    reply_open(es, id);
+    out(es, "{\"result\":");
+    if by_value {
+        if !out_by_value(es, v, group) {
+            es.out.resize(at);
+            reply_error(es, id, "Object reference chain is too long");
+            return;
+        }
+    } else { out_remote(es, v, group); }
+    out(es, "}");
+    reply_close(es);
+}
+recursive fn reply_exception(es: Es&, id: i64, e: Val, group: i64) {
+    reply_open(es, id);
+    out(es, "{\"result\":"); out_remote(es, e, group);
+    out(es, ",\"exceptionDetails\":"); out_exception(es, e, group);
+    out(es, "}");
+    reply_close(es);
+}
+// Reply now, or once the promise settles when `awaiting`.
+recursive fn reply_value(es: Es&, id: i64, v: Val, ok: bool, by_value: bool, awaiting: bool, group: i64) {
+    if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
+    if awaiting && v.k == VK_OBJ {
+        let p = to_promise(es, v);
+        es.awaits.push(Await { id: id, by_value: by_value, group: group, world: es.world });
+        let w = es.awaits.len - 1;
+        let fa = make_native_anon(es, 1497, 1);
+        es.objs[fa].b = w;
+        let fb = make_native_anon(es, 1498, 1);
+        es.objs[fb].b = w;
+        promise_then(es, p, v_obj(fa), v_obj(fb), -1);
+        return;
+    }
+    reply_result(es, id, v, by_value, group);
+}
+
+// -------------------------------------------------------------- CDP helpers
+recursive fn param(es: Es&, o: Val, name: const u8[:]) -> Val {
+    if o.k != VK_OBJ { return v_undef(); }
+    let p = own_prop(es, o.r, atom(es, name));
+    if p < 0 { return v_undef(); }
+    return es.props[p].v;
+}
+recursive fn param_num(es: Es&, o: Val, name: const u8[:], d: f64) -> f64 { let v = param(es, o, name); if v.k == VK_NUM { return v.n; } return d; }
+recursive fn param_true(es: Es&, o: Val, name: const u8[:]) -> bool { let v = param(es, o, name); return v.k == VK_BOOL && v.r != 0; }
+recursive fn param_str(es: Es&, o: Val, name: const u8[:]) -> i64 { let v = param(es, o, name); if v.k == VK_STR { return v.r; } return -1; }
+
+// Resolve an objectId parameter.
+recursive fn handle_of(es: Es&, o: Val) -> Val, bool {
+    let i = handle_index(es, param_str(es, o, "objectId"));
+    if i < 0 { return v_undef(), false; }
+    return es.handles[i], true;
+}
+// Node named by objectId, backendNodeId or nodeId; -1 when missing.
+recursive fn node_param(es: Es&, p: Val) -> i64 {
+    let v, ok = handle_of(es, p);
+    if ok { return node_of(es, v); }
+    var n = param_num(es, p, "backendNodeId", 0.0);
+    if n == 0.0 { n = param_num(es, p, "nodeId", 0.0); }
+    let i = (n as! i64) - 1;
+    if i >= 0 && i < es.nodes.len { return i; }
+    return -1;
+}
+// A callArgument from Runtime.callFunctionOn.
+recursive fn call_arg(es: Es&, a: Val) -> Val, bool {
+    let u = param_str(es, a, "unserializableValue");
+    if u >= 0 {
+        if str_eq_ascii(es, u, "-0") { return v_num(-0.0), true; }
+        if str_eq_ascii(es, u, "NaN") { return v_num(0.0 / 0.0), true; }
+        if str_eq_ascii(es, u, "Infinity") { return v_num(1.0 / 0.0), true; }
+        if str_eq_ascii(es, u, "-Infinity") { return v_num(-1.0 / 0.0), true; }
+        // BigInt literals are numbers here.
+        let st = es.strs[u];
+        return v_num(units_to_num(es.units[st.start..st.start + max(0, st.len - 1)])), true;
+    }
+    if param_str(es, a, "objectId") >= 0 { let v, ok = handle_of(es, a); return v, ok; }
+    return param(es, a, "value"), true;
+}
+// Evaluate a string in global scope.
+recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
+    let start = es.src.len;
+    es.src.append(pre);
+    let su = es.strs[sid];
+    units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
+    es.src.append(post);
+    let end = es.src.len;
+    es.compile_world = es.world;
+    let t = compile_source(es, start, end, false);
+    es.compile_world = 0;
+    if t < 0 { return v_undef(), false; }
+    let f = make_closure(es, t, -1);
+    es.objs[f].ctor = false;
+    return call0(es, v_obj(f), v_obj(es.global));
+}
+// Which world a call naming an execution context means: 0 the page's own.
+recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
+    if param_num(es, p, name, es.ctx as f64) > (es.ctx as f64) { return 1; }
+    return 0;
+}
+recursive fn group_of(es: Es&, p: Val) -> i64 {
+    let g = param_str(es, p, "objectGroup");
+    if g < 0 { return A_EMPTY; }
+    return intern(es, g);
+}
+
+// ------------------------------------------------------------------ Runtime
+recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
+    if stale_context(es, p, "contextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
+    es.world = world_of(es, p, "contextId");
+    let src = param_str(es, p, "expression");
+    if src < 0 { reply_error(es, id, "expression expected"); return; }
+    var v = v_undef();
+    var ok = true;
+    // An object literal expression is tried as an expression first, as DevTools does.
+    let st = es.strs[src];
+    var k: i64 = 0;
+    while k < st.len && is_ws_unit(es.units[st.start + k] as i64) { k += 1; }
+    if k < st.len && es.units[st.start + k] as i64 == '{' && param_true(es, p, "replMode") {
+        v, ok = eval_str(es, src, "(", ")");
+        if !ok { v, ok = eval_str(es, src, "", ""); }
+    } else { v, ok = eval_str(es, src, "", ""); }
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
+}
+recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
+    let decl = param_str(es, p, "functionDeclaration");
+    if decl < 0 { reply_error(es, id, "functionDeclaration expected"); return; }
+    if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
+    var this = v_obj(es.global);
+    es.world = world_of(es, p, "executionContextId");
+    if param_str(es, p, "objectId") >= 0 {
+        let hi = handle_index(es, param_str(es, p, "objectId"));
+        if hi >= 0 { es.world = es.handle_worlds[hi]; }
+        let t, found = handle_of(es, p);
+        if !found { reply_error(es, id, "Could not find object with given id"); return; }
+        this = t;
+    }
+    let group = group_of(es, p);
+    let key = intern(es, decl) + es.world * 1000000000000;
+    var f = v_undef();
+    let hit = es.fn_cache.get(key);
+    if hit { f = v_obj(hit); }
+    else {
+        let v, ok = eval_str(es, decl, "(", "\n)");
+        if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
+        if !is_callable(es, v) { reply_error(es, id, "Given expression does not evaluate to a function"); return; }
+        f = v;
+        es.fn_cache.insert(key, v.r);
+    }
+    let args = param(es, p, "arguments");
+    let arr = array_new(es);
+    if args.k == VK_OBJ {
+        for i in es.objs[args.r].el_len {
+            let a, ok = call_arg(es, el_get(es, args.r, i));
+            if !ok { reply_error(es, id, "Could not find object with given id"); return; }
+            el_push(es, arr, a);
+        }
+    }
+    let v, ok = call_with_array(es, f, this, arr);
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group);
+}
+recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
+    let v, found = handle_of(es, p);
+    if !found || v.k != VK_OBJ { reply_error(es, id, "Could not find object with given id"); return; }
+    reply_open(es, id);
+    out(es, "{\"result\":[");
+    let mark = es.ktmp.len;
+    own_keys(es, v.r, true, false, false);
+    let end = es.ktmp.len;
+    var n: i64 = 0;
+    for i in mark..end {
+        let key = es.ktmp[i];
+        let d, ok = from_property_descriptor(es, v.r, key);
+        if !ok || d.k != VK_OBJ { continue; }
+        if n > 0 { out(es, ","); }
+        n += 1;
+        out(es, "{\"name\":"); out_q(es, key);
+        let vp = own_prop(es, d.r, A_VALUE);
+        if vp >= 0 { out(es, ",\"value\":"); out_remote(es, es.props[vp].v, A_EMPTY); out(es, ",\"writable\":"); out_bool(es, truthy(es, param(es, d, "writable"))); }
+        else {
+            out(es, ",\"get\":"); out_remote(es, param(es, d, "get"), A_EMPTY);
+            out(es, ",\"set\":"); out_remote(es, param(es, d, "set"), A_EMPTY);
+        }
+        out(es, ",\"configurable\":"); out_bool(es, truthy(es, param(es, d, "configurable")));
+        out(es, ",\"enumerable\":"); out_bool(es, truthy(es, param(es, d, "enumerable")));
+        out(es, ",\"isOwn\":true}");
+    }
+    es.ktmp.resize(mark);
+    out(es, "],\"internalProperties\":[]}");
+    reply_close(es);
+}
+
+// ---------------------------------------------------------------------- DOM
+recursive fn out_node(es: Es&, n: i64, depth: i64) {
+    let d = es.nodes[n];
+    var key: i64 = 0;
+    if d.kind == NK_ELEMENT && (d.name == A_IFRAME || str_eq_ascii(es, d.name, "frame")) {
+        let kv, found = hook1(es, "frameKey", v_node(es, n));
+        if found && kv.k == VK_NUM { key = kv.n as! i64; }
+    }
+    out(es, "{\"nodeId\":");
+ out_int(es, n + 1);
+    out(es, ",\"backendNodeId\":"); out_int(es, n + 1);
+    if d.parent >= 0 { out(es, ",\"parentId\":"); out_int(es, d.parent + 1); }
+    out(es, ",\"nodeType\":"); out_int(es, d.kind);
+    out(es, ",\"nodeName\":");
+    if d.kind == NK_ELEMENT && d.ns == 0 {
+        var b: u8[>..] = [];
+        str_utf8(es, d.name, b);
+        for i in b.len { if b[i] >= 'a' && b[i] <= 'z' { b[i] = b[i] - 32; } }
+        out_bytes_q(es, b[..]);
+    } else { out_q(es, d.name); }
+    out(es, ",\"localName\":");
+    if d.kind == NK_ELEMENT { out_q(es, d.name); } else { out(es, "\"\""); }
+    out(es, ",\"nodeValue\":"); if d.data >= 0 { out_q(es, d.data); } else { out(es, "\"\""); }
+    var kids: i64 = 0;
+    var c = d.first;
+    while c >= 0 { kids += 1; c = es.nodes[c].next; }
+    out(es, ",\"childNodeCount\":"); out_int(es, kids);
+    if d.kind == NK_ELEMENT {
+        out(es, ",\"attributes\":[");
+        var a = d.attr;
+        var first = true;
+        while a >= 0 {
+            if !first { out(es, ","); }
+            first = false;
+            out_q(es, es.attrs[a].name); out(es, ","); out_q(es, es.attrs[a].val);
+            a = es.attrs[a].next;
+        }
+        out(es, "]");
+    }
+    if key > 0 { out(es, ",\"frameKey\":"); out_int(es, key); }
+    if d.kind == NK_DOCUMENT { out(es, ",\"documentURL\":\"\",\"baseURL\":\"\",\"xmlVersion\":\"\""); }
+    if d.shadow >= 0 { out(es, ",\"shadowRoots\":["); out_node(es, d.shadow, depth - 1); out(es, "]"); }
+    if d.host >= 0 { out(es, ",\"shadowRootType\":\"open\""); }
+    if depth != 0 && kids > 0 {
+        out(es, ",\"children\":[");
+        c = d.first;
+        while c >= 0 {
+            if c != d.first { out(es, ","); }
+            out_node(es, c, depth - 1);
+            c = es.nodes[c].next;
+        }
+        out(es, "]");
+    }
+    out(es, "}");
+}
+fn out_quad(es: Es&, x: f64, y: f64, w: f64, h: f64) {
+    out(es, "["); out_num(es, x); out(es, ","); out_num(es, y);
+    out(es, ","); out_num(es, x + w); out(es, ","); out_num(es, y);
+    out(es, ","); out_num(es, x + w); out(es, ","); out_num(es, y + h);
+    out(es, ","); out_num(es, x); out(es, ","); out_num(es, y + h); out(es, "]");
+}
+recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
+    if str_eq_ascii(es, m, "DOM.getDocument") {
+        reply_open(es, id);
+        out(es, "{\"root\":");
+        out_node(es, es.doc, param_num(es, p, "depth", 2.0) as! i64);
+        out(es, "}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.querySelector") || str_eq_ascii(es, m, "DOM.querySelectorAll") {
+        let n = node_param(es, p);
+        let sel = param_str(es, p, "selector");
+        if n < 0 || sel < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
+        let l = sel_compile(es, sel);
+        if l < 0 { reply_error(es, id, "DOM Error while querying"); return true; }
+        let all = str_eq_ascii(es, m, "DOM.querySelectorAll");
+        let mark = es.sel_out.len;
+        sel_query(es, n, l, all);
+        reply_open(es, id);
+        if all {
+            out(es, "{\"nodeIds\":[");
+            for i in mark..es.sel_out.len { if i > mark { out(es, ","); } out_int(es, es.sel_out[i] + 1); }
+            out(es, "]}");
+        } else {
+            out(es, "{\"nodeId\":");
+            if es.sel_out.len > mark { out_int(es, es.sel_out[mark] + 1); } else { out(es, "0"); }
+            out(es, "}");
+        }
+        es.sel_out.resize(mark);
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.getFrameOwner") {
+        let owner, found = hook1(es, "frameElement", param(es, p, "key"));
+        let at = node_of(es, owner);
+        if !found || at < 0 { reply_error(es, id, "Frame with the given id was not found."); return true; }
+        reply_open(es, id);
+        out(es, "{\"backendNodeId\":"); out_int(es, at + 1); out(es, ",\"nodeId\":"); out_int(es, at + 1); out(es, "}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.enable") || str_eq_ascii(es, m, "DOM.disable") { reply_empty(es, id); return true; }
+    // The rest name one node.
+    let n = node_param(es, p);
+    if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
+    if str_eq_ascii(es, m, "DOM.describeNode") {
+        reply_open(es, id);
+        out(es, "{\"node\":");
+        out_node(es, n, param_num(es, p, "depth", 0.0) as! i64);
+        out(es, "}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.requestNode") { reply_open(es, id); out(es, "{\"nodeId\":"); out_int(es, n + 1); out(es, "}"); reply_close(es); return true; }
+    if str_eq_ascii(es, m, "DOM.resolveNode") {
+        es.world = world_of(es, p, "executionContextId");
+        reply_open(es, id);
+        out(es, "{\"object\":");
+        out_remote(es, v_node(es, n), group_of(es, p));
+        out(es, "}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.scrollIntoViewIfNeeded") {
+        if !node_connected(es, n) { reply_error(es, id, "Node is detached from document"); return true; }
+        layout_update(es);
+        if !node_has_box(es, n) { reply_error(es, id, "Node does not have a layout object"); return true; }
+        let o = plain_obj(es);
+        put_named(es, o, "ifNeeded", v_bool(true));
+        put_named(es, o, "block", v_str(atom(es, "center")));
+        put_named(es, o, "inline", v_str(atom(es, "center")));
+        hook2(es, "reveal", v_node(es, n), v_obj(o));
+        reply_empty(es, id);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.getContentQuads") {
+        layout_update(es);
+        if !node_has_box(es, n) { reply_error(es, id, "Could not compute content quads."); return true; }
+        let mark = es.rect_out.len;
+        node_rects(es, n);
+        reply_open(es, id);
+        out(es, "{\"quads\":[");
+        var i = mark;
+        while i + 3 < es.rect_out.len {
+            if i > mark { out(es, ","); }
+            out_quad(es, es.rect_out[i], es.rect_out[i + 1], es.rect_out[i + 2], es.rect_out[i + 3]);
+            i += 4;
+        }
+        es.rect_out.resize(mark);
+        out(es, "]}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.getBoxModel") {
+        layout_update(es);
+        if !node_has_box(es, n) { reply_error(es, id, "Could not compute box model."); return true; }
+        let r = node_rect(es, n);
+        let e = node_edges(es, n);
+        reply_open(es, id);
+        out(es, "{\"model\":{\"content\":");
+        out_quad(es, r.x + e.bl + e.pl, r.y + e.bt + e.pt, r.w - e.bl - e.br - e.pl - e.pr, r.h - e.bt - e.bb - e.pt - e.pb);
+        out(es, ",\"padding\":"); out_quad(es, r.x + e.bl, r.y + e.bt, r.w - e.bl - e.br, r.h - e.bt - e.bb);
+        out(es, ",\"border\":"); out_quad(es, r.x, r.y, r.w, r.h);
+        out(es, ",\"margin\":"); out_quad(es, r.x - e.ml, r.y - e.mt, r.w + e.ml + e.mr, r.h + e.mt + e.mb);
+        out(es, ",\"width\":"); out_num(es, r.w); out(es, ",\"height\":"); out_num(es, r.h);
+        out(es, "}}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.focus") { hook1(es, "focus", v_node(es, n)); reply_empty(es, id); return true; }
+    if str_eq_ascii(es, m, "DOM.getOuterHTML") { reply_open(es, id); out(es, "{\"outerHTML\":"); out_q(es, html_of(es, n, true)); out(es, "}"); reply_close(es); return true; }
+    if str_eq_ascii(es, m, "DOM.getAttributes") {
+        reply_open(es, id);
+        out(es, "{\"attributes\":[");
+        var a = es.nodes[n].attr;
+        var first = true;
+        while a >= 0 { if !first { out(es, ","); } first = false; out_q(es, es.attrs[a].name); out(es, ","); out_q(es, es.attrs[a].val); a = es.attrs[a].next; }
+        out(es, "]}");
+        reply_close(es);
+        return true;
+    }
+    if str_eq_ascii(es, m, "DOM.setFileInputFiles") { hook2(es, "setFiles", v_node(es, n), param(es, p, "data")); reply_empty(es, id); return true; }
+    return false;
+}
+
+// ----------------------------------------------------------------- dispatch
+recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
+    if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.evaluate") { cdp_evaluate(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.getProperties") { cdp_get_properties(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.releaseObject") {
+        let i = handle_index(es, param_str(es, p, "objectId"));
+        if i >= 0 { es.handles[i] = v_undef(); es.handle_group[i] = -2; }
+        reply_empty(es, id);
+        return;
+    }
+    if str_eq_ascii(es, m, "Runtime.releaseObjectGroup") {
+        let g = group_of(es, p);
+        for i in es.handles.len { if es.handle_group[i] == g { es.handles[i] = v_undef(); es.handle_group[i] = -2; } }
+        reply_empty(es, id);
+        return;
+    }
+    if str_eq_ascii(es, m, "Runtime.addBinding") { add_binding(es, param_str(es, p, "name")); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Runtime.awaitPromise") {
+        let s = param_str(es, p, "promiseObjectId");
+        let o = plain_obj(es);
+        put_named(es, o, "objectId", v_str(max(s, 0)));
+        let v, ok = handle_of(es, v_obj(o));
+        if !ok { reply_error(es, id, "Could not find promise with given id"); return; }
+        reply_value(es, id, v, true, param_true(es, p, "returnByValue"), true, A_EMPTY);
+        return;
+    }
+    if str_eq_ascii(es, m, "Runtime.globalLexicalScopeNames") { reply_open(es, id); out(es, "{\"names\":[]}"); reply_close(es); return; }
+    if str_eq_ascii(es, m, "Input.dispatchMouseEvent") { hook1(es, "mouse", p); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Input.dispatchKeyEvent") { hook1(es, "key", p); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Input.insertText") { hook1(es, "insertText", param(es, p, "text")); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Input.dispatchTouchEvent") { hook1(es, "touch", p); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Input.synthesizeTapGesture") {
+        put_named(es, p.r, "button", v_str(atom(es, "left")));
+        for k in 3 {
+            var t: const u8[:] = "mouseMoved";
+            if k == 1 { t = "mousePressed"; }
+            else if k == 2 { t = "mouseReleased"; }
+            put_prop(es, p.r, atom(es, "type"), v_str(atom(es, t)), PF_DEFAULT);
+            put_prop(es, p.r, atom(es, "clickCount"), v_int(1), PF_DEFAULT);
+            hook1(es, "mouse", p);
+        }
+        reply_empty(es, id);
+        return;
+    }
+    if str_eq_ascii(es, m, "Emulation.setDeviceMetricsOverride") { set_viewport(es, p); hook0(es, "resized"); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Emulation.setEmulatedMedia") { set_media(es, p); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Page.getLayoutMetrics") { cdp_layout_metrics(es, id); return; }
+    if str_eq_ascii(es, m, "Page.captureScreenshot") { cdp_screenshot(es, id, p); return; }
+    if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }
+    if str_eq_ascii(es, m, "Host.call") {
+        let r, ok = hook1(es, "hostCall", p);
+        reply_open(es, id);
+        out(es, "{\"json\":");
+        if ok && r.k == VK_STR { out_q(es, r.r); } else { out(es, "null"); }
+        out(es, "}");
+        reply_close(es);
+        return;
+    }
+    if str_eq_ascii(es, m, "Page.traverse") { let r, ok = hook1(es, "traverse", param(es, p, "delta")); reply_open(es, id); out(es, "{\"done\":"); out_bool(es, truthy(es, r)); out(es, "}"); reply_close(es); return; }
+    if str_eq_ascii(es, m, "Page.setDocumentContent") {
+        let doc = v_node(es, es.doc);
+        let h = param(es, p, "html");
+        let w, ok = get_named(es, doc, "write");
+        let o, ok2 = get_named(es, doc, "open");
+        let _k = ok && ok2;
+        call0(es, o, doc);
+        let w2, ok3 = get_named(es, doc, "write");
+        if ok3 { call1(es, w2, doc, h); }
+        let c, ok4 = get_named(es, doc, "close");
+        if ok4 { call0(es, c, doc); }
+        let _w = w;
+        reply_empty(es, id);
+        return;
+    }
+    let st = es.strs[m];
+    if st.len > 4 && str_starts_ascii(es, m, "DOM.") { if cdp_dom(es, id, m, p) { return; } }
+    if st.len > 7 && str_ends_ascii(es, m, ".enable") || str_ends_ascii(es, m, ".disable") { reply_empty(es, id); return; }
+    var b: u8[>..] = [];
+    b.append("'");
+    str_utf8(es, m, b);
+    b.append("' wasn't found");
+    out(es, "{\"id\":"); out_int(es, id); out(es, ",\"error\":{\"code\":-32601,\"message\":");
+    out_bytes_q(es, b[..]);
+    out(es, "}}\n");
+}
+fn str_starts_ascii(es: const Es&, s: i64, p: const u8[:]) -> bool {
+    let st = es.strs[s];
+    if st.len < p.len { return false; }
+    for c, i in p { if es.units[st.start + i] as i64 != c as i64 { return false; } }
+    return true;
+}
+fn str_ends_ascii(es: const Es&, s: i64, p: const u8[:]) -> bool {
+    let st = es.strs[s];
+    if st.len < p.len { return false; }
+    for c, i in p { if es.units[st.start + st.len - p.len + i] as i64 != c as i64 { return false; } }
+    return true;
+}
+fn add_binding(es: Es&, name: i64) {
+    if name < 0 { return; }
+    let k = intern(es, name);
+    let f = make_native_anon(es, 1499, 1);
+    es.objs[f].b = k;
+    put_prop(es, es.global, k, v_obj(f), PF_DEFAULT);
+}
+recursive fn set_viewport(es: Es&, p: Val) {
+    let w = param_num(es, p, "width", 0.0);
+    let h = param_num(es, p, "height", 0.0);
+    let d = param_num(es, p, "deviceScaleFactor", 0.0);
+    if w > 0.0 { es.vw = w; }
+    if h > 0.0 { es.vh = h; }
+    if d > 0.0 { es.dpr = d; }
+    es.mobile = param_true(es, p, "mobile");
+    dom_touch(es);
+}
+recursive fn set_media(es: Es&, p: Val) {
+    let m = param_str(es, p, "media");
+    es.print = m >= 0 && str_eq_ascii(es, m, "print");
+    let f = param(es, p, "features");
+    if f.k == VK_OBJ {
+        for i in es.objs[f.r].el_len {
+            let e = el_get(es, f.r, i);
+            let n = param_str(es, e, "name");
+            let v = param_str(es, e, "value");
+            if n < 0 || v < 0 { continue; }
+            if str_eq_ascii(es, n, "prefers-color-scheme") { es.dark = str_eq_ascii(es, v, "dark"); }
+            if str_eq_ascii(es, n, "prefers-reduced-motion") { es.reduced = str_eq_ascii(es, v, "reduce"); }
+        }
+    }
+    dom_touch(es);
+}
+fn cdp_layout_metrics(es: Es&, id: i64) {
+    layout_update(es);
+    reply_open(es, id);
+    out(es, "{");
+    for k in 2 {
+        if k == 1 { out(es, ","); }
+        var a: const u8[:] = "\"layoutViewport\"";
+        var b: const u8[:] = "\"visualViewport\"";
+        var c: const u8[:] = "\"contentSize\"";
+        if k == 1 { a = "\"cssLayoutViewport\""; b = "\"cssVisualViewport\""; c = "\"cssContentSize\""; }
+        out(es, a); out(es, ":{\"pageX\":"); out_num(es, floor(es.doc_sx)); out(es, ",\"pageY\":"); out_num(es, floor(es.doc_sy));
+        out(es, ",\"clientWidth\":"); out_num(es, es.vw); out(es, ",\"clientHeight\":"); out_num(es, es.vh); out(es, "},");
+        out(es, b); out(es, ":{\"offsetX\":0,\"offsetY\":0,\"pageX\":"); out_num(es, es.doc_sx); out(es, ",\"pageY\":"); out_num(es, es.doc_sy);
+        out(es, ",\"clientWidth\":"); out_num(es, es.vw); out(es, ",\"clientHeight\":"); out_num(es, es.vh); out(es, ",\"scale\":1,\"zoom\":1},");
+        out(es, c); out(es, ":{\"x\":0,\"y\":0,\"width\":"); out_num(es, max(es.vw, es.doc_w)); out(es, ",\"height\":"); out_num(es, max(es.vh, es.doc_h)); out(es, "}");
+    }
+    out(es, "}");
+    reply_close(es);
+}

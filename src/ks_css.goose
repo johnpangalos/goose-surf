@@ -1,0 +1,1776 @@
+// CSS: value parsing, style sheets, the cascade and computed values.
+import ks_css_tables;
+import ks_html;
+import es_math;
+
+// Value kinds.
+const CV_NONE: i64 = 0;
+const CV_KW: i64 = 1;      // s = keyword atom
+const CV_LEN: i64 = 2;     // a px + b percent
+const CV_DIM: i64 = 3;     // a with unit s (specified values only)
+const CV_NUM: i64 = 4;     // a
+const CV_COLOR: i64 = 5;   // s = 0xRRGGBBAA
+const CV_STR: i64 = 6;     // s = text
+const CV_CALC: i64 = 7;    // s = text of a math function; a = font size it resolves against
+const CV_VAR: i64 = 8;     // s = text holding var()
+
+const U_PX: i64 = 0; const U_PCT: i64 = 1; const U_EM: i64 = 2; const U_REM: i64 = 3; const U_VW: i64 = 4;
+const U_VH: i64 = 5; const U_VMIN: i64 = 6; const U_VMAX: i64 = 7; const U_CH: i64 = 8; const U_EX: i64 = 9;
+const U_PT: i64 = 10; const U_PC: i64 = 11; const U_IN: i64 = 12; const U_CM: i64 = 13; const U_MM: i64 = 14;
+const U_Q: i64 = 15; const U_FR: i64 = 16; const U_DEG: i64 = 17; const U_S: i64 = 18; const U_MS: i64 = 19;
+const U_RAD: i64 = 20; const U_TURN: i64 = 21; const U_LH: i64 = 22;
+
+// Token kinds.
+const VT_IDENT: i64 = 1;   // s = lowercase atom
+const VT_NUM: i64 = 2;     // a
+const VT_DIM: i64 = 3;     // a, s = unit
+const VT_HASH: i64 = 4;    // lo..hi without '#'
+const VT_STR: i64 = 5;     // s = string
+const VT_FUNC: i64 = 6;    // s = name atom; lo..hi inner text
+const VT_CHAR: i64 = 7;    // s = code unit
+
+const SH_MARGIN: i64 = 1; const SH_PADDING: i64 = 2; const SH_BORDER: i64 = 3; const SH_BTOP: i64 = 4;
+const SH_BRIGHT: i64 = 5; const SH_BBOTTOM: i64 = 6; const SH_BLEFT: i64 = 7; const SH_BWIDTH: i64 = 8;
+const SH_BSTYLE: i64 = 9; const SH_BCOLOR: i64 = 10; const SH_RADIUS: i64 = 11; const SH_BACKGROUND: i64 = 12;
+const SH_FONT: i64 = 13; const SH_FLEX: i64 = 14; const SH_FLOW: i64 = 15; const SH_GAP: i64 = 16;
+const SH_OVERFLOW: i64 = 17; const SH_INSET: i64 = 18; const SH_LIST: i64 = 19; const SH_OUTLINE: i64 = 20;
+const SH_DECO: i64 = 21; const SH_GCOL: i64 = 22; const SH_GROW: i64 = 23; const SH_GAREA: i64 = 24;
+const SH_PITEMS: i64 = 25; const SH_PCONTENT: i64 = 26; const SH_PSELF: i64 = 27; const SH_MINLINE: i64 = 28;
+const SH_MBLOCK: i64 = 29; const SH_PINLINE: i64 = 30; const SH_PBLOCK: i64 = 31; const SH_IINLINE: i64 = 32;
+const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 35; const SH_BINLINE: i64 = 36;
+const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38;
+const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 35 border-inline 36 border-block 37 all 38";
+// Aliases: name and the longhand it stands for.
+const CSS_ALIASES = "word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style";
+
+// The user agent style sheet.
+fn ua_css(b: u8[>..]&) {
+    b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
+    b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,noscript,source,track{display:none}\n");
+    b.append("[hidden]{display:none}\n");
+    b.append("legend{display:block;width:fit-content;padding:0 2px}fieldset>legend:first-child{margin-top:calc(-2px - .35em);margin-bottom:.35em}\n");
+    b.append("details>summary:first-of-type{text-indent:16.9px}details>summary>*{text-indent:0}\n");
+    b.append("input[type=hidden i]{display:none}\n");
+    b.append("body{margin:8px}\n");
+    b.append("p,dl,blockquote,figure,ul,ol,menu,pre{margin-block:1em}\n");
+    b.append("ul ul,ul ol,ol ul,ol ol{margin-block:0}\n");
+    b.append("blockquote,figure{margin-inline:40px}\n");
+    b.append("dd{margin-left:40px}\n");
+    b.append("ul,ol,menu{padding-left:40px}\n");
+    b.append("ol{list-style-type:decimal}\n");
+    b.append("ul ul,ol ul{list-style-type:circle}\n");
+    b.append("li{display:list-item}\n");
+    b.append("summary{display:block}\n");
+    b.append("h1{font-size:2em;margin-block:.67em;font-weight:bold}\n");
+    b.append("h2{font-size:1.5em;margin-block:.83em;font-weight:bold}\n");
+    b.append("h3{font-size:1.17em;margin-block:1em;font-weight:bold}\n");
+    b.append("h4{margin-block:1.33em;font-weight:bold}\n");
+    b.append("h5{font-size:.83em;margin-block:1.67em;font-weight:bold}\n");
+    b.append("h6{font-size:.67em;margin-block:2.33em;font-weight:bold}\n");
+    b.append("b,strong,th{font-weight:bold}\n");
+    b.append("i,em,cite,dfn,var,address{font-style:italic}\n");
+    b.append("u,ins{text-decoration:underline}\n");
+    b.append("s,del,strike{text-decoration:line-through}\n");
+    b.append("code,kbd,samp,tt,pre,xmp,listing{font-family:monospace}\n");
+    b.append("pre,xmp,listing{white-space:pre}\n");
+    b.append("small{font-size:smaller}\n");
+    b.append("big{font-size:larger}\n");
+    b.append("sub{vertical-align:sub;font-size:smaller}\n");
+    b.append("sup{vertical-align:super;font-size:smaller}\n");
+    b.append("mark{background-color:yellow;color:black}\n");
+    b.append("center{text-align:center}\n");
+    b.append("a:link{color:#0000ee;text-decoration:underline;cursor:pointer}\n");
+    b.append("hr{color:gray;border:1px inset;margin:.5em auto;overflow:hidden}\n");
+    b.append("table{display:table;border-spacing:2px;box-sizing:border-box;text-indent:0}\n");
+    b.append("caption{display:table-caption;text-align:center}\n");
+    b.append("thead{display:table-header-group;vertical-align:middle}\n");
+    b.append("tbody{display:table-row-group;vertical-align:middle}\n");
+    b.append("tfoot{display:table-footer-group;vertical-align:middle}\n");
+    b.append("tr{display:table-row;vertical-align:inherit}\n");
+    b.append("td,th{display:table-cell;vertical-align:inherit;padding:1px}\n");
+    b.append("th{text-align:center}\n");
+    b.append("col{display:table-column}\n");
+    b.append("colgroup{display:table-column-group}\n");
+    b.append("input,textarea,select,button{font:13.3333px sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-align:start;cursor:default}\n");
+    b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
+    b.append("textarea{white-space:pre-wrap;font-family:monospace;padding:2px;border:1px solid #767676}\n");
+    b.append("select{border:1px solid #767676;background-color:field;padding:0 4px;border-radius:0;white-space:pre}\n");
+    b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset #767676;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
+    b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;width:13px;height:13px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
+    b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
+    b.append("input[type=file i]{border:0;background-color:transparent}\n");
+    b.append("input[type=color i]{width:50px;height:27px}\n");
+    b.append("input[type=range i]{width:129px;height:16px;border:0;padding:0;margin:2px;background-color:transparent}\n");
+    b.append(":is(input,textarea,select,button):disabled{color:#545454}\n");
+    b.append("button:disabled,input[type=submit i]:disabled{color:rgba(16,16,16,.3)}\n");
+    b.append("img,svg,canvas,video,iframe,embed,object{overflow:hidden}\n");
+    b.append("progress,meter{display:inline-block;width:160px;height:16px;vertical-align:-3px}\n");
+    b.append("iframe{border:2px inset}\n");
+    b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
+    b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
+    b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:white;color:black}\n");
+    b.append("dialog:not([open]){display:none}\n");
+    b.append("[popover]:not([popover-open]){display:none}\n");
+    b.append("option,optgroup{font-weight:normal;display:block}\n");
+    b.append("slot{display:contents}\n");
+    b.append("ruby,rt{display:inline}\n");
+    b.append(":focus-visible{outline:2px auto #101010}\n");
+}
+
+fn css_init(es: Es&) {
+    css_keywords(es);
+    var i: i64 = 0;
+    let t = CSS_PROPS;
+    var id: i64 = 0;
+    while i < t.len {
+        // name type initial [i]
+        let a = css_word_end(t, i);
+        let name = atom(es, t[i..a]);
+        let ty = t[a + 1];
+        let b0 = a + 3;
+        let b = css_word_end(t, b0);
+        var txt: u8[>..] = [];
+        for k in b0..b { if t[k] == '_' { txt.push(' '); } else { txt.push(t[k]); } }
+        let inh = b < t.len && t[b] == ' ';
+        es.css_ids.insert(name, id);
+        es.css_names.push(name);
+        es.css_types.push(ty);
+        es.css_inh.push(inh);
+        es.css_init.push(CVal {});
+        let s = atom(es, txt[..]);
+        let mark = es.decls.len;
+        let st = es.strs[s];
+        css_decl(es, name, st.start, st.start + st.len, false);
+        if es.decls.len > mark { let v = css_absolute(es.decls[mark].v); es.css_init[id] = v; }
+        es.decls.resize(mark);
+        i = b;
+        if inh { i += 2; }
+        i += 1;
+        id += 1;
+    }
+    let sh = CSS_SHORTS;
+    i = 0;
+    while i < sh.len {
+        let a = css_word_end(sh, i);
+        let name = atom(es, sh[i..a]);
+        let b = css_word_end(sh, a + 1);
+        var n: i64 = 0;
+        for k in (a + 1)..b { n = n * 10 + (sh[k] as i64) - 48; }
+        es.css_short.insert(name, n);
+        i = b + 1;
+    }
+    let al = CSS_ALIASES;
+    i = 0;
+    while i < al.len {
+        let a = css_word_end(al, i);
+        let b = css_word_end(al, a + 1);
+        let name = atom(es, al[i..a]);
+        let target = atom(es, al[(a + 1)..b]);
+        let pid = dict_or(es.css_ids, target, -1);
+        es.css_ids.insert(name, pid);
+        i = b + 1;
+    }
+    let cs = CSS_COLORS;
+    i = 0;
+    while i < cs.len {
+        let a = css_word_end(cs, i);
+        let name = atom(es, cs[i..a]);
+        var v: i64 = 0;
+        for k in (a + 1)..(a + 7) { v = v * 16 + css_hex(cs[k] as i64); }
+        es.css_colors.insert(name, v * 256 + 255);
+        i = a + 8;
+    }
+    // Colours were unknown while the initial values were read.
+    var ub: u8[>..] = [];
+    ua_css(ub);
+    let ua = str_new(es, ub[..]);
+    es.ua_sheet = css_sheet(es, ua);
+}
+fn css_word_end(t: const u8[:], i: i64) -> i64 {
+    var k = i;
+    while k < t.len && t[k] != ' ' && t[k] != ';' { k += 1; }
+    return k;
+}
+fn css_absolute(v: CVal) -> CVal {
+    if v.k == CV_DIM && v.s == U_PX { return CVal { k: CV_LEN, a: v.a }; }
+    if v.k == CV_DIM && v.s == U_PCT { return CVal { k: CV_LEN, b: v.a }; }
+    return v;
+}
+fn dict_or(d: const dictionary<i64, i64>&, k: i64, other: i64) -> i64 {
+    let hit = d.get(k);
+    if hit { return hit; }
+    return other;
+}
+fn cv_kw(a: i64) -> CVal { return CVal { k: CV_KW, s: a }; }
+fn cv_px(a: f64) -> CVal { return CVal { k: CV_LEN, a: a }; }
+
+// ---------------------------------------------------------------- tokens
+fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
+    let n = hi - lo;
+    var w: i64 = 0;
+    if n == 0 { return -1; }
+    if n > 4 { return -2; }
+    for i in lo..hi { w = w * 256 + ascii_lower(es.units[i] as i64); }
+    if n == 1 {
+        if w == '%' { return U_PCT; }
+        if w == 'q' { return U_Q; }
+        if w == 's' { return U_S; }
+        return -2;
+    }
+    if w == 0x7078 { return U_PX; }        // px
+    if w == 0x656d { return U_EM; }        // em
+    if w == 0x72656d { return U_REM; }     // rem
+    if w == 0x7677 || w == 0x737677 || w == 0x647677 || w == 0x6c7677 { return U_VW; }
+    if w == 0x7668 || w == 0x737668 || w == 0x647668 || w == 0x6c7668 { return U_VH; }
+    if w == 0x766d696e { return U_VMIN; }
+    if w == 0x766d6178 { return U_VMAX; }
+    if w == 0x6368 { return U_CH; }
+    if w == 0x6578 { return U_EX; }
+    if w == 0x7074 { return U_PT; }
+    if w == 0x7063 { return U_PC; }
+    if w == 0x696e { return U_IN; }
+    if w == 0x636d { return U_CM; }
+    if w == 0x6d6d { return U_MM; }
+    if w == 0x6672 { return U_FR; }
+    if w == 0x646567 { return U_DEG; }
+    if w == 0x726164 { return U_RAD; }
+    if w == 0x7475726e { return U_TURN; }
+    if w == 0x6d73 { return U_MS; }
+    if w == 0x6c68 || w == 0x726c68 { return U_LH; }
+    return -2;
+}
+// Tokenize es.units[lo..hi] onto es.vt.
+fn css_tokens(es: Es&, lo: i64, hi: i64) {
+    var sp = SelP { pos: lo, end: hi };
+    loop {
+        sp_ws(es, sp);
+        if sp.pos >= hi { break; }
+        let c = es.units[sp.pos] as i64;
+        let c1 = sp_unit(es, sp, 1);
+        let c2 = sp_unit(es, sp, 2);
+        let numeric = is_digit_unit(c) || (c == '.' && is_digit_unit(c1)) || ((c == '-' || c == '+') && (is_digit_unit(c1) || (c1 == '.' && is_digit_unit(c2))));
+        if numeric {
+            let st = sp.pos;
+            sp.pos += 1;
+            while is_digit_unit(sp_unit(es, sp, 0)) || (sp_unit(es, sp, 0) == '.' && is_digit_unit(sp_unit(es, sp, 1))) { sp.pos += 1; }
+            let e = sp_unit(es, sp, 0);
+            if (e == 'e' || e == 'E') && (is_digit_unit(sp_unit(es, sp, 1)) || ((sp_unit(es, sp, 1) == '-' || sp_unit(es, sp, 1) == '+') && is_digit_unit(sp_unit(es, sp, 2)))) {
+                sp.pos += 2;
+                while is_digit_unit(sp_unit(es, sp, 0)) { sp.pos += 1; }
+            }
+            let v = units_to_num(es.units[st..sp.pos]);
+            let us = sp.pos;
+            if sp_unit(es, sp, 0) == '%' { sp.pos += 1; }
+            else { while is_css_ident(sp_unit(es, sp, 0)) && sp_unit(es, sp, 0) != '-' { sp.pos += 1; } }
+            let u = css_unit(es, us, sp.pos);
+            if u == -1 { es.vt.push(VTok { t: VT_NUM, a: v, lo: st, hi: sp.pos }); }
+            else { es.vt.push(VTok { t: VT_DIM, a: v, s: u, lo: st, hi: sp.pos }); }
+            continue;
+        }
+        if c == '#' {
+            let st = sp.pos + 1;
+            sp.pos += 1;
+            while is_css_ident(sp_unit(es, sp, 0)) { sp.pos += 1; }
+            es.vt.push(VTok { t: VT_HASH, lo: st, hi: sp.pos });
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let st = sp.pos;
+            let s = sp_string(es, sp);
+            es.vt.push(VTok { t: VT_STR, s: s, lo: st, hi: sp.pos });
+            continue;
+        }
+        if is_css_ident_start(c) || (c == '-' && (is_css_ident_start(c1) || c1 == '-')) {
+            let st = sp.pos;
+            let id = sp_ident(es, sp, true);
+            if sp_unit(es, sp, 0) == '(' {
+                sp.pos += 1;
+                let inner = sp.pos;
+                sp_skip_paren(es, sp);
+                var end = sp.pos;
+                if end > inner && es.units[end - 1] as i64 == ')' { end -= 1; }
+                es.vt.push(VTok { t: VT_FUNC, s: id, lo: inner, hi: end });
+                continue;
+            }
+            es.vt.push(VTok { t: VT_IDENT, s: id, lo: st, hi: sp.pos });
+            continue;
+        }
+        es.vt.push(VTok { t: VT_CHAR, s: c, lo: sp.pos, hi: sp.pos + 1 });
+        sp.pos += 1;
+    }
+}
+
+// ---------------------------------------------------------------- colours
+fn css_byte(x: f64) -> i64 {
+    if x <= 0.0 { return 0; }
+    if x >= 255.0 { return 255; }
+    return floor(x + 0.5) as! i64;
+}
+fn css_rgba(r: f64, g: f64, b: f64, a: f64) -> i64 {
+    return (((css_byte(r) * 256 + css_byte(g)) * 256 + css_byte(b)) * 256) + css_byte(a * 255.0);
+}
+fn css_hue(p: f64, q: f64, t0: f64) -> f64 {
+    var t = t0;
+    if t < 0.0 { t += 1.0; }
+    if t > 1.0 { t -= 1.0; }
+    if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t; }
+    if t < 0.5 { return q; }
+    if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }
+    return p;
+}
+fn css_gamma(x: f64) -> f64 {
+    if x <= 0.0031308 { return x * 12.92 * 255.0; }
+    return (1.055 * m_pow(x, 1.0 / 2.4) - 0.055) * 255.0;
+}
+fn css_oklab(l: f64, a: f64, b: f64, al: f64) -> i64 {
+    let l1 = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m1 = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s1 = l - 0.0894841775 * a - 1.2914855480 * b;
+    let l3 = l1 * l1 * l1;
+    let m3 = m1 * m1 * m1;
+    let s3 = s1 * s1 * s1;
+    let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+    let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+    let bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+    return css_rgba(css_gamma(r), css_gamma(g), css_gamma(bl), al);
+}
+// The colour named by a token, or -1; transparent and currentcolor are handled by the caller.
+fn css_color(es: Es&, t: VTok) -> i64 {
+    if t.t == VT_HASH {
+        let n = t.hi - t.lo;
+        var v: i64 = 0;
+        for i in t.lo..t.hi { let h = css_hex(es.units[i] as i64); if h < 0 { return -1; } if n <= 4 { v = v * 256 + h * 17; } else { v = v * 16 + h; } }
+        if n == 3 || n == 6 { return v * 256 + 255; }
+        if n == 4 || n == 8 { return v; }
+        return -1;
+    }
+    if t.t == VT_IDENT {
+        if t.s == W_TRANSPARENT { return 0; }
+        let hit = es.css_colors.get(t.s);
+        if hit { return hit; }
+        return -1;
+    }
+    if t.t != VT_FUNC { return -1; }
+    let rgb = str_eq_ascii(es, t.s, "rgb") || str_eq_ascii(es, t.s, "rgba");
+    let hsl = str_eq_ascii(es, t.s, "hsl") || str_eq_ascii(es, t.s, "hsla");
+    let lch = str_eq_ascii(es, t.s, "oklch");
+    let lab = str_eq_ascii(es, t.s, "oklab");
+    if !rgb && !hsl && !lch && !lab { return -1; }
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var v0 = 0.0; var v1 = 0.0; var v2 = 0.0; var al = 1.0;
+    var n: i64 = 0;
+    for i in mark..es.vt.len {
+        let k = es.vt[i];
+        if k.t == VT_CHAR { continue; }
+        var x = 0.0;
+        if k.t == VT_NUM || k.t == VT_DIM { x = k.a; }
+        else if k.t == VT_IDENT { x = 0.0; }
+        else { es.vt.resize(mark); return -1; }
+        let pct = k.t == VT_DIM && k.s == U_PCT;
+        if n == 3 { al = x; if pct { al = x / 100.0; } }
+        else {
+            if rgb && pct { x = x * 2.55; }
+            if hsl && n == 0 && k.t == VT_DIM && k.s == U_TURN { x = x * 360.0; }
+            if (lch || lab) && pct { if n == 0 { x = x / 100.0; } else { x = x * 0.004; } }
+            if n == 0 { v0 = x; } else if n == 1 { v1 = x; } else if n == 2 { v2 = x; }
+        }
+        n += 1;
+    }
+    es.vt.resize(mark);
+    if n < 3 { return -1; }
+    if rgb { return css_rgba(v0, v1, v2, al); }
+    if lab { return css_oklab(v0, v1, v2, al); }
+    if lch { let h = v2 * 3.141592653589793 / 180.0; return css_oklab(v0, v1 * m_cos(h), v1 * m_sin(h), al); }
+    var h = v0 / 360.0;
+    h = h - floor(h);
+    let sat = min(1.0, max(0.0, v1 / 100.0));
+    let l = min(1.0, max(0.0, v2 / 100.0));
+    var q = l + sat - l * sat;
+    if l < 0.5 { q = l * (1.0 + sat); }
+    let p = 2.0 * l - q;
+    return css_rgba(css_hue(p, q, h + 1.0 / 3.0) * 255.0, css_hue(p, q, h) * 255.0, css_hue(p, q, h - 1.0 / 3.0) * 255.0, al);
+}
+fn css_is_math(es: const Es&, name: i64) -> bool {
+    return str_eq_ascii(es, name, "calc") || str_eq_ascii(es, name, "min") || str_eq_ascii(es, name, "max") || str_eq_ascii(es, name, "clamp") || str_eq_ascii(es, name, "-webkit-calc");
+}
+
+// One token as a value of the given property type. CV_NONE when it does not fit.
+fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
+    if ty == 'c' {
+        if t.t == VT_IDENT && t.s == W_CURRENTCOLOR { return cv_kw(W_CURRENTCOLOR); }
+        let c = css_color(es, t);
+        if c < 0 { return CVal {}; }
+        return CVal { k: CV_COLOR, s: c };
+    }
+    if t.t == VT_FUNC && css_is_math(es, t.s) && ty != 'k' {
+        // keep the whole function text
+        let nm = es.strs[t.s];
+        let u0 = es.units.len;
+        for i in nm.len { es.units.push(es.units[nm.start + i]); }
+        es.units.push('(');
+        for i in t.lo..t.hi { es.units.push(es.units[i]); }
+        es.units.push(')');
+        return CVal { k: CV_CALC, s: str_from_tail(es, u0) };
+    }
+    if ty == 'k' {
+        if t.t == VT_IDENT { return cv_kw(t.s); }
+        return CVal {};
+    }
+    if ty == 'n' {
+        if t.t == VT_NUM { return CVal { k: CV_NUM, a: t.a }; }
+        if t.t == VT_DIM && t.s == U_PCT { return CVal { k: CV_NUM, a: t.a / 100.0 }; }
+        if t.t == VT_IDENT { return cv_kw(t.s); }
+        return CVal {};
+    }
+    if ty == 'h' && t.t == VT_NUM { return CVal { k: CV_NUM, a: t.a }; }
+    if ty == 'w' && t.t == VT_IDENT {
+        if t.s == W_THIN { return CVal { k: CV_DIM, a: 1.0, s: U_PX }; }
+        if t.s == W_MEDIUM { return CVal { k: CV_DIM, a: 3.0, s: U_PX }; }
+        if t.s == W_THICK { return CVal { k: CV_DIM, a: 5.0, s: U_PX }; }
+        return CVal {};
+    }
+    // l, f, w, h: lengths
+    if t.t == VT_DIM { if t.s < 0 { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
+    if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX }; } return CVal {}; }
+    if t.t == VT_IDENT { return cv_kw(t.s); }
+    if t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") { return cv_kw(W_FIT_CONTENT); }
+    return CVal {};
+}
+
+// ------------------------------------------------------------ declarations
+fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
+    if v.k == CV_NONE || prop < 0 { return; }
+    es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp });
+}
+fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
+    let u0 = es.units.len;
+    for i in lo..hi { es.units.push(es.units[i]); }
+    return str_from_tail(es, u0);
+}
+fn css_has_var(es: const Es&, lo: i64, hi: i64) -> bool {
+    var i = lo;
+    while i + 4 < hi {
+        if es.units[i] as i64 == 'v' && es.units[i + 1] as i64 == 'a' && es.units[i + 2] as i64 == 'r' && es.units[i + 3] as i64 == '(' { return true; }
+        i += 1;
+    }
+    return false;
+}
+// Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
+fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
+    var lo = lo0;
+    var hi = hi0;
+    while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+    while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+    let nm = es.strs[name];
+    let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
+    if custom {
+        es.decls.push(CssDecl { prop: -2, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
+        return;
+    }
+    if lo >= hi { return; }
+    if css_has_var(es, lo, hi) {
+        es.decls.push(CssDecl { prop: -3, name: name, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) }, imp: imp });
+        return;
+    }
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    let n = es.vt.len - mark;
+    if n > 0 {
+        let id = dict_or(es.css_ids, name, -1);
+        if id >= 0 { css_longhand(es, id, mark, n, lo, hi, imp); }
+        else {
+            let code = dict_or(es.css_short, name, 0);
+            if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
+        }
+    }
+    es.vt.resize(mark);
+}
+fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || t.s == W_REVERT || t.s == W_REVERT_LAYER); }
+fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
+    let t = es.vt[m];
+    if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
+    let ty = es.css_types[id];
+    if ty == 's' {
+        if n == 1 && t.t == VT_IDENT { css_push(es, id, cv_kw(t.s), imp); return; }
+        css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp);
+        return;
+    }
+    if id == X_DISPLAY {
+        if n > 1 || !css_display_ok(es, t) { return; }
+        css_push(es, id, cv_kw(t.s), imp);
+        return;
+    }
+    if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
+    if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
+    // "safe center", "unsafe end", "underline dotted" and friends: last keyword wins
+    var k = m;
+    if n > 1 && ty == 'k' && t.t == VT_IDENT && (t.s == W_SAFE || t.s == W_UNSAFE) { k = m + 1; }
+    if n > 1 && ty != 'k' && id != X_BORDER_SPACING { if es.vt[m + 1].t != VT_CHAR { return; } }
+    css_push(es, id, css_value(es, es.vt[k], ty), imp);
+}
+fn css_display_ok(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_IDENT { return false; }
+    let s = t.s;
+    return s == W_NONE || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT;
+}
+fn css_four(es: Es&, p0: i64, p1: i64, p2: i64, p3: i64, ty: u8, m: i64, n: i64, imp: bool) {
+    if n > 4 { return; }
+    let a = css_value(es, es.vt[m], ty);
+    var b = a;
+    if n > 1 { b = css_value(es, es.vt[m + 1], ty); }
+    var c = a;
+    if n > 2 { c = css_value(es, es.vt[m + 2], ty); }
+    var d = b;
+    if n > 3 { d = css_value(es, es.vt[m + 3], ty); }
+    if a.k == CV_NONE || b.k == CV_NONE || c.k == CV_NONE || d.k == CV_NONE { return; }
+    css_push(es, p0, a, imp); css_push(es, p1, b, imp); css_push(es, p2, c, imp); css_push(es, p3, d, imp);
+}
+fn css_two(es: Es&, p0: i64, p1: i64, ty: u8, m: i64, n: i64, imp: bool) {
+    let a = css_value(es, es.vt[m], ty);
+    var b = a;
+    if n > 1 { b = css_value(es, es.vt[m + 1], ty); }
+    css_push(es, p0, a, imp);
+    css_push(es, p1, b, imp);
+}
+fn css_is_bstyle(s: i64) -> bool { return s == W_NONE || s == W_HIDDEN || s == W_SOLID || s == W_DASHED || s == W_DOTTED || s == W_DOUBLE; }
+// "width style color" in any order for properties (pw, ps, pc).
+fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
+    var w = CVal { k: CV_DIM, a: 3.0, s: U_PX };
+    var s = cv_kw(W_NONE);
+    var c = cv_kw(W_CURRENTCOLOR);
+    for i in m..(m + n) {
+        let t = es.vt[i];
+        if t.t == VT_IDENT && (css_is_bstyle(t.s) || t.s == W_AUTO || str_eq_ascii(es, t.s, "inset") || str_eq_ascii(es, t.s, "outset") || str_eq_ascii(es, t.s, "groove") || str_eq_ascii(es, t.s, "ridge")) { s = cv_kw(t.s); continue; }
+        let col = css_value(es, t, 'c');
+        if col.k != CV_NONE { c = col; continue; }
+        let x = css_value(es, t, 'w');
+        if x.k != CV_NONE { w = x; }
+    }
+    css_push(es, pw, w, imp);
+    css_push(es, ps, s, imp);
+    css_push(es, pc, c, imp);
+}
+fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
+    var p0: i64 = -1; var n: i64 = 0;
+    if code == SH_MARGIN || code == SH_MBLOCK || code == SH_MINLINE { p0 = X_MARGIN_TOP; n = 4; }
+    else if code == SH_PADDING { p0 = X_PADDING_TOP; n = 4; }
+    else if code == SH_BORDER { p0 = X_BORDER_TOP_COLOR; n = 12; }
+    else if code == SH_RADIUS { p0 = X_BORDER_TOP_LEFT_RADIUS; n = 4; }
+    else if code == SH_INSET { p0 = X_TOP; n = 4; }
+    else if code == SH_OVERFLOW { p0 = X_OVERFLOW_X; n = 2; }
+    else if code == SH_FLEX { p0 = X_FLEX_GROW; n = 3; }
+    else if code == SH_GAP { p0 = X_ROW_GAP; n = 2; }
+    else if code == SH_FONT { css_push(es, X_FONT_FAMILY, v, imp); css_push(es, X_FONT_SIZE, v, imp); css_push(es, X_FONT_STYLE, v, imp); css_push(es, X_FONT_WEIGHT, v, imp); css_push(es, X_LINE_HEIGHT, v, imp); return; }
+    else if code == SH_BACKGROUND { css_push(es, X_BACKGROUND_COLOR, v, imp); css_push(es, X_BACKGROUND_IMAGE, v, imp); return; }
+    else if code == SH_OUTLINE { p0 = X_OUTLINE_WIDTH; n = 3; }
+    else if code == SH_LIST { css_push(es, X_LIST_STYLE_TYPE, v, imp); css_push(es, X_LIST_STYLE_POSITION, v, imp); return; }
+    else if code == SH_DECO { css_push(es, X_TEXT_DECORATION_LINE, v, imp); return; }
+    else if code == SH_BWIDTH { p0 = X_BORDER_TOP_WIDTH; n = 4; }
+    else if code == SH_BSTYLE { p0 = X_BORDER_TOP_STYLE; n = 4; }
+    else if code == SH_BCOLOR { p0 = X_BORDER_TOP_COLOR; n = 4; }
+    else if code == SH_ALL { p0 = 0; n = NX; }
+    for i in n { css_push(es, p0 + i, v, imp); }
+}
+fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
+    let t0 = es.vt[m];
+    if n == 1 && css_wide(es, t0) { css_wide_all(es, code, cv_kw(t0.s), imp); return; }
+    if code == SH_MARGIN { css_four(es, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, 'l', m, n, imp); return; }
+    if code == SH_PADDING { css_four(es, X_PADDING_TOP, X_PADDING_RIGHT, X_PADDING_BOTTOM, X_PADDING_LEFT, 'l', m, n, imp); return; }
+    if code == SH_INSET { css_four(es, X_TOP, X_RIGHT, X_BOTTOM, X_LEFT, 'l', m, n, imp); return; }
+    if code == SH_BWIDTH { css_four(es, X_BORDER_TOP_WIDTH, X_BORDER_RIGHT_WIDTH, X_BORDER_BOTTOM_WIDTH, X_BORDER_LEFT_WIDTH, 'w', m, n, imp); return; }
+    if code == SH_BSTYLE { css_four(es, X_BORDER_TOP_STYLE, X_BORDER_RIGHT_STYLE, X_BORDER_BOTTOM_STYLE, X_BORDER_LEFT_STYLE, 'k', m, n, imp); return; }
+    if code == SH_BCOLOR { css_four(es, X_BORDER_TOP_COLOR, X_BORDER_RIGHT_COLOR, X_BORDER_BOTTOM_COLOR, X_BORDER_LEFT_COLOR, 'c', m, n, imp); return; }
+    if code == SH_RADIUS {
+        var k: i64 = 0;
+        while k < n && !(es.vt[m + k].t == VT_CHAR && es.vt[m + k].s == '/') { k += 1; }
+        css_four(es, X_BORDER_TOP_LEFT_RADIUS, X_BORDER_TOP_RIGHT_RADIUS, X_BORDER_BOTTOM_RIGHT_RADIUS, X_BORDER_BOTTOM_LEFT_RADIUS, 'l', m, k, imp);
+        return;
+    }
+    if code == SH_MINLINE { css_two(es, X_MARGIN_LEFT, X_MARGIN_RIGHT, 'l', m, n, imp); return; }
+    if code == SH_MBLOCK { css_two(es, X_MARGIN_TOP, X_MARGIN_BOTTOM, 'l', m, n, imp); return; }
+    if code == SH_PINLINE { css_two(es, X_PADDING_LEFT, X_PADDING_RIGHT, 'l', m, n, imp); return; }
+    if code == SH_PBLOCK { css_two(es, X_PADDING_TOP, X_PADDING_BOTTOM, 'l', m, n, imp); return; }
+    if code == SH_IINLINE { css_two(es, X_LEFT, X_RIGHT, 'l', m, n, imp); return; }
+    if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
+    if code == SH_GAP { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); return; }
+    if code == SH_OVERFLOW { css_two(es, X_OVERFLOW_X, X_OVERFLOW_Y, 'k', m, n, imp); return; }
+    if code == SH_PITEMS { css_two(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, 'k', m, n, imp); return; }
+    if code == SH_PCONTENT { css_two(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, 'k', m, n, imp); return; }
+    if code == SH_PSELF { css_two(es, X_ALIGN_SELF, X_JUSTIFY_SELF, 'k', m, n, imp); return; }
+    if code == SH_BORDER || code == SH_BINLINE || code == SH_BBLOCK {
+        for i in 4 {
+            if code == SH_BINLINE && i % 2 == 0 { continue; }
+            if code == SH_BBLOCK && i % 2 == 1 { continue; }
+            css_line(es, X_BORDER_TOP_WIDTH + i, X_BORDER_TOP_STYLE + i, X_BORDER_TOP_COLOR + i, m, n, imp);
+        }
+        return;
+    }
+    if code >= SH_BTOP && code <= SH_BLEFT { let i = code - SH_BTOP; css_line(es, X_BORDER_TOP_WIDTH + i, X_BORDER_TOP_STYLE + i, X_BORDER_TOP_COLOR + i, m, n, imp); return; }
+    if code == SH_OUTLINE { css_line(es, X_OUTLINE_WIDTH, X_OUTLINE_STYLE, X_OUTLINE_COLOR, m, n, imp); return; }
+    if code == SH_BACKGROUND {
+        var col = CVal { k: CV_COLOR, s: 0 };
+        var img = cv_kw(W_NONE);
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.t == VT_FUNC && !str_starts_rgb(es, t.s) {
+                let nm = es.strs[t.s];
+                let u0 = es.units.len;
+                for k in nm.len { es.units.push(es.units[nm.start + k]); }
+                es.units.push('(');
+                for k in t.lo..t.hi { es.units.push(es.units[k]); }
+                es.units.push(')');
+                img = CVal { k: CV_STR, s: str_from_tail(es, u0) };
+                continue;
+            }
+            let c = css_value(es, t, 'c');
+            if c.k != CV_NONE { col = c; }
+        }
+        css_push(es, X_BACKGROUND_COLOR, col, imp);
+        css_push(es, X_BACKGROUND_IMAGE, img, imp);
+        return;
+    }
+    if code == SH_FONT { css_font(es, m, n, hi, imp); return; }
+    if code == SH_FLEX {
+        if n == 1 && t0.t == VT_IDENT {
+            var g = 0.0; var s = 0.0;
+            if t0.s == W_AUTO { g = 1.0; s = 1.0; }
+            css_push(es, X_FLEX_GROW, CVal { k: CV_NUM, a: g }, imp);
+            css_push(es, X_FLEX_SHRINK, CVal { k: CV_NUM, a: s }, imp);
+            css_push(es, X_FLEX_BASIS, cv_kw(W_AUTO), imp);
+            return;
+        }
+        var g = 1.0; var s = 1.0; var nums: i64 = 0;
+        var basis = CVal { k: CV_DIM, a: 0.0, s: U_PCT };
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.t == VT_NUM && nums < 2 { if nums == 0 { g = t.a; } else { s = t.a; } nums += 1; }
+            else { basis = css_value(es, t, 'l'); if t.t == VT_NUM { basis = CVal { k: CV_DIM, a: 0.0, s: U_PX }; } }
+        }
+        css_push(es, X_FLEX_GROW, CVal { k: CV_NUM, a: g }, imp);
+        css_push(es, X_FLEX_SHRINK, CVal { k: CV_NUM, a: s }, imp);
+        css_push(es, X_FLEX_BASIS, basis, imp);
+        return;
+    }
+    if code == SH_FLOW {
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.s == W_ROW || t.s == W_COLUMN || t.s == W_ROW_REVERSE || t.s == W_COLUMN_REVERSE { css_push(es, X_FLEX_DIRECTION, cv_kw(t.s), imp); }
+            else { css_push(es, X_FLEX_WRAP, cv_kw(t.s), imp); }
+        }
+        return;
+    }
+    if code == SH_LIST {
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.t != VT_IDENT { continue; }
+            if t.s == W_INSIDE || t.s == W_OUTSIDE { css_push(es, X_LIST_STYLE_POSITION, cv_kw(t.s), imp); }
+            else { css_push(es, X_LIST_STYLE_TYPE, cv_kw(t.s), imp); }
+        }
+        return;
+    }
+    if code == SH_DECO {
+        var line = cv_kw(W_NONE);
+        for i in m..(m + n) {
+            let t = es.vt[i];
+            if t.t == VT_IDENT && (t.s == W_UNDERLINE || t.s == W_LINE_THROUGH || t.s == W_OVERLINE || t.s == W_NONE) { line = cv_kw(t.s); }
+            else { let c = css_value(es, t, 'c'); css_push(es, X_TEXT_DECORATION_COLOR, c, imp); }
+        }
+        css_push(es, X_TEXT_DECORATION_LINE, line, imp);
+        return;
+    }
+    if code == SH_GCOL || code == SH_GROW || code == SH_GAREA {
+        // a / b [/ c / d]
+        var part: i64 = 0;
+        var st = lo;
+        var i = lo;
+        var got: i64 = 0;
+        loop {
+            if i >= hi || es.units[i] as i64 == '/' {
+                var a = st;
+                var b = i;
+                while a < b && is_css_space(es.units[a] as i64) { a += 1; }
+                while b > a && is_css_space(es.units[b - 1] as i64) { b -= 1; }
+                let v = CVal { k: CV_STR, s: css_text(es, a, b) };
+                var p: i64 = -1;
+                if code == SH_GCOL { if part == 0 { p = X_GRID_COLUMN_START; } else if part == 1 { p = X_GRID_COLUMN_END; } }
+                else if code == SH_GROW { if part == 0 { p = X_GRID_ROW_START; } else if part == 1 { p = X_GRID_ROW_END; } }
+                else if part == 0 { p = X_GRID_ROW_START; }
+                else if part == 1 { p = X_GRID_COLUMN_START; }
+                else if part == 2 { p = X_GRID_ROW_END; }
+                else if part == 3 { p = X_GRID_COLUMN_END; }
+                css_push(es, p, v, imp);
+                got = part;
+                part += 1;
+                st = i + 1;
+            }
+            if i >= hi { break; }
+            i += 1;
+        }
+        // an omitted line repeats a name, and is auto otherwise
+        var rest = cv_kw(W_AUTO);
+        if n == 1 && es.vt[m].t == VT_IDENT { rest = cv_kw(es.vt[m].s); }
+        if code == SH_GCOL && got == 0 { css_push(es, X_GRID_COLUMN_END, rest, imp); }
+        if code == SH_GROW && got == 0 { css_push(es, X_GRID_ROW_END, rest, imp); }
+        if code == SH_GAREA {
+            if got < 1 { css_push(es, X_GRID_COLUMN_START, rest, imp); }
+            if got < 2 { css_push(es, X_GRID_ROW_END, rest, imp); }
+            if got < 3 { css_push(es, X_GRID_COLUMN_END, rest, imp); }
+        }
+        return;
+    }
+    if code == SH_GTEMPLATE {
+        var i = lo;
+        while i < hi && es.units[i] as i64 != '/' { i += 1; }
+        if i >= hi { return; }
+        css_push(es, X_GRID_TEMPLATE_ROWS, CVal { k: CV_STR, s: css_text(es, lo, i) }, imp);
+        css_push(es, X_GRID_TEMPLATE_COLUMNS, CVal { k: CV_STR, s: css_text(es, i + 1, hi) }, imp);
+    }
+}
+fn str_starts_rgb(es: const Es&, s: i64) -> bool {
+    return str_eq_ascii(es, s, "rgb") || str_eq_ascii(es, s, "rgba") || str_eq_ascii(es, s, "hsl") || str_eq_ascii(es, s, "hsla") || str_eq_ascii(es, s, "oklch") || str_eq_ascii(es, s, "oklab");
+}
+fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
+    var i = m;
+    let end = m + n;
+    var style = cv_kw(W_NORMAL);
+    var weight = CVal { k: CV_NUM, a: 400.0 };
+    loop {
+        if i >= end { return; }
+        let t = es.vt[i];
+        if t.t == VT_DIM || t.t == VT_FUNC { break; }
+        if t.t == VT_IDENT && (t.s == W_XX_SMALL || t.s == W_X_SMALL || t.s == W_SMALL || t.s == W_MEDIUM || t.s == W_LARGE || t.s == W_X_LARGE || t.s == W_XX_LARGE || t.s == W_SMALLER || t.s == W_LARGER) { break; }
+        if t.t == VT_IDENT {
+            if t.s == W_ITALIC || t.s == W_OBLIQUE { style = cv_kw(t.s); }
+            else if t.s == W_BOLD { weight = CVal { k: CV_NUM, a: 700.0 }; }
+            else if t.s == W_BOLDER || t.s == W_LIGHTER { weight = cv_kw(t.s); }
+        } else if t.t == VT_NUM { weight = CVal { k: CV_NUM, a: t.a }; }
+        i += 1;
+    }
+    let size = css_value(es, es.vt[i], 'l');
+    if size.k == CV_NONE { return; }
+    i += 1;
+    var lh = cv_kw(W_NORMAL);
+    if i + 1 < end && es.vt[i].t == VT_CHAR && es.vt[i].s == '/' { lh = css_value(es, es.vt[i + 1], 'h'); i += 2; }
+    if i >= end { return; }
+    let fam = css_text(es, es.vt[i].lo, hi);
+    css_push(es, X_FONT_STYLE, style, imp);
+    css_push(es, X_FONT_WEIGHT, weight, imp);
+    css_push(es, X_FONT_SIZE, size, imp);
+    css_push(es, X_LINE_HEIGHT, lh, imp);
+    css_push(es, X_FONT_FAMILY, CVal { k: CV_STR, s: fam }, imp);
+}
+
+// ------------------------------------------------------------ style sheets
+// Position after the block or statement starting at p: skips strings,
+// comments and nested brackets. Stops at a top-level `stop` or at hi.
+fn css_scan(es: const Es&, p: i64, hi: i64, s1: i64, s2: i64, s3: i64) -> i64 {
+    var i = p;
+    var depth: i64 = 0;
+    while i < hi {
+        let c = es.units[i] as i64;
+        if c == '\\' { i += 2; continue; }
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < hi && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; }
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < hi && es.units[i + 1] as i64 == '*' {
+            i += 2;
+            while i + 1 < hi && !(es.units[i] as i64 == '*' && es.units[i + 1] as i64 == '/') { i += 1; }
+            i += 2;
+            continue;
+        }
+        if depth == 0 && (c == s1 || c == s2 || c == s3) { return i; }
+        if c == '(' || c == '[' || c == '{' { depth += 1; }
+        else if c == ')' || c == ']' || c == '}' { depth -= 1; }
+        i += 1;
+    }
+    return hi;
+}
+// Parse the sheet text once; returns a sheet index.
+fn css_sheet(es: Es&, text: i64) -> i64 {
+    let hit = es.sheet_by_str.get(text);
+    if hit { return hit; }
+    let st = es.strs[text];
+    let first = es.rules.len;
+    css_rules(es, st.start, st.start + st.len, -1, -1, -1);
+    es.sheets.push(CssSheet { first: first, n: es.rules.len - first });
+    let id = es.sheets.len - 1;
+    es.sheet_by_str.insert(text, id);
+    return id;
+}
+fn css_skip(es: const Es&, p: i64, hi: i64) -> i64 {
+    var sp = SelP { pos: p, end: hi };
+    sp_ws(es, sp);
+    return sp.pos;
+}
+// media: string of the enclosing conditions, or -1; parent: selector text for nesting.
+recursive fn css_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent: i64) {
+    var p = lo;
+    loop {
+        p = css_skip(es, p, hi);
+        if p >= hi { break; }
+        let c = es.units[p] as i64;
+        if c == ';' || c == '}' { p += 1; continue; }
+        // HTML comment markers
+        if c == '<' && p + 3 < hi && es.units[p + 1] as i64 == '!' { p += 4; continue; }
+        if c == '-' && p + 2 < hi && es.units[p + 1] as i64 == '-' && es.units[p + 2] as i64 == '>' { p += 3; continue; }
+        if c == '@' { p = css_at_rule(es, p, hi, media, layer, parent); continue; }
+        let b = css_scan(es, p, hi, '{', ';', -1);
+        if b >= hi { break; }
+        if es.units[b] as i64 == ';' { p = b + 1; continue; }
+        let e = css_scan(es, b + 1, hi, '}', -1, -1);
+        let sel = css_text(es, p, b);
+        css_style_rule(es, sel, b + 1, e, media, layer, parent);
+        p = e + 1;
+    }
+}
+recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, parent: i64) -> i64 {
+    var sp = SelP { pos: p0 + 1, end: hi };
+    let name = sp_ident(es, sp, true);
+    let b = css_scan(es, sp.pos, hi, '{', ';', -1);
+    if name < 0 { return b + 1; }
+    let is_layer = str_eq_ascii(es, name, "layer");
+    if b >= hi || es.units[b] as i64 == ';' {
+        if is_layer { css_layer_names(es, sp.pos, b); }
+        return b + 1;
+    }
+    let e = css_scan(es, b + 1, hi, '}', -1, -1);
+    if str_eq_ascii(es, name, "media") {
+        let q0 = css_skip(es, sp.pos, b);
+        var q = css_text(es, q0, b);
+        if media >= 0 {
+            // both conditions must hold: kept as "a && b"
+            let u0 = es.units.len;
+            units_add(es, media);
+            es.units.push('&');
+            units_add(es, q);
+            q = str_from_tail(es, u0);
+        }
+        let m = intern(es, q);
+        css_block_or_rules(es, b + 1, e, m, layer, parent);
+    } else if str_eq_ascii(es, name, "supports") {
+        let q = css_skip(es, sp.pos, b);
+        let neg = q + 3 < b && es.units[q] as i64 == 'n' && es.units[q + 1] as i64 == 'o' && es.units[q + 2] as i64 == 't';
+        if !neg { css_block_or_rules(es, b + 1, e, media, layer, parent); }
+    } else if is_layer {
+        var l = layer;
+        let q = css_skip(es, sp.pos, b);
+        var qe = b;
+        while qe > q && is_css_space(es.units[qe - 1] as i64) { qe -= 1; }
+        l = css_layer(es, q, qe);
+        css_block_or_rules(es, b + 1, e, media, l, parent);
+    } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
+        if str_eq_ascii(es, name, "container") { css_block_or_rules(es, b + 1, e, media, layer, parent); }
+    }
+    return e + 1;
+}
+recursive fn css_block_or_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent: i64) {
+    if parent >= 0 { css_style_rule(es, parent, lo, hi, media, layer, -1); }
+    else { css_rules(es, lo, hi, media, layer, -1); }
+}
+fn css_layer(es: Es&, lo: i64, hi: i64) -> i64 {
+    var a: i64 = -1;
+    if hi > lo { a = atom_units(es, es.units[lo..hi]); }
+    if a >= 0 { for x, i in es.layers { if x == a { return i; } } }
+    es.layers.push(a);
+    return es.layers.len - 1;
+}
+fn css_layer_names(es: Es&, lo: i64, hi: i64) {
+    var i = lo;
+    loop {
+        i = css_skip(es, i, hi);
+        if i >= hi { break; }
+        var e = i;
+        while e < hi && es.units[e] as i64 != ',' { e += 1; }
+        var q = e;
+        while q > i && is_css_space(es.units[q - 1] as i64) { q -= 1; }
+        if q > i { css_layer(es, i, q); }
+        i = e + 1;
+    }
+}
+// A style rule: declarations first, then nested rules.
+recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, layer: i64, parent: i64) {
+    var sel = sel0;
+    if parent >= 0 { sel = css_nest(es, sel0, parent); }
+    let d0 = es.decls.len;
+    css_decl_list(es, lo, hi);
+    let dn = es.decls.len - d0;
+    let l = sel_compile(es, sel);
+    if l >= 0 && dn > 0 {
+        for i in es.sel[l] {
+            let c = es.sel[l + 1 + i];
+            es.rules.push(CssRule { sel: c, spec: es.sel[c], pe: es.sel[c + 1], d0: d0, dn: dn, media: media, layer: layer });
+        }
+    }
+    // nested rules
+    var p = lo;
+    loop {
+        p = css_skip(es, p, hi);
+        if p >= hi { break; }
+        let c = es.units[p] as i64;
+        if c == ';' { p += 1; continue; }
+        if c == '@' { p = css_at_rule(es, p, hi, media, layer, sel); continue; }
+        let b = css_scan(es, p, hi, '{', ';', -1);
+        if b >= hi { break; }
+        if es.units[b] as i64 == ';' { p = b + 1; continue; }
+        let e = css_scan(es, b + 1, hi, '}', -1, -1);
+        let s = css_text(es, p, b);
+        css_style_rule(es, s, b + 1, e, media, layer, sel);
+        p = e + 1;
+    }
+}
+// "&:hover" or "a b" nested in `parent`.
+fn css_nest(es: Es&, sel: i64, parent: i64) -> i64 {
+    let st = es.strs[sel];
+    let u0 = es.units.len;
+    var has = false;
+    for i in st.len { if es.units[st.start + i] as i64 == '&' { has = true; } }
+    if !has { units_ascii(es, ":is("); units_add(es, parent); units_ascii(es, ") "); units_add(es, sel); return str_from_tail(es, u0); }
+    for i in st.len {
+        let c = es.units[st.start + i];
+        if c as i64 == '&' { units_ascii(es, ":is("); units_add(es, parent); units_ascii(es, ")"); } else { es.units.push(c); }
+    }
+    return str_from_tail(es, u0);
+}
+// `name: value;` pairs in es.units[lo..hi]; nested blocks are skipped.
+fn css_decl_list(es: Es&, lo: i64, hi: i64) {
+    var p = lo;
+    loop {
+        p = css_skip(es, p, hi);
+        if p >= hi { break; }
+        let c = es.units[p] as i64;
+        if c == ';' || c == '}' { p += 1; continue; }
+        let e = css_scan(es, p, hi, ';', '{', -1);
+        if e < hi && es.units[e] as i64 == '{' {
+            // a custom property may hold a block; anything else is a nested rule
+            p = css_scan(es, e + 1, hi, '}', -1, -1) + 1;
+            continue;
+        }
+        var sp = SelP { pos: p, end: e };
+        let name = css_prop_name(es, sp);
+        sp_ws(es, sp);
+        if name >= 0 && sp_unit(es, sp, 0) == ':' {
+            let vlo = sp.pos + 1;
+            var vhi = e;
+            var imp = false;
+            // strip "!important"
+            var k = vhi - 1;
+            while k > vlo && is_css_space(es.units[k] as i64) { k -= 1; }
+            if k - 8 >= vlo && ascii_lower(es.units[k] as i64) == 't' && ascii_lower(es.units[k - 8] as i64) == 'i' && ascii_lower(es.units[k - 7] as i64) == 'm' {
+                var q = k - 9;
+                while q > vlo && is_css_space(es.units[q] as i64) { q -= 1; }
+                if es.units[q] as i64 == '!' { imp = true; vhi = q; }
+            }
+            css_decl(es, name, vlo, css_no_comment(es, vlo, vhi), imp);
+        }
+        p = e + 1;
+    }
+}
+// Trailing comments end a value early; leading ones are skipped by the tokenizer.
+fn css_no_comment(es: const Es&, lo: i64, hi: i64) -> i64 {
+    var e = hi;
+    while e > lo && is_css_space(es.units[e - 1] as i64) { e -= 1; }
+    if e - lo > 3 && es.units[e - 1] as i64 == '/' && es.units[e - 2] as i64 == '*' {
+        var k = e - 3;
+        while k > lo && !(es.units[k] as i64 == '/' && es.units[k + 1] as i64 == '*') { k -= 1; }
+        if k > lo { return k; }
+    }
+    return hi;
+}
+fn css_prop_name(es: Es&, sp: SelP&) -> i64 {
+    let st = sp.pos;
+    let custom = sp_unit(es, sp, 0) == '-' && sp_unit(es, sp, 1) == '-';
+    let a = sp_ident(es, sp, !custom);
+    if a < 0 { sp.pos = st; }
+    return a;
+}
+// Declarations of a style attribute (or any text): range packed as d0 * 65536 + n.
+fn css_inline(es: Es&, text: i64) -> i64 {
+    let hit = es.inline_by_str.get(text);
+    if hit { return hit; }
+    let st = es.strs[text];
+    let d0 = es.decls.len;
+    css_decl_list(es, st.start, st.start + st.len);
+    let r = d0 * 65536 + (es.decls.len - d0);
+    es.inline_by_str.insert(text, r);
+    return r;
+}
+
+// ------------------------------------------------------------ media queries
+fn css_media(es: Es&, text: i64) -> bool {
+    if text < 0 { return true; }
+    let st = es.strs[text];
+    // "a & b": both
+    var p = st.start;
+    let hi = st.start + st.len;
+    loop {
+        var e = p;
+        while e < hi && es.units[e] as i64 != '&' { e += 1; }
+        if !css_media_list(es, p, e) { return false; }
+        if e >= hi { return true; }
+        p = e + 1;
+    }
+    return true;
+}
+fn css_media_list(es: Es&, lo: i64, hi: i64) -> bool {
+    var p = lo;
+    var any = false;
+    var n: i64 = 0;
+    loop {
+        let e = css_scan(es, p, hi, ',', -1, -1);
+        if css_skip(es, p, e) < e { n += 1; if css_media_query(es, p, e) { any = true; } }
+        if e >= hi { break; }
+        p = e + 1;
+    }
+    return any || n == 0;
+}
+fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
+    var sp = SelP { pos: lo, end: hi };
+    var neg = false;
+    var ok = true;
+    var next_or = false;
+    var not_next = false;
+    loop {
+        sp_ws(es, sp);
+        let c = sp_unit(es, sp, 0);
+        if c < 0 { break; }
+        if c == '(' {
+            sp.pos += 1;
+            let inner = sp.pos;
+            sp_skip_paren(es, sp);
+            var end = sp.pos;
+            if end > inner && es.units[end - 1] as i64 == ')' { end -= 1; }
+            var r = css_media_feature(es, inner, end);
+            if not_next { r = !r; not_next = false; }
+            if next_or { ok = ok || r; } else { ok = ok && r; }
+            continue;
+        }
+        let w = sp_ident(es, sp, true);
+        if w < 0 { sp.pos += 1; continue; }
+        if str_eq_ascii(es, w, "and") { next_or = false; continue; }
+        if str_eq_ascii(es, w, "or") { next_or = true; continue; }
+        if str_eq_ascii(es, w, "only") { continue; }
+        if str_eq_ascii(es, w, "not") {
+            sp_ws(es, sp);
+            if sp_unit(es, sp, 0) == '(' { not_next = true; } else { neg = true; }
+            continue;
+        }
+        if str_eq_ascii(es, w, "all") { continue; }
+        if str_eq_ascii(es, w, "screen") { ok = ok && !es.print; continue; }
+        if str_eq_ascii(es, w, "print") { ok = ok && es.print; continue; }
+        ok = false;
+    }
+    if neg { return !ok; }
+    return ok;
+}
+fn css_media_len(es: const Es&, t: VTok) -> f64 {
+    if t.t == VT_NUM { return t.a; }
+    if t.t != VT_DIM { return 0.0; }
+    return css_abs_px(es, t.a, t.s, 16.0);
+}
+fn css_media_feature(es: Es&, lo: i64, hi: i64) -> bool {
+    // a nested group: (not (...)) or ((a) and (b))
+    let s0 = css_skip(es, lo, hi);
+    if s0 < hi && es.units[s0] as i64 == '(' { return css_media_range(es, lo, hi); }
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    let n = es.vt.len - mark;
+    if n == 0 { es.vt.resize(mark); return false; }
+    var r = false;
+    let t = es.vt[mark];
+    if t.t == VT_IDENT && n >= 3 && es.vt[mark + 1].t == VT_CHAR && es.vt[mark + 1].s == ':' {
+        let v = es.vt[mark + 2];
+        let x = css_media_len(es, v);
+        if str_eq_ascii(es, t.s, "min-width") { r = es.vw >= x; }
+        else if str_eq_ascii(es, t.s, "max-width") { r = es.vw <= x; }
+        else if str_eq_ascii(es, t.s, "width") { r = es.vw == x; }
+        else if str_eq_ascii(es, t.s, "min-height") { r = es.vh >= x; }
+        else if str_eq_ascii(es, t.s, "max-height") { r = es.vh <= x; }
+        else if str_eq_ascii(es, t.s, "prefers-color-scheme") { r = str_eq_ascii(es, v.s, "dark") == es.dark; }
+        else if str_eq_ascii(es, t.s, "prefers-reduced-motion") { r = str_eq_ascii(es, v.s, "reduce") == es.reduced; }
+        else if str_eq_ascii(es, t.s, "orientation") { r = str_eq_ascii(es, v.s, "landscape") == (es.vw > es.vh); }
+        else if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") { r = str_eq_ascii(es, v.s, "hover") != es.mobile; }
+        else if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") { if es.mobile { r = str_eq_ascii(es, v.s, "coarse"); } else { r = str_eq_ascii(es, v.s, "fine"); } }
+        else if str_eq_ascii(es, t.s, "min-resolution") || str_eq_ascii(es, t.s, "-webkit-min-device-pixel-ratio") { r = es.dpr >= v.a; }
+        else if str_eq_ascii(es, t.s, "prefers-contrast") || str_eq_ascii(es, t.s, "forced-colors") { r = str_eq_ascii(es, v.s, "no-preference") || v.s == W_NONE; }
+        else if str_eq_ascii(es, t.s, "scripting") { r = str_eq_ascii(es, v.s, "enabled"); }
+    } else if n == 1 {
+        r = str_eq_ascii(es, t.s, "color") || str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "width");
+    } else {
+        // [x <=] width [<= y]
+        var k: i64 = 0;
+        r = true;
+        var at: i64 = -1;
+        for i in n { if es.vt[mark + i].t == VT_IDENT { at = i; } }
+        if at < 0 { r = false; }
+        else {
+            let w = str_eq_ascii(es, es.vt[mark + at].s, "width");
+            var cur = es.vh;
+            if w { cur = es.vw; }
+            while k < n {
+                let q = es.vt[mark + k];
+                if q.t == VT_NUM || q.t == VT_DIM {
+                    let x = css_media_len(es, q);
+                    var op: i64 = 0;
+                    var eq = false;
+                    if k < at { op = es.vt[mark + k + 1].s; eq = es.vt[mark + k + 2].t == VT_CHAR; if op == '<' { op = '>'; } else if op == '>' { op = '<'; } }
+                    else { op = es.vt[mark + at + 1].s; eq = es.vt[mark + at + 2].t == VT_CHAR; }
+                    if op == '<' { r = r && (cur < x || (eq && cur == x)); }
+                    else if op == '>' { r = r && (cur > x || (eq && cur == x)); }
+                    else { r = r && cur == x; }
+                }
+                k += 1;
+            }
+        }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+fn css_media_range(es: Es&, lo: i64, hi: i64) -> bool {
+    // ((a) and (b)): evaluate the pieces left to right
+    var sp = SelP { pos: lo, end: hi };
+    var ok = true;
+    var or = false;
+    loop {
+        sp_ws(es, sp);
+        let c = sp_unit(es, sp, 0);
+        if c < 0 { return ok; }
+        if c == '(' {
+            sp.pos += 1;
+            let inner = sp.pos;
+            sp_skip_paren(es, sp);
+            var end = sp.pos;
+            if end > inner && es.units[end - 1] as i64 == ')' { end -= 1; }
+            let mark = es.vt.len;
+            css_tokens(es, inner, end);
+            es.vt.resize(mark);
+            let r = css_media_simple(es, inner, end);
+            if or { ok = ok || r; } else { ok = ok && r; }
+            continue;
+        }
+        let w = sp_ident(es, sp, true);
+        if w < 0 { sp.pos += 1; continue; }
+        or = str_eq_ascii(es, w, "or");
+    }
+    return ok;
+}
+fn css_media_simple(es: Es&, lo: i64, hi: i64) -> bool {
+    let s0 = css_skip(es, lo, hi);
+    if s0 < hi && es.units[s0] as i64 == '(' { return true; }
+    return css_media_feature_flat(es, lo, hi);
+}
+fn css_media_feature_flat(es: Es&, lo: i64, hi: i64) -> bool {
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    let n = es.vt.len - mark;
+    var r = false;
+    if n >= 3 && es.vt[mark].t == VT_IDENT {
+        let t = es.vt[mark];
+        let x = css_media_len(es, es.vt[mark + 2]);
+        if str_eq_ascii(es, t.s, "min-width") { r = es.vw >= x; }
+        else if str_eq_ascii(es, t.s, "max-width") { r = es.vw <= x; }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+
+// ------------------------------------------------------------ lengths
+fn css_abs_px(es: const Es&, v: f64, u: i64, fs: f64) -> f64 {
+    match u {
+        U_PX => { return v; },
+        U_EM => { return v * fs; },
+        U_REM => { return v * es.root_fs; },
+        U_VW => { return v * es.vw / 100.0; },
+        U_VH => { return v * es.vh / 100.0; },
+        U_VMIN => { return v * min(es.vw, es.vh) / 100.0; },
+        U_VMAX => { return v * max(es.vw, es.vh) / 100.0; },
+        U_CH => { return v * fs * 0.5561523; },
+        U_EX => { return v * fs * 0.519; },
+        U_PT => { return v * 4.0 / 3.0; },
+        U_PC => { return v * 16.0; },
+        U_IN => { return v * 96.0; },
+        U_CM => { return v * 96.0 / 2.54; },
+        U_MM => { return v * 96.0 / 25.4; },
+        U_Q => { return v * 96.0 / 101.6; },
+        U_LH => { return v * fs * 1.2; },
+        _ => { return v; },
+    }
+}
+// Evaluate the math function text `s`. Percentages resolve against base.
+fn css_calc(es: Es&, s: i64, fs: f64, base: f64) -> f64 {
+    let st = es.strs[s];
+    let mark = es.vt.len;
+    css_tokens(es, st.start, st.start + st.len);
+    var r = 0.0;
+    if es.vt.len > mark { r = css_calc_tok(es, es.vt[mark], fs, base); }
+    es.vt.resize(mark);
+    return r;
+}
+recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
+    if t.t == VT_NUM { return t.a; }
+    if t.t == VT_DIM { if t.s == U_PCT { return t.a * base / 100.0; } return css_abs_px(es, t.a, t.s, fs); }
+    if t.t != VT_FUNC { return 0.0; }
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    // comma-separated sums
+    var n: i64 = 0;
+    var r = 0.0;
+    var lo = 0.0;
+    var i = mark;
+    let is_min = str_eq_ascii(es, t.s, "min");
+    let is_clamp = str_eq_ascii(es, t.s, "clamp");
+    while i < end {
+        let v, k = css_calc_sum(es, i, end, fs, base);
+        if n == 0 { r = v; lo = v; }
+        else if is_clamp { if n == 1 { r = max(lo, v); } else { r = max(lo, min(r, v)); } }
+        else if is_min { r = min(r, v); }
+        else { r = max(r, v); }
+        n += 1;
+        i = k + 1;
+    }
+    es.vt.resize(mark);
+    return r;
+}
+recursive fn css_calc_sum(es: Es&, i0: i64, end: i64, fs: f64, base: f64) -> f64, i64 {
+    var i = i0;
+    var sum = 0.0;
+    var sign = 1.0;
+    loop {
+        let v, k = css_calc_product(es, i, end, fs, base);
+        sum += sign * v;
+        i = k;
+        if i >= end { break; }
+        let t = es.vt[i];
+        if t.t == VT_CHAR && t.s == ',' { break; }
+        if t.t == VT_CHAR && (t.s == '+' || t.s == '-') { sign = 1.0; if t.s == '-' { sign = -1.0; } i += 1; continue; }
+        if t.t == VT_NUM || t.t == VT_DIM { sign = 1.0; continue; }
+        break;
+    }
+    return sum, i;
+}
+recursive fn css_calc_product(es: Es&, i0: i64, end: i64, fs: f64, base: f64) -> f64, i64 {
+    var i = i0;
+    var r = 0.0;
+    if i >= end { return 0.0, i; }
+    var v, k = css_calc_unit(es, i, end, fs, base);
+    r = v;
+    i = k;
+    while i < end && es.vt[i].t == VT_CHAR && (es.vt[i].s == '*' || es.vt[i].s == '/') {
+        let op = es.vt[i].s;
+        let w, k2 = css_calc_unit(es, i + 1, end, fs, base);
+        if op == '*' { r = r * w; } else if w != 0.0 { r = r / w; }
+        i = k2;
+    }
+    return r, i;
+}
+recursive fn css_calc_unit(es: Es&, i: i64, end: i64, fs: f64, base: f64) -> f64, i64 {
+    if i >= end { return 0.0, end; }
+    let t = es.vt[i];
+    if t.t == VT_CHAR && t.s == '(' {
+        let v, k = css_calc_sum(es, i + 1, end, fs, base);
+        var j = k;
+        while j < end && !(es.vt[j].t == VT_CHAR && es.vt[j].s == ')') { j += 1; }
+        return v, j + 1;
+    }
+    if t.t == VT_CHAR && t.s == '-' { let v, k = css_calc_unit(es, i + 1, end, fs, base); return -v, k; }
+    return css_calc_tok(es, t, fs, base), i + 1;
+}
+
+// ------------------------------------------------------------ computed style
+fn sv(es: const Es&, st: i64, p: i64) -> CVal { return es.cvals[st * NX + p]; }
+fn s_kw(es: const Es&, st: i64, p: i64) -> i64 { let v = es.cvals[st * NX + p]; if v.k == CV_KW { return v.s; } return -1; }
+fn s_px(es: const Es&, st: i64, p: i64) -> f64 { return es.cvals[st * NX + p].a; }
+fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[st * NX + p]; return v.k != CV_LEN && v.k != CV_CALC; }
+// Length with percentages of `base`; keywords are 0.
+fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
+    let v = es.cvals[st * NX + p];
+    if v.k == CV_LEN { return v.a + v.b * base / 100.0; }
+    if v.k == CV_CALC { return css_calc(es, v.s, v.a, base); }
+    return 0.0;
+}
+fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[st * NX + p]; return (v.k == CV_LEN && v.b != 0.0) || (v.k == CV_CALC && v.b != 0.0); }
+fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[st * NX + X_FONT_SIZE].a; }
+fn s_num(es: const Es&, st: i64, p: i64, d: f64) -> f64 { let v = es.cvals[st * NX + p]; if v.k == CV_NUM { return v.a; } return d; }
+fn s_color(es: const Es&, st: i64, p: i64) -> i64 {
+    let v = es.cvals[st * NX + p];
+    if v.k == CV_COLOR { return v.s; }
+    if v.k == CV_KW && v.s == W_CURRENTCOLOR && p != X_COLOR { return s_color_own(es, st); }
+    return 0;
+}
+fn s_color_own(es: const Es&, st: i64) -> i64 { let v = es.cvals[st * NX + X_COLOR]; if v.k == CV_COLOR { return v.s; } return 255; }
+
+// Style parent in the flat tree: shadow children hang off the host.
+fn style_parent(es: const Es&, n: i64) -> i64 {
+    let p = es.nodes[n].parent;
+    if p < 0 { return -1; }
+    if es.nodes[p].kind == NK_FRAGMENT { return es.nodes[p].host; }
+    if es.nodes[p].kind == NK_ELEMENT { return p; }
+    return -1;
+}
+
+// Bring computed styles up to date with the DOM.
+fn style_update(es: Es&) {
+    if es.style_ver == es.dom_ver { return; }
+    es.style_ver = es.dom_ver;
+    es.styles.clear();
+    es.cvals.clear();
+    es.cvars.clear();
+    es.act.clear();
+    if es.ua_sheet < 0 { css_init(es); }
+    css_activate(es, es.ua_sheet, 0, -1);
+    css_collect(es, es.doc);
+    if es.adopted >= 0 { let sh = css_sheet(es, es.adopted); css_activate(es, sh, 1, es.doc); }
+    for i in es.nodes.len { es.nodes[i].style = -1; }
+    es.root_fs = 16.0;
+    style_tree(es, es.doc);
+}
+fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
+    let sh = es.sheets[sheet];
+    for i in sh.n {
+        if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: sh.first + i, origin: origin, root: root }); }
+    }
+}
+// Activate the sheets below root, descending into shadow trees.
+recursive fn css_collect(es: Es&, root: i64) {
+    let extra = es.shadow_sheets.get(root);
+    if extra { let sh = css_sheet(es, extra); css_activate(es, sh, 1, root); }
+    var n = node_next(es, root, root);
+    while n >= 0 {
+        if es.nodes[n].kind == NK_ELEMENT {
+            let style = es.nodes[n].name == A_STYLE;
+            if style || es.nodes[n].name == A_LINK && es.nodes[n].value >= 0 && !attr_has(es, n, A_DISABLED) {
+                var text: i64 = es.nodes[n].value;
+                if text < 0 {
+                    let c = es.nodes[n].first;
+                    if c >= 0 && es.nodes[c].next < 0 { text = es.nodes[c].data; }
+                    else if c >= 0 { let tc = text_content(es, n); text = intern(es, tc); }
+                }
+                let m = attr_get(es, n, A_MEDIA);
+                if text >= 0 && css_media(es, m) { let sh = css_sheet(es, text); css_activate(es, sh, 1, root); }
+            }
+            if es.nodes[n].shadow >= 0 { css_collect(es, es.nodes[n].shadow); }
+        }
+        n = node_next(es, n, root);
+    }
+}
+recursive fn style_tree(es: Es&, n: i64) {
+    var c = es.nodes[n].first;
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT {
+            style_element(es, c);
+            if es.nodes[c].shadow >= 0 { style_tree(es, es.nodes[c].shadow); }
+            if es.nodes[c].first >= 0 { style_tree(es, c); }
+        }
+        c = es.nodes[c].next;
+    }
+}
+// Start a style inheriting from `parent` (a style index or -1).
+fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
+    let st = es.styles.len;
+    var vars: i64 = -1;
+    if parent >= 0 { vars = es.styles[parent].vars; }
+    es.styles.push(Style { node: node, parent: parent, vars: vars });
+    let at = es.cvals.len;
+    es.cvals.resize(at + NX, CVal {});
+    for p in NX {
+        if parent >= 0 && es.css_inh[p] { es.cvals[at + p] = es.cvals[parent * NX + p]; }
+        else { es.cvals[at + p] = es.css_init[p]; }
+    }
+    return st;
+}
+fn css_match_rules(es: Es&, n: i64, pe: i64) {
+    let root = node_root(es, n);
+    let host = es.nodes[n].shadow;
+    for i in es.act.len {
+        let ar = es.act[i];
+        if ar.root >= 0 && ar.root != root && ar.root != host { continue; }
+        let r = es.rules[ar.rule];
+        if r.pe != pe { continue; }
+        if ar.root >= 0 && ar.root == host && !css_host_rule(es, r.sel) { continue; }
+        if sel_complex(es, n, r.sel, 0, root) {
+            var layer = r.layer;
+            if layer < 0 { layer = 4000; }
+            let key = ar.origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
+            // insertion sort, stable
+            es.mlist.push(ar.rule);
+            es.mkeys.push(key);
+            var k = es.mkeys.len - 1;
+            while k > 0 && es.mkeys[k - 1] > key {
+                let a = es.mkeys[k - 1];
+                let b = es.mlist[k - 1];
+                es.mkeys[k] = a;
+                es.mlist[k] = b;
+                k -= 1;
+            }
+            es.mkeys[k] = key;
+            es.mlist[k] = ar.rule;
+        }
+    }
+}
+// Does the rightmost compound test :host?
+fn css_host_rule(es: const Es&, c: i64) -> bool {
+    let simples = es.sel[c + 4];
+    for k in es.sel[c + 5] { if es.sel[simples + k * 5] == SK_HOST { return true; } }
+    return false;
+}
+fn style_element(es: Es&, n: i64) {
+    let pn = style_parent(es, n);
+    var parent: i64 = -1;
+    if pn >= 0 { parent = es.nodes[pn].style; }
+    let st = style_new(es, n, parent);
+    es.nodes[n].style = st;
+    es.mlist.clear();
+    es.mkeys.clear();
+    css_match_rules(es, n, -1);
+    style_hints(es, st, n);
+    var inl: i64 = 0;
+    let sa = attr_get(es, n, A_STYLE);
+    if sa >= 0 { inl = css_inline(es, sa); }
+    style_apply(es, st, inl);
+    style_fix(es, st, n);
+    if parent < 0 { es.root_fs = s_fs(es, st); }
+    if es.ua_sheet >= 0 && es.act.len > 0 {
+        let b = style_pseudo(es, st, n, W_BEFORE);
+        es.styles[st].before = b;
+        let a = style_pseudo(es, st, n, W_AFTER);
+        es.styles[st].after = a;
+    }
+}
+// Style of ::before or ::after, or -1 when it generates nothing.
+fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64) -> i64 {
+    es.mlist.clear();
+    es.mkeys.clear();
+    css_match_rules(es, n, pe);
+    if es.mlist.len == 0 { return -1; }
+    let ps = style_new(es, n, st);
+    style_apply(es, ps, 0);
+    let c = sv(es, ps, X_CONTENT);
+    if c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) {
+        es.styles.resize(ps);
+        es.cvals.resize(ps * NX);
+        return -1;
+    }
+    style_fix(es, ps, n);
+    return ps;
+}
+// Presentational attributes.
+fn style_hints(es: Es&, st: i64, n: i64) {
+    let nm = es.nodes[n].name;
+    if es.nodes[n].ns != 0 {
+        if nm != A_SVG { return; }
+    }
+    if nm == A_IMG || nm == A_CANVAS || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
+        style_hint_len(es, st, n, A_WIDTH, X_WIDTH);
+        style_hint_len(es, st, n, A_HEIGHT, X_HEIGHT);
+    }
+    if nm == A_TABLE || nm == A_TD || nm == A_TH || nm == A_TR || nm == A_BODY {
+        let c = attr_get(es, n, A_BGCOLOR);
+        if c >= 0 {
+            let mark = es.vt.len;
+            let s = es.strs[c];
+            css_tokens(es, s.start, s.start + s.len);
+            if es.vt.len > mark { let v = css_value(es, es.vt[mark], 'c'); if v.k == CV_COLOR { es.cvals[st * NX + X_BACKGROUND_COLOR] = v; } }
+            es.vt.resize(mark);
+        }
+    }
+    if nm == A_TABLE || nm == A_TD || nm == A_TH {
+        // a table's border attribute draws its cells' borders too
+        var t = n;
+        while t >= 0 && !is_el(es, t, A_TABLE) { t = es.nodes[t].parent; }
+        if t >= 0 && attr_has(es, t, A_BORDER) {
+            for i in 4 {
+                let v = attr_get(es, t, A_BORDER);
+                var w = 1.0;
+                if nm == A_TABLE { let z = es.strs[v]; w = units_to_num(es.units[z.start..z.start + z.len]); if w != w { w = 1.0; } }
+                es.cvals[st * NX + X_BORDER_TOP_WIDTH + i] = cv_px(w);
+                es.cvals[st * NX + X_BORDER_TOP_STYLE + i] = cv_kw(W_SOLID);
+                es.cvals[st * NX + X_BORDER_TOP_COLOR + i] = CVal { k: CV_COLOR, s: 0x808080FF };
+            }
+        }
+    }
+    let al = attr_get(es, n, A_ALIGN);
+    if al >= 0 && nm != A_IMG {
+        let w = intern(es, al);
+        if w == W_CENTER || w == W_RIGHT || w == W_LEFT { es.cvals[st * NX + X_TEXT_ALIGN] = cv_kw(w); }
+    }
+}
+fn style_hint_len(es: Es&, st: i64, n: i64, at: i64, prop: i64) {
+    let a = attr_get(es, n, at);
+    if a < 0 { return; }
+    let mark = es.vt.len;
+    let s = es.strs[a];
+    css_tokens(es, s.start, s.start + s.len);
+    if es.vt.len > mark {
+        let t = es.vt[mark];
+        if t.t == VT_NUM { es.cvals[st * NX + prop] = cv_px(t.a); }
+        else if t.t == VT_DIM && t.s == U_PCT { es.cvals[st * NX + prop] = CVal { k: CV_LEN, b: t.a }; }
+        else if t.t == VT_DIM { es.cvals[st * NX + prop] = cv_px(t.a); }
+    }
+    es.vt.resize(mark);
+}
+// Apply es.mlist (sorted) and the inline declarations, normal then important.
+fn style_apply(es: Es&, st: i64, inl: i64) {
+    for pass in 4 {
+        // 0: custom properties; 1: font-family; 2: font-size; 3: the rest
+        if pass == 2 { style_font_base(es, st); }
+        for imp in 2 {
+            for i in es.mlist.len {
+                let r = es.rules[es.mlist[i]];
+                style_decls(es, st, r.d0, r.dn, pass, imp == 1);
+            }
+            if inl > 0 { style_decls(es, st, inl / 65536, inl % 65536, pass, imp == 1); }
+        }
+    }
+}
+fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY { return 1; } if p == X_FONT_SIZE { return 2; } return 3; }
+fn style_is_mono(es: const Es&, st: i64) -> bool { let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
+// The size relative font sizes count from: the parent's, except that plain
+// `monospace` text is 13/16 the size.
+fn style_font_base(es: Es&, st: i64) {
+    let parent = es.styles[st].parent;
+    var fs = 16.0;
+    var pm = false;
+    if parent >= 0 { fs = s_fs(es, parent); pm = style_is_mono(es, parent); }
+    let m = style_is_mono(es, st);
+    if m && !pm { fs = fs * 13.0 / 16.0; }
+    if !m && pm { fs = fs * 16.0 / 13.0; }
+    es.fs_base = fs;
+    es.cvals[st * NX + X_FONT_SIZE] = cv_px(fs);
+}
+fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
+    for k in dn {
+        let d = es.decls[d0 + k];
+        if d.imp != imp { continue; }
+        if d.prop == -2 {
+            if pass == 0 {
+                es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars });
+                es.styles[st].vars = es.cvars.len - 1;
+            }
+            continue;
+        }
+        if pass == 0 { continue; }
+        if d.prop == -3 {
+            // substitute var() and parse now
+            let text = css_subst(es, d.v.s, es.styles[st].vars);
+            if text < 0 { continue; }
+            let m = es.decls.len;
+            let ts = es.strs[text];
+            css_decl(es, d.name, ts.start, ts.start + ts.len, imp);
+            for j in m..es.decls.len {
+                let e = es.decls[j];
+                if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, e.prop, e.v); }
+            }
+            es.decls.resize(m);
+            continue;
+        }
+        if style_pass(d.prop) == pass { style_set(es, st, d.prop, d.v); }
+    }
+}
+fn css_var_value(es: const Es&, head: i64, name: i64) -> i64 {
+    var v = head;
+    while v >= 0 {
+        if es.cvars[v].name == name { return es.cvars[v].val; }
+        v = es.cvars[v].next;
+    }
+    return -1;
+}
+// Replace var() references, innermost first. -1 when one is undefined.
+fn css_subst(es: Es&, text: i64, vars: i64) -> i64 {
+    var cur = text;
+    for round in 64 {
+        let st = es.strs[cur];
+        let hi = st.start + st.len;
+        // last "var("
+        var at: i64 = -1;
+        var i = st.start;
+        while i + 3 < hi {
+            if es.units[i] as i64 == 'v' && es.units[i + 1] as i64 == 'a' && es.units[i + 2] as i64 == 'r' && es.units[i + 3] as i64 == '(' { at = i; }
+            i += 1;
+        }
+        if at < 0 { return cur; }
+        let close = css_scan(es, at + 4, hi, ')', -1, -1);
+        var sp = SelP { pos: at + 4, end: close };
+        sp_ws(es, sp);
+        let name = sp_ident(es, sp, false);
+        sp_ws(es, sp);
+        var val: i64 = -1;
+        if name >= 0 { val = css_var_value(es, vars, name); }
+        let u0 = es.units.len;
+        for k in st.start..at { es.units.push(es.units[k]); }
+        if val >= 0 { units_add(es, val); }
+        else if sp_unit(es, sp, 0) == ',' { for k in (sp.pos + 1)..close { es.units.push(es.units[k]); } }
+        else { return -1; }
+        for k in (close + 1)..hi { es.units.push(es.units[k]); }
+        cur = str_from_tail(es, u0);
+        if es.strs[cur].len > 20000 { return -1; }
+    }
+    return -1;
+}
+// Compute a specified value into the style.
+fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
+    let at = st * NX + p;
+    let parent = es.styles[st].parent;
+    if v.k == CV_KW {
+        let w = v.s;
+        if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
+            if parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } else { es.cvals[at] = es.css_init[p]; }
+            return;
+        }
+        if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; return; }
+        if w == W_REVERT || w == W_REVERT_LAYER {
+            if es.css_inh[p] && parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } else { es.cvals[at] = es.css_init[p]; }
+            return;
+        }
+        if p == X_FONT_SIZE { es.cvals[at] = cv_px(style_font_kw(es, w)); return; }
+        if p == X_FONT_WEIGHT {
+            var pw = 400.0;
+            if parent >= 0 { pw = s_num(es, parent, X_FONT_WEIGHT, 400.0); }
+            if w == W_BOLDER { var x = 700.0; if pw >= 600.0 { x = 900.0; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
+            else if w == W_LIGHTER { var x = 100.0; if pw >= 800.0 { x = 700.0; } else if pw >= 600.0 { x = 400.0; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
+            return;
+        }
+        if p == X_COLOR && w == W_CURRENTCOLOR { if parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } return; }
+        es.cvals[at] = v;
+        return;
+    }
+    var fs = es.fs_base;
+    if p != X_FONT_SIZE { fs = s_fs(es, st); }
+    if v.k == CV_DIM {
+        if v.s == U_PCT {
+            if p == X_FONT_SIZE { es.cvals[at] = cv_px(v.a * fs / 100.0); return; }
+            if p == X_LINE_HEIGHT || p == X_VERTICAL_ALIGN { es.cvals[at] = cv_px(v.a * fs / 100.0); return; }
+            es.cvals[at] = CVal { k: CV_LEN, b: v.a };
+            return;
+        }
+        es.cvals[at] = cv_px(css_abs_px(es, v.a, v.s, fs));
+        return;
+    }
+    if v.k == CV_CALC {
+        let ty = es.css_types[p];
+        if ty == 'n' || ty == 'h' && false { es.cvals[at] = CVal { k: CV_NUM, a: css_calc(es, v.s, fs, 0.0) }; return; }
+        // px + percent when linear; otherwise keep the expression
+        if p == X_FONT_SIZE { es.cvals[at] = cv_px(css_calc(es, v.s, fs, fs)); return; }
+        let a = css_calc(es, v.s, fs, 0.0);
+        let b = css_calc(es, v.s, fs, 100.0);
+        let c = css_calc(es, v.s, fs, 1000.0);
+        if a == b && b == c { es.cvals[at] = cv_px(a); return; }
+        let slope = (b - a) / 100.0;
+        if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0 }; return; }
+        es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s };
+        return;
+    }
+    es.cvals[at] = v;
+}
+fn style_font_kw(es: const Es&, w: i64) -> f64 {
+    if w == W_XX_SMALL { return 9.0; }
+    if w == W_X_SMALL { return 10.0; }
+    if w == W_SMALL { return 13.0; }
+    if w == W_LARGE { return 18.0; }
+    if w == W_X_LARGE { return 24.0; }
+    if w == W_XX_LARGE { return 32.0; }
+    let fs = es.fs_base;
+    if w == W_SMALLER { return fs / 1.2; }
+    if w == W_LARGER { return fs * 1.2; }
+    return 16.0;
+}
+// Adjustments after the cascade.
+fn style_fix(es: Es&, st: i64, n: i64) {
+    let at = st * NX;
+    // no border line, no border width
+    for i in 4 {
+        let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
+        if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
+    }
+    let os = s_kw(es, st, X_OUTLINE_STYLE);
+    if os == W_NONE { es.cvals[at + X_OUTLINE_WIDTH] = cv_px(0.0); }
+    let pos = s_kw(es, st, X_POSITION);
+    if pos == W_ABSOLUTE || pos == W_FIXED { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); style_blockify(es, st); }
+    else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    if es.styles[st].parent < 0 { style_blockify(es, st); }
+    else {
+        let pd = s_kw(es, es.styles[st].parent, X_DISPLAY);
+        if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID { style_blockify(es, st); }
+    }
+    // visible next to a scrolling axis computes to auto
+    let ox = s_kw(es, st, X_OVERFLOW_X);
+    let oy = s_kw(es, st, X_OVERFLOW_Y);
+    if ox == W_VISIBLE && oy != W_VISIBLE && oy != W_CLIP { es.cvals[at + X_OVERFLOW_X] = cv_kw(W_AUTO); }
+    if oy == W_VISIBLE && ox != W_VISIBLE && ox != W_CLIP { es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_AUTO); }
+    let _n = n;
+}
+fn style_blockify(es: Es&, st: i64) {
+    let d = s_kw(es, st, X_DISPLAY);
+    var to = d;
+    if d == W_INLINE || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION { to = W_BLOCK; }
+    else if d == W_INLINE_FLEX { to = W_FLEX; }
+    else if d == W_INLINE_GRID { to = W_GRID; }
+    else if d == W_INLINE_TABLE { to = W_TABLE; }
+    if to != d { es.cvals[st * NX + X_DISPLAY] = cv_kw(to); }
+}
+// A `content` value as text: strings and attr(), concatenated. -1 for none.
+fn css_content(es: Es&, st: i64, n: i64) -> i64 {
+    let v = sv(es, st, X_CONTENT);
+    if v.k != CV_STR { return -1; }
+    let mark = es.vt.len;
+    let s = es.strs[v.s];
+    css_tokens(es, s.start, s.start + s.len);
+    let u0 = es.units.len;
+    var parts: i64[>..] = [];
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_STR { parts.push(t.s); }
+        else if t.t == VT_FUNC && str_eq_ascii(es, t.s, "attr") {
+            var sp = SelP { pos: t.lo, end: t.hi };
+            sp_ws(es, sp);
+            let a = sp_ident(es, sp, true);
+            if a >= 0 { let x = attr_get(es, n, a); if x >= 0 { parts.push(x); } }
+        }
+    }
+    es.vt.resize(mark);
+    let _u = u0;
+    let u1 = es.units.len;
+    for p in parts { units_add(es, p); }
+    return str_from_tail(es, u1);
+}
+
+// ------------------------------------------------------------ serialization
+fn units_num(es: Es&, x: f64) {
+    // at most 6 decimals, like Chrome's computed lengths
+    let r = floor(x * 1000000.0 + 0.5) / 1000000.0;
+    num_to_units(es.units, r, es.buf);
+}
+fn css_units_color(es: Es&, c: i64) {
+    let a = c & 255;
+    if a == 255 { units_ascii(es, "rgb("); } else { units_ascii(es, "rgba("); }
+    units_num(es, ((c >> 24) & 255) as f64); units_ascii(es, ", ");
+    units_num(es, ((c >> 16) & 255) as f64); units_ascii(es, ", ");
+    units_num(es, ((c >> 8) & 255) as f64);
+    if a != 255 { units_ascii(es, ", "); 
+        var x = floor((a as f64) / 255.0 * 100.0 + 0.5) / 100.0;
+        if css_byte(x * 255.0) != a { x = floor((a as f64) / 255.0 * 1000.0 + 0.5) / 1000.0; }
+        units_num(es, x);
+    }
+    units_ascii(es, ")");
+}
+// Text of a computed value.
+fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
+    let v = sv(es, st, p);
+    if v.k == CV_STR { return v.s; }
+    if v.k == CV_KW && !(v.s == W_CURRENTCOLOR) { return v.s; }
+    let u0 = es.units.len;
+    if v.k == CV_COLOR || v.k == CV_KW { css_units_color(es, s_color(es, st, p)); }
+    else if v.k == CV_NUM {
+        if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st)); units_ascii(es, "px"); } else { units_num(es, v.a); }
+    }
+    else if v.k == CV_LEN {
+        if v.b == 0.0 { units_num(es, v.a); units_ascii(es, "px"); }
+        else if v.a == 0.0 { units_num(es, v.b); units_ascii(es, "%"); }
+        else { units_ascii(es, "calc("); units_num(es, v.b); units_ascii(es, "% + "); units_num(es, v.a); units_ascii(es, "px)"); }
+    }
+    else if v.k == CV_CALC { return v.s; }
+    return str_from_tail(es, u0);
+}

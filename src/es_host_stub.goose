@@ -1,0 +1,13 @@
+// Default host hooks for the standalone engine (no DOM).
+import es_vm;
+import es_run;
+
+fn host_init(es: Es&) { let _g = es.global; }
+recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    let _x = id;
+    return v_undef(), true;
+}
+fn console_call(es: Es&, id: i64, ab: i64, argc: i64) { let _i = id; }
+recursive fn host_report(es: Es&, e: Val) { report_uncaught(es, e); }
+fn host_clock(es: Es&) {}
+fn host_now_ms(es: Es&) -> f64 { return 1767225600000.0 + (es.now_ms as f64); }

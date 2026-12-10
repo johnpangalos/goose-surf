@@ -1,0 +1,209 @@
+// Array buffers and their views. An OC_BUFFER's bytes are a region of
+// es.bytes (a = start, b = length). An OC_HOST object is an integer-indexed
+// view: a = element kind, b = buffer object, c = byte offset, d = length.
+// The classes themselves are in web/1-typed.js.
+import es_vm;
+import binary;
+
+const TK_U8: i64 = 0;
+const TK_I8: i64 = 1;
+const TK_U16: i64 = 2;
+const TK_I16: i64 = 3;
+const TK_U32: i64 = 4;
+const TK_I32: i64 = 5;
+const TK_F32: i64 = 6;
+const TK_F64: i64 = 7;
+const TK_U8C: i64 = 8;
+const TK_I64: i64 = 9;
+const TK_U64: i64 = 10;
+
+fn typed_size(k: i64) -> i64 {
+    if k == TK_U16 || k == TK_I16 { return 2; }
+    if k == TK_U32 || k == TK_I32 || k == TK_F32 { return 4; }
+    if k == TK_F64 || k == TK_I64 || k == TK_U64 { return 8; }
+    return 1;
+}
+// Little-endian unsigned number at `at`.
+fn bytes_load(es: const Es&, at: i64, n: i64, little: bool) -> u64 {
+    var v: u64 = 0;
+    for i in n {
+        var j = n - 1 - i;
+        if !little { j = i; }
+        v = (v << 8) | (es.bytes[at + j] as u64);
+    }
+    return v;
+}
+fn bytes_read(es: const Es&, at: i64, k: i64, little: bool) -> f64 {
+    let n = typed_size(k);
+    let u = bytes_load(es, at, n, little);
+    if k == TK_F64 { return f64_from(u); }
+    if k == TK_F32 { return binary::f32_of_bits(u as! u32) as f64; }
+    if k == TK_U64 { return u as f64; }
+    if k == TK_I64 {
+        if (u >> 63) != 0 { return -((18446744073709551615 - u + 1) as f64); }
+        return u as f64;
+    }
+    let i = u as! i64;
+    if (k == TK_I8 || k == TK_I16 || k == TK_I32) && (i >> (n * 8 - 1)) != 0 { return (i - (1 << (n * 8))) as f64; }
+    return i as f64;
+}
+fn bytes_write(es: Es&, at: i64, k: i64, x: f64, little: bool) {
+    let n = typed_size(k);
+    var u: u64 = 0;
+    if k == TK_F64 { u = f64_bits(x); }
+    else if k == TK_F32 { u = binary::bits_of_f32(x as! f32) as u64; }
+    else if k == TK_U8C {
+        var c = x;
+        if !(c > 0.0) { c = 0.0; }
+        if c > 255.0 { c = 255.0; }
+        let f = floor(c);
+        var i = f as! i64;
+        if c - f > 0.5 || (c - f == 0.5 && (i & 1) == 1) { i += 1; }
+        u = i as! u64;
+    }
+    else if n == 8 {
+        // modulo 2^64, as far as a double tells
+        let t = trunc_f(x);
+        let hi = to_uint32(floor(t / 4294967296.0));
+        let lo = to_uint32(t);
+        u = ((hi as! u64) << 32) | (lo as! u64);
+    }
+    else { u = to_uint32(x) as! u64; }
+    for i in n {
+        var j = i;
+        if !little { j = n - 1 - i; }
+        es.bytes[at + j] = ((u >> ((i * 8) as! u64)) & 255) as! u8;
+    }
+}
+
+fn typed_at(es: const Es&, o: i64, i: i64) -> i64 {
+    let x = es.objs[o];
+    return es.objs[x.b].a + x.c + i * typed_size(x.a);
+}
+// Element i of a view, undefined when out of range.
+fn typed_get(es: const Es&, o: i64, i: i64) -> Val {
+    if i < 0 || i >= es.objs[o].d { return v_undef(); }
+    return v_num(bytes_read(es, typed_at(es, o, i), es.objs[o].a, true));
+}
+fn typed_put(es: Es&, o: i64, i: i64, x: f64) {
+    if i < 0 || i >= es.objs[o].d { return; }
+    let at = typed_at(es, o, i);
+    let k = es.objs[o].a;
+    bytes_write(es, at, k, x, true);
+}
+
+// Property hooks of views: value, handled?, no exception?
+fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
+    if key_is_sym(key) { return v_undef(), false, true; }
+    if key == A_LENGTH { return v_int(es.objs[o].d), true, true; }
+    let i = str_index(es, key);
+    if i < 0 { return v_undef(), false, true; }
+    return typed_get(es, o, i), true, true;
+}
+recursive fn host_set(es: Es&, o: i64, key: i64, v: Val, receiver: Val) -> bool, bool {
+    if key_is_sym(key) { return false, true; }
+    let i = str_index(es, key);
+    if i < 0 { return false, true; }
+    let n, ok = to_number(es, v);
+    if !ok { return true, false; }
+    typed_put(es, o, i, n);
+    return true, true;
+}
+fn host_has_own(es: Es&, o: i64, key: i64) -> bool {
+    if key_is_sym(key) { return false; }
+    let i = str_index(es, key);
+    return i >= 0 && i < es.objs[o].d;
+}
+fn host_own_keys(es: Es&, o: i64) {
+    for i in es.objs[o].d { let k = index_atom(es, i); es.ktmp.push(k); }
+}
+
+fn buffer_new(es: Es&, n: i64, proto: i64) -> i64 {
+    let o = obj_new(es, proto, OC_BUFFER);
+    es.objs[o].a = es.bytes.len;
+    es.objs[o].b = n;
+    es.bytes.resize(es.bytes.len + n, 0);
+    return o;
+}
+fn buffer_copy(es: Es&, from: i64, to: i64, n: i64) {
+    if from < to { for i in n { es.bytes[to + n - 1 - i] = es.bytes[from + n - 1 - i]; } }
+    else { for i in n { es.bytes[to + i] = es.bytes[from + i]; } }
+}
+// Copies of buffers and views, for structuredClone.
+fn buffer_clone(es: Es&, o: i64) -> i64 {
+    let x = es.objs[o];
+    let c = buffer_new(es, x.b, x.proto);
+    let to = es.objs[c].a;
+    buffer_copy(es, x.a, to, x.b);
+    return c;
+}
+fn typed_clone(es: Es&, o: i64) -> i64 {
+    let x = es.objs[o];
+    let b = buffer_clone(es, x.b);
+    let c = obj_new(es, x.proto, OC_HOST);
+    es.objs[c].a = x.a;
+    es.objs[c].b = b;
+    es.objs[c].c = x.c;
+    es.objs[c].d = x.d;
+    return c;
+}
+
+// Primitives for web/1-typed.js, which checks every argument.
+recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
+    let a0 = arg(es, ab, argc, 0);
+    let a1 = arg(es, ab, argc, 1);
+    let a2 = arg(es, ab, argc, 2);
+    let a3 = arg(es, ab, argc, 3);
+    let a4 = arg(es, ab, argc, 4);
+    if id == 1464 { // buffer(n, proto)
+        let o = buffer_new(es, a0.n as! i64, a1.r);
+        return v_obj(o), true;
+    }
+    if id == 1465 { // bufferLength(x), -1 when not a buffer
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_BUFFER { return v_int(-1), true; }
+        return v_int(es.objs[a0.r].b), true;
+    }
+    if id == 1466 { // typed(kind, buffer, offset, length, proto)
+        let o = obj_new(es, a4.r, OC_HOST);
+        es.objs[o].a = a0.n as! i64;
+        es.objs[o].b = a1.r;
+        es.objs[o].c = a2.n as! i64;
+        es.objs[o].d = a3.n as! i64;
+        return v_obj(o), true;
+    }
+    if id == 1467 { // typedInfo(x, 0 kind | 1 buffer | 2 offset | 3 length); kind -1 when not a view
+        if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_HOST { return v_int(-1), true; }
+        let x = es.objs[a0.r];
+        if a1.n == 0.0 { return v_int(x.a), true; }
+        if a1.n == 1.0 { return v_obj(x.b), true; }
+        if a1.n == 2.0 { return v_int(x.c), true; }
+        return v_int(x.d), true;
+    }
+    if id == 1468 { // bytesCopy(from, at, to, at, n)
+        buffer_copy(es, es.objs[a0.r].a + (a1.n as! i64), es.objs[a2.r].a + (a3.n as! i64), a4.n as! i64);
+        return v_undef(), true;
+    }
+    if id == 1469 { // bytesGet(buffer, at, kind, little)
+        return v_num(bytes_read(es, es.objs[a0.r].a + (a1.n as! i64), a2.n as! i64, truthy(es, a3))), true;
+    }
+    if id == 1470 { // bytesSet(buffer, at, kind, value, little)
+        let n, ok = to_number(es, a3);
+        if !ok { return v_undef(), false; }
+        let lit = truthy(es, a4);
+        bytes_write(es, es.objs[a0.r].a + (a1.n as! i64), a2.n as! i64, n, lit);
+        return v_undef(), true;
+    }
+    if id == 1471 { // latin1(buffer, at, n): the bytes as a string
+        let st = es.objs[a0.r].a + (a1.n as! i64);
+        let u0 = es.units.len;
+        for i in (a2.n as! i64) { es.units.push(es.bytes[st + i] as u16); }
+        return v_str(str_from_tail(es, u0)), true;
+    }
+    if id == 1472 { // unlatin1(string, buffer): the string's units into the buffer
+        let s = es.strs[a0.r];
+        let to = es.objs[a1.r].a;
+        for i in s.len { es.bytes[to + i] = (es.units[s.start + i] & 255) as! u8; }
+        return v_undef(), true;
+    }
+    return v_undef(), true;
+}

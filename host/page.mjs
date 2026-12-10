@@ -1,0 +1,336 @@
+// A page target: its frames, and the CDP methods of its sessions.
+import { readFile } from 'node:fs/promises';
+import { basename, extname } from 'node:path';
+import { Frame } from './frame.mjs';
+import { PageNetwork } from './network.mjs';
+import { newId } from './common.mjs';
+
+export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
+const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.pdf': 'application/pdf', '.csv': 'text/csv', '.svg': 'image/svg+xml' };
+// A node's id in CDP holds the number of its frame above this many bits' worth.
+const NODE_STEP = 2 ** 32;
+const HANDLE_STEP = 2 ** 24;
+
+export class Page {
+  sessions = new Map(); // sessionId -> Set of enabled domains
+  autoAttach = new Set(); // sessions that attach to the page's workers
+  opener = null; // id of the page that opened this one
+  openerReachable = false;
+  metrics = {};
+  bypassCSP = false;
+  focused; // the frame that gets key events
+  sessionStorage = new Map(); // origin -> items
+  userAgent = USER_AGENT;
+  #frames = new Map(); // number -> frame
+  #nextFrame = 0;
+  #nextEntry = 0;
+  #nextContext = 1;
+  #worlds = [];
+  #scripts = new Map();
+  #nextScript = 1;
+  #bindings = new Set();
+  #media = {};
+  #grab = null; // the frame the mouse button went down in
+  #dialog = null;
+  #streams = new Map();
+  #chooser = false;
+  #closed = false;
+
+  constructor(browser, context, opening = {}) {
+    Object.assign(this, opening, { browser, context });
+    this.network = new PageNetwork(this);
+    this.main = this.focused = new Frame(this);
+    this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId });
+  }
+
+  get id() { return this.main.id; }
+  get url() { return this.main.url; }
+  get info() {
+    const { title, url } = this.main;
+    return { targetId: this.id, type: 'page', title: title || url, url, attached: this.sessions.size > 0, canAccessOpener: this.openerReachable, ...(this.opener ? { openerId: this.opener } : {}), browserContextId: this.context.id };
+  }
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.main.close('page closed');
+  }
+
+  // Sends an event to the sessions that enabled `domain` ('' for all).
+  emit(domain, method, params) {
+    for (const [id, domains] of this.sessions) if (!domain || domains.has(domain)) this.browser.send({ method, params, sessionId: id });
+  }
+  infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
+  cookiesChanged() { for (const f of this.main.tree()) if (/^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
+  // Another page has closed.
+  pageClosed(page) { this.main.windowEvent(page.main, { type: 'closed' }); }
+
+  // ------------------------------------------------------------ frames
+  adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }
+  abandon(frame) {
+    this.#frames.delete(frame.number);
+    if (this.focused === frame) this.focused = this.main;
+    if (this.#grab === frame) this.#grab = null;
+    this.dropDialog(frame);
+  }
+  crashed(frame) {
+    if (!frame.main || this.#closed) return;
+    this.emit('', 'Inspector.targetCrashed', {});
+    this.browser.emit('Target.targetCrashed', { targetId: this.id, status: 'crashed', errorCode: 1 });
+  }
+  nextEntry() { return ++this.#nextEntry; }
+  nextContext(step) { const id = this.#nextContext; this.#nextContext += step; return id; }
+  // What every new document of the page starts with.
+  documentSetup() {
+    const scripts = [...this.#scripts.values()];
+    return { media: this.#media, bindings: [...this.#bindings], scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+  }
+  announceContexts(frame) { for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i)); }
+  dropContexts(frame) {
+    if (frame.base) for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextDestroyed', { executionContextId: frame.base + i, executionContextUniqueId: `${frame.base + i}.1` });
+  }
+  #contextEvent(frame, i) {
+    const id = frame.base + i;
+    return { context: { id, origin: /^https?:/.test(frame.site) ? frame.origin : '://', name: i ? this.#worlds[i - 1] : '', uniqueId: `${id}.1`, auxData: { isDefault: i === 0, type: i ? 'isolated' : 'default', frameId: frame.id } } };
+  }
+  #world(frame, name) {
+    let i = this.#worlds.indexOf(name) + 1;
+    if (!i) {
+      i = this.#worlds.push(name);
+      for (const f of this.main.tree()) if (f.base) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(f, i));
+    }
+    return frame.base + i;
+  }
+  #frameById(id) {
+    for (const f of this.#frames.values()) if (f.id === id) return f;
+    throw new Error('No frame for given id found');
+  }
+  // The frame a call is about, told by the ids among its parameters.
+  #frameOf(p) {
+    const object = p.objectId ?? p.arguments?.find(a => a.objectId)?.objectId;
+    const context = p.contextId ?? p.executionContextId ?? (p.uniqueContextId !== undefined ? parseInt(p.uniqueContextId, 10) : object !== undefined ? Math.floor(Number(object) / HANDLE_STEP) : undefined);
+    if (context !== undefined) {
+      for (const f of this.#frames.values()) if (context >= f.base && context < f.base + 1000) return f;
+      return this.main;
+    }
+    const node = p.backendNodeId ?? p.nodeId;
+    if (node >= NODE_STEP) {
+      const f = this.#frames.get(Math.floor(node / NODE_STEP));
+      if (!f) throw new Error('No node with given id found');
+      return f;
+    }
+    return p.frameId !== undefined ? this.#frameById(p.frameId) : this.main;
+  }
+  // Runs a method in a frame's engine, translating node ids both ways.
+  async #call(frame, method, p) {
+    const at = frame.number * NODE_STEP;
+    if (at) for (const k of ['nodeId', 'backendNodeId']) if (p[k] >= NODE_STEP) p = { ...p, [k]: p[k] % NODE_STEP };
+    const result = await frame.call(method, p);
+    if (at && method.startsWith('DOM.')) this.#shiftNodes(result, at);
+    return result;
+  }
+  #shiftNodes(value, at) {
+    if (!value || typeof value !== 'object') return;
+    for (const k of Object.keys(value)) {
+      if (k === 'nodeId' || k === 'backendNodeId' || k === 'parentId') value[k] += at;
+      else if (k === 'nodeIds') value[k] = value[k].map(n => n + at);
+      else this.#shiftNodes(value[k], at);
+    }
+  }
+  choosing(frame, params) {
+    if (!this.#chooser) return;
+    const at = frame.number * NODE_STEP;
+    this.emit('Page', 'Page.fileChooserOpened', { frameId: frame.id, ...params, backendNodeId: params.backendNodeId + at });
+  }
+
+  // ----------------------------------------------------------- dialogs
+  openDialog(frame, m) {
+    const params = { url: frame.url, frameId: frame.id, message: m.message, type: m.dialog, hasBrowserHandler: false, defaultPrompt: m.defaultPrompt ?? '' };
+    this.#dialog = { ...m, frame };
+    let seen = false;
+    for (const [id, domains] of this.sessions) if (domains.has('Page')) { seen = true; this.browser.send({ method: 'Page.javascriptDialogOpening', params, sessionId: id }); }
+    if (!seen) this.#closeDialog(false, '');
+  }
+  #closeDialog(accept, text) {
+    if (!this.#dialog) throw new Error('No dialog is showing');
+    const { frame } = this.#dialog;
+    this.#dialog = null;
+    frame.engine?.answerDialog(accept, text);
+    this.emit('Page', 'Page.javascriptDialogClosed', { frameId: frame.id, result: accept, userInput: text ?? '' });
+  }
+  dropDialog(frame) { if (this.#dialog?.frame === frame) this.#closeDialog(false, ''); }
+
+  // ------------------------------------------------------------- input
+  async #mouse(p) {
+    const grabbed = this.#grab?.engine && p.type !== 'mousePressed' ? this.#grab : null;
+    let target;
+    if (grabbed) {
+      const o = await grabbed.offset();
+      target = { frame: grabbed, x: p.x - o.x, y: p.y - o.y };
+    } else target = await this.main.hit(p.x, p.y);
+    const { frame, x, y } = target;
+    if (p.type === 'mousePressed') this.focused = this.#grab = frame;
+    if (p.type === 'mouseReleased') this.#grab = null;
+    return frame.call('Input.dispatchMouseEvent', frame.main ? p : { ...p, x, y });
+  }
+  async #offset(frame, result) {
+    if (frame.main) return result;
+    const o = await frame.offset();
+    const move = quad => quad.map((v, i) => v + (i % 2 ? o.y : o.x));
+    if (result.quads) result.quads = result.quads.map(move);
+    if (result.model) for (const k of ['content', 'padding', 'border', 'margin']) result.model[k] = move(result.model[k]);
+    return result;
+  }
+
+  // ------------------------------------------------------- CDP methods
+  // Answers a method sent to one of the page's sessions; `reply` sends the
+  // result early, when events must come after it.
+  async handle(method, p, sessionId, reply) {
+    const domains = this.sessions.get(sessionId);
+    const [domain, name] = method.split('.');
+    if (name === 'enable' && domain !== 'Fetch') {
+      const fresh = !domains.has(domain);
+      domains.add(domain);
+      if (domain === 'Runtime' && fresh) {
+        for (const f of this.main.tree()) if (f.base) for (let i = 0; i <= this.#worlds.length; i++) this.browser.send({ method: 'Runtime.executionContextCreated', params: this.#contextEvent(f, i), sessionId });
+      }
+      return {};
+    }
+    if (name === 'disable') {
+      domains.delete(domain);
+      if (domain === 'Fetch') this.network.disableFetch();
+      return {};
+    }
+    switch (method) {
+      case 'Page.getFrameTree': return { frameTree: this.main.describeTree() };
+      case 'Page.getResourceTree': return { frameTree: this.main.describeTree({ resources: [] }) };
+      case 'Page.setLifecycleEventsEnabled': {
+        if (!p.enabled) { domains.delete('lifecycle'); return {}; }
+        domains.add('lifecycle');
+        for (const f of this.main.tree()) f.replayLifecycle(sessionId);
+        return {};
+      }
+      case 'Page.createIsolatedWorld': return { executionContextId: this.#world(this.#frameById(p.frameId), p.worldName || '__isolated__') };
+      case 'Page.addScriptToEvaluateOnNewDocument': {
+        const id = String(this.#nextScript++);
+        this.#scripts.set(id, { source: p.source, world: p.worldName });
+        if (p.worldName) this.#world(this.main, p.worldName);
+        if (p.runImmediately) await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call('Runtime.evaluate', { expression: p.source, ...(p.worldName ? { contextId: this.#world(f, p.worldName) } : {}) }).catch(() => {})));
+        return { identifier: id };
+      }
+      case 'Page.removeScriptToEvaluateOnNewDocument': this.#scripts.delete(p.identifier); return {};
+      case 'Runtime.addBinding': this.#bindings.add(p.name); for (const f of this.main.tree()) if (f.base) await f.call(method, p); return {};
+      case 'Runtime.removeBinding': this.#bindings.delete(p.name); return {};
+      case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'Runtime.evaluate': case 'Runtime.callFunctionOn': {
+        if (p.uniqueContextId) { const { uniqueContextId, ...rest } = p; p = { ...rest, [method === 'Runtime.evaluate' ? 'contextId' : 'executionContextId']: parseInt(uniqueContextId, 10) }; }
+        return this.#frameOf(p).call(method, p);
+      }
+      case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) f.call(method, p).catch(() => {}); return {};
+      case 'Page.navigate': {
+        const frame = p.frameId ? this.#frameById(p.frameId) : this.main;
+        const here = frame.url.split('#')[0];
+        if (URL.canParse(p.url) && p.url.includes('#') && new URL(p.url).href.split('#')[0] === here) {
+          await frame.call('Runtime.evaluate', { expression: `location.href = ${JSON.stringify(p.url)}` });
+          return { frameId: frame.id };
+        }
+        const result = await frame.navigate(p.url, { referer: p.referrer || undefined, committed: loaderId => reply({ frameId: frame.id, loaderId }) });
+        return { frameId: frame.id, ...result };
+      }
+      case 'Page.reload': this.main.reload(); return {};
+      case 'Page.stopLoading': this.main.stop(); return {};
+      case 'Page.getNavigationHistory':
+        return { currentIndex: this.main.at, entries: this.main.history.map(e => ({ id: e.id, url: e.url, userTypedURL: e.url, title: e.title, transitionType: 'typed' })) };
+      case 'Page.navigateToHistoryEntry': {
+        const at = this.main.history.findIndex(e => e.id === p.entryId);
+        if (at < 0) throw new Error('No entry with passed id');
+        this.main.traverse(at).catch(() => {});
+        return {};
+      }
+      case 'Page.resetNavigationHistory': this.main.history = [this.main.history[this.main.at]]; this.main.at = 0; return {};
+      case 'Page.handleJavaScriptDialog': this.#closeDialog(p.accept, p.promptText ?? this.#dialog?.defaultPrompt ?? ''); return {};
+      case 'Page.setInterceptFileChooserDialog': this.#chooser = p.enabled; return {};
+      case 'Page.setBypassCSP': this.bypassCSP = p.enabled; return {};
+      case 'Page.close': this.browser.closePage(this); return {};
+      case 'Page.printToPDF': {
+        const { data } = await this.main.call(method, p);
+        if (p.transferMode !== 'ReturnAsStream') return { data };
+        const handle = newId();
+        this.#streams.set(handle, data);
+        return { data: '', stream: handle };
+      }
+      case 'IO.read': {
+        const data = this.#streams.get(p.handle);
+        if (data === undefined) throw new Error('Invalid stream handle');
+        this.#streams.set(p.handle, '');
+        return { base64Encoded: true, data, eof: true };
+      }
+      case 'IO.close': this.#streams.delete(p.handle); return {};
+      case 'Emulation.setDeviceMetricsOverride': this.metrics = p; return this.main.call(method, p);
+      case 'Emulation.clearDeviceMetricsOverride': this.metrics = {}; return this.main.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+      case 'Emulation.setEmulatedMedia': this.#media = p; await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p))); return {};
+      case 'Emulation.setUserAgentOverride': case 'Network.setUserAgentOverride': this.userAgent = p.userAgent || USER_AGENT; return {};
+      case 'Network.setExtraHTTPHeaders': this.network.extraHeaders = p.headers; return {};
+      case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
+      case 'Network.emulateNetworkConditions': this.network.offline = !!p.offline; return {};
+      case 'Network.emulateNetworkConditionsByRule': this.network.offline = !!p.offline; return {};
+      case 'Network.getResponseBody': return this.network.body(p.requestId);
+      case 'Network.getCookies': return { cookies: this.context.cookies.list(p.urls ?? [this.url]) };
+      case 'Network.getAllCookies': return { cookies: this.context.cookies.list() };
+      case 'Network.setCookie': { const success = this.context.cookies.setParam(p); this.browser.cookiesChanged(this.context); return { success }; }
+      case 'Network.setCookies': return this.browser.setCookies(this.context, p.cookies);
+      case 'Network.deleteCookies': this.context.cookies.remove(p); this.browser.cookiesChanged(this.context); return {};
+      case 'Network.clearBrowserCookies': this.context.cookies.clear(); this.browser.cookiesChanged(this.context); return {};
+      case 'Fetch.enable': this.network.patterns = p.patterns ?? [{ urlPattern: '*' }]; domains.add('Fetch'); return {};
+      case 'Fetch.continueRequest': return this.network.continueRequest(p);
+      case 'Fetch.fulfillRequest': return this.network.fulfillRequest(p);
+      case 'Fetch.failRequest': return this.network.failRequest(p);
+      case 'DOM.setFileInputFiles': {
+        const data = [];
+        for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
+        return this.#call(this.#frameOf(p), method, { ...p, data });
+      }
+      case 'DOM.describeNode': {
+        const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
+        const { frameKey, ...node } = r.node;
+        const child = frame.children.get(frameKey);
+        if (child) node.frameId = child.id;
+        else if (node.nodeType === 9 || node.nodeName === 'HTML') node.frameId = frame.id;
+        return { node };
+      }
+      case 'DOM.getFrameOwner': {
+        const frame = [...this.#frames.values()].find(f => f.id === p.frameId);
+        if (!frame) throw new Error('Frame with the given id was not found.');
+        if (frame.main) throw new Error('Frame with the given id does not belong to the target.');
+        return this.#call(frame.parent, method, { key: frame.key });
+      }
+      case 'DOM.getContentQuads': case 'DOM.getBoxModel': {
+        const frame = this.#frameOf(p);
+        return this.#offset(frame, await this.#call(frame, method, p));
+      }
+      case 'DOM.scrollIntoViewIfNeeded': {
+        const frame = this.#frameOf(p), result = await this.#call(frame, method, p);
+        for (let f = frame; f.parent; f = f.parent) await f.parent.hook('frameReveal', { key: f.key }).catch(() => {});
+        return result;
+      }
+      case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
+      case 'Performance.getMetrics': return { metrics: [] };
+    }
+    if (STUBS.has(method)) return {};
+    if (domain === 'Input') {
+      const result = await (this.focused.engine ? this.focused : this.main).call(method, p);
+      this.main.refreshTitle(); // scripts may have changed the title
+      return result;
+    }
+    return domain === 'Page' || domain === 'Emulation' ? this.#frameOf(p.frameId ? { frameId: p.frameId } : {}).call(method, p) : this.#call(this.#frameOf(p), method, p);
+  }
+}
+
+// Methods accepted without effect.
+const STUBS = new Set([
+  'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
+  'Network.setCacheDisabled', 'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
+  'Emulation.setFocusEmulationEnabled', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
+  'Emulation.setScriptExecutionDisabled', 'Emulation.setDefaultBackgroundColorOverride', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
+  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
+  'Input.setIgnoreInputEvents', 'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
+]);

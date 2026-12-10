@@ -1,0 +1,316 @@
+// The native DOM tree: node storage, mutation, text, attributes, serialization.
+import es_vm;
+
+var A_HTML: i64 = -1; var A_HEAD: i64 = -1; var A_BODY: i64 = -1; var A_TITLE: i64 = -1;
+var A_SCRIPT: i64 = -1; var A_STYLE: i64 = -1; var A_TEMPLATE: i64 = -1; var A_TEXTAREA: i64 = -1;
+var A_P: i64 = -1; var A_LI: i64 = -1; var A_BR: i64 = -1; var A_INPUT_TAG: i64 = -1;
+var A_ID: i64 = -1; var A_CLASS: i64 = -1; var A_TYPE: i64 = -1; var A_OPTION: i64 = -1;
+var A_SELECT: i64 = -1; var A_BUTTON: i64 = -1; var A_A: i64 = -1; var A_HREF: i64 = -1;
+var A_SRC: i64 = -1; var A_IMG: i64 = -1; var A_SVG: i64 = -1; var A_TABLE: i64 = -1;
+var A_TBODY: i64 = -1; var A_TR: i64 = -1; var A_TD: i64 = -1; var A_TH: i64 = -1;
+var A_HIDDEN: i64 = -1; var A_DISABLED: i64 = -1; var A_CHECKED: i64 = -1; var A_SELECTED: i64 = -1;
+var A_DIV: i64 = -1; var A_SPAN: i64 = -1; var A_FORM: i64 = -1; var A_LABEL: i64 = -1;
+var A_FIELDSET: i64 = -1; var A_LEGEND: i64 = -1; var A_OPTGROUP: i64 = -1; var A_DETAILS: i64 = -1;
+var A_SUMMARY: i64 = -1; var A_OPEN: i64 = -1; var A_READONLY: i64 = -1; var A_REQUIRED: i64 = -1;
+var A_PLACEHOLDER: i64 = -1; var A_SLOT: i64 = -1; var A_IFRAME: i64 = -1; var A_CANVAS: i64 = -1;
+var A_WIDTH: i64 = -1; var A_HEIGHT: i64 = -1; var A_LINK: i64 = -1; var A_REL: i64 = -1;
+var A_MEDIA: i64 = -1; var A_VIDEO: i64 = -1; var A_UL: i64 = -1; var A_OL: i64 = -1;
+var A_HR: i64 = -1; var A_PRE: i64 = -1; var A_MULTIPLE: i64 = -1; var A_SIZE: i64 = -1;
+var A_ROWS: i64 = -1; var A_COLS: i64 = -1; var A_COLSPAN: i64 = -1; var A_ROWSPAN: i64 = -1;
+var A_ALIGN: i64 = -1; var A_VALIGN: i64 = -1; var A_BGCOLOR: i64 = -1; var A_BORDER: i64 = -1;
+var A_START_ATTR: i64 = -1; var A_VALUE_ATTR: i64 = -1; var A_NAME_ATTR: i64 = -1;
+
+fn dom_init(es: Es&) {
+    A_HTML = atom(es, "html"); A_HEAD = atom(es, "head"); A_BODY = atom(es, "body"); A_TITLE = atom(es, "title");
+    A_SCRIPT = atom(es, "script"); A_STYLE = atom(es, "style"); A_TEMPLATE = atom(es, "template"); A_TEXTAREA = atom(es, "textarea");
+    A_P = atom(es, "p"); A_LI = atom(es, "li"); A_BR = atom(es, "br"); A_INPUT_TAG = atom(es, "input");
+    A_ID = atom(es, "id"); A_CLASS = atom(es, "class"); A_TYPE = atom(es, "type"); A_OPTION = atom(es, "option");
+    A_SELECT = atom(es, "select"); A_BUTTON = atom(es, "button"); A_A = atom(es, "a"); A_HREF = atom(es, "href");
+    A_SRC = atom(es, "src"); A_IMG = atom(es, "img"); A_SVG = atom(es, "svg"); A_TABLE = atom(es, "table");
+    A_TBODY = atom(es, "tbody"); A_TR = atom(es, "tr"); A_TD = atom(es, "td"); A_TH = atom(es, "th");
+    A_HIDDEN = atom(es, "hidden"); A_DISABLED = atom(es, "disabled"); A_CHECKED = atom(es, "checked"); A_SELECTED = atom(es, "selected");
+    A_DIV = atom(es, "div"); A_SPAN = atom(es, "span"); A_FORM = atom(es, "form"); A_LABEL = atom(es, "label");
+    A_FIELDSET = atom(es, "fieldset"); A_LEGEND = atom(es, "legend"); A_OPTGROUP = atom(es, "optgroup"); A_DETAILS = atom(es, "details");
+    A_SUMMARY = atom(es, "summary"); A_OPEN = atom(es, "open"); A_READONLY = atom(es, "readonly"); A_REQUIRED = atom(es, "required");
+    A_PLACEHOLDER = atom(es, "placeholder"); A_SLOT = atom(es, "slot"); A_IFRAME = atom(es, "iframe"); A_CANVAS = atom(es, "canvas");
+    A_WIDTH = atom(es, "width"); A_HEIGHT = atom(es, "height"); A_LINK = atom(es, "link"); A_REL = atom(es, "rel");
+    A_MEDIA = atom(es, "media"); A_VIDEO = atom(es, "video"); A_UL = atom(es, "ul"); A_OL = atom(es, "ol");
+    A_HR = atom(es, "hr"); A_PRE = atom(es, "pre"); A_MULTIPLE = atom(es, "multiple"); A_SIZE = atom(es, "size");
+    A_ROWS = atom(es, "rows"); A_COLS = atom(es, "cols"); A_COLSPAN = atom(es, "colspan"); A_ROWSPAN = atom(es, "rowspan");
+    A_ALIGN = atom(es, "align"); A_VALIGN = atom(es, "valign"); A_BGCOLOR = atom(es, "bgcolor"); A_BORDER = atom(es, "border");
+    A_START_ATTR = atom(es, "start"); A_VALUE_ATTR = atom(es, "value"); A_NAME_ATTR = atom(es, "name");
+    es.doc = node_new(es, NK_DOCUMENT, atom(es, "#document"));
+}
+
+fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
+    let id = es.nodes.len;
+    es.nodes.push(DNode { kind: kind, name: name });
+    return id;
+}
+fn text_new(es: Es&, data: i64) -> i64 {
+    let id = node_new(es, NK_TEXT, atom(es, "#text"));
+    es.nodes[id].data = data;
+    return id;
+}
+
+// Children live in a template's content fragment when parsing or cloning.
+fn template_content(es: Es&, n: i64) -> i64 {
+    if es.nodes[n].content < 0 {
+        let f = node_new(es, NK_FRAGMENT, atom(es, "#document-fragment"));
+        es.nodes[n].content = f;
+    }
+    return es.nodes[n].content;
+}
+
+// Dirty the tree: anything cached about style or layout is stale.
+fn dom_touch(es: Es&) { es.dom_ver += 1; }
+
+fn node_detach(es: Es&, n: i64) {
+    let d = es.nodes[n];
+    if d.parent < 0 { return; }
+    if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
+    if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }
+    es.nodes[n].parent = -1;
+    es.nodes[n].next = -1;
+    es.nodes[n].prev = -1;
+    dom_touch(es);
+}
+// Insert a single (already detached) node before `before`, or append when it is -1.
+fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
+    var prev: i64 = -1;
+    if before >= 0 { prev = es.nodes[before].prev; } else { prev = es.nodes[parent].last; }
+    es.nodes[n].parent = parent;
+    es.nodes[n].prev = prev;
+    es.nodes[n].next = before;
+    if prev >= 0 { es.nodes[prev].next = n; } else { es.nodes[parent].first = n; }
+    if before >= 0 { es.nodes[before].prev = n; } else { es.nodes[parent].last = n; }
+    dom_touch(es);
+}
+fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }
+
+fn node_contains(es: const Es&, a: i64, b: i64) -> bool {
+    var n = b;
+    while n >= 0 { if n == a { return true; } n = es.nodes[n].parent; }
+    return false;
+}
+// Topmost ancestor; shadow roots are their own roots.
+fn node_root(es: const Es&, n: i64) -> i64 {
+    var r = n;
+    while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
+    return r;
+}
+// Is the node in the document, looking through shadow roots?
+fn node_connected(es: const Es&, n: i64) -> bool {
+    var r = n;
+    loop {
+        while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
+        if es.nodes[r].host < 0 { break; }
+        r = es.nodes[r].host;
+    }
+    return es.nodes[r].kind == NK_DOCUMENT;
+}
+// Pre-order successor within root, or -1.
+fn node_next(es: const Es&, n: i64, root: i64) -> i64 {
+    if es.nodes[n].first >= 0 { return es.nodes[n].first; }
+    return node_skip(es, n, root);
+}
+fn node_skip(es: const Es&, n: i64, root: i64) -> i64 {
+    var c = n;
+    while c >= 0 && c != root {
+        if es.nodes[c].next >= 0 { return es.nodes[c].next; }
+        c = es.nodes[c].parent;
+    }
+    return -1;
+}
+fn node_depth(es: const Es&, n: i64) -> i64 {
+    var d = 0;
+    var c = es.nodes[n].parent;
+    while c >= 0 { d += 1; c = es.nodes[c].parent; }
+    return d;
+}
+// Document order: -1 when a precedes b, 1 when it follows, 0 same, 2 disconnected.
+fn node_order(es: const Es&, a: i64, b: i64) -> i64 {
+    if a == b { return 0; }
+    if node_root(es, a) != node_root(es, b) { return 2; }
+    var x = a;
+    var y = b;
+    var dx = node_depth(es, a);
+    var dy = node_depth(es, b);
+    while dx > dy { x = es.nodes[x].parent; dx -= 1; if x == b { return 1; } }
+    while dy > dx { y = es.nodes[y].parent; dy -= 1; if y == a { return -1; } }
+    while es.nodes[x].parent != es.nodes[y].parent { x = es.nodes[x].parent; y = es.nodes[y].parent; }
+    var c = es.nodes[x].next;
+    while c >= 0 { if c == y { return -1; } c = es.nodes[c].next; }
+    return 1;
+}
+
+// Attributes. Values and names are string ids; names are atoms.
+fn attr_find(es: const Es&, n: i64, name: i64) -> i64 {
+    var a = es.nodes[n].attr;
+    while a >= 0 { if es.attrs[a].name == name { return a; } a = es.attrs[a].next; }
+    return -1;
+}
+fn attr_get(es: const Es&, n: i64, name: i64) -> i64 {
+    let a = attr_find(es, n, name);
+    if a < 0 { return -1; }
+    return es.attrs[a].val;
+}
+fn attr_has(es: const Es&, n: i64, name: i64) -> bool { return attr_find(es, n, name) >= 0; }
+fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
+    dom_touch(es);
+    var last: i64 = -1;
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if es.attrs[a].name == name { es.attrs[a].val = val; return; }
+        last = a;
+        a = es.attrs[a].next;
+    }
+    let id = es.attrs.len;
+    es.attrs.push(DAttr { name: name, val: val });
+    if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
+}
+fn attr_del(es: Es&, n: i64, name: i64) {
+    var last: i64 = -1;
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        let nx = es.attrs[a].next;
+        if es.attrs[a].name == name {
+            if last >= 0 { es.attrs[last].next = nx; } else { es.nodes[n].attr = nx; }
+            dom_touch(es);
+            return;
+        }
+        last = a;
+        a = nx;
+    }
+}
+
+fn is_el(es: const Es&, n: i64, name: i64) -> bool { return n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].name == name && es.nodes[n].ns == 0; }
+fn next_el(es: const Es&, n: i64) -> i64 {
+    var c = n;
+    while c >= 0 && es.nodes[c].kind != NK_ELEMENT { c = es.nodes[c].next; }
+    return c;
+}
+fn prev_el(es: const Es&, n: i64) -> i64 {
+    var c = n;
+    while c >= 0 && es.nodes[c].kind != NK_ELEMENT { c = es.nodes[c].prev; }
+    return c;
+}
+fn doc_element(es: const Es&) -> i64 { return next_el(es, es.nodes[es.doc].first); }
+fn doc_child(es: const Es&, name: i64) -> i64 {
+    let h = doc_element(es);
+    if h < 0 { return -1; }
+    var c = es.nodes[h].first;
+    while c >= 0 { if is_el(es, c, name) { return c; } c = es.nodes[c].next; }
+    return -1;
+}
+
+// Append a string's units to the tail of the arena.
+fn units_add(es: Es&, id: i64) {
+    let s = es.strs[id];
+    for j in s.len { es.units.push(es.units[s.start + j]); }
+}
+fn units_ascii(es: Es&, b: const u8[:]) { for c in b { es.units.push(c as u16); } }
+
+fn text_content(es: Es&, n: i64) -> i64 {
+    let k = es.nodes[n].kind;
+    if k == NK_TEXT || k == NK_COMMENT { return es.nodes[n].data; }
+    // A single text child needs no copy.
+    let f = es.nodes[n].first;
+    if f < 0 { return A_EMPTY; }
+    if es.nodes[f].next < 0 && es.nodes[f].kind == NK_TEXT { return es.nodes[f].data; }
+    let start = es.units.len;
+    var c = node_next(es, n, n);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_TEXT { units_add(es, es.nodes[c].data); }
+        c = node_next(es, c, n);
+    }
+    return str_from_tail(es, start);
+}
+
+recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
+    let src = es.nodes[n];
+    let id = node_new(es, src.kind, src.name);
+    es.nodes[id].ns = src.ns;
+    es.nodes[id].data = src.data;
+    es.nodes[id].value = src.value;
+    es.nodes[id].state = src.state & ~NS_SCRIPT_DONE;
+    var a = src.attr;
+    while a >= 0 { attr_set(es, id, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
+    if deep {
+        var c = src.first;
+        while c >= 0 {
+            let k = node_clone(es, c, true);
+            node_append(es, id, k);
+            c = es.nodes[c].next;
+        }
+        if src.content >= 0 {
+            let copy = node_clone(es, src.content, true);
+            es.nodes[id].content = copy;
+        }
+    }
+    return id;
+}
+
+fn is_void_tag(es: const Es&, name: i64) -> bool {
+    let u = str_units(es, name);
+    if u.len < 2 || u.len > 8 { return false; }
+    return str_eq_ascii(es, name, "br") || str_eq_ascii(es, name, "img") || str_eq_ascii(es, name, "input") || str_eq_ascii(es, name, "hr")
+        || str_eq_ascii(es, name, "meta") || str_eq_ascii(es, name, "link") || str_eq_ascii(es, name, "area") || str_eq_ascii(es, name, "base")
+        || str_eq_ascii(es, name, "col") || str_eq_ascii(es, name, "embed") || str_eq_ascii(es, name, "source") || str_eq_ascii(es, name, "track")
+        || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || str_eq_ascii(es, name, "frame");
+}
+fn is_raw_tag(es: const Es&, name: i64) -> bool {
+    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || str_eq_ascii(es, name, "noscript");
+}
+fn units_escaped(es: Es&, id: i64, attr: bool) {
+    let s = es.strs[id];
+    for j in s.len {
+        let c: i64 = es.units[s.start + j];
+        if c == '&' { units_ascii(es, "&amp;"); }
+        else if c == 0xA0 { units_ascii(es, "&nbsp;"); }
+        else if c == '"' && attr { units_ascii(es, "&quot;"); }
+        else if c == '<' && !attr { units_ascii(es, "&lt;"); }
+        else if c == '>' && !attr { units_ascii(es, "&gt;"); }
+        else { es.units.push(c as u16); }
+    }
+}
+// Append the HTML of node n to the unit arena.
+recursive fn serialize_node(es: Es&, n: i64) {
+    let d = es.nodes[n];
+    if d.kind == NK_TEXT {
+        if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && is_raw_tag(es, es.nodes[d.parent].name) { units_add(es, d.data); }
+        else { units_escaped(es, d.data, false); }
+        return;
+    }
+    if d.kind == NK_COMMENT { units_ascii(es, "<!--"); units_add(es, d.data); units_ascii(es, "-->"); return; }
+    if d.kind == NK_DOCTYPE { units_ascii(es, "<!DOCTYPE "); units_add(es, d.name); units_ascii(es, ">"); return; }
+    if d.kind != NK_ELEMENT { serialize_children(es, n); return; }
+    units_ascii(es, "<");
+    units_add(es, d.name);
+    var a = d.attr;
+    while a >= 0 {
+        units_ascii(es, " ");
+        units_add(es, es.attrs[a].name);
+        units_ascii(es, "=\"");
+        units_escaped(es, es.attrs[a].val, true);
+        units_ascii(es, "\"");
+        a = es.attrs[a].next;
+    }
+    units_ascii(es, ">");
+    if d.ns == 0 && is_void_tag(es, d.name) { return; }
+    serialize_children(es, n);
+    units_ascii(es, "</");
+    units_add(es, d.name);
+    units_ascii(es, ">");
+}
+recursive fn serialize_children(es: Es&, n: i64) {
+    var from = n;
+    if es.nodes[n].content >= 0 { from = es.nodes[n].content; }
+    var c = es.nodes[from].first;
+    while c >= 0 { serialize_node(es, c); c = es.nodes[c].next; }
+}
+fn html_of(es: Es&, n: i64, outer: bool) -> i64 {
+    let start = es.units.len;
+    if outer { serialize_node(es, n); } else { serialize_children(es, n); }
+    return str_from_tail(es, start);
+}

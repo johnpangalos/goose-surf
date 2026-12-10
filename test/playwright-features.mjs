@@ -1,0 +1,426 @@
+// Drives a broad set of Playwright features. Every check is written against
+// Chromium's behaviour: run with --chromium to confirm the checks themselves.
+//   node test/playwright-features.mjs [--chromium] [name...]
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const deps = process.env.KITESURF_TEST_DEPS ?? join(process.env.HOME, '.cache/kitesurf-goose-deps');
+const { chromium } = createRequire(deps + '/')('playwright-core');
+const args = process.argv.slice(2);
+const real = args.includes('--chromium');
+const only = args.filter(a => !a.startsWith('--'));
+const temp = await mkdtemp(join(tmpdir(), 'ks-'));
+
+// ------------------------------------------------------------- test site
+const PAGES = {
+  '/': `<!doctype html><title>Home</title><h1>Home</h1><a href=/two id=two>Second page</a> <a href=/two target=_blank id=blank>New tab</a> <a href=#frag id=frag>Fragment</a><p id=frag>Target</p>`,
+  '/two': `<!doctype html><title>Two</title><h1>Two</h1><a href=/>Back home</a>`,
+  '/form': `<!doctype html><title>Form</title><form action=/echo method=post><label>Name <input name=name></label><label>Age <input type=number name=age value=3></label><input type=checkbox name=ok id=ok><label for=ok>Agree</label><input type=radio name=r value=a id=ra><input type=radio name=r value=b id=rb><select name=s id=s><option value=1>One</option><option value=2>Two</option><option value=3>Three</option></select><textarea name=t placeholder="Say something"></textarea><button>Send</button></form>`,
+  '/app': `<!doctype html><title>App</title><style>.box{width:120px;height:80px;background:teal}.hid{display:none}#menu:hover + #tip{display:block}#tip{display:none}</style>
+<nav aria-label=Main><a href=/two>Nav link</a></nav><button id=count onclick="this.textContent=++n">0</button><button id=dis disabled>Disabled</button><button id=late onclick="setTimeout(()=>{const p=document.createElement('p');p.id='arrived';p.textContent='Arrived';document.body.append(p)},200)">Later</button>
+<div id=menu>Menu</div><div id=tip>Tooltip</div><div class=box data-testid=box></div><ul><li>Alpha</li><li>Beta</li><li>Gamma</li></ul><img alt="Logo" width=10 height=10><input placeholder="Search here" title="Search title"><p>Text with <b>bold</b> inside</p><div contenteditable id=ed>edit me</div><table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td>1</td></tr></table>
+<dialog id=dlg>Modal <button onclick="dlg.close()">Close</button></dialog><button id=open onclick="dlg.showModal()">Open dialog</button><details><summary>More</summary><p id=more>Hidden details</p></details><script>let n=0</script>`,
+  '/tall': `<!doctype html><title>Tall</title><body style="margin:0"><div style="height:3000px">top</div><button id=b onclick="this.textContent='hit'">bottom</button><div id=s style="height:100px;overflow:auto"><div style="height:500px">in</div><span id=deep>deep</span></div>`,
+  '/fetch': `<!doctype html><title>Fetch</title><pre id=o></pre><script>fetch('/api',{headers:{'x-a':'1'}}).then(r=>r.json()).then(j=>o.textContent=JSON.stringify(j)).catch(e=>o.textContent='ERR '+e.message)</script>`,
+  '/module': `<!doctype html><title>Module</title><p id=o></p><script type=module>import { hi } from '/m.js'; o.textContent = hi('module');</script>`,
+  '/modules': `<!doctype html><title>Modules</title><script type=importmap>{"imports":{"lib":"/mod/lib.js","pkg/":"/mod/pkg/"}}</script><script>window.log=[];log.push('classic '+(typeof document.currentScript))</script>
+<script type=module>import d, { a as b, inc, n, default as d2 } from 'lib'; import * as ns from './mod/star.js'; import { even } from './mod/even.js'; import data from './mod/data.json' with { type: 'json' }; import { x } from 'pkg/x.js'; import './mod/late.js';
+log.push([d, d2, b, n, Object.keys(ns).join(), even(10), data.v, x, this === undefined, document.currentScript].join('|')); inc(); log.push(n, window.late);
+try { n = 5 } catch (e) { log.push(e.name + ': ' + e.message) }
+const m = await import('./mod/lib.js'); log.push(m.n, m.default, m[Symbol.toStringTag], import.meta.url === location.href, import.meta.resolve('lib') === location.origin + '/mod/lib.js');
+try { await import('./mod/bad.js') } catch (e) { log.push(e.name + ': ' + e.message) }
+try { await import('nowhere') } catch (e) { log.push(e.name) }
+for await (const v of (async function* () { yield 1; yield 2; })()) log.push(v);
+export const { p, q: [r] } = { p: 1, q: [2] }; export default class {} 
+log.push('end'); window.done = true</script>
+<script type=module>import { missing } from './mod/lib.js'; log.push('never')</script><script>import('./mod/fn.js').then(m => log.push('dynamic ' + m.default.name + m.f.name))</script>`,
+  '/frames': `<!doctype html><title>Frames</title><iframe name=f src=/two></iframe>`,
+};
+const MODULES = {
+  '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
+  '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
+  '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
+  '/mod/odd.js': `import { even } from './even.js'; window.cycle = even(0); export function odd(n) { return n !== 0 && even(n - 1); }`,
+  '/mod/data.json': `{"v":"json"}`,
+  '/mod/pkg/x.js': `export { x } from '../../mod/y.js';`,
+  '/mod/y.js': `export const x = 'x';`,
+  '/mod/late.js': `await new Promise(f => setTimeout(f, 30)); window.late = 'waited'; export {};`,
+  '/mod/bad.js': `throw new Error('bad module')`,
+  '/mod/fn.js': `export default function () {} export async function f() {}`,
+};
+const server = createServer(async (q, r) => {
+  const { pathname, searchParams } = new URL(q.url, 'http://x');
+  const body = (await q.setEncoding('utf8').toArray()).join('');
+  const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/api') return send('application/json', JSON.stringify({ a: q.headers['x-a'] ?? null, m: q.method, extra: q.headers['x-extra'] ?? null }));
+  if (pathname === '/echo') return send('text/html', `<title>Echo</title><pre id=o>${q.method} ${q.headers['content-type'] ?? ''}\n${body}</pre>`);
+  if (pathname === '/cookie') return send('text/html', `<title>Cookie</title><pre id=o>${q.headers.cookie ?? ''}</pre>`, 200, { 'set-cookie': ['sid=abc; HttpOnly; Path=/', 'theme=dark; Path=/'] });
+  if (pathname === '/ua') return send('text/plain', q.headers['user-agent']);
+  if (pathname === '/redirect') return send('text/plain', '', 302, { location: '/two' });
+  if (pathname === '/slow') return setTimeout(() => send('text/html', '<title>Slow</title>slow'), Number(searchParams.get('ms') ?? 300));
+  if (pathname === '/file') return send('text/plain', 'file body', 200, { 'content-disposition': 'attachment; filename="report.txt"' });
+  if (pathname === '/m.js') return send('text/javascript', `import { x } from './n.js'; export const hi = s => 'hello ' + s + x;`);
+  if (pathname === '/n.js') return send('text/javascript', `export const x = '!'; export default 5;`);
+  if (MODULES[pathname] !== undefined) return send(pathname.endsWith('.json') ? 'application/json' : 'text/javascript', MODULES[pathname]);
+  if (pathname === '/404') return send('text/html', 'nope', 404);
+  if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
+  send('text/plain', 'missing', 404);
+}).listen(0, '127.0.0.1');
+await new Promise(f => server.once('listening', f));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+// ----------------------------------------------------------------- tests
+const T = {};
+T.navigation = async ({ page }) => {
+  const r = await page.goto(base + '/');
+  assert.equal(r.status(), 200);
+  assert.equal(await page.title(), 'Home');
+  await page.getByRole('link', { name: 'Second page' }).click();
+  await page.waitForURL('**/two');
+  assert.equal(await page.locator('h1').innerText(), 'Two');
+  await page.goBack();
+  assert.equal(page.url(), base + '/');
+  await page.goForward();
+  assert.equal(await page.title(), 'Two');
+  await page.reload();
+  assert.equal(await page.title(), 'Two');
+  await page.goto(base + '/redirect');
+  assert.equal(page.url(), base + '/two');
+  assert.equal((await page.goto(base + '/404')).status(), 404);
+};
+T.fragments = async ({ page }) => {
+  await page.goto(base + '/');
+  await page.click('#frag');
+  assert.equal(page.url(), base + '/#frag');
+  await page.goBack();
+  assert.equal(page.url(), base + '/');
+  await page.evaluate(() => history.pushState({ a: 1 }, '', '/pushed'));
+  assert.equal(page.url(), base + '/pushed');
+  await page.goBack();
+  assert.equal(page.url(), base + '/');
+};
+T.badNavigation = async ({ page }) => {
+  await assert.rejects(page.goto('http://127.0.0.1:1/'), /ERR_(CONNECTION_REFUSED|UNSAFE_PORT|FAILED)/);
+  if (real) await page.waitForURL('chrome-error://**');
+  await page.goto(base + '/two');
+  assert.equal(await page.title(), 'Two');
+};
+T.locators = async ({ page }) => {
+  await page.goto(base + '/app');
+  assert.equal(await page.getByRole('listitem').count(), 3);
+  assert.deepEqual(await page.getByRole('listitem').allTextContents(), ['Alpha', 'Beta', 'Gamma']);
+  assert.equal(await page.getByText('Beta').count(), 1);
+  assert.ok(await page.getByAltText('Logo').isVisible());
+  assert.ok(await page.getByTitle('Search title').isVisible());
+  assert.ok(await page.getByPlaceholder('Search').isEditable());
+  assert.ok(await page.getByTestId('box').isVisible());
+  assert.ok(await page.getByRole('button', { name: 'Disabled' }).isDisabled());
+  assert.equal(await page.locator('li', { hasText: 'amm' }).innerText(), 'Gamma');
+  assert.equal(await page.locator('li').nth(1).textContent(), 'Beta');
+  assert.equal(await page.locator('xpath=//td[2]').innerText(), '1');
+  assert.equal(await page.locator('p:has(b)').innerText(), 'Text with bold inside');
+  assert.equal(await page.getByRole('navigation', { name: 'Main' }).getByRole('link').getAttribute('href'), '/two');
+  assert.equal(await page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'a' }) }).count(), 1);
+  assert.equal(await page.locator('text=/^Al/').textContent(), 'Alpha');
+  assert.ok(await page.locator('#more').isHidden());
+  await page.getByText('More').click();
+  assert.ok(await page.locator('#more').isVisible());
+};
+T.clicks = async ({ page }) => {
+  await page.goto(base + '/app');
+  await page.click('#count');
+  await page.dblclick('#count');
+  assert.equal(await page.textContent('#count'), '3');
+  await page.click('#late');
+  await page.waitForSelector('#arrived');
+  await page.hover('#menu');
+  assert.ok(await page.isVisible('#tip'));
+  await page.mouse.move(700, 500);
+  assert.ok(!(await page.isVisible('#tip')));
+  const b = await page.locator('.box').boundingBox();
+  assert.equal(b.width, 120);
+  assert.equal(b.height, 80);
+  await page.click('#open');
+  assert.ok(await page.locator('#dlg').isVisible());
+  await page.getByRole('button', { name: 'Close' }).click();
+  assert.ok(await page.locator('#dlg').isHidden());
+};
+T.forms = async ({ page }) => {
+  await page.goto(base + '/form');
+  await page.getByLabel('Name').fill('Ada L & co');
+  await page.getByLabel('Name').press('End');
+  await page.keyboard.type('!');
+  await page.getByLabel('Age').fill('42');
+  await page.getByLabel('Agree').check();
+  assert.ok(await page.locator('#ok').isChecked());
+  await page.locator('#rb').check();
+  assert.ok(!(await page.locator('#ra').isChecked()));
+  assert.deepEqual(await page.selectOption('#s', { label: 'Three' }), ['3']);
+  await page.getByPlaceholder('Say something').fill('line one\nline two');
+  assert.equal(await page.inputValue('textarea'), 'line one\nline two');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForURL('**/echo');
+  assert.equal(await page.textContent('#o'), 'POST application/x-www-form-urlencoded\nname=Ada+L+%26+co%21&age=42&ok=on&r=b&s=3&t=line+one%0D%0Aline+two');
+};
+T.keyboard = async ({ page }) => {
+  await page.setContent('<input id=i value="hello world"><textarea id=t></textarea><script>window.k=[];addEventListener("keydown",e=>k.push(e.key+(e.ctrlKey?"^":"")))</script>');
+  await page.focus('#i');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Control+Backspace');
+  assert.equal(await page.inputValue('#i'), 'hello ');
+  await page.keyboard.press('Shift+Home');
+  await page.keyboard.type('Bye');
+  assert.equal(await page.inputValue('#i'), 'Bye');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  assert.equal(await page.inputValue('#i'), '');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 't');
+  await page.keyboard.insertText('né');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('x');
+  assert.equal(await page.inputValue('#t'), 'né\nx');
+  assert.ok((await page.evaluate(() => k)).includes('a^'));
+};
+T.dialogs = async ({ page }) => {
+  await page.goto(base + '/');
+  const seen = [];
+  page.on('dialog', d => { seen.push(d.type() + ':' + d.message()); return d.type() === 'prompt' ? d.accept('typed') : d.type() === 'confirm' ? d.dismiss() : d.accept(); });
+  assert.deepEqual(await page.evaluate(() => [alert('a'), confirm('b'), prompt('c', 'd')]), [undefined, false, 'typed']);
+  assert.deepEqual(seen, ['alert:a', 'confirm:b', 'prompt:c']);
+};
+T.evaluate = async ({ page }) => {
+  await page.goto(base + '/app');
+  assert.equal(await page.evaluate(([a, b]) => a + b, [2, 3]), 5);
+  assert.deepEqual(await page.evaluate(() => ({ d: new Date(0), n: null, u: undefined, a: [1, NaN, -0, Infinity], r: /x/gi })), { d: new Date(0), n: null, u: undefined, a: [1, NaN, -0, Infinity], r: /x/gi });
+  assert.equal(await page.evaluate(async () => { await new Promise(f => setTimeout(f, 20)); return 'later'; }), 'later');
+  await assert.rejects(page.evaluate(() => { throw new TypeError('boom'); }), /TypeError: boom/);
+  const h = await page.evaluateHandle(() => document.querySelector('ul'));
+  assert.equal(await h.evaluate(e => e.children.length), 3);
+  assert.equal(await (await h.$('li')).textContent(), 'Alpha');
+  assert.deepEqual(await page.$$eval('li', l => l.map(e => e.textContent)), ['Alpha', 'Beta', 'Gamma']);
+  await page.exposeFunction('twice', x => x * 2);
+  assert.equal(await page.evaluate(() => twice(21)), 42);
+  await page.waitForFunction(() => new Promise(f => setTimeout(() => f(true), 50)));
+};
+T.events = async ({ page }) => {
+  const logs = [], errors = [];
+  page.on('console', m => logs.push(m.type() + ':' + m.text()));
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/');
+  await page.evaluate(() => { console.log('hi', 1, { a: 2 }); console.error('bad'); setTimeout(() => { throw new Error('oops'); }, 0); Promise.reject(new Error('rejected')); });
+  await page.waitForTimeout(100);
+  assert.deepEqual(logs, ['log:hi 1 {a: 2}', 'error:bad']);
+  assert.deepEqual(errors.sort(), ['oops', 'rejected']);
+};
+T.network = async ({ page }) => {
+  const reqs = [];
+  page.on('request', r => reqs.push(r.method() + ' ' + r.resourceType() + ' ' + new URL(r.url()).pathname));
+  const [res] = await Promise.all([page.waitForResponse('**/api'), page.goto(base + '/fetch')]);
+  assert.deepEqual(await res.json(), { a: '1', m: 'GET', extra: null });
+  await page.waitForFunction(() => document.querySelector('#o').textContent.includes('GET'));
+  assert.deepEqual(reqs, ['GET document /fetch', 'GET fetch /api']);
+  await page.setExtraHTTPHeaders({ 'x-extra': 'E' });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#o').textContent.includes('"extra":"E"'));
+  await page.goto(base + '/slow', { waitUntil: 'networkidle' });
+};
+T.routes = async ({ page }) => {
+  await page.route('**/api', r => r.fulfill({ json: { mocked: true } }));
+  await page.goto(base + '/fetch');
+  await page.waitForFunction(() => document.querySelector('#o').textContent === '{"mocked":true}');
+  await page.unroute('**/api');
+  await page.route('**/api', r => r.abort());
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#o').textContent.startsWith('ERR Failed to fetch'));
+  await page.unroute('**/api');
+  await page.route('**/api', async r => { const x = await r.fetch(); await r.fulfill({ response: x, json: { ...(await x.json()), patched: 1 } }); });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#o').textContent.includes('patched'));
+  await page.route('**/two', r => r.continue({ url: base + '/app' }));
+  await page.goto(base + '/two');
+  assert.equal(await page.title(), 'App');
+};
+T.cookies = async ({ page, context }) => {
+  await page.goto(base + '/cookie');
+  assert.equal(await page.evaluate(() => document.cookie), 'theme=dark');
+  const list = await context.cookies();
+  assert.deepEqual(list.map(c => c.name + c.httpOnly).sort(), ['sidtrue', 'themefalse']);
+  await context.addCookies([{ name: 'mine', value: '1', url: base }]);
+  await page.evaluate(() => { document.cookie = 'js=2'; });
+  await page.reload();
+  assert.equal((await page.textContent('#o')).split('; ').sort().join('; '), 'js=2; mine=1; sid=abc; theme=dark');
+  await context.clearCookies();
+  await page.reload();
+  assert.equal(await page.textContent('#o'), '');
+};
+T.storage = async ({ page, context }) => {
+  await page.goto(base + '/');
+  await page.evaluate(() => { localStorage.setItem('k', 'v'); localStorage.other = 'x'; sessionStorage.s = '1'; });
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => [localStorage.k, localStorage.getItem('other'), sessionStorage.s, localStorage.length]), ['v', 'x', '1', 2]);
+  const state = await context.storageState();
+  assert.equal(state.origins[0]?.localStorage.find(e => e.name === 'k')?.value, 'v');
+  await page.evaluate(() => localStorage.clear());
+};
+T.initScripts = async ({ page }) => {
+  await page.addInitScript(() => { window.early = document.readyState; });
+  await page.addInitScript(v => { window.arg = v; }, { x: 1 });
+  await page.goto(base + '/');
+  assert.deepEqual(await page.evaluate(() => [early, arg.x]), ['loading', 1]);
+};
+T.popups = async ({ page }) => {
+  await page.goto(base + '/');
+  const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('#blank')]);
+  await popup.waitForLoadState();
+  assert.equal(await popup.title(), 'Two');
+  await popup.close();
+  const [w] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('/two'); })]);
+  await w.waitForURL('**/two');
+  await w.close();
+};
+T.files = async ({ page }) => {
+  await page.setContent('<input type=file id=f multiple><pre id=o></pre><script>f.onchange=async()=>{o.textContent=(await Promise.all([...f.files].map(async x=>x.name+":"+await x.text()))).join()}</script>');
+  const path = join(temp, 'up.txt');
+  await writeFile(path, 'upload me');
+  await page.setInputFiles('#f', path);
+  await page.waitForFunction(() => document.querySelector('#o').textContent === 'up.txt:upload me');
+  await page.setInputFiles('#f', [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('A') }]);
+  await page.waitForFunction(() => document.querySelector('#o').textContent === 'a.txt:A');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#f')]);
+  assert.ok(chooser.isMultiple());
+  await chooser.setFiles(path);
+};
+T.downloads = async ({ page }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<a href="${base}/file">get</a>`);
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('a')]);
+  assert.equal(d.suggestedFilename(), 'report.txt');
+  assert.equal(await readFile(await d.path(), 'utf8'), 'file body');
+};
+T.scrolling = async ({ page }) => {
+  await page.goto(base + '/tall');
+  await page.click('#b');
+  assert.equal(await page.textContent('#b'), 'hit');
+  assert.ok((await page.evaluate(() => scrollY)) > 0);
+  await page.locator('#deep').scrollIntoViewIfNeeded();
+  assert.ok((await page.evaluate(() => s.scrollTop)) > 0);
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.mouse.move(100, 100);
+  await page.mouse.wheel(0, 250);
+  await page.waitForFunction(() => scrollY === 250);
+};
+T.screens = async ({ page }) => {
+  await page.setViewportSize({ width: 500, height: 400 });
+  await page.goto(base + '/tall');
+  assert.equal(await page.evaluate(() => innerWidth + 'x' + innerHeight), '500x400');
+  const size = b => [b.readUInt32BE(16), b.readUInt32BE(20)];
+  assert.deepEqual(size(await page.screenshot()), [500, 400]);
+  const full = size(await page.screenshot({ fullPage: true }));
+  assert.equal(full[0], 500);
+  assert.ok(full[1] > 3000);
+  await page.goto(base + '/app');
+  assert.deepEqual(size(await page.locator('.box').screenshot()), [120, 80]);
+  await page.emulateMedia({ colorScheme: 'dark', media: 'print' });
+  assert.deepEqual(await page.evaluate(() => [matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('print').matches]), [true, true]);
+};
+T.pdf = async ({ page }) => {
+  await page.goto(base + '/app');
+  assert.equal((await page.pdf()).subarray(0, 5).toString(), '%PDF-');
+};
+T.contexts = async ({ browser }) => {
+  const a = await browser.newContext({ userAgent: 'My UA', viewport: { width: 300, height: 200 } });
+  const b = await browser.newContext();
+  const p = await a.newPage(), q = await b.newPage();
+  await p.goto(base + '/ua');
+  assert.equal(await p.textContent('body'), 'My UA');
+  assert.equal(await p.evaluate(() => navigator.userAgent + innerWidth), 'My UA300');
+  await p.goto(base + '/cookie');
+  await q.goto(base + '/cookie');
+  assert.equal(await q.textContent('#o'), '');
+  await a.close();
+  await b.close();
+};
+T.modules = async ({ page }) => {
+  await page.goto(base + '/module');
+  await page.waitForFunction(() => document.querySelector('#o').textContent === 'hello module!', null, { timeout: 3000 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/modules');
+  await page.waitForFunction(() => window.done && log.some(x => String(x).startsWith('dynamic')));
+  const log = await page.evaluate(() => [...log, cycle]);
+  const at = log.findIndex(x => String(x).startsWith('dynamic'));
+  assert.deepEqual(log.splice(at, 1), ['dynamic defaultf']);
+  assert.deepEqual(log, ['classic object', '42|42|A|1|a,again,inc,lib,n,own|true|json|x|true|', 2, 'waited', 'TypeError: Assignment to constant variable.', 2, 42, 'Module', true, true, 'Error: bad module', 'TypeError', 1, 2, 'end', true]);
+  assert.deepEqual(errors, ["The requested module './mod/lib.js' does not provide an export named 'missing'"]);
+};
+T.frames = async ({ page }) => {
+  await page.goto(base + '/frames');
+  assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');
+};
+T.aria = async ({ page }) => {
+  await page.goto(base + '/form');
+  assert.match(await page.locator('form').ariaSnapshot(), /textbox "Name"/);
+};
+T.contenteditable = async ({ page }) => {
+  await page.goto(base + '/app');
+  await page.locator('#ed').fill('changed');
+  assert.equal(await page.locator('#ed').innerText(), 'changed');
+  await page.locator('#ed').press('End');
+  await page.keyboard.type(' more');
+  assert.equal(await page.locator('#ed').innerText(), 'changed more');
+};
+T.drag = async ({ page }) => {
+  await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');
+  await page.dragAndDrop('#a', '#b');
+  assert.equal(await page.textContent('#b'), 'payload');
+};
+T.content = async ({ page }) => {
+  await page.setContent('<p class="x">one</p>');
+  assert.equal(await page.content(), '<html><head></head><body><p class="x">one</p></body></html>');
+  await page.addScriptTag({ content: 'window.added = 7' });
+  await page.addStyleTag({ content: 'p{color:rgb(1,2,3)}' });
+  assert.deepEqual(await page.evaluate(() => [added, getComputedStyle(document.querySelector('p')).color]), [7, 'rgb(1, 2, 3)']);
+};
+T.shadow = async ({ page }) => {
+  await page.setContent('<my-el></my-el><script>customElements.define("my-el",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>button{color:red}</style><button>In shadow</button>";this.shadowRoot.querySelector("button").onclick=()=>this.title="clicked"}})</script>');
+  await page.getByRole('button', { name: 'In shadow' }).click();
+  assert.equal(await page.getAttribute('my-el', 'title'), 'clicked');
+};
+
+// ---------------------------------------------------------------- runner
+let browser, host;
+if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+else {
+  host = spawn(process.execPath, [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url)), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const line = await new Promise(f => host.stdout.once('data', d => f(String(d))));
+  browser = await chromium.connectOverCDP(/ws:\S+/.exec(line)[0]);
+}
+let failed = 0;
+for (const [name, run] of Object.entries(T)) {
+  if (only.length && !only.includes(name)) continue;
+  const context = real ? await browser.newContext() : browser.contexts()[0];
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const at = performance.now();
+  let timer;
+  try {
+    await Promise.race([run({ page, context, browser }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
+    console.log(`ok   ${name} (${Math.round(performance.now() - at)} ms)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${(e.stack ?? String(e)).split('\n').slice(0, only.length ? 40 : 9).join('\n     ')}`);
+  }
+  clearTimeout(timer);
+  await Promise.race([real ? context.close() : page.close().then(() => context.clearCookies()), new Promise(f => setTimeout(f, 2000))]).catch(() => {});
+}
+console.log(failed ? `${failed} failed` : 'all passed');
+await Promise.race([browser.close(), new Promise(f => setTimeout(f, 2000))]);
+host?.kill();
+process.exit(failed ? 1 : 0);

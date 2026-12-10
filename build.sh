@@ -17,3 +17,11 @@ tar -xf toolchain/wtime.tar.gz -C toolchain/wtime
 toolchain/wtime/wtime-aot out/utf8_chunks.wasm --backend x64 -o out/utf8_chunks
 "toolchain/$goose/bin/goosew" src/browser.goose --target wasm-direct --wasm-bundled-host --wasm-max-pages 4096 -O2 -o out/kitesurf.wasm
 toolchain/wtime/wtime-aot out/kitesurf.wasm --backend x64 -o out/kitesurf
+# The browser: the engine, what it reads at startup, and its script engine alone.
+for part in ks_engine:ks-engine es_main:es; do
+  "toolchain/$goose/bin/goosew" "src/${part%:*}.goose" --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 1048576 -O2 -o "out/${part#*:}.wasm"
+  toolchain/wtime/wtime-aot "out/${part#*:}.wasm" --backend x64 -o "out/${part#*:}"
+done
+mkdir -p out/assets/fonts
+cp fonts/*.ttf out/assets/fonts/
+cat src/web/*.js > out/assets/web.js
