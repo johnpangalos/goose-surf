@@ -247,3 +247,21 @@ for y in range(32,49):
 assert point(b'<div style="width:4px;text-align:right">Overflow</div>', "Overflow")[0] == 24
 assert point(b'<div style="width:180px;text-align:center">First<span style="text-align:right">Second</span></div>',"First")[0] == 70
 print("Inline line alignment, block inheritance, wraps, resets and exact pixel translation passed")
+
+visibility = Path("fixtures/visibility.html").read_bytes()
+svg = ET.fromstring(run(visibility).stdout)
+texts = {t.text: (int(t.get("x")), int(t.get("y"))) for t in svg.findall("s:text", NS)}
+assert set(texts) == {"VisibleAgain", "ResetVisible", "ShownValue", "AfterPanel"}, texts
+unhidden = ET.fromstring(run(visibility.replace(b"#panel { visibility:hidden;",b"#panel { visibility:visible;")).stdout)
+all_texts = {t.text: (int(t.get("x")),int(t.get("y"))) for t in unhidden.findall("s:text", NS)}
+assert all(all_texts[k] == xy for k,xy in texts.items()), (all_texts,texts)
+assert texts["AfterPanel"][1] > texts["ShownValue"][1]
+rect_colors = {r.get("fill") for r in svg.findall("s:rect", NS)}
+assert {"#ee0033", "#ff66aa"}.isdisjoint(rect_colors) and "#ddeecc" in rect_colors, rect_colors
+pixels = bitmap(visibility)
+assert bytes.fromhex("ff66aa") not in pixels and bytes.fromhex("ee0033") not in pixels
+assert bytes.fromhex("ddeecc")*12 in pixels
+without = ET.fromstring(run(visibility.replace(b"visibility:hidden; border",b"display:none; border")).stdout)
+after = next(t for t in without.findall("s:text", NS) if t.text == "AfterPanel")
+assert int(after.get("y")) < texts["AfterPanel"][1]
+print("Visibility preserves flow and input boxes while omitting hidden text, fills and borders")

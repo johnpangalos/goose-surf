@@ -453,3 +453,11 @@ keeps the existing command cap and checks key release, navigation reset,
 and focus. Focused text fields keep Page Up/Down scrolling; Home/End there
 would move the caret in Chrome, so the fixture rejects those actions until
 it implements caret movement.
+
+### Visibility without layout removal
+
+Trusted fixture CSS separates paint and interaction from geometry for
+`visibility: hidden`, even when a descendant is explicitly visible. The
+native SVG and bitmaps omit the hidden paint; the box model still reports
+dimensions, pointer and Tab skip hidden fields, and session text omits
+hidden text. `visibility: collapse` and table layout remain unsupported.

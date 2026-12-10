@@ -78,6 +78,7 @@ struct Style {
     bold: bool,
     align: i64 = 0,
     nowrap: bool = false,
+    invisible: bool = false,
 }
 
 fn whitespace(c: u8) -> bool { return c == 32 || c == 10 || c == 13 || c == 9 || c == 12; }
@@ -351,6 +352,8 @@ struct Cascade {
     inherited_align: i64 = 0,
     nowrap_rank: i64 = -1,
     inherited_nowrap: bool = false,
+    visibility_rank: i64 = -1,
+    visibility: i64 = -1, // inherit/unset, visible, hidden.
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -938,6 +941,12 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                     c.st.nowrap = c.inherited_nowrap;
                     c.nowrap_rank = rank;
                 }
+            } else if eq(key,"visibility") && rank >= c.visibility_rank {
+                var value = -2;
+                if eq(v,"hidden") { value = 1; }
+                else if eq(v,"visible") || eq(v,"initial") { value = 0; }
+                else if eq(v,"inherit") || eq(v,"unset") { value = -1; }
+                if value != -2 { c.visibility = value; c.visibility_rank = rank; }
             } else if eq(key,"font-weight") && rank >= c.bold_rank {
                 if eq(v,"bold") || eq(v,"700") { c.st.bold = true; c.bold_rank = rank; }
                 else if eq(v,"normal") || eq(v,"400") { c.st.bold = false; c.bold_rank = rank; }
@@ -1158,20 +1167,21 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
     }
     if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
+    if c.visibility >= 0 { c.st.invisible = c.visibility == 1; }
     return c;
 }
-fn paint_input(s: const u8[:], tree: const Node[:], id: i64, nowrap: bool, p: Paint&, paint: PaintOp[>..]&, box: LayoutBox&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
-    if p.x > p.left && !nowrap && p.x+p.pending_space+176 > p.right { new_line(p,16,paint,box); }
+fn paint_input(s: const u8[:], tree: const Node[:], id: i64, st: Style, p: Paint&, paint: PaintOp[>..]&, box: LayoutBox&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
+    if p.x > p.left && !st.nowrap && p.x+p.pending_space+176 > p.right { new_line(p,16,paint,box); }
     p.x += p.pending_space;
     p.pending_space = 0;
     p.space_wrap = false;
     p.can_wrap = false;
     if p.line_first < 0 { p.line_first = paint.len; }
     let top = p.y+p.line_lift-16;
-    paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false},24,176,false,id});
+    paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false,0,false,st.invisible},24,176,false,id});
     var background = 16777215;
     if field_readonly(s,tree,id) { background = 15790320; }
-    paint.push(PaintOp{-1,-1,p.x+1,top+1,Style{0,background,false},22,174,false,id});
+    paint.push(PaintOp{-1,-1,p.x+1,top+1,Style{0,background,false,0,false,st.invisible},22,174,false,id});
     let start = literals.len;
     append_field_value(s,tree[id],edits,field_bytes,field_slot(edits,id),literals);
     // Keep at most 20 glyph cells, without cutting in the middle of UTF-8.
@@ -1186,7 +1196,7 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, nowrap: bool, p: Pa
         cells += 1;
     }
     while literals.len > cursor { literals.pop(); }
-    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y+p.line_lift,Style{16,1513239,false},16,(cells*8),true,id}); }
+    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y+p.line_lift,Style{16,1513239,false,0,false,st.invisible},16,(cells*8),true,id}); }
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
@@ -1278,8 +1288,8 @@ fn layout_inline_raster(bundle: const u8[:], image: RasterRef, p: Paint&, st: St
     let border = Rectangle{p.x+l,p.y+p.line_lift-oh,ow,oh};
     let padding = Rectangle{border.x+b,border.y+b,pw,ph};
     let content = Rectangle{padding.x+spacing.left.value,padding.y+spacing.top.value,w,h};
-    if background >= 0 { inline_fill(paint,border,background); }
-    if b > 0 && border_color != -2 {
+    if !st.invisible && background >= 0 { inline_fill(paint,border,background); }
+    if !st.invisible && b > 0 && border_color != -2 {
         let c = if border_color >= 0 { border_color } else { st.color };
         inline_fill(paint,Rectangle{border.x,border.y,ow,b},c);
         inline_fill(paint,Rectangle{border.x,border.y+oh-b,ow,b},c);
@@ -1424,13 +1434,13 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var background_index = -1;
     var top = block_start-st.size;
     if top < 0 { top = 0; }
-    if is_block && background >= 0 {
+    if is_block && !st.invisible && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
         paint.push(PaintOp{-1,-1,block_left,top,Style{0,background,false},0,box_width,false,-1});
     }
     var border_index = -1;
-    if is_block && border_width > 0 && border_color != -2 {
+    if is_block && !st.invisible && border_width > 0 && border_color != -2 {
         border_index = paint.len;
         var ink = border_color;
         if ink < 0 { ink = st.color; }
@@ -1441,7 +1451,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if plain_input(s,n) {
         flush_word(paint,p,word,box);
         let frame = paint.len;
-        paint_input(s,tree,id,st.nowrap,p,paint,box,literals,edits,field_bytes);
+        paint_input(s,tree,id,st,p,paint,box,literals,edits,field_bytes);
         if box.node == id && !is_block {
             let outer = paint[frame];
             let inner = paint[frame+1];
@@ -1454,7 +1464,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         }
     }
     var button = parent_button;
-    if eq(name,"button") { button = id; }
+    if eq(name,"button") { button = if st.invisible { -1 } else { id }; }
     let text_slot = field_slot(text_edits,id);
     if asset >= 0 {
         if raster_width > 0 && raster_height > 0 {
@@ -1706,6 +1716,7 @@ fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
 fn paint_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], pixels: u8[>..]&) {
     for i in 1440000 { pixels.push(255); }
     for run in paint {
+        if run.style.invisible { continue; }
         if run.start == -2 {
             for dy in run.height {
                 let y = run.y+dy;
@@ -1820,6 +1831,7 @@ fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const 
     if format != 0 { render_bitmap(html,literals[0..],paint[0..],format); return; }
     var svg: u8[>..] = [];
     for run in paint {
+        if run.style.invisible { continue; }
         if run.start < 0 {
             if run.height > 0 {
                 svg.append("<rect x=\"");
@@ -2088,28 +2100,35 @@ fn title_response(html: const u8[:]) {
     write_stdout(value[0..]);
 }
 // Text lookup uses the same display cascade and inert subtree checks as paint.
-recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, selector: const u8[:]) -> i64 {
+recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, selector: const u8[:], invisible: bool = false) -> i64 {
     let n = tree[id];
     if n.kind >= 2 { return -1; }
+    var hidden = invisible;
     if n.kind == 1 {
         let name = s[n.start..n.end];
-        if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,tree,id,Style{16,1513239,false}).display == 0 { return -1; }
-        if match_selector(s,selector,0,selector.len,tree,id) >= 0 { return id; }
+        if n.hidden || skip_rendered_element(name) { return -1; }
+        let c = compute_cascade(s,rules,tree,id,Style{16,1513239,false,0,false,invisible});
+        if c.display == 0 { return -1; }
+        hidden = c.st.invisible;
+        if !hidden && match_selector(s,selector,0,selector.len,tree,id) >= 0 { return id; }
     }
     var child = n.first;
     while child >= 0 {
-        let found = find_rendered(s,tree,rules,child,selector);
+        let found = find_rendered(s,tree,rules,child,selector,hidden);
         if found >= 0 { return found; }
         child = tree[child].next;
     }
     return -1;
 }
-recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&, edits: const FieldEdit[:], bytes: const u8[:]) {
+recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, out: u8[>..]&, space: bool&, edits: const FieldEdit[:], bytes: const u8[:], invisible: bool = false) {
     let n = tree[id];
-    if n.kind >= 2 { append_normalized(s[n.start..n.end],out,space,n.kind == 3); return; }
+    if n.kind >= 2 {
+        if !invisible { append_normalized(s[n.start..n.end],out,space,n.kind == 3); }
+        return;
+    }
     let name = s[n.start..n.end];
     if n.hidden || skip_rendered_element(name) { return; }
-    let c = compute_cascade(s,rules,tree,id,Style{16,1513239,false});
+    let c = compute_cascade(s,rules,tree,id,Style{16,1513239,false,0,false,invisible});
     if c.display == 0 { return; }
     if eq(name,"br") { space = out.len > 0; return; }
     let is_block = block_tag(name,c.display);
@@ -2117,11 +2136,11 @@ recursive fn rendered_text(s: const u8[:], tree: const Node[:], rules: const Rul
     let slot = field_slot(edits,id);
     if slot >= 0 {
         let offset = 192*slot;
-        append_normalized(bytes[offset..offset+edits[slot].len],out,space,true);
+        if !c.st.invisible { append_normalized(bytes[offset..offset+edits[slot].len],out,space,true); }
     } else {
         var child = n.first;
         while child >= 0 {
-            rendered_text(s,tree,rules,child,out,space,edits,bytes);
+            rendered_text(s,tree,rules,child,out,space,edits,bytes,c.st.invisible);
             child = tree[child].next;
         }
     }
@@ -2318,14 +2337,8 @@ fn click_response(html: const u8[:], selector: const u8[:], edits: const FieldEd
         if !is_name(c) || c == 58 { write_stdout("unsupported\n"); return; }
     }
     // Require the one field to be rendered, even if never filled.
-    var p = field;
-    while p > 0 {
-        let item = tree[p];
-        if item.hidden || skip_rendered_element(html[item.start..item.end]) ||
-            compute_cascade(html,rules,tree,p,Style{16,1513239,false}).display == 0 {
-            write_stdout("unsupported\n"); return;
-        }
-        p = item.parent;
+    if !fixture_visible_with_rules(html,tree[0..],rules[0..],field) {
+        write_stdout("unsupported\n"); return;
     }
     var value: u8[>..] = [];
     append_field_value(html,n,edits,bytes,field_slot(edits,field),value);
@@ -3979,20 +3992,23 @@ fn cdp_project(html: const u8[:], tree: Node[>..]&, source: u8[>..]&, rows: cons
         }
     }
 }
-fn cdp_visible_with_rules(html: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64) -> bool {
+fn fixture_visible_with_rules(html: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64) -> bool {
     var p = id;
+    var visibility = -1;
     while p > 0 {
         let item = tree[p];
-        if item.kind != 1 || item.hidden || skip_rendered_element(html[item.start..item.end]) ||
-            compute_cascade(html,rules,tree,p,Style{16,1513239,false}).display == 0 { return false; }
+        if item.kind != 1 || item.hidden || skip_rendered_element(html[item.start..item.end]) { return false; }
+        let c = compute_cascade(html,rules,tree,p,Style{16,1513239,false});
+        if c.display == 0 { return false; }
+        if visibility < 0 && c.visibility >= 0 { visibility = c.visibility; }
         p = item.parent;
     }
-    return true;
+    return visibility != 1;
 }
 fn cdp_fixture_visible(html: const u8[:], tree: const Node[:], id: i64) -> bool {
     var rules: Rule[>..] = [];
     document_styles(html,tree,rules);
-    return cdp_visible_with_rules(html,tree,rules[0..],id);
+    return fixture_visible_with_rules(html,tree,rules[0..],id);
 }
 fn cdp_fixture_click_allowed(html: const u8[:], tree: const Node[:], id: i64, program: const ScriptEdit[:]) -> bool {
     let n = tree[id];
@@ -4214,7 +4230,7 @@ fn cdp_fixture_tab(html: const u8[:], tree: const Node[:], after: i64) -> i64 {
     for id in tree.len {
         let n = tree[id];
         if id > after && n.kind == 1 && (plain_input(html,n) || eq(html[n.start..n.end],"button")) &&
-            !field_disabled(html,tree,id) && cdp_visible_with_rules(html,tree,rules[0..],id) { return id; }
+            !field_disabled(html,tree,id) && fixture_visible_with_rules(html,tree,rules[0..],id) { return id; }
     }
     return -1;
 }
@@ -4326,7 +4342,7 @@ fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64, bundle: const u8[:], images: co
     while i > 0 {
         i -= 1;
         let run = paint[i];
-        if run.start == -1 && run.control < 0 { continue; }
+        if run.style.invisible || (run.start == -1 && run.control < 0) { continue; }
         var top = run.y;
         if run.start >= 0 { top -= run.height*11/14; }
         if x >= run.x && x < run.x+run.width && document_y >= top && document_y < top+run.height {

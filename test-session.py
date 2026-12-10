@@ -257,3 +257,19 @@ for data in [b"bundle 2097153\n", b"bundle 50\nx", b"bundle x\n", b"wrong\n",
     assert b"png " not in result.stdout, data[:50]
 
 print("Live native sessions: navigation, queries, text inputs, local POST intents, exact PNG frames, and bounds passed")
+
+from pathlib import Path
+visibility = Path("fixtures/visibility.html").read_bytes()
+with Client() as c:
+    c.send(bundle([(b"/visibility", visibility)]))
+    assert c.line() == b"ready"
+    c.command(b"open /visibility")
+    c.command(b"text #panel", b"missing")
+    c.frame(b"text .exception", b"text", b"VisibleAgain")
+    c.frame(b"text body", b"text", b"VisibleAgain ResetVisible AfterPanel")
+    c.command(b"fill #hidden-field no", b"missing")
+    c.command(b"fill #shown-field yes")
+    c.frame(b"value #shown-field", b"value", b"yes")
+    c.command(b"quit", b"bye")
+    assert c.p.wait(timeout=5) == 0
+print("Session visible text and fields follow the paint visibility cascade")

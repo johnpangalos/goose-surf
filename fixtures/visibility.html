@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><style>
+#panel { visibility:hidden; border:2px solid #ee0033; background-color:#ff66aa; padding:4px; width:220px; }
+#panel .inherited { visibility:visible; visibility:inherit; }
+#panel .exception { visibility:visible !important; color:blue; background-color:#ddeecc; }
+#panel .reset { visibility:initial; color:blue; }
+#panel .unset { visibility:visible; visibility:unset; }
+</style></head><body>
+<div id="panel">
+  <div class="inherited" style="height:16px">InheritSecret</div>
+  <div class="exception" style="visibility:hidden">VisibleAgain</div>
+  <div class="reset">ResetVisible</div>
+  <div class="unset" style="height:16px">UnsetSecret</div>
+  <input id="hidden-field" value="HiddenValue">
+  <input id="shown-field" style="visibility:visible" value="ShownValue">
+</div>
+<div id="following">AfterPanel</div>
+<div style="display:none"><div class="exception" style="visibility:visible">DisplayNoneSecret</div></div>
+</body></html>

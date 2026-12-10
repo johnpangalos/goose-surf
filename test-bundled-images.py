@@ -226,3 +226,12 @@ rgb = as_rgb(browse(src))
 assert pixel(rgb,25,40) == WHITE and pixel(rgb,26,40) == RED
 assert pixel(rgb,27,41) == BLUE and pixel(rgb,28,42) == RED and pixel(rgb,31,45) == INK
 print("Inline rasters: shared baseline, retroactive lift, wrap and box spacing")
+
+hidden = b'''<div style="visibility:hidden"><img src="/a.ppm"><img
+style="visibility:visible" src="/a.ppm"></div>'''
+src = bundle([page(b"/index.html",hidden), image(b"/a.ppm",pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,24,32) == WHITE and pixel(rgb,24,33) == WHITE
+assert pixel(rgb,24,34) == RED and pixel(rgb,24,35) == BLUE
+assert png_rgb(browse(src,png=True)) == rgb
+print("Visibility retains the hidden raster's space without copying it to the viewport")

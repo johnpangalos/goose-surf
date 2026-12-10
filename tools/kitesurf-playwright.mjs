@@ -6,12 +6,13 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll' || option==='--key-scroll') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll|--key-scroll]');
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll' || option==='--key-scroll' || option==='--visibility') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll|--key-scroll|--visibility]');
+const visibility = option==='--visibility';
 const aligned = option==='--aligned';
 const keyScroll = option==='--key-scroll';
 const scrolled = option==='--scroll' || keyScroll;
-const withImages = option!==undefined && !aligned && !scrolled;
+const withImages = option!==undefined && !aligned && !scrolled && !visibility;
 const scrollStep=640;
 const inlineImages = option==='--inline-images';
 const tileWidth = option==='--images' ? 2 : 4;
@@ -25,7 +26,7 @@ const pinnedHtml = await readFile(new URL('index.html',fixture));
 const tileStyle = inlineImages ? ' style="display:inline;width:4px;height:20px"' :
   option==='--scaled-images' ? ' style="width:4px"' : '';
 const imageTag='<img id="fixture-tile" src="images/tile.ppm"'+tileStyle+'>';
-const html = scrolled ? Buffer.from(pinnedHtml.toString()
+const html = visibility ? await readFile(new URL('fixtures/visibility.html',root)) : scrolled ? Buffer.from(pinnedHtml.toString()
   .replace('<h1>','<div id="spacer" style="height:720px"></div><h1>')
   .replace('</body>','<div style="height:720px"></div></body>')) :
   aligned ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">','<form id="new-todo" style="display:block;width:700px;text-align:right">')) :
@@ -194,7 +195,8 @@ try {
   assert.equal(second.url(),'http://fixture.test/');
   assert.equal(initial.url(),'about:blank');
   const observer=await context.newCDPSession(second);
-  if (keyScroll) await verifyKeyboardScroll(second,observer);
+  if (visibility) await verifyVisibility(second,observer);
+  else if (keyScroll) await verifyKeyboardScroll(second,observer);
   else await verifyBrowserFlow(context, initial, second, observer);
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
@@ -464,4 +466,34 @@ async function verifyBrowserFlow(context, initial, second, observer) {
     (withImages ? ' Bundled RGB pixels and image geometry verified.' : '') +
     (aligned ? ' Right-aligned control geometry and pointer input verified.' : '') +
     (scrolled ? ' Wheel scrolling to click and submit, screenshot/PDF offset, clamps, tab independence, and navigation reset verified.' : ''));
+}
+
+
+async function verifyVisibility(page, observer) {
+  const {root}=await observer.send('DOM.getDocument',{depth:0});
+  async function box(selector) {
+    const {nodeId}=await observer.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    assert(nodeId>0);
+    return (await observer.send('DOM.getBoxModel',{nodeId})).model;
+  }
+  async function value(selector) {
+    const {result}=await observer.send('Runtime.evaluate',{expression:`document.querySelector('${selector}').value`,returnByValue:true});
+    return result.value;
+  }
+  const hidden=await box('#hidden-field');
+  const shown=await box('#shown-field');
+  assert.equal(hidden.width, shown.width);
+  assert.equal(hidden.height, shown.height);
+  assert(shown.border[1] > hidden.border[1], 'hidden input retains width and forces wrapping');
+  await page.mouse.click(hidden.border[0]+5,hidden.border[1]+5);
+  await assert.rejects(page.keyboard.insertText('X'),/No focused editable fixture input/);
+  await page.keyboard.press('Tab');
+  await page.keyboard.insertText('!');
+  assert.equal(await value('#hidden-field'),'HiddenValue');
+  assert.equal(await value('#shown-field'),'ShownValue!');
+  await page.mouse.click(shown.border[0]+5,shown.border[1]+5);
+  await page.keyboard.insertText('?');
+  assert.equal(await value('#shown-field'),'ShownValue!?');
+  await page.close();
+  console.log('Playwright verified hidden input geometry, hidden pointer/Tab exclusion, and restored visibility and interaction on its sibling.');
 }

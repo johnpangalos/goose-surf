@@ -66,6 +66,11 @@ approximate; the renderer does not shape text or split long unbroken words.
 This direct rendering mode does not preserve input SVG, execute scripts, or
 emit live links in images.
 
+`visibility: hidden` keeps boxes in layout without painting them or focusing
+their inputs. Descendants can opt back in with `visible`; `inherit`, `unset`,
+and `initial` follow the cascade. Hidden boxes still have DOM geometry.
+The `--visibility` Playwright smoke covers native pointer and keyboard focus.
+
 ### Try a local browsing session
 
 `./out/kitesurf --browse < session.ks > out/final.ppm` renders the final
