@@ -3437,6 +3437,12 @@ struct CdpTarget {
     runtime_enabled: bool,
     blank_preload: bool,
 }
+struct CdpNodeHandle {
+    serial: i64,
+    generation: i64,
+    owner: i64,
+    node: i64,
+}
 root struct CdpTab {
     tree: Node[>..],
     source: u8[>..],
@@ -3457,6 +3463,8 @@ root struct CdpTab {
     pdf_bytes: u8[>..],
     pdf_cursor: i64,
     pdf_serial: i64,
+    handles: CdpNodeHandle[>..],
+    handle_serial: i64,
 }
 fn cdp_clear_tab(tab: CdpTab&) {
     tab.tree.clear();
@@ -3475,6 +3483,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.dom_base = 0;
     tab.focused = -1;
     tab.pressed = 0;
+    tab.handles.clear();
     cdp_clear_pdf(tab);
 }
 fn cdp_target(serial: i64) -> CdpTarget {
@@ -3822,6 +3831,50 @@ fn cdp_pdf_stream(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:
     if end == tab.pdf_bytes.len { write_stdout("\",\"eof\":true}}\n"); }
     else { write_stdout("\",\"eof\":false}}\n"); }
 }
+fn cdp_handle_name(handle: CdpNodeHandle, out: u8[>..]&) {
+    cdp_identifier(out,"node-",handle.generation);
+    out.push(45);
+    number(out,handle.serial);
+}
+fn cdp_handle_slot(tab: CdpTab&, owner: i64, params: const u8[:], field: CdpField) -> i64 {
+    var name: u8[>..] = [];
+    if !cdp_string(params,field,name) || name.len > 64 { return -1; }
+    var expected: u8[>..] = [];
+    for i in tab.handles.len {
+        let handle = tab.handles[i];
+        if handle.owner != owner || handle.generation != tab.dom_base { continue; }
+        expected.clear();
+        cdp_handle_name(handle,expected);
+        if exact(name[0..],expected[0..]) { return i; }
+    }
+    return -1;
+}
+fn cdp_drop_handles(tab: CdpTab&, owner: i64) {
+    for i in tab.handles.len {
+        if tab.handles[i].owner == owner { tab.handles[i].owner = 0; }
+    }
+}
+fn cdp_resolve_node(id: i64, sess: const u8[:], tab: CdpTab&, owner: i64, node: i64) {
+    var mine = 0;
+    var free = -1;
+    for i in tab.handles.len {
+        let handle = tab.handles[i];
+        if handle.owner == 0 || handle.generation != tab.dom_base { free = i; }
+        else if handle.owner == owner { mine += 1; }
+    }
+    if mine >= 8 { cdp_error(id,sess,32000,"Fixture node handle limit"); return; }
+    tab.handle_serial += 1;
+    let handle = CdpNodeHandle{tab.handle_serial,tab.dom_base,owner,node};
+    if free < 0 { tab.handles.push(handle); }
+    else { tab.handles[free] = handle; }
+    var name: u8[>..] = [];
+    cdp_handle_name(handle,name);
+    var out: u8[>..] = [];
+    out.append("{\"object\":{\"type\":\"object\",\"subtype\":\"node\",\"objectId\":");
+    fixture_quote(out,name[0..]);
+    out.append("}}");
+    cdp_ok(id,sess,out[0..]);
+}
 fn cdp_quad(out: u8[>..]&, rect: Rectangle) {
     let x = rect.x;
     let y = rect.y;
@@ -3863,7 +3916,7 @@ fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64) {
 }
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
-    scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
+    scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool, owner: i64) {
     if observer {
         if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
             // Detaching a Playwright observer must not resume the control session.
@@ -3872,6 +3925,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
              exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") || exact(m,"DOM.getBoxModel") ||
+             exact(m,"DOM.resolveNode") || exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") ||
              exact(m,"Page.captureScreenshot") || exact(m,"Page.printToPDF") || exact(m,"Page.getFrameTree") ||
              (tabs && exact(m,"Runtime.evaluate"))) {
             cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
@@ -4091,15 +4145,39 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         cdp_dom_node(tab.source[0..],tab.tree[0..],node,tab.dom_base,depth,result);
         result.push(125);
         cdp_ok(id,sess,result[0..]);
-    } else if exact(m,"DOM.getBoxModel") {
+    } else if exact(m,"DOM.resolveNode") || exact(m,"DOM.getBoxModel") {
         if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
         let raw_node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"));
-        if pf.len != 1 || raw_node <= 0 { cdp_error(id,sess,32602,"Only a fixture nodeId is supported"); return; }
-        let node = raw_node-tab.dom_base-1;
+        let object = cdp_field(pf,pn,"objectId");
+        var node = raw_node-tab.dom_base-1;
+        if pf.len != 1 || (raw_node <= 0 && (exact(m,"DOM.resolveNode") || object.start < 0)) {
+            cdp_error(id,sess,32602,"Unsupported fixture node parameters"); return;
+        }
+        if object.start >= 0 {
+            let at = cdp_handle_slot(tab,owner,params,object);
+            if at < 0 { cdp_error(id,sess,32000,"Unknown fixture node handle"); return; }
+            node = tab.handles[at].node;
+        }
         if node <= 0 || node >= tab.tree.len || tab.tree[node].kind != 1 {
             cdp_error(id,sess,32000,"Unknown fixture node"); return;
         }
-        cdp_box_model(id,sess,tab,node);
+        if exact(m,"DOM.resolveNode") { cdp_resolve_node(id,sess,tab,owner,node); }
+        else { cdp_box_model(id,sess,tab,node); }
+    } else if exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") {
+        let object = cdp_field(pf,pn,"objectId");
+        if pf.len != 1 || object.start < 0 { cdp_error(id,sess,32602,"Only a fixture objectId is supported"); return; }
+        let at = cdp_handle_slot(tab,owner,params,object);
+        if at < 0 { cdp_error(id,sess,32000,"Unknown fixture node handle"); return; }
+        if exact(m,"Runtime.releaseObject") {
+            tab.handles[at].owner = 0;
+            cdp_ok(id,sess,"{}");
+        } else {
+            var out: u8[>..] = [];
+            out.append("{\"nodeId\":");
+            number(out,tab.dom_base+tab.handles[at].node+1);
+            out.push(125);
+            cdp_ok(id,sess,out[0..]);
+        }
     } else if exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") {
         if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
         let node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"))-tab.dom_base-1;
@@ -4251,8 +4329,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         page = pages[0];
     }
 
-    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0};
-    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0};
+    var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0,[],0};
+    var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0,[],0};
     var targets: CdpTarget[>..] = [];
     var next = 0;
     targets.push(cdp_target(0));
@@ -4323,13 +4401,15 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
         let m = method[0..];
 
         if slot >= 0 {
+            var owner = targets[slot].serial+1;
+            if observer { owner = -inspectors[slot]; }
             if slot == 0 {
                 first.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
                 next_ticket = first.request.next_id;
             } else {
                 second.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
                 next_ticket = second.request.next_id;
             }
             continue;
@@ -4359,6 +4439,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
                 }
                 if found < 0 { cdp_error(id,sess,32001,"Unknown fixture observer"); continue; }
                 cdp_inspector_detached(inspectors[found]);
+                if found == 0 { cdp_drop_handles(first,-inspectors[found]); }
+                else { cdp_drop_handles(second,-inspectors[found]); }
                 inspectors[found] = 0;
                 cdp_ok(id,sess,"{}");
             } else { cdp_error(id,sess,32601,"Unsupported fixture observer method"); }

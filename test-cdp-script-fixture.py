@@ -566,3 +566,61 @@ with Fixture(source=padded) as c:
     c.call("DOM.getBoxModel",{"nodeId":node},code=-32000)
     c.close()
 print("CDP box geometry matches painted layout with padding, hidden nodes, and navigation invalidation")
+
+# A handle owns no general JS object, cannot cross a session or tab, has a
+# live per-session cap, and is invalidated on release and projection changes.
+with Fixture(source=padded, tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":False,"flatten":True})
+    p1 = c.event("Target.attachedToTarget", None)["params"]
+    assert c.response() == {}
+    c.sess = p1["sessionId"]
+    c.call("DOM.enable")
+    c.navigate()
+    node, = c.query("#pad-wrap")
+    c.call("DOM.resolveNode",{"nodeId":node,"executionContextId":123},code=-32602)
+    handles = [c.call("DOM.resolveNode", {"nodeId":node})["object"] for _ in range(8)]
+    ids = [h["objectId"] for h in handles]
+    assert len(set(ids)) == 8
+    assert all(h["type"] == "object" and h["subtype"] == "node" for h in handles)
+    c.call("DOM.resolveNode",{"nodeId":node},code=-32000)
+    model = c.call("DOM.getBoxModel",{"nodeId":node})
+    assert c.call("DOM.getBoxModel",{"objectId":ids[0]}) == model
+    assert c.call("DOM.requestNode",{"objectId":ids[0]}) == {"nodeId":node}
+    c.call("Runtime.releaseObject",{"objectId":ids[0]})
+    c.call("DOM.requestNode",{"objectId":ids[0]},code=-32000)
+    reused = c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"]
+    assert reused not in ids
+    c.sess = None
+    browser_observer = c.call("Target.attachToBrowserTarget")["sessionId"]
+    c.sess = browser_observer
+    inspector = c.call("Target.attachToTarget",{"targetId":p1["targetInfo"]["targetId"],"flatten":True})["sessionId"]
+    c.sess = inspector
+    c.call("DOM.requestNode",{"objectId":reused},code=-32000)
+    observer_ids = [c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"] for _ in range(8)]
+    assert c.call("DOM.requestNode",{"objectId":observer_ids[0]}) == {"nodeId":node}
+    c.sess = p1["sessionId"]
+    c.call("Runtime.releaseObject",{"objectId":observer_ids[0]},code=-32000)
+    c.sess = browser_observer
+    c.issue("Target.detachFromTarget",{"sessionId":inspector})
+    c.event("Target.detachedFromTarget")
+    assert c.response() == {}
+    c.sess = c.call("Target.attachToTarget",{"targetId":p1["targetInfo"]["targetId"],"flatten":True})["sessionId"]
+    c.call("DOM.requestNode",{"objectId":observer_ids[0]},code=-32000)
+    fresh = c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"]
+    assert fresh not in observer_ids
+    c.sess = None
+    c.issue("Target.createTarget",{"url":"about:blank"})
+    p2 = c.event("Target.attachedToTarget", None)["params"]
+    assert c.response()["targetId"] == p2["targetInfo"]["targetId"]
+    c.sess = p2["sessionId"]
+    c.call("DOM.enable")
+    c.navigate()
+    c.call("DOM.requestNode",{"objectId":reused},code=-32000)
+    c.sess = p1["sessionId"]
+    c.navigate()
+    for stale in (reused,fresh,ids[1]):
+        c.call("DOM.requestNode",{"objectId":stale},code=-32000)
+    node, = c.query("#pad-wrap")
+    assert c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"] != reused
+    c.close()
+print("Fixture node handles enforce lifetime, capacity, session ownership and tab independence")

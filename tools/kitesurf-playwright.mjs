@@ -168,7 +168,11 @@ try {
   assert.equal(expected.status,0,expected.stderr?.toString());
   assert.deepEqual(Buffer.from(data,'base64'),expected.stdout,'inspected tab screenshot differs from independent static render');
   await assert.rejects(second.keyboard.insertText('Unfocused'),/No focused editable fixture input/);
-  const {model:box}=await observer.send('DOM.getBoxModel',{nodeId:title});
+  const {object:handle}=await observer.send('DOM.resolveNode',{nodeId:title});
+  assert.equal(handle.subtype,'node');
+  const {model:box}=await observer.send('DOM.getBoxModel',{objectId:handle.objectId});
+  assert.deepEqual(await observer.send('DOM.requestNode',{objectId:handle.objectId}),{nodeId:title});
+  await observer.send('Runtime.releaseObject',{objectId:handle.objectId});
   assert.deepEqual(box.border,[96,78,272,78,272,102,96,102]);
   assert.deepEqual([box.width,box.height],[176,24]);
   await second.mouse.click(box.border[0]+4,box.border[1]+6);

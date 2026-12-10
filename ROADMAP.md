@@ -286,3 +286,16 @@ the fixture origin; text-input geometry is the renderer's own painted
 rectangle. Unmodified Playwright uses the returned input rectangle to
 focus and submit a todo over its ordinary mouse and keyboard APIs.
 No general JS DOM geometry, remote object IDs, or full CSS box model.
+
+### Bounded node handles
+
+`DOM.resolveNode` issues an opaque element handle in the current
+session and document snapshot. `DOM.requestNode` maps it back to a
+node ID; `DOM.getBoxModel` accepts it directly. `Runtime.releaseObject`
+invalidates it, and each session is limited to eight live handles.
+Reloads and projected DOM changes invalidate old handles; an observer
+detach cannot transfer its handles to a replacement. No backend IDs,
+group aliases, cross-session sharing, JavaScript values, method calls,
+or arbitrary execution. Chrome reference verifies real protocol
+round trips; actual Playwright uses the handle to locate the input
+before clicking, releases it, and completes the offline todo fixture.

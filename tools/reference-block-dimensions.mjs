@@ -77,9 +77,16 @@ try {
     const {model} = await cdp.send('DOM.getBoxModel',{nodeId});
     assert.deepEqual(model,{content:quad(...inner),padding:quad(...outer),border:quad(...outer),
       margin:quad(...outer),width:outer[2],height:outer[3]});
+    const {object} = await cdp.send('DOM.resolveNode',{nodeId});
+    assert.equal(object.type,'object');
+    assert.equal(object.subtype,'node');
+    assert.deepEqual(await cdp.send('DOM.requestNode',{objectId:object.objectId}),{nodeId});
+    assert.deepEqual(await cdp.send('DOM.getBoxModel',{objectId:object.objectId}),{model});
+    await cdp.send('Runtime.releaseObject',{objectId:object.objectId});
+    await assert.rejects(cdp.send('DOM.getBoxModel',{objectId:object.objectId}));
   }
   await cdp.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, and four CDP box models.');
+  console.log('Chrome matched ten block rectangles, two wrap cases, and four CDP node-handle and box-model round trips.');
 } finally {
   await browser.close();
 }
