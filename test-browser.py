@@ -190,3 +190,21 @@ assert paints == {
     "EmptyKey": ("#171717","16"), "Unmatched": ("#171717","16"),
 }, paints
 print("Attribute-value operators also control actual CSS paint and cascade")
+
+alignment = Path("fixtures/text-alignment.html").read_bytes()
+runs = {t.text: (int(t.get("x")), int(t.get("y"))) for t in check(alignment)}
+assert runs == {
+    "Start": (34,58), "Center": (134,102), "Right": (242,146),
+    "FirstSecond": (62,190), "ThirdWord": (78,214), "Fourth": (102,238),
+    "Inherited": (58,282), "Override": (34,306),
+}, runs
+normal = bitmap(b'<div style="width:160px">Start</div>')
+center = bitmap(b'<div style="width:160px;text-align:center">Start</div>')
+for x0, x1 in ((24,84), (184,200)):
+    for y in range(32,49):
+        assert center[3*(800*y+x0):3*(800*y+x1)] == bytes([255])*(3*(x1-x0))
+for y in range(32,49):
+    assert normal[3*(800*y+24):3*(800*y+64)] == center[3*(800*y+84):3*(800*y+124)]
+assert point(b'<div style="width:4px;text-align:right">Overflow</div>', "Overflow")[0] == 24
+assert point(b'<div style="width:180px;text-align:center">First<span style="text-align:right">Second</span></div>',"First")[0] == 70
+print("Inline line alignment, block inheritance, wraps, resets and exact pixel translation passed")

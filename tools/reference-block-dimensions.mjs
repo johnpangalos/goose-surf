@@ -186,6 +186,30 @@ try {
   assert.equal(inlineRects[3].x,0);
   assert(inlineRects[3].y>inlineRects[2].y);
   console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, six size-limit models, four replaced-image rectangles, and inline raster baseline and wrap relationships.');
+  await page.setContent(await readFile(new URL('../fixtures/text-alignment.html',import.meta.url),'utf8'));
+  const alignment = await page.evaluate(() => {
+    const groups = [
+      ['start','Start','left'], ['center','Center','center'], ['right','Right','right'],
+      ['lines','FirstSecond','right'], ['lines','ThirdWord','right'], ['lines','Fourth','right'],
+      ['inherited','Inherited','center'], ['override','Override','left'],
+    ];
+    return groups.map(([id,word,edge]) => {
+      const box = document.getElementById(id);
+      const text = [...box.childNodes].find(n => n.nodeType===3 && n.data.includes(word));
+      const from = text.data.indexOf(word);
+      const range = document.createRange();
+      range.setStart(text,from);range.setEnd(text,from+word.length);
+      const r=range.getBoundingClientRect(), b=box.getBoundingClientRect(), css=getComputedStyle(box);
+      const left=b.left+parseFloat(css.borderLeftWidth)+parseFloat(css.paddingLeft);
+      const right=b.right-parseFloat(css.borderRightWidth)-parseFloat(css.paddingRight);
+      const gap=edge==='left'?r.left-left:edge==='right'?right-r.right:((right+left)-(r.right+r.left))/2;
+      return [word,gap,r.top];
+    });
+  });
+  assert(alignment.every(([,gap])=>Math.abs(gap)<1), JSON.stringify(alignment));
+  assert.equal(alignment[4][2]-alignment[3][2],24);
+  assert.equal(alignment[5][2]-alignment[4][2],24);
+  console.log('Chrome reference matched 8 line alignment relationships, including wrap, explicit breaks and inheritance.');
 } finally {
   await browser.close();
 }

@@ -1,0 +1,13 @@
+<!doctype html>
+<style>
+  body { margin: 0; font: 16px/24px monospace }
+  .card { width: 248px; padding: 8px; border: 2px solid #502842; background-color: #fff0f8 }
+  #start { text-align: start }
+  #center { text-align: center; background-color: #fff9db }
+  #right { text-align: right; background-color: #ebf8ff }
+  #lines { width: 116px; text-align: end }
+  #nested { width: 120px; text-align: center }
+  #nested > div { width: 120px; font-size: 16px }
+  #override { text-align: initial !important }
+</style>
+<body><div class="card" id="start">Start</div><div class="card" id="center">Center</div><div class="card" id="right">Right</div><div class="card" id="lines">FirstSecond ThirdWord<br>Fourth</div><div class="card" id="nested"><div id="inherited" style="text-align:inherit">Inherited</div><div id="override" style="text-align:right">Override</div></div></body>

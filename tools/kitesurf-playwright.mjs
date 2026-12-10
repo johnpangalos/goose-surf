@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images]');
-const withImages = option!==undefined;
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned]');
+const aligned = option==='--aligned';
+const withImages = option!==undefined && !aligned;
 const inlineImages = option==='--inline-images';
 const tileWidth = option==='--images' ? 2 : 4;
 const tileHeight = inlineImages ? 20 : tileWidth;
@@ -21,7 +22,8 @@ const pinnedHtml = await readFile(new URL('index.html',fixture));
 const tileStyle = inlineImages ? ' style="display:inline;width:4px;height:20px"' :
   option==='--scaled-images' ? ' style="width:4px"' : '';
 const imageTag='<img id="fixture-tile" src="images/tile.ppm"'+tileStyle+'>';
-const html = !withImages ? pinnedHtml : Buffer.from(inlineImages ?
+const html = aligned ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">','<form id="new-todo" style="display:block;width:700px;text-align:right">')) :
+  !withImages ? pinnedHtml : Buffer.from(inlineImages ?
   pinnedHtml.toString().replace('<button type="submit">',' '+imageTag+' <button type="submit">') :
   pinnedHtml.toString().replace('<form id="new-todo">',imageTag+'<form id="new-todo">'));
 const rgbTile = Buffer.from([255,0,0,0,255,0,0,0,255,12,10,128]);
@@ -201,7 +203,13 @@ try {
   assert.deepEqual(await observer.send('DOM.requestNode',{objectId:handle.objectId}),{nodeId:title});
   await observer.send('Runtime.releaseObject',{objectId:handle.objectId});
   const inputY=78+(inlineImages ? 4 : withImages ? tileHeight : 0);
-  assert.deepEqual(box.border,[96,inputY,272,inputY,272,inputY+24,96,inputY+24]);
+  const x = aligned ? 516 : 96;
+  assert.deepEqual(box.border,[x,inputY,x+176,inputY,x+176,inputY+24,x,inputY+24]);
+  if (aligned) {
+    // The old left-aligned coordinates no longer hit the control.
+    await second.mouse.click(100,inputY+6);
+    await assert.rejects(second.keyboard.insertText('Old target'),/No focused editable fixture input/);
+  }
   let tileBox;
   if (withImages) {
     const {nodeId}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'#fixture-tile'});
@@ -352,7 +360,8 @@ try {
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
   console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.' +
-    (withImages ? ' Bundled RGB pixels and image geometry verified.' : ''));
+    (withImages ? ' Bundled RGB pixels and image geometry verified.' : '') +
+    (aligned ? ' Right-aligned control geometry and pointer input verified.' : ''));
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;

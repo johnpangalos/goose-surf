@@ -401,3 +401,14 @@ offline Playwright run clicks an input lifted by the image and verifies
 PNG and PDF capture. Chrome comparison checks baseline and wrap
 relationships, not exact font ascent or line spacing. Default bundled
 placement is still block in this subset; no external resources are enabled.
+
+### Offline block text alignment
+
+Normal-flow blocks support left/start, center, and right/end in the
+left-to-right renderer. Completed fitting lines are positioned inside
+the content box after wrapping; nested blocks inherit alignment unless
+overridden, and `initial` resets it. Alignment does not move the block
+background or alter wrapping width. Oversized lines keep their left edge.
+Text, inline images and controls use the same paint translation, including
+queried control geometry and actual pointer input. No RTL, justification
+or browser-exact font metrics. Chrome checks compare alignment relationships.

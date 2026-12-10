@@ -23,6 +23,13 @@ python3 test-session.py
 python3 test-png.py
 ```
 
+Try the aligned-text and bundled-image demos after building:
+
+```sh
+./out/kitesurf --png < fixtures/text-alignment.html > out/text-alignment.png
+python3 tools/bundled-image-demo.py | ./out/kitesurf --browse-png > out/bundled-images.png
+```
+
 The renderer parses a bounded subset of local HTML and lays it out once.
 Both output modes consume the same positioned text runs. SVG delegates
 glyph drawing to its viewer. The PNG and PPM modes draw directly into an 800 × 600
@@ -35,8 +42,10 @@ basic block and inline layout, headings, bold, a small entity set,
 and local author CSS from `<style>` and inline styles. The stylesheet
 subset supports tag, universal, class and ID selectors, same-element
 compounds, descendant and direct-child combinators (up to eight compounds
-per selector), and comma-separated lists. Color, font size and font weight
-inherit; display supports none, inline and block. The cascade compares
+per selector), attribute presence and value operators, and comma-separated
+lists. Color, font size and font weight inherit; supported normal-flow
+blocks also inherit left/start, center, and right/end text alignment.
+Display supports none, inline and block. The cascade compares
 importance, specificity and source order per property. Nonempty block boxes
 can paint a non-inherited `background-color` in SVG, PPM and PNG, before
 their contents. Blocks support integer pixel padding, width, height, and
@@ -50,7 +59,8 @@ sibling combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are
 approximate; the renderer does not shape text or split long unbroken words.
-The engine does not preserve input SVG, execute scripts, or emit live links in images.
+This direct rendering mode does not preserve input SVG, execute scripts, or
+emit live links in images.
 
 ### Try a local browsing session
 
@@ -74,11 +84,14 @@ screenshots byte-for-byte against direct rendering.
 
 - Spec-compatible HTML tree construction, external stylesheet loading,
   full CSS selectors and layout (tables, flex and grid), text shaping,
-  images, scrolling, and general-purpose raster painting.
-- HTTP navigation, origins and policy, cookies, fetch/networking, and a
-  browser-grade isolation model.
-- JavaScript, DOM APIs, events, and either a CDP/Playwright-compatible
-  headless API or an interactive UI.
+  general image formats beyond bundled PPM, scrolling, and general-purpose raster painting.
+- HTTP navigation, origins and policy, cookies, external fetch/networking,
+  and a browser-grade isolation model.
+- General JavaScript, a complete DOM/event model, and an interactive UI.
+  A bounded offline API already runs the pinned todo fixture through real
+  Playwright over private pipes, including PNG and PDF capture. It does not
+  provide WebSocket CDP, general Playwright locators, or an unchanged pass
+  of the upstream browser suite.
 
 This is not a drop-in Kitesurf replacement and is not for untrusted pages.
 Use local trusted fixtures only. See [the roadmap](ROADMAP.md) for what
