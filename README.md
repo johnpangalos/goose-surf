@@ -342,12 +342,15 @@ DOM queries and screenshot capture see the same changed page. No commands
 make network requests or evaluate arbitrary JavaScript. Run
 `python3 test-cdp-script-fixture.py` for the unchanged upstream todo app,
 delayed broker replies, control actions and byte-identical native PNGs.
-In the two-tab adapter, bounded integer-pixel vertical wheel input scrolls
-the loaded root independently in each tab. `Page.getLayoutMetrics` reports the
+In the two-tab adapter, bounded integer-pixel vertical wheel input and
+Page Up/Down, Home, and End scroll the loaded root independently in each tab.
+Home/End in a focused text input are rejected rather than scrolling the root;
+text caret movement and smooth scrolling are not supported. `Page.getLayoutMetrics` reports the
 offset; box quads, pointer coordinates, PNGs, and viewport PDFs use the
 current viewport. A new navigation resets it. Nested scrolling, horizontal
 scroll, wheel listeners and full-page snapshots are not supported. Run the
-Playwright smoke with `--scroll` to wheel to a below-fold form and submit it.
+Playwright smoke with `--scroll` to wheel to a below-fold form and submit it, or
+`--key-scroll` to check keyboard scrolling and focused text inputs.
 
 The opt-in `--cdp-tabs-fixture` uses the same bundle, with one pre-existing
 blank tab and room for one more. Browser auto-attach connects the default tab

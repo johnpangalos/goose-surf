@@ -446,3 +446,10 @@ uniform no-wrap content, including styled fragments and supported inline
 images and fields. This is not a full CSS Text implementation: preformatted
 modes, Unicode line breaking, and exact mixed-mode line breaking are out of
 scope. The block-dimensions Chrome reference includes six text layout cases.
+
+The same two-tab adapter handles Page Up/Down (525 pixels in its 600-pixel
+viewport) and Home/End (root start/end). The separate `--key-scroll` smoke
+keeps the existing command cap and checks key release, navigation reset,
+and focus. Focused text fields keep Page Up/Down scrolling; Home/End there
+would move the caret in Chrome, so the fixture rejects those actions until
+it implements caret movement.

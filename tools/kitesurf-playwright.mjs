@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll]');
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll' || option==='--key-scroll') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll|--key-scroll]');
 const aligned = option==='--aligned';
-const scrolled = option==='--scroll';
+const keyScroll = option==='--key-scroll';
+const scrolled = option==='--scroll' || keyScroll;
 const withImages = option!==undefined && !aligned && !scrolled;
 const scrollStep=640;
 const inlineImages = option==='--inline-images';
@@ -193,6 +194,68 @@ try {
   assert.equal(second.url(),'http://fixture.test/');
   assert.equal(initial.url(),'about:blank');
   const observer=await context.newCDPSession(second);
+  if (keyScroll) await verifyKeyboardScroll(second,observer);
+  else await verifyBrowserFlow(context, initial, second, observer);
+} catch (error) {
+  console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
+  throw error;
+} finally {
+  if (broker && broker.api.exitCode===null && broker.api.signalCode===null) broker.api.kill();
+  if(browser) await browser.close().catch(()=>{});
+  protocol.close();
+  const status=await exited;
+  clearTimeout(watchdog);
+  if (fault) throw fault;
+  if (status.code!==0) throw new Error(`native child exited: ${JSON.stringify(status)} ${stderr}`);
+}
+
+async function verifyKeyboardScroll(second, observer) {
+  const metrics=()=>observer.send('Page.getLayoutMetrics');
+  const before=await metrics();
+  const maximum=before.cssContentSize.height-600;
+  assert(maximum>=scrollStep);
+  assert.equal(before.cssLayoutViewport.pageY,0);
+  await second.keyboard.down('PageDown');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,525);
+  await second.keyboard.up('PageDown');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,525,'keyUp scrolled again');
+  await second.keyboard.press('PageDown');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,Math.min(1050,maximum));
+  await second.keyboard.press('PageUp');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,Math.min(1050,maximum)-525);
+  await second.keyboard.press('End');
+  assert.equal((await metrics()).cssVisualViewport.pageY,maximum);
+  await second.keyboard.press('Home');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,0);
+  await second.keyboard.press('PageUp');
+  assert.equal((await metrics()).cssLayoutViewport.pageY,0);
+  await second.keyboard.press('PageDown');
+  await second.mouse.move(100,84);
+  await second.mouse.wheel(0,scrollStep-525);
+  await second.mouse.click(100,164);
+  await second.keyboard.insertText('Focused field');
+  const pos = async()=> (await observer.send('Page.getLayoutMetrics')).cssLayoutViewport.pageY;
+  for (const key of ['Home','End']) {
+    await assert.rejects(second.keyboard.down(key),/Fixture text caret movement is not supported/);
+    await second.keyboard.up(key);
+    assert.equal(await pos(),scrollStep);
+  }
+  await second.keyboard.press('PageUp');
+  assert.equal(await pos(),scrollStep-525);
+  await second.keyboard.press('PageDown');
+  assert.equal(await pos(),scrollStep);
+  await second.keyboard.insertText(' remains focused');
+  const {result}=await observer.send('Runtime.evaluate',{expression:"document.querySelector('#title').value",returnByValue:true});
+  assert.equal(result.value,'Focused field remains focused');
+  await second.goto('http://fixture.test/',{timeout:5000});
+  assert.equal(await pos(),0);
+  assert(errors.every(({method,code})=>code===-32601 &&
+    ['Page.createIsolatedWorld','Input.dispatchKeyEvent'].includes(method)));
+  await second.close();
+  console.log('Playwright verified Page Up/Down, Home/End clamps, keyUp, focused-field handling, and navigation reset.');
+}
+
+async function verifyBrowserFlow(context, initial, second, observer) {
   const {root:document}=await observer.send('DOM.getDocument',{depth:0});
   assert.equal(document.nodeName,'#document');
   const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'form#new-todo > input[name=title]'});
@@ -400,16 +463,5 @@ try {
   console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and submission, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.' +
     (withImages ? ' Bundled RGB pixels and image geometry verified.' : '') +
     (aligned ? ' Right-aligned control geometry and pointer input verified.' : '') +
-    (scrolled ? ' Actual wheel-to-click-to-submit, screenshot/PDF offset, clamps, tab independence, and navigation reset verified.' : ''));
-} catch (error) {
-  console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
-  throw error;
-} finally {
-  if (broker && broker.api.exitCode===null && broker.api.signalCode===null) broker.api.kill();
-  if(browser) await browser.close().catch(()=>{});
-  protocol.close();
-  const status=await exited;
-  clearTimeout(watchdog);
-  if (fault) throw fault;
-  if (status.code!==0) throw new Error(`native child exited: ${JSON.stringify(status)} ${stderr}`);
+    (scrolled ? ' Wheel scrolling to click and submit, screenshot/PDF offset, clamps, tab independence, and navigation reset verified.' : ''));
 }

@@ -4224,6 +4224,10 @@ fn cdp_fixture_key(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
     var vk = 0;
     if cdp_equal(params,key,"Tab") { name = "Tab"; vk = 9; }
     else if cdp_equal(params,key,"Enter") { name = "Enter"; vk = 13; }
+    else if cdp_equal(params,key,"PageUp") { name = "PageUp"; vk = 33; }
+    else if cdp_equal(params,key,"PageDown") { name = "PageDown"; vk = 34; }
+    else if cdp_equal(params,key,"End") { name = "End"; vk = 35; }
+    else if cdp_equal(params,key,"Home") { name = "Home"; vk = 36; }
     else { return -1; }
     let phase = cdp_field(pf,pn,"type");
     let up = cdp_equal(params,phase,"keyUp");
@@ -4279,6 +4283,12 @@ fn cdp_viewport_height(tab: CdpTab&, bundle: const u8[:], images: const RasterRe
     let height = cdp_content_height(flow,paint[0..]);
     if tab.scroll_y > height-600 { tab.scroll_y = height-600; }
     return height;
+}
+fn cdp_scroll_by(tab: CdpTab&, delta: i64, maximum: i64) {
+    tab.scroll_y += delta;
+    if tab.scroll_y < 0 { tab.scroll_y = 0; }
+    if tab.scroll_y > maximum { tab.scroll_y = maximum; }
+    tab.pressed = 0;
 }
 fn cdp_scrolled_quad(out: u8[>..]&, rect: Rectangle, y: i64) {
     var viewport = rect;
@@ -4767,10 +4777,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
            cdp_equal(params,cdp_field(pf,pn,"type"),"mouseWheel") && cdp_fixture_wheel(params,pf,pn) {
             let maximum = cdp_viewport_height(tab,bundle,images,base)-600;
             let delta = cdp_wheel_delta(params,cdp_field(pf,pn,"deltaY"));
-            tab.scroll_y += delta;
-            if tab.scroll_y < 0 { tab.scroll_y = 0; }
-            if tab.scroll_y > maximum { tab.scroll_y = maximum; }
-            tab.pressed = 0;
+            cdp_scroll_by(tab,delta,maximum);
             cdp_ok(id,sess,"{}");
             return;
         }
@@ -4806,6 +4813,18 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         if exact(m,"Input.dispatchKeyEvent") {
             let key = cdp_fixture_key(params,pf,pn);
             if key < 0 { cdp_error(id,sess,32602,"Unsupported fixture keyboard event"); return; }
+            if key >= 33 && key <= 36 {
+                if key >= 35 && tab.focused > 0 && plain_input(html,tab.original[tab.focused]) {
+                    cdp_error(id,sess,32601,"Fixture text caret movement is not supported"); return;
+                }
+                let maximum = cdp_viewport_height(tab,bundle,images,base)-600;
+                // Page keys move seven eighths of this adapter's 600px viewport.
+                var delta = 525;
+                if key == 33 { delta = -525; }
+                else if key == 35 { delta = maximum-tab.scroll_y; }
+                else if key == 36 { delta = -tab.scroll_y; }
+                cdp_scroll_by(tab,delta,maximum);
+            }
             if key == 9 { tab.focused = cdp_fixture_tab(html,tab.original[0..],tab.focused); }
             if key == 13 && tab.focused > 0 {
                 let n = tab.original[tab.focused];
