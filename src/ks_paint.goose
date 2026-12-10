@@ -212,6 +212,19 @@ fn dev_y(es: const Es&, y: f64) -> f64 { return (y - es.p_y) * es.p_s; }
 fn blend(es: Es&, x: i64, y: i64, color: i64, a: f64) {
     if a <= 0.0 { return; }
     let at = (y * es.pw + x) * 3;
+    if es.in_layer {
+        // over a layer that may be transparent here
+        let k = y * es.pw + x;
+        let under = (es.la[k] as f64) / 255.0;
+        let o = a + under * (1.0 - a);
+        for s in 3 {
+            let c = ((color >> (24 - s * 8)) & 255) as f64;
+            let v = es.fb[at + s] as f64;
+            es.fb[at + s] = ((c * a + v * under * (1.0 - a)) / o + 0.5) as! u8;
+        }
+        es.la[k] = (o * 255.0 + 0.5) as! u8;
+        return;
+    }
     let r = es.fb[at] as f64;
     let g = es.fb[at + 1] as f64;
     let b = es.fb[at + 2] as f64;
@@ -249,7 +262,7 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
     let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
     let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
     let square = s.tl <= 0.0 && s.tr <= 0.0 && s.br <= 0.0 && s.bl <= 0.0;
-    if square && a >= 1.0 {
+    if square && a >= 1.0 && !es.in_layer {
         let r = ((color >> 24) & 255) as! u8;
         let g = ((color >> 16) & 255) as! u8;
         let b = ((color >> 8) & 255) as! u8;
@@ -852,6 +865,122 @@ fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, 
     } }
 }
 // Paint the document rectangle at (x, y) onto a w x h pixel buffer.
+recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
+    var i = lo;
+    while i < hi {
+        let d = es.dl[i];
+        if d.k == 3 { paint_group(es, d.box, i + 1, d.f); i = d.f; continue; }
+        paint_item(es, d);
+        i += 1;
+    }
+}
+// Paint items lo..hi, the contents of the transformed box b: upright into a
+// layer of their own, which is then drawn through the box's matrix.
+recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
+    let ti = es.boxes[b].tf;
+    if ti < 0 { return; }
+    let t = es.tforms[ti];
+    let det = t.a * t.d - t.b * t.c;
+    if abs_f(det) < 0.000001 { return; }
+    // what the items cover, in their own coordinates
+    var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
+    for i in lo..hi {
+        let d = es.dl[i];
+        if d.k == 3 { continue; }
+        var q = es.boxes[d.box];
+        var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
+        if d.k == 2 { let f = es.frags[d.f]; q = es.boxes[f.box]; r = Rect { x: q.ax + f.x, y: q.ay + f.y, w: f.w, h: f.h }; }
+        // through transforms nested inside this one
+        var k = q.tf;
+        while k >= 0 && k != ti {
+            let n = es.tforms[k];
+            let up = n.parent;
+            es.tforms[k].parent = -1;
+            r = tf_bounds(es, k, r.x, r.y, r.w, r.h);
+            es.tforms[k].parent = up;
+            k = up;
+        }
+        var edge = 4.0;
+        if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE { edge = 60.0; }
+        x0 = min(x0, r.x - edge); y0 = min(y0, r.y - edge); x1 = max(x1, r.x + r.w + edge); y1 = max(y1, r.y + r.h + edge);
+    }
+    // of that, what can be seen: the target's corners brought inside
+    set_clip(es, t.clip);
+    let kx0 = es.cx0; let ky0 = es.cy0; let kx1 = es.cx1; let ky1 = es.cy1;
+    if kx1 <= kx0 || ky1 <= ky0 { return; }
+    var ux0 = 1.0e9; var uy0 = 1.0e9; var ux1 = -1.0e9; var uy1 = -1.0e9;
+    for c in 4 {
+        var dx = kx0 as f64; var dy = ky0 as f64;
+        if c == 1 || c == 3 { dx = kx1 as f64; }
+        if c >= 2 { dy = ky1 as f64; }
+        let px = dx / es.p_s + es.p_x - t.e; let py = dy / es.p_s + es.p_y - t.f;
+        let ux = (t.d * px - t.c * py) / det; let uy = (t.a * py - t.b * px) / det;
+        ux0 = min(ux0, ux); uy0 = min(uy0, uy); ux1 = max(ux1, ux); uy1 = max(uy1, uy);
+    }
+    x0 = floor(max(x0, ux0 - 2.0)); y0 = floor(max(y0, uy0 - 2.0)); x1 = ceil_f(min(x1, ux1 + 2.0)); y1 = ceil_f(min(y1, uy1 + 2.0));
+    if x1 <= x0 || y1 <= y0 { return; }
+    let ps = es.p_s; let pdx = es.p_x; let pdy = es.p_y; let pw = es.pw; let ph = es.ph; let was = es.in_layer;
+    var k = ps * max(1.0, min(4.0, max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d))));
+    let room = (x1 - x0) * (y1 - y0) * k * k;
+    if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
+    let w = ceil_f((x1 - x0) * k) as! i64;
+    let h = ceil_f((y1 - y0) * k) as! i64;
+    let held = es.fb_held.len;
+    es.fb_held.append(es.fb[..]);
+    let la_held = es.la_held.len;
+    es.la_held.append(es.la[..]);
+    es.fb.clear();
+    es.fb.resize(w * h * 3, 0);
+    es.la.clear();
+    es.la.resize(w * h, 0);
+    es.in_layer = true;
+    es.p_x = x0; es.p_y = y0; es.p_s = k; es.pw = w; es.ph = h;
+    paint_range(es, lo, hi);
+    es.lay.clear();
+    es.lay.resize(w * h * 4, 0);
+    for i in w * h {
+        for s in 3 { let v = es.fb[i * 3 + s]; es.lay[i * 4 + s] = v; }
+        let v = es.la[i];
+        es.lay[i * 4 + 3] = v;
+    }
+    es.fb.clear();
+    es.fb.append(es.fb_held[held..]);
+    es.fb_held.resize(held);
+    es.la.clear();
+    es.la.append(es.la_held[la_held..]);
+    es.la_held.resize(la_held);
+    es.in_layer = was;
+    es.p_x = pdx; es.p_y = pdy; es.p_s = ps; es.pw = pw; es.ph = ph;
+    es.cx0 = kx0; es.cy0 = ky0; es.cx1 = kx1; es.cy1 = ky1;
+    // draw it: for every pixel it may reach, look where it came from
+    es.tforms[ti].parent = -1;
+    let o = tf_bounds(es, ti, x0, y0, x1 - x0, y1 - y0);
+    es.tforms[ti].parent = t.parent;
+    let ox0 = max(kx0, floor(dev_x(es, o.x)) as! i64); let oy0 = max(ky0, floor(dev_y(es, o.y)) as! i64);
+    let ox1 = min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64); let oy1 = min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64);
+    for y in oy0..oy1 { for x in ox0..ox1 {
+        let px = ((x as f64) + 0.5) / ps + pdx - t.e; let py = ((y as f64) + 0.5) / ps + pdy - t.f;
+        let u = ((t.d * px - t.c * py) / det - x0) * k - 0.5;
+        let v = ((t.a * py - t.b * px) / det - y0) * k - 0.5;
+        if u < -1.0 || v < -1.0 || u > w as f64 || v > h as f64 { continue; }
+        let iu = floor(u) as! i64; let iv = floor(v) as! i64;
+        let fu = u - floor(u); let fv = v - floor(v);
+        var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
+        for c in 4 {
+            let cx = iu + (c & 1); let cy = iv + (c >> 1);
+            if cx < 0 || cy < 0 || cx >= w || cy >= h { continue; }
+            var m = fu;
+            if (c & 1) == 0 { m = 1.0 - fu; }
+            if (c >> 1) == 0 { m = m * (1.0 - fv); } else { m = m * fv; }
+            let at = (cy * w + cx) * 4;
+            let al = (es.lay[at + 3] as f64) * m;
+            r += (es.lay[at] as f64) * al; g += (es.lay[at + 1] as f64) * al; bl += (es.lay[at + 2] as f64) * al; a += al;
+        }
+        if a <= 0.0 { continue; }
+        let col = (((r / a + 0.5) as! i64) << 24) | (((g / a + 0.5) as! i64) << 16) | (((bl / a + 0.5) as! i64) << 8) | 255;
+        blend(es, x, y, col, min(1.0, a / 255.0));
+    } }
+}
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);
     es.p_x = x;
@@ -883,8 +1012,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
     for i in w * h { es.fb.push(r); es.fb.push(g); es.fb.push(b); }
-    var i: i64 = 0;
-    while i < es.dl.len { paint_item(es, es.dl[i]); i += 1; }
+    paint_range(es, 0, es.dl.len);
 }
 
 // --------------------------------------------------------------------- PNG

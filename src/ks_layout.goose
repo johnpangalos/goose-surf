@@ -38,6 +38,8 @@ fn layout_update(es: Es&) {
     es.items.clear();
     es.floats.clear();
     es.clips.clear();
+    es.tforms.clear();
+    es.cur_tf = -1;
     es.fl_mark = 0;
     es.bfc_x = 0.0;
     es.bfc_y = 0.0;

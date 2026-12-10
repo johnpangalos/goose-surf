@@ -85,6 +85,7 @@ fn pdf_decor(es: Es&, o: u8[>..]&, g: const PdfPage&, b: i64, x: f64, y: f64, w:
     pdf_rect(es, o, g, x + w - q.br, y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), q.alpha);
 }
 fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
+    if d.k == 3 { return; }
     if d.k == 2 {
         let f = es.frags[d.f];
         let q = es.boxes[f.box];

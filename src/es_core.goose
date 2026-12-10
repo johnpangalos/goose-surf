@@ -274,6 +274,7 @@ struct LBox {
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
     marker: i64 = -1,
+    tf: i64 = -1,             // the innermost transform it sits in
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0 }
@@ -282,6 +283,9 @@ struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 struct GTrack { mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0 }
 struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64 }
+// A transformed box: its matrix (page coordinates to its parent's), the clip
+// it is seen through, and the transformed box around it.
+struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -431,6 +435,9 @@ root struct Es {
     doc_w: f64 = 0.0,
     doc_h: f64 = 0.0,
     rect_out: f64[>..] = [],
+    tforms: TForm[>..] = [],
+    cur_tf: i64 = -1,
+    tm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],   // the matrix last worked out
     // style
     css_ids: dictionary<i64, i64> = dictionary<i64, i64> {},     // property atom -> id
     css_short: dictionary<i64, i64> = dictionary<i64, i64> {},   // shorthand atom -> code
@@ -495,6 +502,11 @@ root struct Es {
     gcov: u8[>..] = [],
     gstops: GStop[>..] = [],
     fb: u8[>..] = [],
+    fb_held: u8[>..] = [],    // framebuffers under the layer being painted
+    la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
+    la_held: u8[>..] = [],
+    lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
+    in_layer: bool = false,
     pw: i64 = 0, ph: i64 = 0,
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
