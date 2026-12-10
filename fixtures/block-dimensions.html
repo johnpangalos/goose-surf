@@ -1,0 +1,12 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 16px/24px monospace; }
+#outer { width: 120px; background-color: #aac; }
+#outer > div { background-color: #def; }
+#first { width: 80px !important; height: 24px; }
+#second { width: 60px; width: auto; height: 32px; }
+#next { width: 44px; height: 16px; background-color: blue; }
+#wrap { width: 100px; background-color: #fed; }
+#zero { width: 0; height: 0; background-color: green; }
+</style>
+<body><div id="outer"><div id="first" style="width: 200px; height: bogus"></div><div id="second"></div></div><div id="next"></div><div id="zero"></div><div id="wrap">alpha beta gamma</div><div id="after">delta epsilon zeta</div></body>

@@ -247,3 +247,18 @@ are still unsupported. This does not add Playwright locator support.
 
 Run the optional differential check against the pinned disposable Chrome
 reference with `node tools/reference-attribute-selectors.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.
+
+### Explicit block dimensions
+
+Normal-flow blocks now accept integer pixel width and height (0–4096 px),
+unitless zero, and auto. Width limits wrapping and is the available width
+for auto-width nested blocks. Explicit height determines sibling flow
+without clipping overflowing descendants. Raster, SVG and the existing
+input hit-testing use the same layout. The synthetic box fixture checks
+background bounds, dimensions and wrapping against the pinned Chrome
+reference, with the native renderer's usual 24 × 32 px origin offset.
+This does not implement padding, borders, margins, box-sizing, percentages,
+new display modes, or exact browser font metrics.
+
+Optional reference:
+`node tools/reference-block-dimensions.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.

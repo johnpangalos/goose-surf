@@ -42,6 +42,7 @@ struct Paint {
     y: i64,
     pending_space: i64,
     line_height: i64,
+    right: i64,
 }
 
 struct Style {
@@ -280,6 +281,10 @@ struct Cascade {
     display: i64, // -1 default, 0 none, 1 inline, 2 block
     background_rank: i64,
     background: i64, // -1 transparent
+    width_rank: i64,
+    width: i64, // -1 auto
+    height_rank: i64,
+    height: i64, // -1 auto
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -601,6 +606,18 @@ fn best_selector(s: const u8[:], r: Rule, tree: const Node[:], id: i64) -> i64 {
     }
     return best;
 }
+// Bounded nonnegative integer pixel lengths and unitless zero.
+fn box_length(v: const u8[:]) -> i64 {
+    if eq(v,"0") { return 0; }
+    if v.len < 3 || v.len > 6 || !at(v,v.len-2,"px") { return -1; }
+    var n = 0;
+    for i in v.len-2 {
+        if v[i] < 48 || v[i] > 57 { return -1; }
+        n = n*10+(v[i]-48) as i64;
+    }
+    if n > 4096 { return -1; }
+    return n;
+}
 fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
     var start = css_blank(s,0,s.len);
     while start < s.len {
@@ -637,6 +654,12 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                     size = size*10 + (v[i]-48) as i64;
                 }
                 if size >= 8 && size <= 72 { c.st.size = size; c.size_rank = rank; }
+            } else if eq(key,"width") && rank >= c.width_rank {
+                let value = box_length(v);
+                if value >= 0 || eq(v,"auto") { c.width = value; c.width_rank = rank; }
+            } else if eq(key,"height") && rank >= c.height_rank {
+                let value = box_length(v);
+                if value >= 0 || eq(v,"auto") { c.height = value; c.height_rank = rank; }
             } else if eq(key,"display") && rank >= c.display_rank {
                 if eq(v,"none") { c.display = 0; c.display_rank = rank; }
                 else if eq(v,"inline") { c.display = 1; c.display_rank = rank; }
@@ -724,7 +747,7 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
     var width = 0;
     for f in word { width += f.width; }
-    if p.pending_space > 0 && p.x+p.pending_space+width > 770 { new_line(p,word[0].style.size); }
+    if p.pending_space > 0 && p.x+p.pending_space+width > p.right { new_line(p,word[0].style.size); }
     p.x += p.pending_space;
     p.pending_space = 0;
     for f in word {
@@ -771,7 +794,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -780,7 +803,7 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id
     return c;
 }
 fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: PaintOp[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
-    if p.x+p.pending_space+176 > 770 { new_line(p,16); }
+    if p.x > 24 && p.x+p.pending_space+176 > p.right { new_line(p,16); }
     p.x += p.pending_space;
     p.pending_space = 0;
     let top = p.y-16;
@@ -824,18 +847,24 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if eq(name,"a") { st.color = 2171312; }
     var display = -1;
     var background = -1;
+    var width = -1;
+    var height = -1;
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
         display = c.display;
         background = c.background;
+        width = c.width;
+        height = c.height;
         st = c.st;
     }
     let is_block = block_tag(name,display);
     if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
+    let parent_right = p.right;
     if is_block {
         flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
+        if width >= 0 { p.right = 24+width; }
     }
     let block_start = p.y;
     var background_index = -1;
@@ -844,7 +873,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
-        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,746,false,-1});
+        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,p.right-24,false,-1});
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
@@ -868,6 +897,11 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block {
         flush_word(paint,p,word);
         if p.x != 24 { new_line(p,st.size); }
+    }
+    if is_block {
+        // An explicit height advances sibling flow without clipping descendants.
+        if height >= 0 { p.y = block_start+height; }
+        p.right = parent_right;
     }
     if background_index >= 0 && p.y > block_start {
         paint[background_index].height = p.y-st.size-top;
@@ -1128,7 +1162,7 @@ fn render_with_edits(source: const u8[:], format: i64, edits: const FieldEdit[:]
     render_dom(source,tree[0..],format,edits,field_bytes,text_edits,text_bytes);
 }
 fn layout_dom(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&) -> i64 {
-    var p = Paint{24,48,0,0};
+    var p = Paint{24,48,0,0,770};
     var rules: Rule[>..] = [];
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
@@ -1159,7 +1193,7 @@ fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const 
             }
             continue;
         }
-        var pos = Paint{run.x,run.y,0,0};
+        var pos = Paint{run.x,run.y,0,0,770};
         if run.literal { draw_fragment(svg,literals[run.start..run.end],pos,run.style,true); }
         else { draw_fragment(svg,html[run.start..run.end],pos,run.style,false); }
     }

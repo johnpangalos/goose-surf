@@ -53,3 +53,32 @@ above = output(b"<p style='background-color:blue;font-size:72px'>Z</p>", "--ppm"
 assert rgb_at(above, 24, 0) == (0, 0, 255)
 assert ppm == output(html, "--ppm")
 print("Block background cascade, ordering, pixel bounds, clipping, and determinism passed")
+
+from pathlib import Path
+boxes = Path("fixtures/block-dimensions.html").read_bytes()
+svg = output(boxes)
+assert rectangles(svg) == [
+    ("24", "32", "120", "56", "#aaaacc"),
+    ("24", "32", "80", "24", "#ddeeff"),
+    ("24", "56", "120", "32", "#ddeeff"),
+    ("24", "88", "44", "16", "#0000ff"),
+    ("24", "104", "100", "48", "#ffeedd"),
+], rectangles(svg)
+nodes = {t.text: (t.get("x"), t.get("y")) for t in ET.fromstring(svg).findall("{*}text")}
+assert nodes["alpha"][1] == nodes["beta"][1]
+assert nodes["gamma"][1] != nodes["beta"][1]
+assert nodes["delta"][1] == nodes["epsilon"][1] == nodes["zeta"][1]
+ppm = output(boxes, "--ppm")
+assert rgb_at(ppm, 103, 55) == (221, 238, 255)
+assert rgb_at(ppm, 104, 55) == (170, 170, 204)
+assert rgb_at(ppm, 144, 56) == (255, 255, 255)
+assert rgb_at(ppm, 67, 103) == (0, 0, 255)
+assert rgb_at(ppm, 68, 103) == (255, 255, 255)
+overflow = output(b"<div style='height:4px;background-color:red'>A<br>B</div><div style='height:8px;background-color:blue'></div>")
+assert rectangles(overflow) == [
+    ("24", "32", "746", "4", "#ff0000"), ("24", "36", "746", "8", "#0000ff"),
+]
+assert b">B</text>" in overflow
+print("Block dimensions cascade, nested available width, wrap, overflow, and pixels passed")
+narrow_input = output(b"<div style='width:32px'><input value='x'></div>")
+assert rectangles(narrow_input)[0][:4] == ("24", "32", "176", "24")
