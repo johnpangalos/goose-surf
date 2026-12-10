@@ -473,3 +473,14 @@ and moves only as far as needed for partially visible controls. Native
 fixtures and Chrome verify the difference, including reverse traversal,
 page bounds, tab isolation, and layout after navigation. There is still no
 scroll animation or generic focus styling.
+
+### New engine offline checkpoint
+
+The new Goose engine has a separate host-free regression test:
+`python3 test-engine-offline.py` drives the native executable directly
+over stdin/stdout with a synthetic document and no network broker. It
+asserts DOM state after a JavaScript microtask, embedded PNG dimensions,
+standards/quirks/standards geometry on successive commits, and deterministic
+96×64 PNG, baseline JPEG, and lossless WebP screenshot outputs.
+The added Node CDP network adapter is experimental; its presence does
+not satisfy the isolation or full upstream acceptance gates.

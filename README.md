@@ -3,11 +3,15 @@
 An independent, local-first effort to port the functional shape of
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf) to Goose. The
 engine code in this repository is Goose, built by GooseW to WebAssembly
-and by Wtime AOT to static Linux x86-64 executables. Bash and Python/Node
-are build/test tooling only. No Chromium, Workers service, network
-fetches, or another browser engine runs inside the executable.
+and by Wtime AOT to native Linux x86-64 executables. Node also hosts
+the experimental CDP and network adapter. No Chromium or other browser
+engine runs inside the Goose executable.
 
-## Run the browser
+## Run the experimental browser
+
+For trusted local fixtures only. Do not bind the CDP host beyond loopback
+or use it to browse the public web or untrusted pages. The network host and
+process limits have not passed the isolation gates in the roadmap.
 
 On Linux x86-64 with AVX2/BMI2, Bash, curl, tar, sha256sum and Node:
 
@@ -24,12 +28,13 @@ const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/brow
 
 `src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
 layout, fonts and painting, and `src/web/` the web APIs on top of them in
-JavaScript. Every frame and worker runs in a sandboxed engine process of its
-own, which can read its fonts and nothing else. `host/` is the Node side: the
-WebSocket, the targets, navigation, cookies and all network access.
+JavaScript. Frames and workers run in separate engine processes with an
+asset-directory grant; that is not an end-to-end sandbox claim. `host/` is
+the Node side: the WebSocket, targets, navigation, cookies and network access.
 
 ```sh
 python3 test-js-engine.py            # the JavaScript engine against Node
+python3 test-engine-offline.py       # native engine over pipes; no network host
 node test/playwright-features.mjs    # needs playwright-core
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```
