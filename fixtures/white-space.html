@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><style>
+body { margin: 0; font: 16px/24px monospace; }
+.case { width: 48px; }
+.tight { white-space: nowrap; }
+.loose { white-space: normal; }
+#forced { white-space: nowrap !important; }
+</style></head>
+<body>
+<div id="normal" class="case loose">Warm Cold</div>
+<div id="nowrap" class="case tight">Fire    <strong>Snow</strong><br>Rain</div>
+<section class="tight">
+<div id="inherited" class="case">Dusk Moon</div>
+<div id="reset" class="case tight" style="white-space:initial">Dawn Star</div>
+<div id="unset" class="case" style="white-space:unset">Blue Gold</div>
+</section>
+<div id="forced" class="case" style="white-space:normal">Silk Wool</div>
+</body></html>

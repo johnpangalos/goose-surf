@@ -68,6 +68,7 @@ struct Paint {
     line_first: i64 = -1,
     line_lift: i64 = 0,
     can_wrap: bool = false,
+    space_wrap: bool = false,
     align: i64 = 0, // left/start, center, right/end in the offline LTR renderer.
 }
 
@@ -76,6 +77,7 @@ struct Style {
     color: i64,
     bold: bool,
     align: i64 = 0,
+    nowrap: bool = false,
 }
 
 fn whitespace(c: u8) -> bool { return c == 32 || c == 10 || c == 13 || c == 9 || c == 12; }
@@ -347,6 +349,8 @@ struct Cascade {
     bounds: DimensionBounds,
     align_rank: i64 = -1,
     inherited_align: i64 = 0,
+    nowrap_rank: i64 = -1,
+    inherited_nowrap: bool = false,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -923,6 +927,17 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                 else if eq(v,"right") || eq(v,"end") { value = 2; }
                 else if eq(v,"inherit") || eq(v,"unset") { value = c.inherited_align; }
                 if value >= 0 { c.st.align = value; c.align_rank = rank; }
+            } else if eq(key,"white-space") && rank >= c.nowrap_rank {
+                if eq(v,"nowrap") {
+                    c.st.nowrap = true;
+                    c.nowrap_rank = rank;
+                } else if eq(v,"normal") || eq(v,"initial") {
+                    c.st.nowrap = false;
+                    c.nowrap_rank = rank;
+                } else if eq(v,"inherit") || eq(v,"unset") {
+                    c.st.nowrap = c.inherited_nowrap;
+                    c.nowrap_rank = rank;
+                }
             } else if eq(key,"font-weight") && rank >= c.bold_rank {
                 if eq(v,"bold") || eq(v,"700") { c.st.bold = true; c.bold_rank = rank; }
                 else if eq(v,"normal") || eq(v,"400") { c.st.bold = false; c.bold_rank = rank; }
@@ -1020,6 +1035,7 @@ fn new_line(p: Paint&, fallback: i64, paint: PaintOp[>..]&, box: LayoutBox&) {
     p.x = p.left;
     p.y += height+8;
     p.pending_space = 0;
+    p.space_wrap = false;
     p.line_height = 0;
     p.line_first = -1;
     p.line_lift = 0;
@@ -1081,9 +1097,10 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&, box: Layout
     if word.len == 0 { return; }
     var width = 0;
     for f in word { width += f.width; }
-    if p.x > p.left && (p.pending_space > 0 || p.can_wrap) && p.x+p.pending_space+width > p.right { new_line(p,word[0].style.size,paint,box); }
+    if p.x > p.left && (p.space_wrap || (p.can_wrap && !word[0].style.nowrap)) && p.x+p.pending_space+width > p.right { new_line(p,word[0].style.size,paint,box); }
     p.x += p.pending_space;
     p.pending_space = 0;
+    p.space_wrap = false;
     p.can_wrap = false;
     if p.line_first < 0 { p.line_first = paint.len; }
     for f in word {
@@ -1100,7 +1117,10 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
     while i < s.len {
         if whitespace(s[i]) {
             flush_word(paint,p,word,box);
-            if p.x > p.left && p.pending_space == 0 { p.pending_space = st.size/2; }
+            if p.x > p.left && p.pending_space == 0 {
+                p.pending_space = st.size/2;
+                p.space_wrap = !st.nowrap;
+            }
             i = blank(s,i,s.len);
             continue;
         }
@@ -1132,6 +1152,7 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id
     let n = tree[id];
     var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1,false,-1,unbounded_dimensions()};
     c.inherited_align = st.align;
+    c.inherited_nowrap = st.nowrap;
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -1139,10 +1160,11 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id
     if n.style_start >= 0 { apply_css(s[n.style_start..n.style_end],c,16777216); }
     return c;
 }
-fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: PaintOp[>..]&, box: LayoutBox&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
-    if p.x > p.left && p.x+p.pending_space+176 > p.right { new_line(p,16,paint,box); }
+fn paint_input(s: const u8[:], tree: const Node[:], id: i64, nowrap: bool, p: Paint&, paint: PaintOp[>..]&, box: LayoutBox&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
+    if p.x > p.left && !nowrap && p.x+p.pending_space+176 > p.right { new_line(p,16,paint,box); }
     p.x += p.pending_space;
     p.pending_space = 0;
+    p.space_wrap = false;
     p.can_wrap = false;
     if p.line_first < 0 { p.line_first = paint.len; }
     let top = p.y+p.line_lift-16;
@@ -1245,9 +1267,10 @@ fn layout_inline_raster(bundle: const u8[:], image: RasterRef, p: Paint&, st: St
     let ow = pw+2*b;
     let oh = ph+2*b;
     flush_word(paint,p,word,box);
-    if p.x > p.left && p.x+p.pending_space+l+ow+r > p.right { new_line(p,st.size,paint,box); }
+    if p.x > p.left && !st.nowrap && p.x+p.pending_space+l+ow+r > p.right { new_line(p,st.size,paint,box); }
     p.x += p.pending_space;
     p.pending_space = 0;
+    p.space_wrap = false;
     if p.line_first < 0 { p.line_first = paint.len; }
     // A taller replaced element moves the shared baseline down. Rebase
     // earlier paint and any requested geometry from this line, not other lines.
@@ -1275,7 +1298,7 @@ fn layout_inline_raster(bundle: const u8[:], image: RasterRef, p: Paint&, st: St
     if oh > p.line_height { p.line_height = oh; }
     if st.size > p.line_height { p.line_height = st.size; }
     p.x += l+ow+r;
-    p.can_wrap = true;
+    p.can_wrap = !st.nowrap;
 }
 
 recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], image_pixels: i64&) {
@@ -1418,7 +1441,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if plain_input(s,n) {
         flush_word(paint,p,word,box);
         let frame = paint.len;
-        paint_input(s,tree,id,p,paint,box,literals,edits,field_bytes);
+        paint_input(s,tree,id,st.nowrap,p,paint,box,literals,edits,field_bytes);
         if box.node == id && !is_block {
             let outer = paint[frame];
             let inner = paint[frame+1];

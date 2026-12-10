@@ -59,7 +59,9 @@ approximate. Stylesheets and DOM queries recognize `:first-child`,
 `:last-child`, and `:only-child`. Other pseudo-classes, at-rules, and external
 stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
-and wrapping keeps words together across styled fragments. Text widths are
+and wrapping keeps words together across styled fragments. Inherited
+`white-space: nowrap` suppresses soft wrapping in the bounded inline layout;
+`white-space: normal` restores it. Run `./out/kitesurf --png < fixtures/white-space-demo.html > wrapping.png` to compare them. Text widths are
 approximate; the renderer does not shape text or split long unbroken words.
 This direct rendering mode does not preserve input SVG, execute scripts, or
 emit live links in images.

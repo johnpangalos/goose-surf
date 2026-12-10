@@ -210,6 +210,29 @@ try {
   assert.equal(alignment[4][2]-alignment[3][2],24);
   assert.equal(alignment[5][2]-alignment[4][2],24);
   console.log('Chrome reference matched 8 line alignment relationships, including wrap, explicit breaks and inheritance.');
+  await page.setContent(await readFile(new URL('../fixtures/white-space.html',import.meta.url),'utf8'));
+  const whiteSpace = await page.evaluate(() => Array.from(
+    document.querySelectorAll('.case'), box => {
+      const positions=[];
+      const walker=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);
+      while(walker.nextNode()) {
+        const node=walker.currentNode;
+        for(const word of node.data.matchAll(/\S+/g)) {
+          const range=document.createRange();
+          range.setStart(node,word.index);range.setEnd(node,word.index+word[0].length);
+          const rect=range.getBoundingClientRect();
+          positions.push([rect.x,rect.y]);
+        }
+      }
+      return [box.id,positions.map(([x,y])=>[x>positions[0][0],Math.round(y-positions[0][1])])];
+    }));
+  assert.deepEqual(Object.fromEntries(whiteSpace),{
+    normal:[[false,0],[false,24]], nowrap:[[false,0],[true,0],[false,24]],
+    inherited:[[false,0],[true,0]], reset:[[false,0],[false,24]],
+    unset:[[false,0],[true,0]], forced:[[false,0],[true,0]],
+  });
+  console.log('Chrome matched six white-space cases, including no-wrap inheritance and explicit breaks.');
+
 } finally {
   await browser.close();
 }

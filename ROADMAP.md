@@ -429,3 +429,14 @@ background or alter wrapping width. Oversized lines keep their left edge.
 Text, inline images and controls use the same paint translation, including
 queried control geometry and actual pointer input. No RTL, justification
 or browser-exact font metrics. Chrome checks compare alignment relationships.
+
+
+### Collapsed white-space and no-wrap
+
+The bounded inline layout supports inherited `white-space: normal` and
+`white-space: nowrap` with `initial`, `inherit`, and `unset`. Both collapse
+spaces and preserve explicit breaks. No-wrap prevents soft wrapping in
+uniform no-wrap content, including styled fragments and supported inline
+images and fields. This is not a full CSS Text implementation: preformatted
+modes, Unicode line breaking, and exact mixed-mode line breaking are out of
+scope. The block-dimensions Chrome reference includes six text layout cases.

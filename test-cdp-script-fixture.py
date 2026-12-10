@@ -603,6 +603,21 @@ with Fixture(source=(ROOT.parent / "child-pseudos.html").read_bytes(),tabs=True)
     c.close()
 print("CDP and bounded evaluation match ordered structural pseudo-class queries")
 
+nowrap_fields = b"""<div style="width:185px;display:block">Lead <input id="wrap"></div>
+<div style="width:185px;display:block;white-space:nowrap">Lead <input id="nowrap"></div>"""
+with Fixture(source=nowrap_fields,tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    wrap = c.call("DOM.getBoxModel",{"nodeId":c.query("#wrap")[0]})["model"]
+    nowrap = c.call("DOM.getBoxModel",{"nodeId":c.query("#nowrap")[0]})["model"]
+    assert wrap["width"] == nowrap["width"] == 176
+    assert nowrap["border"][0] - wrap["border"][0] == 40
+    c.close()
+print("CDP geometry follows input wrapping and no-wrap overflow")
+
 # Geometry comes from the same layout as the SVG/bitmap, including nested
 # padding and zero-size boxes. Hidden/unsupported/stale nodes never resolve.
 padded = (ROOT.parent / "block-padding.html").read_bytes()

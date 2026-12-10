@@ -220,6 +220,16 @@ assert bitmap(b'<style>p:only-child{color:blue}</style><div>A <p>B</p> C</div>')
     b'<div>A <p style="color:blue">B</p> C</div>')
 print("Structural pseudo-classes match element children and have class specificity")
 
+nowrap = Path("fixtures/white-space.html").read_bytes()
+xy = {t.text: (int(t.get("x")), int(t.get("y"))) for t in check(nowrap)}
+for left, right in [("Fire","Snow"),("Dusk","Moon"),("Blue","Gold"),("Silk","Wool")]:
+    assert xy[right] == (xy[left][0]+40,xy[left][1]), (left,right,xy)
+for left, right in [("Warm","Cold"),("Fire","Rain"),("Dawn","Star")]:
+    assert xy[right] == (xy[left][0],xy[left][1]+24), (left,right,xy)
+assert bitmap(b'<div style="width:48px;white-space:nowrap">Fire      Snow</div>') == bitmap(
+    b'<div style="width:100px">Fire Snow</div>')
+print("No-wrap paint retains collapsed spaces, explicit breaks, cascade and inheritance")
+
 alignment = Path("fixtures/text-alignment.html").read_bytes()
 runs = {t.text: (int(t.get("x")), int(t.get("y"))) for t in check(alignment)}
 assert runs == {
