@@ -305,3 +305,8 @@ The same scoped handles can be returned from a bare read-only
 returns null when no element matches and does not serialize nodes by value
 or execute JavaScript. Playwright uses the returned handle to read the
 input box and click the unchanged upstream todo form.
+
+`DOM.getAttributes` now reads bounded source attributes from the current
+document. Its scanner is shared with selector matching. Chrome comparisons
+cover order, lowercase names, entities, boolean values, and first-wins
+duplicates. No attribute writes or unrestricted DOM execution.

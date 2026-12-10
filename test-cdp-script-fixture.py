@@ -531,6 +531,22 @@ with Fixture(source=(ROOT.parent / "attribute-selectors.html").read_bytes(),tabs
         assert [node for ident in ids for node in c.query("#" + ident)] == result, (selector,result)
         r = c.call("Runtime.evaluate",{"expression":f"document.querySelectorAll('{selector}').length"})
         assert r["result"] == {"type":"number","value":len(ids)}, (selector,r)
+    for ident, expected in {
+        "first":["id","first","data-state","Ready","data-extra","","data-label","one ], two & three"],
+        "second":["id","second","data-state","ready","data-extra","yes"],
+        "empty":["id","empty","data-empty","","data-state","Ready"],
+        "hidden-item":["id","hidden-item","hidden","","data-state","ready"],
+        "submit-item":["id","submit-item","type","SUBMIT","name","Title"],
+    }.items():
+        element, = c.query("#" + ident)
+        assert c.call("DOM.getAttributes",{"nodeId":element}) == {"attributes":expected}
+    tag, = c.query("section > div")
+    assert c.call("DOM.getAttributes",{"nodeId":tag}) == {"attributes":[]}
+    text, = c.call("DOM.describeNode",{"nodeId":c.query("#first")[0],"depth":1})["node"]["children"]
+    c.call("DOM.getAttributes",{"nodeId":text["nodeId"]},code=-32000)
+    c.call("DOM.getAttributes",{"nodeId":c.root()},code=-32000)
+    c.call("DOM.getAttributes",{"nodeId":element,"depth":1},code=-32602)
+    c.call("DOM.setAttributeValue",{"nodeId":element,"name":"type","value":"text"},code=-32601)
     root = c.root()
     for sel in ("[name^=t]","[name=123]","[name=title z]","[name=]","[name","[=title]","[type=submit i] [ ]"):
         c.call("DOM.querySelectorAll",{"nodeId":root,"selector":sel},code=-32602)
@@ -628,11 +644,27 @@ with Fixture(source=padded, tabs=True) as c:
     c.call("DOM.enable")
     c.navigate()
     c.call("DOM.requestNode",{"objectId":reused},code=-32000)
+    c.call("DOM.getAttributes",{"nodeId":node},code=-32000)
     c.sess = p1["sessionId"]
     c.navigate()
+    c.call("DOM.getAttributes",{"nodeId":node},code=-32000)
     for stale in (reused,fresh,ids[1]):
         c.call("DOM.requestNode",{"objectId":stale},code=-32000)
     node, = c.query("#pad-wrap")
     assert c.call("DOM.resolveNode",{"nodeId":node})["object"]["objectId"] != reused
     c.close()
 print("Fixture node handles enforce lifetime, capacity, session ownership and tab independence")
+
+with Fixture(source=(b'<p id="edge"' + b' data-x="x"'*90 +
+                     b'>duplicate</p><p id="many"' +
+                     b"".join(b" data-a%d" % k for k in range(64)) +
+                     b'>many</p><p id="large" data-large="' + b"x"*4097 +
+                     b'">large</p>')) as c:
+    edge, = c.query("#edge")
+    assert c.call("DOM.getAttributes",{"nodeId":edge}) == {"attributes":["id","edge","data-x","x"]}
+    for selector in ("#many","#large"):
+        element, = c.query(selector)
+        c.call("DOM.getAttributes",{"nodeId":element},code=-32000)
+    assert c.call("DOM.getAttributes",{"nodeId":edge}) == {"attributes":["id","edge","data-x","x"]}
+    c.close()
+print("Fixture attribute inspection enforces source and distinct-name budgets without affecting later reads")

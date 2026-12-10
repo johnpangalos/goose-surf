@@ -46,7 +46,21 @@ try {
       return [css.color,css.fontSize,css.backgroundColor];
     },id),[color,size,background],id);
   }
-  console.log('Chrome reference matched 10 ordered attribute queries and 4 computed-style cases.');
+  const cdp = await page.context().newCDPSession(page);
+  const {root} = await cdp.send('DOM.getDocument',{depth:0});
+  for (const [selector,attributes] of [
+    ['#first',['id','first','data-state','Ready','data-extra','','data-label','one ], two & three']],
+    ['#second',['id','second','data-state','ready','data-extra','yes']],
+    ['#empty',['id','empty','data-empty','','data-state','Ready']],
+    ['#hidden-item',['id','hidden-item','hidden','','data-state','ready']],
+    ['#submit-item',['id','submit-item','type','SUBMIT','name','Title']],
+    ['section > div',[]],
+  ]) {
+    const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    assert.deepEqual(await cdp.send('DOM.getAttributes',{nodeId}),{attributes},selector);
+  }
+  await cdp.detach();
+  console.log('Chrome reference matched 10 ordered attribute queries and 4 computed-style cases and 6 CDP attribute lists.');
 } finally {
   await browser.close();
 }

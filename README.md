@@ -343,6 +343,9 @@ and `document.querySelectorAll("...").length`. Optional chaining is supported
 on the single-node read. A bare `document.querySelector("...")` with
 `returnByValue` omitted or false returns a scoped element handle (or null);
 use `DOM.requestNode`, `DOM.getBoxModel`, and `Runtime.releaseObject` with it.
+`DOM.getAttributes` reads the original element attributes by current `nodeId`
+in source order, including custom attributes and empty boolean values.
+The read is bounded to 64 distinct names and 4 KiB of source per tag.
 No general JS objects, statements, automatic Playwright locators, live
 websites, or WebSocket server.
 

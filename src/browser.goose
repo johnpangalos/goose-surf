@@ -451,42 +451,57 @@ fn parse_selector_attribute(s: const u8[:], start: i64, end: i64) -> SelectorAtt
     if p == end || s[p] != 93 { return bad; }
     return SelectorAttribute{p+1,name,name_end,value,right,mode};
 }
+// A source-only attribute token. Keep selector matching and inspection on
+// the same token boundaries; neither interprets projected text as markup.
+struct AttributeToken {
+    start: i64,
+    end: i64,
+    value_start: i64,
+    value_end: i64,
+}
+fn next_source_attribute(html: const u8[:], end: i64, p: i64&) -> AttributeToken {
+    p = blank(html,p,end);
+    let start = p;
+    while p < end && !whitespace(html[p]) && html[p] != 61 && html[p] != 47 { p += 1; }
+    let right = p;
+    if right == start {
+        if p < end { p += 1; }
+        return AttributeToken{start,right,start,right};
+    }
+    p = blank(html,p,end);
+    var val = p;
+    var last = p;
+    if p < end && html[p] == 61 {
+        p = blank(html,p+1,end);
+        if p < end {
+            let delimit = html[p];
+            if delimit == 34 || delimit == 39 {
+                p += 1;
+                val = p;
+                while p < end && html[p] != delimit { p += 1; }
+                last = p;
+                if p < end { p += 1; }
+            } else {
+                val = p;
+                while p < end && !whitespace(html[p]) { p += 1; }
+                last = p;
+            }
+        }
+    }
+    return AttributeToken{start,right,val,last};
+}
 fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], value: const u8[:], present_only: bool, mode: i64) -> bool {
     if n.tag_end < 0 { return false; }
-    // Only the original start tag participates; synthetic text is never
-    // parsed as markup. Like the DOM parser, the first attribute wins.
+    // Like the DOM parser, the first attribute wins.
     let end = n.tag_end;
     if end-n.end > 4096 { return false; }
     var p = n.end;
     while p < end {
-        p = blank(html,p,end);
-        let start = p;
-        while p < end && !whitespace(html[p]) && html[p] != 61 && html[p] != 47 { p += 1; }
-        if p == start { p += 1; continue; }
-        let matches = eq(html[start..p],name);
-        p = blank(html,p,end);
-        var val = p;
-        var last = p;
-        if p < end && html[p] == 61 {
-            p = blank(html,p+1,end);
-            if p < end {
-                let delimit = html[p];
-                if delimit == 34 || delimit == 39 {
-                    p += 1;
-                    val = p;
-                    while p < end && html[p] != delimit { p += 1; }
-                    last = p;
-                    if p < end { p += 1; }
-                } else {
-                    val = p;
-                    while p < end && !whitespace(html[p]) { p += 1; }
-                    last = p;
-                }
-            }
-        }
+        let attr = next_source_attribute(html,end,p);
+        let matches = attr.end > attr.start && eq(html[attr.start..attr.end],name);
         if matches {
             if present_only { return true; }
-            let raw = html[val..last];
+            let raw = html[attr.value_start..attr.value_end];
             var decoded: u8[>..] = [];
             var i = 0;
             while i < raw.len {
@@ -3254,6 +3269,38 @@ fn cdp_dom_attr(html: const u8[:], key: const u8[:], start: i64, end: i64, first
     out.push(44);
     cdp_dom_decoded(html,start,end,true,out);
 }
+fn cdp_dom_attributes(id: i64, sess: const u8[:], html: const u8[:], n: Node) {
+    if n.tag_end >= n.end && n.tag_end-n.end > 4096 {
+        cdp_error(id,sess,32000,"Fixture attribute source exceeds 4 KiB"); return;
+    }
+    var out: u8[>..] = [];
+    var names: AttributeToken[>..] = [];
+    var name: u8[>..] = [];
+    var p = n.end;
+    out.append("{\"attributes\":[");
+    while p < n.tag_end {
+        let attr = next_source_attribute(html,n.tag_end,p);
+        if attr.start == attr.end { continue; }
+        let raw = html[attr.start..attr.end];
+        var seen = false;
+        for prior in names {
+            if eq(html[prior.start..prior.end],raw) { seen = true; break; }
+        }
+        if seen { continue; }
+        if names.len >= 64 {
+            cdp_error(id,sess,32000,"Fixture attribute count exceeds 64"); return;
+        }
+        if names.len > 0 { out.push(44); }
+        names.push(attr);
+        name.clear();
+        for c in raw { name.push(lower(c)); }
+        cdp_dom_string(out,name[0..]);
+        out.push(44);
+        cdp_dom_decoded(html,attr.value_start,attr.value_end,true,out);
+    }
+    out.append("]}");
+    cdp_ok(id,sess,out[0..]);
+}
 recursive fn cdp_dom_node(html: const u8[:], tree: const Node[:], ix: i64, base: i64, depth: i64, out: u8[>..]&) {
     let n = tree[ix];
     let id = base+ix+1;
@@ -3929,7 +3976,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_ok(id,sess,"{}");
             return;
         }
-        if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
+        if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") || exact(m,"DOM.getAttributes") ||
              exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") || exact(m,"DOM.getBoxModel") ||
              exact(m,"DOM.resolveNode") || exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") ||
              exact(m,"Page.captureScreenshot") || exact(m,"Page.printToPDF") || exact(m,"Page.getFrameTree") ||
@@ -4157,6 +4204,18 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         cdp_dom_node(tab.source[0..],tab.tree[0..],node,tab.dom_base,depth,result);
         result.push(125);
         cdp_ok(id,sess,result[0..]);
+    } else if exact(m,"DOM.getAttributes") {
+        if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
+        let field = cdp_field(pf,pn,"nodeId");
+        let raw = cdp_id_value(params,field);
+        if pf.len != 1 || raw <= 0 {
+            cdp_error(id,sess,32602,"Only a fixture nodeId is supported"); return;
+        }
+        let node = raw-tab.dom_base-1;
+        if node <= 0 || node >= tab.tree.len || tab.tree[node].kind != 1 {
+            cdp_error(id,sess,32000,"Unknown fixture element"); return;
+        }
+        cdp_dom_attributes(id,sess,tab.source[0..],tab.tree[node]);
     } else if exact(m,"DOM.resolveNode") || exact(m,"DOM.getBoxModel") {
         if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
         let raw_node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"));

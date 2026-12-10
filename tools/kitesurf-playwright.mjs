@@ -161,6 +161,8 @@ try {
   assert(title>0);
   const {node}=await observer.send('DOM.describeNode',{nodeId:title});
   assert.equal(node.nodeName,'INPUT');
+  assert.deepEqual(await observer.send('DOM.getAttributes',{nodeId:title}),
+    {attributes:['id','title','name','title','autocomplete','off']});
   const {data}=await observer.send('Page.captureScreenshot',{format:'png'});
   const expected=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
     input:html,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
