@@ -4224,13 +4224,20 @@ fn cdp_empty_world(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
     return true;
 }
 // These are fixture controls, not a generic browser focus model.
-fn cdp_fixture_tab(html: const u8[:], tree: const Node[:], after: i64) -> i64 {
+fn cdp_fixture_tab(html: const u8[:], tree: const Node[:], after: i64, reverse: bool) -> i64 {
     var rules: Rule[>..] = [];
     document_styles(html,tree,rules);
-    for id in tree.len {
+    var id = after+1;
+    var step = 1;
+    if reverse {
+        id = if after < 0 { tree.len-1 } else { after-1 };
+        step = -1;
+    }
+    while id >= 0 && id < tree.len {
         let n = tree[id];
-        if id > after && n.kind == 1 && (plain_input(html,n) || eq(html[n.start..n.end],"button")) &&
+        if n.kind == 1 && (plain_input(html,n) || eq(html[n.start..n.end],"button")) &&
             !field_disabled(html,tree,id) && fixture_visible_with_rules(html,tree,rules[0..],id) { return id; }
+        id += step;
     }
     return -1;
 }
@@ -4240,6 +4247,7 @@ fn cdp_fixture_key(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
     var vk = 0;
     if cdp_equal(params,key,"Tab") { name = "Tab"; vk = 9; }
     else if cdp_equal(params,key,"Enter") { name = "Enter"; vk = 13; }
+    else if cdp_equal(params,key,"Shift") { name = "Shift"; vk = 16; }
     else if cdp_equal(params,key,"PageUp") { name = "PageUp"; vk = 33; }
     else if cdp_equal(params,key,"PageDown") { name = "PageDown"; vk = 34; }
     else if cdp_equal(params,key,"End") { name = "End"; vk = 35; }
@@ -4249,19 +4257,29 @@ fn cdp_fixture_key(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) 
     let up = cdp_equal(params,phase,"keyUp");
     if !up && !cdp_equal(params,phase,"rawKeyDown") &&
         !(vk == 13 && cdp_equal(params,phase,"keyDown")) { return -1; }
+    var reverse = false;
     for f in pf {
         let k = pn[f.key_start..f.key_end];
         if exact(k,"key") || exact(k,"type") { continue; }
         if exact(k,"code") && cdp_equal(params,f,name) { continue; }
         if exact(k,"windowsVirtualKeyCode") && cdp_id_value(params,f) == vk { continue; }
-        if (exact(k,"modifiers") || exact(k,"location")) && cdp_id_value(params,f) == 0 { continue; }
+        if vk == 16 && exact(k,"code") &&
+            (cdp_equal(params,f,"ShiftLeft") || cdp_equal(params,f,"ShiftRight")) { continue; }
+        if exact(k,"modifiers") {
+            let mods = cdp_id_value(params,f);
+            if mods == 0 { continue; }
+            if mods == 8 && (vk == 9 || vk == 16) { reverse = vk == 9; continue; }
+        }
+        if exact(k,"location") && (cdp_id_value(params,f) == 0 ||
+            (vk == 16 && (cdp_id_value(params,f) == 1 || cdp_id_value(params,f) == 2))) { continue; }
         if (exact(k,"autoRepeat") || exact(k,"isKeypad")) && cdp_flag(params,f) == 0 { continue; }
         if exact(k,"commands") && exact(params[f.start..f.end],"[]") { continue; }
         if !up && (exact(k,"text") || exact(k,"unmodifiedText")) &&
             (cdp_equal(params,f,"") || (vk == 13 && exact(params[f.start..f.end],"\"\\r\""))) { continue; }
         return -1;
     }
-    if up { return 0; }
+    if up || vk == 16 { return 0; }
+    if reverse { return 109; } // Shift+Tab, never a virtual key it can accept.
     return vk;
 }
 fn cdp_activate_button(html: const u8[:], node: i64, tab: CdpTab&, dom_next: i64&) -> bool {
@@ -4841,7 +4859,9 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
                 else if key == 36 { delta = -tab.scroll_y; }
                 cdp_scroll_by(tab,delta,maximum);
             }
-            if key == 9 { tab.focused = cdp_fixture_tab(html,tab.original[0..],tab.focused); }
+            if key == 9 || key == 109 {
+                tab.focused = cdp_fixture_tab(html,tab.original[0..],tab.focused,key == 109);
+            }
             if key == 13 && tab.focused > 0 {
                 let n = tab.original[tab.focused];
                 if eq(html[n.start..n.end],"button") {

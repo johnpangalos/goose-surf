@@ -31,9 +31,17 @@ try {
   assert(dimensions.every(row=>row[1]>0),'hidden nodes must retain width');
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'shown-field');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'tail');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'shown-field');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BODY');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'tail');
   assert.match(await page.locator('body').innerText(),/VisibleAgain[\s\S]*ResetVisible[\s\S]*AfterPanel/);
   assert.doesNotMatch(await page.locator('body').innerText(),/InheritSecret|UnsetSecret|DisplayNoneSecret/);
-  console.log('Chrome retained hidden box geometry, painted explicit visible descendants, and skipped the hidden input on Tab.');
+  console.log('Chrome retained hidden box geometry, painted explicit visible descendants, and skipped hidden and disabled fields on Tab and Shift+Tab.');
 } finally {
   await browser.close();
 }

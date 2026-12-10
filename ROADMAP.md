@@ -461,3 +461,8 @@ Trusted fixture CSS separates paint and interaction from geometry for
 native SVG and bitmaps omit the hidden paint; the box model still reports
 dimensions, pointer and Tab skip hidden fields, and session text omits
 hidden text. `visibility: collapse` and table layout remain unsupported.
+
+Tab and Shift+Tab traverse the supported form controls in both directions.
+Hidden and disabled inputs are skipped; leaving either end clears focus
+instead of trapping it. Unmodified pointer and keyboard fixture commands
+keep their existing behavior.

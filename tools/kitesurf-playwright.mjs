@@ -494,6 +494,17 @@ async function verifyVisibility(page, observer) {
   await page.mouse.click(shown.border[0]+5,shown.border[1]+5);
   await page.keyboard.insertText('?');
   assert.equal(await value('#shown-field'),'ShownValue!?');
+  await page.keyboard.press('Tab');
+  await page.keyboard.insertText('Tail');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.insertText(' Reverse');
+  assert.equal(await value('#shown-field'),'ShownValue!? Reverse');
+  assert.equal(await value('#tail'),'Tail');
+  await page.keyboard.press('Shift+Tab');
+  await assert.rejects(page.keyboard.insertText('No input'),/No focused editable fixture input/);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.insertText(' last');
+  assert.equal(await value('#tail'),'Tail last');
   await page.close();
-  console.log('Playwright verified hidden input geometry, hidden pointer/Tab exclusion, and restored visibility and interaction on its sibling.');
+  console.log('Playwright verified hidden input geometry, forward/reverse Tab order, hidden and disabled skips, and pointer focus.');
 }

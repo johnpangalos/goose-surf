@@ -69,7 +69,9 @@ emit live links in images.
 `visibility: hidden` keeps boxes in layout without painting them or focusing
 their inputs. Descendants can opt back in with `visible`; `inherit`, `unset`,
 and `initial` follow the cascade. Hidden boxes still have DOM geometry.
-The `--visibility` Playwright smoke covers native pointer and keyboard focus.
+Tab and Shift+Tab traverse visible, enabled fixture text fields and buttons
+in document order; the `--visibility` Playwright smoke covers both directions
+and pointer focus. Custom tabindex and richer focus behavior are unsupported.
 
 ### Try a local browsing session
 
