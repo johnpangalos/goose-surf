@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><style>
+p { color: #000000; }
+#origin + p { color: #008800; }
+#origin + .match ~ .target { color: #0000ff; font-size: 30px; }
+#scope > .match + .target { background-color: #ddeeff; }
+#origin + .match .inner { color: #aa0000; }
+#origin + .match > .inner + .inner { color: #800080; }
+</style></head>
+<body><section id="scope">
+<div id="origin" data-label="a+b~c"></div>
+Text between siblings. <!-- A comment isn't an element either. -->
+<p class="match" id="first">First<span class="inner" id="inner-one">Innerone</span>
+<span class="inner" id="inner-two">Innertwo</span></p>
+<div id="gap" hidden></div>
+<p class="match" id="second">Second</p>
+<p class="target" id="third">Third</p>
+<p class="target" id="fourth">Fourth</p>
+<section><p class="target" id="nested-target">Nested</p></section>
+</section>
+<section><p class="target" id="outside">Outside</p></section></body></html>

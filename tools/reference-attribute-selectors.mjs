@@ -77,6 +77,27 @@ try {
   }
   console.log('Chrome also matched 14 ordered attribute-value queries and 6 paint decisions.');
 
+  await page.setContent(await readFile(new URL('../fixtures/sibling-selectors.html',import.meta.url),'utf8'));
+  const siblingCases = JSON.parse(await readFile(new URL('../fixtures/sibling-queries.json',import.meta.url),'utf8'));
+  for (const [selector, expected] of siblingCases)
+    assert.deepEqual(await page.evaluate(s=>[...document.querySelectorAll(s)].map(n=>n.id),selector),expected,selector);
+  for (const [id, color, size, background] of [
+    ['first','rgb(0, 136, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['second','rgb(0, 0, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['third','rgb(0, 0, 255)','30px','rgb(221, 238, 255)'],
+    ['fourth','rgb(0, 0, 255)','30px','rgba(0, 0, 0, 0)'],
+    ['nested-target','rgb(0, 0, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['outside','rgb(0, 0, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['inner-one','rgb(170, 0, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['inner-two','rgb(128, 0, 128)','16px','rgba(0, 0, 0, 0)'],
+  ]) {
+    assert.deepEqual(await page.evaluate(id=>{
+      const css=getComputedStyle(document.getElementById(id));
+      return [css.color,css.fontSize,css.backgroundColor];
+    },id),[color,size,background],id);
+  }
+  console.log('Chrome also matched 13 ordered sibling queries and 8 computed-style cases.');
+
 } finally {
   await browser.close();
 }

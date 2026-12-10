@@ -41,8 +41,9 @@ It supports nested elements, comments, raw script/style text handling,
 basic block and inline layout, headings, bold, a small entity set,
 and local author CSS from `<style>` and inline styles. The stylesheet
 subset supports tag, universal, class and ID selectors, same-element
-compounds, descendant and direct-child combinators (up to eight compounds
-per selector), attribute presence and value operators, and comma-separated
+compounds, descendant, direct-child, adjacent-sibling and general-sibling
+combinators (up to eight compounds per selector), attribute selectors with
+presence and value operators, and comma-separated
 lists. Color, font size and font weight inherit; supported normal-flow
 blocks also inherit left/start, center, and right/end text alignment.
 Display supports none, inline and block. The cascade compares
@@ -299,7 +300,7 @@ The URL refers to the supplied document: it is never resolved or fetched.
 `DOM.getDocument` and `DOM.describeNode` inspect the same parsed tree used
 for the PNG. The supported inspection depth is 0–2. `DOM.querySelector`
 and `DOM.querySelectorAll` support tag, universal, class and ID compounds,
-with descendant and direct-child combinators (e.g. `#todos > li`). They use
+with descendant, direct-child and sibling combinators (e.g. `#todos > li + li`). They use
 the same matcher as the stylesheet cascade, with up to eight compounds and
 128 selector bytes. Selector lists and CSS comments remain style-only.
 They expose the renderer's parse tree, not a standards-complete browser DOM.

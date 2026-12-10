@@ -35,6 +35,8 @@ struct Node {
     readonly: bool,
     hidden: bool,
     tag_end: i64, // Closing bracket of a source start tag; -1 for synthetic nodes.
+    previous_element: i64 = -1,
+    last_element: i64 = -1,
 }
 
 struct Rectangle {
@@ -132,6 +134,10 @@ fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if sibling < 0 { tree[n.parent].first = id; }
     else { tree[sibling].next = id; }
     tree[n.parent].last = id;
+    if n.kind == 1 {
+        tree[id].previous_element = tree[n.parent].last_element;
+        tree[n.parent].last_element = id;
+    }
     return id;
 }
 fn parse(s: const u8[:], tree: Node[>..]&) {
@@ -615,7 +621,7 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
     }
     return score;
 }
-struct SelectorPart { start: i64, end: i64, child: bool, }
+struct SelectorPart { start: i64, end: i64, relation: u8, }
 fn selector_blank(s: const u8[:], start: i64, end: i64, comments: bool) -> i64 {
     if comments { return css_blank(s,start,end); }
     return blank(s,start,end);
@@ -624,7 +630,7 @@ fn selector_blank(s: const u8[:], start: i64, end: i64, comments: bool) -> i64 {
 // one chain only. The language is a deliberately bounded CSS subset.
 fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: SelectorPart[>..]&) -> bool {
     var p = selector_blank(s,start,end,comments);
-    var child = false;
+    var relation: u8 = 0;
     while p < end {
         let first = p;
         if s[p] == 42 { p += 1; }
@@ -642,7 +648,7 @@ fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: S
             if p == name { return false; }
         }
         if p == first || parts.len == 8 || p-first > 128 { return false; }
-        parts.push(SelectorPart{first,p,child});
+        parts.push(SelectorPart{first,p,relation});
         var spaced = false;
         while p < end {
             if whitespace(s[p]) { spaced = true; p += 1; }
@@ -650,19 +656,62 @@ fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: S
             else { break; }
         }
         if p == end { break; }
-        child = s[p] == 62;
-        if child {
+        relation = 0;
+        if s[p] == 62 || s[p] == 43 || s[p] == 126 {
+            relation = s[p];
             p = selector_blank(s,p+1,end,comments);
             if p == end { return false; }
         } else if !spaced { return false; }
     }
     return parts.len > 0;
 }
+// Compute each viable right-to-left frontier once per compound. For a
+// transitive relation, reaching a previously visited node means its entire
+// remaining chain has already been tested at this level.
+fn selector_sibling_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i64, parts: const SelectorPart[:], last_score: i64) -> i64 {
+    var frontier: i64[>..] = [id];
+    var seen: i64[>..] = [];
+    for i in id+1 { seen.push(0); }
+    var score = last_score;
+    var level = parts.len-1;
+    while level > 0 {
+        let relation = parts[level].relation;
+        let part = parts[level-1];
+        let sibling = relation == 43 || relation == 126;
+        let transitive = relation == 0 || relation == 126;
+        var next: i64[>..] = [];
+        var part_score = -1;
+        for i in frontier.len {
+            let from = frontier[i];
+            var node = tree[from].parent;
+            if sibling { node = tree[from].previous_element; }
+            while node > 0 && seen[node] != level {
+                seen[node] = level;
+                let one = match_selector(html,s,part.start,part.end,tree[node]);
+                if one >= 0 { next.push(node); part_score = one; }
+                if !transitive { break; }
+                if sibling { node = tree[node].previous_element; }
+                else { node = tree[node].parent; }
+            }
+        }
+        if part_score < 0 { return -1; }
+        score += part_score;
+        while frontier.len > 0 { frontier.pop(); }
+        for i in next.len { frontier.push(next[i]); }
+        level -= 1;
+    }
+    return score;
+}
 fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i64, parts: const SelectorPart[:]) -> i64 {
     if tree[id].kind != 1 { return -1; }
     let right = parts[parts.len-1];
     let last_score = match_selector(html,s,right.start,right.end,tree[id]);
     if parts.len == 1 || last_score < 0 { return last_score; }
+    for i in parts.len {
+        if parts[i].relation == 43 || parts[i].relation == 126 {
+            return selector_sibling_score(html,s,tree,id,parts,last_score);
+        }
+    }
     var ancestors: i64[>..] = [];
     var node = tree[id].parent;
     while node > 0 { ancestors.push(node); node = tree[node].parent; }
@@ -679,7 +728,7 @@ fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i6
             let part = parts[i];
             var left = 0;
             if i > 0 {
-                if part.child { left = prior[i-1]; }
+                if part.relation == 62 { left = prior[i-1]; }
                 else { left = earlier[i-1]; }
             }
             var score = -1;
@@ -694,7 +743,7 @@ fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i6
         level -= 1;
     }
     var prefix = earlier[parts.len-2];
-    if right.child { prefix = prior[parts.len-2]; }
+    if right.relation == 62 { prefix = prior[parts.len-2]; }
     if prefix < 0 { return -1; }
     return prefix+last_score;
 }
@@ -3879,6 +3928,7 @@ fn cdp_project(html: const u8[:], tree: Node[>..]&, source: u8[>..]&, rows: cons
         }
         tree[id].first = -1;
         tree[id].last = -1;
+        tree[id].last_element = -1;
         if edits[i].len > 0 {
             let start = source.len;
             source.append(bytes[192*i..192*i+edits[i].len]);

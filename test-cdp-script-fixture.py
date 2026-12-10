@@ -567,6 +567,24 @@ with Fixture(source=(ROOT.parent / "attribute-value-selectors.html").read_bytes(
     c.close()
 print("CDP and bounded evaluation match ordered attribute-value queries")
 
+with Fixture(source=(ROOT.parent / "sibling-selectors.html").read_bytes(),tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    for selector, ids in json.loads((ROOT.parent / "sibling-queries.json").read_text()):
+        result = c.query(selector)
+        assert [node for ident in ids for node in c.query("#" + ident)] == result, (selector,result)
+        length = c.call("Runtime.evaluate",{"expression":f'document.querySelectorAll("{selector}").length'})
+        assert length["result"] == {"type":"number","value":len(ids)}, (selector,length)
+    for selector in ("+ p", "p ~", "p + ~ p", "p ~~ p", "p || p"):
+        c.call("DOM.querySelectorAll",{"nodeId":c.root(),"selector":selector},code=-32602)
+    scoped = c.query("#scope")[0]
+    assert c.call("DOM.querySelectorAll",{"nodeId":scoped,"selector":"#scope + section > .target"}) == {"nodeIds":[]}
+    c.close()
+print("CDP and bounded evaluation match ordered sibling queries")
+
 # Geometry comes from the same layout as the SVG/bitmap, including nested
 # padding and zero-size boxes. Hidden/unsupported/stale nodes never resolve.
 padded = (ROOT.parent / "block-padding.html").read_bytes()

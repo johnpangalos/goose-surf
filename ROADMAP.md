@@ -251,6 +251,15 @@ locator support.
 Run the optional differential check against the pinned disposable Chrome
 reference with `node tools/reference-attribute-selectors.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.
 
+### Sibling combinators
+
+Stylesheets, CDP and bounded DOM evaluation also share adjacent (`+`) and
+general (`~`) sibling matching. Text and comments do not count as elements;
+hidden elements do. Sibling and ancestry combinators can be mixed without
+greedy matching or exponential backtracking. The same eight-compound bound
+applies. The Chrome reference command above also checks ordered sibling
+matches and computed styles against the bundled sibling fixture.
+
 ### Explicit block dimensions
 
 Normal-flow blocks now accept integer pixel width and height (0–4096 px),

@@ -1,0 +1,15 @@
+[
+  ["#origin+p", ["first"]],
+  ["#origin + p + p", []],
+  ["#origin ~ p", ["first","second","third","fourth"]],
+  ["#origin + .match ~ .target", ["third","fourth"]],
+  ["#scope > .match + .target", ["third"]],
+  ["#scope .match ~ .target", ["third","fourth"]],
+  ["#origin + .match .inner", ["inner-one","inner-two"]],
+  ["#origin + .match > .inner + .inner", ["inner-two"]],
+  ["[data-label='a+b~c'] ~ .target", ["third","fourth"]],
+  ["#gap + .match", ["second"]],
+  ["#origin ~ section > .target", ["nested-target"]],
+  ["#scope + section > .target", ["outside"]],
+  ["#scope ~ .target", []]
+]
