@@ -175,3 +175,25 @@ for x,y,rgb in [
 ]:
     assert rgb_at(ppm,x,y) == rgb, (x,y,rgb_at(ppm,x,y),rgb)
 print("Block box-sizing: explicit border boxes, clamped insets, auto sizes, and pixel boundaries")
+
+limited = Path("fixtures/block-size-limits.html").read_bytes()
+svg = output(limited)
+for expected in [
+    ("24", "32", "120", "59", "#aaaacc"),
+    ("49", "32", "70", "20", "#ffeedd"),
+    ("98", "52", "46", "16", "#ccddff"),
+    ("24", "68", "120", "17", "#ffeedd"),
+    ("26", "70", "35", "18", "#008800"),
+    ("24", "85", "120", "6", "#0000ff"),
+]:
+    assert expected in rectangles(svg), (expected,rectangles(svg))
+ppm = output(limited, "--ppm")
+for x,y,rgb in [
+    (48,32,(170,170,204)), (49,32,(17,51,68)), (51,34,(255,238,221)),
+    (118,51,(17,51,68)), (119,51,(170,170,204)),
+    (97,52,(170,170,204)), (98,52,(204,221,255)),
+    (26,84,(0,136,0)), (26,85,(0,0,255)), (26,90,(0,0,255)),
+    (24,91,(255,255,255)),
+]:
+    assert rgb_at(ppm,x,y) == rgb, (x,y,rgb_at(ppm,x,y),rgb)
+print("Block size limits: constrained auto widths, minimum priority, overflow paint order and reset")

@@ -719,3 +719,20 @@ with Fixture(source=(ROOT.parent / "block-box-sizing.html").read_bytes()) as c:
 
     c.close()
 print("CDP box-sizing resolves border-box and content-box with consistent nested geometry")
+
+with Fixture(source=(ROOT.parent / "block-size-limits.html").read_bytes()) as c:
+    for ident, border, padding, inner, outside in (
+        ("size-parent",(24,32,120,59),(24,32,120,59),(24,32,120,59),(24,32,120,59)),
+        ("size-max",(49,32,70,20),(51,34,66,16),(54,37,60,10),(24,32,120,20)),
+        ("size-conflict",(98,52,46,16),(98,52,46,16),(100,54,42,12),(24,52,120,16)),
+        ("size-capped",(24,68,120,17),(24,68,120,17),(26,70,116,13),(24,68,120,17)),
+        ("size-child",(26,70,35,18),(26,70,35,18),(26,70,35,18),(26,70,35,18)),
+        ("size-reset",(24,85,120,6),(24,85,120,6),(24,85,120,6),(24,85,120,6)),
+    ):
+        node, = c.query("#" + ident)
+        result = c.call("DOM.getBoxModel",{"nodeId":node})["model"]
+        assert result == {"content":quad(*inner),"padding":quad(*padding),
+                          "border":quad(*border),"margin":quad(*outside),
+                          "width":border[2],"height":border[3]}, result
+    c.close()
+print("CDP box dimensions share bounded min/max sizing and normal-flow positions")

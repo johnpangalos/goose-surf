@@ -136,7 +136,24 @@ try {
       margin:quad(...outside),width:border[2],height:border[3]},selector);
   }
   await sizing.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, and six box-sizing models.');
+  await page.setContent(await readFile(new URL('../fixtures/block-size-limits.html',import.meta.url),'utf8'));
+  const limits = await page.context().newCDPSession(page);
+  const {root:limitsRoot} = await limits.send('DOM.getDocument',{depth:0});
+  for (const [selector,border,padding,inner,outside] of [
+    ['#size-parent',[0,0,120,59],[0,0,120,59],[0,0,120,59],[0,0,120,59]],
+    ['#size-max',[25,0,70,20],[27,2,66,16],[30,5,60,10],[0,0,120,20]],
+    ['#size-conflict',[74,20,46,16],[74,20,46,16],[76,22,42,12],[0,20,120,16]],
+    ['#size-capped',[0,36,120,17],[0,36,120,17],[2,38,116,13],[0,36,120,17]],
+    ['#size-child',[2,38,35,18],[2,38,35,18],[2,38,35,18],[2,38,35,18]],
+    ['#size-reset',[0,53,120,6],[0,53,120,6],[0,53,120,6],[0,53,120,6]],
+  ]) {
+    const {nodeId} = await limits.send('DOM.querySelector',{nodeId:limitsRoot.nodeId,selector});
+    const {model} = await limits.send('DOM.getBoxModel',{nodeId});
+    assert.deepEqual(model,{content:quad(...inner),padding:quad(...padding),border:quad(...border),
+      margin:quad(...outside),width:border[2],height:border[3]},selector);
+  }
+  await limits.detach();
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, and six size-limit models.');
 } finally {
   await browser.close();
 }

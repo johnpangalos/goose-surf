@@ -305,6 +305,12 @@ fn default_padding() -> Padding {
     let edge = PaddingSide{0,-1};
     return Padding{edge,edge,edge,edge};
 }
+struct DimensionBounds {
+    min_width: PaddingSide,
+    max_width: PaddingSide,
+    min_height: PaddingSide,
+    max_height: PaddingSide,
+}
 struct Cascade {
     st: Style,
     size_rank: i64,
@@ -326,6 +332,7 @@ struct Cascade {
     border_rank: i64,
     border_box: bool,
     box_sizing_rank: i64,
+    bounds: DimensionBounds,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -750,6 +757,31 @@ fn apply_border(c: Cascade&, v: const u8[:], rank: i64) {
     c.border_color = ink;
     c.border_rank = rank;
 }
+fn unbounded_dimensions() -> DimensionBounds {
+    let edge = PaddingSide{-1,-1};
+    return DimensionBounds{edge,edge,edge,edge};
+}
+fn dimension_bound(side: PaddingSide&, v: const u8[:], rank: i64, unset: const u8[:]) {
+    if rank < side.rank { return; }
+    let limit = box_length(v);
+    if limit >= 0 || eq(v,unset) { side.value = limit; side.rank = rank; }
+}
+fn content_dimension(length: i64, inset: i64) -> i64 {
+    if length <= inset { return 0; }
+    return length-inset;
+}
+fn clamp_content_dimension(size: i64, minimum: i64, maximum: i64, inset: i64) -> i64 {
+    var result = size;
+    if maximum >= 0 {
+        let limit = content_dimension(maximum,inset);
+        if result > limit { result = limit; }
+    }
+    if minimum >= 0 {
+        let limit = content_dimension(minimum,inset);
+        if result < limit { result = limit; }
+    }
+    return result;
+}
 fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
     var start = css_blank(s,0,s.len);
     while start < s.len {
@@ -809,6 +841,14 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                 padding_side(c.padding.bottom,box_length(v),rank);
             } else if eq(key,"padding-left") {
                 padding_side(c.padding.left,box_length(v),rank);
+            } else if eq(key,"min-width") {
+                dimension_bound(c.bounds.min_width,v,rank,"auto");
+            } else if eq(key,"max-width") {
+                dimension_bound(c.bounds.max_width,v,rank,"none");
+            } else if eq(key,"min-height") {
+                dimension_bound(c.bounds.min_height,v,rank,"auto");
+            } else if eq(key,"max-height") {
+                dimension_bound(c.bounds.max_height,v,rank,"none");
             } else if eq(key,"width") && rank >= c.width_rank {
                 let value = box_length(v);
                 if value >= 0 || eq(v,"auto") { c.width = value; c.width_rank = rank; }
@@ -949,7 +989,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1,false,-1};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1,false,-1,unbounded_dimensions()};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -1010,6 +1050,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var border_width = 0;
     var border_color = -1;
     var border_box = false;
+    var bounds = unbounded_dimensions();
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
@@ -1023,6 +1064,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         border_width = c.border_width;
         border_color = c.border_color;
         border_box = c.border_box;
+        bounds = c.bounds;
         st = c.st;
     }
     let is_block = block_tag(name,display);
@@ -1042,14 +1084,13 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if auto_left { margin_left = 0; }
         if auto_right { margin_right = 0; }
         let available = box_width-margin_left-margin_right-horizontal_inset;
-        var content_width = available;
-        if content_width < 0 { content_width = 0; }
-        if width >= 0 {
-            content_width = width;
-            if border_box {
-                content_width -= horizontal_inset;
-                if content_width < 0 { content_width = 0; }
-            }
+        var inset = 0;
+        if border_box { inset = horizontal_inset; }
+        var content_width = content_dimension(available,0);
+        if width >= 0 { content_width = content_dimension(width,inset); }
+        let unclamped_width = content_width;
+        content_width = clamp_content_dimension(content_width,bounds.min_width.value,bounds.max_width.value,inset);
+        if width >= 0 || content_width != unclamped_width {
             let spare = available-content_width;
             if spare > 0 {
                 if auto_left && auto_right { margin_left = spare/2; margin_right = spare-margin_left; }
@@ -1117,15 +1158,12 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if p.x != p.left { new_line(p,st.size); }
         // An explicit content height advances sibling flow without clipping descendants.
         let content_top = block_start+border_width+spacing.top.value;
-        if height >= 0 {
-            var content_target = height;
-            if border_box {
-                content_target -= spacing.top.value+spacing.bottom.value+2*border_width;
-                if content_target < 0 { content_target = 0; }
-            }
-            p.y = content_top+content_target;
-        }
-        let content_height = p.y-content_top;
+        var inset = 0;
+        if border_box { inset = spacing.top.value+spacing.bottom.value+2*border_width; }
+        var content_height = p.y-content_top;
+        if height >= 0 { content_height = content_dimension(height,inset); }
+        content_height = clamp_content_dimension(content_height,bounds.min_height.value,bounds.max_height.value,inset);
+        p.y = content_top+content_height;
         p.y += spacing.bottom.value+border_width;
         let box_top = block_start-st.size;
         let box_height = p.y-block_start;

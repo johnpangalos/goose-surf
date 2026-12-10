@@ -344,4 +344,14 @@ and padding from explicit dimensions, clamp content to zero, and center
 against the resulting outer size. Auto dimensions still use normal flow.
 Nested layout, exact native pixels and six Chrome CDP box models cover
 explicit sizing, auto sizing, cascade priority, and sub-inset sizes.
-No percentage, intrinsic, or min/max sizing in this subset.
+No percentage or intrinsic sizing in this subset.
+
+### Block size limits
+
+The four min/max size properties accept the same bounded pixels in the
+author cascade, as well as the usual auto/none resets. Minimums win when
+limits conflict. Limits apply to the selected sizing box and can constrain
+auto dimensions; resolved horizontal margins and child available width
+use the resulting geometry. A capped height changes normal sibling
+position without clipping overflow. Native pixels, CDP and Chrome cover
+centering, conflicting limits, child overflow, and reset behavior.

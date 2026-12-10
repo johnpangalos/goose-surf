@@ -1,0 +1,11 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 16px/24px monospace; }
+#size-parent { width: 120px; background-color: #aac; }
+#size-max { max-width: 70px !important; min-height: 20px; margin: 0 auto; padding: 3px; border: 2px solid #134; box-sizing: border-box; background-color: #fed; }
+#size-conflict { width: 12px; min-width: 42px; max-width: 30px; height: 7px; min-height: 12px; max-height: 8px; padding: 2px; margin: 0 0 0 auto; background-color: #cdf; }
+#size-capped { max-height: 13px; padding: 2px; background-color: #fed; }
+#size-child { height: 18px; width: 35px; background-color: #080; }
+#size-reset { max-width: 10px; max-width: none; min-height: 20px; min-height: auto; height: 6px; background-color: blue; }
+</style>
+<body><div id="size-parent"><div id="size-max" style="max-width:90px"></div><div id="size-conflict"></div><div id="size-capped"><div id="size-child"></div></div><div id="size-reset"></div></div></body>
