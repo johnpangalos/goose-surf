@@ -168,8 +168,10 @@ try {
   assert.equal(expected.status,0,expected.stderr?.toString());
   assert.deepEqual(Buffer.from(data,'base64'),expected.stdout,'inspected tab screenshot differs from independent static render');
   await assert.rejects(second.keyboard.insertText('Unfocused'),/No focused editable fixture input/);
-  // The trusted upstream fixture paints its input at [96,272) × [78,102).
-  await second.mouse.click(100,84);
+  const {model:box}=await observer.send('DOM.getBoxModel',{nodeId:title});
+  assert.deepEqual(box.border,[96,78,272,78,272,102,96,102]);
+  assert.deepEqual([box.width,box.height],[176,24]);
+  await second.mouse.click(box.border[0]+4,box.border[1]+6);
   await second.keyboard.insertText('A keyboard ');
   await second.keyboard.insertText('draft');
   const read = async expression => (await observer.send('Runtime.evaluate',{expression,returnByValue:true})).result;
@@ -281,8 +283,10 @@ try {
   const siblingRoot=(await sibling.send('DOM.getDocument',{depth:0})).root.nodeId;
   assert.notEqual(siblingRoot,finalDocument);
   await assert.rejects(sibling.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
+  await assert.rejects(sibling.send('DOM.getBoxModel',{nodeId:title}),/Unknown fixture node/);
   assert.equal(await second.goto('http://fixture.test/',{timeout:5000}),null);
   await assert.rejects(replacement.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
+  await assert.rejects(replacement.send('DOM.getBoxModel',{nodeId:title}),/Unknown fixture node/);
   assert.notEqual((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,document.nodeId);
   await assert.rejects(second.evaluate(()=>1),/Unsupported page fixture|Execution context was destroyed/);
   await assert.rejects(second.goto('https://outside.invalid/',{timeout:1500}),/Unsupported page fixture/);
@@ -291,7 +295,7 @@ try {
   const expectedErrors=new Map([
     ['Page.createIsolatedWorld',-32601],['Page.navigate',-32601],['Runtime.callFunctionOn',-32601],
     ['Runtime.evaluate',-32601],['Target.closeTarget',-32601],['Target.attachToTarget',-32000],
-    ['DOM.describeNode',-32000],['Input.dispatchMouseEvent',-32601],['Fixture.takeRequest',-32601],
+    ['DOM.describeNode',-32000],['DOM.getBoxModel',-32000],['Input.dispatchMouseEvent',-32601],['Fixture.takeRequest',-32601],
     ['Page.printToPDF',-32602],
   ]);
   assert(errors.every(e=>e.method==='Input.insertText' ? [-32000,-32601].includes(e.code) : expectedErrors.get(e.method)===e.code));

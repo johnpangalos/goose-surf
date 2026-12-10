@@ -534,3 +534,35 @@ with Fixture(source=(ROOT.parent / "attribute-selectors.html").read_bytes(),tabs
         c.call("DOM.querySelectorAll",{"nodeId":root,"selector":sel},code=-32602)
     c.close()
 print("Stylesheet, DOM and bounded evaluation share attribute selector grammar and matching")
+
+# Geometry comes from the same layout as the SVG/bitmap, including nested
+# padding and zero-size boxes. Hidden/unsupported/stale nodes never resolve.
+padded = (ROOT.parent / "block-padding.html").read_bytes()
+padded = padded.replace(b"</body>", b'<div id="hidden-box" hidden><div id="hidden-child"></div></div>'
+                        b'<span id="inline-box">inline</span><div id="empty-box"></div></body>')
+def quad(x, y, w, h):
+    return [x,y,x+w,y,x+w,y+h,x,y+h]
+
+with Fixture(source=padded) as c:
+    for selector, outer, inner in [
+        ("#pad-outer", (24,32,130,75), (36,37,110,65)),
+        ("#pad-first", (36,37,110,13), (40,38,102,10)),
+        ("#pad-wrap", (36,50,110,52), (38,52,102,48)),
+        ("#pad-next", (24,107,48,16), (28,111,40,8)),
+        ("#empty-box", (24,171,746,0), (24,171,746,0)),
+    ]:
+        node, = c.query(selector)
+        actual = c.call("DOM.getBoxModel", {"nodeId":node})["model"]
+        assert actual == {"content":quad(*inner),"padding":quad(*outer),
+                          "border":quad(*outer),"margin":quad(*outer),
+                          "width":outer[2],"height":outer[3]}, actual
+    for selector in ("#hidden-box","#hidden-child","#inline-box"):
+        node, = c.query(selector)
+        c.call("DOM.getBoxModel", {"nodeId":node},code=-32000)
+    node, = c.query("#pad-wrap")
+    c.call("DOM.getBoxModel",{"backendNodeId":node},code=-32602)
+    c.call("DOM.getBoxModel",{"nodeId":node,"objectId":"unsafe"},code=-32602)
+    c.navigate()
+    c.call("DOM.getBoxModel",{"nodeId":node},code=-32000)
+    c.close()
+print("CDP box geometry matches painted layout with padding, hidden nodes, and navigation invalidation")

@@ -64,7 +64,22 @@ try {
     [[12,18,110,52],['2px','6px','2px','2px']],
     [[0,75,48,16],['4px','4px','4px','4px']],
   ]);
-  console.log('Chrome reference matched ten block rectangles, two wrap cases, and all four padding edges per box.');
+  const cdp = await page.context().newCDPSession(page);
+  const {root} = await cdp.send('DOM.getDocument',{depth:0});
+  const quad = (x,y,w,h) => [x,y,x+w,y,x+w,y+h,x,y+h];
+  for (const [selector,outer,inner] of [
+    ['#pad-outer',[0,0,130,75],[12,5,110,65]],
+    ['#pad-first',[12,5,110,13],[16,6,102,10]],
+    ['#pad-wrap',[12,18,110,52],[14,20,102,48]],
+    ['#pad-next',[0,75,48,16],[4,79,40,8]],
+  ]) {
+    const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    const {model} = await cdp.send('DOM.getBoxModel',{nodeId});
+    assert.deepEqual(model,{content:quad(...inner),padding:quad(...outer),border:quad(...outer),
+      margin:quad(...outer),width:outer[2],height:outer[3]});
+  }
+  await cdp.detach();
+  console.log('Chrome matched ten block rectangles, two wrap cases, and four CDP box models.');
 } finally {
   await browser.close();
 }

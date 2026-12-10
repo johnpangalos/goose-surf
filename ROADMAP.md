@@ -274,3 +274,15 @@ Tests check nested paint bounds, restored sibling geometry, wrapping, and
 a moved control clicked through the real CDP fixture. The pinned Chrome
 reference also compares actual box dimensions and all four computed sides.
 No inline padding, borders, margins, exact font metrics, or percentages.
+
+### Read-only DOM box geometry
+
+The offline CDP fixture accepts `DOM.getBoxModel` by current document
+`nodeId`, including on a read-only observer. It reports box quads from
+the same layout traversal that paints and positions inputs, for rendered
+normal-flow blocks and plain text inputs. Hidden, unsupported nodes, and
+stale or cross-target IDs fail. Block quads match pinned Chrome relative to
+the fixture origin; text-input geometry is the renderer's own painted
+rectangle. Unmodified Playwright uses the returned input rectangle to
+focus and submit a todo over its ordinary mouse and keyboard APIs.
+No general JS DOM geometry, remote object IDs, or full CSS box model.

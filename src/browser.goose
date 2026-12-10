@@ -37,6 +37,23 @@ struct Node {
     tag_end: i64, // Closing bracket of a source start tag; -1 for synthetic nodes.
 }
 
+struct Rectangle {
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+}
+struct LayoutBox {
+    node: i64,
+    found: bool,
+    content: Rectangle,
+    padding: Rectangle,
+    border: Rectangle,
+}
+fn box_for(node: i64) -> LayoutBox {
+    let empty = Rectangle{0,0,0,0};
+    return LayoutBox{node,false,empty,empty,empty};
+}
 struct Paint {
     x: i64,
     y: i64,
@@ -881,7 +898,7 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:]) {
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false,parent_button); return; }
     if n.kind == 3 {
@@ -942,7 +959,16 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
+        let frame = paint.len;
         paint_input(s,tree,id,p,paint,literals,edits,field_bytes);
+        if box.node == id && !is_block {
+            let outer = paint[frame];
+            let inner = paint[frame+1];
+            box.border = Rectangle{outer.x,outer.y,outer.width,outer.height};
+            box.padding = Rectangle{inner.x,inner.y,inner.width,inner.height};
+            box.content = box.padding;
+            box.found = true;
+        }
     }
     var button = parent_button;
     if eq(name,"button") { button = id; }
@@ -955,7 +981,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     } else {
         var child = n.first;
         while child >= 0 {
-            layout(s,tree,rules,child,button,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes);
+            layout(s,tree,rules,child,button,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes,box);
             child = tree[child].next;
         }
     }
@@ -964,7 +990,15 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if p.x != p.left { new_line(p,st.size); }
         // An explicit content height advances sibling flow without clipping descendants.
         if height >= 0 { p.y = block_start+spacing.top.value+height; }
+        let content_height = p.y-block_start-spacing.top.value;
         p.y += spacing.bottom.value;
+        if box.node == id {
+            let box_top = block_start-st.size;
+            box.border = Rectangle{parent_left,box_top,box_width,p.y-block_start};
+            box.padding = box.border;
+            box.content = Rectangle{p.left,box_top+spacing.top.value,p.right-p.left,content_height};
+            box.found = true;
+        }
         p.left = parent_left;
         p.x = p.left;
         p.right = parent_right;
@@ -1228,11 +1262,15 @@ fn render_with_edits(source: const u8[:], format: i64, edits: const FieldEdit[:]
     render_dom(source,tree[0..],format,edits,field_bytes,text_edits,text_bytes);
 }
 fn layout_dom(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&) -> i64 {
+    var box = box_for(-1);
+    return layout_dom_box(html,tree,edits,field_bytes,text_edits,text_bytes,paint,literals,box);
+}
+fn layout_dom_box(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&) -> i64 {
     var p = Paint{24,48,0,0,770,24};
     var rules: Rule[>..] = [];
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
-    layout(html,tree,rules[0..],0,-1,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes);
+    layout(html,tree,rules[0..],0,-1,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes,box);
     flush_word(paint,p,word);
     return p.y;
 }
@@ -3784,6 +3822,45 @@ fn cdp_pdf_stream(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:
     if end == tab.pdf_bytes.len { write_stdout("\",\"eof\":true}}\n"); }
     else { write_stdout("\",\"eof\":false}}\n"); }
 }
+fn cdp_quad(out: u8[>..]&, rect: Rectangle) {
+    let x = rect.x;
+    let y = rect.y;
+    let right = x+rect.width;
+    let bottom = y+rect.height;
+    out.push(91);
+    var first = true;
+    for coordinate in [x,y,right,y,right,bottom,x,bottom] {
+        if !first { out.push(44); }
+        first = false;
+        if coordinate < 0 { out.push(45); number(out,-coordinate); }
+        else { number(out,coordinate); }
+    }
+    out.push(93);
+}
+fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64) {
+    var box = box_for(node);
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    var no_text_edits: FieldEdit[>..] = [];
+    layout_dom_box(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],
+        no_text_edits[0..],"",paint,literals,box);
+    if !box.found { cdp_error(id,sess,32000,"No rendered fixture box"); return; }
+    var out: u8[>..] = [];
+    out.append("{\"model\":{\"content\":");
+    cdp_quad(out,box.content);
+    out.append(",\"padding\":");
+    cdp_quad(out,box.padding);
+    out.append(",\"border\":");
+    cdp_quad(out,box.border);
+    out.append(",\"margin\":");
+    cdp_quad(out,box.border);
+    out.append(",\"width\":");
+    number(out,box.border.width);
+    out.append(",\"height\":");
+    number(out,box.border.height);
+    out.append("}}");
+    cdp_ok(id,sess,out[0..]);
+}
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
     tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool) {
@@ -3794,7 +3871,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             return;
         }
         if !(exact(m,"DOM.getDocument") || exact(m,"DOM.describeNode") ||
-             exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") ||
+             exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") || exact(m,"DOM.getBoxModel") ||
              exact(m,"Page.captureScreenshot") || exact(m,"Page.printToPDF") || exact(m,"Page.getFrameTree") ||
              (tabs && exact(m,"Runtime.evaluate"))) {
             cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
@@ -4014,6 +4091,15 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         cdp_dom_node(tab.source[0..],tab.tree[0..],node,tab.dom_base,depth,result);
         result.push(125);
         cdp_ok(id,sess,result[0..]);
+    } else if exact(m,"DOM.getBoxModel") {
+        if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
+        let raw_node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"));
+        if pf.len != 1 || raw_node <= 0 { cdp_error(id,sess,32602,"Only a fixture nodeId is supported"); return; }
+        let node = raw_node-tab.dom_base-1;
+        if node <= 0 || node >= tab.tree.len || tab.tree[node].kind != 1 {
+            cdp_error(id,sess,32000,"Unknown fixture node"); return;
+        }
+        cdp_box_model(id,sess,tab,node);
     } else if exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") {
         if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
         let node = cdp_id_value(params,cdp_field(pf,pn,"nodeId"))-tab.dom_base-1;
