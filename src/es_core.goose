@@ -220,6 +220,7 @@ struct DNode {
     state: i64 = 0,      // NS_* bits
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
+    style_prev: i64 = -1, // computed style in the last pass
     style: i64 = -1,     // computed style and principal box in the current pass
     box: i64 = -1,
 }
@@ -411,6 +412,7 @@ root struct Es {
     css_moving: i64[>..] = [],              // elements with an animation-name
     css_slot: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> its place in css_base
     css_base: CVal[>..] = [],               // styles before animations, to see transitions by
+    css_prev: CVal[>..] = [],               // every style of the last pass
     css_held: bool[>..] = [],               // whether a place holds a style
     css_moves: CssMove[>..] = [],           // values that changed under a transition
     quirk_top: bool = false,  // inside quirks mode's body top margin

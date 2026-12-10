@@ -192,8 +192,8 @@ const adopt = (root, list) => {
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
-  elementFromPoint(x, y) { return K.hitTest(x, y); },
-  elementsFromPoint(x, y) { const out = []; let e = K.hitTest(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
+  elementFromPoint(x, y) { let e = K.hitTest(x, y); for (let n = e; n; ) { const r = $.root(n); if (r === this) return n; n = $.hostOf(r); } return e; },
+  elementsFromPoint(x, y) { const out = []; let e = this.elementFromPoint(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
   getSelection() { return G.getSelection(); },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },

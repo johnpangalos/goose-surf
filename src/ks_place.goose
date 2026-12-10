@@ -415,7 +415,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
             if n >= 0 && es.nodes[n].kind == NK_TEXT {
                 // a text node: its flat-tree parent element
                 let e = style_parent(es, n);
-                if e >= 0 { n = e; break; }
+                if e >= 0 && es.nodes[e].shadow < 0 { n = e; break; }
             }
             n = es.boxes[p].node;
             p = es.boxes[p].parent;

@@ -1397,6 +1397,8 @@ fn style_parent(es: const Es&, n: i64) -> i64 {
 fn style_update(es: Es&) {
     if es.style_ver == es.dom_ver { return; }
     es.style_ver = es.dom_ver;
+    es.css_prev.clear();
+    es.css_prev.append(es.cvals[..]);
     es.styles.clear();
     es.cvals.clear();
     es.cvars.clear();
@@ -1405,7 +1407,7 @@ fn style_update(es: Es&) {
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted); css_activate(es, sh, 1, es.doc); }
-    for i in es.nodes.len { es.nodes[i].style = -1; }
+    for i in es.nodes.len { es.nodes[i].style_prev = es.nodes[i].style; es.nodes[i].style = -1; }
     es.css_moving.clear();
     es.root_fs = 16.0;
     style_tree(es, es.doc);
@@ -1558,7 +1560,13 @@ fn style_motion(es: Es&, st: i64, n: i64) {
             es.css_base.resize((slot + 1) * NX, CVal {});
             es.css_slot.insert(n, slot);
         }
-        if es.css_held[slot] {
+        let prev = es.nodes[n].style_prev;
+        var held = es.css_held[slot];
+        if !held && prev >= 0 && es.css_prev[prev * NX + X_DISPLAY].s != W_NONE {
+            for p in NX { let v = es.css_prev[prev * NX + p]; es.css_base[slot * NX + p] = v; }
+            held = true;
+        }
+        if held {
             for p in NX {
                 let a = es.css_base[slot * NX + p];
                 let b = es.cvals[st * NX + p];

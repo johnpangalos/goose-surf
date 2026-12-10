@@ -160,8 +160,21 @@ fn attr_get(es: const Es&, n: i64, name: i64) -> i64 {
     return es.attrs[a].val;
 }
 fn attr_has(es: const Es&, n: i64, name: i64) -> bool { return attr_find(es, n, name) >= 0; }
+// Does a style attribute say anything about transitions or animations?
+fn says_motion(es: const Es&, val: i64) -> bool {
+    let s = es.strs[val];
+    var i = s.start;
+    while i + 5 < s.start + s.len {
+        let c = es.units[i] as i64;
+        if c == 't' && es.units[i + 1] as i64 == 'r' && es.units[i + 4] as i64 == 's' && es.units[i + 5] as i64 == 'i' { return true; }
+        if c == 'a' && es.units[i + 1] as i64 == 'n' && es.units[i + 2] as i64 == 'i' && es.units[i + 3] as i64 == 'm' { return true; }
+        i += 1;
+    }
+    return false;
+}
 fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     dom_touch(es);
+    if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     var last: i64 = -1;
     var a = es.nodes[n].attr;
     while a >= 0 {
