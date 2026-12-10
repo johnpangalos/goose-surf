@@ -6,19 +6,24 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images]');
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images]');
 const withImages = option!==undefined;
-const tileSize = option==='--scaled-images' ? 4 : 2;
+const inlineImages = option==='--inline-images';
+const tileWidth = option==='--images' ? 2 : 4;
+const tileHeight = inlineImages ? 20 : tileWidth;
 const pkg = resolve(packageDir);
 assert.equal(JSON.parse(await readFile(join(pkg,'package.json'),'utf8')).version,'1.65.1');
 const {chromium} = await import(pathToFileURL(join(pkg,'index.mjs')));
 const root = new URL('../',import.meta.url);
 const fixture = new URL('fixtures/upstream-todo/',root);
 const pinnedHtml = await readFile(new URL('index.html',fixture));
-const html = withImages ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">',
-  '<img id="fixture-tile" '+(tileSize===4?'style="width:4px" ':'')
-  +'src="images/tile.ppm"><form id="new-todo">')) : pinnedHtml;
+const tileStyle = inlineImages ? ' style="display:inline;width:4px;height:20px"' :
+  option==='--scaled-images' ? ' style="width:4px"' : '';
+const imageTag='<img id="fixture-tile" src="images/tile.ppm"'+tileStyle+'>';
+const html = !withImages ? pinnedHtml : Buffer.from(inlineImages ?
+  pinnedHtml.toString().replace('<button type="submit">',' '+imageTag+' <button type="submit">') :
+  pinnedHtml.toString().replace('<form id="new-todo">',imageTag+'<form id="new-todo">'));
 const rgbTile = Buffer.from([255,0,0,0,255,0,0,0,255,12,10,128]);
 const tile = Buffer.concat([Buffer.from('P6\n2 2\n255\n'),rgbTile]);
 const imageFrame = withImages ? Buffer.concat([
@@ -195,7 +200,7 @@ try {
   const {model:box}=await observer.send('DOM.getBoxModel',{objectId:handle.objectId});
   assert.deepEqual(await observer.send('DOM.requestNode',{objectId:handle.objectId}),{nodeId:title});
   await observer.send('Runtime.releaseObject',{objectId:handle.objectId});
-  const inputY=78+(withImages ? tileSize : 0);
+  const inputY=78+(inlineImages ? 4 : withImages ? tileHeight : 0);
   assert.deepEqual(box.border,[96,inputY,272,inputY,272,inputY+24,96,inputY+24]);
   let tileBox;
   if (withImages) {
@@ -203,9 +208,10 @@ try {
     assert(nodeId>0);
     const {model}=await observer.send('DOM.getBoxModel',{nodeId});
     tileBox=model;
-    assert.equal(model.width,tileSize);
-    assert.equal(model.height,tileSize);
-    assert.equal(model.content[0],24);
+    assert.equal(model.width,tileWidth);
+    assert.equal(model.height,tileHeight);
+    assert.equal(model.content[0],inlineImages ? 280 : 24);
+    if (inlineImages) assert.equal(model.content[1],78);
     assert.deepEqual(model.content,model.border);
   }
   assert.deepEqual([box.width,box.height],[176,24]);
@@ -284,9 +290,9 @@ try {
   if (withImages) {
     const pixels=ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n'));
     const [x,y]=tileBox.content;
-    for(let dy=0;dy<tileSize;dy++) for(let dx=0;dx<tileSize;dx++) {
+    for(let dy=0;dy<tileHeight;dy++) for(let dx=0;dx<tileWidth;dx++) {
       const at=((y+dy)*800+x+dx)*3;
-      const src=(Math.floor(dy*2/tileSize)*2+Math.floor(dx*2/tileSize))*3;
+      const src=(Math.floor(dy*2/tileHeight)*2+Math.floor(dx*2/tileWidth))*3;
       assert.deepEqual(pixels.subarray(at,at+3),rgbTile.subarray(src,src+3));
     }
   }

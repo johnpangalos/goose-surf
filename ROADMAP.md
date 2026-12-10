@@ -384,4 +384,17 @@ samples source pixel centers after scaling and clips to the viewport.
 The per-render work limit charges the larger of source and scaled pixel
 area. Native pixel regressions, Chrome geometry cases and an offline
 Playwright path cover scaling, shifted input hit-testing, and exact screenshots/PDFs.
-No percentage sizing, inline placement, other codecs or external fetching.
+No percentage sizing, other codecs or external fetching.
+
+
+### Explicit inline raster flow
+
+A local PPM image with `display:inline` is an atomic box in the text
+flow. It can wrap on either side, shares a baseline with neighboring
+content, and lifts earlier same-line paint and queried input geometry
+when it is taller. Padding, border and horizontal margins are retained.
+The native regression checks pixels, wrap and raised baselines; an
+offline Playwright run clicks an input lifted by the image and verifies
+PNG and PDF capture. Chrome comparison checks baseline and wrap
+relationships, not exact font ascent or line spacing. Default bundled
+placement is still block in this subset; no external resources are enabled.

@@ -197,3 +197,32 @@ rgb = as_rgb(browse(src))
 assert pixel(rgb,29,37) == INK and pixel(rgb,30,37) == WHITE
 assert pixel(rgb,24,38) == RED and pixel(rgb,24,39) == BLUE
 print("Scaled images: exact aspect, source sampling, clipping, box paint and raster work budget")
+
+# A taller second inline raster lowers the first one's baseline, and an
+# explicit break starts a new line with unadjusted ascent.
+inline = b'''<img style="display:inline;width:10px;height:4px" src="/a.ppm"><img
+style="display:inline;width:4px;height:24px" src="/a.ppm"><br><img
+style="display:inline" src="/a.ppm">'''
+src = bundle([page(b"/index.html",inline), image(b"/a.ppm",pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,24,51) == WHITE and pixel(rgb,24,52) == RED
+assert pixel(rgb,33,55) == INK and pixel(rgb,34,32) == RED
+assert pixel(rgb,37,55) == INK and pixel(rgb,24,78) == RED
+assert png_rgb(browse(src,png=True)) == rgb
+
+# Replaced inline boxes can wrap on either side, with or without whitespace.
+inline = b'<div style="width:18px">AA<img style="display:inline;width:4px" src="/a.ppm">BB</div>'
+src = bundle([page(b"/index.html",inline), image(b"/a.ppm",pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,40,44) == WHITE and pixel(rgb,24,68) == RED and pixel(rgb,27,71) == INK
+# The line after the image contains text, but no second copy of the raster.
+assert pixel(rgb,24,92) != RED and pixel(rgb,27,95) != INK
+
+# Insets and margins remain separate on inline rasters.
+inline = b'''<img src="/a.ppm" style="display:inline;width:4px;height:4px;
+padding:1px;border:1px solid red;margin-left:2px;background-color:blue">'''
+src = bundle([page(b"/index.html",inline), image(b"/a.ppm",pixels)], b"open /index.html")
+rgb = as_rgb(browse(src))
+assert pixel(rgb,25,40) == WHITE and pixel(rgb,26,40) == RED
+assert pixel(rgb,27,41) == BLUE and pixel(rgb,28,42) == RED and pixel(rgb,31,45) == INK
+print("Inline rasters: shared baseline, retroactive lift, wrap and box spacing")

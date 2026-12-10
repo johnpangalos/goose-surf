@@ -50,6 +50,7 @@ struct LayoutBox {
     padding: Rectangle,
     border: Rectangle,
     margin: Rectangle,
+    line_first: i64 = -1,
 }
 fn box_for(node: i64) -> LayoutBox {
     let empty = Rectangle{0,0,0,0};
@@ -62,6 +63,9 @@ struct Paint {
     line_height: i64,
     right: i64,
     left: i64,
+    line_first: i64 = -1,
+    line_lift: i64 = 0,
+    can_wrap: bool = false,
 }
 
 struct Style {
@@ -887,6 +891,9 @@ fn new_line(p: Paint&, fallback: i64) {
     p.y += height+8;
     p.pending_space = 0;
     p.line_height = 0;
+    p.line_first = -1;
+    p.line_lift = 0;
+    p.can_wrap = false;
 }
 fn entity_length(s: const u8[:], i: i64) -> i64 {
     if at(s,i,"&lt;") || at(s,i,"&gt;") { return 4; }
@@ -944,12 +951,14 @@ fn flush_word(paint: PaintOp[>..]&, p: Paint&, word: Fragment[>..]&) {
     if word.len == 0 { return; }
     var width = 0;
     for f in word { width += f.width; }
-    if p.pending_space > 0 && p.x+p.pending_space+width > p.right { new_line(p,word[0].style.size); }
+    if p.x > p.left && (p.pending_space > 0 || p.can_wrap) && p.x+p.pending_space+width > p.right { new_line(p,word[0].style.size); }
     p.x += p.pending_space;
     p.pending_space = 0;
+    p.can_wrap = false;
+    if p.line_first < 0 { p.line_first = paint.len; }
     for f in word {
         if f.style.size > p.line_height { p.line_height = f.style.size; }
-        paint.push(PaintOp{f.start,f.end,p.x,p.y,f.style,f.style.size,f.width,f.literal,f.control});
+        paint.push(PaintOp{f.start,f.end,p.x,p.y+p.line_lift,f.style,f.style.size,f.width,f.literal,f.control});
         p.x += f.width;
     }
     word.clear();
@@ -1003,7 +1012,9 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
     if p.x > p.left && p.x+p.pending_space+176 > p.right { new_line(p,16); }
     p.x += p.pending_space;
     p.pending_space = 0;
-    let top = p.y-16;
+    p.can_wrap = false;
+    if p.line_first < 0 { p.line_first = paint.len; }
+    let top = p.y+p.line_lift-16;
     paint.push(PaintOp{-1,-1,p.x,top,Style{0,7566195,false},24,176,false,id});
     var background = 16777215;
     if field_readonly(s,tree,id) { background = 15790320; }
@@ -1022,7 +1033,7 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
         cells += 1;
     }
     while literals.len > cursor { literals.pop(); }
-    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y,Style{16,1513239,false},16,(cells*8),true,id}); }
+    if cursor > start { paint.push(PaintOp{start,cursor,p.x+8,p.y+p.line_lift,Style{16,1513239,false},16,(cells*8),true,id}); }
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
@@ -1073,6 +1084,67 @@ fn paint_bundled_image(bundle: const u8[:], image: RasterRef, box: Rectangle, st
     literals.append(bundle[image.rgb_start..image.rgb_start+3*count]);
     // start == -2 marks a raster payload; end is its RGB arena offset.
     paint.push(PaintOp{-2,offset,box.x,box.y,st,box.height,box.width,true,-1,image.width,image.height});
+}
+
+fn lift_inline_line(p: Paint&, paint: PaintOp[>..]&, box: LayoutBox&, lift: i64) {
+    if lift <= p.line_lift { return; }
+    let delta = lift-p.line_lift;
+    for i in paint.len-p.line_first { paint[p.line_first+i].y += delta; }
+    if box.found && box.line_first == p.line_first {
+        box.content.y += delta;
+        box.padding.y += delta;
+        box.border.y += delta;
+        box.margin.y += delta;
+    }
+    p.line_lift = lift;
+}
+
+fn inline_fill(paint: PaintOp[>..]&, frame: Rectangle, color: i64) {
+    if frame.width > 0 && frame.height > 0 {
+        paint.push(PaintOp{-1,-1,frame.x,frame.y,Style{0,color,false},frame.height,frame.width,false,-1});
+    }
+}
+
+fn layout_inline_raster(bundle: const u8[:], image: RasterRef, p: Paint&, st: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, box: LayoutBox&, id: i64, w: i64, h: i64, spacing: Padding, border_width: i64, border_color: i64, background: i64, ml: i64, mr: i64) {
+    let l = if ml > 0 { ml } else { 0 };
+    let r = if mr > 0 { mr } else { 0 };
+    let b = border_width;
+    let pw = w+spacing.left.value+spacing.right.value;
+    let ph = h+spacing.top.value+spacing.bottom.value;
+    let ow = pw+2*b;
+    let oh = ph+2*b;
+    flush_word(paint,p,word);
+    if p.x > p.left && p.x+p.pending_space+l+ow+r > p.right { new_line(p,st.size); }
+    p.x += p.pending_space;
+    p.pending_space = 0;
+    if p.line_first < 0 { p.line_first = paint.len; }
+    // A taller replaced element moves the shared baseline down. Rebase
+    // earlier paint and any requested geometry from this line, not other lines.
+    lift_inline_line(p,paint,box,oh-st.size);
+    let border = Rectangle{p.x+l,p.y+p.line_lift-oh,ow,oh};
+    let padding = Rectangle{border.x+b,border.y+b,pw,ph};
+    let content = Rectangle{padding.x+spacing.left.value,padding.y+spacing.top.value,w,h};
+    if background >= 0 { inline_fill(paint,border,background); }
+    if b > 0 && border_color != -2 {
+        let c = if border_color >= 0 { border_color } else { st.color };
+        inline_fill(paint,Rectangle{border.x,border.y,ow,b},c);
+        inline_fill(paint,Rectangle{border.x,border.y+oh-b,ow,b},c);
+        inline_fill(paint,Rectangle{border.x,border.y+b,b,ph},c);
+        inline_fill(paint,Rectangle{border.x+ow-b,border.y+b,b,ph},c);
+    }
+    if w > 0 && h > 0 { paint_bundled_image(bundle,image,content,st,paint,literals); }
+    if box.node == id {
+        box.border = border;
+        box.padding = padding;
+        box.content = content;
+        box.margin = Rectangle{p.x,border.y,ow+l+r,oh};
+        box.found = true;
+        box.line_first = p.line_first;
+    }
+    if oh > p.line_height { p.line_height = oh; }
+    if st.size > p.line_height { p.line_height = st.size; }
+    p.x += l+ow+r;
+    p.can_wrap = true;
 }
 
 recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], image_pixels: i64&) {
@@ -1146,6 +1218,10 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
             if image_pixels+count > 65536 { return; }
             image_pixels += count;
         }
+        if display == 1 {
+            layout_inline_raster(bundle,image,p,st,paint,word,literals,box,id,raster_width,raster_height,spacing,border_width,border_color,background,margin_left,margin_right);
+            return;
+        }
         width = raster_width+h_inset;
         height = raster_height+v_inset;
     }
@@ -1158,7 +1234,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var block_left = parent_left;
     if is_block {
         flush_word(paint,p,word);
-        if p.x != p.left { new_line(p,st.size); }
+        if p.x != p.left || p.can_wrap { new_line(p,st.size); }
         block_start = p.y;
         let horizontal_inset = spacing.left.value+spacing.right.value+2*border_width;
         let auto_left = margin_left == -2;
@@ -1218,6 +1294,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
             box.content = box.padding;
             box.margin = box.border;
             box.found = true;
+            box.line_first = p.line_first;
         }
     }
     var button = parent_button;
@@ -1242,7 +1319,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     }
     if is_block {
         flush_word(paint,p,word);
-        if p.x != p.left { new_line(p,st.size); }
+        if p.x != p.left || p.can_wrap { new_line(p,st.size); }
         // An explicit content height advances sibling flow without clipping descendants.
         let content_top = block_start+border_width+spacing.top.value;
         var inset = 0;

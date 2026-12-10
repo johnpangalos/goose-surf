@@ -168,7 +168,24 @@ try {
     return [x,y,width,height];
   }));
   assert.deepEqual(imageRects, [[0,0,4,4],[0,4,3,3],[7,7,10,8],[0,15,6,6]]);
-  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, six size-limit models, and four replaced-image rectangles.');
+  // Compare horizontal wrapping and baseline relationships independently of
+  // font ascent, which the fixed-pixel native renderer approximates.
+  await page.setContent('<style>body{margin:0;font:0/0 monospace}'
+    + 'img{display:inline}#wrap-raster{width:7px}</style>'
+    + '<div><img id="short" style="width:10px;height:4px" src="'+tileSrc+'">'
+    + '<img id="tall" style="width:4px;height:24px" src="'+tileSrc+'"></div>'
+    + '<div id="wrap-raster"><img style="width:4px;height:4px" src="'+tileSrc+'">'
+    + '<img style="width:4px;height:4px" src="'+tileSrc+'"></div>');
+  await page.evaluate(() => Promise.all(Array.from(document.images,image=>image.decode())));
+  const inlineRects = await page.locator('img').evaluateAll(nodes => nodes.map(node => {
+    const {x,y,width,height,bottom}=node.getBoundingClientRect();
+    return {x,y,width,height,bottom};
+  }));
+  assert.deepEqual(inlineRects.slice(0,2).map(r=>[r.x,r.width,r.height,r.bottom]),[[0,10,4,24],[10,4,24,24]]);
+  assert.equal(inlineRects[2].x,0);
+  assert.equal(inlineRects[3].x,0);
+  assert(inlineRects[3].y>inlineRects[2].y);
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, six box-sizing models, six size-limit models, four replaced-image rectangles, and inline raster baseline and wrap relationships.');
 } finally {
   await browser.close();
 }

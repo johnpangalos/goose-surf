@@ -392,7 +392,9 @@ reads only `/demo/tiles/name.ppm` from the bundle. This is a trusted,
 offline subset: block images use intrinsic size unless bounded pixel CSS
 width/height is supplied. An automatic axis retains the intrinsic ratio
 when only one axis is specified. The renderer samples the nearest RGB pixel;
-no external fetch, general image codecs, inline images, or SVG image path.
+no external fetch, general image codecs, or SVG image path. Images are
+blocks by default in this subset; explicit `display:inline` makes them
+wrap in the text flow on the renderer’s approximate baseline.
 Each paint charges the larger of the source and scaled pixel counts against
 the 65,536-pixel budget per render.
 
@@ -400,5 +402,4 @@ The scripted offline CDP modes accept the same image frames in the
 single-root fixture. Screenshot, inline and streamed PDF output,
 `DOM.getBoxModel`, and pointer coordinates share their image-aware
 layout. HTML and script frames still require valid UTF-8. To test the
-image variant with the pinned Playwright package, pass `--images` or
-`--scaled-images` to `tools/kitesurf-playwright.mjs` after the package directory.
+image variant with the pinned Playwright package, pass `--images`, `--scaled-images`, or `--inline-images` to `tools/kitesurf-playwright.mjs` after the package directory.
