@@ -98,6 +98,24 @@ try {
   }
   console.log('Chrome also matched 13 ordered sibling queries and 8 computed-style cases.');
 
+  await page.setContent(await readFile(new URL('../fixtures/child-pseudos.html',import.meta.url),'utf8'));
+  const childCases = JSON.parse(await readFile(new URL('../fixtures/child-pseudo-queries.json',import.meta.url),'utf8'));
+  for (const [selector, expected] of childCases)
+    assert.deepEqual(await page.evaluate(s=>[...document.querySelectorAll(s)].map(n=>n.id),selector),expected,selector);
+  for (const [id, color, size, background] of [
+    ['first','rgb(0, 136, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['middle','rgb(0, 0, 0)','16px','rgba(0, 0, 0, 0)'],
+    ['last','rgb(0, 0, 255)','16px','rgb(221, 238, 255)'],
+    ['only','rgb(170, 0, 0)','30px','rgb(221, 238, 255)'],
+    ['after-hidden','rgb(0, 0, 0)','16px','rgb(221, 238, 255)'],
+  ]) {
+    assert.deepEqual(await page.evaluate(id=>{
+      const css=getComputedStyle(document.getElementById(id));
+      return [css.color,css.fontSize,css.backgroundColor];
+    },id),[color,size,background],id);
+  }
+  console.log('Chrome also matched 12 ordered structural queries and 5 computed-style cases.');
+
 } finally {
   await browser.close();
 }

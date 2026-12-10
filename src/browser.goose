@@ -580,8 +580,17 @@ fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], val
     }
     return false;
 }
+// These structural pseudo-classes depend only on element siblings.
+fn child_pseudo(s: const u8[:]) -> i64 {
+    if eq(s,"first-child") { return 1; }
+    if eq(s,"last-child") { return 2; }
+    if eq(s,"only-child") { return 3; }
+    return 0;
+}
 // Same-element CSS compounds: tag, *, .class, #id, attributes, and combinations.
-fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
+fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, tree: const Node[:], id: i64) -> i64 {
+    let n = tree[id];
+    if n.kind != 1 { return -1; }
     let edge = rblank(s,start,end);
     var p = css_blank(s,start,edge);
     if p == edge || edge-p > 128 { return -1; }
@@ -592,7 +601,7 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
         while p < edge && ident_byte(s[p]) { p += 1; }
         if !eq(s[a..p],html[n.start..n.end]) { return -1; }
         score += 1;
-    } else if s[p] != 46 && s[p] != 35 && s[p] != 91 { return -1; }
+    } else if s[p] != 46 && s[p] != 35 && s[p] != 91 && s[p] != 58 { return -1; }
     while p < edge {
         let sigil = s[p];
         if sigil == 91 {
@@ -606,12 +615,18 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
             p = attr.next;
             continue;
         }
-        if sigil != 46 && sigil != 35 { return -1; }
+        if sigil != 46 && sigil != 35 && sigil != 58 { return -1; }
         p += 1;
         let a = p;
         while p < edge && ident_byte(s[p]) { p += 1; }
         if a == p { return -1; }
-        if sigil == 46 {
+        if sigil == 58 {
+            let pseudo = child_pseudo(s[a..p]);
+            if pseudo == 0 { return -1; }
+            if pseudo != 2 && n.previous_element >= 0 { return -1; }
+            if pseudo != 1 && tree[n.parent].last_element != id { return -1; }
+            score += 256;
+        } else if sigil == 46 {
             if n.class_start < 0 || !has_class(html[n.class_start..n.class_end],s[a..p]) { return -1; }
             score += 256;
         } else {
@@ -635,17 +650,18 @@ fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: S
         let first = p;
         if s[p] == 42 { p += 1; }
         else { while p < end && ident_byte(s[p]) { p += 1; } }
-        while p < end && (s[p] == 35 || s[p] == 46 || s[p] == 91) {
+        while p < end && (s[p] == 35 || s[p] == 46 || s[p] == 91 || s[p] == 58) {
             if s[p] == 91 {
                 let attr = parse_selector_attribute(s,p,end);
                 if attr.next < 0 { return false; }
                 p = attr.next;
                 continue;
             }
+            let sigil = s[p];
             p += 1;
             let name = p;
             while p < end && ident_byte(s[p]) { p += 1; }
-            if p == name { return false; }
+            if p == name || (sigil == 58 && child_pseudo(s[name..p]) == 0) { return false; }
         }
         if p == first || parts.len == 8 || p-first > 128 { return false; }
         parts.push(SelectorPart{first,p,relation});
@@ -687,7 +703,7 @@ fn selector_sibling_score(html: const u8[:], s: const u8[:], tree: const Node[:]
             if sibling { node = tree[from].previous_element; }
             while node > 0 && seen[node] != level {
                 seen[node] = level;
-                let one = match_selector(html,s,part.start,part.end,tree[node]);
+                let one = match_selector(html,s,part.start,part.end,tree,node);
                 if one >= 0 { next.push(node); part_score = one; }
                 if !transitive { break; }
                 if sibling { node = tree[node].previous_element; }
@@ -705,7 +721,7 @@ fn selector_sibling_score(html: const u8[:], s: const u8[:], tree: const Node[:]
 fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i64, parts: const SelectorPart[:]) -> i64 {
     if tree[id].kind != 1 { return -1; }
     let right = parts[parts.len-1];
-    let last_score = match_selector(html,s,right.start,right.end,tree[id]);
+    let last_score = match_selector(html,s,right.start,right.end,tree,id);
     if parts.len == 1 || last_score < 0 { return last_score; }
     for i in parts.len {
         if parts[i].relation == 43 || parts[i].relation == 126 {
@@ -733,7 +749,7 @@ fn selector_score(html: const u8[:], s: const u8[:], tree: const Node[:], id: i6
             }
             var score = -1;
             if left >= 0 {
-                let one = match_selector(html,s,part.start,part.end,tree[ancestors[level]]);
+                let one = match_selector(html,s,part.start,part.end,tree,ancestors[level]);
                 if one >= 0 { score = left+one; }
             }
             prior[i] = score;
@@ -2051,7 +2067,7 @@ recursive fn find_rendered(s: const u8[:], tree: const Node[:], rules: const Rul
     if n.kind == 1 {
         let name = s[n.start..n.end];
         if n.hidden || skip_rendered_element(name) || compute_cascade(s,rules,tree,id,Style{16,1513239,false}).display == 0 { return -1; }
-        if match_selector(s,selector,0,selector.len,n) >= 0 { return id; }
+        if match_selector(s,selector,0,selector.len,tree,id) >= 0 { return id; }
     }
     var child = n.first;
     while child >= 0 {

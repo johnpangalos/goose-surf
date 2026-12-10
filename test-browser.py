@@ -206,6 +206,20 @@ assert bitmap(b'<style>#a+p{color:blue}</style><div id="a"></div>Text<p>B</p>') 
     b'<div id="a"></div>Text<p style="color:blue">B</p>')
 print("Sibling selectors control SVG and PNG paint and ignore intervening text")
 
+children = Path("fixtures/child-pseudos.html").read_bytes()
+svg = ET.fromstring(run(children).stdout)
+paints = {t.text: (t.get("fill"), t.get("font-size")) for t in svg.findall("s:text", NS)}
+for label, style in {
+    "First": ("#008800", "16"), "Middle": ("#000000", "16"),
+    "Last": ("#0000ff", "16"), "Only": ("#aa0000", "30"),
+    "AfterHidden": ("#000000", "16"),
+}.items():
+    assert paints[label] == style, (label, paints)
+assert sum(r.get("fill") == "#ddeeff" for r in svg.findall("s:rect", NS)) == 3
+assert bitmap(b'<style>p:only-child{color:blue}</style><div>A <p>B</p> C</div>') == bitmap(
+    b'<div>A <p style="color:blue">B</p> C</div>')
+print("Structural pseudo-classes match element children and have class specificity")
+
 alignment = Path("fixtures/text-alignment.html").read_bytes()
 runs = {t.text: (int(t.get("x")), int(t.get("y"))) for t in check(alignment)}
 assert runs == {

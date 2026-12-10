@@ -55,8 +55,9 @@ shorthand accepts only zero or auto vertically; vertical spacing and
 collapse, inline box spacing, and background shorthand are not implemented.
 Blocks also accept a uniform solid border with integer pixel width,
 including transparent and current-color borders. Box geometry is
-approximate. At-rules,
-sibling combinators, pseudo-classes, and external stylesheets aren't supported.
+approximate. Stylesheets and DOM queries recognize `:first-child`,
+`:last-child`, and `:only-child`. Other pseudo-classes, at-rules, and external
+stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are
 approximate; the renderer does not shape text or split long unbroken words.

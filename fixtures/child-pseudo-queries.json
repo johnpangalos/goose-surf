@@ -1,0 +1,14 @@
+[
+  ["p:first-child", ["first","only"]],
+  ["p:LAST-CHILD", ["last","only","after-hidden"]],
+  ["p:only-child", ["only"]],
+  ["p:first-child:last-child", ["only"]],
+  ["#group > :first-child + p", ["middle"]],
+  ["#group > :first-child ~ :last-child", ["last"]],
+  ["section:first-child > :last-child", ["last"]],
+  ["#hidden-sibling > :first-child", ["hidden"]],
+  ["#hidden-sibling > p:only-child", []],
+  ["#singleton > .marked:only-child", ["only"]],
+  ["#group :first-child + :last-child", []],
+  [":first-child ~ p:last-child", ["last","after-hidden"]]
+]

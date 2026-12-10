@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><style>
+p { color: #000000; }
+p:first-child { color: #008800; }
+p:only-child { font-size: 30px; }
+p:last-child { background-color: #ddeeff; }
+p.marked { color: #aa0000; }
+#last { color: #0000ff; }
+</style></head>
+<body>
+<section id="group">
+  Text <!-- neither text nor comments count -->
+  <p id="first">First</p>
+  <p id="middle">Middle</p>
+  <p id="last" class="marked">Last</p>
+</section>
+<section id="singleton">Text <p id="only" class="marked">Only</p> trailing text</section>
+<section id="hidden-sibling"><div id="hidden" hidden></div><p id="after-hidden">AfterHidden</p></section>
+</body></html>

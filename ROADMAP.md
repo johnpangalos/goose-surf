@@ -245,7 +245,7 @@ Attribute matching scans the original start tag only, capped at 4 KiB.
 Prefix, suffix, substring, word and dash-prefix value operators (`^=`,
 `$=`, `*=`, `~=` and `|=`) share the same bounded matcher, including
 empty-value, whitespace, and case-flag rules. Namespace selectors, CSS
-escapes, and pseudo-classes remain unsupported. This does not add Playwright
+escapes, and pseudo-classes beyond the structural subset below remain unsupported. This does not add Playwright
 locator support.
 
 Run the optional differential check against the pinned disposable Chrome
@@ -259,6 +259,14 @@ hidden elements do. Sibling and ancestry combinators can be mixed without
 greedy matching or exponential backtracking. The same eight-compound bound
 applies. The Chrome reference command above also checks ordered sibling
 matches and computed styles against the bundled sibling fixture.
+
+### Structural child pseudo-classes
+
+`:first-child`, `:last-child`, and `:only-child` share stylesheet and bounded
+DOM matching. They use element siblings, including hidden elements, and
+have class specificity. They can be used in compounds and with the
+supported combinators. Chrome comparison covers ordered queries and
+computed styles; other pseudo-classes and pseudo-elements remain out of scope.
 
 ### Explicit block dimensions
 
