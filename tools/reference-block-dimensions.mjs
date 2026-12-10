@@ -47,7 +47,24 @@ try {
   assert.equal(result.narrow[0],result.narrow[1]);
   assert.equal(result.narrow[2]-result.narrow[1],24);
   assert(result.full.every(y=>y===result.full[0]));
-  console.log('Chrome reference matched six block rectangles and both word-wrap cases.');
+  await page.setContent(await readFile(new URL('../fixtures/block-padding.html',import.meta.url),'utf8'));
+  const padding = await page.evaluate(() => {
+    const ids = ['pad-outer','pad-first','pad-wrap','pad-next'];
+    return ids.map(id => {
+      const node = document.getElementById(id);
+      const {x,y,width,height} = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return [[x,y,width,height], [style.paddingTop,style.paddingRight,
+        style.paddingBottom,style.paddingLeft]];
+    });
+  });
+  assert.deepEqual(padding, [
+    [[0,0,130,75],['5px','8px','5px','12px']],
+    [[12,5,110,13],['1px','4px','2px','4px']],
+    [[12,18,110,52],['2px','6px','2px','2px']],
+    [[0,75,48,16],['4px','4px','4px','4px']],
+  ]);
+  console.log('Chrome reference matched ten block rectangles, two wrap cases, and all four padding edges per box.');
 } finally {
   await browser.close();
 }

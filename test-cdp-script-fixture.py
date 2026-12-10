@@ -356,7 +356,7 @@ print("Fixture keyboard: bounded text, Tab focus, Enter submits once, exact UTF-
 # ordinary text, not the submit button. A hidden button contributes no hits.
 moved = PAGE.replace(b'<button type="submit">Add</button>',
     b'<span>Padding between controls</span><button hidden>Ghost</button>'
-    b'<button type="submit"><strong>Add</strong></button>')
+    b'<div style="padding-left:320px;padding-top:12px"><button type="submit"><strong>Add</strong></button></div>')
 paint = ET.fromstring(check_output([str(ROOT.parent.parent / "out" / "kitesurf")], input=moved))
 assert not any(e.text == "Ghost" for e in paint)
 add, = [e for e in paint if e.text == "Add"]

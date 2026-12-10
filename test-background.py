@@ -82,3 +82,26 @@ assert b">B</text>" in overflow
 print("Block dimensions cascade, nested available width, wrap, overflow, and pixels passed")
 narrow_input = output(b"<div style='width:32px'><input value='x'></div>")
 assert rectangles(narrow_input)[0][:4] == ("24", "32", "176", "24")
+
+padded = Path("fixtures/block-padding.html").read_bytes()
+svg = output(padded)
+assert rectangles(svg) == [
+    ("24", "32", "130", "75", "#aaaacc"),
+    ("36", "37", "110", "13", "#ddeeff"),
+    ("36", "50", "110", "52", "#ffeedd"),
+    ("24", "107", "48", "16", "#0000ff"),
+], rectangles(svg)
+nodes = {t.text: (t.get("x"), t.get("y")) for t in ET.fromstring(svg).findall("{*}text")}
+assert nodes["alpha"] == ("38", "68")
+assert nodes["beta"][1] == "68"
+assert nodes["gamma"] == ("38", "92")
+assert nodes["delta"][0] == "24"
+assert nodes["delta"][1] == nodes["zeta"][1]
+ppm = output(padded, "--ppm")
+assert rgb_at(ppm, 35, 40) == (170, 170, 204)
+assert rgb_at(ppm, 36, 40) == (221, 238, 255)
+assert rgb_at(ppm, 145, 101) == (255, 238, 221)
+assert rgb_at(ppm, 146, 101) == (170, 170, 204)
+assert rgb_at(ppm, 153, 106) == (170, 170, 204)
+assert rgb_at(ppm, 154, 106) == (255, 255, 255)
+print("Block padding shorthand, side priority, nested pixels and word wrapping passed")

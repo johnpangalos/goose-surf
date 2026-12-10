@@ -262,3 +262,15 @@ new display modes, or exact browser font metrics.
 
 Optional reference:
 `node tools/reference-block-dimensions.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.
+
+### Block padding
+
+The same normal-flow blocks support one-to-four integer-pixel padding
+values and the four physical-side properties. Per-side cascade priority
+and invalid shorthand handling preserve earlier valid declarations. Auto
+width subtracts horizontal padding from the content band, explicit width
+and height size the content box, and the background covers the padding.
+Tests check nested paint bounds, restored sibling geometry, wrapping, and
+a moved control clicked through the real CDP fixture. The pinned Chrome
+reference also compares actual box dimensions and all four computed sides.
+No inline padding, borders, margins, exact font metrics, or percentages.

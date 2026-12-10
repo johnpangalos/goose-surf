@@ -43,6 +43,7 @@ struct Paint {
     pending_space: i64,
     line_height: i64,
     right: i64,
+    left: i64,
 }
 
 struct Style {
@@ -272,6 +273,20 @@ struct Rule {
     body_start: i64,
     body_end: i64,
 }
+struct PaddingSide {
+    value: i64,
+    rank: i64,
+}
+struct Padding {
+    top: PaddingSide,
+    right: PaddingSide,
+    bottom: PaddingSide,
+    left: PaddingSide,
+}
+fn default_padding() -> Padding {
+    let edge = PaddingSide{0,-1};
+    return Padding{edge,edge,edge,edge};
+}
 struct Cascade {
     st: Style,
     size_rank: i64,
@@ -285,6 +300,7 @@ struct Cascade {
     width: i64, // -1 auto
     height_rank: i64,
     height: i64, // -1 auto
+    padding: Padding,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -618,6 +634,32 @@ fn box_length(v: const u8[:]) -> i64 {
     if n > 4096 { return -1; }
     return n;
 }
+fn padding_side(side: PaddingSide&, v: i64, rank: i64) {
+    if v >= 0 && rank >= side.rank { side.value = v; side.rank = rank; }
+}
+fn apply_padding(padding: Padding&, v: const u8[:], rank: i64) {
+    var values: i64[>..] = [];
+    var p = 0;
+    while p < v.len {
+        let start = p;
+        while p < v.len && !whitespace(v[p]) { p += 1; }
+        let value = box_length(v[start..p]);
+        if value < 0 || values.len == 4 { return; }
+        values.push(value);
+        p = css_blank(v,p,v.len);
+    }
+    if values.len == 0 { return; }
+    var right = values[0];
+    var bottom = values[0];
+    if values.len > 1 { right = values[1]; }
+    if values.len > 2 { bottom = values[2]; }
+    var left = right;
+    if values.len > 3 { left = values[3]; }
+    padding_side(padding.top,values[0],rank);
+    padding_side(padding.right,right,rank);
+    padding_side(padding.bottom,bottom,rank);
+    padding_side(padding.left,left,rank);
+}
 fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
     var start = css_blank(s,0,s.len);
     while start < s.len {
@@ -654,6 +696,16 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                     size = size*10 + (v[i]-48) as i64;
                 }
                 if size >= 8 && size <= 72 { c.st.size = size; c.size_rank = rank; }
+            } else if eq(key,"padding") {
+                apply_padding(c.padding,v,rank);
+            } else if eq(key,"padding-top") {
+                padding_side(c.padding.top,box_length(v),rank);
+            } else if eq(key,"padding-right") {
+                padding_side(c.padding.right,box_length(v),rank);
+            } else if eq(key,"padding-bottom") {
+                padding_side(c.padding.bottom,box_length(v),rank);
+            } else if eq(key,"padding-left") {
+                padding_side(c.padding.left,box_length(v),rank);
             } else if eq(key,"width") && rank >= c.width_rank {
                 let value = box_length(v);
                 if value >= 0 || eq(v,"auto") { c.width = value; c.width_rank = rank; }
@@ -688,7 +740,7 @@ fn rgb(out: u8[>..]&, c: i64) {
 fn new_line(p: Paint&, fallback: i64) {
     var height = p.line_height;
     if height == 0 { height = fallback; }
-    p.x = 24;
+    p.x = p.left;
     p.y += height+8;
     p.pending_space = 0;
     p.line_height = 0;
@@ -764,7 +816,7 @@ fn collect_text(paint: PaintOp[>..]&, source: const u8[:], offset: i64, end: i64
     while i < s.len {
         if whitespace(s[i]) {
             flush_word(paint,p,word);
-            if p.x > 24 && p.pending_space == 0 { p.pending_space = st.size/2; }
+            if p.x > p.left && p.pending_space == 0 { p.pending_space = st.size/2; }
             i = blank(s,i,s.len);
             continue;
         }
@@ -794,7 +846,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding()};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -803,7 +855,7 @@ fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id
     return c;
 }
 fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: PaintOp[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:]) {
-    if p.x > 24 && p.x+p.pending_space+176 > p.right { new_line(p,16); }
+    if p.x > p.left && p.x+p.pending_space+176 > p.right { new_line(p,16); }
     p.x += p.pending_space;
     p.pending_space = 0;
     let top = p.y-16;
@@ -849,6 +901,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var background = -1;
     var width = -1;
     var height = -1;
+    var spacing = default_padding();
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
@@ -856,24 +909,36 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         background = c.background;
         width = c.width;
         height = c.height;
+        spacing = c.padding;
         st = c.st;
     }
     let is_block = block_tag(name,display);
     if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
+    let parent_left = p.left;
     let parent_right = p.right;
+    var box_width = parent_right-parent_left;
+    var block_start = p.y;
     if is_block {
         flush_word(paint,p,word);
-        if p.x != 24 { new_line(p,st.size); }
-        if width >= 0 { p.right = 24+width; }
+        if p.x != p.left { new_line(p,st.size); }
+        block_start = p.y;
+        let horizontal_padding = spacing.left.value+spacing.right.value;
+        var content_width = box_width-horizontal_padding;
+        if content_width < 0 { content_width = 0; }
+        if width >= 0 { content_width = width; }
+        box_width = content_width+horizontal_padding;
+        p.left = parent_left+spacing.left.value;
+        p.x = p.left;
+        p.right = p.left+content_width;
+        p.y += spacing.top.value;
     }
-    let block_start = p.y;
     var background_index = -1;
     var top = block_start-st.size;
     if top < 0 { top = 0; }
     if is_block && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
-        paint.push(PaintOp{-1,-1,24,top,Style{0,background,false},0,p.right-24,false,-1});
+        paint.push(PaintOp{-1,-1,parent_left,top,Style{0,background,false},0,box_width,false,-1});
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
@@ -896,11 +961,12 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     }
     if is_block {
         flush_word(paint,p,word);
-        if p.x != 24 { new_line(p,st.size); }
-    }
-    if is_block {
-        // An explicit height advances sibling flow without clipping descendants.
-        if height >= 0 { p.y = block_start+height; }
+        if p.x != p.left { new_line(p,st.size); }
+        // An explicit content height advances sibling flow without clipping descendants.
+        if height >= 0 { p.y = block_start+spacing.top.value+height; }
+        p.y += spacing.bottom.value;
+        p.left = parent_left;
+        p.x = p.left;
         p.right = parent_right;
     }
     if background_index >= 0 && p.y > block_start {
@@ -1162,7 +1228,7 @@ fn render_with_edits(source: const u8[:], format: i64, edits: const FieldEdit[:]
     render_dom(source,tree[0..],format,edits,field_bytes,text_edits,text_bytes);
 }
 fn layout_dom(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&) -> i64 {
-    var p = Paint{24,48,0,0,770};
+    var p = Paint{24,48,0,0,770,24};
     var rules: Rule[>..] = [];
     document_styles(html,tree[0..],rules);
     var word: Fragment[>..] = [];
@@ -1193,7 +1259,7 @@ fn render_dom(html: const u8[:], tree: const Node[:], format: i64, edits: const 
             }
             continue;
         }
-        var pos = Paint{run.x,run.y,0,0,770};
+        var pos = Paint{run.x,run.y,0,0,770,24};
         if run.literal { draw_fragment(svg,literals[run.start..run.end],pos,run.style,true); }
         else { draw_fragment(svg,html[run.start..run.end],pos,run.style,false); }
     }
