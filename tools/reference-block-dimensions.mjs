@@ -233,6 +233,26 @@ try {
   });
   console.log('Chrome matched six white-space cases, including no-wrap inheritance and explicit breaks.');
 
+  await page.setViewportSize({width:800,height:600});
+  await page.setContent('<style>body{margin:0;scroll-behavior:auto}</style>'
+    + '<div style="height:760px"></div><input id="below"><div style="height:720px"></div>');
+  const scrollCDP=await page.context().newCDPSession(page);
+  const {root:scrollRoot}=await scrollCDP.send('DOM.getDocument',{depth:0});
+  const {nodeId:below}=await scrollCDP.send('DOM.querySelector',{nodeId:scrollRoot.nodeId,selector:'#below'});
+  const beforeScroll=(await scrollCDP.send('DOM.getBoxModel',{nodeId:below})).model.border;
+  assert(beforeScroll[1]>=600);
+  await page.mouse.move(100,84);
+  await page.mouse.wheel(0,640);
+  await page.waitForFunction(()=>window.scrollY===640,{},{timeout:2000});
+  const metrics=await scrollCDP.send('Page.getLayoutMetrics');
+  const afterScroll=(await scrollCDP.send('DOM.getBoxModel',{nodeId:below})).model.border;
+  assert.equal(metrics.cssLayoutViewport.pageY,640);
+  for(let i=0;i<8;i++) assert.equal(beforeScroll[i]-afterScroll[i],i%2===1?640:0);
+  await page.mouse.click(afterScroll[0]+4,afterScroll[1]+6);
+  assert(await page.evaluate(()=>document.activeElement.id==='below'));
+  await scrollCDP.detach();
+  console.log('Chrome confirmed document-space root offset, viewport-relative box quads, and post-scroll input clicks.');
+
 } finally {
   await browser.close();
 }

@@ -1728,16 +1728,20 @@ fn paint_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp
         if run.start < 0 {
             var end = run.y+run.height;
             if end > 600 { end = 600; }
-            if end <= run.y { continue; }
+            var top = run.y;
+            if top < 0 { top = 0; }
+            if end <= top { continue; }
             let r = (run.style.color/65536) as u8;
             let g = (run.style.color/256%256) as u8;
             let b = (run.style.color%256) as u8;
             var right = run.x+run.width;
             if right > 800 { right = 800; }
-            if right <= run.x { continue; }
-            for dy in end-run.y {
-                var i = ((run.y+dy)*800+run.x)*3;
-                for dx in right-run.x {
+            var left = run.x;
+            if left < 0 { left = 0; }
+            if right <= left { continue; }
+            for dy in end-top {
+                var i = ((top+dy)*800+left)*3;
+                for dx in right-left {
                     pixels[i] = r;
                     pixels[i+1] = g;
                     pixels[i+2] = b;
@@ -4078,6 +4082,7 @@ root struct CdpTab {
     pdf_serial: i64,
     handles: CdpNodeHandle[>..],
     handle_serial: i64,
+    scroll_y: i64 = 0,
 }
 fn cdp_clear_tab(tab: CdpTab&) {
     tab.tree.clear();
@@ -4096,6 +4101,7 @@ fn cdp_clear_tab(tab: CdpTab&) {
     tab.dom_base = 0;
     tab.focused = -1;
     tab.pressed = 0;
+    tab.scroll_y = 0;
     tab.handles.clear();
     cdp_clear_pdf(tab);
 }
@@ -4248,16 +4254,64 @@ fn cdp_activate_button(html: const u8[:], node: i64, tab: CdpTab&, dom_next: i64
 }
 // Only primary clicks on painted input rectangles or button text cells.
 // Render and hit-test the same projected tree and the same native layout.
-fn cdp_layout(tab: CdpTab&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&) {
+fn cdp_layout(tab: CdpTab&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&) -> i64 {
     var no_text_edits: FieldEdit[>..] = [];
-    layout_dom_assets(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],
+    return layout_dom_assets(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],
         no_text_edits[0..],"",paint,literals,box,bundle,images,base);
+}
+// Keep layout in document coordinates. Convert at the viewport boundary
+// and bound the offset to the rendered root's measured vertical extent.
+fn cdp_content_height(flow: i64, paint: const PaintOp[:]) -> i64 {
+    var bottom = flow-16;
+    if bottom < 600 { bottom = 600; }
+    for run in paint {
+        var end = run.y+run.height;
+        if run.start >= 0 && run.raster_width == 0 { end = run.y+run.style.size/4; }
+        if end > bottom { bottom = end; }
+    }
+    return bottom;
+}
+fn cdp_viewport_height(tab: CdpTab&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) -> i64 {
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    var box = box_for(-1);
+    let flow = cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let height = cdp_content_height(flow,paint[0..]);
+    if tab.scroll_y > height-600 { tab.scroll_y = height-600; }
+    return height;
+}
+fn cdp_scrolled_quad(out: u8[>..]&, rect: Rectangle, y: i64) {
+    var viewport = rect;
+    viewport.y -= y;
+    cdp_quad(out,viewport);
+}
+fn cdp_layout_metrics(id: i64, sess: const u8[:], scroll: i64, height: i64) {
+    var out: u8[>..] = [];
+    out.push(123);
+    for legacy in 2 {
+        if legacy == 0 { out.append("\"cssLayoutViewport\":"); }
+        else { out.append(",\"layoutViewport\":"); }
+        out.append("{\"pageX\":0,\"pageY\":"); number(out,scroll);
+        out.append(",\"clientWidth\":800,\"clientHeight\":600}");
+        if legacy == 0 { out.append(",\"cssVisualViewport\":"); }
+        else { out.append(",\"visualViewport\":"); }
+        out.append("{\"offsetX\":0,\"offsetY\":0,\"pageX\":0,\"pageY\":"); number(out,scroll);
+        out.append(",\"clientWidth\":800,\"clientHeight\":600,\"scale\":1}");
+        if legacy == 0 { out.append(",\"cssContentSize\":"); }
+        else { out.append(",\"contentSize\":"); }
+        out.append("{\"x\":0,\"y\":0,\"width\":800,\"height\":"); number(out,height); out.push(125);
+    }
+    out.push(125);
+    cdp_ok(id,sess,out[0..]);
 }
 fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) -> i64 {
     var paint: PaintOp[>..] = [];
     var literals: u8[>..] = [];
     var box = box_for(-1);
-    cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let flow = cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let maximum = cdp_content_height(flow,paint[0..])-600;
+    if tab.scroll_y > maximum { tab.scroll_y = maximum; }
+    let document_y = y+tab.scroll_y;
     var i = paint.len;
     while i > 0 {
         i -= 1;
@@ -4265,12 +4319,36 @@ fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64, bundle: const u8[:], images: co
         if run.start == -1 && run.control < 0 { continue; }
         var top = run.y;
         if run.start >= 0 { top -= run.height*11/14; }
-        if x >= run.x && x < run.x+run.width && y >= top && y < top+run.height {
+        if x >= run.x && x < run.x+run.width && document_y >= top && document_y < top+run.height {
             if run.control > 0 && run.control < tab.original.len { return run.control; }
             return -1;
         }
     }
     return -1;
+}
+fn cdp_wheel_delta(s: const u8[:], f: CdpField) -> i64 {
+    if f.start < 0 { return 1000001; }
+    var start = f.start;
+    let negative = s[start] == 45;
+    if negative { start += 1; }
+    if start == f.end || f.end-start > 7 { return 1000001; }
+    let amount = cdp_id_value(s,CdpField{0,0,start,f.end});
+    if amount < 0 || amount > 1000000 { return 1000001; }
+    if negative { return -amount; }
+    return amount;
+}
+fn cdp_fixture_wheel(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> bool {
+    if cdp_wheel_delta(params,cdp_field(pf,pn,"deltaX")) != 0 ||
+       cdp_wheel_delta(params,cdp_field(pf,pn,"deltaY")) == 1000001 { return false; }
+    for f in pf {
+        let k = pn[f.key_start..f.key_end];
+        if exact(k,"type") || exact(k,"x") || exact(k,"y") || exact(k,"deltaX") || exact(k,"deltaY") { continue; }
+        if (exact(k,"modifiers") || exact(k,"buttons")) && cdp_id_value(params,f) == 0 { continue; }
+        if exact(k,"button") && cdp_equal(params,f,"none") { continue; }
+        if exact(k,"pointerType") && cdp_equal(params,f,"mouse") { continue; }
+        return false;
+    }
+    return true;
 }
 fn cdp_fixture_mouse(params: const u8[:], pf: const CdpField[:], pn: const u8[:]) -> i64 {
     let kind = cdp_field(pf,pn,"type");
@@ -4518,17 +4596,19 @@ fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64, bundle: co
     var box = box_for(node);
     var paint: PaintOp[>..] = [];
     var literals: u8[>..] = [];
-    cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let flow = cdp_layout(tab,bundle,images,base,paint,literals,box);
+    let maximum = cdp_content_height(flow,paint[0..])-600;
+    if tab.scroll_y > maximum { tab.scroll_y = maximum; }
     if !box.found { cdp_error(id,sess,32000,"No rendered fixture box"); return; }
     var out: u8[>..] = [];
     out.append("{\"model\":{\"content\":");
-    cdp_quad(out,box.content);
+    cdp_scrolled_quad(out,box.content,tab.scroll_y);
     out.append(",\"padding\":");
-    cdp_quad(out,box.padding);
+    cdp_scrolled_quad(out,box.padding,tab.scroll_y);
     out.append(",\"border\":");
-    cdp_quad(out,box.border);
+    cdp_scrolled_quad(out,box.border,tab.scroll_y);
     out.append(",\"margin\":");
-    cdp_quad(out,box.margin);
+    cdp_scrolled_quad(out,box.margin,tab.scroll_y);
     out.append(",\"width\":");
     number(out,box.border.width);
     out.append(",\"height\":");
@@ -4549,6 +4629,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
              exact(m,"DOM.querySelector") || exact(m,"DOM.querySelectorAll") || exact(m,"DOM.getBoxModel") ||
              exact(m,"DOM.resolveNode") || exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") ||
              exact(m,"Page.captureScreenshot") || exact(m,"Page.printToPDF") || exact(m,"Page.getFrameTree") ||
+             (tabs && exact(m,"Page.getLayoutMetrics")) ||
              (tabs && exact(m,"Runtime.evaluate"))) {
             cdp_error(id,sess,32601,"Unsupported read-only fixture method"); return;
         }
@@ -4644,6 +4725,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         cdp_clear_pdf(tab);
         tab.focused = -1;
         tab.pressed = 0;
+        tab.scroll_y = 0;
         dom_next += 8192; tab.dom_base = dom_next;
         tab.original.clear();
         parse(html,tab.original);
@@ -4672,11 +4754,26 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if target.page_enabled { cdp_page_event("Page.loadEventFired",sess,frame[0..],loader_id[0..],"",tick); }
         if target.dom_enabled { cdp_dom_updated(sess); }
+    } else if tabs && exact(m,"Page.getLayoutMetrics") && pf.len == 0 {
+        if !target.loaded { cdp_error(id,sess,32000,"No loaded fixture"); return; }
+        let height = cdp_viewport_height(tab,bundle,images,base);
+        cdp_layout_metrics(id,sess,tab.scroll_y,height);
     } else if tabs && exact(m,"Input.dispatchMouseEvent") {
         if !target.loaded || target.waiting { cdp_error(id,sess,32000,"No available fixture document"); return; }
         let phase = cdp_fixture_mouse(params,pf,pn);
         let x = cdp_id_value(params,cdp_field(pf,pn,"x"));
         let y = cdp_id_value(params,cdp_field(pf,pn,"y"));
+        if x >= 0 && x < 800 && y >= 0 && y < 600 &&
+           cdp_equal(params,cdp_field(pf,pn,"type"),"mouseWheel") && cdp_fixture_wheel(params,pf,pn) {
+            let maximum = cdp_viewport_height(tab,bundle,images,base)-600;
+            let delta = cdp_wheel_delta(params,cdp_field(pf,pn,"deltaY"));
+            tab.scroll_y += delta;
+            if tab.scroll_y < 0 { tab.scroll_y = 0; }
+            if tab.scroll_y > maximum { tab.scroll_y = maximum; }
+            tab.pressed = 0;
+            cdp_ok(id,sess,"{}");
+            return;
+        }
         if phase < 0 || x < 0 || x >= 800 || y < 0 || y >= 600 {
             tab.pressed = 0;
             cdp_error(id,sess,32602,"Unsupported fixture mouse event"); return;
@@ -4920,7 +5017,12 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         var paint: PaintOp[>..] = [];
         var literals: u8[>..] = [];
         var box = box_for(-1);
-        cdp_layout(tab,bundle,images,base,paint,literals,box);
+        let flow = cdp_layout(tab,bundle,images,base,paint,literals,box);
+        let maximum = cdp_content_height(flow,paint[0..])-600;
+        if tab.scroll_y > maximum { tab.scroll_y = maximum; }
+        if tab.scroll_y > 0 {
+            for i in paint.len { paint[i].y -= tab.scroll_y; }
+        }
         if stream >= 0 {
             var pixels: u8[>..] = [];
             paint_bitmap(tab.source[0..],literals[0..],paint[0..],pixels);

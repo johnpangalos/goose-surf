@@ -177,8 +177,14 @@ or implicit Enter form submission. Native click tests move the button in the
 layout and require a matching primary press and release on a painted control;
 they verify exactly one offline POST and no retained press after navigation.
 Pointer hit-testing reuses the screenshot layout, not a second geometry model.
-No scrolling, drag, pointer listeners, or general element hit-testing. Read-only
-observers cannot send input.
+The local Playwright `--scroll` variant wheels to the initially below-fold
+form, focuses the input, types, and clicks Submit. The per-tab vertical offset
+clamps to rendered extent and resets on navigation. PNG, viewport PDF,
+viewport-relative CDP quads, and document-space hit tests share that offset.
+Chrome confirms the coordinate contract; native tests also check clipping
+a colored box across the viewport edge. No nested or horizontal scrolling,
+drag, pointer listeners, or general element hit-testing. Read-only observers
+can inspect layout metrics but cannot send input.
 The two-tab transport publishes auto-attach notifications before acknowledging
 startup/creation, matching the reference client ordering even when pipe
 reads split between messages.

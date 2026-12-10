@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
 const [packageDir,option,...unexpected] = process.argv.slice(2);
-assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned') && unexpected.length===0,
-  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned]');
+assert(packageDir && (!option || option==='--images' || option==='--scaled-images' || option==='--inline-images' || option==='--aligned' || option==='--scroll') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images|--scaled-images|--inline-images|--aligned|--scroll]');
 const aligned = option==='--aligned';
-const withImages = option!==undefined && !aligned;
+const scrolled = option==='--scroll';
+const withImages = option!==undefined && !aligned && !scrolled;
+const scrollStep=640;
 const inlineImages = option==='--inline-images';
 const tileWidth = option==='--images' ? 2 : 4;
 const tileHeight = inlineImages ? 20 : tileWidth;
@@ -22,7 +24,10 @@ const pinnedHtml = await readFile(new URL('index.html',fixture));
 const tileStyle = inlineImages ? ' style="display:inline;width:4px;height:20px"' :
   option==='--scaled-images' ? ' style="width:4px"' : '';
 const imageTag='<img id="fixture-tile" src="images/tile.ppm"'+tileStyle+'>';
-const html = aligned ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">','<form id="new-todo" style="display:block;width:700px;text-align:right">')) :
+const html = scrolled ? Buffer.from(pinnedHtml.toString()
+  .replace('<h1>','<div id="spacer" style="height:720px"></div><h1>')
+  .replace('</body>','<div style="height:720px"></div></body>')) :
+  aligned ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">','<form id="new-todo" style="display:block;width:700px;text-align:right">')) :
   !withImages ? pinnedHtml : Buffer.from(inlineImages ?
   pinnedHtml.toString().replace('<button type="submit">',' '+imageTag+' <button type="submit">') :
   pinnedHtml.toString().replace('<form id="new-todo">',imageTag+'<form id="new-todo">'));
@@ -111,8 +116,12 @@ const protocol = {
     child.stdin.end();
   },
 };
-function renderLocal(html, png) {
-  const page = Buffer.from(html);
+function renderLocal(html, png, offset=0) {
+  let page = Buffer.from(html);
+  if(offset) {
+    assert(scrolled && offset===scrollStep);
+    page=Buffer.from(page.toString().replace('id="spacer" style="height:720px"', 'id="spacer" style="height:80px"'));
+  }
   const input = withImages ? Buffer.concat([
     Buffer.from(`KITESURF/1\npage /index.html ${page.length}\n`),page,Buffer.from('\n'),
     imageFrame,Buffer.from('run\nopen /index.html\n'),
@@ -199,10 +208,28 @@ try {
   await assert.rejects(second.keyboard.insertText('Unfocused'),/No focused editable fixture input/);
   const {result:handle}=await observer.send('Runtime.evaluate',{expression:"document.querySelector('input[name=title]')"});
   assert.equal(handle.subtype,'node');
-  const {model:box}=await observer.send('DOM.getBoxModel',{objectId:handle.objectId});
+  const {model:initialBox}=await observer.send('DOM.getBoxModel',{objectId:handle.objectId});
+  let box=initialBox;
+  if (scrolled) {
+    assert(initialBox.border[1]>=600);
+    const metrics=async()=>await observer.send('Page.getLayoutMetrics');
+    const before=await metrics();
+    const maximum=before.cssContentSize.height-600;
+    assert(maximum>=scrollStep);
+    assert.equal(before.cssLayoutViewport.pageY,0);
+    await second.mouse.move(100,84);
+    await second.mouse.wheel(0,-1000000);
+    assert.equal((await metrics()).cssLayoutViewport.pageY,0);
+    await second.mouse.wheel(0,1000000);
+    assert.equal((await metrics()).cssVisualViewport.pageY,maximum);
+    await second.mouse.wheel(0,scrollStep-maximum);
+    assert.equal((await metrics()).cssLayoutViewport.pageY,scrollStep);
+    box=(await observer.send('DOM.getBoxModel',{objectId:handle.objectId})).model;
+    assert.equal(initialBox.border[1]-box.border[1],scrollStep);
+  }
   assert.deepEqual(await observer.send('DOM.requestNode',{objectId:handle.objectId}),{nodeId:title});
   await observer.send('Runtime.releaseObject',{objectId:handle.objectId});
-  const inputY=78+(inlineImages ? 4 : withImages ? tileHeight : 0);
+  const inputY=78+(inlineImages ? 4 : withImages ? tileHeight : scrolled ? 80 : 0);
   const x = aligned ? 516 : 96;
   assert.deepEqual(box.border,[x,inputY,x+176,inputY,x+176,inputY+24,x,inputY+24]);
   if (aligned) {
@@ -235,7 +262,7 @@ try {
   await assert.rejects(read("document.querySelector('#title').value = 'bad'"),/Unsupported read-only fixture expression/);
   const draft=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
   const draftPage=html.toString().replace('id="title"', 'id="title" value="A keyboard draft"');
-  const renderedDraft=renderLocal(draftPage,true);
+  const renderedDraft=renderLocal(draftPage,true,scrolled ? scrollStep : 0);
   assert.equal(renderedDraft.status,0,renderedDraft.stderr?.toString());
   assert.deepEqual(Buffer.from(draft,'base64'),renderedDraft.stdout,'keyboard draft was not rendered exactly');
   await assert.rejects(observer.send('Input.insertText',{text:'Observer cannot type'}),/Unsupported read-only fixture method/);
@@ -262,7 +289,11 @@ try {
   assert.equal(await count(),2);
   assert.equal(await displayed(),'2 todos');
   assert.equal(await value(),'A keyboard draft');
-  await second.keyboard.press('Enter');
+  if (scrolled) {
+    // The paint, CDP box and actual hit test must all agree after scrolling.
+    // The renderer's button text follows the 176px input at x=96.
+    await second.mouse.click(292,inputY+12);
+  } else { await second.keyboard.press('Enter'); }
   const submission=await relayCommand('Fixture.takeRequest');
   assert.equal(submission.wire,'postjson 10 28\n/api/todos{"title":"A keyboard draft"}');
   assert.deepEqual(await relayCommand('Fixture.takeRequest'),{});
@@ -286,14 +317,14 @@ try {
   const exactPage=html.toString()
     .replace('aria-label="Todos"></ul>', 'aria-label="Todos">'+titles.map(title=>'<li>'+title+'</li>').join('')+'</ul>')
     .replace('<p id="count"></p>','<p id="count">3 todos</p>');
-  const renderedFinal=renderLocal(exactPage,true);
+  const renderedFinal=renderLocal(exactPage,true,scrolled ? scrollStep : 0);
   assert.equal(renderedFinal.status,0,renderedFinal.stderr?.toString());
   const finalScreenshot=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
   assert.deepEqual(Buffer.from(finalScreenshot,'base64'),renderedFinal.stdout);
   // Raw inline CDP, not Playwright's higher-level streaming PDF API.
   const finalPDF=(await observer.send('Page.printToPDF',{transferMode:'ReturnAsBase64'})).data;
   const bytes=Buffer.from(finalPDF,'base64');
-  const ppm=renderLocal(exactPage,false);
+  const ppm=renderLocal(exactPage,false,scrolled ? scrollStep : 0);
   assert.equal(ppm.status,0,ppm.stderr?.toString());
   if (withImages) {
     const pixels=ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n'));
@@ -337,9 +368,16 @@ try {
   const sibling=await context.newCDPSession(initial);
   const siblingRoot=(await sibling.send('DOM.getDocument',{depth:0})).root.nodeId;
   assert.notEqual(siblingRoot,finalDocument);
+  if (scrolled) {
+    assert.equal((await sibling.send('Page.getLayoutMetrics')).cssLayoutViewport.pageY,0);
+    assert.equal((await replacement.send('Page.getLayoutMetrics')).cssLayoutViewport.pageY,scrollStep);
+    const {data:untouched}=await sibling.send('Page.captureScreenshot',{format:'png'});
+    assert.deepEqual(Buffer.from(untouched,'base64'),expected.stdout);
+  }
   await assert.rejects(sibling.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
   await assert.rejects(sibling.send('DOM.getBoxModel',{nodeId:title}),/Unknown fixture node/);
   assert.equal(await second.goto('http://fixture.test/',{timeout:5000}),null);
+  if (scrolled) assert.equal((await replacement.send('Page.getLayoutMetrics')).cssLayoutViewport.pageY,0);
   await assert.rejects(replacement.send('DOM.describeNode',{nodeId:title}),/Unknown fixture node/);
   await assert.rejects(replacement.send('DOM.getBoxModel',{nodeId:title}),/Unknown fixture node/);
   assert.notEqual((await replacement.send('DOM.getDocument',{depth:0})).root.nodeId,document.nodeId);
@@ -359,9 +397,10 @@ try {
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.' +
+  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and submission, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.' +
     (withImages ? ' Bundled RGB pixels and image geometry verified.' : '') +
-    (aligned ? ' Right-aligned control geometry and pointer input verified.' : ''));
+    (aligned ? ' Right-aligned control geometry and pointer input verified.' : '') +
+    (scrolled ? ' Actual wheel-to-click-to-submit, screenshot/PDF offset, clamps, tab independence, and navigation reset verified.' : ''));
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;

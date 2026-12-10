@@ -88,7 +88,7 @@ screenshots byte-for-byte against direct rendering.
 
 - Spec-compatible HTML tree construction, external stylesheet loading,
   full CSS selectors and layout (tables, flex and grid), text shaping,
-  general image formats beyond bundled PPM, scrolling, and general-purpose raster painting.
+  general image formats beyond bundled PPM, nested and horizontal scrolling, and general-purpose raster painting.
 - HTTP navigation, origins and policy, cookies, external fetch/networking,
   and a browser-grade isolation model.
 - General JavaScript, a complete DOM/event model, and an interactive UI.
@@ -342,6 +342,13 @@ DOM queries and screenshot capture see the same changed page. No commands
 make network requests or evaluate arbitrary JavaScript. Run
 `python3 test-cdp-script-fixture.py` for the unchanged upstream todo app,
 delayed broker replies, control actions and byte-identical native PNGs.
+In the two-tab adapter, bounded integer-pixel vertical wheel input scrolls
+the loaded root independently in each tab. `Page.getLayoutMetrics` reports the
+offset; box quads, pointer coordinates, PNGs, and viewport PDFs use the
+current viewport. A new navigation resets it. Nested scrolling, horizontal
+scroll, wheel listeners and full-page snapshots are not supported. Run the
+Playwright smoke with `--scroll` to wheel to a below-fold form and submit it.
+
 The opt-in `--cdp-tabs-fixture` uses the same bundle, with one pre-existing
 blank tab and room for one more. Browser auto-attach connects the default tab
 without pausing it. If requested, newly created tabs pause until resumed.

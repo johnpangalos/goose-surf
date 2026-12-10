@@ -618,6 +618,27 @@ with Fixture(source=nowrap_fields,tabs=True) as c:
     c.close()
 print("CDP geometry follows input wrapping and no-wrap overflow")
 
+scroll_fixture = b'<div style="background-color:#224466;width:100px;height:720px"></div><div style="height:600px"></div>'
+with Fixture(source=scroll_fixture,tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    wheel = {"type":"mouseWheel","x":30,"y":30,"deltaX":0,"deltaY":64}
+    for invalid in ({"deltaX":1},{"deltaY":1000001},{"deltaY":1.5},{"y":600},{"modifiers":2}):
+        c.call("Input.dispatchMouseEvent",wheel|invalid,code=-32602)
+    assert c.call("Page.getLayoutMetrics")["cssLayoutViewport"]["pageY"] == 0
+    assert c.call("Input.dispatchMouseEvent",wheel) == {}
+    assert c.call("Page.getLayoutMetrics")["cssLayoutViewport"]["pageY"] == 64
+    pdf = base64.b64decode(c.call("Page.printToPDF")["data"])
+    pixel_start = pdf.index(b"\nstream\n")+8
+    for x,y,rgb in [(24,0,b"\x22\x44\x66"),(24,599,b"\x22\x44\x66"),(23,0,b"\xff\xff\xff")]:
+        offset = pixel_start+(800*y+x)*3
+        assert pdf[offset:offset+3] == rgb
+    c.close()
+print("Root scroll rejects unsupported wheel input and clips painted boxes at the top")
+
 # Geometry comes from the same layout as the SVG/bitmap, including nested
 # padding and zero-size boxes. Hidden/unsupported/stale nodes never resolve.
 padded = (ROOT.parent / "block-padding.html").read_bytes()
