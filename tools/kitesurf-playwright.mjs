@@ -5,18 +5,27 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
 // Local test transport: no server, WebSocket, Chrome process, or debugger port.
-const [packageDir] = process.argv.slice(2);
-assert(packageDir, 'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR');
+const [packageDir,option,...unexpected] = process.argv.slice(2);
+assert(packageDir && (!option || option==='--images') && unexpected.length===0,
+  'usage: node tools/kitesurf-playwright.mjs PLAYWRIGHT_CORE_DIR [--images]');
+const withImages = option==='--images';
 const pkg = resolve(packageDir);
 assert.equal(JSON.parse(await readFile(join(pkg,'package.json'),'utf8')).version,'1.65.1');
 const {chromium} = await import(pathToFileURL(join(pkg,'index.mjs')));
 const root = new URL('../',import.meta.url);
 const fixture = new URL('fixtures/upstream-todo/',root);
-const html = await readFile(new URL('index.html',fixture));
+const pinnedHtml = await readFile(new URL('index.html',fixture));
+const html = withImages ? Buffer.from(pinnedHtml.toString().replace('<form id="new-todo">',
+  '<img id="fixture-tile" src="images/tile.ppm"><form id="new-todo">')) : pinnedHtml;
+const rgbTile = Buffer.from([255,0,0,0,255,0,0,0,255,12,10,128]);
+const tile = Buffer.concat([Buffer.from('P6\n2 2\n255\n'),rgbTile]);
+const imageFrame = withImages ? Buffer.concat([
+  Buffer.from(`image /images/tile.ppm ${tile.length}\n`),tile,Buffer.from('\n'),
+]) : Buffer.alloc(0);
 const script = await readFile(new URL('app.js',fixture));
 const bundle = Buffer.concat([
   Buffer.from(`KITESURF/1\npage / ${html.length}\n`),html,
-  Buffer.from(`\nscript /app.js ${script.length}\n`),script,Buffer.from('\nrun\n'),
+  Buffer.from(`\nscript /app.js ${script.length}\n`),script,Buffer.from('\n'),imageFrame,Buffer.from('run\n'),
 ]);
 const child = spawn(fileURLToPath(new URL('out/kitesurf',root)),['--cdp-tabs-fixture'],{
   stdio:['pipe','pipe','pipe'], cwd:fileURLToPath(root), env:{LANG:'C.UTF-8'},
@@ -93,6 +102,17 @@ const protocol = {
     child.stdin.end();
   },
 };
+function renderLocal(html, png) {
+  const page = Buffer.from(html);
+  const input = withImages ? Buffer.concat([
+    Buffer.from(`KITESURF/1\npage /index.html ${page.length}\n`),page,Buffer.from('\n'),
+    imageFrame,Buffer.from('run\nopen /index.html\n'),
+  ]) : page;
+  const mode = withImages ? (png ? '--browse-png' : '--browse') : (png ? '--png' : '--ppm');
+  return spawnSync(fileURLToPath(new URL('out/kitesurf',root)),[mode],{
+    input,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
+  });
+}
 function fail(error) {
   fault ??= error;
   protocol.close();
@@ -164,9 +184,7 @@ try {
   assert.deepEqual(await observer.send('DOM.getAttributes',{nodeId:title}),
     {attributes:['id','title','name','title','autocomplete','off']});
   const {data}=await observer.send('Page.captureScreenshot',{format:'png'});
-  const expected=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
-    input:html,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
-  });
+  const expected=renderLocal(html,true);
   assert.equal(expected.status,0,expected.stderr?.toString());
   assert.deepEqual(Buffer.from(data,'base64'),expected.stdout,'inspected tab screenshot differs from independent static render');
   await assert.rejects(second.keyboard.insertText('Unfocused'),/No focused editable fixture input/);
@@ -175,7 +193,19 @@ try {
   const {model:box}=await observer.send('DOM.getBoxModel',{objectId:handle.objectId});
   assert.deepEqual(await observer.send('DOM.requestNode',{objectId:handle.objectId}),{nodeId:title});
   await observer.send('Runtime.releaseObject',{objectId:handle.objectId});
-  assert.deepEqual(box.border,[96,78,272,78,272,102,96,102]);
+  const inputY=withImages ? 80 : 78;
+  assert.deepEqual(box.border,[96,inputY,272,inputY,272,inputY+24,96,inputY+24]);
+  let tileBox;
+  if (withImages) {
+    const {nodeId}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'#fixture-tile'});
+    assert(nodeId>0);
+    const {model}=await observer.send('DOM.getBoxModel',{nodeId});
+    tileBox=model;
+    assert.equal(model.width,2);
+    assert.equal(model.height,2);
+    assert.equal(model.content[0],24);
+    assert.deepEqual(model.content,model.border);
+  }
   assert.deepEqual([box.width,box.height],[176,24]);
   await second.mouse.click(box.border[0]+4,box.border[1]+6);
   await second.keyboard.insertText('A keyboard ');
@@ -189,9 +219,7 @@ try {
   await assert.rejects(read("document.querySelector('#title').value = 'bad'"),/Unsupported read-only fixture expression/);
   const draft=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
   const draftPage=html.toString().replace('id="title"', 'id="title" value="A keyboard draft"');
-  const renderedDraft=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
-    input:draftPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
-  });
+  const renderedDraft=renderLocal(draftPage,true);
   assert.equal(renderedDraft.status,0,renderedDraft.stderr?.toString());
   assert.deepEqual(Buffer.from(draft,'base64'),renderedDraft.stdout,'keyboard draft was not rendered exactly');
   await assert.rejects(observer.send('Input.insertText',{text:'Observer cannot type'}),/Unsupported read-only fixture method/);
@@ -242,19 +270,23 @@ try {
   const exactPage=html.toString()
     .replace('aria-label="Todos"></ul>', 'aria-label="Todos">'+titles.map(title=>'<li>'+title+'</li>').join('')+'</ul>')
     .replace('<p id="count"></p>','<p id="count">3 todos</p>');
-  const renderedFinal=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--png'],{
-    input:exactPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
-  });
+  const renderedFinal=renderLocal(exactPage,true);
   assert.equal(renderedFinal.status,0,renderedFinal.stderr?.toString());
   const finalScreenshot=(await observer.send('Page.captureScreenshot',{format:'png'})).data;
   assert.deepEqual(Buffer.from(finalScreenshot,'base64'),renderedFinal.stdout);
   // Raw inline CDP, not Playwright's higher-level streaming PDF API.
   const finalPDF=(await observer.send('Page.printToPDF',{transferMode:'ReturnAsBase64'})).data;
   const bytes=Buffer.from(finalPDF,'base64');
-  const ppm=spawnSync(fileURLToPath(new URL('out/kitesurf',root)),['--ppm'],{
-    input:exactPage,maxBuffer:outputCap,timeout:5000,env:{LANG:'C.UTF-8'},
-  });
+  const ppm=renderLocal(exactPage,false);
   assert.equal(ppm.status,0,ppm.stderr?.toString());
+  if (withImages) {
+    const pixels=ppm.stdout.subarray(Buffer.byteLength('P6\n800 600\n255\n'));
+    const [x,y]=tileBox.content;
+    for(let dy=0;dy<2;dy++) {
+      const row=((y+dy)*800+x)*3;
+      assert.deepEqual(pixels.subarray(row,row+6),rgbTile.subarray(dy*6,dy*6+6));
+    }
+  }
   assert.equal(bytes.subarray(0,8).toString(),'%PDF-1.4');
   const image=bytes.indexOf('\nstream\n');
   assert(image>0);
@@ -310,7 +342,8 @@ try {
   await assert.rejects(replacement.send('DOM.getDocument'),/closed|detached/i);
   assert.equal((await sibling.send('DOM.getDocument',{depth:0})).root.nodeId,siblingRoot);
   await sibling.detach();
-  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.');
+  console.log('Playwright 1.65.1 verified offline navigation, pointer focus, typing and Enter, one native broker POST, two to three rows, cleared input, exact PNG and inline/streamed PDF images, and observer isolation.' +
+    (withImages ? ' Bundled RGB pixels and image geometry verified.' : ''));
 } catch (error) {
   console.error(JSON.stringify({unsupported:errors,stderr,fault:fault?.message}));
   throw error;

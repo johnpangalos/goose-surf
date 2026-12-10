@@ -1700,7 +1700,7 @@ fn parse_bundle(s: const u8[:], pages: Page[>..]&, scripts: Page[>..]&, allow_sc
             if !allow_scripts || scripts.len >= 16 { abort("invalid script resource frame"); }
         } else if image {
             if !allow_images || images.len >= 16 { abort("invalid image resource frame"); }
-        } else if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 {
+        } else if end-cursor < 8 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 {
             abort("invalid page frame");
         }
         var start = cursor+5;
@@ -3995,16 +3995,21 @@ fn cdp_activate_button(html: const u8[:], node: i64, tab: CdpTab&, dom_next: i64
 }
 // Only primary clicks on painted input rectangles or button text cells.
 // Render and hit-test the same projected tree and the same native layout.
-fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64) -> i64 {
+fn cdp_layout(tab: CdpTab&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&) {
+    var no_text_edits: FieldEdit[>..] = [];
+    layout_dom_assets(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],
+        no_text_edits[0..],"",paint,literals,box,bundle,images,base);
+}
+fn cdp_fixture_hit(tab: CdpTab&, x: i64, y: i64, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) -> i64 {
     var paint: PaintOp[>..] = [];
     var literals: u8[>..] = [];
-    var no_text_edits: FieldEdit[>..] = [];
-    layout_dom(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"",paint,literals);
+    var box = box_for(-1);
+    cdp_layout(tab,bundle,images,base,paint,literals,box);
     var i = paint.len;
     while i > 0 {
         i -= 1;
         let run = paint[i];
-        if run.start < 0 && run.control < 0 { continue; }
+        if run.start == -1 && run.control < 0 { continue; }
         var top = run.y;
         if run.start >= 0 { top -= run.height*11/14; }
         if x >= run.x && x < run.x+run.width && y >= top && y < top+run.height {
@@ -4256,13 +4261,11 @@ fn cdp_quad(out: u8[>..]&, rect: Rectangle) {
     }
     out.push(93);
 }
-fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64) {
+fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) {
     var box = box_for(node);
     var paint: PaintOp[>..] = [];
     var literals: u8[>..] = [];
-    var no_text_edits: FieldEdit[>..] = [];
-    layout_dom_box(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],
-        no_text_edits[0..],"",paint,literals,box);
+    cdp_layout(tab,bundle,images,base,paint,literals,box);
     if !box.found { cdp_error(id,sess,32000,"No rendered fixture box"); return; }
     var out: u8[>..] = [];
     out.append("{\"model\":{\"content\":");
@@ -4281,7 +4284,7 @@ fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64) {
     cdp_ok(id,sess,out[0..]);
 }
 fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8[:], pf: const CdpField[:], pn: const u8[:],
-    tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:],
+    tab: CdpTab&, target: CdpTarget&, bundle: const u8[:], page: Page, resources: const Page[:], images: const RasterRef[:],
     scripted: bool, tabs: bool, tick: i64&, dom_next: i64&, snapshots: i64&, observer: bool, owner: i64) {
     if observer {
         if exact(m,"Runtime.runIfWaitingForDebugger") && pf.len == 0 {
@@ -4298,6 +4301,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
     }
     let html = bundle[page.start..page.end];
+    let base = bundle[page.path_start..page.path_end];
     var target_id: u8[>..] = [];
     cdp_identifier(target_id,"page-",target.serial);
     var loader_id: u8[>..] = [];
@@ -4425,7 +4429,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_error(id,sess,32602,"Unsupported fixture mouse event"); return;
         }
         if phase == 0 { cdp_ok(id,sess,"{}"); return; }
-        let node = cdp_fixture_hit(tab,x,y);
+        let node = cdp_fixture_hit(tab,x,y,bundle,images,base);
         if phase == 1 {
             tab.pressed = 0;
             if node > 0 && !field_disabled(html,tab.original[0..],node) { tab.pressed = node+1; }
@@ -4546,7 +4550,7 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
             cdp_error(id,sess,32000,"Unknown fixture node"); return;
         }
         if exact(m,"DOM.resolveNode") { cdp_resolve_node(id,sess,tab,owner,node,false); }
-        else { cdp_box_model(id,sess,tab,node); }
+        else { cdp_box_model(id,sess,tab,node,bundle,images,base); }
     } else if exact(m,"DOM.requestNode") || exact(m,"Runtime.releaseObject") {
         let object = cdp_field(pf,pn,"objectId");
         if pf.len != 1 || object.start < 0 { cdp_error(id,sess,32602,"Only a fixture objectId is supported"); return; }
@@ -4660,12 +4664,12 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         if !target.loaded || snapshots >= 8 { cdp_error(id,sess,32000,"No loaded fixture or capture budget exhausted"); return; }
         snapshots += 1;
+        var paint: PaintOp[>..] = [];
+        var literals: u8[>..] = [];
+        var box = box_for(-1);
+        cdp_layout(tab,bundle,images,base,paint,literals,box);
         if stream >= 0 {
-            var paint: PaintOp[>..] = [];
-            var literals: u8[>..] = [];
             var pixels: u8[>..] = [];
-            var no_text_edits: FieldEdit[>..] = [];
-            layout_dom(tab.source[0..],tab.tree[0..],tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"",paint,literals);
             paint_bitmap(tab.source[0..],literals[0..],paint[0..],pixels);
             encode_fixture_pdf(pixels[0..],tab.pdf_bytes,stream == 1);
             tab.pdf_serial = snapshots;
@@ -4680,10 +4684,9 @@ fn cdp_page_command(id: i64, m: const u8[:], sess: const u8[:], params: const u8
         }
         cdp_envelope(id,sess);
         write_stdout(",\"result\":{\"data\":\"");
-        var no_text_edits: FieldEdit[>..] = [];
         var fmt = 4;
         if pdf { fmt = 5; }
-        render_dom(tab.source[0..],tab.tree[0..],fmt,tab.edits[0..],tab.field_bytes[0..],no_text_edits[0..],"");
+        render_bitmap(tab.source[0..],literals[0..],paint[0..],fmt);
         write_stdout("\"}}\n");
     } else { cdp_error(id,sess,32601,"Unsupported page fixture method or parameters"); }
 }
@@ -4701,18 +4704,22 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
     var payload: u8[>..] = [];
     if !read_stdin(payload,size) || payload.len != size { abort("truncated CDP fixture document"); }
     let bundle = payload[0..];
-    if !utf8_text(bundle,true) { abort("invalid UTF-8 CDP fixture document"); }
     var page = Page{0,0,0,bundle.len};
     var resources: Page[>..] = [];
+    var images: RasterRef[>..] = [];
     if scripted {
         var pages: Page[>..] = [];
-        var unused_images: RasterRef[>..] = [];
-        if parse_bundle(bundle,pages,resources,true,unused_images,false) != size ||
+        if parse_bundle(bundle,pages,resources,true,images,true) != size ||
             pages.len != 1 || !exact(bundle[pages[0].path_start..pages[0].path_end],"/") {
             abort("expected one CDP fixture root document");
         }
         page = pages[0];
+        for resource in resources {
+            if !utf8_text(bundle[resource.start..resource.end],true) { abort("invalid UTF-8 CDP fixture script"); }
+        }
     }
+    // Binary PPM payloads are validated separately; text remains subject to UTF-8.
+    if !utf8_text(bundle[page.start..page.end],true) { abort("invalid UTF-8 CDP fixture document"); }
 
     var first = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0,[],0};
     var second = CdpTab{[],[],[],[],[],[],[],[],[],[],[],[],LocalRequest{0,0,0,false,false},0,-1,0,[],0,0,[],0};
@@ -4790,11 +4797,11 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
             if observer { owner = -inspectors[slot]; }
             if slot == 0 {
                 first.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],first,targets[0],bundle,page,resources[0..],images[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
                 next_ticket = first.request.next_id;
             } else {
                 second.request.next_id = next_ticket;
-                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
+                cdp_page_command(id,m,sess,params,pf[0..],pn[0..],second,targets[1],bundle,page,resources[0..],images[0..],scripted,tabs,tick,dom_next,snapshots,observer,owner);
                 next_ticket = second.request.next_id;
             }
             continue;

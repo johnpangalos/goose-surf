@@ -367,5 +367,9 @@ URLs produce no image and cannot read files or use the network. The bundle
 allows up to 16 images of 128×128 each and at most 65,536 painted source
 pixels per render, including repeated use. Native tests exercise screenshot
 bytes, navigation/history, clipping, malformed frames, and both budgets.
-General image decoding, inline sizing, SVG export and live/CDP resource
-integration are not included yet.
+Scripted offline CDP also paints those assets in PNG and both PDF
+formats, with the same geometry for box inspection and hit-testing.
+The Playwright image variant checks those outputs byte-for-byte, including
+an input shifted by the raster while the upstream script remains unchanged.
+General image decoding, inline sizing, SVG export and live resources are
+not included yet.

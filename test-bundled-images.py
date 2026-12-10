@@ -132,3 +132,24 @@ source = bundle([page(b"/index.html",b'<img src="/a.ppm">'*5),image(b"/a.ppm",bi
 rgb = as_rgb(browse(source))
 assert pixel(rgb,24,543) == GREEN and pixel(rgb,24,544) == WHITE
 print("Trusted PPM bundle: exact PNG and RGB, navigation, clipping, strict bounds, and no external IO")
+
+# Binary image frames don't exempt adjacent HTML/script payloads from UTF-8 checks.
+def cdp_start(frames, *, okay=True):
+    payload = bundle(frames)
+    data = b"bundle %d\n%s" % (len(payload), payload) + b'{"id":1,"method":"Browser.close"}\n'
+    result = subprocess.run([EXE, "--cdp-tabs-fixture"], input=data,
+                            capture_output=True, timeout=5)
+    if okay:
+        assert result.returncode == 0 and b'"id":1' in result.stdout, result.stderr
+    else:
+        assert result.returncode != 0 and not result.stdout
+        assert b"invalid UTF-8 CDP fixture" in result.stderr or b"invalid PPM payload" in result.stderr
+
+
+asset = image(b"/binary.ppm", pixels)
+cdp_start([page(b"/", b'<img src="binary.ppm">'), asset])
+cdp_start([page(b"/", b'<p>\xff</p>'), asset], okay=False)
+cdp_start([page(b"/", b"<p>utf-8</p>"), asset,
+           (b"script", b"/invalid.js", b"\xff")], okay=False)
+cdp_start([page(b"/", b"<p>utf-8</p>"), image(b"/malformed.ppm", ppm(2, 2, RED))], okay=False)
+print("CDP accepts RGB bytes without weakening document and script UTF-8 validation")
