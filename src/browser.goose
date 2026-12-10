@@ -321,6 +321,9 @@ struct Cascade {
     padding: Padding,
     margin_left: PaddingSide,
     margin_right: PaddingSide,
+    border_width: i64,
+    border_color: i64,
+    border_rank: i64,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -710,6 +713,41 @@ fn apply_spacing(c: Cascade&, v: const u8[:], rank: i64, margin: bool) {
         padding_side(c.padding.left,left,rank);
     }
 }
+// Uniform block border: an explicit bounded pixel width, solid style,
+// and optionally a color. Invalid shorthands do not replace the cascade.
+fn apply_border(c: Cascade&, v: const u8[:], rank: i64) {
+    if rank < c.border_rank { return; }
+    if eq(v,"none") {
+        c.border_width = 0;
+        c.border_color = -1;
+        c.border_rank = rank;
+        return;
+    }
+    var p = 0;
+    var width = -1;
+    var ink = -1;
+    var has_color = false;
+    var solid = false;
+    while p < v.len {
+        let start = p;
+        while p < v.len && !whitespace(v[p]) { p += 1; }
+        let token = v[start..p];
+        let length = box_length(token);
+        let shade = color(token);
+        if length >= 0 && width < 0 { width = length; }
+        else if eq(token,"solid") && !solid { solid = true; }
+        else if !has_color && (shade >= 0 || eq(token,"currentColor") || eq(token,"transparent")) {
+            has_color = true;
+            ink = shade;
+            if eq(token,"transparent") { ink = -2; }
+        } else { return; }
+        p = css_blank(v,p,v.len);
+    }
+    if width < 0 || !solid { return; }
+    c.border_width = width;
+    c.border_color = ink;
+    c.border_rank = rank;
+}
 fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
     var start = css_blank(s,0,s.len);
     while start < s.len {
@@ -746,6 +784,8 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                     size = size*10 + (v[i]-48) as i64;
                 }
                 if size >= 8 && size <= 72 { c.st.size = size; c.size_rank = rank; }
+            } else if eq(key,"border") {
+                apply_border(c,v,rank);
             } else if eq(key,"padding") {
                 apply_spacing(c,v,rank,false);
             } else if eq(key,"margin") {
@@ -902,7 +942,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1}};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -960,6 +1000,8 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var spacing = default_padding();
     var margin_left = 0;
     var margin_right = 0;
+    var border_width = 0;
+    var border_color = -1;
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
@@ -970,6 +1012,8 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         spacing = c.padding;
         margin_left = c.margin_left.value;
         margin_right = c.margin_right.value;
+        border_width = c.border_width;
+        border_color = c.border_color;
         st = c.st;
     }
     let is_block = block_tag(name,display);
@@ -983,12 +1027,12 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         flush_word(paint,p,word);
         if p.x != p.left { new_line(p,st.size); }
         block_start = p.y;
-        let horizontal_padding = spacing.left.value+spacing.right.value;
+        let horizontal_inset = spacing.left.value+spacing.right.value+2*border_width;
         let auto_left = margin_left == -2;
         let auto_right = margin_right == -2;
         if auto_left { margin_left = 0; }
         if auto_right { margin_right = 0; }
-        let available = box_width-margin_left-margin_right-horizontal_padding;
+        let available = box_width-margin_left-margin_right-horizontal_inset;
         var content_width = available;
         if content_width < 0 { content_width = 0; }
         if width >= 0 {
@@ -1002,12 +1046,12 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
                 margin_right = spare;
             }
         }
-        box_width = content_width+horizontal_padding;
+        box_width = content_width+horizontal_inset;
         block_left = parent_left+margin_left;
-        p.left = block_left+spacing.left.value;
+        p.left = block_left+border_width+spacing.left.value;
         p.x = p.left;
         p.right = p.left+content_width;
-        p.y += spacing.top.value;
+        p.y += border_width+spacing.top.value;
     }
     var background_index = -1;
     var top = block_start-st.size;
@@ -1016,6 +1060,15 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
         paint.push(PaintOp{-1,-1,block_left,top,Style{0,background,false},0,box_width,false,-1});
+    }
+    var border_index = -1;
+    if is_block && border_width > 0 && border_color != -2 {
+        border_index = paint.len;
+        var ink = border_color;
+        if ink < 0 { ink = st.color; }
+        for i in 4 {
+            paint.push(PaintOp{-1,-1,block_left,top,Style{0,ink,false},0,box_width,false,-1});
+        }
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
@@ -1050,15 +1103,31 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         flush_word(paint,p,word);
         if p.x != p.left { new_line(p,st.size); }
         // An explicit content height advances sibling flow without clipping descendants.
-        if height >= 0 { p.y = block_start+spacing.top.value+height; }
-        let content_height = p.y-block_start-spacing.top.value;
-        p.y += spacing.bottom.value;
+        let content_top = block_start+border_width+spacing.top.value;
+        if height >= 0 { p.y = content_top+height; }
+        let content_height = p.y-content_top;
+        p.y += spacing.bottom.value+border_width;
+        let box_top = block_start-st.size;
+        let box_height = p.y-block_start;
+        if border_index >= 0 {
+            let b = border_width;
+            paint[border_index].y = box_top;
+            paint[border_index].height = b;
+            paint[border_index+1].y = box_top+box_height-b;
+            paint[border_index+1].height = b;
+            paint[border_index+2].y = box_top+b;
+            paint[border_index+2].height = box_height-2*b;
+            paint[border_index+2].width = b;
+            paint[border_index+3].x = block_left+box_width-b;
+            paint[border_index+3].y = box_top+b;
+            paint[border_index+3].height = box_height-2*b;
+            paint[border_index+3].width = b;
+        }
         if box.node == id {
-            let box_top = block_start-st.size;
-            box.border = Rectangle{block_left,box_top,box_width,p.y-block_start};
-            box.margin = Rectangle{block_left-margin_left,box_top,box_width+margin_left+margin_right,p.y-block_start};
-            box.padding = box.border;
-            box.content = Rectangle{p.left,box_top+spacing.top.value,p.right-p.left,content_height};
+            box.border = Rectangle{block_left,box_top,box_width,box_height};
+            box.margin = Rectangle{block_left-margin_left,box_top,box_width+margin_left+margin_right,box_height};
+            box.padding = Rectangle{block_left+border_width,box_top+border_width,box_width-2*border_width,box_height-2*border_width};
+            box.content = Rectangle{p.left,box_top+border_width+spacing.top.value,p.right-p.left,content_height};
             box.found = true;
         }
         p.left = parent_left;

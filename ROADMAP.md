@@ -323,3 +323,15 @@ positioning, and the CDP margin quad. Native pixel checks and four
 Chrome box-model comparisons cover equal auto margins, right alignment,
 fluid width, and overflow. No vertical margin collapse, explicit negative
 margins, or subpixel layout.
+
+
+### Uniform block borders
+
+The bounded CSS border shorthand accepts an explicit integer pixel width,
+solid style, and optional color, or none. It respects cascade priority,
+includes transparent borders in geometry, and defaults to the element's
+computed text color. A block's content, padding, border, and margin quads
+are distinct; borders participate in auto-width and centering. SVG/native
+pixels verify corners, nested fills, and zero content; five Chrome box
+models confirm positions and sizes. No per-side declarations, rounded
+corners, other line styles, subpixel widths, or inline borders.

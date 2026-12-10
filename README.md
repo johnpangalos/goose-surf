@@ -42,8 +42,10 @@ can paint a non-inherited `background-color` in SVG, PPM and PNG, before
 their contents. Blocks support integer pixel padding, width, height, and
 horizontal margins, including auto-centering explicit widths. Margin
 shorthand accepts only zero or auto vertically; vertical spacing and
-collapse, inline box spacing, borders, and background shorthand are
-not implemented. Box geometry is approximate. At-rules,
+collapse, inline box spacing, and background shorthand are not implemented.
+Blocks also accept a uniform solid border with integer pixel width,
+including transparent and current-color borders. Box geometry is
+approximate. At-rules,
 sibling combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are

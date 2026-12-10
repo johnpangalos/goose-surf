@@ -685,3 +685,19 @@ with Fixture(source=(ROOT.parent / "block-margins.html").read_bytes()) as c:
                           "width":border[2],"height":border[3]}, result
     c.close()
 print("CDP box geometry separates resolved horizontal margins from the painted border box")
+
+with Fixture(source=(ROOT.parent / "block-borders.html").read_bytes()) as c:
+    for ident, border, padding, inner, outside in (
+        ("border-parent",(24,32,134,48),(27,35,128,42),(31,39,120,34),(24,32,134,48)),
+        ("border-fluid",(31,39,120,16),(33,41,116,12),(35,43,112,8),(31,39,120,16)),
+        ("border-center",(67,55,48,14),(71,59,40,6),(71,59,40,6),(31,55,120,14)),
+        ("border-zero",(31,69,4,4),(33,71,0,0),(33,71,0,0),(31,69,4,4)),
+        ("border-next",(24,80,20,7),(24,80,20,7),(24,80,20,7),(24,80,20,7)),
+    ):
+        node, = c.query("#" + ident)
+        result = c.call("DOM.getBoxModel",{"nodeId":node})["model"]
+        assert result == {"content":quad(*inner),"padding":quad(*padding),
+                          "border":quad(*border),"margin":quad(*outside),
+                          "width":border[2],"height":border[3]}, result
+    c.close()
+print("CDP box geometry separates solid and transparent borders from padding and content")

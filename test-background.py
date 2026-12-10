@@ -127,3 +127,29 @@ assert rectangles(output(margined.replace(b"0 8px 0 12px;", b"0 8px 0 12px; marg
 assert rectangles(output(b"<div style='width:61px;margin:0 auto;height:10px;background-color:red'></div>")) == [
     ("366", "32", "61", "10", "#ff0000")]
 print("Horizontal block margin cascade, centering, overflow, and exact pixels passed")
+
+bordered = Path("fixtures/block-borders.html").read_bytes()
+svg = output(bordered)
+r = rectangles(svg)
+for expected in [
+    ("24", "32", "134", "48", "#aaaacc"),
+    ("24", "32", "134", "3", "#113344"),
+    ("31", "39", "120", "16", "#ffeedd"),
+    ("31", "39", "120", "2", "#008800"),
+    ("67", "55", "48", "14", "#ccddff"),
+    ("24", "80", "20", "7", "#0000ff"),
+]:
+    assert expected in r, (expected,r)
+ppm = output(bordered, "--ppm")
+for x,y,rgb in [
+    (24,32,(17,51,68)), (156,78,(17,51,68)), (157,80,(255,255,255)),
+    (27,35,(170,170,204)), (30,39,(170,170,204)),
+    (31,39,(0,136,0)), (33,41,(255,238,221)), (149,52,(0,136,0)),
+    (67,55,(204,221,255)), (114,68,(204,221,255)),
+    (31,69,(255,0,0)), (34,72,(255,0,0)), (35,72,(170,170,204)),
+    (24,80,(0,0,255)), (44,80,(255,255,255)),
+]:
+    assert rgb_at(ppm,x,y) == rgb, (x,y,rgb_at(ppm,x,y),rgb)
+assert rectangles(output(bordered.replace(b"border: 5px solid red; border: none",
+    b"border: 5px solid red; border: none; border: 8px dashed blue"))) == r
+print("Solid and transparent block borders: cascade, nesting, pixels and zero content")

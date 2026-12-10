@@ -103,7 +103,23 @@ try {
       margin:quad(...outside),width:border[2],height:border[3]},selector);
   }
   await margins.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, and four horizontal-margin box models.');
+  await page.setContent(await readFile(new URL('../fixtures/block-borders.html',import.meta.url),'utf8'));
+  const borders = await page.context().newCDPSession(page);
+  const {root:borderRoot} = await borders.send('DOM.getDocument',{depth:0});
+  for (const [selector,border,padding,inner,outside] of [
+    ['#border-parent',[0,0,134,48],[3,3,128,42],[7,7,120,34],[0,0,134,48]],
+    ['#border-fluid',[7,7,120,16],[9,9,116,12],[11,11,112,8],[7,7,120,16]],
+    ['#border-center',[43,23,48,14],[47,27,40,6],[47,27,40,6],[7,23,120,14]],
+    ['#border-zero',[7,37,4,4],[9,39,0,0],[9,39,0,0],[7,37,4,4]],
+    ['#border-next',[0,48,20,7],[0,48,20,7],[0,48,20,7],[0,48,20,7]],
+  ]) {
+    const {nodeId} = await borders.send('DOM.querySelector',{nodeId:borderRoot.nodeId,selector});
+    const {model} = await borders.send('DOM.getBoxModel',{nodeId});
+    assert.deepEqual(model,{content:quad(...inner),padding:quad(...padding),border:quad(...border),
+      margin:quad(...outside),width:border[2],height:border[3]},selector);
+  }
+  await borders.detach();
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, and five bordered box models.');
 } finally {
   await browser.close();
 }
