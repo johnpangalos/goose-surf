@@ -335,3 +335,13 @@ are distinct; borders participate in auto-width and centering. SVG/native
 pixels verify corners, nested fills, and zero content; five Chrome box
 models confirm positions and sizes. No per-side declarations, rounded
 corners, other line styles, subpixel widths, or inline borders.
+
+### Block box sizing
+
+Normal-flow blocks support `box-sizing: border-box` and `content-box`
+through the author cascade. Border-box declarations subtract the border
+and padding from explicit dimensions, clamp content to zero, and center
+against the resulting outer size. Auto dimensions still use normal flow.
+Nested layout, exact native pixels and six Chrome CDP box models cover
+explicit sizing, auto sizing, cascade priority, and sub-inset sizes.
+No percentage, intrinsic, or min/max sizing in this subset.

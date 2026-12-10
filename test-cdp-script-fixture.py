@@ -701,3 +701,21 @@ with Fixture(source=(ROOT.parent / "block-borders.html").read_bytes()) as c:
                           "width":border[2],"height":border[3]}, result
     c.close()
 print("CDP box geometry separates solid and transparent borders from padding and content")
+
+with Fixture(source=(ROOT.parent / "block-box-sizing.html").read_bytes()) as c:
+    for ident, border, padding, inner, outside in (
+        ("sizing-parent",(24,32,120,67),(24,32,120,67),(24,32,120,67),(24,32,120,67)),
+        ("sizing-card",(54,32,60,24),(56,34,56,20),(59,38,50,12),(24,32,120,24)),
+        ("sizing-child",(59,38,50,5),(59,38,50,5),(59,38,50,5),(59,38,50,5)),
+        ("sizing-small",(76,56,16,16),(79,59,10,10),(84,64,0,0),(24,56,120,16)),
+        ("sizing-content",(24,72,50,17),(26,74,46,13),(29,77,40,7),(24,72,50,17)),
+        ("sizing-auto",(31,89,106,10),(33,91,102,6),(36,94,96,0),(24,89,120,10)),
+    ):
+        node, = c.query("#" + ident)
+        result = c.call("DOM.getBoxModel",{"nodeId":node})["model"]
+        assert result == {"content":quad(*inner),"padding":quad(*padding),
+                          "border":quad(*border),"margin":quad(*outside),
+                          "width":border[2],"height":border[3]}, result
+
+    c.close()
+print("CDP box-sizing resolves border-box and content-box with consistent nested geometry")

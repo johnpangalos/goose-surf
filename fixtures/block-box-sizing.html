@@ -1,0 +1,11 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 16px/24px monospace; }
+#sizing-parent { width: 120px; background-color: #aac; box-sizing: border-box; }
+#sizing-card { width: 60px; height: 24px; padding: 4px 3px; border: 2px solid #134; margin: 0 auto; box-sizing: border-box !important; background-color: #fed; }
+#sizing-child { height: 5px; background-color: #080; }
+#sizing-small { width: 3px; height: 5px; padding: 5px; border: 3px solid transparent; margin: 0 auto; box-sizing: border-box; background-color: #cdf; }
+#sizing-content { width: 40px; height: 7px; padding: 3px; border: 2px solid blue; box-sizing: border-box; box-sizing: content-box; box-sizing: invalid; }
+#sizing-auto { height: auto; padding: 3px; border: 2px solid #134; box-sizing: border-box; margin: 0 7px; background-color: #fed; }
+</style>
+<body><div id="sizing-parent"><div id="sizing-card" style="box-sizing:content-box"><div id="sizing-child"></div></div><div id="sizing-small"></div><div id="sizing-content"></div><div id="sizing-auto"></div></div></body>

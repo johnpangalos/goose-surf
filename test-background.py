@@ -153,3 +153,25 @@ for x,y,rgb in [
 assert rectangles(output(bordered.replace(b"border: 5px solid red; border: none",
     b"border: 5px solid red; border: none; border: 8px dashed blue"))) == r
 print("Solid and transparent block borders: cascade, nesting, pixels and zero content")
+
+sized = Path("fixtures/block-box-sizing.html").read_bytes()
+svg = output(sized)
+for expected in [
+    ("24", "32", "120", "67", "#aaaacc"),
+    ("54", "32", "60", "24", "#ffeedd"),
+    ("59", "38", "50", "5", "#008800"),
+    ("76", "56", "16", "16", "#ccddff"),
+    ("31", "89", "106", "10", "#ffeedd"),
+]:
+    assert expected in rectangles(svg), (expected,rectangles(svg))
+ppm = output(sized, "--ppm")
+for x,y,rgb in [
+    (53,32,(170,170,204)), (54,32,(17,51,68)), (56,34,(255,238,221)),
+    (59,38,(0,136,0)), (109,38,(255,238,221)), (113,55,(17,51,68)),
+    (76,56,(204,221,255)), (91,71,(204,221,255)), (92,71,(170,170,204)),
+    (24,72,(0,0,255)), (73,88,(0,0,255)), (74,88,(170,170,204)),
+    (31,89,(17,51,68)), (33,91,(255,238,221)), (31,98,(17,51,68)),
+    (31,99,(255,255,255)),
+]:
+    assert rgb_at(ppm,x,y) == rgb, (x,y,rgb_at(ppm,x,y),rgb)
+print("Block box-sizing: explicit border boxes, clamped insets, auto sizes, and pixel boundaries")

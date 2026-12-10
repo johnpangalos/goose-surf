@@ -119,7 +119,24 @@ try {
       margin:quad(...outside),width:border[2],height:border[3]},selector);
   }
   await borders.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, and five bordered box models.');
+  await page.setContent(await readFile(new URL('../fixtures/block-box-sizing.html',import.meta.url),'utf8'));
+  const sizing = await page.context().newCDPSession(page);
+  const {root:sizingRoot} = await sizing.send('DOM.getDocument',{depth:0});
+  for (const [selector,border,padding,inner,outside] of [
+    ['#sizing-parent',[0,0,120,67],[0,0,120,67],[0,0,120,67],[0,0,120,67]],
+    ['#sizing-card',[30,0,60,24],[32,2,56,20],[35,6,50,12],[0,0,120,24]],
+    ['#sizing-child',[35,6,50,5],[35,6,50,5],[35,6,50,5],[35,6,50,5]],
+    ['#sizing-small',[52,24,16,16],[55,27,10,10],[60,32,0,0],[0,24,120,16]],
+    ['#sizing-content',[0,40,50,17],[2,42,46,13],[5,45,40,7],[0,40,50,17]],
+    ['#sizing-auto',[7,57,106,10],[9,59,102,6],[12,62,96,0],[0,57,120,10]],
+  ]) {
+    const {nodeId} = await sizing.send('DOM.querySelector',{nodeId:sizingRoot.nodeId,selector});
+    const {model} = await sizing.send('DOM.getBoxModel',{nodeId});
+    assert.deepEqual(model,{content:quad(...inner),padding:quad(...padding),border:quad(...border),
+      margin:quad(...outside),width:border[2],height:border[3]},selector);
+  }
+  await sizing.detach();
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, four horizontal-margin models, five bordered models, and six box-sizing models.');
 } finally {
   await browser.close();
 }

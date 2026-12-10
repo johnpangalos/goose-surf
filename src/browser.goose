@@ -324,6 +324,8 @@ struct Cascade {
     border_width: i64,
     border_color: i64,
     border_rank: i64,
+    border_box: bool,
+    box_sizing_rank: i64,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -784,6 +786,11 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                     size = size*10 + (v[i]-48) as i64;
                 }
                 if size >= 8 && size <= 72 { c.st.size = size; c.size_rank = rank; }
+            } else if eq(key,"box-sizing") && rank >= c.box_sizing_rank {
+                if eq(v,"border-box") || eq(v,"content-box") {
+                    c.border_box = eq(v,"border-box");
+                    c.box_sizing_rank = rank;
+                }
             } else if eq(key,"border") {
                 apply_border(c,v,rank);
             } else if eq(key,"padding") {
@@ -942,7 +949,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1},0,-1,-1,false,-1};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -1002,6 +1009,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var margin_right = 0;
     var border_width = 0;
     var border_color = -1;
+    var border_box = false;
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
@@ -1014,6 +1022,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         margin_right = c.margin_right.value;
         border_width = c.border_width;
         border_color = c.border_color;
+        border_box = c.border_box;
         st = c.st;
     }
     let is_block = block_tag(name,display);
@@ -1037,7 +1046,11 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if content_width < 0 { content_width = 0; }
         if width >= 0 {
             content_width = width;
-            let spare = available-width;
+            if border_box {
+                content_width -= horizontal_inset;
+                if content_width < 0 { content_width = 0; }
+            }
+            let spare = available-content_width;
             if spare > 0 {
                 if auto_left && auto_right { margin_left = spare/2; margin_right = spare-margin_left; }
                 else if auto_left { margin_left = spare; }
@@ -1104,7 +1117,14 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         if p.x != p.left { new_line(p,st.size); }
         // An explicit content height advances sibling flow without clipping descendants.
         let content_top = block_start+border_width+spacing.top.value;
-        if height >= 0 { p.y = content_top+height; }
+        if height >= 0 {
+            var content_target = height;
+            if border_box {
+                content_target -= spacing.top.value+spacing.bottom.value+2*border_width;
+                if content_target < 0 { content_target = 0; }
+            }
+            p.y = content_top+content_target;
+        }
         let content_height = p.y-content_top;
         p.y += spacing.bottom.value+border_width;
         let box_top = block_start-st.size;
