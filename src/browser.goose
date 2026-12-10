@@ -1024,7 +1024,60 @@ fn paint_input(s: const u8[:], tree: const Node[:], id: i64, p: Paint&, paint: P
     if p.line_height < 24 { p.line_height = 24; }
     p.x += 176;
 }
-recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&) {
+// A validated, byte-backed image in a trusted browse bundle. Offsets
+// address stdin, never a file, and the payload has exactly width*height*3 bytes.
+struct RasterRef {
+    path_start: i64,
+    path_end: i64,
+    rgb_start: i64,
+    width: i64,
+    height: i64,
+}
+
+fn raster_path(path: const u8[:]) -> bool {
+    if path.len < 5 || path.len > 192 || !exact(path[path.len-4..],".ppm") { return false; }
+    var start = 0;
+    if path[0] == 47 { start = 1; }
+    for i in path.len {
+        if i < start { continue; }
+        if !path_byte(path[i]) { return false; }
+        if path[i] == 47 {
+            if i == start || exact(path[start..i],".") || exact(path[start..i],"..") { return false; }
+            start = i+1;
+        }
+    }
+    return true;
+}
+
+fn raster_id(bundle: const u8[:], images: const RasterRef[:], base: const u8[:], path: const u8[:]) -> i64 {
+    if !raster_path(path) { return -1; }
+    var prefix = 0;
+    if path[0] != 47 {
+        prefix = base.len;
+        while prefix > 0 && base[prefix-1] != 47 { prefix -= 1; }
+    }
+    for i in images.len {
+        let r = images[i];
+        let key = bundle[r.path_start..r.path_end];
+        if key.len != prefix+path.len { continue; }
+        if exact(key[0..prefix],base[0..prefix]) && exact(key[prefix..],path) { return i; }
+    }
+    return -1;
+}
+
+fn paint_bundled_image(bundle: const u8[:], image: RasterRef, p: Paint&, st: Style, paint: PaintOp[>..]&, literals: u8[>..]&) -> Rectangle {
+    let count = image.width*image.height;
+    let at = literals.len;
+    literals.append(bundle[image.rgb_start..image.rgb_start+3*count]);
+    let top = p.y-st.size;
+    let box = Rectangle{p.left,top,image.width,image.height};
+    // start == -2 marks a raster payload; end is its RGB arena offset.
+    paint.push(PaintOp{-2,at,box.x,box.y,st,box.height,box.width,true,-1});
+    p.y += image.height;
+    return box;
+}
+
+recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], id: i64, parent_button: i64, p: Paint&, inherited: Style, paint: PaintOp[>..]&, word: Fragment[>..]&, literals: u8[>..]&, edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], box: LayoutBox&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:], image_pixels: i64&) {
     let n = tree[id];
     if n.kind == 2 { collect_text(paint,s,n.start,n.end,p,inherited,word,false,parent_button); return; }
     if n.kind == 3 {
@@ -1066,6 +1119,26 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         border_box = c.border_box;
         bounds = c.bounds;
         st = c.st;
+    }
+    if eq(name,"img") {
+        if n.src_start < 0 || images.len == 0 { return; }
+        let asset = raster_id(bundle,images,base,s[n.src_start..n.src_end]);
+        if asset < 0 { return; }
+        let image = images[asset];
+        let count = image.width*image.height;
+        if image_pixels+count > 65536 { return; }
+        image_pixels += count;
+        flush_word(paint,p,word);
+        if p.x != p.left { new_line(p,st.size); }
+        let frame = paint_bundled_image(bundle,image,p,st,paint,literals);
+        if box.node == id {
+            box.border = frame;
+            box.padding = frame;
+            box.content = frame;
+            box.margin = frame;
+            box.found = true;
+        }
+        return;
     }
     let is_block = block_tag(name,display);
     if eq(name,"br") { flush_word(paint,p,word); new_line(p,st.size); return; }
@@ -1149,7 +1222,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     } else {
         var child = n.first;
         while child >= 0 {
-            layout(s,tree,rules,child,button,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes,box);
+            layout(s,tree,rules,child,button,p,st,paint,word,literals,edits,field_bytes,text_edits,text_bytes,box,bundle,images,base,image_pixels);
             child = tree[child].next;
         }
     }
@@ -1385,6 +1458,22 @@ fn paint_glyphs(pixels: u8[>..]&, s: const u8[:], run: PaintOp) {
 fn paint_bitmap(source: const u8[:], literals: const u8[:], paint: const PaintOp[:], pixels: u8[>..]&) {
     for i in 1440000 { pixels.push(255); }
     for run in paint {
+        if run.start == -2 {
+            for dy in run.height {
+                let y = run.y+dy;
+                if y < 0 || y >= 600 { continue; }
+                for dx in run.width {
+                    let x = run.x+dx;
+                    if x < 0 || x >= 800 { continue; }
+                    let source_offset = run.end+(dy*run.width+dx)*3;
+                    let dest = (y*800+x)*3;
+                    pixels[dest] = literals[source_offset];
+                    pixels[dest+1] = literals[source_offset+1];
+                    pixels[dest+2] = literals[source_offset+2];
+                }
+            }
+            continue;
+        }
         if run.start < 0 {
             var end = run.y+run.height;
             if end > 600 { end = 600; }
@@ -1455,11 +1544,16 @@ fn layout_dom(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:],
     return layout_dom_box(html,tree,edits,field_bytes,text_edits,text_bytes,paint,literals,box);
 }
 fn layout_dom_box(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&) -> i64 {
+    var images: RasterRef[>..] = [];
+    return layout_dom_assets(html,tree,edits,field_bytes,text_edits,text_bytes,paint,literals,box,"",images[0..],"");
+}
+fn layout_dom_assets(html: const u8[:], tree: const Node[:], edits: const FieldEdit[:], field_bytes: const u8[:], text_edits: const FieldEdit[:], text_bytes: const u8[:], paint: PaintOp[>..]&, literals: u8[>..]&, box: LayoutBox&, bundle: const u8[:], images: const RasterRef[:], base: const u8[:]) -> i64 {
     var p = Paint{24,48,0,0,770,24};
     var rules: Rule[>..] = [];
-    document_styles(html,tree[0..],rules);
+    document_styles(html,tree,rules);
     var word: Fragment[>..] = [];
-    layout(html,tree,rules[0..],0,-1,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes,box);
+    var image_pixels = 0;
+    layout(html,tree,rules[0..],0,-1,p,Style{16,1513239,false},paint,word,literals,edits,field_bytes,text_edits,text_bytes,box,bundle,images,base,image_pixels);
     flush_word(paint,p,word);
     return p.y;
 }
@@ -1567,41 +1661,76 @@ fn follow_link(html: const u8[:], id: const u8[:], base: const u8[:], out: u8[>.
     if allow_root && exact(path,"/") { out.push(47); }
     else { resolve_path(base,path,out); }
 }
-fn parse_bundle(s: const u8[:], pages: Page[>..]&, scripts: Page[>..]&, allow_scripts: bool) -> i64 {
+fn ppm_dimension(bytes: const u8[:], cursor: i64&, delimiter: u8) -> i64 {
+    let first = cursor;
+    var value = 0;
+    while cursor < bytes.len && bytes[cursor] >= 48 && bytes[cursor] <= 57 {
+        if cursor-first >= 3 { abort("invalid PPM dimension"); }
+        value = value*10 + (bytes[cursor]-48) as i64;
+        cursor += 1;
+    }
+    if value < 1 || value > 128 || bytes[first] == 48 || cursor >= bytes.len || bytes[cursor] != delimiter {
+        abort("invalid PPM dimension");
+    }
+    cursor += 1;
+    return value;
+}
+
+fn bundled_ppm(s: const u8[:], path_start: i64, path_end: i64, start: i64, stop: i64) -> RasterRef {
+    let bytes = s[start..stop];
+    // Deliberately canonical subset: P6 newline, W space H newline, 255 newline, exact RGB.
+    if bytes.len < 14 || !exact(bytes[0..3],"P6\n") { abort("invalid bundled PPM header"); }
+    var cursor = 3;
+    let width = ppm_dimension(bytes,cursor,32);
+    let height = ppm_dimension(bytes,cursor,10);
+    if cursor+4 > bytes.len || !exact(bytes[cursor..cursor+4],"255\n") { abort("invalid PPM maxval"); }
+    cursor += 4;
+    if bytes.len-cursor != width*height*3 { abort("invalid PPM payload length"); }
+    return RasterRef{path_start,path_end,start+cursor,width,height};
+}
+fn parse_bundle(s: const u8[:], pages: Page[>..]&, scripts: Page[>..]&, allow_scripts: bool, images: RasterRef[>..]&, allow_images: bool) -> i64 {
     if s.len < 12 || !exact(s[0..11],"KITESURF/1\n") { abort("invalid session header"); }
     var cursor = 11;
     while true {
         let end = line_end(s,cursor);
         if exact(s[cursor..end],"run") { return end+1; }
         let script = end-cursor >= 11 && exact(s[cursor..cursor+7],"script ");
+        let image = end-cursor >= 11 && exact(s[cursor..cursor+6],"image ");
         if script {
             if !allow_scripts || scripts.len >= 16 { abort("invalid script resource frame"); }
+        } else if image {
+            if !allow_images || images.len >= 16 { abort("invalid image resource frame"); }
         } else if end-cursor < 9 || !exact(s[cursor..cursor+5],"page ") || pages.len >= 32 {
             abort("invalid page frame");
         }
         var start = cursor+5;
         if script { start = cursor+7; }
+        if image { start = cursor+6; }
         var sep = start;
         while sep < end && s[sep] != 32 { sep += 1; }
         if sep == end || sep+1 == end { abort("missing page length"); }
         let path = s[start..sep];
+        if image && (path.len == 0 || path[0] != 47 || !raster_path(path)) { abort("invalid raster resource path"); }
         var norm: u8[>..] = [];
-        if allow_scripts && !script && exact(path,"/") { norm.push(47); }
+        if allow_scripts && !script && !image && exact(path,"/") { norm.push(47); }
         else { resolve_path("/",path,norm); }
         if !exact(path,norm[0..]) || page_id(s,pages[0..],path) >= 0 ||
-            page_id(s,scripts[0..],path) >= 0 { abort("duplicate or noncanonical bundle path"); }
+            page_id(s,scripts[0..],path) >= 0 ||
+            raster_id(s,images[0..],"",path) >= 0 { abort("duplicate or noncanonical bundle path"); }
         var size = 0;
         var k = sep+1;
         while k < end {
             if s[k] < 48 || s[k] > 57 { abort("invalid page length"); }
             size = size*10 + (s[k]-48) as i64;
             if script && size > 8192 { abort("script resource exceeds 8 KiB"); }
+            if image && size > 49200 { abort("image resource exceeds byte limit"); }
             if size > 262144 { abort("page exceeds 256 KiB"); }
             k += 1;
         }
         let stop = end+1+size;
         if stop >= s.len || s[stop] != 10 { abort("truncated page frame"); }
         if script { scripts.push(Page{start,sep,end+1,stop}); }
+        else if image { images.push(bundled_ppm(s,start,sep,end+1,stop)); }
         else { pages.push(Page{start,sep,end+1,stop}); }
         cursor = stop+1;
     }
@@ -1630,7 +1759,8 @@ fn navigate(s: const u8[:], pages: const Page[:], cmd: const u8[:], history: i64
 fn browse(s: const u8[:], format: i64) {
     var pages: Page[>..] = [];
     var scripts: Page[>..] = [];
-    var cursor = parse_bundle(s,pages,scripts,false);
+    var images: RasterRef[>..] = [];
+    var cursor = parse_bundle(s,pages,scripts,false,images,true);
     var history: i64[>..] = [];
     var current = -1;
     var count = 0;
@@ -1643,7 +1773,15 @@ fn browse(s: const u8[:], format: i64) {
     }
     if current < 0 { abort("session has no current page"); }
     let p = pages[history[current]];
-    render_page(s[p.start..p.end],format);
+    let html = s[p.start..p.end];
+    var tree: Node[>..] = [];
+    parse(html,tree);
+    var edits: FieldEdit[>..] = [];
+    var paint: PaintOp[>..] = [];
+    var literals: u8[>..] = [];
+    var box = box_for(-1);
+    layout_dom_assets(html,tree[0..],edits[0..],"",edits[0..],"",paint,literals,box,s,images[0..],s[p.path_start..p.path_end]);
+    render_bitmap(html,literals[0..],paint[0..],format);
 }
 
 fn pipe_line(line: u8[>..]&) {
@@ -2761,7 +2899,8 @@ fn live_session(scripted: bool, fetching: bool) {
     let s = source[0..];
     var pages: Page[>..] = [];
     var resources: Page[>..] = [];
-    if parse_bundle(s,pages,resources,fetching) != size { abort("bundle must end at run marker"); }
+    var unused_images: RasterRef[>..] = [];
+    if parse_bundle(s,pages,resources,fetching,unused_images,false) != size { abort("bundle must end at run marker"); }
     var history: i64[>..] = [];
     var current = -1;
     var snapshots = 0;
@@ -4567,7 +4706,8 @@ fn cdp_fixture(scripted: bool, tabs: bool) {
     var resources: Page[>..] = [];
     if scripted {
         var pages: Page[>..] = [];
-        if parse_bundle(bundle,pages,resources,true) != size ||
+        var unused_images: RasterRef[>..] = [];
+        if parse_bundle(bundle,pages,resources,true,unused_images,false) != size ||
             pages.len != 1 || !exact(bundle[pages[0].path_start..pages[0].path_end],"/") {
             abort("expected one CDP fixture root document");
         }

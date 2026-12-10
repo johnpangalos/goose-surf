@@ -375,3 +375,19 @@ node verify.mjs upstream
 The previous encoder run matched all 308 differential cases and rejected
 three malformed input frames. The native renderer is independently
 checked by `test-browser.py` with local HTML fixtures.
+
+### Bundled raster demo
+
+```sh
+python3 tools/bundled-image-demo.py | out/kitesurf --browse-png > kitesurf-demo.png
+python3 test-bundled-images.py
+```
+
+Add an `image /path/name.ppm LENGTH` frame before `run` in a
+`KITESURF/1` navigation bundle. As with page frames, LENGTH counts only
+payload bytes; a newline follows the payload. Images must use the exact
+`P6\nW H\n255\n` header and packed 8-bit RGB, with width and height in
+1–128. For example, `<img src="tiles/name.ppm">` in `/demo/page.html`
+reads only `/demo/tiles/name.ppm` from the bundle. This is a trusted,
+offline subset: intrinsic-sized block placement in PPM/PNG screenshots,
+no external fetch, no general image codecs, and no SVG or CDP image path.

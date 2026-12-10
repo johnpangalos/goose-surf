@@ -355,3 +355,17 @@ auto dimensions; resolved horizontal margins and child available width
 use the resulting geometry. A capped height changes normal sibling
 position without clipping overflow. Native pixels, CDP and Chrome cover
 centering, conflicting limits, child overflow, and reset behavior.
+
+### First bundled raster assets
+
+The offline navigation entry points accept explicit canonical P6 RGB
+image frames alongside HTML pages. The AOT executable paints an
+`img` at intrinsic size as a block, using the same RGB buffer for PPM
+and PNG. Relative image references resolve from the selected page's
+directory; root paths refer only to bundle entries. Missing or unsupported
+URLs produce no image and cannot read files or use the network. The bundle
+allows up to 16 images of 128×128 each and at most 65,536 painted source
+pixels per render, including repeated use. Native tests exercise screenshot
+bytes, navigation/history, clipping, malformed frames, and both budgets.
+General image decoding, inline sizing, SVG export and live/CDP resource
+integration are not included yet.
