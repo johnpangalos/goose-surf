@@ -105,3 +105,25 @@ assert rgb_at(ppm, 146, 101) == (170, 170, 204)
 assert rgb_at(ppm, 153, 106) == (170, 170, 204)
 assert rgb_at(ppm, 154, 106) == (255, 255, 255)
 print("Block padding shorthand, side priority, nested pixels and word wrapping passed")
+
+margined = Path("fixtures/block-margins.html").read_bytes()
+svg = output(margined)
+expected = [
+    ("24", "32", "120", "40", "#aaaacc"),
+    ("48", "32", "72", "16", "#ddeeff"),
+    ("36", "48", "100", "10", "#ffeedd"),
+    ("94", "58", "40", "8", "#0000ff"),
+    ("24", "66", "124", "6", "#ff0000"),
+]
+assert rectangles(svg) == expected, rectangles(svg)
+ppm = output(margined, "--ppm")
+assert rgb_at(ppm, 47, 33) == (170, 170, 204)
+assert rgb_at(ppm, 48, 33) == (221, 238, 255)
+assert rgb_at(ppm, 120, 33) == (170, 170, 204)
+assert rgb_at(ppm, 94, 58) == (0, 0, 255)
+assert rgb_at(ppm, 134, 58) == (170, 170, 204)
+assert rgb_at(ppm, 147, 66) == (255, 0, 0)
+assert rectangles(output(margined.replace(b"0 8px 0 12px;", b"0 8px 0 12px; margin: 4px 50px; margin-left: -10px;"))) == expected
+assert rectangles(output(b"<div style='width:61px;margin:0 auto;height:10px;background-color:red'></div>")) == [
+    ("366", "32", "61", "10", "#ff0000")]
+print("Horizontal block margin cascade, centering, overflow, and exact pixels passed")

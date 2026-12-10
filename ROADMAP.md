@@ -310,3 +310,16 @@ input box and click the unchanged upstream todo form.
 document. Its scanner is shared with selector matching. Chrome comparisons
 cover order, lowercase names, entities, boolean values, and first-wins
 duplicates. No attribute writes or unrestricted DOM execution.
+
+### Horizontal block margins
+
+Normal-flow blocks accept physical left/right margins from 0 to 4096 px
+or auto. Shorthand is supported when the vertical values are zero or
+auto. Auto margins distribute spare whole pixels around fixed-width
+blocks; auto width instead uses the space left by explicit margins
+and padding. Excess width does not shift the box left in normal
+left-to-right flow. The same geometry drives background paint, input
+positioning, and the CDP margin quad. Native pixel checks and four
+Chrome box-model comparisons cover equal auto margins, right alignment,
+fluid width, and overflow. No vertical margin collapse, explicit negative
+margins, or subpixel layout.

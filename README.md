@@ -39,8 +39,11 @@ per selector), and comma-separated lists. Color, font size and font weight
 inherit; display supports none, inline and block. The cascade compares
 importance, specificity and source order per property. Nonempty block boxes
 can paint a non-inherited `background-color` in SVG, PPM and PNG, before
-their contents. Box geometry is approximate; inline backgrounds, the
-`background` shorthand and padding are not implemented. At-rules,
+their contents. Blocks support integer pixel padding, width, height, and
+horizontal margins, including auto-centering explicit widths. Margin
+shorthand accepts only zero or auto vertically; vertical spacing and
+collapse, inline box spacing, borders, and background shorthand are
+not implemented. Box geometry is approximate. At-rules,
 sibling combinators, pseudo-classes, and external stylesheets aren't supported.
 Inline whitespace collapses across elements, explicit line breaks are preserved,
 and wrapping keeps words together across styled fragments. Text widths are

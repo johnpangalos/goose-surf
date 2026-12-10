@@ -88,7 +88,22 @@ try {
   const {result:missing} = await cdp.send('Runtime.evaluate',{expression:"document.querySelector('#absent')"});
   assert.deepEqual(missing,{type:'object',subtype:'null',value:null});
   await cdp.detach();
-  console.log('Chrome matched ten block rectangles, two wrap cases, and four CDP node-handle and box-model round trips.');
+  await page.setContent(await readFile(new URL('../fixtures/block-margins.html',import.meta.url),'utf8'));
+  const margins = await page.context().newCDPSession(page);
+  const {root:marginRoot} = await margins.send('DOM.getDocument',{depth:0});
+  for (const [selector,border,inner,outside] of [
+    ['#margin-center',[24,0,72,16],[28,2,64,12],[0,0,120,16]],
+    ['#margin-fluid',[12,16,100,10],[12,16,100,10],[0,16,120,10]],
+    ['#margin-right',[70,26,40,8],[70,26,40,8],[0,26,120,8]],
+    ['#margin-overflow',[0,34,124,6],[0,34,124,6],[0,34,120,6]],
+  ]) {
+    const {nodeId} = await margins.send('DOM.querySelector',{nodeId:marginRoot.nodeId,selector});
+    const {model} = await margins.send('DOM.getBoxModel',{nodeId});
+    assert.deepEqual(model,{content:quad(...inner),padding:quad(...border),border:quad(...border),
+      margin:quad(...outside),width:border[2],height:border[3]},selector);
+  }
+  await margins.detach();
+  console.log('Chrome matched ten block rectangles, two wrap cases, four CDP node-handle round trips, and four horizontal-margin box models.');
 } finally {
   await browser.close();
 }

@@ -49,10 +49,11 @@ struct LayoutBox {
     content: Rectangle,
     padding: Rectangle,
     border: Rectangle,
+    margin: Rectangle,
 }
 fn box_for(node: i64) -> LayoutBox {
     let empty = Rectangle{0,0,0,0};
-    return LayoutBox{node,false,empty,empty,empty};
+    return LayoutBox{node,false,empty,empty,empty,empty};
 }
 struct Paint {
     x: i64,
@@ -318,6 +319,8 @@ struct Cascade {
     height_rank: i64,
     height: i64, // -1 auto
     padding: Padding,
+    margin_left: PaddingSide,
+    margin_right: PaddingSide,
 }
 fn comment_end(s: const u8[:], start: i64, end: i64) -> i64 {
     var p = start+2;
@@ -669,14 +672,23 @@ fn box_length(v: const u8[:]) -> i64 {
 fn padding_side(side: PaddingSide&, v: i64, rank: i64) {
     if v >= 0 && rank >= side.rank { side.value = v; side.rank = rank; }
 }
-fn apply_padding(padding: Padding&, v: const u8[:], rank: i64) {
+fn margin_length(v: const u8[:]) -> i64 {
+    if eq(v,"auto") { return -2; }
+    return box_length(v);
+}
+fn margin_side(side: PaddingSide&, v: i64, rank: i64) {
+    if v != -1 && rank >= side.rank { side.value = v; side.rank = rank; }
+}
+// Negative values and vertical spacing/collapse are outside this subset.
+fn apply_spacing(c: Cascade&, v: const u8[:], rank: i64, margin: bool) {
     var values: i64[>..] = [];
     var p = 0;
     while p < v.len {
         let start = p;
         while p < v.len && !whitespace(v[p]) { p += 1; }
-        let value = box_length(v[start..p]);
-        if value < 0 || values.len == 4 { return; }
+        var value = box_length(v[start..p]);
+        if margin { value = margin_length(v[start..p]); }
+        if value == -1 || values.len == 4 { return; }
         values.push(value);
         p = css_blank(v,p,v.len);
     }
@@ -687,10 +699,16 @@ fn apply_padding(padding: Padding&, v: const u8[:], rank: i64) {
     if values.len > 2 { bottom = values[2]; }
     var left = right;
     if values.len > 3 { left = values[3]; }
-    padding_side(padding.top,values[0],rank);
-    padding_side(padding.right,right,rank);
-    padding_side(padding.bottom,bottom,rank);
-    padding_side(padding.left,left,rank);
+    if margin {
+        if values[0] > 0 || bottom > 0 { return; }
+        margin_side(c.margin_left,left,rank);
+        margin_side(c.margin_right,right,rank);
+    } else {
+        padding_side(c.padding.top,values[0],rank);
+        padding_side(c.padding.right,right,rank);
+        padding_side(c.padding.bottom,bottom,rank);
+        padding_side(c.padding.left,left,rank);
+    }
 }
 fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
     var start = css_blank(s,0,s.len);
@@ -729,7 +747,13 @@ fn apply_css(s: const u8[:], c: Cascade&, specificity: i64) {
                 }
                 if size >= 8 && size <= 72 { c.st.size = size; c.size_rank = rank; }
             } else if eq(key,"padding") {
-                apply_padding(c.padding,v,rank);
+                apply_spacing(c,v,rank,false);
+            } else if eq(key,"margin") {
+                apply_spacing(c,v,rank,true);
+            } else if eq(key,"margin-left") {
+                margin_side(c.margin_left,margin_length(v),rank);
+            } else if eq(key,"margin-right") {
+                margin_side(c.margin_right,margin_length(v),rank);
             } else if eq(key,"padding-top") {
                 padding_side(c.padding.top,box_length(v),rank);
             } else if eq(key,"padding-right") {
@@ -878,7 +902,7 @@ fn block_tag(name: const u8[:], display: i64) -> bool {
 }
 fn compute_cascade(s: const u8[:], rules: const Rule[:], tree: const Node[:], id: i64, st: Style) -> Cascade {
     let n = tree[id];
-    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding()};
+    var c = Cascade{st,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,default_padding(),PaddingSide{0,-1},PaddingSide{0,-1}};
     for r in rules {
         let score = best_selector(s,r,tree,id);
         if score >= 0 { apply_css(s[r.body_start..r.body_end],c,score); }
@@ -934,6 +958,8 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     var width = -1;
     var height = -1;
     var spacing = default_padding();
+    var margin_left = 0;
+    var margin_right = 0;
     if n.kind == 1 {
         let c = compute_cascade(s,rules,tree,id,st);
         if c.display == 0 { return; }
@@ -942,6 +968,8 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         width = c.width;
         height = c.height;
         spacing = c.padding;
+        margin_left = c.margin_left.value;
+        margin_right = c.margin_right.value;
         st = c.st;
     }
     let is_block = block_tag(name,display);
@@ -950,16 +978,33 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     let parent_right = p.right;
     var box_width = parent_right-parent_left;
     var block_start = p.y;
+    var block_left = parent_left;
     if is_block {
         flush_word(paint,p,word);
         if p.x != p.left { new_line(p,st.size); }
         block_start = p.y;
         let horizontal_padding = spacing.left.value+spacing.right.value;
-        var content_width = box_width-horizontal_padding;
+        let auto_left = margin_left == -2;
+        let auto_right = margin_right == -2;
+        if auto_left { margin_left = 0; }
+        if auto_right { margin_right = 0; }
+        let available = box_width-margin_left-margin_right-horizontal_padding;
+        var content_width = available;
         if content_width < 0 { content_width = 0; }
-        if width >= 0 { content_width = width; }
+        if width >= 0 {
+            content_width = width;
+            let spare = available-width;
+            if spare > 0 {
+                if auto_left && auto_right { margin_left = spare/2; margin_right = spare-margin_left; }
+                else if auto_left { margin_left = spare; }
+                else if auto_right { margin_right = spare; }
+            } else if auto_right {
+                margin_right = spare;
+            }
+        }
         box_width = content_width+horizontal_padding;
-        p.left = parent_left+spacing.left.value;
+        block_left = parent_left+margin_left;
+        p.left = block_left+spacing.left.value;
         p.x = p.left;
         p.right = p.left+content_width;
         p.y += spacing.top.value;
@@ -970,7 +1015,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
     if is_block && background >= 0 {
         // Reserve the paint position before laying out descendants.
         background_index = paint.len;
-        paint.push(PaintOp{-1,-1,parent_left,top,Style{0,background,false},0,box_width,false,-1});
+        paint.push(PaintOp{-1,-1,block_left,top,Style{0,background,false},0,box_width,false,-1});
     }
     if plain_input(s,n) {
         flush_word(paint,p,word);
@@ -982,6 +1027,7 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
             box.border = Rectangle{outer.x,outer.y,outer.width,outer.height};
             box.padding = Rectangle{inner.x,inner.y,inner.width,inner.height};
             box.content = box.padding;
+            box.margin = box.border;
             box.found = true;
         }
     }
@@ -1009,7 +1055,8 @@ recursive fn layout(s: const u8[:], tree: const Node[:], rules: const Rule[:], i
         p.y += spacing.bottom.value;
         if box.node == id {
             let box_top = block_start-st.size;
-            box.border = Rectangle{parent_left,box_top,box_width,p.y-block_start};
+            box.border = Rectangle{block_left,box_top,box_width,p.y-block_start};
+            box.margin = Rectangle{block_left-margin_left,box_top,box_width+margin_left+margin_right,p.y-block_start};
             box.padding = box.border;
             box.content = Rectangle{p.left,box_top+spacing.top.value,p.right-p.left,content_height};
             box.found = true;
@@ -3959,7 +4006,7 @@ fn cdp_box_model(id: i64, sess: const u8[:], tab: CdpTab&, node: i64) {
     out.append(",\"border\":");
     cdp_quad(out,box.border);
     out.append(",\"margin\":");
-    cdp_quad(out,box.border);
+    cdp_quad(out,box.margin);
     out.append(",\"width\":");
     number(out,box.border.width);
     out.append(",\"height\":");

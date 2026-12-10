@@ -668,3 +668,20 @@ with Fixture(source=(b'<p id="edge"' + b' data-x="x"'*90 +
     assert c.call("DOM.getAttributes",{"nodeId":edge}) == {"attributes":["id","edge","data-x","x"]}
     c.close()
 print("Fixture attribute inspection enforces source and distinct-name budgets without affecting later reads")
+
+with Fixture(source=(ROOT.parent / "block-margins.html").read_bytes()) as c:
+    def quad(x,y,w,h):
+        return [x,y,x+w,y,x+w,y+h,x,y+h]
+    for ident, border, inner, outside in (
+        ("margin-center",(48,32,72,16),(52,34,64,12),(24,32,120,16)),
+        ("margin-fluid",(36,48,100,10),(36,48,100,10),(24,48,120,10)),
+        ("margin-right",(94,58,40,8),(94,58,40,8),(24,58,120,8)),
+        ("margin-overflow",(24,66,124,6),(24,66,124,6),(24,66,120,6)),
+    ):
+        node, = c.query("#" + ident)
+        result = c.call("DOM.getBoxModel",{"nodeId":node})["model"]
+        assert result == {"content":quad(*inner),"padding":quad(*border),
+                          "border":quad(*border),"margin":quad(*outside),
+                          "width":border[2],"height":border[3]}, result
+    c.close()
+print("CDP box geometry separates resolved horizontal margins from the painted border box")
