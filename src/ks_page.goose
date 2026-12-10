@@ -885,6 +885,12 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     }
     if str_eq_ascii(es, m, "Emulation.setDeviceMetricsOverride") { set_viewport(es, p); hook0(es, "resized"); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Emulation.setEmulatedMedia") { set_media(es, p); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Emulation.setDefaultBackgroundColorOverride") {
+        let c = param(es, p, "color");
+        es.clear_back = c.k == VK_OBJ && param_num(es, c, "a", 1.0) == 0.0;
+        reply_empty(es, id);
+        return;
+    }
     if str_eq_ascii(es, m, "Page.getLayoutMetrics") { cdp_layout_metrics(es, id); return; }
     if str_eq_ascii(es, m, "Page.captureScreenshot") { cdp_screenshot(es, id, p); return; }
     if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }

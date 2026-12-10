@@ -1,5 +1,6 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
 import ks_place;
+import ks_image;
 
 struct Shape { x0: f64, y0: f64, x1: f64, y1: f64, tl: f64 = 0.0, tr: f64 = 0.0, br: f64 = 0.0, bl: f64 = 0.0 }
 
@@ -785,8 +786,70 @@ fn paint_item(es: Es&, d: DItem) {
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);
     draw_decor(es, d.box, q.ax, q.ay, q.w, q.h, false, false);
-    if q.kind == BX_REPL { draw_control(es, d.box); }
+    if q.kind == BX_REPL {
+        let shown = es.node_img.get(q.node);
+        if shown { draw_image(es, d.box, shown); } else { draw_control(es, d.box); }
+    }
     if q.marker >= 0 { draw_marker(es, d.box); }
+}
+// Draw an image in a replaced element's content box.
+fn draw_image(es: Es&, b: i64, img: i64) {
+    let q = es.boxes[b];
+    let m = es.imgs[img];
+    let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
+    if cw <= 0.0 || ch <= 0.0 || m.w < 1 || m.h < 1 { return; }
+    let shape = box_shape(es, b, q.ax + q.bl + q.pl, q.ay + q.bt + q.pt, cw, ch);
+    var iw = m.w as f64; var ih = m.h as f64;
+    let fit = s_kw(es, q.st, X_OBJECT_FIT);
+    if fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN {
+        var k = min(cw / iw, ch / ih);
+        if fit == W_COVER { k = max(cw / iw, ch / ih); }
+        if fit == W_SCALE_DOWN { k = min(k, 1.0); }
+        iw = iw * k; ih = ih * k;
+    } else if fit != W_NONE { iw = cw; ih = ch; }
+    let ox = q.ax + q.bl + q.pl + (cw - iw) / 2.0; let oy = q.ay + q.bt + q.pt + (ch - ih) / 2.0;
+    draw_pixels(es, m, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), q.alpha);
+}
+// Draw image m stretched over device pixels (x0, y0)..(x1, y1), inside a shape.
+fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
+    if x1 <= x0 || y1 <= y0 { return; }
+    let kx = (m.w as f64) / (x1 - x0); let ky = (m.h as f64) / (y1 - y0);
+    let px0 = max(es.cx0, floor(max(shape.x0, x0)) as! i64); let py0 = max(es.cy0, floor(max(shape.y0, y0)) as! i64);
+    let px1 = min(es.cx1, ceil_f(min(shape.x1, x1)) as! i64); let py1 = min(es.cy1, ceil_f(min(shape.y1, y1)) as! i64);
+    let round = shape.tl > 0.0 || shape.tr > 0.0 || shape.br > 0.0 || shape.bl > 0.0;
+    for y in py0..py1 { for x in px0..px1 {
+        // the source pixels under this one: an average when shrinking, the
+        // four nearest when growing
+        let u0 = ((x as f64) - x0) * kx; let v0 = ((y as f64) - y0) * ky;
+        var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0; var n = 0.0;
+        if kx > 1.0 || ky > 1.0 {
+            let sx0 = max(0, min(m.w - 1, floor(u0) as! i64)); let sy0 = max(0, min(m.h - 1, floor(v0) as! i64));
+            let sx1 = max(sx0 + 1, min(m.w, floor(u0 + kx) as! i64)); let sy1 = max(sy0 + 1, min(m.h, floor(v0 + ky) as! i64));
+            for sy in sy0..sy1 { for sx in sx0..sx1 {
+                let at = m.at + (sy * m.w + sx) * 4;
+                let pa = es.ipix[at + 3] as f64;
+                r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += 1.0;
+            } }
+        } else {
+            let u = u0 + kx / 2.0 - 0.5; let v = v0 + ky / 2.0 - 0.5;
+            let fu = floor(u); let fv = floor(v);
+            for j in 2 { for i in 2 {
+                let sx = max(0, min(m.w - 1, (fu as! i64) + i)); let sy = max(0, min(m.h - 1, (fv as! i64) + j));
+                var wx = u - fu; if i == 0 { wx = 1.0 - wx; }
+                var wy = v - fv; if j == 0 { wy = 1.0 - wy; }
+                let k = wx * wy;
+                if k <= 0.0 { continue; }
+                let at = m.at + (sy * m.w + sx) * 4;
+                let pa = k * (es.ipix[at + 3] as f64);
+                r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += k;
+            } }
+        }
+        if a <= 0.0 { continue; }
+        var cover = alpha * a / (n * 255.0);
+        if round { cover = cover * shape_cov(shape, (x as f64) + 0.5, (y as f64) + 0.5); }
+        let color = (clamp8(r / a) << 24) | (clamp8(g / a) << 16) | (clamp8(b / a) << 8) | 255;
+        blend(es, x, y, color, cover);
+    } }
 }
 // Paint the document rectangle at (x, y) onto a w x h pixel buffer.
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
@@ -797,7 +860,8 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.pw = w;
     es.ph = h;
     es.fb.clear();
-    var bg = WHITE;
+    var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
+    let under = es.under as f64;
     es.canvas_box = -1;
     if es.root_box >= 0 {
         var c = es.root_box;
@@ -811,7 +875,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
             es.canvas_box = c;
             let a = ((col & 255) as f64) / 255.0;
             var out_: i64 = 0;
-            for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((255.0 + (v - 255.0) * a + 0.5) as! i64); }
+            for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((under + (v - under) * a + 0.5) as! i64); }
             bg = out_ * 256 + 255;
         }
     }
@@ -926,7 +990,8 @@ fn png_bytes(es: Es&, out_: u8[>..]&) {
     for y in es.ph {
         es.zin.push(0);
         let at = y * es.pw * 3;
-        for x in es.pw * 3 { es.zin.push(es.fb[at + x]); }
+        if es.fa.len == 0 { for x in es.pw * 3 { es.zin.push(es.fb[at + x]); } continue; }
+        for x in es.pw { for k in 3 { es.zin.push(es.fb[at + x * 3 + k]); } es.zin.push(es.fa[y * es.pw + x]); }
     }
     zlib(es);
     let sig: u8[8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -934,7 +999,9 @@ fn png_bytes(es: Es&, out_: u8[>..]&) {
     var head: u8[>..] = [];
     for i in 4 { head.push(((es.pw >> (24 - i * 8)) & 255) as! u8); }
     for i in 4 { head.push(((es.ph >> (24 - i * 8)) & 255) as! u8); }
-    head.push(8); head.push(2); head.push(0); head.push(0); head.push(0);
+    head.push(8);
+    if es.fa.len > 0 { head.push(6); } else { head.push(2); }
+    head.push(0); head.push(0); head.push(0);
     png_chunk(out_, "IHDR", head[..]);
     png_chunk(out_, "IDAT", es.zout[..]);
     png_chunk(out_, "IEND", "");
@@ -956,7 +1023,8 @@ fn out_base64(es: Es&, b: const u8[:]) {
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
     layout_update(es);
     let fmt = param_str(es, p, "format");
-    if fmt >= 0 && !str_eq_ascii(es, fmt, "png") { reply_error(es, id, "Only PNG screenshots are supported"); return; }
+    let jpeg = fmt >= 0 && str_eq_ascii(es, fmt, "jpeg");
+    let webp = fmt >= 0 && str_eq_ascii(es, fmt, "webp");
     var x = es.doc_sx;
     var y = es.doc_sy;
     var w = es.vw;
@@ -973,15 +1041,38 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
     let pw = r0(w * s);
     let ph = r0(h * s);
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
-    paint(es, x, y, s, pw as! i64, ph as! i64);
+    es.fa.clear();
+    es.under = 255;
+    if es.clear_back && !jpeg {
+        // what differs between a black and a white canvas is transparent
+        es.under = 0;
+        paint(es, x, y, s, pw as! i64, ph as! i64);
+        es.itmp.clear();
+        for v in es.fb { es.itmp.push(v); }
+        es.under = 255;
+        paint(es, x, y, s, pw as! i64, ph as! i64);
+        for i in es.pw * es.ph {
+            let a = max(0, min(255, 255 - (es.fb[i * 3 + 1] as i64) + (es.itmp[i * 3 + 1] as i64)));
+            es.fa.push(a as! u8);
+            for k in 3 {
+                var v: i64 = 0;
+                if a > 0 { v = min(255, (es.itmp[i * 3 + k] as i64) * 255 / a); }
+                es.fb[i * 3 + k] = v as! u8;
+            }
+        }
+        es.itmp.clear();
+    } else { paint(es, x, y, s, pw as! i64, ph as! i64); }
     var bytes: u8[>..] = [];
-    png_bytes(es, bytes);
+    if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); bytes.append(es.zout[..]); }
+    else if webp { webp_encode(es, es.fa.len > 0); bytes.append(es.zout[..]); }
+    else { png_bytes(es, bytes); }
     reply_open(es, id);
     out(es, "{\"data\":\"");
     out_base64(es, bytes[..]);
     out(es, "\"}");
     reply_close(es);
     es.fb.clear();
+    es.fa.clear();
     es.zin.clear();
     es.zout.clear();
 }

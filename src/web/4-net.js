@@ -182,7 +182,6 @@ const loadURL = (o, cb) => {
   else if (o.url.startsWith('blob:')) { const b = blobs.get(o.url); r = b ? { status: 200, statusText: 'OK', headers: [['content-type', b.type]], body: b._d, url: o.url } : { error: 'blob not found' }; }
   else return hostFetch(o, cb);
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet')) r.body = unutf8(r.body);
-  if (o.kind === 'image' && !r.error) return hostFetch({ ...o, url: o.url.startsWith('data:') ? o.url : `data:${r.headers[0][1]};base64,${btoa(r.body)}` }, cb);
   Promise.resolve().then(() => cb(r));
   return 0;
 };

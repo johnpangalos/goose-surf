@@ -283,6 +283,7 @@ struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64 }
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
+struct Img { w: i64, h: i64, at: i64, room: i64 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
 struct OpenI { box: i64, x: f64, shift: f64 }
@@ -485,6 +486,18 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
+    // images
+    imgs: Img[>..] = [],
+    ipix: u8[>..] = [],       // RGBA pixels of all of them
+    node_img: dictionary<i64, i64> = dictionary<i64, i64> {}, // image shown by an element
+    isrc: u8[>..] = [], idat: u8[>..] = [], itmp: u8[>..] = [], ipal: i64[>..] = [],
+    huf: i64[>..] = [], hlen: i64[>..] = [], hlen2: i64[>..] = [],
+    lz_pre: i64[>..] = [], lz_byte: i64[>..] = [], lz_stack: i64[>..] = [],
+    jcoef: i32[>..] = [], jcodes: i64[>..] = [], icos: f64[>..] = [],
+    vpix: i64[>..] = [], vtok: i64[>..] = [], vcount: i64[>..] = [], vcode: i64[>..] = [], vweight: i64[>..] = [], vparent: i64[>..] = [],
+    under: i64 = 255,         // 0 or 255: the grey under a page without a background
+    clear_back: bool = false, // screenshots keep the page's transparency
+    fa: u8[>..] = [],         // alpha of the framebuffer, when it has any
     zin: u8[>..] = [],
     zout: u8[>..] = [],
     zhash: i64[>..] = [],

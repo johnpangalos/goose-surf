@@ -1,6 +1,7 @@
 // Native primitives behind the web platform prelude (web.js). They hang off
 // one hidden object that only the prelude sees.
 import ks_dom;
+import ks_image;
 import ks_html;
 import ks_sel;
 import os;
@@ -153,6 +154,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
+    web_fn(es, o, "decodeImage", 1474);
+    web_fn(es, o, "showImage", 1475);
     web_fn(es, o, "module", 1473);
     web_fn(es, o, "disabled", 1442);
     web_fn(es, o, "hooks", 1443);
@@ -189,6 +192,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
     if id >= 1464 && id <= 1472 { return native_bytes(es, id, ab, argc); }
+    if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null
+        let t = web_str(es, a0);
+        let s = es.strs[t];
+        es.isrc.clear();
+        for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
+        var reuse: i64 = -1;
+        if a1.k == VK_NUM { reuse = a1.n as! i64; }
+        let img = image_decode(es, reuse);
+        es.isrc.clear(); es.idat.clear(); es.itmp.clear();
+        if img < 0 { return v_null(), true; }
+        let l = array_new(es);
+        el_push(es, l, v_int(img)); el_push(es, l, v_int(es.imgs[img].w)); el_push(es, l, v_int(es.imgs[img].h));
+        return v_obj(l), true;
+    }
+    if id == 1475 { // showImage(element, image)
+        let n = node_of(es, a0);
+        if n >= 0 { es.node_img.insert(n, a1.n as! i64); }
+        return v_undef(), true;
+    }
     if id == 1473 {
         // module(source): [function, requests, imports, exports, async], see
         // compile_module_source

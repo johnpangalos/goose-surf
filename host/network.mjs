@@ -267,7 +267,7 @@ export class PageNetwork {
     const out = { status: r.status, statusText: r.statusText, headers: r.headers, url: r.url, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
     if (o.kind === 'image') [out.width, out.height] = imageSize(r.bytes, r.mime);
-    else out.body = o.kind === 'fetch' || o.kind === 'xhr' ? r.bytes.toString('latin1') : decode(r.bytes, r.type);
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' ? r.bytes.toString('latin1') : decode(r.bytes, r.type);
     return out;
   }
   text(r) { return decode(r.bytes, r.type); }

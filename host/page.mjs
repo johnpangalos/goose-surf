@@ -181,6 +181,17 @@ export class Page {
     return result;
   }
 
+  // Shows each frame's document in the frame element that holds it.
+  async #drawFrames(frame) {
+    await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
+      try {
+        await this.#drawFrames(c);
+        const { data } = await c.call('Page.captureScreenshot', { format: 'png' });
+        await frame.hook('frameImage', { key: c.key, data });
+      } catch {}
+    }));
+  }
+
   // ------------------------------------------------------- CDP methods
   // Answers a method sent to one of the page's sessions; `reply` sends the
   // result early, when events must come after it.
@@ -313,6 +324,10 @@ export class Page {
         return result;
       }
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
+      case 'Page.captureScreenshot': {
+        await this.#drawFrames(this.main);
+        return this.main.call(method, p);
+      }
       case 'Performance.getMetrics': return { metrics: [] };
     }
     if (STUBS.has(method)) return {};
@@ -330,7 +345,7 @@ const STUBS = new Set([
   'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
   'Network.setCacheDisabled', 'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
   'Emulation.setFocusEmulationEnabled', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
-  'Emulation.setScriptExecutionDisabled', 'Emulation.setDefaultBackgroundColorOverride', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
+  'Emulation.setScriptExecutionDisabled', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
   'Input.setIgnoreInputEvents', 'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);

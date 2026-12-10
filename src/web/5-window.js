@@ -305,6 +305,14 @@ const imageSource = n => {
   const set = $.attr(n, 'srcset');
   return (set && pickSet(set)) || $.attr(n, 'src');
 };
+const images = new Map(); // URL -> [image, width, height]
+const decoded = (url, bytes) => { if (!images.has(url)) images.set(url, $.decodeImage(bytes || '', -1)); return images.get(url); };
+const sizeOfSVG = s => {
+  const t = (/<svg\b[^>]*>/.exec((s || '').slice(0, 4096)) || [])[0];
+  if (!t) return null;
+  const size = k => Number((new RegExp(`\\s${k}\\s*=\\s*["']?([\\d.]+)`).exec(t) || [])[1]) || 0, box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
+  return [size('width') || box[2] || 300, size('height') || box[3] || 150];
+};
 K.image = n => {
   const s = imageSource(n);
   if (!s) return;
@@ -318,8 +326,13 @@ K.image = n => {
     if (n[imageInfo] !== info) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
-    info.w = r.width || 0; info.h = r.height || 0;
-    if (info.ok) $.natural(n, info.w, info.h);
+    if (info.ok) {
+      const image = decoded(info.url, r.body);
+      [info.w, info.h] = image ? image.slice(1) : sizeOfSVG(r.body) || [r.width || 0, r.height || 0];
+      $.natural(n, info.w, info.h);
+      if (image) $.showImage(n, image[0]);
+      if (!info.w && !image) info.ok = false;
+    }
     fireSimple(n, info.ok ? 'load' : 'error');
   });
 };
