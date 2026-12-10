@@ -1,0 +1,19 @@
+<!doctype html>
+<style>
+  p[data-state] { color: #008080 }
+  .card > p[data-state="Ready" i][data-extra] { color: blue }
+  .card > p[DATA-STATE='Ready'][data-extra] { color: #a11 }
+  #first { color: #181 }
+  .card p[data-label="one ], two & three"] { font-size: 30px }
+  .card > p[hidden] { display: none }
+  p[data-empty=""], #missing { background-color: #def }
+</style>
+<section class="card">
+  <p id="first" data-state="Ready" data-extra data-label="one ], two &amp; three">First</p>
+  <p id="second" DATA-STATE="ready" data-extra="yes">Second</p>
+  <div><p id="nested" data-state="ready" data-extra>Nested</p></div>
+  <p id="hidden-item" hidden data-state="ready">Hidden</p>
+  <p id="empty" data-empty data-state="Ready" data-state="wrong">Empty</p>
+  <p id="other" not!data-state="ready" data-other="fake data-state=ready">Other</p>
+</section>
+<input id="submit-item" type="SUBMIT" name="Title">

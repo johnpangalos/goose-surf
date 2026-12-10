@@ -166,3 +166,17 @@ with Client() as c:
     c.command(b"quit", b"bye")
     assert c.p.wait(timeout=5) == 0
 print("CSS ancestry, specificity, malformed selectors and native session visibility passed")
+
+attrs = Path("fixtures/attribute-selectors.html").read_bytes()
+svg = ET.fromstring(run(attrs).stdout)
+styles = {t.text: (t.get("fill"), t.get("font-size")) for t in svg.findall("s:text", NS)}
+assert styles == {
+    "First": ("#118811", "30"), "Second": ("#0000ff", "16"),
+    "Nested": ("#008080", "16"), "Empty": ("#008080", "16"),
+    "Other": ("#171717", "16"),
+}, styles
+assert sum(r.get("fill") == "#ddeeff" for r in svg.findall("s:rect", NS)) == 1
+assert bitmap(b"<style>p[data-role='one, two']{color:red}</style><p data-role='one, two'>A</p>") == bitmap(
+    b"<p data-role='one, two' style='color:red'>A</p>"
+)
+print("Attribute selectors paint the expected cascade and do not match inside unrelated attributes")

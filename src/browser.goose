@@ -34,6 +34,7 @@ struct Node {
     disabled: bool,
     readonly: bool,
     hidden: bool,
+    tag_end: i64, // Closing bracket of a source start tag; -1 for synthetic nodes.
 }
 
 struct Paint {
@@ -95,7 +96,7 @@ fn raw_tag(n: const u8[:]) -> bool {
     return eq(n,"script") || eq(n,"style") || eq(n,"title") || eq(n,"textarea");
 }
 fn make_node(kind: i64, p: i64, start: i64, end: i64) -> Node {
-    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, -1, -1, false, false, false, false};
+    return Node{kind, p, -1, -1, -1, start, end, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false, false, -1, -1, false, false, false, false, -1};
 }
 fn append_node(tree: Node[>..]&, n: Node) -> i64 {
     if tree.len >= 8192 { abort("document exceeds node limit"); }
@@ -147,6 +148,7 @@ fn parse(s: const u8[:], tree: Node[>..]&) {
                 continue;
             }
             var n = make_node(1,parent,ns,ne);
+            n.tag_end = end;
             var q = ne;
             while q < end {
                 q = blank(s,q,end);
@@ -350,7 +352,118 @@ fn has_class(classes: const u8[:], target: const u8[:]) -> bool {
     return false;
 }
 fn ident_byte(c: u8) -> bool { return is_name(c) && c != 58; }
-// Only same-element CSS compounds: tag, *, .class, #id, and combinations.
+struct SelectorAttribute {
+    next: i64,
+    name_start: i64,
+    name_end: i64,
+    value_start: i64,
+    value_end: i64,
+    case_mode: i64, // 0 HTML default, 1 ASCII insensitive, 2 sensitive.
+}
+fn selector_identifier_start(s: const u8[:], start: i64, end: i64) -> bool {
+    if start >= end { return false; }
+    var p = start;
+    if s[p] == 45 {
+        p += 1;
+        if p == end { return false; }
+        if s[p] == 45 { return true; }
+    }
+    let c = lower(s[p]);
+    return (c >= 97 && c <= 122) || c == 95;
+}
+fn parse_selector_attribute(s: const u8[:], start: i64, end: i64) -> SelectorAttribute {
+    let bad = SelectorAttribute{-1,0,0,-1,-1,0};
+    var p = blank(s,start+1,end);
+    let name = p;
+    if !selector_identifier_start(s,p,end) { return bad; }
+    while p < end && ident_byte(s[p]) { p += 1; }
+    let name_end = p;
+    p = blank(s,p,end);
+    if p == end { return bad; }
+    if s[p] == 93 { return SelectorAttribute{p+1,name,name_end,-1,-1,0}; }
+    if s[p] != 61 { return bad; }
+    p = blank(s,p+1,end);
+    if p == end { return bad; }
+    let quote = s[p];
+    var value = p;
+    var right = p;
+    if quote == 34 || quote == 39 {
+        p += 1;
+        value = p;
+        while p < end && s[p] != quote {
+            if s[p] == 92 || s[p] < 32 { return bad; }
+            p += 1;
+        }
+        if p == end { return bad; }
+        right = p;
+        p += 1;
+    } else {
+        if !selector_identifier_start(s,p,end) { return bad; }
+        while p < end && ident_byte(s[p]) { p += 1; }
+        right = p;
+    }
+    let boundary = p;
+    p = blank(s,p,end);
+    var mode = 0;
+    if p < end && p > boundary && (lower(s[p]) == 105 || lower(s[p]) == 115) {
+        mode = 1;
+        if lower(s[p]) == 115 { mode = 2; }
+        p = blank(s,p+1,end);
+    }
+    if p == end || s[p] != 93 { return bad; }
+    return SelectorAttribute{p+1,name,name_end,value,right,mode};
+}
+fn selector_attribute_matches(html: const u8[:], n: Node, name: const u8[:], value: const u8[:], present_only: bool, mode: i64) -> bool {
+    if n.tag_end < 0 { return false; }
+    // Only the original start tag participates; synthetic text is never
+    // parsed as markup. Like the DOM parser, the first attribute wins.
+    let end = n.tag_end;
+    if end-n.end > 4096 { return false; }
+    var p = n.end;
+    while p < end {
+        p = blank(html,p,end);
+        let start = p;
+        while p < end && !whitespace(html[p]) && html[p] != 61 && html[p] != 47 { p += 1; }
+        if p == start { p += 1; continue; }
+        let matches = eq(html[start..p],name);
+        p = blank(html,p,end);
+        var val = p;
+        var last = p;
+        if p < end && html[p] == 61 {
+            p = blank(html,p+1,end);
+            if p < end {
+                let delimit = html[p];
+                if delimit == 34 || delimit == 39 {
+                    p += 1;
+                    val = p;
+                    while p < end && html[p] != delimit { p += 1; }
+                    last = p;
+                    if p < end { p += 1; }
+                } else {
+                    val = p;
+                    while p < end && !whitespace(html[p]) { p += 1; }
+                    last = p;
+                }
+            }
+        }
+        if matches {
+            if present_only { return true; }
+            let raw = html[val..last];
+            var decoded: u8[>..] = [];
+            var i = 0;
+            while i < raw.len {
+                i += decode_text_byte(raw,i,decoded);
+                if decoded.len > value.len { return false; }
+            }
+            if mode == 1 || (mode == 0 && (eq(name,"type") || eq(name,"method"))) {
+                return eq(decoded[0..],value);
+            }
+            return exact(decoded[0..],value);
+        }
+    }
+    return false;
+}
+// Same-element CSS compounds: tag, *, .class, #id, attributes, and combinations.
 fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: Node) -> i64 {
     let edge = rblank(s,start,end);
     var p = css_blank(s,start,edge);
@@ -362,9 +475,20 @@ fn match_selector(html: const u8[:], s: const u8[:], start: i64, end: i64, n: No
         while p < edge && ident_byte(s[p]) { p += 1; }
         if !eq(s[a..p],html[n.start..n.end]) { return -1; }
         score += 1;
-    } else if s[p] != 46 && s[p] != 35 { return -1; }
+    } else if s[p] != 46 && s[p] != 35 && s[p] != 91 { return -1; }
     while p < edge {
         let sigil = s[p];
+        if sigil == 91 {
+            let attr = parse_selector_attribute(s,p,edge);
+            if attr.next < 0 { return -1; }
+            var value_start = 0;
+            var value_end = 0;
+            if attr.value_start >= 0 { value_start = attr.value_start; value_end = attr.value_end; }
+            if !selector_attribute_matches(html,n,s[attr.name_start..attr.name_end],s[value_start..value_end],attr.value_start < 0,attr.case_mode) { return -1; }
+            score += 256;
+            p = attr.next;
+            continue;
+        }
         if sigil != 46 && sigil != 35 { return -1; }
         p += 1;
         let a = p;
@@ -394,7 +518,13 @@ fn selector_chain(s: const u8[:], start: i64, end: i64, comments: bool, parts: S
         let first = p;
         if s[p] == 42 { p += 1; }
         else { while p < end && ident_byte(s[p]) { p += 1; } }
-        while p < end && (s[p] == 35 || s[p] == 46) {
+        while p < end && (s[p] == 35 || s[p] == 46 || s[p] == 91) {
+            if s[p] == 91 {
+                let attr = parse_selector_attribute(s,p,end);
+                if attr.next < 0 { return false; }
+                p = attr.next;
+                continue;
+            }
             p += 1;
             let name = p;
             while p < end && ident_byte(s[p]) { p += 1; }

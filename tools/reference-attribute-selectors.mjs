@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Chrome reference only: fixed synthetic markup, disposable profile, no sites.
+const [packageDir, chromePath] = process.argv.slice(2);
+assert(packageDir && chromePath,
+  'usage: node tools/reference-attribute-selectors.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL');
+const pkg = resolve(packageDir);
+const shell = resolve(chromePath);
+assert.equal(JSON.parse(await readFile(join(pkg,'package.json'),'utf8')).version,'1.65.1');
+assert.match(execFileSync(shell,['--version'],{encoding:'utf8'}), /159\.0\.8154\.6/);
+const {chromium} = await import(pathToFileURL(join(pkg,'index.mjs')));
+const browser = await chromium.launch({
+  executablePath:shell, chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX !== '1',
+  args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'],
+});
+try {
+  const page = await browser.newPage();
+  await page.route('**/*', route => route.abort());
+  await page.setContent(await readFile(new URL('../fixtures/attribute-selectors.html',import.meta.url),'utf8'));
+  const cases = [
+    ['[data-state]', ['first','second','nested','hidden-item','empty']],
+    ['.card > p[DATA-STATE=Ready][data-extra]', ['first']],
+    ['.card > p[data-state="Ready" i][data-extra]', ['first','second']],
+    ['.card p[data-label="one ], two & three"]', ['first']],
+    ['p[hidden][data-state]', ['hidden-item']],
+    ['[data-empty=""]', ['empty']],
+    ['[data-state="wrong"]', []],
+    ['input[type=submit]', ['submit-item']],
+    ['input[name=title]', []],
+    ['input[name=title i]', ['submit-item']],
+  ];
+  for (const [selector, expected] of cases)
+    assert.deepEqual(await page.evaluate(s=>[...document.querySelectorAll(s)].map(n=>n.id),selector),expected,selector);
+  for (const [id, color, size, background] of [
+    ['first','rgb(17, 136, 17)','30px','rgba(0, 0, 0, 0)'],
+    ['second','rgb(0, 0, 255)','16px','rgba(0, 0, 0, 0)'],
+    ['nested','rgb(0, 128, 128)','16px','rgba(0, 0, 0, 0)'],
+    ['empty','rgb(0, 128, 128)','16px','rgb(221, 238, 255)'],
+  ]) {
+    assert.deepEqual(await page.evaluate(id=>{
+      const css=getComputedStyle(document.getElementById(id));
+      return [css.color,css.fontSize,css.backgroundColor];
+    },id),[color,size,background],id);
+  }
+  console.log('Chrome reference matched 10 ordered attribute queries and 4 computed-style cases.');
+} finally {
+  await browser.close();
+}

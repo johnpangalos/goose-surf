@@ -157,7 +157,7 @@ try {
   const observer=await context.newCDPSession(second);
   const {root:document}=await observer.send('DOM.getDocument',{depth:0});
   assert.equal(document.nodeName,'#document');
-  const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'form#new-todo > input#title'});
+  const {nodeId:title}=await observer.send('DOM.querySelector',{nodeId:document.nodeId,selector:'form#new-todo > input[name=title]'});
   assert(title>0);
   const {node}=await observer.send('DOM.describeNode',{nodeId:title});
   assert.equal(node.nodeName,'INPUT');
@@ -173,7 +173,7 @@ try {
   await second.keyboard.insertText('A keyboard ');
   await second.keyboard.insertText('draft');
   const read = async expression => (await observer.send('Runtime.evaluate',{expression,returnByValue:true})).result;
-  assert.deepEqual(await read("document.querySelector('#title').value"),
+  assert.deepEqual(await read("document.querySelector('input[name=title]').value"),
     {type:'string',value:'A keyboard draft'});
   assert.deepEqual(await read('document.querySelector("body h1").textContent'),{type:'string',value:'Todos'});
   assert.deepEqual(await read("document.querySelectorAll('#todos > li').length"),{type:'number',value:0});
@@ -200,7 +200,7 @@ try {
   assert.equal(seedReply.status,200);
   const count=async()=> (await read("document.querySelectorAll('#todos > li').length")).value;
   const displayed=async()=> (await read("document.querySelector('#count').textContent")).value;
-  const value=async()=> (await read("document.querySelector('#title').value")).value;
+  const value=async()=> (await read("document.querySelector('input[name=title]').value")).value;
   assert.equal(await count(),0,'page changed before the seed reply');
   await relayCommand('Fixture.resolve',{ticket:seed.ticket,status:seedReply.status},seedReply.raw);
   // Resolving the GET intentionally invalidates DOM IDs. Refresh this one for

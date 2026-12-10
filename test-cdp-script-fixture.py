@@ -413,7 +413,7 @@ with Fixture(source=moved,tabs=True) as c, Client("--todo-api") as broker:
         "document.cookie",
         "document.querySelector('#title')",
         "document.querySelectorAll('#todos li').length + 1",
-        "document.querySelector('input[type=text]').value",
+        "document.querySelector('input[type^=text]').value",
         "document.querySelector('#title').value = 'Injected'",
         "document.querySelector('#title').value; fetch('/api/todos')",
     ):
@@ -505,3 +505,32 @@ with Fixture(tabs=True) as c:
     assert c.call("IO.close",own) == {}
     c.close()
 print("PDF streams are private to the issuing control session and do not survive tab replacement")
+
+with Fixture(source=(ROOT.parent / "attribute-selectors.html").read_bytes(),tabs=True) as c:
+    c.issue("Target.setAutoAttach",{"autoAttach":True,"waitForDebuggerOnStart":True,"flatten":True})
+    sess = c.event("Target.attachedToTarget",None)["params"]["sessionId"]
+    assert c.response() == {}
+    c.sess = sess
+    c.call("Page.navigate",{"url":"http://fixture.test/"})
+    for selector, ids in (
+        ("[data-state]", ["first","second","nested","hidden-item","empty"]),
+        (".card > p[DATA-STATE=Ready][data-extra]", ["first"]),
+        ('.card > p[data-state="Ready" i][data-extra]', ["first","second"]),
+        ('.card p[data-label="one ], two & three"]', ["first"]),
+        ('p[hidden][data-state]', ["hidden-item"]),
+        ('[data-empty=""]', ["empty"]),
+        ('[data-state="wrong"]', []),
+        ('input[type=submit]', ["submit-item"]),
+        ('input[type=submit s]', []),
+        ('input[name=title]', []),
+        ('input[name=title i]', ["submit-item"]),
+    ):
+        result = c.query(selector)
+        assert [node for ident in ids for node in c.query("#" + ident)] == result, (selector,result)
+        r = c.call("Runtime.evaluate",{"expression":f"document.querySelectorAll('{selector}').length"})
+        assert r["result"] == {"type":"number","value":len(ids)}, (selector,r)
+    root = c.root()
+    for sel in ("[name^=t]","[name=123]","[name=title z]","[name=]","[name","[=title]","[type=submit i] [ ]"):
+        c.call("DOM.querySelectorAll",{"nodeId":root,"selector":sel},code=-32602)
+    c.close()
+print("Stylesheet, DOM and bounded evaluation share attribute selector grammar and matching")

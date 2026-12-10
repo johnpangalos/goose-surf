@@ -231,3 +231,19 @@ The supported Letter template uses zero margins, scale 1, no headers or
 footers, and no tagged PDF, outline, page ranges, or CSS page sizing. Other
 profiles fail explicitly. This is a viewport snapshot, not general printing,
 pagination, print media styling, or full Puppeteer compatibility.
+
+### Attribute selectors
+
+Stylesheets, CDP DOM queries, and bounded DOM evaluation share attribute
+presence and equality matching, covering compounds like
+`form > input[name=title]` and `p[data-state="ready" i][data-extra]`.
+Attribute names are ASCII case-insensitive, values support explicit ASCII
+`i` and case-sensitive `s` flags; the subset defaults to insensitive for
+`type` and `method`, sensitive for other names. It decodes the renderer’s
+existing five named HTML entities, not the full HTML attribute grammar.
+Attribute matching scans the original start tag only, capped at 4 KiB.
+Substring operators, namespace selectors, CSS escapes, and pseudo-classes
+are still unsupported. This does not add Playwright locator support.
+
+Run the optional differential check against the pinned disposable Chrome
+reference with `node tools/reference-attribute-selectors.mjs PLAYWRIGHT_CORE_DIR CHROME_HEADLESS_SHELL`.
