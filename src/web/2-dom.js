@@ -38,9 +38,9 @@ const docOf = n => {
     n = h;
   }
 };
-const isXML = d => !!K.xmlDocs && (d[DOC] ? d[DOC].xml : d === G.document && !!K.mainXML);
+const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document && !!K.mainXML);
 const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
-const newDocument = (proto, info) => { K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); return d; };
+const newDocument = (proto, info) => { K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
 // Does an element go by HTML's rules for names?
 const htmlNames = n => $.ns(n) === 0 && !(K.xmlDocs && isXML(docOf(n)));
 const textIn = (d, s) => { const t = $.create(3); if (s !== '') $.setData(t, s); return d === G.document ? t : own2(t, d); };
@@ -103,7 +103,7 @@ const insertInto = (parent, node, before, quiet) => {
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
-  if ($.connected(parent)) for (const c of list) inserted(c);
+  if ($.connected(parent)) inserted(list);
   return node;
 };
 const removeNode = (node, quiet) => {
@@ -128,20 +128,27 @@ const removeNode = (node, quiet) => {
 const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', true)] : []);
 const guarded = f => { try { f(); } catch (e) { report(e); } };
 // Post-connection steps for an element subtree.
-const inserted = node => {
-  if ($.kind(node) !== 1) return;
-  const all = $.first(node) ? [node, ...$.query(node, customs.size ? '*' : 'script,style,link,img,iframe,frame', true)] : [node];
-  for (const el of all) {
-    const n = $.name(el);
-    if (n === 'script') K.script(el);
-    else if (n === 'link') K.link(el);
+const inserted = list => {
+  let last = null;
+  for (const node of list) {
+    if ($.kind(node) !== 1) continue;
+    const all = $.first(node) ? [node, ...$.query(node, customs.size ? '*' : 'script,style,link,img,iframe,frame', true)] : [node];
+    for (const el of all) {
+      const n = $.name(el);
+      // Scripts run and frames load once the rest is in place.
+      if (n === 'script' || n === 'iframe' || n === 'frame') (last ||= []).push(el);
+      else nowIn(el, n);
+    }
+  }
+  if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
+};
+const nowIn = (el, n) => {
+    if (n === 'link') K.link(el);
     else if (n === 'img') K.image(el);
-    else if (n === 'iframe' || n === 'frame') K.frameChanged(el);
     else if (n === 'style') { K.style(el); K.pending++; setTimeout(() => { fireSimple(el, 'load'); K.settle(); }, 0); }
     else if (customs.size && customs.has(customName(el))) upgrade(el, true);
-  }
 };
-const customName = el => $.attr(el, 'is') || $.name(el);
+const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
 const replaceAll = (parent, node) => {
   const old = $.kids(parent, false);
   if (!old.length) { if (node) insertInto(parent, node, null, false); return; }
@@ -154,11 +161,12 @@ const replaceNode = (parent, node, child) => {
   mayInsert(parent, node, child, true);
   let next = $.next(child);
   if (next === node) next = $.next(node);
-  const prev = $.prev(child);
+  if ($.kind(node) !== 11) removeNode(node);
+  const prev = $.prev(child), gone = $.parent(child) === parent ? [child] : [];
   const added = $.kind(node) === 11 ? $.kids(node, false) : [node];
-  removeNode(child, true);
+  if (gone.length) removeNode(child, true);
   insertInto(parent, node, next, true);
-  if (observers.length) record('childList', parent, { added: nodeList(added), removed: nodeList([child]), prev, next });
+  if (observers.length) record('childList', parent, { added: nodeList(added), removed: nodeList(gone), prev, next });
   return child;
 };
 const isNode = (n, m, i) => { if (!$.isNode(n)) throw new TypeError(`Failed to execute '${m}' on 'Node': parameter ${i || 1} is not of type 'Node'.`); return n; };
@@ -434,7 +442,7 @@ class ShadowRoot extends DocumentFragment {
   get serializable() { return !!(this[SROOT] && this[SROOT].serializable); }
   get innerHTML() { return $.html(this, false); }
   set innerHTML(v) { setHTML(this, this, v); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); }
+  setHTMLUnsafe(v) { setHTML(this, this, v); for (const x of $.query(this, 'template[shadowrootmode]', true)) declareShadow(x); }
   getHTML() { return $.html(this, false); }
   get activeElement() { let a = $.focus(); while (a) { const r = $.root(a); if (r === this) return a; a = $.kind(r) === 11 ? $.hostOf(r) : null; } return null; }
   get onslotchange() { return handlerOf(this, 'slotchange') || null; }
@@ -444,7 +452,7 @@ tag(ShadowRoot, 'ShadowRoot');
 const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 
 const setHTML = (target, ctxEl, html) => {
-  html = html === null || html === undefined ? '' : str(html);
+  html = html === null ? '' : str(html);
   const f = html === '' ? null : fragmentFrom(ctxEl, html);
   if ($.kind(target) === 1 && $.name(target) === 'template' && $.ns(target) === 0) target = target.content;
   replaceAll(target, f);
@@ -705,8 +713,9 @@ class Element extends Node {
     const w = lc(where), outside = w === 'beforebegin' || w === 'afterend';
     if (!outside && w !== 'afterbegin' && w !== 'beforeend') adjacent(this, where, null, 'insertAdjacentHTML');
     let ctx = outside ? $.parent(this) : this;
+
     if (outside && (!ctx || $.kind(ctx) === 9)) fail('NoModificationAllowedError', "Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.");
-    if (!outside && $.name(ctx) === 'html' && $.ns(ctx) === 0) ctx = $.create(1, 'body');
+    if ($.kind(ctx) === 1 && $.name(ctx) === 'html' && $.ns(ctx) === 0) ctx = own2($.create(1, 'body'), docOf(this));
     adjacent(this, w, fragmentFrom($.kind(ctx) === 1 ? ctx : null, str(html)), 'insertAdjacentHTML');
   }
   get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false); }
@@ -761,14 +770,16 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
+    else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel')) K.link(el);
     if (K.shadows) { if (n === 'slot') { const p = $.parent(el), sr = p && $.kind(p) === 1 ? $.shadow(p, false) : null; if (sr) assignSlots(sr); } else if (n === 'name' && t === 'slot') assignSlots($.root(el)); }
     // setting an inline handler's attribute replaces the handler
     if (n[0] === 'o' && n[1] === 'n' && `on${n.slice(2)}` in el) {
-      const type = n.slice(2), win = t === 'body' && BODY_EVENTS.has(type) ? G : el, h = win[HAND];
+      const type = n.slice(2), win = /^(body|frameset)$/.test(t) && BODY_EVENTS.has(type) ? G : el, h = win[HAND];
       if (h && type in h) delete h[type];
+      if (win !== el && el !== G.document.body) (h || hide(win, HAND, {}))[type] = v === null ? null : inlineHandler(el, type);
       const arr = v === null ? win[LIST] && win[LIST].get(type) : listOf(win, type);
       if (arr) { const i = arr.findIndex(l => l.handler); if (v === null) { if (i >= 0) { arr[i].gone = true; arr.splice(i, 1); } } else if (i < 0) arr.push({ handler: true, capture: false }); }
     }

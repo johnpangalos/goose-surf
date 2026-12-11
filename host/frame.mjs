@@ -9,6 +9,9 @@ import { newId, now, safeDecode } from './common.mjs';
 
 const CONTEXT_STEP = 1000;
 const isXML = mime => /^(text|application)\/xml$|\+xml$/.test(mime);
+// What a sandbox allows, as its `allow-…` words; null is no sandbox.
+const sandboxWords = text => text.toLowerCase().split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-'));
+const bothAllow = (a, b) => (!a ? b : !b ? a : a.filter(w => b.includes(w)));
 const escapeHTML = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 export class Frame {
@@ -23,6 +26,8 @@ export class Frame {
   children = new Map(); // iframe element's key -> frame
   workers = new Map(); // the document's worker number -> worker
   base = 0; // id of the main world's context
+  flags = null; // the sandbox its element or opener puts documents in
+  sandbox = null; // the one its document is in
   history = []; // {id, url, title, doc}; used by the main frame
   at = -1;
   engine = null;
@@ -37,16 +42,21 @@ export class Frame {
   // `place`: where documents of the parent's origin go in its engine
   constructor(page, { parent = null, key = 0, name = '', size = null, place = 0 } = {}) {
     Object.assign(this, { page, parent, key, name, size, place });
+    if (!parent && page.sandboxFlags) this.flags = this.sandbox = page.sandboxFlags;
     this.number = page.adopt(this);
   }
   get main() { return !this.parent; }
   get closed() { return this.#closed; }
   // The document whose origin this one has.
   get site() { return /^about:/.test(this.url) && this.parent ? this.parent.site : this.url; }
+  allows(what) { return !this.sandbox || this.sandbox.includes('allow-' + what); }
+  // Is its document of an origin of its own?
+  get opaque() { return !this.allows('same-origin'); }
   get origin() {
+    if (this.opaque) return 'null';
     try { return new URL(this.site).origin; } catch { return 'null'; }
   }
-  #sharesOrigin() { return !!this.parent.engine && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
+  #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
   // Gets the engine for the document about to come.
@@ -161,15 +171,16 @@ export class Frame {
         page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: 'reload', url: this.url, disposition: 'currentTab' });
         this.#soon(() => this.reload());
         break;
-      case 'history': this.#soon(() => page.main.traverse(page.main.at + data.delta).catch(() => {})); break;
-      case 'open': { const popup = page.browser.openPopup(page, data); if (data.id) this.#windows.set(data.id, popup); break; }
+      case 'history': if (!this.main && !this.allows('top-navigation')) break; this.#soon(() => page.main.traverse(page.main.at + data.delta).catch(() => {})); break;
+      case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(page, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
-      case 'cookie': page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
-      case 'storage': (data.kind === 'localStorage' ? page.context.localStorage : page.sessionStorage).set(this.origin, data.items); break;
+      case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
+      case 'storage': if (this.opaque) break; (data.kind === 'localStorage' ? page.context.localStorage : page.sessionStorage).set(this.origin, data.items); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
       case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
+      case 'frameSandbox': { const c = this.children.get(data.key); if (c) c.flags = bothAllow(this.sandbox, data.sandbox); break; }
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'focus': page.focused = this; break;
       case 'port': page.context.ports.post(data, this.engine); break;
@@ -228,18 +239,27 @@ export class Frame {
   #toWindow({ to, type, ...data }) {
     const other = this.#windowAt(to);
     if (!other || other.closed) return;
+    if (type === 'navigate' && !this.#mayNavigate(other)) return;
     if (type === 'navigate') this.#soon(() => other.navigate(data.url, { source: this.site, replace: !other.main }).catch(() => {}));
     else if (type === 'reload') this.#soon(() => other.reload());
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
-  #frame({ key, url, html, place, first, name, width, height, mime, method, body, contentType }) {
+  // May this document navigate the other's window?
+  #mayNavigate(other) {
+    if (!this.sandbox) return true;
+    for (let f = other; f; f = f.parent) if (f === this) return true;
+    if (other.page !== this.page) return this.allows('popups');
+    return other.main && this.allows('top-navigation');
+  }
+  #frame({ key, url, html, place, first, name, width, height, sandbox, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, size: { width, height }, place });
       this.children.set(key, child);
       this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
     }
+    if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime });
     else if (url === 'about:blank') child.load({ url, html: '', keep: first });
     else child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
@@ -247,7 +267,7 @@ export class Frame {
   load({ url, html, mime = 'text/html', keep }) {
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
-    this.commit({ url, html, mime, loaderId: newId(), referrer: this.parent?.site, keep });
+    this.commit({ url, html, mime, loaderId: newId(), referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
   }
   resize({ width, height }) {
     this.size = { width, height };
@@ -340,6 +360,8 @@ export class Frame {
     this.#leave('navigated');
     if (!this.main && this.base) page.dropContexts(this);
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
+    // a frame's first document is in whatever sandbox its element says
+    this.sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     this.#start();
     this.#lifecycle = [];
     this.#doc++;
@@ -358,8 +380,8 @@ export class Frame {
       opts: {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
-        histLen: page.main.history.length, cookies: page.context.cookies.forScript(this.site),
-        localStorage: page.context.localStorage.get(this.origin) ?? [], sessionStorage: page.sessionStorage.get(this.origin) ?? [],
+        histLen: page.main.history.length, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
+        localStorage: (!this.opaque && page.context.localStorage.get(this.origin)) || [], sessionStorage: (!this.opaque && page.sessionStorage.get(this.origin)) || [],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(),
@@ -404,6 +426,7 @@ export class Frame {
     return { frame: this.describe(), ...extra, ...(children.length ? { childFrames: children } : {}) };
   }
   async #download({ url, name, bytes }) {
+    if (!this.allows('downloads')) return;
     if (!bytes) {
       const r = await this.page.network.load(this, { kind: 'document', url });
       if (r.error) return;

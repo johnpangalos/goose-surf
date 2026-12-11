@@ -832,13 +832,12 @@ fn draw_control(es: Es&, b: i64) {
     if q.ctl == CT_PROGRESS {
         let s = box_shape(es, b, q.ax, q.ay, q.w, q.h);
         fill_rect(es, s.x0, s.y0, s.x1, s.y1, 0xEFEFEFFF, 1.0);
-        let v = attr_get(es, n, A_VALUE_ATTR);
-        if v >= 0 {
-            let z = es.strs[v];
-            var mx = 1.0;
-            let ma = attr_get(es, n, atom(es, "max"));
-            if ma >= 0 { let y = es.strs[ma]; mx = units_to_num(es.units[y.start..y.start + y.len]); }
-            let f = max(0.0, min(1.0, units_to_num(es.units[z.start..z.start + z.len]) / mx));
+        let v = attr_num(es, n, A_VALUE_ATTR, 0.0);
+        if attr_get(es, n, A_VALUE_ATTR) >= 0 {
+            var mn = 0.0;
+            if str_eq_ascii(es, es.nodes[n].name, "meter") { mn = attr_num(es, n, atom(es, "min"), 0.0); }
+            let mx = attr_num(es, n, atom(es, "max"), 1.0);
+            let f = max(0.0, min(1.0, (v - mn) / (mx - mn)));
             if f == f { fill_rect(es, s.x0, s.y0, s.x0 + (s.x1 - s.x0) * f, s.y1, BLUE, 1.0); }
         }
         return;
@@ -848,6 +847,14 @@ fn draw_control(es: Es&, b: i64) {
         fill_rect(es, dev_x(es, q.ax), dev_y(es, cy - 2.0), dev_x(es, q.ax + q.w), dev_y(es, cy + 2.0), 0xCFCFCFFF, 1.0);
         fill_circle(es, dev_x(es, q.ax + q.w / 2.0), dev_y(es, cy), 8.0 * es.p_s, BLUE, 1.0);
     }
+}
+fn attr_num(es: Es&, n: i64, name: i64, d: f64) -> f64 {
+    let a = attr_get(es, n, name);
+    if a < 0 { return d; }
+    let z = es.strs[a];
+    let v = units_to_num(es.units[z.start..z.start + z.len]);
+    if v == v { return v; }
+    return d;
 }
 fn draw_marker(es: Es&, b: i64) {
     let q = es.boxes[b];

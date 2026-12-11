@@ -436,11 +436,12 @@ for (const k of ['length', 'percentage', 'length-percentage', 'number', 'integer
 // ------------------------------------------------------------ colours
 const SYSTEM = new Set('accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext activeborder activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder inactivecaption inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface threedhighlight threedlightshadow threedshadow window windowframe windowtext -webkit-link -webkit-focus-ring-color -webkit-activelink -webkit-text'.split(' '));
 const alphaText = a => { let x = Math.round(a * 100) / 100; if (Math.round(x * 255) !== Math.round(a * 255)) x = Math.round(a * 1000) / 1000; return numText(x); };
-const byteOf = x => Math.max(0, Math.min(255, Math.round(x)));
+const byteOf = x => Math.max(0, Math.min(255, Math.round(x + 1e-9)));
 const rgbText = (r, g, b, a) => (a >= 1 ? `rgb(${byteOf(r)}, ${byteOf(g)}, ${byteOf(b)})` : `rgba(${byteOf(r)}, ${byteOf(g)}, ${byteOf(b)}, ${alphaText(a)})`);
 const hslRGB = (h, s, l) => { h = ((h % 360) + 360) % 360; const f = n => { const k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; };
 const hwbRGB = (h, w, b) => { if (w + b >= 1) { const g = w / (w + b); return [g, g, g]; } return hslRGB(h, 1, 0.5).map(x => x * (1 - w - b) + w); };
 const rgbHSL = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; let h = 0, s = 0; if (d > 1e-12) { s = l === 0 || l === 1 ? 0 : (mx - l) / Math.min(l, 1 - l); h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (s < 0) { h = (h + 180) % 360; s = -s; } } return [h, s, l]; };
+const hueOf = ([r, g, b]) => { const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); return d <= 1e-12 ? 0 : 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4); };
 const mul = (m, [x, y, z]) => [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
 const inv = m => { const [a, b, c, d, e, f, g, h, i] = m, t = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g); return [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(x => x / t); };
 const sgn = (f, x) => (x < 0 ? -f(-x) : f(x));
@@ -483,7 +484,7 @@ const fromXYZ = (space, x) => {
   if (r) return mul(inv(r[0]), r[2] ? mul(inv(D50_65), x) : x).map(v => sgn(GAMMA[r[1]][1], v));
   switch (space) {
     case 'hsl': { const [h, s, l] = rgbHSL(...fromXYZ('srgb', x)); return [h, s * 100, l * 100]; }
-    case 'hwb': { const c = fromXYZ('srgb', x), [h] = rgbHSL(...c); return [h, Math.min(...c) * 100, (1 - Math.max(...c)) * 100]; }
+    case 'hwb': { const c = fromXYZ('srgb', x), h = hueOf(c); return [h, Math.min(...c) * 100, (1 - Math.max(...c)) * 100]; }
     case 'xyz-d50': return mul(inv(D50_65), x);
     case 'lch': return polar(fromXYZ('lab', x), 0.0015);
     case 'lab': { const f = mul(inv(D50_65), x).map((v, i) => v / K50[i]).map(v => (v > EPS ? Math.cbrt(v) : (KAP * v + 16) / 116)); return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])]; }
@@ -563,7 +564,7 @@ const readColor = t => {
       const v = alphaOf(a);
       if (v === undefined) return null;
       if (!C || col.text) return { text: `alpha(from ${colText(col)} / ${a.t === 'i' ? a.l : a.t === 'p' ? numText(a.n) + '%' : a.t === 'n' ? numText(a.n) : typeof v === 'string' ? v : numeric(a, 'number') || numeric(a, 'percentage') || numText(v)})` };
-      return { ...col, a: typeof v === 'string' ? 1 : v, old: col.old };
+      return { sp: col.sp, c: col.c, a: typeof v === 'string' ? 1 : v };
     } finally { channels = old; }
   }
   if (name === 'contrast-color') {
@@ -626,13 +627,16 @@ const colorFn = (name, T) => {
     let a = alpha ? alphaOf(alpha) : origin ? (C && !origin.text ? origin.a : undefined) : 1;
     if (c.includes(undefined) || (alpha && a === undefined)) return null;
     if (origin && !(C && !origin.text)) return { text: relativeText(name, sp, origin, A, c, names, alpha, a) };
+    if (name === 'hsl' && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);
+    if (name === 'rgb' && c.some(v => typeof v === 'string')) c.forEach((v, j) => { if (typeof v === 'number') c[j] = clampTo(v, 0, 255); });
     if (c.some(v => typeof v === 'string') || typeof a === 'string') return { text: `${name}(${name === 'color' ? sp + ' ' : ''}${c.map(v => (v === null ? 'none' : typeof v === 'string' ? v : numText(v))).join(' ')}${a === 1 ? '' : ' / ' + (a === null ? 'none' : typeof a === 'string' ? a : numText(a))})` };
     const fix = (v, lo, hi) => (v === null ? null : clampTo(v, lo, hi));
     switch (name) {
-      case 'rgb': if (origin) return { sp: 'srgb', c: c.map(v => (v === null ? null : v / 255)), a }; return { sp: 'srgb', c: c.map(v => fix(v === null ? 0 : v, 0, 255) / 255), a: a === null ? 0 : a, old: true };
+      case 'rgb': if (origin) return { sp: 'srgb', c: c.map(v => (v === null ? null : v / 255)), a }; if (c.includes(null) || a === null) return { sp: 'srgb', c: c.map(v => (v === null ? null : fix(v, 0, 255) / 255)), a }; return { sp: 'srgb', c: c.map(v => fix(v === null ? 0 : v, 0, 255) / 255), a: a === null ? 0 : a, old: true };
       case 'hsl': case 'hwb': {
         if (origin) { const z = c.map(v => v || 0); const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100); return { sp: 'srgb', c: r, a }; }
-        const z = [c[0] || 0, name === 'hsl' ? Math.max(0, c[1] || 0) : c[1] || 0, c[2] || 0];
+        if (c.includes(null) || a === null) return { sp: name, c: [c[0] === null ? null : ((c[0] % 360) + 360) % 360, c[1] === null ? null : Math.max(0, c[1]), c[2]], a };
+        const z = [Number.isFinite(c[0]) ? c[0] : 0, name === 'hsl' ? Math.max(0, c[1] || 0) : c[1] || 0, c[2] || 0];
         const r = name === 'hsl' ? hslRGB(z[0], z[1] / 100, z[2] / 100) : hwbRGB(z[0], z[1] / 100, z[2] / 100);
         return { sp: 'srgb', c: r.map(v => clampTo(v, 0, 1)), a: a === null ? 0 : a, old: true, raw: { sp: name, c, a } };
       }
@@ -645,7 +649,7 @@ const colorFn = (name, T) => {
 const relativeText = (name, sp, origin, A, c, names, alpha, a) => {
   const one = (t, j) => (t.t === 'i' ? t.l : t.t === 'p' ? numText(t.n) + '%' : t.t === 'n' ? numText(t.n) : t.t === 'd' ? numText(t.n) + t.u : typeof c[j] === 'string' ? c[j] : numeric(t, 'number') || numeric(t, 'percentage') || numeric(t, 'angle') || tokText(t));
   const last = alpha && (alpha.t === 'i' ? alpha.l : alpha.t === 'p' ? numText(alpha.n) + '%' : alpha.t === 'n' ? numText(alpha.n) : typeof a === 'string' ? a : tokText(alpha));
-  return `${name}(from ${colText(origin)} ${name === 'color' ? sp + ' ' : ''}${A.map(one).join(' ')}${last ? ' / ' + last : ''})`;
+  return `${name}(from ${colText(origin).replace(/^color-mix\(in oklab, /, 'color-mix(')} ${name === 'color' ? sp + ' ' : ''}${A.map(one).join(' ')}${last ? ' / ' + last : ''})`;
 };
 const RECT = new Set(['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'lab', 'oklab', 'xyz', 'xyz-d50', 'xyz-d65']), POLAR = new Set(['hsl', 'hwb', 'lch', 'oklch']);
 const readMethod = T => {
@@ -738,8 +742,9 @@ const blend = (m, A, B, p) => {
 const colText = c => {
   if (c.text) return c.text;
   if (c.old) return rgbText(c.c[0] * 255, c.c[1] * 255, c.c[2] * 255, c.a === null ? 0 : c.a);
-  const n = v => (v === null ? 'none' : numText(v !== v ? 0 : v)), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + numText(c.a);
+  const n = v => (v === null ? 'none' : v === Infinity ? 'calc(infinity)' : numText(v !== v ? 0 : +v.toPrecision(6))), p = v => (v === null ? 'none' : numText(v) + '%'), al = c.a === null ? ' / none' : c.a >= 1 ? '' : ' / ' + numText(c.a);
   if (RGBS[c.sp] || c.sp.startsWith('xyz')) return `color(${c.sp} ${c.c.map(n).join(' ')}${al})`;
+  if (c.sp === 'hsl' || c.sp === 'hwb') return `${c.sp}(${n(c.c[0])} ${p(c.c[1])} ${p(c.c[2])}${al})`;
   return `${c.sp}(${c.c.map(n).join(' ')}${al})`;
 };
 const colorText = t => { const c = readColor(t); return c ? colText(c) : null; };

@@ -168,7 +168,7 @@ const urlencoded = (list, encoding) => {
   return list.map(([k, v]) => one(crlf(k)) + '=' + one(crlf(v instanceof Blob ? v.name : v))).join('&');
 };
 K.submitForm = (form, btn) => {
-  if (!$.connected(form)) return;
+  if (!$.connected(form) || !K.may('forms')) return;
   const at = (n, d) => (btn && $.attr(btn, 'form' + n) !== null ? $.attr(btn, 'form' + n) : $.attr(form, n)) ?? d;
   const method = lc(at('method', 'get'));
   let encoding = outEncoding();
@@ -380,10 +380,11 @@ class DataTransferItemList {
     if (!file && this._l.some(i => i.kind === 'string' && i.type === lc(type))) fail('NotSupportedError', `Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '${lc(type)}'.`);
     const i = file ? new DataTransferItem('file', v.type, v) : new DataTransferItem('string', lc(type), str(v));
     this[this._l.push(i) - 1] = i;
+    hide(this._t, '_files', null);
     return i;
   }
   remove(n) { this._reset(this._l.filter((_, i) => i !== n)); } clear() { this._reset([]); }
-  _reset(l) { for (let i = 0; i < this._l.length; i++) delete this[i]; hide(this, '_l', l); l.forEach((x, i) => { this[i] = x; }); }
+  _reset(l) { for (let i = 0; i < this._l.length; i++) delete this[i]; hide(this, '_l', l); hide(this._t, '_files', null); l.forEach((x, i) => { this[i] = x; }); }
   [Symbol.iterator]() { return this._l[Symbol.iterator](); }
 }
 tag(DataTransferItemList, 'DataTransferItemList');
@@ -391,7 +392,7 @@ const dataType = t => ((t = lc(str(t))) === 'text' ? 'text/plain' : t === 'url' 
 class DataTransfer {
   constructor() { hide(this, 'items', new DataTransferItemList(this)); this.dropEffect = 'none'; this.effectAllowed = 'none'; }
   get types() { const l = this.items._l; return [...l.filter(i => i.kind === 'string').map(i => i.type), ...(l.some(i => i.kind === 'file') ? ['Files'] : [])]; }
-  get files() { return Object.setPrototypeOf(this.items._l.filter(i => i.kind === 'file').map(i => i._v), FileList.prototype); }
+  get files() { if (!this._files) hide(this, '_files', fileList(this.items._l.filter(i => i.kind === 'file').map(i => i._v))); return this._files; }
   getData(t) { const i = this.items._l.find(x => x.kind === 'string' && x.type === dataType(t)); return i ? i._v : ''; }
   setData(t, v) { t = dataType(t); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || i.type !== t)); this.items.add(v, t); }
   clearData(t) { this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
@@ -470,104 +471,3 @@ K.touch = p => {
 };
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };
-
-// ------------------------------------------------------------------ XPath
-// XPath 1.0: a tokenizer, a Pratt parser and a direct evaluator.
-const xpTokens = s => { const re = /\s*(?:(\/\/|::|\.\.|!=|<=|>=|[\/()\[\].@,|+=<>*$-])|("[^"]*"|'[^']*')|(\d+(?:\.\d*)?|\.\d+)|([\w\u00b7-\uffff][\w.\u00b7-\uffff-]*(?::[\w*][\w.-]*)?))/y; const out = []; let i = 0; while (i < s.length && /\S/.test(s.slice(i))) { re.lastIndex = i; const m = re.exec(s); if (!m) fail('SyntaxError', `The string '${s}' is not a valid XPath expression.`); i = re.lastIndex; out.push(m[1] ? { t: m[1], op: true } : m[2] ? { t: m[2].slice(1, -1), lit: true } : m[3] ? { t: m[3], num: true } : { t: m[4], name: true }); } return out; };
-const xpString = n => ($.isNode(n) ? ($.data(n) !== null ? $.data(n) : $.text(n)) : n.value);
-const xpStr = v => (Array.isArray(v) ? (v.length ? xpString(v[0]) : '') : typeof v === 'number' ? (Object.is(v, -0) ? '0' : String(v)) : String(v));
-const xpNum = v => { if (typeof v === 'number') return v; if (typeof v === 'boolean') return v ? 1 : 0; const s = xpStr(v).trim(); return s === '' ? NaN : +s; };
-const xpBool = v => (Array.isArray(v) ? v.length > 0 : typeof v === 'number' ? v !== 0 && !Number.isNaN(v) : typeof v === 'string' ? v !== '' : v);
-const xpParse = s => {
-  const k = xpTokens(s);
-  let i = 0;
-  const bad = () => fail('SyntaxError', `The string '${s}' is not a valid XPath expression.`);
-  const at = t => k[i] && k[i].op && k[i].t === t, eat = t => { if (at(t)) { i++; return true; } return false; }, need = t => { if (!eat(t)) bad(); };
-  const LEVELS = [['or'], ['and'], ['=', '!='], ['<', '>', '<=', '>='], ['+', '-'], ['*', 'div', 'mod']];
-  const bin = l => { if (l === LEVELS.length) return unary(); let a = bin(l + 1); while (k[i] && LEVELS[l].includes(k[i].t) && !k[i].lit) { const op = k[i++].t; a = { bin: op, a, b: bin(l + 1) }; } return a; };
-  const unary = () => (eat('-') ? { neg: unary() } : union());
-  const union = () => { let a = path(); while (eat('|')) a = { union: [a, path()] }; return a; };
-  const preds = () => { const p = []; while (eat('[')) { p.push(bin(0)); need(']'); } return p; };
-  const step = () => {
-    if (eat('.')) return { axis: 'self', test: 'node()', preds: [] };
-    if (eat('..')) return { axis: 'parent', test: 'node()', preds: [] };
-    let axis = 'child';
-    if (eat('@')) axis = 'attribute'; else if (k[i + 1] && k[i + 1].t === '::' && k[i].name) { axis = k[i].t; i += 2; }
-    let test;
-    if (eat('*')) test = '*'; else if (k[i] && k[i].name) { test = k[i++].t; if (['text', 'node', 'comment', 'processing-instruction'].includes(test) && eat('(')) { need(')'); test += '()'; } } else bad();
-    return { axis, test, preds: preds() };
-  };
-  const DESC = { axis: 'descendant-or-self', test: 'node()', preds: [] };
-  const steps = out => { out.push(step()); for (;;) { if (eat('//')) { out.push(DESC, step()); } else if (eat('/')) out.push(step()); else return out; } };
-  const path = () => {
-    const c = k[i];
-    if (!c) bad();
-    if (c.op && c.t === '//') { i++; return { path: steps([DESC]), abs: true }; }
-    if (c.op && c.t === '/') { i++; return { path: k[i] && (k[i].name || at('*') || at('@') || at('.')) ? steps([]) : [], abs: true }; }
-    let e = null;
-    if (c.lit) { i++; e = { lit: c.t }; } else if (c.num) { i++; e = { lit: +c.t }; } else if (eat('(')) { e = bin(0); need(')'); }
-    else if (c.name && k[i + 1] && k[i + 1].op && k[i + 1].t === '(' && !['text', 'node', 'comment', 'processing-instruction'].includes(c.t)) { i += 2; const args = []; if (!eat(')')) { do args.push(bin(0)); while (eat(',')); need(')'); } e = { fn: c.t, args }; }
-    if (e) { const p = preds(); if (p.length) e = { filter: e, preds: p }; if (eat('//')) return { from: e, path: steps([DESC]) }; if (eat('/')) return { from: e, path: steps([]) }; return e; }
-    return { path: steps([]) };
-  };
-  const r = bin(0);
-  if (i < k.length) bad();
-  return r;
-};
-const treeNode = n => $.isNode(n) && $.kind(n) !== 2;
-const xpAxis = (n, axis) => {
-  const out = [];
-  const down = x => { for (const c of $.kids(x, false)) { out.push(c); down(c); } };
-  if (!treeNode(n)) { if (axis === 'parent') return [n.ownerElement]; if (axis === 'self') return [n]; return []; }
-  switch (axis) {
-    case 'child': return $.kids(n, false);
-    case 'self': return [n];
-    case 'parent': return $.parent(n) ? [$.parent(n)] : [];
-    case 'descendant': down(n); return out;
-    case 'descendant-or-self': out.push(n); down(n); return out;
-    case 'ancestor': case 'ancestor-or-self': for (let p = axis === 'ancestor' ? $.parent(n) : n; p; p = $.parent(p)) out.push(p); return out;
-    case 'following-sibling': for (let p = $.next(n); p; p = $.next(p)) out.push(p); return out;
-    case 'preceding-sibling': for (let p = $.prev(n); p; p = $.prev(p)) out.push(p); return out;
-    case 'following': for (let a = n; a; a = $.parent(a)) for (let p = $.next(a); p; p = $.next(p)) { out.push(p); down(p); } return out;
-    case 'preceding': for (let a = n; a; a = $.parent(a)) for (let p = $.prev(a); p; p = $.prev(p)) { const l = out.length; out.push(p); down(p); out.push(...out.splice(l).reverse()); } return out;
-    case 'attribute': return $.kind(n) === 1 ? attrsOf(n).map(x => attrNode(n, x)) : [];
-  }
-  return out;
-};
-const xpTest = (n, axis, t) => { if (t === 'node()') return true; if (!treeNode(n)) return t === '*' || n.name === t; const k = $.kind(n); if (t === 'text()') return k === 3; if (t === 'comment()') return k === 8; if (t === '*') return k === 1; return k === 1 && ($.name(n) === (t.includes(':') ? t.split(':')[1] : t) || lc(t) === $.name(n)); };
-const xpCmp = (op, a, b) => {
-  if (Array.isArray(a) && Array.isArray(b)) return a.some(x => b.some(y => xpCmp(op, xpString(x), xpString(y))));
-  if (Array.isArray(a) && typeof b !== 'boolean') return a.some(x => xpCmp(op, xpString(x), b));
-  if (Array.isArray(b) && typeof a !== 'boolean') return b.some(x => xpCmp(op, a, xpString(x)));
-  if (op === '=' || op === '!=') { const eq = typeof a === 'boolean' || typeof b === 'boolean' ? xpBool(a) === xpBool(b) : typeof a === 'number' || typeof b === 'number' ? xpNum(a) === xpNum(b) : xpStr(a) === xpStr(b); return op === '=' ? eq : !eq; }
-  const x = xpNum(a), y = xpNum(b);
-  return op === '<' ? x < y : op === '>' ? x > y : op === '<=' ? x <= y : x >= y;
-};
-const XF = {
-  last: c => c.size, position: c => c.pos, count: (c, a) => a.length, string: (c, a) => xpStr(a === undefined ? [c.n] : a), concat: (c, ...a) => a.map(xpStr).join(''), 'starts-with': (c, a, b) => xpStr(a).startsWith(xpStr(b)), contains: (c, a, b) => xpStr(a).includes(xpStr(b)),
-  'substring-before': (c, a, b) => { const i = xpStr(a).indexOf(xpStr(b)); return i < 0 ? '' : xpStr(a).slice(0, i); }, 'substring-after': (c, a, b) => { const i = xpStr(a).indexOf(xpStr(b)); return i < 0 ? '' : xpStr(a).slice(i + xpStr(b).length); },
-  substring: (c, a, b, l) => { const s = Math.round(xpNum(b)), e = l === undefined ? Infinity : s + Math.round(xpNum(l)); return [...xpStr(a)].filter((x, i) => i + 1 >= s && i + 1 < e).join(''); }, 'string-length': (c, a) => xpStr(a === undefined ? [c.n] : a).length, 'normalize-space': (c, a) => xpStr(a === undefined ? [c.n] : a).replace(/[ \t\r\n]+/g, ' ').trim(),
-  translate: (c, a, b, d) => { const f = xpStr(b), t = xpStr(d); return [...xpStr(a)].map(x => { const i = f.indexOf(x); return i < 0 ? x : t[i] || ''; }).join(''); }, boolean: (c, a) => xpBool(a), not: (c, a) => !xpBool(a), true: () => true, false: () => false, number: (c, a) => xpNum(a === undefined ? [c.n] : a), sum: (c, a) => a.reduce((s, n) => s + xpNum([n]), 0), floor: (c, a) => Math.floor(xpNum(a)), ceiling: (c, a) => Math.ceil(xpNum(a)), round: (c, a) => Math.round(xpNum(a)),
-  name: (c, a) => { const n = a === undefined ? c.n : a[0]; return n ? (treeNode(n) ? ($.kind(n) === 1 ? $.name(n) : '') : n.name) : ''; }, id: (c, a) => xpStr(a).split(/\s+/).map(i => document.getElementById(i)).filter(Boolean),
-};
-XF['local-name'] = XF.name;
-const xpSort = l => { const u = [...new Set(l)]; return u.length < 2 ? u : u.sort((a, b) => (treeNode(a) && treeNode(b) ? $.order(a, b) : 0)); };
-const xpEval = (e, c) => {
-  if ('lit' in e) return e.lit;
-  if (e.bin) { if (e.bin === 'or') return xpBool(xpEval(e.a, c)) || xpBool(xpEval(e.b, c)); if (e.bin === 'and') return xpBool(xpEval(e.a, c)) && xpBool(xpEval(e.b, c)); const a = xpEval(e.a, c), b = xpEval(e.b, c); switch (e.bin) { case '+': return xpNum(a) + xpNum(b); case '-': return xpNum(a) - xpNum(b); case '*': return xpNum(a) * xpNum(b); case 'div': return xpNum(a) / xpNum(b); case 'mod': return xpNum(a) % xpNum(b); } return xpCmp(e.bin, a, b); }
-  if (e.neg) return -xpNum(xpEval(e.neg, c));
-  if (e.union) return xpSort(xpEval(e.union[0], c).concat(xpEval(e.union[1], c)));
-  if (e.fn) { const f = XF[e.fn]; if (!f) fail('SyntaxError', `'${e.fn}' is not a valid XPath function.`); return f(c, ...e.args.map(a => xpEval(a, c))); }
-  const narrow = (l, ps) => { for (const p of ps) { const size = l.length; l = l.filter((n, i) => { const v = xpEval(p, { n, pos: i + 1, size }); return typeof v === 'number' ? v === i + 1 : xpBool(v); }); } return l; };
-  if (e.filter) return narrow(xpEval(e.filter, c), e.preds);
-  let cur = e.from ? xpEval(e.from, c) : e.abs ? [treeNode(c.n) ? $.root(c.n) : document] : [c.n];
-  for (const s of e.path) { let out = []; for (const n of cur) out = out.concat(narrow(xpAxis(n, s.axis).filter(x => xpTest(x, s.axis, s.test)), s.preds)); cur = cur.length > 1 || /^(ancestor|preceding)/.test(s.axis) ? xpSort(out) : out; }
-  return cur;
-};
-class XPathResult {
-  get snapshotLength() { return this._v.length; } snapshotItem(i) { return this._v[i] || null; } iterateNext() { return this._v[this._i++] || null; }
-  get singleNodeValue() { return this._v[0] || null; } get stringValue() { return xpStr(this._v); } get numberValue() { return xpNum(this._v); } get booleanValue() { return xpBool(this._v); } get resultType() { return Array.isArray(this._v) ? 4 : typeof this._v === 'number' ? 1 : typeof this._v === 'string' ? 2 : 3; }
-}
-tag(XPathResult, 'XPathResult');
-Object.assign(XPathResult, { ANY_TYPE: 0, NUMBER_TYPE: 1, STRING_TYPE: 2, BOOLEAN_TYPE: 3, UNORDERED_NODE_ITERATOR_TYPE: 4, ORDERED_NODE_ITERATOR_TYPE: 5, UNORDERED_NODE_SNAPSHOT_TYPE: 6, ORDERED_NODE_SNAPSHOT_TYPE: 7, ANY_UNORDERED_NODE_TYPE: 8, FIRST_ORDERED_NODE_TYPE: 9 });
-K.xpath = (expr, ctx) => { const r = new XPathResult(); hide(r, '_v', xpEval(xpParse(expr), { n: ctx, pos: 1, size: 1 })); hide(r, '_i', 0); return r; };

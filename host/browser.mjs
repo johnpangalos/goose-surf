@@ -95,7 +95,7 @@ export class Browser {
     return page;
   }
   page(id) { return this.#pages.get(id); }
-  openPopup(page, { url, noopener }) { return this.#create(page.context, url, { opener: page.id, openerReachable: !noopener }); }
+  openPopup(page, { url, noopener }, sandboxFlags = null) { return this.#create(page.context, url, { opener: page.id, openerReachable: !noopener, sandboxFlags }); }
   closePage(page) {
     if (!this.#pages.delete(page.id)) return false;
     page.close();

@@ -60,7 +60,7 @@ export class Page {
     for (const [id, domains] of this.sessions) if (!domain || domains.has(domain)) this.browser.send({ method, params, sessionId: id });
   }
   infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
-  cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
+  cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
   // Another page has closed.
   pageClosed(page) { this.main.windowEvent(page.main, { type: 'closed' }); }
 

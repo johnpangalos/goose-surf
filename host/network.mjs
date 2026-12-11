@@ -185,7 +185,7 @@ export class PageNetwork {
         if (from && /^https?:/.test(from)) {
           const r = referrer === '' ? null : refererFor(policy || frame.referrerPolicy, referrer && referrer !== 'about:client' ? referrer : from, target);
           if (r) h.set('referer', r);
-          if (method !== 'GET' && method !== 'HEAD') h.set('origin', new URL(from).origin);
+          if (method !== 'GET' && method !== 'HEAD') h.set('origin', kind !== 'document' && frame.opaque ? 'null' : new URL(from).origin);
         }
         if (script && tainted && (mode !== 'no-cors' || (method !== 'GET' && method !== 'HEAD'))) h.set('origin', sent);
         if (referer) h.set('referer', referer);

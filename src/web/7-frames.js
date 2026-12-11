@@ -22,7 +22,7 @@ K.frameDocument = n => { const f = frameOf(n); fillFrame(f); return f && f.inner
 const fillFrame = f => {
   if (!f || !f.place || f.inner || f.remote) return;
   f.inner = $.realm(f.place, ...f.size.split('x').map(Number));
-  f.inner.start('about:blank', '', { frame: { name: frameName(f.el) } });
+  f.inner.start('about:blank', '', { frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el) });
   f.inner.boot();
   f.inner.readyState = 'complete';
 };
@@ -50,13 +50,16 @@ K.leave = () => {
   K.left = true;
 };
 const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom')]; };
+const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
+const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
+K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
 const loadFrame = (n, url, html, o) => {
   let key = K.frameKey(n), first = !key;
   if (first) {
     key = hide(n, FRAME, ++frameSeq);
     frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, quiet: false, size: null });
-    const sandbox = $.attr(n, 'sandbox');
-    if (sandbox === null || /(^|\s)allow-same-origin(\s|$)/i.test(sandbox)) { const f = frames.get(key); [f.place, f.win] = $.place(); K.realms = K.docs = true; }
+    const own = ownSandbox(n);
+    if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(); K.realms = K.docs = true; }
   }
   const f = frames.get(key), [width, height] = frameSize(n);
   f.size = width + 'x' + height;
@@ -65,7 +68,7 @@ const loadFrame = (n, url, html, o) => {
   const blank = first && f.place && html === null && /^about:blank([?#]|$)/.test(url);
   if (blank) f.quiet = true;
   else if (!f.loading) { f.loading = true; K.pending++; }
-  $.post('frame', JSON.stringify({ key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
+  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
   if (blank) fireSimple(n, 'load');
 };
 // A frame element became connected, or its source changed.

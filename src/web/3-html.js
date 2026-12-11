@@ -20,6 +20,8 @@ $.proto(-17, ProcessingInstruction.prototype);
 $.proto(-20, DocumentType.prototype);
 $.proto(-21, DocumentFragment.prototype);
 el('HTMLUnknownElement', '');
+$.proto(-6, HTMLUnknownElement.prototype);
+for (const t of 'abbr acronym address article aside b bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rb rp rt rtc ruby s samp search section small strike strong sub summary sup tt u var wbr basefont'.split(' ')) $.proto(t, HTMLElement.prototype);
 el('HTMLHtmlElement', 'html', 'version');
 el('HTMLHeadElement', 'head');
 el('HTMLTitleElement', 'title', '', { get text() { return $.text(this); }, set text(v) { this.textContent = v; } });
@@ -101,7 +103,7 @@ el('HTMLTableRowElement', 'tr', 'align ch:s:char chOff:s:charoff vAlign:s:valign
   insertCell(i = -1) { const l = kidsNamed(this, 'td', 'th'); i = toLong(i); if (i < -1 || i > l.length) fail('IndexSizeError', `The value provided (${i}) is outside the range [-1, ${l.length}].`); const c = htmlIn(this, 'td'); insertNode(this, c, i === -1 ? null : l[i] || null); return c; },
   deleteCell(i) { need(1, arguments, "'deleteCell' on 'HTMLTableRowElement'"); const r = rowOf(kidsNamed(this, 'td', 'th'), i); if (r) removeNode(r); },
 });
-el('HTMLTableCellElement', 'td th', 'headers scope abbr align axis height width ch:s:char chOff:s:charoff noWrap:b vAlign:s:valign bgColor:S:bgcolor', { get colSpan() { const v = parseInt($.attr(this, 'colspan')); return v >= 1 && v <= 1000 ? v : v > 1000 ? 1000 : 1; }, set colSpan(v) { this.setAttribute('colspan', toULong(v)); }, get rowSpan() { const v = parseInt($.attr(this, 'rowspan')); return v >= 0 && v <= 65534 ? v : v > 65534 ? 65534 : 1; }, set rowSpan(v) { this.setAttribute('rowspan', toULong(v)); }, get cellIndex() { const p = $.parent(this); return p && $.name(p) === 'tr' ? kidsNamed(p, 'td', 'th').indexOf(this) : -1; } });
+el('HTMLTableCellElement', 'td th', 'headers scope abbr align axis height width ch:s:char chOff:s:charoff noWrap:b vAlign:s:valign bgColor:S:bgcolor', { get colSpan() { const v = parseInt($.attr(this, 'colspan')); return v >= 1 && v <= 1000 ? v : v > 1000 ? 1000 : 1; }, set colSpan(v) { this.setAttribute('colspan', toULong(v)); }, get rowSpan() { const v = parseInt($.attr(this, 'rowspan')); return v >= 0 && v <= 65534 ? v : v > 65534 ? 65534 : 1; }, set rowSpan(v) { this.setAttribute('rowspan', toULong(v)); }, get cellIndex() { const p = $.parent(this); return p && $.name(p) === 'tr' && $.ns(p) === 0 ? kidsNamed(p, 'td', 'th').indexOf(this) : -1; } });
 el('HTMLTableCaptionElement', 'caption');
 el('HTMLTableColElement', 'col colgroup', 'span:n');
 el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b', { get content() { const c = $.content(this); if (!c[THOST]) hide(c, THOST, this); return c; } });
@@ -129,13 +131,14 @@ tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon'
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
 const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
 tokens(A, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
+Object.defineProperty(MathMLElement.prototype, 'relList', { get() { return $.name(this) === 'a' ? cached(this, 'relList', () => tokenList(this, 'rel', ['noreferrer', 'noopener', 'opener'])) : undefined; }, set(v) { this.setAttribute('rel', str(v)); }, configurable: true, enumerable: true });
 tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
 
 // ------------------------------------------------------------- document
 const docInfo = d => d[DOC] || null;
 const currentDoc = () => G.document;
 const namedChild = (d, t) => { const h = d.documentElement; if (!h || $.name(h) !== 'html' || $.ns(h) !== 0) return null; for (let c = $.first(h); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && ($.name(c) === t || (t === 'body' && $.name(c) === 'frameset'))) return c; return null; };
-const plainDoc = d => d === G.document || !isXML(d);
+const plainDoc = d => (d === G.document ? !K.mainXML : !isXML(d));
 const makeElement = (d, n, o) => {
   if (customs.size && d === G.document) {
     const is = o && typeof o === 'object' && o.is !== undefined ? str(o.is) : typeof o === 'string' ? o : null, def = customs.get(is || n);
@@ -255,8 +258,6 @@ class Document extends Node {
   get timeline() { return K.timeline || null; }
   get fonts() { return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this); }
-  createExpression() { return { evaluate() { return { snapshotLength: 0, snapshotItem() { return null; }, iterateNext() { return null; }, singleNodeValue: null }; } }; }
-  evaluate(expr, ctx) { return K.xpath(str(expr), ctx || this); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }

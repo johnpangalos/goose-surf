@@ -29,11 +29,14 @@ const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]:
 const fillModule = (m, text, type) => {
   try {
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text);
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };
 const fetchModule = (url, type) => {
+  type = type ?? undefined;
+  if (type !== undefined && type !== 'json' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
   let m = moduleMap.get(key);
   if (m) return m;
@@ -96,15 +99,23 @@ const runModule = m => {
   const failed = e => { m.failure = { e }; m.waiting = undefined; throw e; };
   try {
     const waits = m.deps.map(runModule).filter(Boolean);
-    if (waits.length) m.waiting = Promise.all(waits).then(() => m.body());
-    else { const r = m.body(); if (m.async) m.waiting = r; }
+    if (waits.length) m.waiting = Promise.all(waits).then(() => writeless(m.body));
+    else { const r = writeless(m.body); if (m.async) m.waiting = r; }
     if (m.waiting) m.waiting = m.waiting.then(() => { m.waiting = undefined; }, failed);
     return m.waiting;
   } catch (e) { failed(e); }
 };
 // import() for code whose URL is base().
+const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
 const importer = base => async (spec, o) => {
-  const m = fetchModule(resolveModule(str(spec), base()), o && o.with && o.with.type);
+  spec = str(spec);
+  if (o !== undefined && (o === null || typeof o !== 'object')) throw new TypeError('The second argument of import() must be an object');
+  const w = o && o.with;
+  if (w !== undefined) {
+    if (w === null || typeof w !== 'object') throw new TypeError("The 'options' argument's 'with' property must be an object");
+    for (const k of Object.keys(w)) { if (typeof w[k] !== 'string') throw new TypeError('Import attribute value must be a string'); if (k !== 'type') throw new TypeError(`Invalid attribute key "${k}".`); }
+  }
+  const m = fetchModule(resolveModule(spec, base()), w && w.type);
   await loadGraph(m).catch(f => { throw f.e || f; });
   await runModule(m);
   return m.ns;

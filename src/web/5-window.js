@@ -8,7 +8,7 @@ K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query
 class Window extends EventTarget {}
 tag(Window, 'Window');
 Object.setPrototypeOf(G, Window.prototype);
-const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pageshow', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
+const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
 onHandlers(Window.prototype, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const document = $.document();
@@ -85,7 +85,7 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   const pe = pseudo ? lc(pseudo).replace(/^:+/, '') : '';
   return COMPUTED.style(el, pe);
 });
-const raf = new Map();
+const raf = new Map(), rafOff = new Set();
 let rafSeq = 0;
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
@@ -105,8 +105,8 @@ const heldBack = () => {
   }
   return false;
 };
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) { try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
-expose('cancelAnimationFrame', id => { raf.delete(id); });
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = K.now(); K.frame(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
+expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
 expose('reportError', e => report(e));
@@ -124,9 +124,9 @@ expose('postMessage', function postMessage(message, options) {
   const [target, transfer] = postArgs(arguments), source = $.incumbent(), record = serialize(message, transfer), origin = K.originHere();
   setTimeout(() => { if (target === '*' || target === K.originHere()) deliver(G, record, { origin, source }); }, 0);
 });
-expose('alert', m => { $.dialog('alert', m === undefined ? '' : str(m), ''); });
-expose('confirm', m => $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
-expose('prompt', (m, d) => $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)));
+expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
+expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
+expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
 expose('print', () => {}); expose('stop', () => {}); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
 // Another page's window, as far as a page in another process can see it.
 const otherWindow = (id, url, w = {}) => {
@@ -158,9 +158,11 @@ expose('open', (u, t, f) => {
   t = t === undefined ? '_blank' : str(t);
   const noopener = /\bno(opener|referrer)\b/.test(str(f === undefined ? '' : f));
   if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url); return G; }
+  if (K.inFrame && (t === '_top' || t === '_parent') && !K.may('top-navigation')) return null;
   if (t === '_top' || t === '_parent') { G[t.slice(1)].location = url; return G[t.slice(1)]; }
   if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
   if (K.frameNamed(t, url)) return K.frameWindow(K.frameNamed(t));
+  if (!K.may('popups')) return null;
   const id = `popup:${++windowSeq}`;
   if (t !== '_blank' && t !== '') named.set(t, id);
   $.post('open', JSON.stringify({ url, id: noopener ? 0 : windowSeq, noopener }));
@@ -217,10 +219,10 @@ class XMLSerializer {
 }
 tag(XMLSerializer, 'XMLSerializer');
 expose('customElements', new CustomElementRegistry());
-const ctorFor = (name, make) => { const f = function (...a) { return make(...a); }; f.prototype = G[name].prototype; return f; };
-expose('Image', ctorFor('HTMLImageElement', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
-expose('Option', ctorFor('HTMLOptionElement', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
-expose('Audio', ctorFor('HTMLAudioElement', () => document.createElement('audio')));
+const ctorFor = (name, as, make) => { const f = function (...a) { if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`); return make(...a); }; Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false }); Object.defineProperty(f, 'name', { value: as, configurable: true }); Object.defineProperty(f, 'length', { value: 0, configurable: true }); return f; };
+expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
+expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
+expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
 
 // --------------------------------------------------- layout observers
 const ro = new Set(), io = new Set();
@@ -299,6 +301,7 @@ const sameDoc = (url, state, push) => {
 };
 // Runs a javascript: URL; what it comes to, if text, replaces the document.
 K.runURL = url => setTimeout(() => {
+  if (!K.may('scripts')) return;
   let code = url.slice(11), v;
   try { code = decodeURIComponent(code); } catch {}
   try { v = $.run(code); } catch (e) { report(e); }
@@ -325,14 +328,37 @@ class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u)
 for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
+for (const k of Object.getOwnPropertyNames(Location.prototype)) {
+  if (k === 'constructor') continue;
+  const d = Object.getOwnPropertyDescriptor(Location.prototype, k);
+  delete Location.prototype[k];
+  Object.defineProperty(location, k, 'value' in d ? { value: d.value, writable: false, enumerable: true, configurable: false } : { get: d.get, set: d.set, enumerable: true, configurable: false });
+}
+Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, writable: false, enumerable: false, configurable: false });
+Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0;
+// The URL a history entry may take: only one this document could have had.
+const historyURL = (u, what) => {
+  if (u === undefined || u === null) return K.url;
+  const no = url => fail('SecurityError', `Failed to execute '${what}' on 'History': A history state object with URL '${url}' cannot be created in a document with origin '${K.originHere()}' and URL '${K.url}'.`);
+  let to;
+  try { to = new URL(str(u), K.baseURL()); } catch { no(str(u)); }
+  const at = new URL(K.url);
+  if (['protocol', 'username', 'password', 'host'].some(k => to[k] !== at[k]) || (!/^https?:$/.test(to.protocol) && to.pathname !== at.pathname) || (!/^(?:https?|file):$/.test(to.protocol) && to.search !== at.search)) no(to.href);
+  return to.href;
+};
+// A document's location cannot be taken from it.
+const LOCATED = Object.getOwnPropertyDescriptor(Document.prototype, 'location');
+delete Document.prototype.location;
+K.located = d => { Object.defineProperty(d, 'location', { get: LOCATED.get, set: LOCATED.set, enumerable: true, configurable: false }); };
+K.located(document);
 class History {
   get length() { return Math.max(hist.length, K.histLen || 1); } get state() { return hist[histAt].state; } get scrollRestoration() { return hist[histAt].restoration; }
   set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
-  pushState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; if (new URL(url).origin !== new URL(K.url).origin) fail('SecurityError', `Failed to execute 'pushState' on 'History': A history state object with URL '${url}' cannot be created.`); sameDoc(url, structuredClone(s), true); }
-  replaceState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; sameDoc(url, structuredClone(s), false); }
+  pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, structuredClone(s), true); }
+  replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, structuredClone(s), false); }
   go(n = 0) { if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
 }
 K.traverse = n => {
@@ -365,14 +391,18 @@ K.link = (n, parsed) => {
   if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
   K.pending++;
   if (parsed) K.sheets++;
-  loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
+  const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
+  const got = r => {
     const ok = !r.error && r.status < 400;
     const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
     if (r.error) { end(); return; }
     if (!ok) { giveText(n, ''); end(); return; }
-    const got = hide(n, IMPORTS, new Map());
-    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); end(); }, got);
-  });
+    const kept = hide(n, IMPORTS, new Map());
+    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (inline) setTimeout(end, 0); else end(); }, kept);
+  };
+  // What the URL itself holds is there at once.
+  if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
+  loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
 };
 const LINKED = $.symbol('linked');
 // The candidate to load: from <picture> sources, srcset, or src.
@@ -448,10 +478,10 @@ K.cssImages = () => {
 };
 K.image = n => {
   const s = imageSource(n);
-  if (!s) return;
+  if (!s) { if (n[imageInfo]) { hide(n, imageInfo, null); $.showImage(n, -1); } return; }
   if (n[imageInfo] && n[imageInfo].src === s) return;
   let url;
-  try { url = new URL(s, K.baseURL()).href; } catch { return; }
+  try { url = new URL(s, K.baseURL()).href; } catch { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s }); setTimeout(() => fireSimple(n, 'error'), 0); return; }
   const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
   K.pending++;
   loadImage(url, r => {
@@ -487,8 +517,14 @@ const sourceAllows = (src, u) => {
   if (port !== '*' && (port || '') !== u.port && !(port && !u.port && String(SPECIAL[u.protocol.slice(0, -1)]) === port)) return false;
   return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
 };
+// May on… attributes run?
+K.inlineAllowed = () => K.may('scripts') && policies.every(p => {
+  const name = ['script-src-attr', 'script-src', 'default-src'].find(x => p.has(x));
+  return !name || (p.get(name).includes("'unsafe-inline'") && !p.get(name).some(s => /^'(nonce|sha\d+)-/.test(s)));
+});
 // Does every policy let the element load the URL, or with no URL its own text?
 const allowed = (n, kind, url) => {
+  if (kind === 'script' && !K.may('scripts')) return false;
   for (const p of policies) {
     const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
     if (!name) continue;
@@ -716,7 +752,7 @@ K.write = (d, h) => {
 };
 K.close = d => {
   if (d !== document) { hide(d, WRITTEN, undefined); return; }
-  if (!parser.on || parser.closed || parser.level) return;
+  if (K.quiet || !parser.on || parser.closed || parser.level) return;
   parser.closed = true;
   parse();
 };
@@ -737,13 +773,21 @@ K.settle = first => {
     }, 0);
   }
 };
+// A sandbox that makes an origin of its own for the document keeps it from
+// what the real one has stored.
+const seal = () => {
+  for (const k of ['localStorage', 'sessionStorage']) getter(k, () => fail('SecurityError', `Failed to read the '${k}' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.`));
+  K.cookieGet = () => fail('SecurityError', "Failed to read the 'cookie' property from 'Document': The document is sandboxed and lacks the 'allow-same-origin' flag.");
+  K.cookieSet = () => fail('SecurityError', "Failed to set the 'cookie' property on 'Document': The document is sandboxed and lacks the 'allow-same-origin' flag.");
+};
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   o = o || {};
-  K.url = url; K.origin = Date.now(); if (!G.isSecureContext && !o.worker) K.insecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; if (!embedder) for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
+  if (!K.may('same-origin') && !embedder) seal();
   parser.on = true;
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';

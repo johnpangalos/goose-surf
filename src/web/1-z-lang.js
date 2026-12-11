@@ -284,6 +284,38 @@ adds(G.Error, {
   });
 })();
 
+// -- what the engine's own do a little differently
+(() => {
+  const { queueMicrotask: soon, atob, btoa } = G;
+  const replace = (k, f) => Object.defineProperty(G, k, { value: f, writable: true, enumerable: true, configurable: true });
+  replace('queueMicrotask', function queueMicrotask(f) { need(1, arguments, "'queueMicrotask' on 'Window'"); if (typeof f !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'."); soon(() => { f(); }); });
+  replace('btoa', function (s) { need(1, arguments, "'btoa' on 'Window'"); s = str(s); try { return btoa(s); } catch { fail('InvalidCharacterError', "Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range."); } });
+  replace('atob', function (s) { need(1, arguments, "'atob' on 'Window'"); s = str(s).replace(/[\t\n\f\r ]+/g, ''); if (s.length % 4 === 0) s = s.replace(/==?$/, ''); if (s.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(s)) fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); try { return atob(s); } catch { fail('InvalidCharacterError', "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."); } });
+  for (const k of ['atob', 'btoa']) Object.defineProperty(G[k], 'name', { value: k, configurable: true });
+})();
+
+// -- Atomics, over memory that no one else has
+(() => {
+  const { Int32Array, BigInt64Array, RangeError } = G, Atomics = {};
+  const KINDS = ['Int8Array', 'Uint8Array', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array'].map(k => G[k]).filter(Boolean);
+  const at = (a, i) => { if (!KINDS.some(K => a instanceof K)) throw new TypeError('[object Array] is not an integer typed array.'); const n = Number(i), k = n !== n ? 0 : Math.trunc(n); if (k < 0 || k >= a.length) throw new RangeError('Invalid atomic access index'); return k; };
+  const big = a => /^Big/.test(a[Symbol.toStringTag]);
+  const value = (a, v) => (big(a) ? G.BigInt(v) : Math.trunc(Number(v)) || 0);
+  const change = f => (a, i, v) => { const k = at(a, i), x = value(a, v), was = a[k]; a[k] = f(was, x); return was; };
+  for (const [k, f] of [['add', (x, y) => x + y], ['sub', (x, y) => x - y], ['and', (x, y) => x & y], ['or', (x, y) => x | y], ['xor', (x, y) => x ^ y], ['exchange', (x, y) => y]]) { const g = change(f); hide(Atomics, k, { [k](a, i, v) { return g(a, i, v); } }[k]); }
+  adds(Atomics, {
+    compareExchange(a, i, was, v) { const k = at(a, i), t = new a.constructor(1); t[0] = value(a, was); const x = value(a, v), old = a[k]; if (old === t[0]) a[k] = x; return old; },
+    isLockFree(n) { return [1, 2, 4, 8].includes(Math.trunc(Number(n))); },
+    load(a, i) { return a[at(a, i)]; },
+    store(a, i, v) { const k = at(a, i), x = value(a, v); a[k] = x; return x; },
+    notify(a, i, n) { if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.'); at(a, i); return 0; },
+    wait(a, i) { if (!(a instanceof Int32Array || (BigInt64Array && a instanceof BigInt64Array))) throw new TypeError('[object Array] is not an int32 or BigInt64 typed array.'); at(a, i); throw new TypeError('Atomics.wait cannot be called in this context'); },
+    pause() {},
+  });
+  named(Atomics, 'Atomics');
+  expose('Atomics', Atomics);
+})();
+
 // -- disposal
 (() => {
   for (const k of ['dispose', 'asyncDispose']) if (!G.Symbol[k]) Object.defineProperty(G.Symbol, k, { value: Symbol(`Symbol.${k}`), writable: false, enumerable: false, configurable: false });

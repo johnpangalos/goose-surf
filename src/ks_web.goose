@@ -74,7 +74,7 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
         if d.ns == 2 { key = -5; }
         if d.ns == 0 {
             key = d.name;
-            if !es.protos.contains(key + proto_base(es, n)) { key = PK_HTML_DEFAULT; }
+            if !es.protos.contains(key + proto_base(es, n)) { key = if has_dash(es, d.name) { PK_HTML_DEFAULT } else { -6 }; }
         }
     }
     if d.kind == NK_FRAGMENT && d.host >= 0 { key = PK_SHADOW; }
@@ -604,6 +604,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let n = node_of(es, a0);
         let g = node_of(es, a1);
         if n >= 0 && g >= 0 { es.node_svg.insert(n, g); }
+        else if n >= 0 && a1.n < 0.0 { let _a = es.node_img.remove(n); let _b = es.node_svg.remove(n); es.layout_ver = -1; dom_touch(es); }
         else if n >= 0 { es.node_img.insert(n, a1.n as! i64); }
         return v_undef(), true;
     }

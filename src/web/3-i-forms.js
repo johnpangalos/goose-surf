@@ -350,6 +350,8 @@ sizeAttr(G.HTMLTextAreaElement, 'rows', 2); sizeAttr(G.HTMLTextAreaElement, 'col
 el('HTMLButtonElement', 'button', 'value formTarget:s:formtarget formNoValidate:b');
 enumAttr(G.HTMLButtonElement, 'type', 'type', ['submit', 'reset', 'button'], 'submit');
 Object.defineProperty(G.HTMLButtonElement.prototype, 'type', { get() { const t = lc($.attr(this, 'type') || ''); if (t === 'button' || t === 'reset' || t === 'submit') return t; return $.attr(this, 'command') !== null || $.attr(this, 'commandfor') !== null ? 'button' : 'submit'; } });
+const COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover', 'close', 'request-close', 'show-modal'];
+Object.defineProperty(G.HTMLButtonElement.prototype, 'command', { configurable: true, enumerable: true, get() { const v = $.attr(this, 'command') || '', l = lc(v); return v.startsWith('--') ? v : COMMANDS.includes(l) ? l : ''; }, set(v) { this.setAttribute('command', v); } });
 enumAttr(G.HTMLButtonElement, 'popoverTargetAction', 'popovertargetaction', ['toggle', 'show', 'hide'], 'toggle');
 for (const c of ['HTMLInputElement', 'HTMLButtonElement']) {
   Object.defineProperty(G[c].prototype, 'formAction', { configurable: true, enumerable: true, get() { const v = $.attr(this, 'formaction'); return v === null || v === '' ? docOf(this).URL : resolved(v) ?? v; }, set(v) { this.setAttribute('formaction', v); } });

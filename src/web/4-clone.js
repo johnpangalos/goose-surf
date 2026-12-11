@@ -339,7 +339,7 @@ const hearCast = (name, record, from) => {
 };
 K.broadcast = ({ name, data }) => hearCast(name, unwire(data), null);
 // The documents that share a process are of one origin.
-K.originHere = () => (embedder ? embedder.originHere() : G.location.origin);
+K.originHere = () => (embedder ? embedder.originHere() : K.may('same-origin') ? G.location.origin : 'null');
 onHandlers(BroadcastChannel.prototype, ['message', 'messageerror']);
 tag(BroadcastChannel, 'BroadcastChannel');
 

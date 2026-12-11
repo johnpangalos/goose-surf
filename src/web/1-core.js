@@ -8,6 +8,8 @@ const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number
 for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
 const K = {}; // hooks called by the host, and shared internals
 $.hooks(K);
+K.sandbox = null; // what the sandbox the document is in allows
+K.may = what => !K.sandbox || K.sandbox.includes('allow-' + what);
 // The hooks of the document that this one is in a frame of, if they share the
 // process, and the number of the frame's place there.
 const [embedder, place] = $.embedder() || [null, 0];
@@ -145,6 +147,7 @@ const subEvent = (name, Base, fields, extra) => {
     constructor(type, init) {
       if (arguments.length === 0) throw new TypeError(`Failed to construct '${name}': 1 argument required, but only 0 present.`);
       super(type, init);
+      if (name === 'PromiseRejectionEvent' && (!init || init.promise === undefined)) throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
       const d = this[DATA] || hide(this, DATA, {});
       for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
@@ -230,11 +233,11 @@ K.rejected = (promise, reason) => {
 };
 
 // An inline on* attribute compiles on first use.
-const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pageshow', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
+const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const src = $.attr(node, 'on' + type);
-  if (src === null) return null;
+  if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;
   if (!cache[key] || cache[key].src !== src) {
@@ -281,7 +284,7 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     const before = K.currentEvent;
     if (!inShadow) K.currentEvent = ev;
     if (l.passive) e.passive = true;
-    if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); else if (fn && typeof fn === 'object' && typeof fn.handleEvent === 'function') try { fn.handleEvent(ev); } catch (x) { report(x); } }
+    if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); }
     else {
       try {
         if (typeof l.cb === 'function') l.cb.call(t, ev);
@@ -425,7 +428,7 @@ class EventTarget {
   }
   dispatchEvent(ev) {
     need(1, arguments, "'dispatchEvent' on 'EventTarget'");
-    if (!(ev instanceof Event) || !ev[EV]) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+    if (ev === null || typeof ev !== 'object' || !ev[EV]) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
     const e = ev[EV];
     if (e.dispatching || !e.ready) fail('InvalidStateError', "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.");
     e.trusted = false;
@@ -531,11 +534,11 @@ tag(MutationRecord, 'MutationRecord');
 // ------------------------------------------------------------- node lists
 // A live list is a proxy over a function that computes its items; they hold
 // until the tree changes. names(), if any, finds items by name.
-const ITEMS = $.symbol('items'), NAMES = $.symbol('names');
+const SELF_LIST = $.symbol('list'), ITEMS = $.symbol('items'), NAMES = $.symbol('names');
 const indexKey = k => { if (typeof k !== 'string' || k === '' || k.length > 10) return -1; const c = k.charCodeAt(0); if (c < 48 || c > 57) return -1; const n = Number(k); return n < 4294967295 && String(n) === k ? n : -1; };
 const liveHandler = {
   get(t, k, r) {
-    if (k === ITEMS) return t[ITEMS];
+    if (k === ITEMS) return r === t[SELF_LIST] ? t[ITEMS] : undefined;
     const i = indexKey(k);
     if (i >= 0) return t[ITEMS]()[i];
     if (typeof k === 'string' && t[NAMES] && !(k in t)) return t[NAMES].get(k) || undefined;
@@ -545,7 +548,7 @@ const liveHandler = {
   set(t, k, v, r) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return t[NAMES] && t[NAMES].set ? t[NAMES].set(k, v) : false; return Reflect.set(t, k, v); },
   deleteProperty(t, k) { const i = indexKey(k); if (i >= 0) return i >= t[ITEMS]().length; if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k)) return false; return Reflect.deleteProperty(t, k); },
   defineProperty(t, k, d) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return false; return Reflect.defineProperty(t, k, d); },
-  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && !out.includes(k)) out.push(k); return out; },
+  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && k !== SELF_LIST && !out.includes(k)) out.push(k); return out; },
   getOwnPropertyDescriptor(t, k) {
     const i = indexKey(k);
     if (i >= 0) { const l = t[ITEMS](); return i < l.length ? { value: l[i], writable: !!(t[NAMES] && t[NAMES].set), enumerable: true, configurable: true } : undefined; }
@@ -560,7 +563,7 @@ const liveList = (proto, compute, names) => {
   const t = Object.create(proto);
   hide(t, ITEMS, () => { const v = $.version(); if (v !== seen) { items = compute(); seen = v; } return items; });
   hide(t, NAMES, names || null);
-  return new Proxy(t, liveHandler);
+  return hide(t, SELF_LIST, new Proxy(t, liveHandler));
 };
 const itemsOf = t => { const f = t[ITEMS]; return f ? f() : null; };
 class NodeList {

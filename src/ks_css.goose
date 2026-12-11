@@ -53,6 +53,7 @@ const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-po
 
 // The user agent style sheet.
 fn ua_css(b: u8[>..]&) {
+    b.append("@namespace url(http://www.w3.org/1999/xhtml);\n*|style,*|script,*|title,*|desc,*|metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,noscript,source,track{display:none}\n");
     b.append("[hidden]{display:none}\n");
@@ -117,7 +118,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input[type=range i]{width:129px;height:16px;border:0;padding:0;margin:2px;background-color:transparent}\n");
     b.append(":is(input,textarea,select,button):disabled{color:#545454}\n");
     b.append("button:disabled,input[type=submit i]:disabled{color:rgba(16,16,16,.3)}\n");
-    b.append("img,svg,canvas,video,iframe,embed,object{overflow:clip}\n");
+    b.append("img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;width:160px;height:16px;vertical-align:-3px}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
@@ -410,7 +411,6 @@ fn css_color(es: Es&, t: VTok) -> i64 {
         if k.t == VT_CHAR { continue; }
         var x = 0.0;
         if k.t == VT_NUM || k.t == VT_DIM { x = k.a; }
-        else if k.t == VT_IDENT && str_eq_ascii(es, k.s, "none") { x = 0.0; }
         else { es.vt.resize(mark); return -1; }
         let pct = k.t == VT_DIM && k.s == U_PCT;
         if n == 3 { al = x; if pct { al = x / 100.0; } }
