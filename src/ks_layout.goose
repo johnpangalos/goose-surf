@@ -8,6 +8,7 @@ import ks_grid;
 import ks_place;
 import ks_bidi;
 import ks_container;
+import ks_columns;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -50,6 +51,10 @@ fn layout_pass(es: Es&) {
     es.layout_seq += 1;
     es.boxes.clear();
     es.frags.clear();
+    es.col_lines.clear();
+    es.col_atoms.clear();
+    es.col_runs.clear();
+    es.slices.clear();
     es.ltext.clear();
     es.items.clear();
     es.floats.clear();
@@ -1039,6 +1044,11 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     return lo, max(lo, hi);
 }
 recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
+    let lo, hi = intrinsic_inner(es, b);
+    if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
+    return lo, hi;
+}
+recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
     let k = es.boxes[b].kind;
     var lo = 0.0;
     var hi = 0.0;
@@ -1127,6 +1137,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let o = s_kw(es, x.st, X_OVERFLOW_Y);
     if o != W_VISIBLE && o != W_CLIP || s_kw(es, x.st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, x.st, X_DISPLAY);
+    if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, x.st) != 0 { return true; }
     let v = sv(es, x.st, X_CONTAIN);
     return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "content"));
@@ -1197,6 +1208,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.boxes[b].f0 = es.frags.len;
     es.boxes[b].fn_ = 0;
     es.boxes[b].cdy = 0.0;
+    es.boxes[b].sl_n = 0;
+    es.boxes[b].cr_n = 0;
     let ve = vedge(es, b);
     var cw = max(0.0, bw - hedge(es, b));
     if x0.kind == BX_REPL {
@@ -1241,6 +1254,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if x0.kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
+    else if bfc && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
@@ -1654,6 +1668,7 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let bidi = bidi_items(es, b, mark);
+    es.boxes[b].ln_n = 0;
     kern_items(es, mark);
     let end = es.items.len;
     let st = es.boxes[b].st;
@@ -1870,6 +1885,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         if ellipsis && lw > r - l + 0.5 { let _c = cut_line(es, lf, es.frags.len, x0 + r, face, fs); }
         es.line_blank = false;
+        if es.col_deep > 0 {
+            let a0 = es.col_atoms.len;
+            for j in p..e { if es.items[j].k == IT_ATOM { let at = es.items[j].box; es.col_atoms.push(at); } }
+            if es.boxes[b].ln_n == 0 { es.boxes[b].ln = es.col_lines.len; }
+            es.boxes[b].ln_n += 1;
+            es.col_lines.push(ColLine { y0: y0 + y, y1: y0 + y + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
+        }
         y += a + d;
         // what is as a block goes under the line it comes in the midst of
         var begun = false;

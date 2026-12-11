@@ -1571,7 +1571,20 @@ fn paint_item(es: Es&, d: DItem) {
     if q.anon || is_hidden(es, q.st) { return; }
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);
-    draw_decor(es, d.box, q.ax, q.ay, q.w, q.h, false, false);
+    if q.sl_n > 0 {
+        // each piece of what is cut between columns
+        for i in q.sl..q.sl + q.sl_n {
+            let s = es.slices[i];
+            set_clip(es, q.clip);
+            let a = r0(dev_y(es, q.ay + s.y)) as! i64; let z = r0(dev_y(es, q.ay + s.y + s.h)) as! i64;
+            if s.off > 0.0 { es.cy0 = max(es.cy0, a); }
+            if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, z); }
+            draw_decor(es, d.box, q.ax + s.x, q.ay + s.y - s.off, s.w, s.all, false, false);
+        }
+        set_clip(es, q.clip);
+    }
+    else { draw_decor(es, d.box, q.ax, q.ay, q.w, q.h, false, false); }
+    if q.cr_n > 0 { draw_rules(es, d.box); }
     if q.kind == BX_REPL {
         let shown = es.node_img.get(q.node);
         let drawing = es.node_svg.get(q.node);

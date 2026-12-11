@@ -1,0 +1,355 @@
+// Multi-column layout. The contents are laid out as one tall column, which is
+// then cut where it may be and its pieces put side by side.
+import ks_layout;
+
+// The text of the first of some properties that a style has, though layout
+// knows nothing of them, or -1; and which it is.
+fn kept_of(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:], up: bool) -> i64, i64 {
+    let na = atom(es, a);
+    let nb = atom(es, b);
+    let nc = atom(es, c);
+    let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [na, nb, nc], up, false);
+    if v < 0 { return -1, -1; }
+    let x = es.cvars[v];
+    return x.val, if x.name == na { 0 } else if x.name == nb { 1 } else { 2 };
+}
+// Is b laid out in columns?
+fn in_columns(es: const Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.kind != BX_BLOCK || x.anon || x.st < 0 { return false; }
+    return sv(es, x.st, X_COLUMN_COUNT).k == CV_NUM || es.styles[x.st].cols;
+}
+// How many columns a style says, 0 if it doesn't, and how wide, less than 0 if not.
+fn columns_said(es: Es&, st: i64) -> i64, f64 {
+    var n = s_num(es, st, X_COLUMN_COUNT, 0.0) as! i64;
+    var w = -1.0;
+    let fs = fs_for(es, st);
+    let a, _wa = kept_of(es, st, "column-width", "columns", "-webkit-columns", false);
+    let b, _wb = kept_of(es, st, "columns", "-webkit-columns", "-webkit-column-count", false);
+    es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+    for s, k in [a, b] {
+        if s < 0 { continue; }
+        let x = es.strs[s];
+        let mark = es.vt.len;
+        css_tokens(es, x.start, x.start + x.len);
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if t.t == VT_NUM && t.a > 0.0 && n == 0 && k == 1 { n = t.a as! i64; }
+            else if (t.t == VT_DIM || t.t == VT_FUNC) && w < 0.0 && k == 0 { w = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
+        }
+        es.vt.resize(mark);
+    }
+    return n, w;
+}
+fn columns_gap(es: Es&, st: i64, cw: f64) -> f64 {
+    if s_auto(es, st, X_COLUMN_GAP) { return s_fs(es, st); }
+    return s_len(es, st, X_COLUMN_GAP, max(cw, 0.0));
+}
+// How many columns there are and how wide they are.
+fn columns_used(es: Es&, st: i64, cw: f64) -> i64, f64 {
+    let n, w = columns_said(es, st);
+    let gap = columns_gap(es, st, cw);
+    if w < 0.0 { let k = max(n, 1); return k, max(0.0, (cw - gap * ((k - 1) as f64)) / (k as f64)); }
+    var k = max(1.0, min(1000.0, floor((cw + gap) / max(1.0, w + gap) + 0.0001))) as! i64;
+    if n > 0 { k = min(k, n); }
+    return k, max(0.0, (cw + gap) / (k as f64) - gap);
+}
+// The least and the most a box of columns takes, where a column takes lo and hi.
+fn columns_intrinsic(es: Es&, b: i64, lo: f64, hi: f64) -> f64, f64 {
+    let st = es.boxes[b].st;
+    let n, w = columns_said(es, st);
+    let gap = columns_gap(es, st, 0.0);
+    let k = max(n, 1) as f64;
+    if w >= 0.0 { return min(w, lo), max(w, hi) * k + gap * (k - 1.0); }
+    return lo * k + gap * (k - 1.0), hi * k + gap * (k - 1.0);
+}
+fn says_column(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:]) -> bool {
+    let s, _w = kept_of(es, st, a, b, c, false);
+    return s >= 0 && (str_eq_ascii(es, s, "column") || str_eq_ascii(es, s, "always") || str_eq_ascii(es, s, "all"));
+}
+fn spans_columns(es: Es&, c: i64) -> bool {
+    let x = es.boxes[c];
+    if x.anon || x.out != 0 || x.inl || x.kind == BX_TEXT || !es.styles[x.st].broken { return false; }
+    let s, _w = kept_of(es, x.st, "column-span", "-webkit-column-span", "column-span", false);
+    return s >= 0 && str_eq_ascii(es, s, "all");
+}
+// May a box be cut?
+fn may_cut(es: Es&, c: i64) -> bool {
+    let x = es.boxes[c];
+    if x.kind != BX_BLOCK || x.out != 0 || is_bfc(es, c) { return false; }
+    if x.anon || !es.styles[x.st].broken { return true; }
+    let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);
+    return s < 0 || !(str_eq_ascii(es, s, "avoid") || str_eq_ascii(es, s, "avoid-column"));
+}
+fn cut_unit(es: Es&, y0: f64, y1: f64, soft: bool) {
+    es.cut_units.push(ColUnit { y0: y0, y1: y1, forced: es.cut_next, soft: soft });
+    es.cut_next = false;
+}
+// What of c, whose parent is at oy, has to be kept whole.
+recursive fn cut_box(es: Es&, c: i64, oy: f64) {
+    let x = es.boxes[c];
+    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR || x.out >= 3 || x.inl && x.out == 0 { return; }
+    let top = oy + x.y;
+    let broken = !x.anon && es.styles[x.st].broken;
+    if broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") { es.cut_next = true; }
+    let m = es.cut_units.len;
+    if !may_cut(es, c) { cut_unit(es, top, top + x.h, false); }
+    else {
+        cut_inside(es, c, top);
+        if es.cut_units.len == m { if x.h > 0.0 { cut_unit(es, top, top + x.h, true); } }
+        else {
+            es.cut_units[m].y0 = min(es.cut_units[m].y0, top);
+            let l = es.cut_units.len - 1;
+            if x.pb + x.bb > 0.0 { es.cut_units[l].y1 = max(es.cut_units[l].y1, top + x.h); }
+        }
+    }
+    if broken && says_column(es, x.st, "break-after", "-webkit-column-break-after", "break-after") { es.cut_next = true; }
+}
+recursive fn cut_inside(es: Es&, b: i64, top: f64) {
+    let x = es.boxes[b];
+    if x.ifc && x.ln_n > 0 {
+        // two lines at least on either side, if there are four
+        let n = x.ln_n;
+        var i: i64 = 0;
+        while i < n {
+            var e = i + 1;
+            if i == 0 { e = min(n, 2); }
+            if i > 0 && n - e == 1 { e = n; }
+            cut_unit(es, top + es.col_lines[x.ln + i].y0, top + es.col_lines[x.ln + e - 1].y1, false);
+            i = e;
+        }
+    }
+    var c = x.first;
+    while c >= 0 { cut_box(es, c, top); c = es.boxes[c].next; }
+}
+// Where columns h tall begin, of contents from s0 to s1: onto es.cuts. How
+// much taller they would have to be for anything more to fit in one of them.
+fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64) -> f64 {
+    let eps = 0.01;
+    var short = 1.0e18;
+    var s = s0;
+    es.cuts.push(s0);
+    for turn in 2000 {
+        var brk = s + h;
+        var forced = false;
+        for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.forced && u.y0 > s + eps && u.y0 <= brk + eps { if !forced || u.y0 < brk { brk = u.y0; } forced = true; } }
+        if !forced {
+            if brk >= s1 - eps { break; }
+            var moved = true;
+            var stuck = 0.0;
+            for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.y1 > brk + eps { short = min(short, u.y1 - brk); } }
+            while moved {
+                moved = false;
+                stuck = 0.0;
+                for i in um..es.cut_units.len {
+                    let u = es.cut_units[i];
+                    if u.soft || u.y0 >= brk - eps || u.y1 <= brk + eps { continue; }
+                    if u.y0 > s + eps { brk = u.y0; moved = true; } else { stuck = max(stuck, u.y1); }
+                }
+                if !moved && stuck > brk + eps { brk = stuck; moved = true; }
+            }
+        }
+        var next = 1.0e18;
+        for i in um..es.cut_units.len {
+            let u = es.cut_units[i];
+            if u.y0 >= brk - eps { next = min(next, u.y0); } else if u.soft && u.y1 > brk + eps { next = min(next, brk); }
+        }
+        if next > 1.0e17 || next <= s + eps { break; }
+        es.cuts.push(next);
+        s = next;
+    }
+    return short;
+}
+fn cut_column(es: const Es&, y: f64) -> i64 {
+    var k: i64 = 0;
+    for i in 1..es.cut_n { if es.cuts[es.cut_m + i] <= y + 0.01 { k = i; } }
+    return k;
+}
+// The contents of b, at (ox, oy) in one column, go to where they are in many;
+// b itself is at (nx, ny) now.
+recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
+    let x = es.boxes[b];
+    if x.ifc {
+        for i in x.ln..x.ln + x.ln_n {
+            let l = es.col_lines[i];
+            let k = cut_column(es, oy + l.y0);
+            let dx = ox + (k as f64) * es.cut_pitch - nx;
+            let dy = oy - es.cuts[es.cut_m + k] + es.cut_top - ny;
+            for j in l.f0..l.f1 { es.frags[j].x += dx; es.frags[j].y += dy; es.frags[j].base += dy; }
+            for j in l.a0..l.a1 { let a = es.col_atoms[j]; es.boxes[a].x += dx; es.boxes[a].y += dy; }
+        }
+    }
+    var c = x.first;
+    while c >= 0 { cut_move(es, c, ox, oy, nx, ny); c = es.boxes[c].next; }
+}
+recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
+    let x = es.boxes[c];
+    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR || x.inl && x.out == 0 { return; }
+    if x.out >= 3 {
+        let k = cut_column(es, oy + x.suy);
+        es.boxes[c].sux = ox + x.sux + (k as f64) * es.cut_pitch - nx;
+        es.boxes[c].suy = oy + x.suy - es.cuts[es.cut_m + k] + es.cut_top - ny;
+        return;
+    }
+    let fx = ox + x.x;
+    let fy = oy + x.y;
+    let k = cut_column(es, fy);
+    var mx = fx + (k as f64) * es.cut_pitch;
+    var my = fy - es.cuts[es.cut_m + k] + es.cut_top;
+    let cut = may_cut(es, c);
+    var z = k;
+    if cut && x.h > 0.0 { z = max(k, cut_column(es, fy + x.h - 0.03)); }
+    if z > k {
+        let x0 = min(mx, mx + ((z - k) as f64) * es.cut_pitch);
+        let y0 = min(my, es.cut_top);
+        es.boxes[c].sl = es.slices.len;
+        es.boxes[c].sl_n = z - k + 1;
+        var deep = 0.0;
+        for j in k..z + 1 {
+            var ya = es.cut_top;
+            var from = es.cuts[es.cut_m + j];
+            if j == k { ya = my; from = fy; }
+            var tall = es.cut_top + es.cut_h - ya;
+            if j == z { tall = fy + x.h - from; }
+            tall = max(tall, 0.0);
+            es.slices.push(Slice { x: mx + ((j - k) as f64) * es.cut_pitch - x0, y: ya - y0, w: x.w, h: tall, off: from - fy, all: x.h });
+            deep = max(deep, ya + tall - y0);
+        }
+        mx = x0;
+        my = y0;
+        es.boxes[c].w = x.w + ((z - k) as f64) * abs_f(es.cut_pitch);
+        es.boxes[c].h = deep;
+    }
+    es.boxes[c].x = mx - nx;
+    es.boxes[c].y = my - ny;
+    if cut { cut_shift(es, c, fx, fy, mx, my); }
+}
+// Lays out b's contents in columns, in a box cw wide and ch high inside, less
+// than 0 if that's not known. Returns their height.
+recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
+    let st = es.boxes[b].st;
+    let n, w = columns_used(es, st, cw);
+    let gap = columns_gap(es, st, cw);
+    let rtl = is_rtl(es, b);
+    es.col_deep += 1;
+    var tall = 0.0;
+    if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, w, ch, false); }
+    es.col_deep -= 1;
+    if es.boxes[b].ifc {} else { es.boxes[b].ln_n = 0; }
+    for i in es.fl_mark..es.floats.len { tall = max(tall, es.floats[i].y1); }
+    es.floats.resize(es.fl_mark);
+    let pitch = if rtl { 0.0 - w - gap } else { w + gap };
+    let edge = if rtl { cw - w } else { 0.0 };
+    let py = es.boxes[b].bt + es.boxes[b].pt;
+    let px = es.boxes[b].bl + es.boxes[b].pl;
+    let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
+    let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
+    es.boxes[b].cr = es.col_runs.len;
+    es.boxes[b].cr_n = 0;
+    var y = 0.0;       // how far down the columns are
+    var s0 = py;       // what is laid out so far of the contents in one
+    var c = es.boxes[b].first;
+    loop {
+        // up to what goes across all of them
+        let um = es.cut_units.len;
+        es.cut_next = false;
+        let from = c;
+        var prev: i64 = -1; // the last box before that
+        if from == es.boxes[b].first && es.boxes[b].ifc { cut_inside(es, b, 0.0); while c >= 0 { c = es.boxes[c].next; } }
+        while c >= 0 && !spans_columns(es, c) { cut_box(es, c, 0.0); if es.boxes[c].out == 0 { prev = c; } c = es.boxes[c].next; }
+        var s1 = py + tall;
+        if c >= 0 {
+            s1 = s0;
+            for i in um..es.cut_units.len { s1 = max(s1, es.cut_units[i].y1); }
+            // margins don't join across it
+            if prev >= 0 { s1 = max(s1, es.boxes[prev].y + es.boxes[prev].h + es.boxes[prev].mbo); }
+        }
+        var h = 0.0;
+        if s1 > s0 + 0.01 {
+            let room = if ch >= 0.0 { max(0.0, ch - y) } else { -1.0 };
+            let cm = es.cuts.len;
+            if full && room >= 0.0 { h = room; let _s = cut_at(es, um, s0, s1, h); }
+            else {
+                h = (s1 - s0) / (n as f64);
+                for i in um..es.cut_units.len { let u = es.cut_units[i]; if !u.soft { h = max(h, u.y1 - u.y0); } }
+                for turn in 400 {
+                    es.cuts.resize(cm, 0.0);
+                    let short = cut_at(es, um, s0, s1, h);
+                    if es.cuts.len - cm <= n || short > 1.0e17 { break; }
+                    if room >= 0.0 && h + short > room { break; }
+                    h += short;
+                }
+                if room >= 0.0 && h > room { h = room; es.cuts.resize(cm, 0.0); let _s = cut_at(es, um, s0, s1, h); }
+            }
+            es.cut_m = cm;
+            es.cut_n = es.cuts.len - cm;
+            es.cut_pitch = pitch;
+            es.cut_top = py + y;
+            es.cut_h = h;
+            es.col_runs.push(ColRun { x: px + edge, y: py + y, w: w, pitch: pitch, n: es.cut_n, h: h });
+            es.boxes[b].cr_n += 1;
+            if from == es.boxes[b].first && es.boxes[b].ifc { cut_shift(es, b, edge, 0.0, 0.0, 0.0); }
+            else {
+                var k = from;
+                while k >= 0 && k != c { let up = es.boxes[k].next; cut_move(es, k, edge, 0.0, 0.0, 0.0); k = up; }
+            }
+            es.cuts.resize(cm, 0.0);
+            y += h;
+        }
+        es.cut_units.resize(um);
+        if c < 0 { break; }
+        // and that itself
+        box_edges(es, c, cw);
+        y += es.boxes[c].mt;
+        let bw = block_width(es, c, cw);
+        lay(es, c, bw, -1.0, ch);
+        es.boxes[c].x = px + es.boxes[c].ml + (if rtl { cw - bw - es.boxes[c].ml - es.boxes[c].mr } else { 0.0 });
+        es.boxes[c].y = py + y;
+        y += es.boxes[c].h + es.boxes[c].mb;
+        c = es.boxes[c].next;
+        var k = c;
+        while k >= 0 && es.boxes[k].out != 0 { k = es.boxes[k].next; }
+        if k < 0 { break; }
+        s0 = es.boxes[k].y - collapsed_top(es, k, w);
+    }
+    return y;
+}
+// The lines between b's columns.
+fn draw_rules(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let st = q.st;
+    var width = 3.0 * es.styles[st].zoom;
+    var style = W_NONE;
+    var color = s_color_own(es, st);
+    let fs = fs_for(es, st);
+    let names = [[atom(es, "column-rule"), atom(es, "column-rule-width")], [atom(es, "column-rule"), atom(es, "column-rule-style")], [atom(es, "column-rule"), atom(es, "column-rule-color")]];
+    for k in 3 {
+        let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [names[k][0], names[k][1], atom_rule(es)], false, false);
+        if v < 0 || es.cvars[v].val < 0 { continue; }
+        let s = es.strs[es.cvars[v].val];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if k == 0 && (t.t == VT_DIM || t.t == VT_FUNC && css_is_math(es, t.s) || t.t == VT_NUM) { width = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
+            else if k == 0 && t.t == VT_IDENT && (t.s == W_THIN || t.s == W_THICK) { width = (if t.s == W_THIN { 1.0 } else { 5.0 }) * es.styles[st].zoom; }
+            else if k == 1 && t.t == VT_IDENT && (t.s == W_NONE || t.s == W_HIDDEN || t.s == W_SOLID || t.s == W_DASHED || t.s == W_DOTTED || t.s == W_DOUBLE || t.s == W_INSET || t.s == W_OUTSET) { style = t.s; }
+            else if k == 2 && t.t != VT_NUM && t.t != VT_DIM {
+                let cv = css_value(es, t, 'c');
+                if cv.k == CV_COLOR { color = cv.s; } else if cv.k == CV_STR { let cur = s_color_own(es, st); color = col_text(es, cv.s, cur, st); }
+            }
+        }
+        es.vt.resize(mark);
+    }
+    if style == W_NONE || style == W_HIDDEN || width <= 0.0 { return; }
+    let t = max(1.0, floor(width * es.p_s));
+    for i in q.cr..q.cr + q.cr_n {
+        let r = es.col_runs[i];
+        for k in 1..r.n {
+            let mid = q.ax + r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
+            let x0 = r0(dev_x(es, mid - width / 2.0));
+            draw_side(es, x0, r0(dev_y(es, q.ay + r.y)), x0 + t, r0(dev_y(es, q.ay + r.y + r.h)), style, color, 1.0, false);
+        }
+    }
+}
+fn atom_rule(es: Es&) -> i64 { return atom(es, "-webkit-column-rule"); }

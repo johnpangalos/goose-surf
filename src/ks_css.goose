@@ -152,6 +152,9 @@ fn ua_css(b: u8[>..]&) {
 
 fn css_init(es: Es&) {
     css_keywords(es);
+    for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
+    for w in [atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
     var id: i64 = 0;
@@ -3577,10 +3580,8 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             if es.decls.len == m {
                 // invalid now that it is known: as if unset
-                let u0 = es.units.len;
-                units_ascii(es, "unset");
+                let u0 = es.strs[W_UNSET].start;
                 css_decl(es, d.name, u0, u0 + 5, imp);
-                es.units.resize(u0);
             }
             for j in m..es.decls.len {
                 let e = es.decls[j];
@@ -3600,7 +3601,11 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
 fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     es.cvars.push(CssVar { name: name, val: text, next: es.styles[st].vars, lev: es.cur_key });
     es.styles[st].vars = es.cvars.len - 1;
-    if name == W_TRANSLATE || name == W_ROTATE || name == W_SCALE { es.styles[st].parts = true; }
+    let hit = es.keep_bits.get(name);
+    if hit {
+        let bits: i64 = hit;
+        if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else { es.styles[st].broken = true; }
+    }
 }
 // The last of the declarations named in `names` (a list) that were kept for
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or

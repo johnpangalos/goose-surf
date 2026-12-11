@@ -302,7 +302,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -354,12 +354,21 @@ struct LBox {
     tf: i64 = -1,             // the innermost transform it sits in
     known: i64 = 0,           // 1 a height known before its contents, 2 not
     pct: bool = false,        // has percentages of a height that is not known
+    ln: i64 = 0, ln_n: i64 = 0,       // its lines on es.col_lines, in columns
+    sl: i64 = 0, sl_n: i64 = 0,       // what it's cut into, on es.slices
+    cr: i64 = 0, cr_n: i64 = 0,       // its columns, on es.col_runs
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
     stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+// A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
+struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
+struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
+struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
+// A piece of a box, from its corner: what is `off` down of the `all` there is.
+struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
 struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
@@ -697,6 +706,9 @@ root struct Es {
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],
+    col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
+    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: f64[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
+    keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
     items: LItem[>..] = [],
     // see ks_bidi

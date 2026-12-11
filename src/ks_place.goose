@@ -1046,6 +1046,11 @@ fn node_rects(es: Es&, n: i64) {
         return;
     }
     let mark = es.rect_out.len;
+    if x.sl_n > 0 {
+        for i in x.sl..x.sl + x.sl_n { let s = es.slices[i]; es.rect_out.push(x.ax + s.x - es.doc_sx); es.rect_out.push(x.ay + s.y - es.doc_sy); es.rect_out.push(s.w); es.rect_out.push(s.h); }
+        rects_out(es, b, mark);
+        return;
+    }
     es.rect_out.push(x.ax - es.doc_sx);
     es.rect_out.push(x.ay - es.doc_sy);
     es.rect_out.push(x.w);
