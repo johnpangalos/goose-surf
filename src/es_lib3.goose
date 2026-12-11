@@ -716,7 +716,9 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             var recv = a0;
             if argc > 3 { recv = arg(es, ab, argc, 3); }
             let r = set_on(es, a0.r, key, a2, recv);
-            return v_bool(r), r;
+            let kept = !es.set_failed;
+            es.set_failed = false;
+            return v_bool(kept), r;
         },
         1112 => {
             if a1.k == VK_OBJ { es.objs[a0.r].proto = a1.r; }

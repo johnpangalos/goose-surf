@@ -23,7 +23,7 @@ for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; ret
     if (name === 'DOMQuad') return new cls(...l.map(p => { const [x, y, z, w] = p.map(Number); return { x, y, z, w }; }));
     return new cls(...l.map(Number));
   }];
-const clonesAs = v => (v[DOMEX] ? 'DOMException' : hasOwn(v, '_d') && v instanceof File ? 'File' : hasOwn(v, '_d') && v instanceof Blob ? 'Blob' : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : null);
+const clonesAs = v => (v[DOMEX] ? 'DOMException' : hasOwn(v, '_d') && v instanceof File ? 'File' : hasOwn(v, '_d') && v instanceof Blob ? 'Blob' : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
 // Whether an interface of the platform made an object.
 const isPlatform = v => { if (v === G) return true; for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) if (PLATFORM.has(p)) return true; return false; };
 

@@ -1214,7 +1214,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     let gl = es.strs[gap].len;
     let ind_len = es.jind.len;
     for i in gl { es.jind.push(es.units[es.strs[gap].start + i]); }
-    if is_array(es, v) {
+    if is_array(es, v) || (es.objs[v.r].cls == OC_PROXY && is_array(es, v_obj(es.objs[v.r].a))) {
         es.jout.push(91);
         let len, ok = len_of(es, v);
         if !ok { return false, false; }

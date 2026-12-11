@@ -4,6 +4,7 @@ import ks_dom;
 import ks_image;
 import ks_html;
 import ks_sel;
+import es_wasm_run;
 import os;
 
 fn host_init(es: Es&) { tags_init(es); }
@@ -146,6 +147,31 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "copyBitmap", 1538);
     web_fn(es, o, "colorName", 1523);
     web_fn(es, o, "randomBytes", 1524);
+    web_fn(es, o, "wasmModule", 1540);
+    web_fn(es, o, "wasmNames", 1541);
+    web_fn(es, o, "wasmBytes", 1542);
+    web_fn(es, o, "wasmInstance", 1543);
+    web_fn(es, o, "wasmLink", 1544);
+    web_fn(es, o, "wasmStart", 1545);
+    web_fn(es, o, "wasmThing", 1546);
+    web_fn(es, o, "wasmFunc", 1547);
+    web_fn(es, o, "wasmFuncOf", 1548);
+    web_fn(es, o, "wasmFuncObject", 1549);
+    web_fn(es, o, "wasmCall", 1550);
+    web_fn(es, o, "wasmGlobal", 1551);
+    web_fn(es, o, "wasmGlobalGet", 1552);
+    web_fn(es, o, "wasmGlobalSet", 1553);
+    web_fn(es, o, "wasmTable", 1554);
+    web_fn(es, o, "wasmTableDo", 1555);
+    web_fn(es, o, "wasmInfo", 1556);
+    web_fn(es, o, "wasmMemory", 1557);
+    web_fn(es, o, "wasmBuffer", 1558);
+    web_fn(es, o, "wasmMemoryGrow", 1559);
+    web_fn(es, o, "wasmTag", 1560);
+    web_fn(es, o, "wasmException", 1561);
+    web_fn(es, o, "wasmExceptionOf", 1562);
+    web_fn(es, o, "wasmExceptionGet", 1563);
+    web_fn(es, o, "wasmHooks", 1564);
     web_fn(es, o, "place", 1513);
     web_fn(es, o, "embedder", 1514);
 }
@@ -472,6 +498,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_int(-1), true;
     }
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
+    if id >= 1540 { return native_wasm(es, id, ab, argc); }
     if id >= 1530 { return cv_native(es, id, ab, argc); }
     if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);

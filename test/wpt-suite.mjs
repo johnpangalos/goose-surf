@@ -1,6 +1,6 @@
 // Runs the web-platform-tests upstream Kitesurf curates, with upstream's own
 // runner, and compares the result with what upstream records for itself.
-//   node test/wpt-suite.mjs [--list] [path prefix or substring...]
+//   node test/wpt-suite.mjs [--list] [--passing] [--groups] [path prefix or substring...]
 // WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
 import { spawn } from 'node:child_process';
@@ -25,7 +25,6 @@ const tests = json(join(upstream, 'tests/wpt-tests.json'))
 // The order spreads slow neighbours over the lanes and is the same every time.
 const spread = tests.map((t, i) => [(i * 7919) % 10007, t]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
 const out = mkdtempSync(join(tmpdir(), 'ks-wpt-'));
-writeFileSync(join(out, 'tests.json'), JSON.stringify(spread));
 // Every result is measured, so what upstream fails must not shorten a test.
 writeFileSync(join(out, 'expectations.json'), '{}');
 
@@ -42,15 +41,22 @@ for (let i = 0; i < Math.min(lanes, spread.length); i++) {
   hosts.push(host);
   endpoints.push('--ws', /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0]);
 }
-const report = join(out, 'report.json');
-const run = spawn(process.execPath, [join(upstream, 'scripts/wpt-exec.mjs'), ...endpoints, '-j', String(hosts.length), '--tests-file', join(out, 'tests.json'), '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
-  ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], { stdio: ['ignore', flag('--verbose') ? 'inherit' : 'ignore', 'inherit'] });
-await new Promise(f => run.once('exit', f));
+// Tests that ask for https get it, though upstream's own run does without.
+const rows = [];
+for (const [base, list] of [['http://web-platform.test:8000', spread.filter(t => !t.includes('.https.'))], ['https://web-platform.test:8443', spread.filter(t => t.includes('.https.'))]]) {
+  if (!list.length) continue;
+  const report = join(out, 'report.json');
+  writeFileSync(join(out, 'tests.json'), JSON.stringify(list));
+  const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), join(upstream, 'scripts/wpt-exec.mjs'), ...endpoints, '--base', base, '-j', String(hosts.length), '--tests-file', join(out, 'tests.json'), '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
+    ...(process.env.ONCE ? ['--no-rerun-crashes'] : []),
+    ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], { stdio: ['ignore', flag('--verbose') ? 'inherit' : 'ignore', 'inherit'], env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
+  await new Promise(f => run.once('exit', f));
+  const raw = json(report);
+  rows.push(...(Array.isArray(raw) ? raw : raw.results));
+}
 for (const h of hosts) h.kill();
 if (server) process.kill(-server.pid);
 
-const raw = json(report);
-const rows = Array.isArray(raw) ? raw : raw.results;
 const results = {}, groups = {};
 let both = 0, missing = [], extra = 0, neither = 0;
 for (const r of rows) {

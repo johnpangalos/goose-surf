@@ -39,6 +39,7 @@ class ArrayBuffer {
     n = toIndex(n, 'length');
     living(this, 'resize');
     if (n > max) throw new RangeError("ArrayBuffer.prototype.resize: Invalid length parameter");
+    if ($.bufferInfo(this, 3)) return $.resizeMemory(this, n);
     $.bufferResize(this, n);
   }
   transfer(n) { bufferOf(this, false, 'transfer'); return moveBuffer(this, n === undefined ? undefined : toIndex(n, 'length'), false, 'ArrayBuffer.prototype.transfer'); }
@@ -76,6 +77,7 @@ class SharedArrayBuffer {
     if (max < 0) throw new TypeError('Method SharedArrayBuffer.prototype.grow called on incompatible receiver');
     n = toIndex(n, 'length');
     if (n > max || n < $.bufferLength(this)) throw new RangeError('SharedArrayBuffer.prototype.grow: Invalid length parameter');
+    if ($.bufferInfo(this, 3)) return $.resizeMemory(this, n);
     $.bufferResize(this, n);
   }
   slice(a, b) {

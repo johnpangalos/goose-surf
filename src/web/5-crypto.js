@@ -51,7 +51,9 @@ const part = (v, k) => {
   return typeof v === 'bigint' || typeof v === 'symbol' ? str(v) : v;
 };
 const keyFor = v => { if (!v || !v[KEY]) throw new TypeError("parameter is not of type 'CryptoKey'."); return { k: v[KEY].id }; };
-const bytesFor = v => { const b = v instanceof Blob ? null : bytesOf(v); if (b === null) throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'."); return { b }; };
+// Bytes are copied once everything else has been read.
+const bytesFor = v => { if (v === null || typeof v !== 'object' || !(isBuffer(v) || G.ArrayBuffer.isView(v))) throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'."); return () => ({ b: bytesOf(v) }); };
+const lengthFor = v => { if (v === undefined || v === null) return null; v = Math.trunc(Number(v)); if (!(v >= 0 && v <= 4294967295)) throw new TypeError("Value is outside the 'unsigned long' value range."); return v; };
 const usagesFor = v => { if (v === null || typeof v !== 'object' || typeof v[Symbol.iterator] !== 'function') throw new TypeError('The provided value cannot be converted to a sequence.'); return [...v].map(u => { u = str(u); if (!/^(encrypt|decrypt|sign|verify|deriveKey|deriveBits|wrapKey|unwrapKey|encapsulateKey|encapsulateBits|decapsulateKey|decapsulateBits)$/.test(u)) throw new TypeError(`The provided value '${u}' is not a valid enum value of type KeyUsage.`); return u; }); };
 const formatFor = v => { v = str(v); if (!/^(raw|pkcs8|spki|jwk|raw-public|raw-seed|raw-secret)$/.test(v)) throw new TypeError(`The provided value '${v}' is not a valid enum value of type KeyFormat.`); return v; };
 const dataFor = (format, v) => {
@@ -61,7 +63,7 @@ const dataFor = (format, v) => {
 };
 const SUBTLE = {
   encrypt: [algorithmFor, keyFor, bytesFor], decrypt: [algorithmFor, keyFor, bytesFor], sign: [algorithmFor, keyFor, bytesFor], verify: [algorithmFor, keyFor, bytesFor, bytesFor], digest: [algorithmFor, bytesFor],
-  generateKey: [algorithmFor, v => !!v, usagesFor], deriveKey: [algorithmFor, keyFor, algorithmFor, v => !!v, usagesFor], deriveBits: [algorithmFor, keyFor, v => (v === undefined || v === null ? null : toULong(v))],
+  generateKey: [algorithmFor, v => !!v, usagesFor], deriveKey: [algorithmFor, keyFor, algorithmFor, v => !!v, usagesFor], deriveBits: [algorithmFor, keyFor, lengthFor],
   importKey: [formatFor, (v, l) => dataFor(str(l[0]), v), algorithmFor, v => !!v, usagesFor], exportKey: [formatFor, keyFor], wrapKey: [formatFor, keyFor, keyFor, algorithmFor], unwrapKey: [formatFor, bytesFor, keyFor, algorithmFor, algorithmFor, v => !!v, usagesFor],
 };
 const cryptoResult = v => {
@@ -78,7 +80,7 @@ for (const [name, kinds] of Object.entries(SUBTLE)) {
     try {
       if (!(this instanceof SubtleCrypto)) throw new TypeError('Illegal invocation');
       if (l.length < least) throw new TypeError(`Failed to execute '${name}' on 'SubtleCrypto': ${least} arguments required, but only ${l.length} present.`);
-      const args = kinds.map((k, i) => k(l[i], l));
+      const args = kinds.map((k, i) => k(l[i], l)).map(v => (typeof v === 'function' ? v() : v));
       return K.hostAsk('crypto', { method: name, args }).then(r => {
         if (r.error) throw r.error === 'TypeError' ? new TypeError(r.message) : makeError(r.error, r.message);
         return cryptoResult(r.value);

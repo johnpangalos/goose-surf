@@ -599,7 +599,98 @@ root struct Es {
     zout: u8[>..] = [],
     zhash: i64[>..] = [],
     root_box: i64 = -1,
+    // WebAssembly: what the modules say
+    w_src: u8[>..] = [],
+    w_pos: i64 = 0,
+    w_end: i64 = 0,
+    w_bad: bool = false,
+    w_msg: u8[>..] = [],
+    w_types: WType[>..] = [],
+    w_pool: i64[>..] = [],
+    w_groups: dictionary<i64, i64> = dictionary<i64, i64> {},
+    w_key: u8[>..] = [],
+    w_mods: WMod[>..] = [],
+    w_tix: i64[>..] = [],
+    w_imps: WName[>..] = [],
+    w_exps: WName[>..] = [],
+    w_ftypes: i64[>..] = [],
+    w_refs: i64[>..] = [],
+    w_mtabs: WLim[>..] = [],
+    w_mmems: WLim[>..] = [],
+    w_mglobs: WGlob[>..] = [],
+    w_mtags: i64[>..] = [],
+    w_melems: WElem[>..] = [],
+    w_inits: i64[>..] = [],
+    w_mdatas: WData[>..] = [],
+    w_customs: WName[>..] = [],
+    w_codes: WCode[>..] = [],
+    w_code: i64[>..] = [],
+    w_tries: WTry[>..] = [],
+    w_cmax: i64 = 64,
+    // the function being read
+    v_t: i64[>..] = [],
+    v_c: WCtl[>..] = [],
+    v_l: i64[>..] = [],
+    v_ls: i64[>..] = [],
+    v_li: i64[>..] = [],
+    v_lt: i64[>..] = [],
+    v_h: i64 = 0,
+    v_max: i64 = 0,
+    v_const: bool = false,
+    v_rs: i64 = 0,
+    v_rn: i64 = 0,
+    // what there is while they run
+    w_insts: WInst[>..] = [],
+    w_links: i64[>..] = [],
+    w_fns: WFn[>..] = [],
+    w_fn_of: dictionary<i64, i64> = dictionary<i64, i64> {},
+    w_tabs: WTab[>..] = [],
+    w_te: u64[>..] = [],
+    w_mems: WMem[>..] = [],
+    w_globs: WGlo[>..] = [],
+    w_tags: i64[>..] = [],
+    w_objs: WObj[>..] = [],
+    w_od: u64[>..] = [],
+    w_obj_of: dictionary<i64, i64> = dictionary<i64, i64> {},
+    w_exns: WExn[>..] = [],
+    w_exn_of: dictionary<i64, i64> = dictionary<i64, i64> {},
+    w_hosts: Val[>..] = [],
+    w_host_of: dictionary<u64, i64> = dictionary<u64, i64> {},
+    w_st: u64[>..] = [],
+    w_sp: i64 = 0,
+    w_fr: WFrame[>..] = [],
+    w_fp: i64 = 0,
+    w_thrown: i64 = -1,
+    w_hooks: Val[>..] = [],   // functions of scripts: a trap's error, a function, an exception, a list
 }
+// WebAssembly, see es_wasm. Types of values are numbers: 1 i32, 2 i64, 3 f32,
+// 4 f64, 5 v128, 6 and 7 the packed i8 and i16, and 16 + 2 * heap type + (1
+// when null may be one) for references; heap types from 16 on are numbers of
+// w_types, plus 16. Types are the same exactly when their numbers are.
+struct WType { kind: i64 = 0, fin: bool = true, sup: i64 = -1, start: i64 = 0, np: i64 = 0, nr: i64 = 0 }
+struct WLim { t: i64 = 0, lo: u64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, init: i64 = -1 }
+struct WGlob { t: i64 = 0, mutable: bool = false, init: i64 = -1 }
+struct WElem { t: i64 = 0, mode: i64 = 0, tab: i64 = 0, at: i64 = -1, start: i64 = 0, n: i64 = 0 }
+struct WData { mode: i64 = 0, mem: i64 = 0, at: i64 = -1, start: i64 = 0, n: i64 = 0 }
+struct WName { m: i64 = -1, n: i64 = -1, kind: i64 = 0, idx: i64 = 0 }
+struct WCode { pc: i64 = 0, ty: i64 = 0, ps: i64 = 0, rs: i64 = 0, ls: i64 = 0, max: i64 = 0, t0: i64 = 0, t1: i64 = 0 }
+struct WTry { from: i64 = 0, to: i64 = 0, at: i64 = 0, n: i64 = 0 }
+struct WMod {
+    types: i64 = 0, ntypes: i64 = 0, imps: i64 = 0, nimps: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, ifuncs: i64 = 0,
+    tabs: i64 = 0, ntabs: i64 = 0, itabs: i64 = 0, mems: i64 = 0, nmems: i64 = 0, imems: i64 = 0, globs: i64 = 0, nglobs: i64 = 0, iglobs: i64 = 0,
+    tags: i64 = 0, ntags: i64 = 0, itags: i64 = 0, exps: i64 = 0, nexps: i64 = 0, start: i64 = -1, elems: i64 = 0, nelems: i64 = 0,
+    datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
+}
+struct WInst { mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
+struct WFn { ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
+struct WMem { start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
+struct WGlo { t: i64 = 0, mutable: bool = false, lo: u64 = 0, hi: u64 = 0 }
+struct WObj { t: i64 = 0, start: i64 = 0, n: i64 = 0, js: i64 = -1 }
+struct WExn { tag: i64 = 0, start: i64 = 0, n: i64 = 0, js: Val = Val {}, has: bool = false }
+struct WFrame { pc: i64 = 0, base: i64 = 0, inst: i64 = 0, code: i64 = 0 }
+struct WCtl { op: i64 = 0, ps: i64 = 0, pn: i64 = 0, rs: i64 = 0, rn: i64 = 0, h: i64 = 0, sh: i64 = 0, dead: bool = false, patch: i64 = -1, alt: i64 = -1, pc: i64 = 0, trail: i64 = 0, clauses: i64 = 0, nclauses: i64 = 0 }
+
 // A CDP call waiting for a promise.
 struct Await { id: i64, by_value: bool, group: i64, world: i64 = 0 }
 
