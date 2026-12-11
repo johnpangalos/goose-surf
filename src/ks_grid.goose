@@ -470,10 +470,14 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
         var hi = 0.0;
         if rows { lo = es.boxes[b].h; hi = lo; }
         else {
+            let known = grid_known(es, s, g, cross);
+            let ih = es.ih;
+            es.ih = known;
             let a, z = intrinsic(es, b);
+            es.ih = ih;
             lo = a;
             hi = z;
-            let w = grid_ratio_width(es, b, grid_known(es, s, g, cross));
+            let w = grid_ratio_width(es, b, known);
             if w >= 0.0 { lo = w; hi = w; }
         }
         let x = es.boxes[b];
@@ -866,6 +870,10 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64) -> f64 {
     if fills && !autos && (x.anon || s_kw(es, x.st, X_WIDTH) == W_AUTO || width_prop(es, c, X_WIDTH, aw) < 0.0 && width_keyword(es, c, avail) < 0.0) { return clamp_w(es, c, avail, aw); }
     return fit_width(es, c, aw, avail);
 }
+// Is an item stretched across its column?
+fn grid_fills(es: Es&, b: i64, c: i64) -> bool {
+    return self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT);
+}
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
     let px = es.boxes[b].bl + es.boxes[b].pl;
@@ -892,9 +900,11 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         box_edges(es, g.box, aw);
         // rows of a known size are there for percentages
         let known = grid_known(es, s, g, rgap);
+        let ih = es.ih;
+        es.ih = known;
         var w = grid_item_width(es, b, g.box, aw);
-        let js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
-        if js != W_STRETCH { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
+        es.ih = ih;
+        if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
         lay(es, g.box, w, -1.0, known);
     }
     grid_shims(es, b, gm, rt);
@@ -936,11 +946,12 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         var al = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
         var js = self_align(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
         let keeps = grid_keeps(es, g.box);
-        let auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO || height_prop(es, g.box, X_HEIGHT, ah) < 0.0;
+        var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
+        if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }
         if auto_h && (al == W_STRETCH || al == W_NORMAL && !keeps) && !ta && !ba {
             let want = clamp_h(es, g.box, ah - x.mt - x.mb, ah);
             var w = x.w;
-            if keeps && js != W_STRETCH && s_auto(es, x.st, X_WIDTH) {
+            if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {
                 let r = aspect_of(es, g.box);
                 if r > 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = want * r; } else { w = max(0.0, want - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }
             }
@@ -948,10 +959,10 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.boxes[g.box].known = 1;
         } else if !x.anon && (s_pct(es, x.st, X_HEIGHT) || s_pct(es, x.st, X_MIN_HEIGHT) || s_pct(es, x.st, X_MAX_HEIGHT)) {
             var w = x.w;
-            if x.kind == BX_REPL && s_auto(es, x.st, X_WIDTH) {
+            if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) && !s_auto(es, x.st, X_HEIGHT) {
                 let h = clamp_h(es, g.box, height_prop(es, g.box, X_HEIGHT, ah), ah);
                 let r = aspect_of(es, g.box);
-                if r > 0.0 && h >= 0.0 { w = clamp_w(es, g.box, max(0.0, h - vedge(es, g.box)) * r + hedge(es, g.box), aw); }
+                if r > 0.0 && h >= 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = h * r; } else { w = max(0.0, h - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }
             }
             lay(es, g.box, w, -1.0, ah);
         }
@@ -1027,18 +1038,29 @@ fn grid_baseline(es: Es&, b: i64, s: GridS) {
 fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
     let x = es.boxes[b];
     let rtl = is_rtl(es, b);
-    var c = x.first;
-    while c >= 0 {
+    let mark = es.gstack.len;
+    es.gstack.push(x.first);
+    let holds = !x.anon && (positioned(es, b) || holds_fixed(es, b));
+    while es.gstack.len > mark {
+        let c = es.gstack[es.gstack.len - 1];
+        es.gstack.resize(es.gstack.len - 1);
+        if c < 0 { continue; }
+        es.gstack.push(es.boxes[c].next);
+        // whatever else it is the containing block of is in there too
+        if holds && es.boxes[c].kind != BX_TEXT && (es.boxes[c].anon || !positioned(es, c)) { es.gstack.push(es.boxes[c].first); }
         if es.boxes[c].out >= 3 {
-            es.boxes[c].sux = x.bl + x.pl;
-            es.boxes[c].suy = x.bt + x.pt;
+            let child = es.boxes[c].parent == b;
+            if child {
+                es.boxes[c].sux = x.bl + x.pl;
+                es.boxes[c].suy = x.bt + x.pt;
+            }
             if !es.boxes[c].anon {
                 let st = es.boxes[c].st;
                 let l, r = grid_abs_axis(es, st, s, true);
                 let t, d = grid_abs_axis(es, st, s, false);
                 if l > -0.5e9 || r > -0.5e9 || t > -0.5e9 || d > -0.5e9 {
                     // offsets into the padding box; a side left out is its edge
-                    var a = GAbs { l: 0.0, r: 0.0, t: 0.0, d: 0.0, col: l > -0.5e9 || r > -0.5e9, row: t > -0.5e9 || d > -0.5e9 };
+                    var a = GAbs { l: 0.0, r: 0.0, t: 0.0, d: 0.0, col: l > -0.5e9 || r > -0.5e9, row: t > -0.5e9 || d > -0.5e9, box: b };
                     if rtl {
                         if l > -0.5e9 { a.r = x.pr + l; }
                         if r > -0.5e9 { a.l = x.pl + cw - r; }
@@ -1054,7 +1076,6 @@ fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
                 }
             }
         }
-        c = es.boxes[c].next;
     }
 }
 // Where an absolutely positioned child's area starts and ends along an axis
@@ -1083,10 +1104,12 @@ fn grid_abs_axis(es: Es&, st: i64, s: GridS, col: bool) -> f64, f64 {
     var hi = -1.0e9;
     if a != GRID_ANY {
         let i = a + off;
+        if i == 0 && all == 0 { lo = 0.0; }
         if i >= 0 && i <= all && all > 0 { if i < all { lo = es.gt[t0 + i].pos; } else { lo = es.gt[t0 + all - 1].pos + es.gt[t0 + all - 1].base; } }
     }
     if z != GRID_ANY {
         let i = z + off;
+        if i == 0 && all == 0 { hi = 0.0; }
         if i >= 0 && i <= all && all > 0 { if i > 0 { hi = es.gt[t0 + i - 1].pos + es.gt[t0 + i - 1].base; } else { hi = es.gt[t0].pos; } }
     }
     return lo, hi;
@@ -1325,9 +1348,10 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let rt = es.gt.len;
     for r in nr {
         var h = 0.0;
+        var given: i64 = 0;
         let row = es.gocc[rm + r];
-        if !es.boxes[row].anon { let st2 = es.boxes[row].st; if !s_auto(es, st2, X_HEIGHT) && !s_pct(es, st2, X_HEIGHT) { h = s_len(es, st2, X_HEIGHT, 0.0); } }
-        es.gt.push(GTrack { mink: 0, minv: 0.0, maxk: 0, maxv: 0.0, base: h });
+        if !es.boxes[row].anon { let st2 = es.boxes[row].st; if !s_auto(es, st2, X_HEIGHT) && !s_pct(es, st2, X_HEIGHT) { h = s_len(es, st2, X_HEIGHT, 0.0); given = 1; } }
+        es.gt.push(GTrack { mink: given, minv: 0.0, maxk: 0, maxv: 0.0, base: h });
     }
     for i in gm..ge {
         let g = es.gi[i];
@@ -1356,8 +1380,20 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     if nr == 0 { total = top; }
     for r in nr { total += es.gt[rt + r].base; }
     if ch > total && nr > 0 {
-        let extra = (ch - total) / (nr as f64);
-        for r in nr { es.gt[rt + r].base += extra; }
+        // to the rows of no given height, by how high they are
+        for i in gm..ge {
+            let g = es.gi[i];
+            if g.rs == 1 && height_prop(es, g.box, X_HEIGHT, -1.0) >= 0.0 { es.gt[rt + g.r].mink = 1; }
+        }
+        var n_open: i64 = 0;
+        var sum = 0.0;
+        for r in nr { if es.gt[rt + r].mink == 0 { n_open += 1; sum += es.gt[rt + r].base; } }
+        if n_open == 0 { for r in nr { es.gt[rt + r].mink = 0; sum += es.gt[rt + r].base; } n_open = nr; }
+        for r in nr {
+            if es.gt[rt + r].mink != 0 { continue; }
+            if sum > 0.0 { es.gt[rt + r].base += (ch - total) * es.gt[rt + r].base / sum; }
+            else { es.gt[rt + r].base += (ch - total) / (n_open as f64); }
+        }
         total = ch;
     }
     var y = top + vs;

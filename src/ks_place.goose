@@ -556,7 +556,7 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
     let own = es.boxes[c];
     var acol = false;
     var arow = false;
-    if !fixed && cb >= 0 && own.parent == cb && own.garea >= 0 {
+    if !fixed && cb >= 0 && own.garea >= 0 && es.gabs[own.garea].box == cb {
         // in its area of a grid
         let a = es.gabs[own.garea];
         acol = a.col;
@@ -601,9 +601,11 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
         var avail = cw - m;
         if !la { avail -= l; }
         if !ra { avail -= r; }
+        es.ih = ch;
         if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); if static_rtl(es, c) { avail = max(0.0, ox + x.sux - x0 - m); } }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else { w = fit_width(es, c, cw, avail); }
+        es.ih = -1.0;
     }
     lay(es, c, w, h, ch);
     h = es.boxes[c].h;

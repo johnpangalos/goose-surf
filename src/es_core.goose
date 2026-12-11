@@ -317,7 +317,7 @@ struct LBox {
     bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
     ax: f64 = 0.0, ay: f64 = 0.0,
-    imin: f64 = -1.0, imax: f64 = -1.0,
+    imin: f64 = -1.0, imax: f64 = -1.0, imh: f64 = -1.0,
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
     f0: i64 = 0, fn_: i64 = 0,
     sw: f64 = 0.0, sh: f64 = 0.0,     // scrollable overflow size
@@ -357,7 +357,7 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { at: i64, rat: i64, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
-struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = false }
+struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = false, box: i64 = -1 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
@@ -634,7 +634,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],

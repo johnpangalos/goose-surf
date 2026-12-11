@@ -287,6 +287,16 @@ fn blank_text(es: const Es&, b: i64) -> bool {
     for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
     return true;
 }
+// Is this text, and the text after it, nothing but white space?
+fn white_run(es: const Es&, b0: i64) -> bool {
+    var b = b0;
+    while b >= 0 && es.boxes[b].kind == BX_TEXT {
+        let s = es.strs[es.boxes[b].txt];
+        for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
+        b = es.boxes[b].next;
+    }
+    return true;
+}
 // Does an inline box hold a block-level box somewhere?
 recursive fn holds_block(es: const Es&, b: i64) -> bool {
     var c = es.boxes[b].first;
@@ -364,7 +374,7 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
         if mode == 0 { wrap = x.out == 0 && x.inl || x.out != 0 && run >= 0; }
         else { wrap = x.out == 0 && x.kind == BX_TEXT; }
         if !wrap { run = -1; box_append(es, b, c); c = nx; continue; }
-        if run < 0 && blank_text(es, c) { c = nx; continue; }
+        if run < 0 && (blank_text(es, c) || mode == 1 && white_run(es, c) && white_run(es, nx)) { c = nx; continue; }
         if run < 0 {
             run = box_new(es, b, -1, es.boxes[b].st, BX_BLOCK);
             es.boxes[run].anon = true;
@@ -571,7 +581,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, cbw - x.ml - x.mr); }
     if w < 0.0 && x.kind == BX_REPL { w = replaced_width(es, b, cbw); }
-    if w < 0.0 { w = ratio_width(es, b, -1.0); }
+    if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 && x.kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - x.ml - x.mr)); }
     let auto_w = w < 0.0;
     if auto_w { w = cbw - x.ml - x.mr; }
@@ -604,7 +614,7 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, avail); }
     if w < 0.0 && es.boxes[b].kind == BX_REPL { w = replaced_width(es, b, cbw); }
-    if w < 0.0 { w = ratio_width(es, b, -1.0); }
+    if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, avail)); }
     return clamp_w(es, b, w, cbw);
 }
@@ -745,9 +755,9 @@ fn aspect_of(es: Es&, b: i64) -> f64 {
 fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let w = width_prop(es, b, X_WIDTH, cbw);
     if w >= 0.0 { return w; }
-    let h = height_prop(es, b, X_HEIGHT, -1.0);
+    let h = height_prop(es, b, X_HEIGHT, es.ih);
     let r = aspect_of(es, b);
-    if h >= 0.0 && r > 0.0 { return (h - vedge(es, b)) * r + hedge(es, b); }
+    if h >= 0.0 && r > 0.0 { return max(0.0, clamp_h(es, b, h, es.ih) - vedge(es, b)) * r + hedge(es, b); }
     // with a ratio but no size of its own, an svg takes the width there is
     if r > 0.0 && cbw >= 0.0 && es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 { return max(0.0, cbw - es.boxes[b].ml - es.boxes[b].mr); }
     let nw, nh = natural_size(es, b);
@@ -765,23 +775,33 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
 
 // Min-content and max-content border-box widths.
 recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
-    if es.boxes[b].imin >= 0.0 { return es.boxes[b].imin, es.boxes[b].imax; }
+    if es.boxes[b].imin >= 0.0 && es.boxes[b].imh == es.ih { return es.boxes[b].imin, es.boxes[b].imax; }
+    let ih = es.ih;
     if es.boxes[b].pl == 0.0 && es.boxes[b].ml == 0.0 { box_edges(es, b, 0.0); }
     var lo = 0.0;
     var hi = 0.0;
     let e = hedge(es, b);
     var fixed = width_prop(es, b, X_WIDTH, -1.0);
-    if fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, -1.0); }
+    if fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
     if fixed >= 0.0 { lo = fixed; hi = fixed; }
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;
-        if !es.boxes[b].anon && s_pct(es, es.boxes[b].st, X_WIDTH) { lo = e; }
+        if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) { lo = e; }
     }
     else {
+        if !es.boxes[b].anon {
+            let h = height_prop(es, b, X_HEIGHT, ih);
+            if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else { es.ih = -1.0; }
+        }
         let a, z = intrinsic_content(es, b);
+        es.ih = ih;
         lo = a + e;
         hi = z + e;
+        if !es.boxes[b].anon {
+            let k = s_kw(es, es.boxes[b].st, X_WIDTH);
+            if k == W_MIN_CONTENT { hi = lo; } else if k == W_MAX_CONTENT { lo = hi; }
+        }
     }
     // min/max-width in pixels
     if !es.boxes[b].anon {
@@ -790,6 +810,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         let mn = width_prop(es, b, X_MIN_WIDTH, -1.0);
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
     }
+    es.boxes[b].imh = ih;
     es.boxes[b].imin = lo;
     es.boxes[b].imax = max(lo, hi);
     return lo, max(lo, hi);
@@ -808,7 +829,7 @@ recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
         for i in mark..es.items.len {
             let it = es.items[i];
             if it.k == IT_BR { lo = max(lo, seg); hi = max(hi, line); seg = 0.0; line = 0.0; continue; }
-            if it.k == IT_FLOAT { lo = max(lo, it.m); line += it.w; continue; }
+            if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line); line = 0.0; } line += it.w; continue; }
             if it.k == IT_ABS { continue; }
             if it.k == IT_SPACE { line += it.w; if it.wrap { lo = max(lo, seg); seg = 0.0; } else { seg += it.w; } continue; }
             if it.k == IT_ATOM { if it.wrap { lo = max(lo, seg); lo = max(lo, it.m); seg = 0.0; } else { seg += it.m; } line += it.w; continue; }
@@ -843,7 +864,7 @@ recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
                 if n > 0 { hi += gap; if !wrap { lo += gap; } }
                 n += 1;
             }
-            else if out_ > 0 { fl_lo = max(fl_lo, a + m); fl_hi += z + m; }
+            else if out_ > 0 { fl_lo = max(fl_lo, a + m); if clears(es, c) { hi = max(hi, fl_hi); fl_hi = 0.0; } fl_hi += z + m; }
             else { lo = max(lo, a + m); hi = max(hi, z + m); }
         }
         c = es.boxes[c].next;
@@ -960,12 +981,15 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let oy = es.bfc_y;
     if bfc { es.fl_mark = es.floats.len; es.bfc_x = 0.0; es.bfc_y = 0.0; }
     es.boxes[b].mbo = es.boxes[b].mb;
+    let ih = es.ih;
+    es.ih = ch;
     var content = 0.0;
     if x0.kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
+    es.ih = ih;
     // a marker beside nothing still has its line
     if content == 0.0 && x0.marker >= 0 && x0.kind == BX_BLOCK { content = line_height(es, x0.st); }
     if bfc {
