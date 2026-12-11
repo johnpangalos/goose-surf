@@ -748,7 +748,8 @@ fn svg_view_in(es: Es&, n: i64, w: f64, h: f64) -> bool {
     let k = svg_four(es, n, "viewBox", v[..]);
     es.svg_w = w; es.svg_h = h;
     if k != 4 { return true; }
-    if v[2] <= 0.0 || v[3] <= 0.0 { return false; }
+    if v[2] < 0.0 || v[3] < 0.0 { return true; }
+    if v[2] == 0.0 || v[3] == 0.0 { return false; }
     let sx, sy, ox, oy = svg_fit(es, n, v[2], v[3], w, h);
     pm_mul(es, sx, 0.0, 0.0, sy, ox - v[0] * sx, oy - v[1] * sy);
     es.svg_w = v[2]; es.svg_h = v[3];

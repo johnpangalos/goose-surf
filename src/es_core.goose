@@ -267,7 +267,7 @@ struct Realm {
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
-    quirks: bool = true,
+    quirks: bool = true, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
@@ -308,6 +308,7 @@ struct Style { node: i64, parent: i64, fabs: bool = false, was_inline: bool = fa
 struct Face {
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
+    avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
@@ -339,6 +340,7 @@ struct LBox {
     clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
+    quirk_h: bool = false, // its height for percentages is of something further out
     marker: i64 = -1, mkind: i64 = 0, mst: i64 = -1, // the mark of a list item, and its style
     grid: i64 = -1,           // of es.ginfo, for a grid
     garea: i64 = -1,          // of es.gabs, for an absolutely positioned child of a grid
@@ -518,6 +520,7 @@ root struct Es {
     doc: i64 = -1,
     dom_ver: i64 = 0,
     focus: i64 = -1,
+    focus_seen: bool = false, // is it :focus-visible?
     hover: i64 = -1,
     protos: dictionary<i64, i64> = dictionary<i64, i64> {},
     sel: i64[>..] = [],
@@ -536,6 +539,7 @@ root struct Es {
     hp_scripting: bool = true,
     hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1,
     doc_quirks: bool = true,
+    doc_limited: bool = false, // the document's doctype is nearly one for quirks mode
     tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_attrs: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -632,7 +636,7 @@ root struct Es {
     frame_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of the rule in keyframes
     hints: CssHint[>..] = [],      // presentational hints of the element being styled
     sel_ns: i64[>..] = [],      // the prefixes declared in the sheet being read, and their namespaces
-    sel_ns_any: i64 = -1, sel_ns_open: bool = false,
+    sel_anchor: i64 = -1, sel_ns_any: i64 = -1, sel_ns_open: bool = false,
     imp_props: i64[>..] = [],      // properties an !important declaration sets on it
     cur_imp: bool = false,
     cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
@@ -693,7 +697,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    gstack: i64[>..] = [], ih: f64 = -1.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],

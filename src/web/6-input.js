@@ -45,7 +45,9 @@ K.reveal = (n, o) => {
 
 // ------------------------------------------------------------------ focus
 K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden'; if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null; return ['button', 'select', 'textarea', 'iframe', 'summary'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false'); };
-const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && $.rects(n).length > 0 && $.style(n, 'visibility') === 'visible';
+// Does it have a box, or, if its display is contents, does what it's in?
+const focusShown = n => { while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
+const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -54,6 +56,8 @@ K.focus = (n, o) => {
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
   if (n && !focusable(n)) return;
   if (old === n) return;
+  // shown to have it, unless it was a mouse that gave it to what isn't typed in
+  const seen = !!n && (o && o.focusVisible !== undefined ? !!o.focusVisible : isEditable(n) || n.isContentEditable || !!K.keyed || (!(o && o.mouse) && (!K.moused || (!!old && $.matches(old, ':focus-visible')))));
   if (old) {
     commitChange(old);
     $.focus(null);
@@ -62,7 +66,7 @@ K.focus = (n, o) => {
     if ($.focus() !== null && $.focus() !== n) return;
   }
   if (!n) return;
-  $.focus(n);
+  $.focus(n, seen);
   if (K.inFrame || K.frameCount()) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
   if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true });
@@ -362,7 +366,19 @@ const defaultKey = p => {
     return;
   }
   if (n && $.name(n) === 'input' && n.type === 'radio' && MOVE[k]) { const g = radioGroup(n).filter(r => !$.disabled(r)), i = g.indexOf(n), to = g[(i + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : g.length - 1)) % g.length]; if (to && to !== n) { K.focus(to); to.click(); } return; }
-  if (n && $.name(n) === 'input' && (n.type === 'range' || n.type === 'number') && (k === 'ArrowUp' || k === 'ArrowDown')) { const step = parseFloat($.attr(n, 'step')) || 1, old = n.value; let v = (+old || 0) + (k === 'ArrowUp' ? step : -step); const lo = parseFloat($.attr(n, 'min')), hi = parseFloat($.attr(n, 'max')); if (v < lo) v = lo; if (v > hi) v = hi; n.value = String(v); if (n.value !== old) toggleInput(n); return; }
+  if (n && $.name(n) === 'input' && n.type === 'range' && (MOVE[k] || k === 'PageUp' || k === 'PageDown')) {
+    const old = n.value, lo = minOf(n), hi = Math.max(lo, maxOf(n)), any = lc($.attr(n, 'step') || '') === 'any', back = $.style(n, 'direction') === 'rtl';
+    if (k === 'Home' || k === 'End') n.value = String(k === 'Home' ? lo : hi);
+    else {
+      const up = k === 'ArrowUp' || k === 'PageUp' || k === (back ? 'ArrowLeft' : 'ArrowRight');
+      let by = any ? (hi - lo) / 100 : parseFloat($.attr(n, 'step')) || 1;
+      if (k === 'PageUp' || k === 'PageDown') by = Math.max(by, (hi - lo) / 10);
+      n.value = String(Math.max(lo, Math.min(hi, Number(n.value) + (up ? by : -by))));
+    }
+    if (n.value !== old) toggleInput(n);
+    return;
+  }
+  if (n && $.name(n) === 'input' && n.type === 'number' && (k === 'ArrowUp' || k === 'ArrowDown')) { const step = parseFloat($.attr(n, 'step')) || 1, old = n.value; let v = (+old || 0) + (k === 'ArrowUp' ? step : -step); const lo = parseFloat($.attr(n, 'min')), hi = parseFloat($.attr(n, 'max')); if (v < lo) v = lo; if (v > hi) v = hi; n.value = String(v); if (n.value !== old) toggleInput(n); return; }
   const rich = n && !isEditable(n) && MOVE[k] && (richHost(n) || (theSelection.anchorNode && K.richHost(theSelection.anchorNode)));
   if (rich) {
     if (!selRange0()) return;
@@ -395,6 +411,7 @@ let spaced = null;
 // Whether the page kept the last key that went down from being typed.
 let held = false;
 K.key = p => {
+  if (!/^(Shift|Control|Alt|Meta)$/.test(p.key)) K.keyed = true;
   const init = keyInit(p);
   if (p.type === 'char') { if (p.text && !held) charKey(p, p.text); return; }
   if (p.type === 'keyUp') {
@@ -496,7 +513,57 @@ const wordAt = (n, o) => {
   while (z < s.length && kind(s[z]) === k) z++;
   return [a, z];
 };
+// A list of options or a slider being worked with the mouse.
+let working = null;
+const isList = n => $.name(n) === 'select' && $.ns(n) === 0 && (n.multiple || n.size > 1);
+const chosen = n => optionsOf(n).map(o => (selectedOptions(n).includes(o) ? 1 : 0)).join('');
+const grabList = (n, t, p) => {
+  const o = $.closest($.kind(t) === 1 ? t : $.parent(t), 'option');
+  if (!o || $.disabled(o)) return;
+  const l = optionsOf(n), i = l.indexOf(o), from = n[LAST] === undefined ? i : n[LAST];
+  working = { list: n, was: chosen(n), at: i, keep: l.map(x => x.selected), only: !(n.multiple && p.modifiers & 6) };
+  if (n.multiple && p.modifiers & 8) { working.at = from; }
+  else {
+    hide(n, LAST, i);
+    if (n.multiple && p.modifiers & 6) { o.selected = !o.selected; working.keep[i] = o.selected; working.put = o.selected; return; }
+  }
+  dragList(t);
+};
+const dragList = t => {
+  const n = working.list, o = $.closest($.kind(t) === 1 ? t : $.parent(t), 'option');
+  if (!o || selectOf(o) !== n || $.disabled(o)) return;
+  const l = optionsOf(n), i = l.indexOf(o);
+  if (!n.multiple) { if (!o.selected) o.selected = true; return; }
+  const a = Math.min(i, working.at), z = Math.max(i, working.at);
+  l.forEach((x, k) => { const on = $.disabled(x) ? x.selected : k >= a && k <= z ? working.only || working.put : working.only ? false : working.keep[k]; if (x.selected !== on) x.selected = on; });
+};
+const LAST = $.symbol('the option last pressed');
+const slide = p => {
+  const n = working.slider, r = n.getBoundingClientRect(), w = r.width - 16;
+  let f = w > 0 ? (p.x - working.off - r.x - 8) / w : 0;
+  if ($.style(n, 'direction') === 'rtl') f = 1 - f;
+  const lo = minOf(n), hi = Math.max(lo, maxOf(n)), old = n.value;
+  n.value = String(lo + Math.max(0, Math.min(1, f)) * (hi - lo));
+  if (n.value !== old) fireSimple(n, 'input', true);
+};
+const grabSlider = (n, p) => {
+  const r = n.getBoundingClientRect(), lo = minOf(n), hi = Math.max(lo, maxOf(n));
+  let f = hi > lo ? (Number(n.value) - lo) / (hi - lo) : 0;
+  if ($.style(n, 'direction') === 'rtl') f = 1 - f;
+  const off = p.x - (r.x + 8 + f * (r.width - 16));
+  working = { slider: n, was: n.value, off: Math.abs(off) <= 8 ? off : 0 };
+  if (!working.off) slide(p);
+};
+const letGo = () => {
+  const w = working;
+  working = null;
+  if (!w) return;
+  if (w.slider) { if (w.slider.value !== w.was) fireSimple(w.slider, 'change', true); }
+  else if (chosen(w.list) !== w.was) toggleInput(w.list);
+};
 const press = (t, f, p, n) => {
+  if (f && !$.disabled(f) && isList(f)) { grabList(f, t, p); return; }
+  if (f && !$.disabled(f) && $.name(f) === 'input' && f.type === 'range') { grabSlider(f, p); return; }
   selecting = null;
   if (n > 1 && dragged) n = 1;
   dragged = false;
@@ -567,7 +634,7 @@ const scrollFrom = (t, dx, dy) => {
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
 };
 K.mouse = p => {
-  const t = K.hitTest(p.x, p.y) || document.documentElement;
+  const t = (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y) || document.documentElement;
   if (p.type === 'mouseMoved') {
     if (dragging) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; }
     if (downAt && (p.buttons & 1) && Math.abs(p.x - downAt.x) + Math.abs(p.y - downAt.y) > 3 && !downAt.tried) {
@@ -579,11 +646,13 @@ K.mouse = p => {
     hover(t, p);
     const at = up.find(n => $.connected(n)) || document.documentElement;
     fire(at, pointer('pointermove', p)); if (!quiet) fire(at, new MouseEvent('mousemove', mouseInit(p)));
-    if (selecting && (p.buttons & 1)) dragSelect(t, p);
+    if (working && (p.buttons & 1)) { if (working.slider) slide(p); else dragList(t); }
+    else if (selecting && (p.buttons & 1)) dragSelect(t, p);
   } else if (p.type === 'mousePressed') {
     hover(t, p);
     const n = p.clickCount || 1;
     downAt = { t, x: p.x, y: p.y };
+    K.keyed = false; K.moused = true;
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
@@ -591,7 +660,7 @@ K.mouse = p => {
       let f = t;
       while (f && !($.kind(f) === 1 && focusable(f))) f = $.kind(f) === 11 ? $.hostOf(f) : $.parent(f);
       const lab = !f && $.closest(t, 'label');
-      if (!lab) K.focus(f || null);
+      if (!lab) K.focus(f || null, { mouse: true });
       const { button } = mouseInit(p);
       if (button === 0) press(t, f, p, n);
       else if (button < 3 && f && !isEditable(f) && richHost(f) && (!selRange0() || selRange0().collapsed || p.modifiers & 8)) press(t, f, p, 1);
@@ -603,6 +672,7 @@ K.mouse = p => {
     selecting = null;
     hover(t, p);
     fire(t, pointer('pointerup', p)); lightUp(t, p); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    letGo();
     quiet = false;
     const d = downAt;
     downAt = null;

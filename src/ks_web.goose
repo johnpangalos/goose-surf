@@ -25,7 +25,7 @@ fn show_realm(es: Es&, r: i64) {
     es.shown = r;
     if es.web_fonts.len > 0 { es.face_of.clear(); }
     es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
-    es.realms[o].quirks = es.doc_quirks; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
+    es.realms[o].quirks = es.doc_quirks; es.realms[o].limited = es.doc_limited; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
     es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
     es.realms[o].sx = es.doc_sx; es.realms[o].sy = es.doc_sy;
     // its parser's stacks make room
@@ -38,7 +38,7 @@ fn show_realm(es: Es&, r: i64) {
     es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_tmodes.clear();
     let n = es.realms[r];
     es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
-    es.doc_quirks = n.quirks; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
+    es.doc_quirks = n.quirks; es.doc_limited = n.limited; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
     es.mobile = n.mobile; es.print = n.print; es.dark = n.dark; es.reduced = n.reduced;
     es.doc_sx = n.sx; es.doc_sy = n.sy;
     es.h = n.h;
@@ -642,7 +642,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if t < 0 { return v_undef(), false; }
         return v_obj(module_value(es, t)), true;
     }
-    if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; return v_undef(), true; }
+    if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return v_str(utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
     if id == 1446 { // feed(html, final): the script to run next, or null
@@ -774,6 +774,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, n), true;
     }
     if id == 1435 {
+        if a1.k == VK_BOOL { es.focus_seen = a1.n != 0.0; }
         if a0.k == VK_NULL { es.focus = -1; dom_touch(es); }
         else if a0.k == VK_OBJ { es.focus = node_of(es, a0); dom_touch(es); }
         if es.focus >= 0 && !node_connected(es, es.focus) { es.focus = -1; }

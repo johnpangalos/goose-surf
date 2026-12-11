@@ -31,6 +31,7 @@ const ident = (text, p, re) => {
 };
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 const tokenize = text => {
+  if (/[\0\ud800-\udfff]/.test(text)) text = text.replace(/\0/g, '\ufffd').toWellFormed();
   let p = 0;
   const n = text.length;
   const read = close => {

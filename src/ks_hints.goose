@@ -2,7 +2,7 @@
 import ks_css;
 
 // Which elements have any, and how they're read.
-const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 frameset:20";
+const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 select:28 frameset:20";
 
 fn hint_kind(es: Es&, nm: i64) -> i64 {
     if es.hint_tags.count == 0 {
@@ -334,6 +334,16 @@ fn hints_of(es: Es&, n: i64) {
         if says(es, a, "left") { say(es, "clear:left;"); }
         else if says(es, a, "right") { say(es, "clear:right;"); }
         else if says(es, a, "all") || says(es, a, "both") { say(es, "clear:both;"); }
+    }
+    else if k == 28 {
+        let rows = list_rows(es, n);
+        if rows > 0 {
+            say(es, "display:inline-block;overflow-x:hidden;overflow-y:scroll;vertical-align:text-bottom;background-color:field;height:calc((1.2em + 1px) * ");
+            var t: u8[>..] = [];
+            push_int(t, rows);
+            say(es, t[..]);
+            say(es, " + 2px);");
+        }
     }
     else if k == 26 { if at(es, n, "wrap") >= 0 { say(es, "white-space:pre-wrap;"); } }
     else if k == 27 {

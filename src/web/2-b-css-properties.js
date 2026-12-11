@@ -145,7 +145,7 @@ animation-range-end ~ <range-edge># ~ normal
 animation-timeline ~ <timeline># ~ auto
 animation-timing-function ~ <easing># ~ ease
 app-region ~ none | drag | no-drag ~ none
-appearance ~ none | auto | base-select | searchfield | textarea | checkbox | radio | menulist | listbox | meter | progress-bar | button | textfield | menulist-button | push-button | slider-horizontal | square-button ~ none
+appearance ~ none | auto | base-select | searchfield | textarea | checkbox | radio | menulist | listbox | meter | progress-bar | button | textfield | menulist-button ~ none
 aspect-ratio ~ auto || <ratio> ~ auto
 backdrop-filter ~ none | <filter-list> ~ none
 backface-visibility ~ visible | hidden ~ visible

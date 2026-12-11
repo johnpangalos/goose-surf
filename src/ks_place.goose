@@ -610,14 +610,16 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     var rtl = false;
     if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
     let own_rtl = is_rtl(es, c);
+    // an image keeps to its own size; what a form is made of doesn't
+    let whole = x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER || x.ctl == CT_CHECK || x.ctl == CT_RADIO);
     let ratio = x.kind != BX_REPL && aspect_of(es, c) > 0.0;
     var w = width_prop(es, c, X_WIDTH, cw);
     let auto_w = w < 0.0 && width_keyword(es, c, cw) < 0.0;
     var h = height_prop(es, c, X_HEIGHT, ch);
     let auto_h = h < 0.0;
     if !auto_h { h = clamp_h(es, c, h, ch); }
-    else if !ta && !ba && x.kind != BX_REPL && x.kind != BX_TABLE && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
-    if auto_w && !la && !ra && x.kind != BX_REPL && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
+    else if !ta && !ba && !whole && x.kind != BX_TABLE && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
+    if auto_w && !la && !ra && !whole && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
         let k = aspect_of(es, c);
         if border_sized(es, c) { w = h * k; } else { w = (h - vedge(es, c)) * k + hedge(es, c); }

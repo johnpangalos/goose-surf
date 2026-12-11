@@ -566,6 +566,8 @@ fn cnt_marker(es: Es&, st: i64) -> i64 {
         if v.s == W_DISC { es.mark_kind = 1; }
         if v.s == W_CIRCLE { es.mark_kind = 2; }
         if v.s == W_SQUARE { es.mark_kind = 3; }
+        if v.k == CV_KW && str_eq_ascii(es, v.s, "disclosure-closed") { es.mark_kind = 4; }
+        if v.k == CV_KW && str_eq_ascii(es, v.s, "disclosure-open") { es.mark_kind = 5; }
     }
     let li = cnt_list_item(es);
     let at = cnt_find(es, li, 0);

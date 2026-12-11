@@ -630,6 +630,7 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     if left_open { s.tl = 0.0; s.bl = 0.0; s.tlv = 0.0; s.blv = 0.0; }
     if right_open { s.tr = 0.0; s.br = 0.0; s.trv = 0.0; s.brv = 0.0; }
     draw_shadow(es, st, s, false);
+    if native_look(es, b) { draw_native(es, b, s); draw_outline(es, st, s); return; }
     if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
     if sv(es, st, X_BOX_SHADOW).k == CV_STR { let n = shape_inset(s, 0.0, r0(q.bt * es.p_s), r0(q.br * es.p_s), r0(q.bb * es.p_s), r0(q.bl * es.p_s)); draw_shadow(es, st, n, true); }
     // borders
@@ -654,6 +655,80 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
             if dr > 0.0 { draw_side(es, s.x1 - dr, s.y0 + dt, s.x1, s.y1 - db, kr, cr, 1.0, false); }
         }
     }
+    draw_outline(es, st, s);
+}
+// Does a control look as the browser makes it, not having been given a border
+// or a background of its own?
+fn native_look(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    if q.node < 0 || q.anon || es.nodes[q.node].ns != 0 { return false; }
+    let nm = es.nodes[q.node].name;
+    let btn = nm == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR);
+    if !btn && nm != A_SELECT && !(q.kind == BX_REPL && (q.ctl == CT_TEXT || q.ctl == CT_AREA)) { return false; }
+    if s_kw(es, q.st, X_APPEARANCE) == W_NONE { return false; }
+    var wide = 2.0;
+    if nm == A_SELECT || q.ctl == CT_COLOR || q.ctl == CT_AREA { wide = 1.0; }
+    if q.bt != wide || q.br != wide || q.bb != wide || q.bl != wide { return false; }
+    let style = s_kw(es, q.st, X_BORDER_TOP_STYLE);
+    if wide == 1.0 && style != W_SOLID || wide == 2.0 && btn && style != W_OUTSET || wide == 2.0 && !btn && style != W_INSET { return false; }
+    for i in 4 {
+        if s_kw(es, q.st, X_BORDER_TOP_STYLE + i) != style { return false; }
+        let c = s_color(es, q.st, X_BORDER_TOP_COLOR + i);
+        if c != GREY && !(btn && c == 0x000000FF) && c / 256 != 0x767676 { return false; }
+        let r = sv(es, q.st, X_BORDER_TOP_LEFT_RADIUS + i);
+        if r.k != CV_LEN || r.a != 0.0 || r.b != 0.0 { return false; }
+    }
+    if sv(es, q.st, X_BACKGROUND_IMAGE).k == CV_STR { return false; }
+    let g = s_color(es, q.st, X_BACKGROUND_COLOR);
+    if btn || nm == A_SELECT && q.kind == BX_REPL { return g / 256 == 0xEFEFEF; }
+    return g == WHITE || g / 256 == 0xEFEFEF && g % 256 < 255;
+}
+fn draw_native(es: Es&, b: i64, s: const Shape&) {
+    let q = es.boxes[b];
+    let off = node_disabled(es, q.node);
+    var line = GREY;
+    var face = WHITE;
+    if off { line = 0xD0D0D0FF; face = 0xF8F8F8FF; }
+    let z = max(1.0, es.p_s);
+    if es.nodes[q.node].name == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR) {
+        if !off {
+            face = 0xEFEFEFFF;
+            if es.hover >= 0 && node_contains(es, q.node, es.hover) { face = 0xE5E5E5FF; line = 0x4F4F4FFF; }
+        }
+        native_face(es, s, 2.0 * es.p_s, z, face, line);
+        return;
+    }
+    if !off && es.hover >= 0 && node_contains(es, q.node, es.hover) && q.kind == BX_REPL { line = 0x4F4F4FFF; }
+    fill_rect(es, s.x0 + z, s.y0, s.x1 - z, s.y1, line, 1.0);
+    fill_rect(es, s.x0, s.y0 + z, s.x0 + z, s.y1 - z, line, 1.0);
+    fill_rect(es, s.x1 - z, s.y0 + z, s.x1, s.y1 - z, line, 1.0);
+    fill_rect(es, s.x0 + z, s.y0 + z, s.x1 - z, s.y1 - z, face, 1.0);
+}
+// A face with a line around it and round corners.
+fn native_face(es: Es&, s: const Shape&, r: f64, z: f64, face: i64, line: i64) {
+    let o = Shape { x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1, tl: r, tr: r, br: r, bl: r };
+    let k = max(0.0, r - z);
+    let i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: k, tr: k, br: k, bl: k };
+    fill_shape(es, i, face, 1.0);
+    fill_ring(es, o, i, line, 1.0);
+}
+// The track of a slider or a progress bar, `part` of it filled.
+fn draw_track(es: Es&, s: const Shape&, part: f64, face: i64, full: i64) {
+    let r = (s.y1 - s.y0) / 2.0;
+    let o = Shape { x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1, tl: r, tr: r, br: r, bl: r };
+    fill_shape(es, o, face, 1.0);
+    if part > 0.0 {
+        var e = o;
+        e.x1 = min(s.x1, s.x0 + part);
+        if e.x1 < s.x1 { e.tr = 0.0; e.br = 0.0; }
+        fill_shape(es, e, full, 1.0);
+    }
+    let z = max(1.0, es.p_s);
+    let k = max(0.0, r - z);
+    let i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: k, tr: k, br: k, bl: k };
+    fill_ring(es, o, i, 0x76767680, 1.0);
+}
+fn draw_outline(es: Es&, st: i64, s: const Shape&) {
     let ow = s_px(es, st, X_OUTLINE_WIDTH) * es.p_s;
     if ow > 0.0 && s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
         let off = s_px(es, st, X_OUTLINE_OFFSET) * es.p_s;
@@ -779,26 +854,33 @@ fn draw_control(es: Es&, b: i64) {
     let color = s_color_own(es, st);
     let x = q.ax + q.bl + q.pl;
     let w = q.w - hedge(es, b);
+    let bare = s_kw(es, st, X_APPEARANCE) == W_NONE;
+    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE { return; }
     if q.ctl == CT_CHECK || q.ctl == CT_RADIO {
         let on = (es.nodes[n].state & NS_CHECKED) != 0;
         let s0 = box_shape(es, b, q.ax, q.ay, q.w, q.h);
         var r = 2.5 * es.p_s;
         if q.ctl == CT_RADIO { r = (s0.x1 - s0.x0) / 2.0; }
         let s = Shape { x0: s0.x0, y0: s0.y0, x1: s0.x1, y1: s0.y1, tl: r, tr: r, br: r, bl: r };
-        if node_disabled(es, n) { fill_shape(es, s, 0xD3D3D3FF, 1.0); return; }
+        let off = node_disabled(es, n);
+        var line = GREY;
+        var full = BLUE;
+        var blank = WHITE;
+        var tick = WHITE;
+        if off { line = 0xD1D1D1FF; full = 0xD1D1D1FF; blank = 0xF8F8F8FF; tick = 0xEDEDEDFF; }
         if !on {
-            fill_shape(es, s, GREY, 1.0);
+            fill_shape(es, s, line, 1.0);
             let i = Shape { x0: s.x0 + 1.0, y0: s.y0 + 1.0, x1: s.x1 - 1.0, y1: s.y1 - 1.0, tl: max(0.0, r - 1.0), tr: max(0.0, r - 1.0), br: max(0.0, r - 1.0), bl: max(0.0, r - 1.0) };
-            fill_shape(es, i, WHITE, 1.0);
+            fill_shape(es, i, blank, 1.0);
             return;
         }
-        fill_shape(es, s, BLUE, 1.0);
+        fill_shape(es, s, full, 1.0);
         let d = s.x1 - s.x0;
         if q.ctl == CT_RADIO {
             let cx = (s.x0 + s.x1) / 2.0;
             let cy = (s.y0 + s.y1) / 2.0;
-            fill_circle(es, cx, cy, d / 2.0 - 1.0, WHITE, 1.0);
-            fill_circle(es, cx, cy, d / 2.0 - 3.0, BLUE, 1.0);
+            fill_circle(es, cx, cy, d / 2.0 - 1.0, blank, 1.0);
+            fill_circle(es, cx, cy, d / 2.0 - 3.0, full, 1.0);
         } else {
             // a tick, as dots along two strokes
             for k in 24 {
@@ -806,7 +888,7 @@ fn draw_control(es: Es&, b: i64) {
                 var px = 0.22 + t * 0.6;
                 var py = 0.52 + (px - 0.22) * 1.0;
                 if px > 0.42 { py = 0.72 - (px - 0.42) * 1.15; }
-                fill_circle(es, s.x0 + px * d, s.y0 + py * d, d * 0.075, WHITE, 1.0);
+                fill_circle(es, s.x0 + px * d, s.y0 + py * d, d * 0.075, tick, 1.0);
             }
         }
         return;
@@ -814,7 +896,8 @@ fn draw_control(es: Es&, b: i64) {
     if q.ctl == CT_TEXT || q.ctl == CT_AREA {
         var v = control_value(es, n);
         var c = color;
-        if es.strs[v].len == 0 { let ph = attr_get(es, n, A_PLACEHOLDER); if ph < 0 { return; } v = ph; c = 0x757575FF; }
+        if q.ctl == CT_TEXT && date_kind(es, n) > 0 { if !bare { draw_picker(es, b, date_kind(es, n), color); } v = date_text(es, date_kind(es, n), v); }
+        else if es.strs[v].len == 0 { let ph = attr_get(es, n, A_PLACEHOLDER); if ph < 0 { draw_grip(es, b); return; } v = ph; c = 0x757575FF; }
         else if input_type_is(es, n, "password") && q.ctl == CT_TEXT {
             let u0 = es.units.len;
             for i in es.strs[v].len { es.units.push(0x2022 as u16); }
@@ -848,14 +931,31 @@ fn draw_control(es: Es&, b: i64) {
             s = next;
         }
         es.ltext.resize(lo);
+        draw_grip(es, b);
         return;
     }
     if q.ctl == CT_SELECT {
         let o = select_shown(es, n);
-        if o >= 0 { let t = option_text(es, o); draw_string(es, st, t, x, q.ay + q.b0, color, 1.0); }
-        let cx = dev_x(es, q.ax + q.w - 10.0);
-        let cy = dev_y(es, q.ay + q.h / 2.0);
-        for k in 4 { let t = (k as f64) * es.p_s; fill_rect(es, cx - 4.0 * es.p_s + t, cy - 2.0 * es.p_s + t, cx + 4.0 * es.p_s - t, cy - 1.0 * es.p_s + t, color, 1.0); }
+        var ink = color;
+        if node_disabled(es, n) && native_look(es, b) { ink = 0xA7A7A7FF; }
+        if o >= 0 {
+            let t = option_text(es, o);
+            set_clip(es, clip_with(es, q.clip, x, q.ay, x + w, q.ay + q.h));
+            var at = x;
+            if !bare { at += 4.0; }
+            if is_rtl(es, b) { at = x + w - text_advance(es, st, t); if !bare { at -= 4.0; } }
+            draw_string(es, st, t, at, q.ay + q.b0, ink, 1.0);
+            set_clip(es, q.clip);
+        }
+        if bare { return; }
+        var cx = q.ax + q.w - 9.0;
+        if is_rtl(es, b) { cx = q.ax + 9.0; }
+        let cy = q.ay + q.h / 2.0;
+        let from = path_start(es);
+        path_move(es, cx - 3.5, cy - 3.414); path_line(es, cx, cy + 0.086); path_line(es, cx + 3.5, cy - 3.414);
+        path_line(es, cx + 4.914, cy - 2.0); path_line(es, cx, cy + 2.914); path_line(es, cx - 4.914, cy - 2.0);
+        path_close(es);
+        fill_path(es, from, ink, dev_x(es, cx - 5.0), dev_y(es, cy - 5.0), 10.0 * es.p_s);
         return;
     }
     if q.ctl == CT_BUTTON {
@@ -869,25 +969,156 @@ fn draw_control(es: Es&, b: i64) {
         es.ltext.resize(lo);
         return;
     }
-    if q.ctl == CT_FILE { draw_string(es, st, atom(es, "Choose File  No file chosen"), x, q.ay + q.b0, color, 1.0); return; }
-    if q.ctl == CT_PROGRESS {
-        let s = box_shape(es, b, q.ax, q.ay, q.w, q.h);
-        fill_rect(es, s.x0, s.y0, s.x1, s.y1, 0xEFEFEFFF, 1.0);
-        let v = attr_num(es, n, A_VALUE_ATTR, 0.0);
-        if attr_get(es, n, A_VALUE_ATTR) >= 0 {
-            var mn = 0.0;
-            if str_eq_ascii(es, es.nodes[n].name, "meter") { mn = attr_num(es, n, atom(es, "min"), 0.0); }
-            let mx = attr_num(es, n, atom(es, "max"), 1.0);
-            let f = max(0.0, min(1.0, (v - mn) / (mx - mn)));
-            if f == f { fill_rect(es, s.x0, s.y0, s.x0 + (s.x1 - s.x0) * f, s.y1, BLUE, 1.0); }
-        }
+    if q.ctl == CT_FILE {
+        let t = atom(es, "Choose File");
+        let tw = text_advance(es, st, t) + 16.0;
+        let s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, q.ay)), x1: r0(dev_x(es, x + tw)), y1: r0(dev_y(es, q.ay + q.h)) };
+        var face = 0xEFEFEFFF;
+        var line = GREY;
+        var ink = 0x000000FF;
+        if node_disabled(es, n) { face = 0xF8F8F8FF; line = 0xD0D0D0FF; ink = 0xA7A7A7FF; }
+        native_face(es, s, 2.0 * es.p_s, max(1.0, es.p_s), face, line);
+        draw_string(es, st, t, x + 8.0, q.ay + q.b0, ink, 1.0);
+        draw_string(es, st, atom(es, "No file chosen"), x + tw + 4.0, q.ay + q.b0, color, 1.0);
         return;
     }
-    if q.ctl == CT_RANGE {
-        let cy = q.ay + q.h / 2.0;
-        fill_rect(es, dev_x(es, q.ax), dev_y(es, cy - 2.0), dev_x(es, q.ax + q.w), dev_y(es, cy + 2.0), 0xCFCFCFFF, 1.0);
-        fill_circle(es, dev_x(es, q.ax + q.w / 2.0), dev_y(es, cy), 8.0 * es.p_s, BLUE, 1.0);
+    if q.ctl == CT_COLOR {
+        var v = control_value(es, n);
+        if es.strs[v].len == 0 { v = atom(es, "#000000"); }
+        let mark = es.vt.len;
+        let z = es.strs[v];
+        css_tokens(es, z.start, z.start + z.len);
+        var c = 0x000000FF;
+        if es.vt.len > mark { let k = css_value(es, es.vt[mark], 'c'); if k.k == CV_COLOR { c = k.s; } }
+        es.vt.resize(mark);
+        let i = Shape { x0: r0(dev_x(es, q.ax + 5.0)), y0: r0(dev_y(es, q.ay + 6.0)), x1: r0(dev_x(es, q.ax + q.w - 5.0)), y1: r0(dev_y(es, q.ay + q.h - 6.0)) };
+        if i.x1 <= i.x0 || i.y1 <= i.y0 { return; }
+        fill_shape(es, i, 0x777777FF, 1.0);
+        let o = shape_inset(i, 0.0, 1.0, 1.0, 1.0, 1.0);
+        fill_shape(es, o, c, 1.0);
+        return;
     }
+    if q.ctl == CT_PROGRESS || q.ctl == CT_RANGE {
+        let y0 = q.ay + (q.h - 8.0) / 2.0;
+        var s = Shape { x0: dev_x(es, q.ax), y0: r0(dev_y(es, y0)), x1: dev_x(es, q.ax + q.w), y1: r0(dev_y(es, y0 + 8.0)) };
+        let rtl = is_rtl(es, b);
+        let off = node_disabled(es, n);
+        if q.ctl == CT_PROGRESS && !str_eq_ascii(es, es.nodes[n].name, "meter") {
+            s.x0 = r0(s.x0); s.x1 = r0(s.x1);
+            let v = attr_num(es, n, A_VALUE_ATTR, 0.0);
+            let mx = attr_num(es, n, atom(es, "max"), 1.0);
+            let has = attr_get(es, n, A_VALUE_ATTR) >= 0;
+            var f = max(0.0, min(1.0, v / mx));
+            if !has || f != f { f = 0.2; }
+            draw_track(es, s, (s.x1 - s.x0) * f, 0xEFEFEFFF, BLUE);
+            return;
+        }
+        if q.ctl == CT_PROGRESS {
+            s.x0 = r0(s.x0); s.x1 = r0(s.x1);
+            let mn = attr_num(es, n, atom(es, "min"), 0.0);
+            let mx = max(mn, attr_num(es, n, atom(es, "max"), max(mn, 1.0)));
+            let v = max(mn, min(mx, attr_num(es, n, A_VALUE_ATTR, 0.0)));
+            let lo = max(mn, min(mx, attr_num(es, n, atom(es, "low"), mn)));
+            let hi = max(lo, min(mx, attr_num(es, n, atom(es, "high"), mx)));
+            let best = max(mn, min(mx, attr_num(es, n, atom(es, "optimum"), (mn + mx) / 2.0)));
+            // how far it is from where it's best
+            var mine: i64 = 1; var good: i64 = 1;
+            if v < lo { mine = 0; } else if v > hi { mine = 2; }
+            if best < lo { good = 0; } else if best > hi { good = 2; }
+            var c = 0x107C10FF;
+            if good == 1 && mine != 1 || good != 1 && mine == 1 { c = 0xFFB900FF; } else if mine != good { c = 0xD83B01FF; }
+            var f = 0.0;
+            if mx > mn { f = (v - mn) / (mx - mn); }
+            native_face(es, s, 4.0 * es.p_s, max(1.0, es.p_s), 0xEFEFEFFF, 0xCBCBCBFF);
+            let z = max(1.0, es.p_s);
+            var i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: 3.0 * es.p_s, tr: 3.0 * es.p_s, br: 3.0 * es.p_s, bl: 3.0 * es.p_s };
+            if f < 1.0 { i.x1 = i.x0 + (i.x1 - i.x0) * f; i.tr = 0.0; i.br = 0.0; }
+            if f > 0.0 { fill_shape(es, i, c, 1.0); }
+            return;
+        }
+        let mn = attr_num(es, n, atom(es, "min"), 0.0);
+        let mx = max(mn, attr_num(es, n, atom(es, "max"), 100.0));
+        let vs = es.strs[control_value(es, n)];
+        var v = units_to_num(es.units[vs.start..vs.start + vs.len]);
+        if vs.len == 0 || v != v { v = (mn + mx) / 2.0; }
+        var f = 0.0;
+        if mx > mn { f = max(0.0, min(1.0, (v - mn) / (mx - mn))); }
+        if rtl { f = 1.0 - f; }
+        let cx = q.ax + 8.0 + f * max(0.0, q.w - 16.0);
+        s.x0 = dev_x(es, q.ax + 1.0); s.x1 = dev_x(es, q.ax + q.w - 1.0);
+        var full = BLUE;
+        var face = 0xEFEFEFFF;
+        if off { full = 0xCBCBCBFF; face = 0xF8F8F8FF; }
+        draw_track(es, s, dev_x(es, cx) - s.x0, face, full);
+        fill_circle(es, dev_x(es, cx), dev_y(es, q.ay + q.h / 2.0), 8.0 * es.p_s, full, 1.0);
+    }
+}
+// The little calendar or clock at the end of a date or time.
+fn draw_picker(es: Es&, b: i64, kind: i64, color: i64) {
+    let q = es.boxes[b];
+    let z = es.p_s;
+    let y = r0(dev_y(es, q.ay + q.h / 2.0)) - z;
+    var x = r0(dev_x(es, q.ax + q.w - 11.0));
+    if is_rtl(es, b) { x = r0(dev_x(es, q.ax + 11.0)); }
+    if kind == 2 {
+        x -= z;
+        fill_circle(es, x, y + z, 6.0 * z, color, 1.0);
+        fill_circle(es, x, y + z, 4.7 * z, WHITE, 1.0);
+        fill_rect(es, x - z, y - 3.0 * z, x, y + 2.0 * z, color, 1.0);
+        fill_rect(es, x, y + z, x + 3.0 * z, y + 2.0 * z, color, 1.0);
+        return;
+    }
+    fill_rect(es, x - 5.0 * z, y - 4.0 * z, x + 5.0 * z, y + 6.0 * z, color, 1.0);
+    fill_rect(es, x - 3.0 * z, y - 6.0 * z, x - 2.0 * z, y - 4.0 * z, color, 1.0);
+    fill_rect(es, x + 2.0 * z, y - 6.0 * z, x + 3.0 * z, y - 4.0 * z, color, 1.0);
+    fill_rect(es, x - 4.0 * z, y - z, x + 4.0 * z, y + 5.0 * z, WHITE, 1.0);
+    fill_rect(es, x, y + z, x + 3.0 * z, y + 4.0 * z, color, 1.0);
+}
+// The corner a textarea is resized by.
+fn draw_grip(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    if q.ctl != CT_AREA || s_kw(es, q.st, X_RESIZE) == W_NONE { return; }
+    set_clip(es, q.clip);
+    let z = es.p_s;
+    let x = r0(dev_x(es, q.ax + q.w - q.br)) - 3.0 * z;
+    let y = r0(dev_y(es, q.ay + q.h - q.bb)) - 3.0 * z;
+    for k in 7 { let d = (k as f64) * z; fill_rect(es, x - d, y - 6.0 * z + d, x - d + z, y - 5.0 * z + d, 0x666666FF, 1.0); }
+    for k in 3 { let d = (k as f64) * z; fill_rect(es, x - d, y - 2.0 * z + d, x - d + z, y - z + d, 0x666666FF, 1.0); }
+}
+// A date or time as it's shown for editing.
+fn date_text(es: Es&, kind: i64, v: i64) -> i64 {
+    let s = es.strs[v];
+    let u0 = es.units.len;
+    if s.len == 0 {
+        if kind == 1 { return atom(es, "mm/dd/yyyy"); }
+        if kind == 2 { return atom(es, "--:-- --"); }
+        if kind == 3 { return atom(es, "--------- ----"); }
+        if kind == 4 { return atom(es, "Week --, ----"); }
+        return atom(es, "mm/dd/yyyy, --:-- --");
+    }
+    if (kind == 1 || kind == 5) && s.len >= 10 {
+        for i in 5..7 { es.units.push(es.units[s.start + i]); }
+        es.units.push('/' as u16);
+        for i in 8..10 { es.units.push(es.units[s.start + i]); }
+        es.units.push('/' as u16);
+        for i in 4 { es.units.push(es.units[s.start + i]); }
+        if kind == 1 { return str_from_tail(es, u0); }
+        es.units.push(',' as u16);
+        es.units.push(' ' as u16);
+    }
+    var t = s.start;
+    if kind == 5 { t += 11; }
+    if (kind == 2 || kind == 5) && t + 5 <= s.start + s.len {
+        let h = (es.units[t] as i64 - '0') * 10 + es.units[t + 1] as i64 - '0';
+        var h2 = h % 12;
+        if h2 == 0 { h2 = 12; }
+        es.units.push(('0' + h2 / 10) as u16);
+        es.units.push(('0' + h2 % 10) as u16);
+        for i in (t + 2)..(s.start + s.len) { es.units.push(es.units[i]); }
+        units_ascii(es, if h < 12 { " AM" } else { " PM" });
+        return str_from_tail(es, u0);
+    }
+    return v;
 }
 fn attr_num(es: Es&, n: i64, name: i64, d: f64) -> f64 {
     let a = attr_get(es, n, name);
@@ -937,26 +1168,67 @@ fn draw_marker(es: Es&, b: i64) {
         es.vt.resize(mark);
     }
     if q.mkind > 0 {
-        let asc = face_asc(es, face, fs);
-        let t = floor(asc * 2.0 / 3.0);
-        let w = floor((t + 1.0) / 2.0);
-        var x = q.ax - t - 8.0;
-        if rtl { x = q.ax + q.w + t + 8.0 - w; }
-        let top = y - asc + floor(3.0 * (asc - t) / 2.0);
-        let r = w / 2.0 * es.p_s;
-        let cx = dev_x(es, x) + r;
-        let cy = dev_y(es, top) + r;
-        if q.mkind == 3 { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, 1.0); return; }
-        if q.mkind == 1 { fill_circle(es, cx, cy, r, color, 1.0); return; }
-        let o = Shape { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, tl: r, tr: r, br: r, bl: r };
-        let i = Shape { x0: cx - r + 1.0, y0: cy - r + 1.0, x1: cx + r - 1.0, y1: cy + r - 1.0, tl: r - 1.0, tr: r - 1.0, br: r - 1.0, bl: r - 1.0 };
-        fill_ring(es, o, i, color, 1.0);
+        var x = q.ax - floor(face_asc(es, face, fs) * 2.0 / 3.0) - 8.0;
+        if q.mkind > 3 { x = q.ax - fs * 0.66 - 8.0; }
+        if rtl { x = 2.0 * q.ax + q.w - x; }
+        draw_mark(es, st, q.mkind, x, y, rtl);
         return;
     }
     let w = text_advance(es, st, q.marker);
     var x = q.ax - w;
     if rtl { x = q.ax + q.w; }
     draw_string(es, st, q.marker, x, y, color, 1.0);
+}
+// A disc, a circle, a square or a triangle before (after, from right to left)
+// x, at the baseline y.
+fn draw_mark(es: Es&, st: i64, kind: i64, x0: f64, y: f64, rtl: bool) {
+        let fs = s_fs(es, st);
+        let face = style_face(es, st);
+        let color = s_color_own(es, st);
+        let asc = face_asc(es, face, fs);
+        if kind > 3 {
+            let s = fs * 0.66;
+            var left = x0;
+            if rtl { left -= s; }
+            let from = path_start(es);
+            let top = y - s;
+            if kind == 5 { path_move(es, left, top + 0.07 * s); path_line(es, left + 0.5 * s, top + 0.93 * s); path_line(es, left + s, top + 0.07 * s); }
+            else if rtl { path_move(es, left + s, top); path_line(es, left + 0.14 * s, top + 0.5 * s); path_line(es, left + s, top + s); }
+            else { path_move(es, left, top); path_line(es, left + 0.86 * s, top + 0.5 * s); path_line(es, left, top + s); }
+            path_close(es);
+            fill_path(es, from, color, dev_x(es, left), dev_y(es, top), s * es.p_s);
+            return;
+        }
+        let t = floor(asc * 2.0 / 3.0);
+        let w = floor((t + 1.0) / 2.0);
+        var x = x0;
+        if rtl { x -= w; }
+        let top = y - asc + floor(3.0 * (asc - t) / 2.0);
+        let r = w / 2.0 * es.p_s;
+        let cx = dev_x(es, x) + r;
+        let cy = dev_y(es, top) + r;
+        if kind == 3 { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, 1.0); return; }
+        if kind == 1 { fill_circle(es, cx, cy, r, color, 1.0); return; }
+        let o = Shape { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, tl: r, tr: r, br: r, bl: r };
+        let i = Shape { x0: cx - r + 1.0, y0: cy - r + 1.0, x1: cx + r - 1.0, y1: cy + r - 1.0, tl: r - 1.0, tr: r - 1.0, br: r - 1.0, bl: r - 1.0 };
+        fill_ring(es, o, i, color, 1.0);
+}
+// Fills the path since `from`, which is in the size x size device pixels at x, y.
+fn fill_path(es: Es&, from: i64, color: i64, x: f64, y: f64, size: f64) {
+    let ox = floor(x) - 1.0;
+    let oy = floor(y) - 1.0;
+    let n = ceil_f(size) as! i64 + 3;
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    es.cv_num.resize(from);
+    let base = es.cv_cov.len;
+    cv_cover(es, ox, oy, n, n, false, false);
+    for j in n { for i in n {
+        let c = es.cv_cov[base + j * n + i];
+        let px = ox + i as f64;
+        let py = oy + j as f64;
+        if c > 0.0 { fill_rect(es, px, py, px + 1.0, py + 1.0, color, c); }
+    } }
+    es.cv_cov.resize(base);
 }
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
@@ -1236,6 +1508,14 @@ fn paint_item(es: Es&, d: DItem) {
         return;
     }
     let q = es.boxes[d.box];
+    if q.ctl == CT_MARK && q.kind == BX_REPL && !is_hidden(es, q.st) {
+        set_clip(es, q.clip);
+        let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
+        var x = q.ax;
+        if rtl { x += q.w; }
+        draw_mark(es, q.st, q.mkind, x, q.ay + q.h, rtl);
+        return;
+    }
     if q.anon || is_hidden(es, q.st) { return; }
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);

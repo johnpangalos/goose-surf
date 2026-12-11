@@ -34,7 +34,7 @@ const split = (text, each, nested) => {
       if (c === ':' && colon < 0 && !depth) colon = i;
       if (c === '{') {
         const e = blockEnd(text, i);
-        if (depth || (colon >= 0 && text.slice(s, colon).trim().startsWith('--'))) { i = e; continue; }
+        if (depth || (colon >= 0 && (text.slice(s, colon).trim().startsWith('--') || (text.slice(colon + 1, i).trim() === '' && /^\s*(;|$)/.test(text.slice(e + 1)))))) { i = e; continue; }
         if (nested) nested(text.slice(s, i), text.slice(i + 1, e));
         plain = false;
         break;
@@ -90,6 +90,7 @@ const shortText = (map, sh) => {
   }
   if (first.from) return first.from.p === sh.name ? first.from.text : '';
   if (wide) return wide === sh.longs.length && sh.longs.every(l => map.get(l).v === first.v) ? first.v : '';
+  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr)\(/i.test(map.get(l).v))) return '';
   return sh.text(l => map.get(l).v);
 };
 const get = (map, name) => {
@@ -423,15 +424,18 @@ const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(e
 const get = (el, name, pe, plain) => {
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);
-  if (!$.style(el, 'display', pe)) return name === 'content' && /^::?(before|after)$/.test(pe) && $.style(el, 'display', '') ? 'none' : '';
+  if (!$.style(el, 'display', pe)) return name === 'content' && /^(before|after)$/.test(pe) && $.style(el, 'display', '') ? 'none' : '';
   p = physical(p, el, pe);
   const sh = SHORTS.get(p);
   if (p === 'background-position') return position(el, pe);
   if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
   if (p === 'white-space' && native(p)) return $.style(el, p, pe);
-  if (p === 'white-space-collapse' || p === 'text-wrap-mode') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
+  if (p === 'text-wrap-mode') return /^(nowrap|pre)$/.test($.style(el, 'white-space', pe)) ? 'nowrap' : 'wrap';
+  if (p === 'white-space-collapse') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
   if (sh) {
     if (sh.longs.length > 100) return '';
+    if (p === 'outline' || /^border-(top|right|bottom|left|(block|inline)-(start|end))$/.test(p)) return ['width', 'style', 'color'].map(x => get(el, `${p}-${x}`, pe)).join(' ');
+    if (p === 'border' || p === 'border-block' || p === 'border-inline') { const l = (p === 'border' ? ['top', 'right', 'bottom', 'left'] : ['start', 'end']).map(x => get(el, p === 'border' ? `border-${x}` : `${p}-${x}`, pe)); return l.every(x => x === l[0]) ? l[0] : ''; }
     const v = {};
     if (p === 'text-decoration' && get(el, 'text-decoration-color', pe, true) === 'currentcolor') v['text-decoration-color'] = 'currentcolor';
     if (p === 'text-emphasis') return `${get(el, 'text-emphasis-style', pe)} ${get(el, 'text-emphasis-color', pe)}`;
@@ -440,11 +444,14 @@ const get = (el, name, pe, plain) => {
   if (!PROPS.has(p)) return '';
   if (/first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = /-(?:width|height)$/.test(p) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
+  if (p === 'caret-color' && !plain) { const v = kept(el, p, pe); return v === 'auto' ? $.style(el, 'color', pe) : finish(el, p, v, pe); }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (!plain && p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
   if (/^(?:fill|stroke|stop|flood)-opacity$|^stroke-miterlimit$|^r[xy]?$/.test(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
   if (p === 'outline-width') { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
+  if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
+  if (p === 'outline-offset') { const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px'; }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   if (p === 'transform' && !plain && raw.startsWith('matrix(')) { const t = $.computed(el, p, pe); if (/3d\(|rotate[xy]|translatez|scalez|perspective/i.test(t)) return solid(el, pe, t) || raw; }

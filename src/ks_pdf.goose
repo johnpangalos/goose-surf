@@ -97,6 +97,12 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         return;
     }
     let q = es.boxes[d.box];
+    if q.kind == BX_REPL && q.ctl == CT_MARK && !is_hidden(es, q.st) {
+        let u0 = es.units.len;
+        es.units.push(0x2022 as u16);
+        pdf_string(es, o, g, q.st, str_from_tail(es, u0), q.ax, q.ay + q.h, s_color_own(es, q.st), q.alpha);
+        return;
+    }
     if q.anon || is_hidden(es, q.st) { return; }
     pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg);
     if q.kind == BX_REPL && q.node >= 0 {

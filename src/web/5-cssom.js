@@ -25,6 +25,7 @@ const nth = T => {
   m = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(s);
   if (!m) return null;
   const a = m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : parseInt(m[1], 10), b = m[3] ? (m[2] === '-' ? -1 : 1) * parseInt(m[3], 10) : 0;
+  if (a === 0) return String(b) + of;
   return (a === 1 ? 'n' : a === -1 ? '-n' : a + 'n') + (b > 0 ? '+' + b : b < 0 ? b : '') + of;
 };
 // Reads a compound from T[i]: [text, next, whether a pseudo-element ended it].
@@ -110,6 +111,7 @@ const AFTER_PE = (pe, l) => {
   if (n === 'selection') return l === 'window-inactive';
   if (n === 'search-text') return l === 'current';
   if (/^scroll-(marker|button)/.test(n)) return /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|target-current|target-before|target-after)$/.test(l);
+  if (n === 'picker' && l === 'popover-open') return false;
   return /^(-webkit-.*|file-selector-button|placeholder|details-content|picker|picker-icon|checkmark|cue)$/.test(n) && /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|state|window-inactive|horizontal|vertical|is|where|not|past|future|popover-open|open)$/.test(l);
 };
 const pseudoClass = (c, o, pe) => {
@@ -348,7 +350,7 @@ tag(CSSNamespaceRule, 'CSSNamespaceRule');
 class CSSPropertyRule extends CSSRule { get name() { return this[RU].name; } get syntax() { return this[RU].get('syntax'); } get inherits() { return this[RU].get('inherits'); } get initialValue() { return this[RU].get('initial-value'); } }
 tag(CSSPropertyRule, 'CSSPropertyRule');
 class CSSCounterStyleRule extends CSSRule { get name() { return this[RU].name; } set name(v) { v = str(v); const t = CSSV.tokenize(v); if (t.length === 1 && t[0].t === 'i' && counterName(t[0])) { this[RU].name = t[0].v; ruleChanged(this); } } }
-for (const k of ['system', 'symbols', 'additive-symbols', 'negative', 'prefix', 'suffix', 'range', 'pad', 'speak-as', 'fallback']) { const p = k.replace(/-(.)/g, (m, c) => c.toUpperCase()); Object.defineProperty(CSSCounterStyleRule.prototype, p, { ...Object.getOwnPropertyDescriptor({ get [p]() { return this[RU].decls.get(k) || ''; }, set [p](v) { const d = this[RU]; const s = descriptor('counter-style', k, str(v)); if (s !== null) { d.decls.set(k, s); ruleChanged(this); } } }, p), enumerable: true }); }
+for (const k of ['system', 'symbols', 'additive-symbols', 'negative', 'prefix', 'suffix', 'range', 'pad', 'speak-as', 'fallback']) { const p = k.replace(/-(.)/g, (m, c) => c.toUpperCase()); Object.defineProperty(CSSCounterStyleRule.prototype, p, { ...Object.getOwnPropertyDescriptor({ get [p]() { return this[RU].decls.get(k) || ''; }, set [p](v) { const d = this[RU]; if (!d) throw new TypeError('Illegal invocation'); const s = descriptor('counter-style', k, str(v)); if (s !== null) { d.decls.set(k, s); ruleChanged(this); } } }, p), enumerable: true }); }
 tag(CSSCounterStyleRule, 'CSSCounterStyleRule');
 class CSSFontPaletteValuesRule extends CSSRule { get name() { return this[RU].name; } get fontFamily() { return this[RU].decls.get('font-family') || ''; } get basePalette() { return this[RU].decls.get('base-palette') || ''; } get overrideColors() { return this[RU].decls.get('override-colors') || ''; } }
 tag(CSSFontPaletteValuesRule, 'CSSFontPaletteValuesRule');
@@ -457,7 +459,7 @@ const keyframeRule = (head, body, parent) => {
   return r;
 };
 const PAGES = /^(?:first|left|right|blank)$/;
-const pageSelector = s => { const T = CSSV.tokenize(s); if (!T.length) return ''; const out = []; for (const p of CSSV.splitComma(T)) { let o = '', i = 0; if (!p.length) return null; if (p[0].t === 'i') { o = CSSV.idText(p[0].v); i = 1; } for (; i < p.length; i += 2) { if (p[i].t !== 'c' || p[i].v !== ':' || !p[i + 1] || p[i + 1].t !== 'i' || !PAGES.test(p[i + 1].l) || p[i + 1].w || (i && p[i].w)) return null; o += ':' + p[i + 1].l; } out.push(o); } return out.join(', '); };
+const pageSelector = s => { const T = CSSV.tokenize(s); if (!T.length) return ''; const out = []; for (const p of CSSV.splitComma(T)) { let o = '', i = 0; if (!p.length) return null; if (p[0].t === 'i') { if (p[0].v.startsWith('--')) return null; o = CSSV.idText(p[0].v); i = 1; } for (; i < p.length; i += 2) { if (p[i].t !== 'c' || p[i].v !== ':' || !p[i + 1] || p[i + 1].t !== 'i' || !PAGES.test(p[i + 1].l) || p[i + 1].w || (i && p[i].w)) return null; o += ':' + p[i + 1].l; } out.push(o); } return out.join(', '); };
 const counterName = t => !/^(none|decimal|disc|square|circle|disclosure-open|disclosure-closed|initial|inherit|unset|revert|revert-layer|default)$/.test(t.l);
 const FACE = { 'font-family': '<family-string> | <family-idents>', src: '<any>', 'font-style': 'auto | normal | italic | oblique <angle0>{0,2}', 'font-weight': 'auto | [ normal | bold | <number [1,1000]> ]{1,2}', 'font-stretch': 'auto | [ normal | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded | <percentage [0,∞]> ]{1,2}', 'font-width': 'auto | [ normal | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded | <percentage [0,∞]> ]{1,2}', 'unicode-range': '<any>', 'font-feature-settings': 'normal | <feature-tag>#', 'font-variation-settings': 'normal | [ <tag-string> <number> ]#', 'font-named-instance': 'auto | <string>', 'font-display': 'auto | block | swap | fallback | optional', 'ascent-override': '[ normal | <percentage [0,∞]> ]{1,2}', 'descent-override': '[ normal | <percentage [0,∞]> ]{1,2}', 'line-gap-override': '[ normal | <percentage [0,∞]> ]{1,2}', 'size-adjust': '<percentage [0,∞]>', 'font-variant': 'normal | <any>', 'font-language-override': 'normal | <string>' };
 const SYMBOL = '[ <string> | <image> | <custom-ident> ]';
@@ -468,7 +470,16 @@ const DESCRIPTORS = {
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
   'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
 };
-const descriptor = (kind, k, v) => { const syn = DESCRIPTORS[kind][k]; if (!syn) return null; if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(CSSV.tokenize(v)).some(fontEntry)) return null; if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v); const T = CSSV.tokenize(v); if (!T.length) return null; const p = CSSV.matchAll(CSSV.compile(syn), T); return p ? CSSV.join(p) : null; };
+const descriptor = (kind, k, v) => { const syn = DESCRIPTORS[kind][k]; if (!syn) return null; if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(CSSV.tokenize(v)).some(fontEntry)) return null; if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v); const T = CSSV.tokenize(v); if (!T.length) return null; const p = CSSV.matchAll(CSSV.compile(syn), T); return p && (kind !== 'counter-style' || counterText(k, T)) ? CSSV.join(p) : null; };
+// What the grammar of a counter style's descriptor doesn't say: names that can't be, ranges the wrong way, and weights that don't go down.
+const counterText = (k, T) => {
+  const named = t => t.t !== 'i' || !(CSSV.WIDE.has(t.l) || t.l === 'none' || t.l === 'default');
+  if (k === 'fallback') return named(T[0]);
+  if (k === 'system') return T[0].l !== 'extends' || named(T[1]);
+  if (k === 'range') return T[0].l === 'auto' || CSSV.splitComma(T).every(([a, b]) => a.t !== 'n' || b.t !== 'n' || a.n <= b.n);
+  if (k === 'additive-symbols') { let last = Infinity; return CSSV.splitComma(T).every(x => { const n = x.find(t => t.t === 'n').n, ok = n < last; last = n; return ok; }); }
+  return true;
+};
 const descriptors = (kind, body) => { const map = new Map(); DECLS.split(body, (n, v, imp) => { if (imp) return; const s = descriptor(kind, n, v); if (s !== null) { map.delete(n); map.set(n, kind === 'font-face' && n === 'src' ? fontSource(s) : s); } }); return map; };
 const FORMATS = /^(?:collection|opentype|truetype|woff|woff2|svg|embedded-opentype)$/, TECHS = /^(?:features-(?:opentype|aat|graphite)|color-(?:colrv0|colrv1|svg|sbix|cbdt)|variations|palettes|incremental(?:-patch|-range|-auto)?)$/;
 // Is one entry of a font's sources something?
@@ -496,7 +507,7 @@ const layerName = T => { let o = ''; if (!T.length) return null; for (let i = 0;
 const makeRule = (head, body, parent, sheet, before) => {
   const base = { parent: parent || null, sheet };
   if (head[0] !== '@') {
-    if (body === null) return null;
+    if (body === null || parent instanceof CSSPageRule) return null;
     const styled = parent && inStyle(parent), sel = SELECT.text(head, { nested: !!styled, ns: namespaces(sheet || parent) });
     if (sel === null) return null;
     const r = newRule(CSSStyleRule, { ...base, type: 1, sel, text() { return this.sel + styleText2(this); } });

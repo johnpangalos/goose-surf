@@ -32,7 +32,7 @@ const PS_ACTIVE: i64 = 9; const PS_LINK: i64 = 10; const PS_NEVER: i64 = 11; con
 const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: i64 = 15; const PS_PLACEHOLDER: i64 = 16;
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
-const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30;
+const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
 
 // mode: 1 inside :has(), 2 a single compound, 4 without pseudo-elements.
 struct SelP { pos: i64, end: i64, err: bool = false, mode: i64 = 0 }
@@ -164,7 +164,7 @@ recursive fn sp_nth(es: Es&, sp: SelP&, kind: i64) -> i64 {
         of = sel_parse_list(es, sp, true, false, false);
         if sp.err { return -1; }
     } else if sp_unit(es, sp, 0) == ')' { sp.pos += 1; }
-    else { sp.err = true; }
+    else if sp_unit(es, sp, 0) >= 0 { sp.err = true; }
     sp_simple(es, SK_NTH, a, b, kind, of);
     return of;
 }
@@ -235,7 +235,8 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "checked") { return PS_CHECKED; }
     if str_eq_ascii(es, n, "disabled") { return PS_DISABLED; }
     if str_eq_ascii(es, n, "enabled") { return PS_ENABLED; }
-    if str_eq_ascii(es, n, "focus") || str_eq_ascii(es, n, "focus-visible") { return PS_FOCUS; }
+    if str_eq_ascii(es, n, "focus") { return PS_FOCUS; }
+    if str_eq_ascii(es, n, "focus-visible") { return PS_FOCUS_VISIBLE; }
     if str_eq_ascii(es, n, "focus-within") { return PS_FOCUS_WITHIN; }
     if str_eq_ascii(es, n, "hover") { return PS_HOVER; }
     if str_eq_ascii(es, n, "active") { return PS_ACTIVE; }
@@ -269,6 +270,7 @@ fn is_pseudo_el(es: const Es&, n: i64) -> bool {
 
 // May pseudo-element pe be in pseudo-class c?
 fn sel_after_pe(es: const Es&, pe: i64, c: i64) -> bool {
+    if str_eq_ascii(es, pe, "picker") && str_eq_ascii(es, c, "popover-open") { return false; }
     if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || pe_starts(es, pe, "picker") { return true; }
     if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") { return true; }
     if pe_starts(es, pe, "view-transition-") { return str_eq_ascii(es, c, "only-child"); }
@@ -300,7 +302,23 @@ fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
         else if start { if !is_css_ident_start(c) && c != '-' && c != 92 { return false; } start = false; }
         else if es.units[i - 1] as i64 == '*' || !is_css_ident_start(c) && c != '-' && c != 92 && !(c >= '0' && c <= '9') { return false; }
     }
-    return !start;
+    if !trans {
+        const WAYS = " * up down left right next prev block-start block-end inline-start inline-end ";
+        return words_have(es, WAYS, lo, hi);
+    }
+    const WIDES = " default inherit initial unset revert revert-layer ";
+    return !start && !words_have(es, WIDES, lo, hi);
+}
+// Is es.units[lo..hi], in any case, one of a list of words with a space around each?
+fn words_have(es: const Es&, all: const u8[:], lo: i64, hi: i64) -> bool {
+    let n = hi - lo;
+    for i in all.len {
+        if i + n + 1 >= all.len || all[i] != ' ' || all[i + 1 + n] != ' ' { continue; }
+        var same = true;
+        for k in n { if fold_unit(es.units[lo + k] as i64, true) != all[i + 1 + k] as i64 { same = false; break; } }
+        if same { return true; }
+    }
+    return false;
 }
 
 // Is there such a pseudo-element? Those of other engines may be anything.
@@ -483,7 +501,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 sp_ws(es, sp);
                 var op = sp_unit(es, sp, 0);
                 var val: i64 = A_EMPTY;
-                if op == ']' { sp.pos += 1; op = 0; }
+                if op == ']' || op < 0 { sp.pos += 1; op = 0; }
                 else {
                     if op != '=' {
                         if sp_unit(es, sp, 1) != '=' || !(op == '~' || op == '|' || op == '^' || op == '$' || op == '*') { sp.err = true; return -1; }
@@ -520,7 +538,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 if func { sp.pos += 1; }
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
                 if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
-                if pe >= 0 && dbl && (str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
+                if pe >= 0 && dbl && (str_eq_ascii(es, nm, "column") || str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
                 if dbl && func && str_eq_ascii(es, nm, "slotted") {
                     // from an element to the slot it is in
                     if comb == 's' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
@@ -847,12 +865,20 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
             return true;
         },
         PS_CHECKED => {
-            if nm == A_OPTION { return (es.nodes[n].state & NS_SELECTED) != 0 || (es.nodes[n].state & NS_SEL_DIRTY) == 0 && attr_has(es, n, A_SELECTED); }
+            if nm == A_OPTION {
+                if (es.nodes[n].state & NS_SELECTED) != 0 || (es.nodes[n].state & NS_SEL_DIRTY) == 0 && attr_has(es, n, A_SELECTED) { return true; }
+                if (es.nodes[n].state & NS_SEL_DIRTY) != 0 { return false; }
+                // the one a menu shows though nobody chose it
+                var up = es.nodes[n].parent;
+                while up >= 0 && es.nodes[up].kind == NK_ELEMENT && es.nodes[up].name != A_SELECT { up = es.nodes[up].parent; }
+                return up >= 0 && is_el(es, up, A_SELECT) && list_rows(es, up) == 0 && select_shown(es, up) == n;
+            }
             return nm == A_INPUT_TAG && (es.nodes[n].state & NS_CHECKED) != 0;
         },
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
         PS_FOCUS => { return es.focus == n; },
+        PS_FOCUS_VISIBLE => { return es.focus == n && es.focus_seen; },
         PS_FOCUS_WITHIN => { return es.focus >= 0 && node_contains(es, n, es.focus); },
         PS_HOVER => { return es.hover >= 0 && node_contains(es, n, es.hover); },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
@@ -1055,12 +1081,12 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         SK_NOT => { return !sel_list_match(es, n, a, scope); },
         SK_IS => { return sel_list_match(es, n, a, scope); },
         SK_NTH => { return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
-        SK_HAS => { return sel_has(es, n, a); },
+        SK_HAS => { let was = es.sel_anchor; es.sel_anchor = n; let hit = sel_has(es, n, a, scope); es.sel_anchor = was; return hit; },
         SK_HOST => { return es.nodes[n].shadow >= 0 && (a < 0 || sel_list_match(es, n, a, scope)); },
         _ => { return false; },
     }
 }
-recursive fn sel_has(es: Es&, n: i64, l: i64) -> bool {
+recursive fn sel_has(es: Es&, n: i64, l: i64, scope: i64) -> bool {
     for i in es.sel[l] {
         let c = es.sel[l + 1 + i];
         // Candidates: descendants, or following siblings and their descendants.
@@ -1071,7 +1097,7 @@ recursive fn sel_has(es: Es&, n: i64, l: i64) -> bool {
         if lead == '+' || lead == '~' { root = es.nodes[n].parent; d = es.nodes[n].next; if root < 0 { continue; } }
         else { d = es.nodes[n].first; }
         while d >= 0 {
-            if es.nodes[d].kind == NK_ELEMENT && sel_complex(es, d, c, 0, n) { return true; }
+            if es.nodes[d].kind == NK_ELEMENT && sel_complex(es, d, c, 0, scope) { return true; }
             d = node_next(es, d, root);
         }
     }
@@ -1103,6 +1129,12 @@ fn sel_relates(es: const Es&, n: i64, anchor: i64, comb: i64) -> bool {
     while p >= 0 { if p == anchor { return true; } p = es.nodes[p].prev; }
     return false;
 }
+// Does compound i of complex selector c test :host?
+fn sel_hosts(es: const Es&, c: i64, i: i64) -> bool {
+    let simples = es.sel[c + 4 + i * 3];
+    for k in es.sel[c + 5 + i * 3] { if es.sel[simples + k * 5] == SK_HOST { return true; } }
+    return false;
+}
 // Does element n match complex selector c from compound i leftwards?
 recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     let at = c + 3 + i * 3;
@@ -1111,7 +1143,7 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     for k in es.sel[at + 2] { if !sel_simple(es, n, simples + k * 5, scope) { return false; } }
     if i + 1 >= es.sel[c + 2] {
         if comb == 0 { return true; }
-        return sel_relates(es, n, scope, comb);
+        return sel_relates(es, n, es.sel_anchor, comb);
     }
     if scope >= 0 && es.nodes[scope].kind == NK_FRAGMENT && i + 2 == es.sel[c + 2] && (comb == '>' || comb == ' ') && es.sel[at + 5] == 1 && es.sel[es.sel[at + 4]] == SK_PSEUDO && es.sel[es.sel[at + 4] + 1] == PS_SCOPE {
         // below the fragment a query is made in
@@ -1124,6 +1156,16 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
             p = slot_of(es, p);
         }
         return false;
+    }
+    if comb == ' ' || comb == '>' {
+        // from the top of a shadow tree to its host
+        let hosted = sel_hosts(es, c, i + 1);
+        if hosted {
+            var top = n;
+            while es.nodes[top].parent >= 0 && es.nodes[es.nodes[top].parent].kind == NK_ELEMENT && comb == ' ' { top = es.nodes[top].parent; }
+            let r = es.nodes[top].parent;
+            return r >= 0 && es.nodes[r].kind == NK_FRAGMENT && es.nodes[r].host >= 0 && sel_complex(es, es.nodes[r].host, c, i + 1, scope);
+        }
     }
     if comb == '>' {
         let p = es.nodes[n].parent;

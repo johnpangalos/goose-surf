@@ -21,7 +21,7 @@ const BX_REPL: i64 = 10;    // replaced element or form control
 
 const CT_IMG: i64 = 1; const CT_TEXT: i64 = 2; const CT_CHECK: i64 = 3; const CT_RADIO: i64 = 4;
 const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; const CT_PROGRESS: i64 = 8;
-const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12;
+const CT_RANGE: i64 = 9; const CT_OTHER: i64 = 10; const CT_FILE: i64 = 11; const CT_COLOR: i64 = 12; const CT_MARK: i64 = 13;
 
 const IT_WORD: i64 = 1; const IT_SPACE: i64 = 2; const IT_ATOM: i64 = 3; const IT_OPEN: i64 = 4;
 const IT_CLOSE: i64 = 5; const IT_BR: i64 = 6; const IT_FLOAT: i64 = 7; const IT_ABS: i64 = 8;
@@ -156,6 +156,7 @@ recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
         if build_slot(es, n, pb) { return; }
     }
     var c = es.nodes[root].first;
+    if pb >= 0 && is_el(es, n, A_DETAILS) && root == n { build_details(es, n, pb, st); c = -1; }
     while c >= 0 {
         build_node(es, c, pb, st);
         c = es.nodes[c].next;
@@ -167,6 +168,16 @@ recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
     let host = es.nodes[root].host;
     if host < 0 { return false; }
     let name = attr_get(es, n, A_NAME_ATTR);
+    let named = name >= 0 && es.strs[name].len > 0;
+    // the first of a name takes them all
+    var other = node_next(es, root, root);
+    while other >= 0 && other != n {
+        if is_el(es, other, A_SLOT) {
+            let o = attr_get(es, other, A_NAME_ATTR);
+            if (o >= 0 && es.strs[o].len > 0) == named && (!named || str_eq(es, o, name)) { return false; }
+        }
+        other = node_next(es, other, root);
+    }
     var any = false;
     var c = es.nodes[host].first;
     while c >= 0 {
@@ -177,7 +188,7 @@ recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
             if s < 0 || es.strs[s].len == 0 { take = name < 0 || es.strs[name].len == 0; }
             else { take = name >= 0 && str_eq(es, s, name); }
         }
-        if take { any = true; build_node(es, c, pb, es.nodes[host].style); }
+        if take { any = true; build_node(es, c, pb, es.nodes[n].style); }
         c = es.nodes[c].next;
     }
     return any;
@@ -186,9 +197,18 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     if d == W_NONE { return; }
     cnt_enter(es, n, st, true);
+    let text = css_content(es, st, n);
+    if d == W_CONTENTS {
+        if text >= 0 && es.strs[text].len > 0 {
+            let t = box_new(es, pb, -1, st, BX_TEXT);
+            es.boxes[t].txt = text;
+            es.boxes[t].inl = true;
+            es.boxes[t].anon = true;
+        }
+        return;
+    }
     let b = box_new(es, pb, n, st, BX_INLINE);
     box_kind(es, b, st, d);
-    let text = css_content(es, st, n);
     if text >= 0 {
         if es.strs[text].len > 0 {
             let t = box_new(es, b, -1, st, BX_TEXT);
@@ -247,6 +267,10 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let disp = s_kw(es, st, X_DISPLAY);
     let _p = pst;
     if disp == W_NONE || disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP { return; }
+    if disp == W_CONTENTS && pb >= 0 {
+        // nothing is left of what isn't made of boxes
+        if d.ns == 0 && (d.name == A_BR || d.name == A_IMG || control_kind(es, c) > 0) { return; }
+    }
     if disp == W_CONTENTS && pb >= 0 { build_children(es, c, pb, st); return; }
     if d.ns == 0 && d.name == A_BR {
         let b = box_new(es, pb, c, st, BX_BR);
@@ -269,6 +293,19 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         es.boxes[b].rspan = attr_int(es, c, A_ROWSPAN, 1);
     }
     if disp == W_LIST_ITEM { list_marker(es, c, b, st); }
+    if d.ns == 0 && (d.name == A_OPTION || d.name == A_OPTGROUP) && in_select(es, c) {
+        let label = attr_get(es, c, A_LABEL);
+        if label >= 0 && (d.name == A_OPTGROUP || es.strs[label].len > 0) {
+            var h = b;
+            if d.name == A_OPTGROUP { h = box_new(es, b, -1, st, BX_BLOCK); es.boxes[h].anon = true; es.boxes[h].pl = 2.0; es.boxes[h].pb = 2.0; }
+            let t = box_new(es, h, -1, st, BX_TEXT);
+            es.boxes[t].txt = label;
+            es.boxes[t].inl = true;
+            es.boxes[t].anon = true;
+            box_fixup(es, h);
+            if h == b { return; }
+        }
+    }
     if d.ns == 1 && d.name == A_SVG { es.boxes[b].kind = BX_REPL; es.boxes[b].ctl = CT_OTHER; return; }
     build_children(es, c, b, st);
     box_fixup(es, b);
@@ -297,11 +334,71 @@ fn control_kind(es: Es&, n: i64) -> i64 {
         return CT_TEXT;
     }
     if d.name == A_TEXTAREA { return CT_AREA; }
-    if d.name == A_SELECT { return CT_SELECT; }
+    if d.name == A_SELECT { if list_rows(es, n) > 0 { return 0; } return CT_SELECT; }
     if d.name == A_CANVAS || d.name == A_VIDEO || d.name == A_IFRAME { return CT_OTHER; }
     if str_eq_ascii(es, d.name, "progress") || str_eq_ascii(es, d.name, "meter") { return CT_PROGRESS; }
     if str_eq_ascii(es, d.name, "embed") { return CT_OTHER; }
     return 0;
+}
+// A drawn mark in a line, before what's in box b.
+fn mark_box(es: Es&, b: i64, st: i64, kind: i64) {
+    let t = box_new(es, b, -1, st, BX_REPL);
+    es.boxes[t].ctl = CT_MARK;
+    es.boxes[t].mkind = kind;
+    es.boxes[t].inl = true;
+    es.boxes[t].anon = true;
+}
+// What date or time an input is for: 1 date, 2 time, 3 month, 4 week, 5 both; 0 none.
+fn date_kind(es: Es&, n: i64) -> i64 {
+    if n < 0 || es.nodes[n].name != A_INPUT_TAG { return 0; }
+    if input_type_is(es, n, "date") { return 1; }
+    if input_type_is(es, n, "time") { return 2; }
+    if input_type_is(es, n, "month") { return 3; }
+    if input_type_is(es, n, "week") { return 4; }
+    if input_type_is(es, n, "datetime-local") { return 5; }
+    return 0;
+}
+// Is something within a select?
+fn in_select(es: const Es&, n: i64) -> bool {
+    var up = es.nodes[n].parent;
+    while up >= 0 && es.nodes[up].kind == NK_ELEMENT {
+        if es.nodes[up].ns == 0 && es.nodes[up].name == A_SELECT { return true; }
+        up = es.nodes[up].parent;
+    }
+    return false;
+}
+// How many rows a select that's shown as a list has; 0 when it isn't.
+fn list_rows(es: Es&, n: i64) -> i64 {
+    let size = attr_int(es, n, A_SIZE, 0);
+    if size > 1 { return size; }
+    if !attr_has(es, n, A_MULTIPLE) { return 0; }
+    if size == 1 { return 1; }
+    return 4;
+}
+// What a details element shows: its summary, or one made up for it, and the
+// rest only when it's open.
+recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
+    let open = attr_has(es, n, A_OPEN);
+    var sum = es.nodes[n].first;
+    while sum >= 0 && !is_el(es, sum, A_SUMMARY) { sum = es.nodes[sum].next; }
+    if sum >= 0 { build_node(es, sum, pb, st); }
+    else {
+        let b = box_new(es, pb, -1, st, BX_BLOCK);
+        es.boxes[b].anon = true;
+        var k: i64 = 4;
+        if open { k = 5; }
+        mark_box(es, b, st, k);
+        let t = box_new(es, b, -1, st, BX_TEXT);
+        es.boxes[t].txt = atom(es, "Details");
+        es.boxes[t].inl = true;
+        es.boxes[t].anon = true;
+        box_fixup(es, b);
+    }
+    var c = es.nodes[n].first;
+    while c >= 0 && open {
+        if c != sum { build_node(es, c, pb, st); }
+        c = es.nodes[c].next;
+    }
 }
 // The mark before list item n: a box of its own when it's inside.
 fn list_marker(es: Es&, n: i64, b: i64, st: i64) {
@@ -316,6 +413,7 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64) {
     if s < 0 && sv(es, st, X_LIST_STYLE_IMAGE).k == CV_STR { s = A_EMPTY; }
     if s < 0 { return; }
     if s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
+        if es.mark_kind > 0 && sv(es, st, X_LIST_STYLE_IMAGE).k != CV_STR { mark_box(es, b, ms, es.mark_kind); return; }
         let t = box_new(es, b, -1, ms, BX_TEXT);
         es.boxes[t].txt = s;
         es.boxes[t].inl = true;
@@ -576,10 +674,19 @@ fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
     if border_sized(es, b) { return max(w, e); }
     return max(w, 0.0) + e;
 }
+fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
 fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let st = es.boxes[b].st;
-    if s_auto(es, st, p) { return -1.0; }
+    if s_auto(es, st, p) {
+        if p >= X_HEIGHT && fills_up(s_kw(es, st, p)) && (p == X_HEIGHT || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {
+            var pb = es.boxes[b].parent;
+            while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
+            if cbh < 0.0 || pb >= 0 && es.boxes[pb].quirk_h { es.pct_miss += 1; return -1.0; }
+            return max(cbh - es.boxes[b].mt - es.boxes[b].mb, vedge(es, b));
+        }
+        return -1.0;
+    }
     if s_pct(es, st, p) && cbh < 0.0 { es.pct_miss += 1; return -1.0; }
     var h = s_len(es, st, p, cbh);
     let e = vedge(es, b);
@@ -592,12 +699,14 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     if mx >= 0.0 { w = min(w, mx); }
     else if !es.boxes[b].anon {
         let k = s_kw(es, es.boxes[b].st, X_MAX_WIDTH);
+        if fills_up(k) && cbw >= 0.0 { w = min(w, cbw - es.boxes[b].ml - es.boxes[b].mr); }
         if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic(es, b); if k == W_MIN_CONTENT { w = min(w, lo); } else { w = min(w, hi); } }
     }
     let mn = width_prop(es, b, X_MIN_WIDTH, cbw);
     if mn >= 0.0 { w = max(w, mn); }
     else if !es.boxes[b].anon {
         let k = s_kw(es, es.boxes[b].st, X_MIN_WIDTH);
+        if fills_up(k) && cbw >= 0.0 { w = max(w, cbw - es.boxes[b].ml - es.boxes[b].mr); }
         if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic(es, b); if k == W_MIN_CONTENT { w = max(w, lo); } else { w = max(w, hi); } }
     }
     return max(w, hedge(es, b));
@@ -614,6 +723,7 @@ fn clamp_h(es: Es&, b: i64, h0: f64, cbh: f64) -> f64 {
 recursive fn width_keyword(es: Es&, b: i64, avail: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let k = s_kw(es, es.boxes[b].st, X_WIDTH);
+    if fills_up(k) && avail >= 0.0 { return max(avail, hedge(es, b)); }
     if k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT { return -1.0; }
     let lo, hi = intrinsic(es, b);
     if k == W_MIN_CONTENT { return lo; }
@@ -675,6 +785,11 @@ fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     let n = x.node;
     let fs = s_fs(es, x.st);
+    if x.ctl == CT_MARK {
+        if x.mkind > 3 { return floor(fs * 0.66 * 64.0) / 64.0 + floor(fs * 0.4 * 64.0) / 64.0, 0.0; }
+        let asc = face_asc(es, style_face(es, x.st), fs);
+        return floor((floor(asc * 2.0 / 3.0) + 1.0) / 2.0) + 1.0 + fs, 0.0;
+    }
     if x.ctl == CT_IMG {
         let hit = es.img_size.get(n);
         if hit { let v: i64 = hit; return (v >> 32) as f64, (v & 0xFFFFFFFF) as f64; }
@@ -684,22 +799,33 @@ fn natural_size(es: Es&, b: i64) -> f64, f64 {
     }
     let face = style_face(es, x.st);
     let lh = face_asc(es, face, fs) + face_desc(es, face, fs) + face_gap(es, face, fs);
+    if x.ctl == CT_TEXT && date_kind(es, n) > 0 {
+        let k = date_kind(es, n);
+        let em = fs * 0.6;
+        if k == 1 { return 10.0 * em + 39.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
+        if k == 2 { return 8.0 * em + 34.0, max(fs * 1.5, line_height(es, x.st) + 2.0); }
+        if k == 3 { return 14.0 * em + 37.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
+        if k == 4 { return 13.0 * em + 37.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
+        return 20.0 * em + 45.328, max(fs * 1.5, line_height(es, x.st) + 2.0);
+    }
     if x.ctl == CT_TEXT {
         let size = attr_int(es, n, A_SIZE, 20) as f64;
-        return size * r0(0.579 * fs) + r0(fs * 1.2 + 1.0), lh;
+        let a = average_char(es, face, fs);
+        return ceil_f(size * a + max(0.0, r0(es.faces[face].span * fs) - a)), line_height(es, x.st);
     }
     if x.ctl == CT_AREA {
         let cols = attr_int(es, n, A_COLS, 20) as f64;
         let rows = attr_int(es, n, A_ROWS, 2) as f64;
-        return cols * char_adv(es, face, 'x') * fs + 15.0, rows * line_height(es, x.st);
+        return ceil_f(cols * average_char(es, face, fs)) + 15.0, rows * line_height(es, x.st);
     }
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { return 13.0, 13.0; }
     if x.ctl == CT_BUTTON { return text_advance(es, x.st, button_label(es, n)), lh; }
     if x.ctl == CT_SELECT {
-        if attr_int(es, n, A_SIZE, 1) > 1 || attr_has(es, n, A_MULTIPLE) { return select_width(es, n, x.st) + 4.0, (attr_int(es, n, A_SIZE, 4) as f64) * lh; }
-        return select_width(es, n, x.st) + 12.0, lh + 2.0;
+        let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
+        if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return select_width(es, n, x.st), if o == lh { tall } else { o }; }
+        return select_width(es, n, x.st) + 20.0, tall + 2.0;
     }
-    if x.ctl == CT_FILE { return 249.0, lh + 4.0; }
+    if x.ctl == CT_FILE { return 253.0, max(lh + 6.0, line_height(es, x.st)); }
     if x.ctl == CT_PROGRESS { return 160.0, 16.0; }
     if x.ctl == CT_RANGE { return 129.0, 16.0; }
     if x.ctl == CT_COLOR { return 44.0, 23.0; }
@@ -751,6 +877,12 @@ fn option_text(es: Es&, o: i64) -> i64 {
     if l >= 0 { return l; }
     let t = text_content(es, o);
     return str_trim(es, t, true, true);
+}
+// The average width of a character, as fields are sized by.
+fn average_char(es: Es&, face: i64, fs: f64) -> f64 {
+    var a = es.faces[face].avg * font_size(fs);
+    if a <= 0.0 { a = char_adv(es, face, '0') * fs; }
+    return max(1.0, max(a, r0(a)));
 }
 fn select_width(es: Es&, n: i64, st: i64) -> f64 {
     var w = 0.0;
@@ -830,6 +962,14 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     }
     return nw + hedge(es, b);
 }
+// What a replaced box's content asks of its width, whatever the width it's given.
+fn replaced_least(es: Es&, b: i64, cbh: f64) -> f64 {
+    let r = aspect_of(es, b);
+    let h = height_prop(es, b, X_HEIGHT, cbh);
+    if r > 0.0 && h >= 0.0 { return max(0.0, h - vedge(es, b)) * r + hedge(es, b); }
+    let w, _h = natural_size(es, b);
+    return w + hedge(es, b);
+}
 fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
     let h = height_prop(es, b, X_HEIGHT, cbh);
     if h >= 0.0 { return h; }
@@ -841,7 +981,7 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
 
 // Min-content and max-content border-box widths.
 recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
-    if es.boxes[b].imin >= 0.0 && es.boxes[b].imh == es.ih { return es.boxes[b].imin, es.boxes[b].imax; }
+    if es.boxes[b].imin >= 0.0 && es.boxes[b].imh == es.ih && b != es.stretch_box { return es.boxes[b].imin, es.boxes[b].imax; }
     let ih = es.ih;
     if es.boxes[b].pl == 0.0 && es.boxes[b].ml == 0.0 { box_edges(es, b, 0.0); }
     var lo = 0.0;
@@ -858,7 +998,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     else {
         if !es.boxes[b].anon {
             let h = height_prop(es, b, X_HEIGHT, ih);
-            if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else { es.ih = -1.0; }
+            if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else if b == es.stretch_box { es.ih = max(0.0, es.stretch_h - vedge(es, b)); } else { es.ih = -1.0; }
         }
         var a = 0.0;
         var z = 0.0;
@@ -923,6 +1063,12 @@ recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
     let gap = s_len(es, es.boxes[b].st, X_COLUMN_GAP, 0.0);
     if k == BX_GRID { return grid_intrinsic(es, b); }
     let wrap = k == BX_FLEX && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) != W_NOWRAP;
+    // as many columns as it takes
+    let cols = wrap && !row_flex && es.ih >= 0.0;
+    let rgap = s_len(es, es.boxes[b].st, X_ROW_GAP, max(es.ih, 0.0));
+    var tall = 0.0;
+    var wide = 0.0;
+    var past = 0.0;
     var n: i64 = 0;
     var fl_lo = 0.0;
     var fl_hi = 0.0;
@@ -938,6 +1084,20 @@ recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
                 hi += z + m;
                 if n > 0 { hi += gap; if !wrap { lo += gap; } }
                 n += 1;
+            }
+            else if cols {
+                var h = -1.0;
+                if !es.boxes[c].anon && !s_auto(es, es.boxes[c].st, X_FLEX_BASIS) { h = height_prop(es, c, X_FLEX_BASIS, es.ih); }
+                if h < 0.0 { h = height_prop(es, c, X_HEIGHT, es.ih); }
+                if h < 0.0 { let ih = es.ih; lay(es, c, z, -1.0, ih); es.ih = ih; h = es.boxes[c].h; }
+                h += es.boxes[c].mt + es.boxes[c].mb;
+                if n > 0 && tall + rgap + h > es.ih + 0.01 { past += wide + gap; wide = 0.0; tall = 0.0; n = 0; }
+                if n > 0 { tall += rgap; }
+                tall += h;
+                wide = max(wide, z + m);
+                n += 1;
+                lo = max(lo, a + m);
+                hi = past + wide;
             }
             else if out_ > 0 { fl_lo = max(fl_lo, a + m); if clears(es, c) { hi = max(hi, fl_hi); fl_hi = 0.0; } fl_hi += z + m; }
             else { lo = max(lo, a + m); hi = max(hi, z + m); }
@@ -1045,10 +1205,12 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         if ar > 0.0 { by_ratio = true; if border_sized(es, b) { h = bw / ar; } else { h = cw / ar + ve; } }
     }
     var ch = -1.0;
+    es.boxes[b].quirk_h = false;
     if h >= 0.0 { ch = max(0.0, h - ve); }
     else if x0.kind == BX_BLOCK && x0.anon { ch = cbh; }
     else if es.quirks && x0.kind == BX_BLOCK && x0.out == 0 && !x0.inl {
         // percentage heights look past auto-height blocks, up to the viewport
+        es.boxes[b].quirk_h = true;
         if x0.parent < 0 { ch = max(0.0, es.vh - x0.mt - x0.mb - ve); }
         else if es.boxes[x0.parent].kind == BX_BLOCK {
             ch = cbh;
@@ -1120,6 +1282,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
 fn replaced_baseline(es: Es&, b: i64) {
     let x = es.boxes[b];
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { es.boxes[b].b0 = x.h; es.boxes[b].b1 = x.h; return; }
+    if x.ctl == CT_RANGE { es.boxes[b].b0 = x.h; es.boxes[b].b1 = x.h; return; }
+    if x.ctl == CT_COLOR { es.boxes[b].b0 = x.h - 6.0; es.boxes[b].b1 = x.h - 6.0; return; }
     if x.ctl == CT_TEXT || x.ctl == CT_BUTTON || x.ctl == CT_SELECT || x.ctl == CT_FILE {
         let f = style_face(es, x.st);
         let fs = s_fs(es, x.st);
@@ -1584,24 +1748,39 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var a = strut_a;
         var d = strut_d;
         if blank { a = 0.0; d = 0.0; }
-        // in quirks mode only text gives a line the height of its block
-        var worded = true;
-        if es.quirks {
-            worded = false;
-            for j in p..e { let k = es.items[j].k; if k == IT_WORD || k == IT_BR && e - p == 1 { worded = true; } }
-            if !worded { a = 0.0; d = 0.0; }
-        }
+        // in quirks mode a box only counts for the text it has itself
+        let quirky = (es.quirks || es.doc_limited) && s_kw(es, st, X_DISPLAY) != W_LIST_ITEM;
+        if quirky { a = 0.0; d = 0.0; }
+        var sp_a = 0.0;      // what the spaces so far have it be
+        var sp_d = 0.0;
+        var lone = true;     // nothing there but a break
         var tall = 0.0;
         var shift = 0.0;
-        for j in om..es.opens.len { shift = es.opens[j].shift; }
+        for j in om..es.opens.len {
+            shift = es.opens[j].shift;
+            if !blank && !quirky { let ba, bd = inl_extent(es, es.boxes[es.opens[j].box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+        }
         let shift0 = shift;
         for j in p..e {
             let it = es.items[j];
+            if quirky && !blank {
+                var own = it.k == IT_WORD || it.k == IT_BR && lone || it.k == IT_ATOM && es.boxes[it.box].ctl == CT_MARK;
+                if it.k == IT_ATOM { lone = false; }
+                if own || it.k == IT_SPACE && it.w > 0.0 {
+                    var ba = strut_a;
+                    var bd = strut_d;
+                    if es.opens.len > om { let ua, ud = inl_extent(es, es.boxes[es.opens[es.opens.len - 1].box].st); ba = ua - shift; bd = ud + shift; }
+                    if own { a = max(a, ba); d = max(d, bd); } else { sp_a = max(sp_a, ba); sp_d = max(sp_d, bd); }
+                }
+                // a space that nothing comes after hangs
+                if it.k == IT_WORD || it.k == IT_ATOM { a = max(a, sp_a); d = max(d, sp_d); }
+            }
             if it.k == IT_OPEN {
                 let s2 = shift + inl_shift(es, it.box);
                 es.opens.push(OpenI { box: it.box, x: shift, shift: s2 });
                 shift = s2;
-                if !blank && worded { let ba, bd = inl_extent(es, es.boxes[it.box].st); a = max(a, ba - shift); d = max(d, bd + shift); }
+                let o = es.boxes[it.box];
+                if !blank && (!quirky || o.ml != 0.0 || o.bl != 0.0 || o.pl != 0.0 || o.mr != 0.0 || o.br != 0.0 || o.pr != 0.0) { let ba, bd = inl_extent(es, o.st); a = max(a, ba - shift); d = max(d, bd + shift); }
             }
             else if it.k == IT_CLOSE {
                 if es.opens.len > om { es.opens.resize(es.opens.len - 1); }
@@ -1973,13 +2152,23 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         if !basis_auto { base = width_prop(es, c, X_FLEX_BASIS, cw); }
         let spec = width_prop(es, c, X_WIDTH, cw);
         if base < 0.0 && basis_auto && (x.anon || s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; if base < 0.0 { base = width_keyword(es, c, cw); } }
+        // stretched across the one line there is, its height is known
+        let sb = es.stretch_box;
+        let sh = es.stretch_h;
+        es.stretch_box = -1;
+        if ch >= 0.0 && !x.anon && x.kind != BX_REPL && s_auto(es, st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) {
+            es.stretch_box = c;
+            es.stretch_h = ch - x.mt - x.mb;
+        }
         let lo, hi = intrinsic(es, c);
+        es.stretch_box = sb;
+        es.stretch_h = sh;
         if base < 0.0 && x.kind == BX_REPL { base = replaced_width(es, c, cw); }
         if base < 0.0 { base = hi; }
         f.base = base;
         let mn = width_prop(es, c, X_MIN_WIDTH, cw);
         if mn >= 0.0 { f.lo = mn; }
-        else if !scrolls(es, c, X_OVERFLOW_X) { f.lo = lo; if spec >= 0.0 { f.lo = spec; if x.kind != BX_REPL { let cm, cx = intrinsic_content(es, c); let _x = cx; f.lo = min(cm + hedge(es, c), spec); } } }
+        else if !scrolls(es, c, X_OVERFLOW_X) { f.lo = lo; if spec >= 0.0 { f.lo = spec; if x.kind == BX_REPL { f.lo = min(spec, replaced_least(es, c, ch)); } else { let cm, cx = intrinsic_content(es, c); let _x = cx; f.lo = min(cm + hedge(es, c), spec); } } }
         else { f.lo = hedge(es, c); }
         let mx = width_prop(es, c, X_MAX_WIDTH, cw);
         if mx >= 0.0 { f.hi = max(mx, 0.0); if mn < 0.0 { f.lo = min(f.lo, mx); } }

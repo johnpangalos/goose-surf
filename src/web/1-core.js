@@ -344,6 +344,7 @@ const pathParent = (t, e, origin) => {
   return k === 9 && t === G.document && e.type !== 'load' ? G : null;
 };
 // Dispatch with capture, target and bubble phases. Returns !defaultPrevented.
+const PRESSES = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
 const dispatch = (target, ev, shown) => {
   const e = ev[EV];
   e.dispatching = true;
@@ -366,9 +367,13 @@ const dispatch = (target, ev, shown) => {
       else { from = p; path.push({ at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }); }
       t = p;
     }
+    // what is disabled hears no presses, nor does what's around it
+    const deaf = e.trusted && PRESSES.has(e.type) ? path.findIndex(s => $.isNode(s.at) && $.kind(s.at) === 1 && $.disabled(s.at) && $.name(s.at) !== 'fieldset') : -1;
+    if (deaf >= 0) path.length = deaf;
     e.path = path;
     let last = path.length - 1;
     while (last > 0 && !path[last].target) last--;
+    if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
     const inShadow = n => $.isNode(n) && isShadow($.root(n));
     clear = K.shadows && (inShadow(path[last].target) || inShadow(path[last].related));
     const at = (i, phase, capture) => {

@@ -40,7 +40,7 @@ fn face_parse(es: Es&, i: i64, at: i64) {
         let e = at + 12 + k * 16;
         let tag = fu32(es, e);
         let off = at + fu32(es, e + 8);
-        if tag == 0x68656164 { f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
+        if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
         else if tag == 0x68686561 { f.asc = fi16(es, off + 4) as f64; f.desc = -(fi16(es, off + 6) as f64); f.gap = fi16(es, off + 8) as f64; f.nhm = fu16(es, off + 34); } // hhea
         else if tag == 0x6d617870 { f.nglyphs = fu16(es, off + 4); }   // maxp
         else if tag == 0x686d7478 { f.hmtx = off; }
@@ -56,6 +56,7 @@ fn face_parse(es: Es&, i: i64, at: i64) {
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x4f532f32 {  // OS/2
+            f.avg = fi16(es, off + 2) as f64;
             if fu16(es, off) >= 2 { f.xh = fi16(es, off + 86) as f64; f.cap = fi16(es, off + 88) as f64; }
             if fu16(es, off) >= 4 && (fu16(es, off + 62) & 0x80) != 0 { typo = off + 68; }
         }
@@ -63,6 +64,8 @@ fn face_parse(es: Es&, i: i64, at: i64) {
     if typo >= 0 { f.asc = fi16(es, typo) as f64; f.desc = -(fi16(es, typo + 2) as f64); f.gap = fi16(es, typo + 4) as f64; }
     if f.xh == 0.0 { f.xh = f.upem * 0.519; }
     if f.cap == 0.0 { f.cap = f.upem * 0.7; }
+    f.avg /= max(1.0, f.upem);
+    f.span /= max(1.0, f.upem);
     es.faces[i] = f;
 }
 fn face_gid(es: Es&, face: i64, cp: i64) -> i64 {

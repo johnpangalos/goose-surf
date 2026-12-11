@@ -47,7 +47,8 @@ const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 3
 const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_GRID: i64 = 41; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
 const SH_MASK: i64 = 42; const SH_CORNER: i64 = 43; const SH_BIMAGE: i64 = 44;
 const SH_PAIRS: i64 = 45; // border-block-width .. border-inline-color
-const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
+const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
+const SH_WRAP: i64 = 56; const SH_COLLAPSE: i64 = 57;
 const SH_CORNERS: i64 = 52; // corner-top-shape and so on around
 // Aliases: name and the longhand it stands for.
 const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style border-block-start-color border-top-color border-block-end-color border-bottom-color border-block-start-style border-top-style border-block-end-style border-bottom-style corner-start-start-shape corner-top-left-shape corner-start-end-shape corner-top-right-shape corner-end-start-shape corner-bottom-left-shape corner-end-end-shape corner-bottom-right-shape";
@@ -70,7 +71,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("bdo,bdo[dir]{unicode-bidi:isolate-override}\n");
     b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i],[type=text i],:not([type])),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
     b.append("legend{display:block;width:fit-content;padding:0 2px}fieldset>legend:first-child{margin-top:calc(-2px - .35em);margin-bottom:.35em}\n");
-    b.append("details>summary:first-of-type{text-indent:16.9px}details>summary>*{text-indent:0}\n");
+    b.append("details>summary:first-of-type{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]>summary:first-of-type{list-style-type:disclosure-open}\n");
     b.append("input[type=hidden i]{display:none}\n");
     b.append("body{margin:8px}\n");
     b.append("p,dl,blockquote,figure,ul,ol,menu,pre{margin-block:1em}\n");
@@ -116,18 +117,22 @@ fn ua_css(b: u8[>..]&) {
     b.append("colgroup{display:table-column-group}\n");
     b.append("input,textarea,select,button{font:13.3333px sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-align:start;cursor:default}\n");
     b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
-    b.append("textarea{white-space:pre-wrap;font-family:monospace;padding:2px;border:1px solid #767676}\n");
-    b.append("select{border:1px solid #767676;background-color:field;padding:0 4px;border-radius:0;white-space:pre}\n");
-    b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset #767676;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
+    b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0 0 0 1px}\n");
+    b.append("textarea{white-space:pre-wrap;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
+    b.append("select{box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding:0 2px 1px;min-height:1.2em}\n");
+    b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
+    b.append("select:is([size],[multiple]) :is(option,optgroup){width:max-content;min-width:100%;box-sizing:border-box}select:is([size],[multiple]) option{min-height:calc(1.2em + 1px)}select:is([size],[multiple]) option:checked{background-color:#cecece;color:#101010}select:is([size],[multiple]):focus option:checked{background-color:#1967d2;color:#fff}select:disabled:is([size],[multiple]) option:checked{color:graytext}\n");
+    b.append("button,input[type=submit i],input[type=button i],input[type=reset i]{padding:1px 6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;text-align:center;box-sizing:border-box;cursor:default}\n");
     b.append("input[type=checkbox i],input[type=radio i]{margin:3px 3px 3px 4px;width:13px;height:13px;padding:0;border:0;box-sizing:border-box;background-color:transparent;cursor:default}\n");
     b.append("input[type=radio i]{margin:3px 3px 0 5px}\n");
-    b.append("input[type=file i]{border:0;background-color:transparent}\n");
-    b.append("input[type=color i]{width:50px;height:27px}\n");
+    b.append("input[type=file i]{border:0;padding:0;background-color:transparent}\n");
+    b.append("input[type=color i]{width:50px;height:27px;box-sizing:border-box;border:1px solid buttonborder;background-color:buttonface;padding:1px 2px}\n");
     b.append("input[type=range i]{width:129px;height:16px;border:0;padding:0;margin:2px;background-color:transparent}\n");
-    b.append(":is(input,textarea,select,button):disabled{color:#545454}\n");
-    b.append("button:disabled,input[type=submit i]:disabled{color:rgba(16,16,16,.3)}\n");
+    b.append("input:not([type=range i],[type=checkbox i],[type=radio i],[type=image i],[type=hidden i]),select{overflow:clip}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
+    b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
+    b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
     b.append("img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
-    b.append("progress,meter{display:inline-block;width:160px;height:16px;vertical-align:-3px}\n");
+    b.append("progress,meter{display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-.2em}meter{width:5em}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
@@ -139,7 +144,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:.25em;overflow:auto;color:canvastext;background-color:canvas}\n");
     b.append("[popover]:not(:popover-open):not(dialog[open]){display:none}\n");
     b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
-    b.append("option,optgroup{font-weight:normal;display:block}\n");
+    b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
     b.append("ruby,rt{display:inline}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
@@ -602,7 +607,7 @@ fn flow_corner(k: i64, bs: i64, is: i64) -> i64 {
     return 2;
 }
 fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
-    if v.k == CV_NONE || prop < 0 || !css_takes(es, prop, v) { return; }
+    if v.k == CV_NONE || prop < 0 || prop >= es.css_types.len || !css_takes(es, prop, v) { return; }
     if (v.k == CV_DIM || v.k == CV_NUM) && v.a < css_least(prop) && prop != X_OPACITY { return; }
     if v.k == CV_NUM && css_whole(prop) && floor(v.a) != v.a { return; }
     es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp, flow: es.css_flow });
@@ -759,7 +764,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             let code = dict_or(es.css_short, name, 0);
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             // what layout knows nothing of is kept for getComputedStyle
-            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE {
+            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_WRAP || code == SH_COLLAPSE {
                 es.decls.push(CssDecl { prop: -4, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
             }
         }
@@ -830,9 +835,34 @@ fn css_deco(lines: i64) -> CVal {
     if lines % 2 == 1 { w = W_UNDERLINE; }
     return CVal { k: CV_KW, s: w, a: lines as f64 };
 }
+// Is this word of white-space one for wrapping, 1, or for white space, 2?
+fn css_space_word(es: const Es&, t: VTok) -> i64 {
+    if t.t != VT_IDENT { return 0; }
+    if t.s == W_NOWRAP || str_eq_ascii(es, t.s, "wrap") { return 1; }
+    if str_eq_ascii(es, t.s, "collapse") || str_eq_ascii(es, t.s, "preserve") || str_eq_ascii(es, t.s, "preserve-breaks") || str_eq_ascii(es, t.s, "preserve-spaces") || t.s == W_BREAK_SPACES { return 2; }
+    return 0;
+}
 fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || css_reverts(t.s)); }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
+    if id == X_WHITE_SPACE {
+        let auto0 = cv_kw(W_AUTO);
+        var plain = n == 1 && (css_wide(es, t) || css_space_word(es, t) == 0);
+        if n > 2 || n == 2 && css_space_word(es, t) + css_space_word(es, es.vt[m + 1]) != 3 { return; }
+        if n == 1 && (t.s == W_NOWRAP || t.s == W_BREAK_SPACES) { plain = true; }
+        if plain && !css_takes(es, id, cv_kw(t.s)) { return; }
+        var base = W_NORMAL;
+        if plain { base = t.s; }
+        css_push(es, id, cv_kw(base), imp);
+        css_push(es, X_WRAP, auto0, imp);
+        css_push(es, X_COLLAPSE, auto0, imp);
+        if plain { return; }
+        for i in m..(m + n) {
+            if css_space_word(es, es.vt[i]) == 1 { css_push(es, X_WRAP, cv_kw(es.vt[i].s), imp); }
+            else { css_push(es, X_COLLAPSE, cv_kw(es.vt[i].s), imp); }
+        }
+        return;
+    }
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
     let ty = es.css_types[id];
     if id == X_TEXT_DECORATION_LINE {
@@ -1018,6 +1048,8 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
     css_push(es, pc, c, imp);
 }
 fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
+    if code == SH_WRAP { css_push(es, X_WRAP, v, imp); return; }
+    if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, v, imp); return; }
     var p0: i64 = -1; var n: i64 = 0;
     if code == SH_MARGIN { p0 = X_MARGIN_TOP; n = 4; }
     else if code == SH_MBLOCK { css_push(es, X_MARGIN_TOP, v, imp); css_push(es, X_MARGIN_BOTTOM, v, imp); return; }
@@ -1300,6 +1332,14 @@ fn css_border_image(es: Es&, m: i64, n: i64, imp: bool) {
 fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t0 = es.vt[m];
     if n == 1 && css_wide(es, t0) { css_wide_all(es, code, cv_kw(t0.s), imp); return; }
+    if code == SH_WRAP || code == SH_COLLAPSE {
+        for i in m..(m + n) {
+            let k = css_space_word(es, es.vt[i]);
+            if k == 1 && code == SH_WRAP { css_push(es, X_WRAP, cv_kw(es.vt[i].s), imp); }
+            if k == 2 && code == SH_COLLAPSE && n == 1 { css_push(es, X_COLLAPSE, cv_kw(es.vt[i].s), imp); }
+        }
+        return;
+    }
     if code == SH_TRANSITION { css_motion_parts(es, false, m, n, imp); return; }
     if code == SH_ANIMATION { css_motion_parts(es, true, m, n, imp); return; }
     if code == SH_MARGIN { css_four(es, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, 'l', m, n, imp); return; }
@@ -2942,13 +2982,17 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
         }
         else if ar.root >= 0 && ar.root != root && ar.root != host { continue; }
         if r.pe != pe { continue; }
-        if !slotted && ar.root >= 0 && ar.root == host && !css_host_rule(es, r.sel) { continue; }
+        if !slotted && (ar.root >= 0 && ar.root == host) != sel_hosts(es, r.sel, 0) { continue; }
         if sel_complex(es, n, r.sel, 0, root) {
             if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
-            let layer = css_layer_at(es, r.layer);
+            var layer = css_layer_at(es, r.layer);
             // what a shadow tree says of its host counts for less
             var origin = ar.origin * 2;
-            if ar.root >= 0 && ar.root != root { origin -= 1; }
+            if ar.root >= 0 && ar.root != root {
+                origin -= 1;
+                // and what that of the slot does comes before it
+                if slotted { layer += 4096; }
+            }
             let key = origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
             // insertion sort, stable
             es.mlist.push(ar.rule);
@@ -2965,12 +3009,6 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
             es.mlist[k] = ar.rule;
         }
     }
-}
-// Does the rightmost compound test :host?
-fn css_host_rule(es: const Es&, c: i64) -> bool {
-    let simples = es.sel[c + 4];
-    for k in es.sel[c + 5] { if es.sel[simples + k * 5] == SK_HOST { return true; } }
-    return false;
 }
 fn style_element(es: Es&, n: i64) {
     var pn = style_parent(es, n);
@@ -3320,7 +3358,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         es.ikeys.clear();
         for i in es.mlist.len {
             let x = es.mkeys[i];
-            let key = (3 - x / 0x400000000000000) * 0x400000000000000 + (8000 - x % 0x400000000000000 / 0x200000000000) * 0x200000000000 + x % 0x200000000000;
+            let key = (3 - x / 0x400000000000000) * 0x400000000000000 + (8191 - x % 0x400000000000000 / 0x200000000000) * 0x200000000000 + x % 0x200000000000;
             es.ilist.push(i);
             es.ikeys.push(key);
             var k = es.ikeys.len - 1;
@@ -3355,7 +3393,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
             var own = false;
             for j in es.ilist.len {
                 let i = es.ilist[j];
-                if !own && es.mkeys[i] < 0x400000000000000 { if inl > 0 { style_inline(es, st, inl, pass, true); } own = true; }
+                if !own && es.mkeys[i] < 2 * 0x400000000000000 { if inl > 0 { style_inline(es, st, inl, pass, true); } own = true; }
                 es.cur_at = i;
                 es.cur_key = es.mkeys[i];
                 let r = es.rules[es.mlist[i]];
@@ -4108,6 +4146,32 @@ fn style_font_kw(es: const Es&, w: i64) -> f64 {
     return 16.0;
 }
 // Adjustments after the cascade.
+// What text-wrap-mode and white-space-collapse make of white-space.
+fn style_spaces(es: Es&, st: i64) {
+    let wrap = s_kw(es, st, X_WRAP);
+    let fold = s_kw(es, st, X_COLLAPSE);
+    if wrap == W_AUTO && fold == W_AUTO { return; }
+    let ws = s_kw(es, st, X_WHITE_SPACE);
+    var lines = ws != W_NOWRAP && ws != W_PRE;
+    if wrap != W_AUTO { lines = wrap != W_NOWRAP; }
+    var kind: i64 = 0;    // 1 preserve, 2 line breaks, 3 break-spaces
+    if ws == W_PRE || ws == W_PRE_WRAP { kind = 1; } else if ws == W_PRE_LINE { kind = 2; } else if ws == W_BREAK_SPACES { kind = 3; }
+    if fold != W_AUTO {
+        kind = 0;
+        if fold == W_BREAK_SPACES { kind = 3; }
+        else if str_eq_ascii(es, fold, "preserve") { kind = 1; }
+        else if str_eq_ascii(es, fold, "preserve-breaks") { kind = 2; }
+    }
+    var to = W_NORMAL;
+    if kind == 0 { if !lines { to = W_NOWRAP; } }
+    else if kind == 2 { to = W_PRE_LINE; }
+    else if !lines { to = W_PRE; }
+    else if kind == 3 { to = W_BREAK_SPACES; }
+    else { to = W_PRE_WRAP; }
+    es.cvals[st * NX + X_WHITE_SPACE] = cv_kw(to);
+    es.cvals[st * NX + X_WRAP] = cv_kw(W_AUTO);
+    es.cvals[st * NX + X_COLLAPSE] = cv_kw(W_AUTO);
+}
 fn style_fix(es: Es&, st: i64, n: i64) {
     let at = st * NX;
     // no border line, no border width
@@ -4115,6 +4179,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
         if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
     }
+    style_spaces(es, st);
     if es.col_any { style_colors(es, st); }
     if es.nodes[n].style == st { for t in es.tops { if t == n {
         let p = s_kw(es, st, X_POSITION);
@@ -4134,7 +4199,9 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         if s_kw(es, st, X_DISPLAY) == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
     }
     else {
-        let pd = s_kw(es, es.styles[st].parent, X_DISPLAY);
+        var up = es.styles[st].parent;
+        while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
+        let pd = s_kw(es, up, X_DISPLAY);
         if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID { style_blockify(es, st); }
     }
     // the flexible boxes of old, as those of today
