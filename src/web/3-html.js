@@ -109,15 +109,15 @@ el('HTMLSlotElement', 'slot', 'name', {
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
   assign(...nodes) { for (const n of nodes) { if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'."); const was = n[INSLOT]; if (was && was[MANUAL]) was[MANUAL] = was[MANUAL].filter(x => x !== n); hide(n, INSLOT, this); } hide(this, MANUAL, [...new Set(nodes)]); const r = $.root(this); if (isRoot(r)) assignSlots(r); },
 });
-const INSLOT = Symbol('manual slot');
+const INSLOT = $.symbol('manual slot');
 el('HTMLDetailsElement', 'details', 'open:b name');
 el('HTMLDialogElement', 'dialog', 'open:b', { returnValue: '', show() { this.open = true; }, showModal() { this.open = true; }, close(v) { if (!this.open) return; this.open = false; if (v !== undefined) this.returnValue = v; queueMicrotask(() => fireSimple(this, 'close')); } });
-el('HTMLIFrameElement', 'iframe frame', 'src:u srcdoc name width height allow loading', { get contentDocument() { return null; }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
+el('HTMLIFrameElement', 'iframe frame', 'src:u srcdoc name width height allow loading', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { return false; }, set disabled(v) {} });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { this.toggleAttribute('disabled', !!v); } });
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
-const FORCE_ASYNC = Symbol('force async');
-const imageInfo = Symbol('image');
+const FORCE_ASYNC = $.symbol('force async');
+const imageInfo = $.symbol('image');
 el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
   get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { this.setAttribute('width', v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { this.setAttribute('height', v); },
@@ -134,7 +134,7 @@ tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']
 const formOf = n => { const id = $.attr(n, 'form'); if (id !== null) { const f = G.document.getElementById(id); return f && $.name(f) === 'form' ? f : null; } return $.closest(n, 'form'); };
 const labelsOf = n => { const out = []; for (const l of $.query($.root(n), 'label', true)) if (l.control === n) out.push(l); return nodeList(out); };
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'];
-const SELR = Symbol('selection range'), FOCUSV = Symbol('value at focus'), VALID = Symbol('custom validity'), FILES = Symbol('files');
+const SELR = $.symbol('selection range'), FOCUSV = $.symbol('value at focus'), VALID = $.symbol('custom validity'), FILES = $.symbol('files');
 const validity = n => {
   const v = n.value, s = { badInput: false, customError: !!n[VALID], patternMismatch: false, rangeOverflow: false, rangeUnderflow: false, stepMismatch: false, tooLong: false, tooShort: false, typeMismatch: false, valueMissing: false };
   const t = n.type;
@@ -151,7 +151,7 @@ const validity = n => {
   s.valid = !Object.keys(s).some(k => s[k]);
   return s;
 };
-const DIRTY = Symbol('dirty');
+const DIRTY = $.symbol('dirty');
 const Control = {
   get form() { return formOf(this); },
   get labels() { return labelsOf(this); },
@@ -255,7 +255,7 @@ const selectedOptions = s => {
   r = opts.find(o => !$.disabled(o));
   return r ? [r] : [];
 };
-const CLEARED = Symbol('selection cleared');
+const CLEARED = $.symbol('selection cleared');
 const optionsOf = s => $.query(s, 'option', true).filter(o => $.ns(o) === 0);
 const setOptionCount = (s, n) => { const o = optionsOf(s); n = toULong(n); for (let i = o.length - 1; i >= n; i--) removeNode(o[i]); if (n > o.length && n <= 100000) for (let i = o.length; i < n; i++) insertNode(s, htmlIn(s, 'option'), null); };
 const setOption = (s, i, v) => { const o = optionsOf(s); if (v === null || v === undefined) { if (o[i]) removeNode(o[i]); return; } if (!(v instanceof G.HTMLOptionElement)) throw new TypeError("Failed to set an indexed property on 'HTMLOptionsCollection': parameter 2 is not of type 'HTMLOptionElement'."); if (i < o.length) replaceNode($.parent(o[i]), v, o[i]); else { setOptionCount(s, i); insertNode(s, v, null); } };
@@ -353,7 +353,7 @@ const makeElement = (d, n, o) => {
   if (o && typeof o === 'object' && o.is !== undefined) hide(e, IS, str(o.is));
   return d === G.document ? e : own2(e, d);
 };
-const IS = Symbol('is');
+const IS = $.symbol('is');
 const XMLNAME = /^[:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}][\-.0-9\xb7\u0300-\u036f\u203f-\u2040:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}]*$/u;
 class Document extends Node {
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
@@ -474,7 +474,7 @@ class Document extends Node {
   get alinkColor() { return bodyAttr(this, 'alink'); } set alinkColor(v) { bodyAttr(this, 'alink', v); }
   clear() {} captureEvents() {} releaseEvents() {}
 }
-const DESIGN = Symbol('design mode');
+const DESIGN = $.symbol('design mode');
 const bodyAttr = (d, n, v) => { const b = d.body; if (!b || $.name(b) !== 'body') return ''; if (v === undefined) return $.attr(b, n) || ''; b.setAttribute(n, nullStr(v)); };
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
 mixin(Document, ParentNode);
@@ -522,7 +522,7 @@ tag(DOMImplementation, 'DOMImplementation');
 class NodeFilter { constructor() { illegal(); } }
 tag(NodeFilter, 'NodeFilter');
 for (const [k, v] of Object.entries({ FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2, SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_ENTITY_REFERENCE: 16, SHOW_ENTITY: 32, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256, SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024, SHOW_NOTATION: 2048 })) Object.defineProperty(NodeFilter, k, { value: v, enumerable: true });
-const W = Symbol('walk');
+const W = $.symbol('walk');
 const testNode = (w, n) => {
   if (w.active) fail('InvalidStateError', 'The filter is already running.');
   if (!((w.show >>> ($.kind(n) - 1)) & 1)) return 3;
@@ -648,7 +648,7 @@ tag(NodeIterator, 'NodeIterator');
 // nothing says when the page is done with one.
 let ranges = [];
 const iterators = [];
-const R = Symbol('range');
+const R = $.symbol('range');
 const nodeLen = n => { const k = $.kind(n); if (k === 10 || k === 2) return 0; if (k === 3 || k === 4 || k === 7 || k === 8) return $.data(n).length; let i = 0; for (let c = $.first(n); c; c = $.next(c)) i++; return i; };
 const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p); } return i; };
 // Compare boundary points: -1, 0 or 1.
@@ -863,7 +863,7 @@ tag(class StaticRange extends AbstractRange {
 }, 'StaticRange');
 
 // ---------------------------------------------------------- selection
-const SEL = Symbol('selection');
+const SEL = $.symbol('selection');
 const selected = (s, r, back) => {
   const was = s[SEL].r;
   s[SEL].r = r;

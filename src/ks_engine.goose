@@ -29,7 +29,12 @@ recursive fn settle(es: Es&) {
     run_event_loop(es, 0);
     run_microtasks(es);
     report_rejections(es);
-    hook0(es, "settled");
+    for i in es.slots.len {
+        let r = es.slots[i];
+        if es.realms[r].gone { continue; }
+        es.realm = r;
+        hook0(es, "settled");
+    }
     clock_tick(es);
     var due: i64 = -1;
     for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
@@ -61,8 +66,11 @@ recursive fn run_list(es: Es&, list: Val) {
         run_microtasks(es);
     }
 }
-recursive fn commit(es: Es&, msg: Val) {
-    es.ctx = param_num(es, msg, "ctx", 1.0) as! i64;
+// A new document for the realm that es.realm names.
+// (`keep`: but the frame's first, empty one, already there, will do.)
+recursive fn commit(es: Es&, msg: Val, keep: bool) {
+    let r = es.realm;
+    es.realms[r].ctx = param_num(es, msg, "ctx", 1.0) as! i64;
     let met = param(es, msg, "metrics");
     if met.k == VK_OBJ { set_viewport(es, met); }
     let media = param(es, msg, "media");
@@ -71,16 +79,39 @@ recursive fn commit(es: Es&, msg: Val) {
     let opts = param(es, msg, "opts");
     var ov = v_obj(o);
     if opts.k == VK_OBJ { ov = opts; }
-    let s, ok = hook_start(es, param(es, msg, "url"), param(es, msg, "html"), ov);
-    if !ok { let e = es.exc; page_error(es, e); }
+    if !keep {
+        let s, ok = hook_start(es, param(es, msg, "url"), param(es, msg, "html"), ov);
+        if !ok { let e = es.exc; page_error(es, e); }
+    }
     out(es, "{\"committed\":true}\n");
     let b = param(es, msg, "bindings");
     if b.k == VK_OBJ { for i in es.objs[b.r].el_len { add_binding(es, el_get(es, b.r, i).r); } }
+    es.world = r * 2;
     run_list(es, param(es, msg, "scripts"));
-    es.world = 1;
+    es.world = r * 2 + 1;
     run_list(es, param(es, msg, "worldScripts"));
-    es.world = 0;
-    hook0(es, "boot");
+    es.world = r * 2;
+    if !keep { hook0(es, "boot"); }
+}
+// A document for a frame that shares this process: in the place that the
+// line names.
+recursive fn enter(es: Es&, msg: Val) {
+    let slot = param_num(es, msg, "place", 0.0) as! i64;
+    if slot <= 0 || slot >= es.slots.len { return; }
+    let was = es.slots[slot];
+    let keep = param_true(es, msg, "keep") && !es.realms[was].gone;
+    if !keep {
+        if !es.realms[was].gone { hook0(es, "leave"); }
+        let parent = es.realms[was].parent;
+        let r = realm_new(es, slot);
+        es.realm = r;
+        let h = es.realms[r].hooks;
+        // what the frame's element knows of it
+        let f = hook_at(es, parent, "frameRealm");
+        if is_callable(es, f) && h >= 0 { let x, ok = call2(es, f, v_undef(), v_int(slot), v_obj(h)); }
+    }
+    show_realm(es, es.realm);
+    commit(es, msg, keep);
 }
 recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { return call3(es, hook_fn(es, "start"), v_undef(), url, html, o); }
 
@@ -88,7 +119,15 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     let msg = parse_line(es, line);
     let t = param_str(es, msg, "t");
     if t < 0 { return; }
-    hook0(es, "wake");
+    // the document it is for
+    let slot = param_num(es, msg, "place", 0.0) as! i64;
+    if slot < 0 || slot >= es.slots.len { return; }
+    es.realm = es.slots[slot];
+    es.world = es.realm * 2;
+    if !es.realms[es.realm].gone {
+        show_realm(es, es.realm);
+        hook0(es, "wake");
+    } else if !str_eq_ascii(es, t, "enter") { return; }
     if str_eq_ascii(es, t, "cdp") {
         let m = param_str(es, msg, "method");
         let id = param_num(es, msg, "id", 0.0) as! i64;
@@ -97,25 +136,14 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     } else if str_eq_ascii(es, t, "fetched") {
         hook2(es, "fetched", param(es, msg, "id"), param(es, msg, "r"));
     } else if str_eq_ascii(es, t, "commit") {
-        commit(es, msg);
+        commit(es, msg, false);
+    } else if str_eq_ascii(es, t, "enter") {
+        enter(es, msg);
+    } else if str_eq_ascii(es, t, "leave") {
+        realm_end(es, es.realm);
     }
 }
 
-// The isolated world: the standard globals as they are before the page can
-// touch them, and whatever the world's own scripts define.
-fn world_init(es: Es&) {
-    let w = plain_obj(es);
-    var p = es.objs[es.global].first;
-    while p >= 0 {
-        let pr = es.props[p];
-        p = pr.next;
-        if (pr.flags & PF_ACCESSOR) != 0 || pr.v.k != VK_OBJ { continue; }
-        let cls = es.objs[pr.v.r].cls;
-        if pr.v.r == es.global || !(es.objs[pr.v.r].callable || cls == OC_PLAIN) { continue; }
-        add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
-    }
-    es.worlds.push(w);
-}
 // One document: returns when a commit line for the next one arrives (left in
 // `line`), or false at end of input.
 fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
@@ -123,18 +151,32 @@ fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
     es_init(es);
     es.wall_ms = floor((time_ns() as f64) / 1000000.0);
     es.random_state = random_seed() | 1;
+    es.basics = plain_obj(es);
+    copy_props(es, es.global, es.basics);
     dom_init(es);
+    es.doc_realm.insert(es.doc, 0);
+    es.realms[0].doc = es.doc;
     web_init(es);
     page_natives(es);
-    let v, ok = run_script_text(es, prelude);
-    if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
+    let start = es.src.len;
+    es.src.append(prelude);
+    es.ktmp.clear();
+    es.prelude = compile_source(es, start, es.src.len, false);
     es.quiet_tmpls = es.tmpls.len;
-    world_init(es);
+    if es.prelude >= 0 {
+        let f = make_closure(es, es.prelude, -1);
+        let v, ok = call0(es, v_obj(f), v_obj(es.global));
+        if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
+    } else { let e = es.exc; page_error(es, e); out_flush(es); }
+    world_init(es, 0);
     handle(es, line[..]);
     settle(es);
     loop {
         if !next_line(es, line) { return false; }
-        if is_commit(line[..]) { return true; }
+        if is_commit(line[..]) {
+            if es.out_slot != 0 { out(es, "{\"realm\":0}\n"); out_flush(es); }
+            return true;
+        }
         handle(es, line[..]);
         settle(es);
     }

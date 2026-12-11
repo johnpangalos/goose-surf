@@ -62,11 +62,20 @@ fn out_flush(es: Es&) {
     if es.out.len > 0 { write_stdout(es.out[..]); es.out.clear(); }
     flush_stdout();
 }
-fn event_open(es: Es&, name: const u8[:]) { out(es, "{\"event\":\""); out(es, name); out(es, "\",\"params\":"); }
+fn event_open(es: Es&, name: const u8[:]) { line_open(es); out(es, "{\"event\":\""); out(es, name); out(es, "\",\"params\":"); }
+// The next line of output is about the realm that is running; the host takes
+// lines to be about the same one until it hears otherwise.
+fn line_open(es: Es&) {
+    let slot = es.realms[realm_now(es)].slot;
+    if slot == es.out_slot { return; }
+    es.out_slot = slot;
+    out(es, "{\"realm\":"); out_int(es, slot); out(es, "}\n");
+}
 fn event_close(es: Es&) { out(es, "}\n"); }
 
 // The prelude asks the host for something (fetch, navigate, cookie...).
 fn host_post(es: Es&, kind: i64, json: i64) {
+    line_open(es);
     out(es, "{\"post\":");
     out_q(es, kind);
     out(es, ",\"data\":");
@@ -75,9 +84,11 @@ fn host_post(es: Es&, kind: i64, json: i64) {
 }
 
 // ----------------------------------------------------------------- prelude
-fn hook_fn(es: Es&, name: const u8[:]) -> Val {
-    if es.hooks < 0 { return v_undef(); }
-    let p = own_prop(es, es.hooks, atom(es, name));
+fn hook_fn(es: Es&, name: const u8[:]) -> Val { return hook_at(es, es.realm, name); }
+fn hook_at(es: Es&, r: i64, name: const u8[:]) -> Val {
+    let o = es.realms[r].hooks;
+    if o < 0 { return v_undef(); }
+    let p = own_prop(es, o, atom(es, name));
     if p < 0 { return v_undef(); }
     return es.props[p].v;
 }
@@ -119,16 +130,19 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     else if id == 1207 { kind = "trace"; }
     else if id == 1208 { kind = "dir"; }
     else if id == 1209 { kind = "table"; }
+    let held = es.world;
+    if (es.world >> 1) != realm_now(es) { es.world = realm_now(es) * 2; }
     event_open(es, "Runtime.consoleAPICalled");
     out(es, "{\"type\":\""); out(es, kind); out(es, "\",\"args\":[");
     var first: i64 = 0;
     if id == 1202 { first = 1; }
     let group = atom(es, "console");
     for i in first..argc { if i > first { out(es, ","); } out_remote_preview(es, es.stack[ab + i], group); }
-    out(es, "],\"executionContextId\":"); out_int(es, es.ctx);
+    out(es, "],\"executionContextId\":"); out_int(es, realm_ctx(es));
     out(es, ",\"timestamp\":"); out_num(es, host_now_ms(es));
     out(es, ",\"stackTrace\":{\"callFrames\":[]}}");
     event_close(es);
+    es.world = held;
 }
 
 recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
@@ -146,8 +160,8 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_close(es);
             return v_undef(), true;
         },
-        1493 => { out(es, "{\"lifecycle\":"); out_q(es, web_str(es, a0)); out(es, "}\n"); return v_undef(), true; },
-        1494 => { out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0)); out(es, ",\"how\":"); out_int(es, a1.n as! i64); out(es, "}\n"); return v_undef(), true; },
+        1493 => { line_open(es); out(es, "{\"lifecycle\":"); out_q(es, web_str(es, a0)); out(es, "}\n"); return v_undef(), true; },
+        1494 => { line_open(es); out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0)); out(es, ",\"how\":"); out_int(es, a1.n as! i64); out(es, "}\n"); return v_undef(), true; },
         1495 => {
             let ad = web_str(es, a0);
             let at = node_of(es, a1);
@@ -174,7 +188,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_open(es, "Runtime.bindingCalled");
             out(es, "{\"name\":"); out_q(es, es.objs[f].b);
             out(es, ",\"payload\":"); out_q(es, web_str(es, a0));
-            out(es, ",\"executionContextId\":"); out_int(es, es.ctx); out(es, "}");
+            out(es, ",\"executionContextId\":"); out_int(es, es.realms[realm_now(es)].ctx); out(es, "}");
             event_close(es);
             return v_undef(), true;
         },
@@ -196,6 +210,7 @@ fn page_natives(es: Es&) {
 // alert/confirm/prompt block the page until the host answers; other input
 // lines wait in es.inq.
 recursive fn page_dialog(es: Es&, kind: i64, msg: i64, def: i64) -> Val, bool {
+    line_open(es);
     out(es, "{\"dialog\":"); out_q(es, kind);
     out(es, ",\"message\":"); out_q(es, msg);
     out(es, ",\"defaultPrompt\":"); out_q(es, def);
@@ -247,11 +262,13 @@ fn bytes_start(b: const u8[:], p: const u8[:]) -> bool {
 // ----------------------------------------------------------- remote objects
 // An objectId is the document's context id and an index into es.handles, so
 // ids do not outlive the document. Released handles have group -2.
+// The context of the realm that a CDP call is about.
+fn realm_ctx(es: const Es&) -> i64 { return es.realms[es.world >> 1].ctx; }
 fn handle_new(es: Es&, v: Val, group: i64) -> i64 {
     es.handles.push(v);
     es.handle_group.push(group);
     es.handle_worlds.push(es.world);
-    return es.ctx * 16777216 + es.handles.len - 1;
+    return realm_ctx(es) * 16777216 + es.handles.len - 1;
 }
 // Index of an objectId, or -1 when there is no such object.
 fn handle_index(es: const Es&, s: i64) -> i64 {
@@ -259,14 +276,15 @@ fn handle_index(es: const Es&, s: i64) -> i64 {
     let st = es.strs[s];
     let n = units_to_num(es.units[st.start..st.start + st.len]);
     if n != n || n < 0.0 || n > 1.0e15 { return -1; }
-    let i = (n as! i64) - es.ctx * 16777216;
-    if i < 0 || i >= es.handles.len || es.handle_group[i] == -2 { return -1; }
+    let i = (n as! i64) & 16777215;
+    if i >= es.handles.len || es.handle_group[i] == -2 || es.realms[es.handle_worlds[i] >> 1].ctx != (n as! i64) >> 24 { return -1; }
     return i;
 }
 // Does the call name a context of another document?
 recursive fn stale_context(es: Es&, p: Val, name: const u8[:]) -> bool {
-    let c = param_num(es, p, name, es.ctx as f64);
-    return c < (es.ctx as f64) || c >= ((es.ctx + 1000) as f64);
+    let ctx = es.realms[es.realm].ctx;
+    let c = param_num(es, p, name, ctx as f64);
+    return c < (ctx as f64) || c >= ((ctx + 1000) as f64);
 }
 // Does the number need unserializableValue? 0 no, 1 NaN, 2 Infinity, 3 -Infinity, 4 -0.
 fn odd_number(n: f64) -> i64 {
@@ -574,12 +592,13 @@ recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) ->
     if t < 0 { return v_undef(), false; }
     let f = make_closure(es, t, -1);
     es.objs[f].ctor = false;
-    return call0(es, v_obj(f), v_obj(es.global));
+    return call0(es, v_obj(f), v_obj(realm_global(es, es.world)));
 }
-// Which world a call naming an execution context means: 0 the page's own.
+// Which world a call naming an execution context means.
 recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
-    if param_num(es, p, name, es.ctx as f64) > (es.ctx as f64) { return 1; }
-    return 0;
+    let ctx = es.realms[es.realm].ctx as f64;
+    if param_num(es, p, name, ctx) > ctx { return es.realm * 2 + 1; }
+    return es.realm * 2;
 }
 recursive fn group_of(es: Es&, p: Val) -> i64 {
     let g = param_str(es, p, "objectGroup");
@@ -609,8 +628,8 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
     let decl = param_str(es, p, "functionDeclaration");
     if decl < 0 { reply_error(es, id, "functionDeclaration expected"); return; }
     if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
-    var this = v_obj(es.global);
     es.world = world_of(es, p, "executionContextId");
+    var this = v_obj(realm_global(es, es.world));
     if param_str(es, p, "objectId") >= 0 {
         let hi = handle_index(es, param_str(es, p, "objectId"));
         if hi >= 0 { es.world = es.handle_worlds[hi]; }
@@ -968,7 +987,7 @@ fn add_binding(es: Es&, name: i64) {
     let k = intern(es, name);
     let f = make_native_anon(es, 1499, 1);
     es.objs[f].b = k;
-    put_prop(es, es.global, k, v_obj(f), PF_DEFAULT);
+    put_prop(es, es.realms[es.realm].global, k, v_obj(f), PF_DEFAULT);
 }
 recursive fn set_viewport(es: Es&, p: Val) {
     let w = param_num(es, p, "width", 0.0);

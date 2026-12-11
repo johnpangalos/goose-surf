@@ -70,12 +70,16 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
 
 // Evaluate source in global scope; returns completion value.
 recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool {
+    var world = es.realm * 2;
+    if es.fp > 0 { world = es.tmpls[es.frames[es.fp - 1].tmpl].world; }
+    es.compile_world = world;
     let t = compile_source(es, start, end, false);
+    es.compile_world = 0;
     if t < 0 { return v_undef(), false; }
     let f = make_closure(es, t, -1);
     es.objs[f].ctor = false;
     let _m = mode;
-    return call0(es, v_obj(f), v_obj(es.global));
+    return call0(es, v_obj(f), v_obj(realm_global(es, world)));
 }
 
 // Format an exception value for reporting into es.ibuf.
@@ -115,6 +119,7 @@ recursive fn run_event_loop(es: Es&, budget_ms: i64) {
         loop_guard += 1;
         if loop_guard > 100000 { break; }
         if tm.fn_v.k != VK_OBJ { continue; }
+        es.realm = tm.realm;
         let base = es.sp;
         push(es, tm.fn_v);
         push(es, v_undef());

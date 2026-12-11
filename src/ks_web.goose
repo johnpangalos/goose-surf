@@ -16,6 +16,59 @@ const PK_SHADOW: i64 = -4;
 // -(10 + kind) for non-elements
 
 // The JS wrapper object of a node.
+// The realm of a node: its document's, or that of who is asking.
+fn node_realm(es: const Es&, n: i64) -> i64 {
+    if es.realms.len == 1 { return 0; }
+    var r = n;
+    loop {
+        while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
+        if es.nodes[r].host < 0 { break; }
+        r = es.nodes[r].host;
+    }
+    let hit = es.doc_realm.get(r);
+    if hit { return hit; }
+    return realm_now(es);
+}
+// Where a realm's prototypes start in Es.protos.
+fn proto_base(es: const Es&, n: i64) -> i64 { return node_realm(es, n) << 40; }
+// Make the document of realm r the one that es.doc, layout and the rest are about.
+fn show_realm(es: Es&, r: i64) {
+    let o = es.shown;
+    if r == o { return; }
+    es.shown = r;
+    es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
+    es.realms[o].quirks = es.doc_quirks; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
+    es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
+    es.realms[o].sx = es.doc_sx; es.realms[o].sy = es.doc_sy;
+    // its parser's stacks make room
+    es.realms[o].h = es.h;
+    es.realms[o].h_at = es.parsers.len;
+    es.realms[o].h_stack = es.hp_stack.len; es.realms[o].h_fmt = es.hp_fmt.len; es.realms[o].h_tmodes = es.hp_tmodes.len;
+    for x in es.hp_stack { es.parsers.push(x); }
+    for x in es.hp_fmt { es.parsers.push(x); }
+    for x in es.hp_tmodes { es.parsers.push(x); }
+    es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_tmodes.clear();
+    let n = es.realms[r];
+    es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
+    es.doc_quirks = n.quirks; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
+    es.mobile = n.mobile; es.print = n.print; es.dark = n.dark; es.reduced = n.reduced;
+    es.doc_sx = n.sx; es.doc_sy = n.sy;
+    es.h = n.h;
+    var at = n.h_at;
+    for i in n.h_stack { es.hp_stack.push(es.parsers[at + i]); }
+    at += n.h_stack;
+    for i in n.h_fmt { es.hp_fmt.push(es.parsers[at + i]); }
+    at += n.h_fmt;
+    for i in n.h_tmodes { es.hp_tmodes.push(es.parsers[at + i]); }
+    if n.h_at + n.h_stack + n.h_fmt + n.h_tmodes == es.parsers.len { es.parsers.resize(n.h_at, 0); }
+    es.style_ver = -1;
+    es.layout_ver = -1;
+    es.dl_ver = -1;
+}
+// Whether what a native answers depends on the document shown.
+fn about_document(id: i64) -> bool {
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495;
+}
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
     let d = es.nodes[n];
@@ -25,12 +78,12 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
         if d.ns == 1 { key = PK_SVG; }
         if d.ns == 0 {
             key = d.name;
-            if !es.protos.contains(key) { key = PK_HTML_DEFAULT; }
+            if !es.protos.contains(key + proto_base(es, n)) { key = PK_HTML_DEFAULT; }
         }
     }
     if d.kind == NK_FRAGMENT && d.host >= 0 { key = PK_SHADOW; }
     var proto = P_OBJECT;
-    let hit = es.protos.get(key);
+    let hit = es.protos.get(key + proto_base(es, n));
     if hit { proto = hit; }
     let o = obj_new(es, proto, OC_NODE);
     es.objs[o].a = n;
@@ -72,6 +125,13 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "move", 1504);
     web_fn(es, o, "classOf", 1505);
     web_fn(es, o, "checkpoint", 1506);
+    web_fn(es, o, "realm", 1507);
+    web_fn(es, o, "incumbent", 1508);
+    web_fn(es, o, "symbol", 1509);
+    web_fn(es, o, "wipe", 1510);
+    web_fn(es, o, "realmGone", 1511);
+    web_fn(es, o, "place", 1513);
+    web_fn(es, o, "embedder", 1514);
 }
 fn module_value(es: Es&, t: i64) -> i64 {
     let out = array_new(es);
@@ -211,15 +271,159 @@ recursive fn web_str(es: Es&, v: Val) -> i64 {
     return s;
 }
 
+// ------------------------------------------------------------------ realms
+// Takes every property off an object.
+fn wipe_object(es: Es&, o: i64) {
+    var p = es.objs[o].first;
+    while p >= 0 {
+        let pr = es.props[p];
+        es.pmap.remove(pkey(o, pr.key));
+        p = pr.next;
+    }
+    es.objs[o].first = -1;
+    es.objs[o].last = -1;
+    es.objs[o].count = 0;
+    es.objs[o].proto = P_OBJECT;
+    es.objs[o].extensible = true;
+}
+fn copy_props(es: Es&, from: i64, to: i64) {
+    var p = es.objs[from].first;
+    while p >= 0 {
+        let pr = es.props[p];
+        p = pr.next;
+        add_prop(es, to, pr.key, pr.v, pr.flags);
+        let last = es.objs[to].last;
+        es.props[last].getter = pr.getter;
+        es.props[last].setter = pr.setter;
+    }
+}
+fn realm_end(es: Es&, r: i64) {
+    es.realms[r].gone = true;
+    for i in es.timers.len { if es.timers[i].realm == r { es.timers[i].live = false; } }
+}
+// The isolated world of a realm: the standard globals as they are before the
+// page can touch them, and whatever the world's own scripts define.
+fn world_init(es: Es&, r: i64) {
+    let w = plain_obj(es);
+    let g = es.realms[r].global;
+    var p = es.objs[g].first;
+    while p >= 0 {
+        let pr = es.props[p];
+        p = pr.next;
+        if (pr.flags & PF_ACCESSOR) != 0 || pr.v.k != VK_OBJ { continue; }
+        let cls = es.objs[pr.v.r].cls;
+        if pr.v.r == g || !(es.objs[pr.v.r].callable || cls == OC_PLAIN) { continue; }
+        add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
+    }
+    es.realms[r].alone = w;
+}
+// A place for a frame's documents, with none in it yet: the number of the place.
+fn place_new(es: Es&) -> i64 {
+    let slot = es.slots.len;
+    es.slots.push(es.realms.len);
+    let g = obj_new(es, P_OBJECT, OC_PLAIN);
+    let parent = realm_now(es);
+    es.realms.push(Realm { global: g, slot: slot, parent: parent, gone: true, ctx: 0 });
+    return slot;
+}
+// A new empty document in a place, replacing what is there but keeping its
+// global object. Returns the realm.
+recursive fn realm_new(es: Es&, slot: i64) -> i64 {
+    let r = es.realms.len;
+    let was = es.slots[slot];
+    let g = es.realms[was].global;
+    let parent = es.realms[was].parent;
+    realm_end(es, was);
+    wipe_object(es, g);
+    es.slots[slot] = r;
+    let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
+    let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
+    let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
+    es.realms.push(Realm { global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark });
+    es.doc_realm.insert(d, r);
+    copy_props(es, es.basics, g);
+    put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
+    let held = es.global;
+    es.global = g;
+    web_init(es);
+    page_natives(es);
+    es.global = held;
+    // the prelude's functions again, for this realm
+    let base = es.tmpls.len;
+    for i in es.quiet_tmpls {
+        var t = es.tmpls[i];
+        t.world = r * 2;
+        t.delta = base;
+        es.tmpls.push(t);
+    }
+    let f = make_closure(es, es.prelude + base, -1);
+    let v, ok = call0(es, v_obj(f), v_obj(g));
+    if !ok { let e = es.exc; page_error(es, e); }
+    world_init(es, r);
+    return r;
+}
+recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
+    if id == 1507 { // realm(place, width, height): hooks of a new empty document there
+        let r = realm_new(es, a0.n as! i64);
+        es.realms[r].vw = a1.n;
+        es.realms[r].vh = a2.n;
+        return v_obj(es.realms[r].hooks), true;
+    }
+    if id == 1513 { // place(): a new place, and the global object of documents there
+        let slot = place_new(es);
+        let l = array_new(es);
+        el_push(es, l, v_int(slot));
+        el_push(es, l, v_obj(es.realms[es.slots[slot]].global));
+        return v_obj(l), true;
+    }
+    if id == 1514 { // embedder(): [hooks of the document around this one, this one's place]
+        let r = realm_now(es);
+        if es.realms[r].slot == 0 { return v_undef(), true; }
+        let l = array_new(es);
+        el_push(es, l, v_obj(es.realms[es.realms[r].parent].hooks));
+        el_push(es, l, v_int(es.realms[r].slot));
+        return v_obj(l), true;
+    }
+    if id == 1508 { // incumbent(): the global object of the page's code that is running
+        var i = es.fp - 1;
+        while i >= 0 {
+            let t = es.frames[i].tmpl;
+            if !is_prelude(es, t) { return v_obj(realm_global(es, es.tmpls[t].world)), true; }
+            i -= 1;
+        }
+        return v_obj(es.realms[realm_now(es)].global), true;
+    }
+    if id == 1509 { // symbol(name): the same in every realm
+        let k = intern(es, web_str(es, a0));
+        let hit = es.hidden_syms.get(k);
+        if hit { return v_sym(hit), true; }
+        let s = sym_new(es, k);
+        es.hidden_syms.insert(k, s);
+        return v_sym(s), true;
+    }
+    if id == 1510 { wipe_object(es, a0.r); return v_undef(), true; }
+    if id == 1511 { // realmGone(place)
+        let slot = a0.n as! i64;
+        realm_end(es, es.slots[slot]);
+        return v_undef(), true;
+    }
+    return v_undef(), true;
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
-    if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
+    if es.realms.len > 1 && about_document(id) {
+        // the document of the node asked about, if it is in one
+        let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
+        show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
+    }
+    if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
+    if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
     if (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
-        for i in es.fp { if es.frames[i].tmpl >= es.quiet_tmpls { return v_undef(), true; } }
+        for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
         run_microtasks(es);
         return v_undef(), true;
     }
@@ -250,7 +454,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let su = es.strs[sid];
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
+        es.compile_world = realm_now(es) * 2;
         let t = compile_module_source(es, start, end);
+        es.compile_world = 0;
         if t < 0 { return v_undef(), false; }
         return v_obj(module_value(es, t)), true;
     }
@@ -340,6 +546,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1400 {
         var key: i64 = 0;
         if a0.k == VK_STR { key = intern(es, a0.r); } else { key = a0.n as! i64; }
+        key += realm_now(es) << 40;
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }
         return v_undef(), true;
     }
@@ -363,7 +570,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, es.focus), true;
     }
     if id == 1436 { let h = node_of(es, a0); if h != es.hover { es.hover = h; dom_touch(es); } return v_undef(), true; }
-    if id == 1437 { return v_node(es, es.doc), true; }
+    if id == 1437 { let d = if es.realms.len > 1 { es.realms[realm_now(es)].doc } else { es.doc }; return v_node(es, if d < 0 { es.doc } else { d }), true; }
     if id == 1438 { return v_bool(node_of(es, a0) >= 0), true; }
     if id == 1440 { host_post(es, web_str(es, a0), web_str(es, a1)); return v_undef(), true; }
     if id == 1441 {
@@ -375,7 +582,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let end = es.src.len;
         return eval_source(es, start, end, 1);
     }
-    if id == 1443 { if a0.k == VK_OBJ { es.hooks = a0.r; } return v_undef(), true; }
+    if id == 1443 { if a0.k == VK_OBJ { es.realms[realm_now(es)].hooks = a0.r; } return v_undef(), true; }
 
     // Everything below takes a node first.
     let n = node_of(es, a0);

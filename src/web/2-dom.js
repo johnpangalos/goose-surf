@@ -21,12 +21,12 @@ const extract = (ns, qn, element) => {
   if ((prefix !== null && ns === null) || (prefix === 'xml' && ns !== NS[5]) || ((qn === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS))) fail('NamespaceError', `The namespace URI provided ('${ns}') is not valid for the qualified name provided ('${qn}').`);
   return [ns, prefix, local];
 };
-const PREFIX = Symbol('prefix');
+const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
 // A document other than the page's own notes what it is; a detached tree of
 // such a document notes which at its root.
-const DOC = Symbol('document'), OWNER = Symbol('owner document'), THOST = Symbol('template');
+const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template');
 const docOf = n => {
   if ($.kind(n) === 2) { const o = n[AOWNER]; if (o) return docOf(o); return n[OWNER] || G.document; }
   if (!K.docs) return G.document;
@@ -116,7 +116,7 @@ const removeNode = (node, quiet) => {
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
-  if (was && (was !== G.document || node[OWNER])) hide(node, OWNER, was);
+  if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
   if (wasConnected) K.framesGone();
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
@@ -165,7 +165,7 @@ const isNodeOrNull = (n, m, i) => (n === null || n === undefined ? null : isNode
 
 // Disconnected trees are in the order they were first compared in.
 let treeSeq = 0;
-const TREE = Symbol('tree');
+const TREE = $.symbol('tree');
 const apart = (a, b) => { const t = n => { const r = $.kind(n) === 2 ? n : $.root(n); return r[TREE] || hide(r, TREE, ++treeSeq); }; return t(a) < t(b) ? 37 : 35; };
 class Node extends EventTarget {
   constructor() { illegal(); }
@@ -402,7 +402,7 @@ class DocumentFragment extends Node {
 mixin(DocumentFragment, ParentNode);
 unscopable(DocumentFragment, ...PARENT);
 tag(DocumentFragment, 'DocumentFragment');
-const ADOPTED = Symbol('adopted sheets');
+const ADOPTED = $.symbol('adopted sheets');
 const adopt = (root, list) => {
   for (const s of list) if (!(s instanceof CSSStyleSheet)) throw new TypeError("Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.");
   let due = false;
@@ -423,7 +423,7 @@ const DocumentOrShadow = {
   get pictureInPictureElement() { return null; },
   getAnimations() { return K.animationsIn ? K.animationsIn(this) : []; },
 };
-const SROOT = Symbol('shadow options');
+const SROOT = $.symbol('shadow options');
 class ShadowRoot extends DocumentFragment {
   constructor() { illegal(); }
   get host() { return $.hostOf(this); }
@@ -441,7 +441,7 @@ class ShadowRoot extends DocumentFragment {
 }
 mixin(ShadowRoot, DocumentOrShadow);
 tag(ShadowRoot, 'ShadowRoot');
-const SMODE = Symbol('shadow mode'), UP = Symbol('upgraded');
+const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 
 const setHTML = (target, ctxEl, html) => {
   html = html === null || html === undefined ? '' : str(html);
@@ -460,7 +460,7 @@ const fragmentFrom = (ctxEl, html) => {
 // ------------------------------------------------------------- attributes
 // The native element keeps its attributes' names and values; an Attr node
 // stands for one, and holds the value only while it has no element.
-const AOWNER = Symbol('owner element'), AINFO = Symbol('attribute'), ATTRS = Symbol('attribute nodes');
+const AOWNER = $.symbol('owner element'), AINFO = $.symbol('attribute'), ATTRS = $.symbol('attribute nodes');
 const attrsOf = el => { const l = $.attrs(el), out = []; for (let i = 0; i < l.length; i += 4) out.push({ name: l[i], local: l[i + 1], i: l[i + 2], ns: attrNsURI(l[i + 2]), value: l[i + 3] }); return out; };
 const newAttr = (name, local, i, value, d) => {
   const a = Object.setPrototypeOf($.create(2, name), Attr.prototype);
@@ -516,7 +516,7 @@ const setAttrNode = (el, a) => {
   putAttr(el, { name, local, i, ns, value: x ? x.value : undefined }, value);
   return was;
 };
-const ELEMENT = Symbol('element');
+const ELEMENT = $.symbol('element');
 class NamedNodeMap {
   constructor() { illegal(); }
   get length() { return itemsOf(this).length; }
@@ -540,7 +540,7 @@ const attributeMap = el => {
 };
 
 // ------------------------------------------------------------ token lists
-const TL = Symbol('tokens'), WS = /[ \t\n\f\r]+/;
+const TL = $.symbol('tokens'), WS = /[ \t\n\f\r]+/;
 const tokensOf = v => (v === null ? [] : [...new Set(v.split(WS))].filter(Boolean));
 class DOMTokenList {
   constructor() { illegal(); }
@@ -633,7 +633,7 @@ class CSSStyleDeclaration {
   set cssText(v) { this[SD].setText(str(v)); }
   get parentRule() { return null; }
 }
-const SD = Symbol('style data');
+const SD = $.symbol('style data');
 tag(CSSStyleDeclaration, 'CSSStyleDeclaration');
 const styleGet = (s, p) => {
   const m = s[SD].map();
@@ -680,7 +680,7 @@ const inlineStyle = el => {
 };
 
 // --------------------------------------------------------------- Element
-const CACHE = Symbol('cache');
+const CACHE = $.symbol('cache');
 const cached = (el, key, make) => { const c = el[CACHE] || hide(el, CACHE, {}); return c[key] || (c[key] = make()); };
 const byTag = (root, qn) => {
   qn = str(qn);
@@ -869,7 +869,7 @@ const attrChanged = (el, n, old, v, ns) => {
 };
 
 // --------------------------------------------------------------- shadows
-const ASSIGNED = Symbol('assigned'), MANUAL = Symbol('manual');
+const ASSIGNED = $.symbol('assigned'), MANUAL = $.symbol('manual');
 const makeShadow = (host, mode, options) => {
   K.shadows = true;
   hide(host, SMODE, mode);

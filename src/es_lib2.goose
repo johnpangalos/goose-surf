@@ -1532,7 +1532,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if id == 713 { interval = max(delay, 1); }
             var fv = a0;
             if !is_callable(es, fv) { fv = v_undef(); }
-            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: true });
+            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: true, realm: realm_now(es) });
             // extra args bound through an array
             if argc > 2 && id != 719 {
                 let extra = array_new(es);

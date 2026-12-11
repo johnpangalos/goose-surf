@@ -1,45 +1,100 @@
 // -------------------------------------------------------------- frames
-// Each frame's document lives in another process; here is only its element.
-const FRAME = Symbol('frame');
-const frames = new Map(); // key -> {el, loading, size}
+// A frame's document lives in this process while it is of the same origin as
+// this one, and has the frame's place here; others are in processes of their
+// own.
+const FRAME = $.symbol('frame');
+const frames = new Map(); // key -> {el, place, win, inner, remote, loading, quiet, size}
 let frameSeq = 0;
 K.frameCount = () => frames.size;
-K.frameElements = () => (G.document ? $.query(document, 'iframe,frame', true) : []);
+K.frameElements = () => (G.document && frames.size ? $.query(document, 'iframe,frame', true) : []);
 K.frameElement = key => { const f = frames.get(key); return f ? f.el : null; };
-K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) ? n[FRAME] : 0);
-K.frameWindow = n => { const key = K.frameKey(n); return key ? windowFor(`frame:${key}`, n.src) : null; };
+K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) && frames.get(n[FRAME]).el === n ? n[FRAME] : 0);
+const frameOf = n => frames.get(K.frameKey(n)) || null;
+K.frameWindow = n => {
+  const f = frameOf(n);
+  if (!f) return null;
+  if (!f.place) return windowFor(`frame:${K.frameKey(n)}`, n.src);
+  fillFrame(f);
+  return f.win;
+};
+K.frameDocument = n => { const f = frameOf(n); fillFrame(f); return f && f.inner ? f.inner.document : null; };
+// Makes the empty document that a frame has until it loads another.
+const fillFrame = f => {
+  if (!f || !f.place || f.inner || f.remote) return;
+  f.inner = $.realm(f.place, ...f.size.split('x').map(Number));
+  f.inner.start('about:blank', '', { frame: { name: frameName(f.el) } });
+  f.inner.boot();
+  f.inner.readyState = 'complete';
+};
+const frameName = n => $.attr(n, 'name') || $.attr(n, 'id') || '';
+// What documents in the frames ask.
+K.elementAt = place => { for (const f of frames.values()) if (f.place === place) return f.el; return null; };
+K.window = () => G;
+K.top = () => (embedder ? embedder.top() : K.inFrame ? windowFor('top', '') : G);
+K.frameRealm = (place, hooks) => { for (const f of frames.values()) if (f.place === place) { f.inner = hooks; f.remote = false; } };
+K.frameRemote = key => {
+  const f = frames.get(key);
+  if (!f || !f.place || f.remote) return;
+  if (f.inner) f.inner.leave();
+  f.remote = true; f.inner = null;
+  $.realmGone(f.place);
+  $.wipe(f.win);
+  windowFor(`frame:${key}`, f.el.src, f.win);
+};
+// This document goes away.
+K.leave = () => {
+  if (K.left) return;
+  for (const f of frames.values()) if (f.inner) f.inner.leave();
+  fire(G, new Event('pagehide'));
+  fire(G, new Event('unload'));
+  K.left = true;
+};
 const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom')]; };
 const loadFrame = (n, url, html, o) => {
-  let key = K.frameKey(n);
-  if (!key) { key = hide(n, FRAME, ++frameSeq); frames.set(key, { el: n, loading: false, size: null }); }
-  const f = frames.get(key);
-  if (!f.loading) { f.loading = true; K.pending++; }
-  const [width, height] = frameSize(n);
+  let key = K.frameKey(n), first = !key;
+  if (first) {
+    key = hide(n, FRAME, ++frameSeq);
+    frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, quiet: false, size: null });
+    const sandbox = $.attr(n, 'sandbox');
+    if (sandbox === null || /(^|\s)allow-same-origin(\s|$)/i.test(sandbox)) { const f = frames.get(key); [f.place, f.win] = $.place(); K.realms = K.docs = true; }
+  }
+  const f = frames.get(key), [width, height] = frameSize(n);
   f.size = width + 'x' + height;
-  $.post('frame', JSON.stringify({ key, url, html, ...o, name: $.attr(n, 'name') || $.attr(n, 'id') || '', width, height }));
+  if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b._d); o = { ...o, mime: b.type }; }
+  // the empty document a frame starts with is there at once
+  const blank = first && f.place && html === null && /^about:blank([?#]|$)/.test(url);
+  if (blank) f.quiet = true;
+  else if (!f.loading) { f.loading = true; K.pending++; }
+  $.post('frame', JSON.stringify({ key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
+  if (blank) fireSimple(n, 'load');
 };
 // A frame element became connected, or its source changed.
 K.frameChanged = n => {
-  if (!$.connected(n) || $.root(n) === null) return;
+  if (!$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   let url = 'about:blank';
   try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
-  if (url.startsWith('javascript:')) url = 'about:blank';
-  loadFrame(n, url, html);
+  const code = html === null && url.startsWith('javascript:') ? url : null;
+  if (code) { if (!K.frameKey(n)) loadFrame(n, 'about:blank', null); const f = frameOf(n); if (f && f.place && !f.remote) { fillFrame(f); f.inner.runURL(code); } return; }
+  loadFrame(n, html !== null ? 'about:srcdoc' : url, html);
 };
 K.framesGone = () => {
   for (const [key, f] of frames) if (!$.connected(f.el)) {
     frames.delete(key);
+    if (f.inner) f.inner.leave();
+    if (f.place) $.realmGone(f.place);
     $.post('frameGone', JSON.stringify({ key }));
     if (f.loading) K.settle();
   }
 };
 K.frameLoaded = key => {
   const f = frames.get(key);
-  if (!f || !f.loading) return;
+  if (!f) return;
+  if (f.quiet) { f.quiet = false; return; }
+  const was = f.loading;
   f.loading = false;
   fireSimple(f.el, 'load');
-  K.settle();
+  if (was) K.settle();
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
 K.frameNamed = (name, url, o) => {
@@ -69,8 +124,8 @@ K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? n
 K.enterFrame = f => {
   K.inFrame = true;
   G.name = f.name;
-  expose('parent', windowFor('parent', ''));
-  expose('top', windowFor('top', ''));
+  getter('parent', () => (!embedder ? windowFor('parent', '') : K.left ? null : embedder.window()));
+  getter('top', () => (!embedder ? windowFor('top', '') : K.left ? null : embedder.top()));
 };
 
 // ------------------------------------------------------------- workers

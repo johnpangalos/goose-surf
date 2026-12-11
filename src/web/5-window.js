@@ -11,18 +11,18 @@ const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'b
 onHandlers(Window.prototype, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const document = $.document();
-expose('document', document);
+expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
 // Elements are reachable from the global scope by id (and some by name).
-const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,iframe,embed,object)[name="${k}"]`, false); };
+const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k); if (framed) return K.frameWindow(framed); return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,embed,object)[name="${k}"]`, false); };
 Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
 const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
 const vp = () => $.viewport();
 getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => false);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => G.location.origin); getter('isSecureContext', () => /^https:|^http:\/\/(localhost|127\.)/.test(K.url)); getter('frameElement', () => null); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
+getter('origin', () => K.originHere()); getter('isSecureContext', () => /^https:|^http:\/\/(localhost|127\.)/.test(K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
 expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
@@ -105,19 +105,18 @@ const postArgs = (args, what) => {
   if (args.length >= 3 || (o !== undefined && o !== null && typeof o !== 'object' && typeof o !== 'function')) { target = usv(str(o)); transfer = transferList(list); }
   else if (o !== undefined && o !== null) { if (o.targetOrigin !== undefined) target = usv(str(o.targetOrigin)); transfer = transferList(o.transfer); }
   if (target !== '*' && target !== '/') { try { target = new URL(target).origin; } catch { fail('SyntaxError', `Failed to execute 'postMessage' on 'Window': Invalid target origin '${target}' in a call to 'postMessage'.`); } }
-  return [target === '/' ? G.location.origin : target, transfer];
+  return [target === '/' ? K.originHere() : target, transfer];
 };
 expose('postMessage', function postMessage(message, options) {
-  const [target, transfer] = postArgs(arguments), record = serialize(message, transfer), origin = G.location.origin;
-  setTimeout(() => { if (target === '*' || target === G.location.origin) deliver(G, record, { origin, source: G }); }, 0);
+  const [target, transfer] = postArgs(arguments), source = $.incumbent(), record = serialize(message, transfer), origin = K.originHere();
+  setTimeout(() => { if (target === '*' || target === K.originHere()) deliver(G, record, { origin, source }); }, 0);
 });
 expose('alert', m => { $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)));
 expose('print', () => {}); expose('stop', () => {}); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
 // Another page's window, as far as a page in another process can see it.
-const otherWindow = (id, url) => {
-  const w = new EventTarget();
+const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
   const go = u => tell('navigate', { url: new URL(str(u), K.baseURL()).href });
@@ -125,17 +124,18 @@ const otherWindow = (id, url) => {
   Object.defineProperties(w, {
     location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
-    postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: G.location.origin, targetOrigin: target }); } },
+    postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target }); } },
   });
   for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { value: w, configurable: true });
   return w;
 };
 K.gone = new Set(); // windows that have closed
 const windows = new Map();
-const windowFor = (id, url) => { if (!windows.has(id)) windows.set(id, otherWindow(id, url)); return windows.get(id); };
+const windowFor = (id, url, w) => { if (w || !windows.has(id)) windows.set(id, otherWindow(id, url, w)); return windows.get(id); };
+const windowNamed = id => { const f = id.startsWith('frame:') && K.frameElement(Number(id.slice(6))); return f ? K.frameWindow(f) : windowFor(id, ''); };
 K.windowEvent = m => {
   if (m.type === 'closed') { if (m.from) K.gone.add(m.from); }
-  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === G.location.origin)) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowFor(m.from, '') : null });
+  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
 };
 let windowSeq = 0;
 const named = new Map();
@@ -219,19 +219,22 @@ K.frame = () => {
 };
 
 // ------------------------------------------------- storage and cookies
-const makeStorage = () => {
-  const m = new Map();
+const makeStorage = kind => {
+  const m = embedder ? embedder.stores[kind] : new Map();
+  K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
   return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { m.delete(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
 };
 class Storage { get length() { return this._m.size; } key(i) { return [...this._m.keys()][i] ?? null; } getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; } setItem(k, v) { this._m.set(str(k), str(v)); this._save(); } removeItem(k) { this._m.delete(str(k)); this._save(); } clear() { this._m.clear(); this._save(); } _save() { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, items: [...this._m] })); } }
 tag(Storage, 'Storage');
-expose('localStorage', makeStorage()); expose('sessionStorage', makeStorage());
+K.stores = {};
+expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', makeStorage('sessionStorage'));
 hide(Storage.prototype, '_local', '');
 let cookies = new Map();
 K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
 K.cookiesNow = list => { cookies = new Map(list); };
+K.cookies = () => cookies;
 K.cookieSet = s => {
   const [pair, ...attrs] = s.split(';');
   const i = pair.indexOf('='), k = (i < 0 ? '' : pair.slice(0, i)).trim(), v = (i < 0 ? pair : pair.slice(i + 1)).trim();
@@ -258,10 +261,17 @@ const sameDoc = (url, state, push) => {
   K.url = url;
   $.sameDocument(url, push ? 1 : 0);
 };
+// Runs a javascript: URL; what it comes to, if text, replaces the document.
+K.runURL = url => setTimeout(() => {
+  let code = url.slice(11), v;
+  try { code = decodeURIComponent(code); } catch {}
+  try { v = $.run(code); } catch (e) { report(e); }
+  if (typeof v === 'string') { document.open(); document.write(v); document.close(); }
+}, 0);
 const goTo = (u, replace) => {
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
-  if (t.protocol === 'javascript:') { try { $.run(decodeURIComponent(t.href.slice(11))); } catch (e) { report(e); } return; }
+  if (t.protocol === 'javascript:') { K.runURL(t.href); return; }
   const cur = new URL(K.url);
   if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace); return; }
   navigate(t.href, { replace: !!replace });
@@ -346,7 +356,7 @@ K.link = (n, parsed) => {
     K.settle();
   });
 };
-const LINKED = Symbol('linked');
+const LINKED = $.symbol('linked');
 // The candidate to load: from <picture> sources, srcset, or src.
 const pickSet = set => {
   const scale = G.devicePixelRatio || 1, width = G.innerWidth;
@@ -642,7 +652,7 @@ K.close = d => {
   parser.closed = true;
   parse();
 };
-const WRITTEN = Symbol('written');
+const WRITTEN = $.symbol('written');
 // One resource finished; fire load when nothing is outstanding.
 K.settle = first => {
   if (!first) K.pending--;
@@ -660,10 +670,10 @@ K.settle = first => {
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   o = o || {};
-  K.url = url; K.origin = Date.now(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
-  for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
+  for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; if (!embedder) for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
   parser.on = true;
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';

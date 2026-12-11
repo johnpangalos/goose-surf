@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------- motion
 // Animations and transitions. Values are sampled when the engine wakes and
 // before each animation frame, and laid over the cascade as declarations.
-const MOTION = Symbol('animation');
+const MOTION = $.symbol('animation');
 const live = new Set();       // animations in effect or still to come
 const cssAnims = new Map();   // element -> Map(name -> Animation)
 const transitions = new Map(); // element -> Map(property -> Animation)

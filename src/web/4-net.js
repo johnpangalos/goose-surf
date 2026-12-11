@@ -1,5 +1,5 @@
 // --------------------------------------------------------------- abort
-const ALGOS = Symbol('abort algorithms'), AB = Symbol('abort');
+const ALGOS = $.symbol('abort algorithms'), AB = $.symbol('abort');
 const newSignal = (proto = AbortSignal.prototype) => { const s = Object.create(proto); hide(s, AB, { aborted: false, reason: undefined, sources: [], dependents: [], dependent: false }); hide(s, ALGOS, new Set()); return s; };
 const abortReason = r => (r === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : r);
 const abortSignal = (s, reason) => {
@@ -66,7 +66,7 @@ const safelisted = (k, v) => {
   if (k === 'range') return /^bytes=\d+-\d*$/.test(v);
   return false;
 };
-const HL = Symbol('headers');
+const HL = $.symbol('headers');
 // May a header be changed? false: no, quietly.
 const mayChange = (h, k, v, what) => {
   if (!TOKEN.test(k)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Invalid name`);
@@ -226,7 +226,7 @@ class File extends Blob {
 }
 tag(File, 'File');
 const makeFile = (d, name, type = '', modified = Date.now()) => { const f = Object.create(File.prototype); hide(f, '_d', d); hide(f, '_type', type); hide(f, '_f', { name, modified }); return f; };
-const FR = Symbol('reader');
+const FR = $.symbol('reader');
 class FileReader extends EventTarget {
   constructor() { super(); hide(this, FR, { state: 0, result: null, error: null, job: null }); }
   get readyState() { return this[FR].state; }
@@ -348,7 +348,7 @@ class TextEncoder {
   }
 }
 tag(TextEncoder, 'TextEncoder');
-const TD = Symbol('decoder');
+const TD = $.symbol('decoder');
 const newDecoder = (label, options, what) => {
   const name = encodingNamed(label);
   if (!name || name === 'replacement') throw new RangeError(`Failed to construct '${what}': The encoding label provided ('${label}') is invalid.`);
@@ -376,7 +376,7 @@ class TextDecoder {
 decoderMembers(TextDecoder);
 tag(TextDecoder, 'TextDecoder');
 const transformMembers = C => getters(C.prototype, { readable() { return this[TS].readable; }, writable() { return this[TS].writable; } });
-const TS = Symbol('transform');
+const TS = $.symbol('transform');
 class TextDecoderStream {
   constructor(label = 'utf-8', options = {}) {
     const d = newDecoder(label, options, 'TextDecoderStream');
@@ -515,7 +515,7 @@ const parseMultipart = (t, boundary) => {
 
 // -------------------------------------------------------------- bodies
 // A body is {bytes} or {stream}, or both once bytes are read as a stream.
-const BODY = Symbol('body');
+const BODY = $.symbol('body');
 const extractBody = v => {
   if (v instanceof ReadableStream) { if (readableLocked(v) || v[ST].disturbed) throw new TypeError('The stream is locked or disturbed'); return [{ bytes: null, stream: v, used: false }, null]; }
   const b = bytesOf(v);
@@ -581,7 +581,7 @@ const bodied = C => {
 const oneOf = (v, list, what) => { v = usvOrThrow(v); if (!list.includes(v)) throw new TypeError(`The provided value '${v}' is not a valid enum value of type ${what}.`); return v; };
 const REFERRER_POLICIES = ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
 const fetchMethod = m => { m = byteString(m); if (!TOKEN.test(m)) throw new TypeError(`'${m}' is not a valid HTTP method.`); if (/^(connect|trace|track)$/i.test(m)) throw new TypeError(`'${m}' HTTP method is unsupported.`); return /^(delete|get|head|options|post|put)$/i.test(m) ? m.toUpperCase() : m; };
-const pageOrigin = () => (G.location ? G.location.origin : 'null');
+const pageOrigin = () => (G.location ? K.originHere() : 'null');
 class Request {
   constructor(input, init = {}) {
     const what = "Failed to construct 'Request'";
@@ -730,7 +730,7 @@ const hostFetch = (o, cb) => { const id = ++fetchSeq; inflight.set(id, cb); $.po
 // Asks the host something, for a promise.
 K.hostAsk = (what, o) => new Promise((res, rej) => { const id = ++fetchSeq; inflight.set(id, r => res(r.answer)); $.post('ask', JSON.stringify({ id, what, ...o })); });
 const cancelLoad = id => { if (id && inflight.delete(id)) $.post('cancel', JSON.stringify({ id })); };
-K.fetched = (id, r) => { if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
+K.fetched = (id, r) => { if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
 // A data: URL as a response, or null.
 const dataURL = u => {
   const m = /^data:([^,]*),([^#]*)/.exec(u);
@@ -828,7 +828,7 @@ onHandlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress', 'abort
 tag(XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget');
 class XMLHttpRequestUpload extends XMLHttpRequestEventTarget { constructor() { illegal(); } }
 tag(XMLHttpRequestUpload, 'XMLHttpRequestUpload');
-const XR = Symbol('xhr');
+const XR = $.symbol('xhr');
 const noResponse = s => Object.assign(s, { status: 0, statusText: '', url: '', headers: [], body: '', failed: true, cache: undefined });
 const xhrProgress = (t, type, loaded, total) => fire(t, new ProgressEvent(type, { lengthComputable: total !== 0, loaded, total }));
 const xhrState = (x, n) => { x[XR].state = n; fireSimple(x, 'readystatechange'); };

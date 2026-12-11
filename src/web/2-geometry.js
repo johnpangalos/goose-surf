@@ -1,7 +1,7 @@
 // ------------------------------------------------------------- geometry
 const CLONED = [];
-const GEOMETRY = Symbol('geometry'); // names the interface, for cloning
-const SHAPE = Symbol('shape'); // the numbers of a geometry object
+const GEOMETRY = $.symbol('geometry'); // names the interface, for cloning
+const SHAPE = $.symbol('shape'); // the numbers of a geometry object
 const toDouble = (v, dflt) => (v === undefined ? dflt : Number(v));
 const dictionary = (v, what) => { if (v === undefined || v === null) return {}; if (typeof v !== 'object' && typeof v !== 'function') throw new TypeError(`${what}: The provided value is not of type 'object'.`); return v; };
 const shapeOf = (o, k) => { const s = o !== null && typeof o === 'object' ? o[SHAPE] : undefined; if (!s || !(k in s)) throw new TypeError('Illegal invocation'); return s; };

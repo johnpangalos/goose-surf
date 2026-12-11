@@ -319,7 +319,7 @@ const urlParts = {
   search: [u => (u.query ? '?' + u.query : ''), (u, v, encoding) => { if (v === '') { u.query = null; return; } u.query = ''; parseURL(v[0] === '?' ? v.slice(1) : v, null, encoding, u, 'query'); }],
   hash: [u => (u.fragment ? '#' + u.fragment : ''), (u, v) => { if (v === '') { u.fragment = null; return; } u.fragment = ''; parseURL(v[0] === '#' ? v.slice(1) : v, null, 'UTF-8', u, 'fragment'); }],
 };
-const UD = Symbol('url');
+const UD = $.symbol('url');
 const usv = v => str(v).toWellFormed();
 class URL {
   constructor(url, base = undefined) {
@@ -359,7 +359,7 @@ for (const k of ['canParse', 'parse', 'createObjectURL', 'revokeObjectURL']) Obj
 tag(URL, 'URL');
 // The parts of the URL an element or location has.
 const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { const u = read(this); if (!u) return; urlParts[k][1](u, usv(v), outEncoding()); write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
-const blobs = new Map();
+const blobs = K.blobs = embedder ? embedder.blobs : new Map();
 
 const decodeForm = s => unutf8(unpct(s.replace(/\+/g, ' ')));
 const encodeForm = s => pct(s, /[^*\-.0-9A-Z_a-z]/gu).replace(/%20/g, '+');
@@ -372,7 +372,7 @@ const listIterator = (name, list) => {
   });
   return (of, kind) => { const it = Object.create(proto); hide(it, LISTED, { of, kind, at: 0 }); return it; };
 };
-const LISTED = Symbol('listed');
+const LISTED = $.symbol('listed');
 // keys, values, entries and forEach for an interface.
 const iterable = (cls, name, list) => {
   const make = listIterator(name, list);

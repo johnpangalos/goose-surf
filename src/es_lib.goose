@@ -153,6 +153,8 @@ fn es_init(es: Es&) {
 
     es.global = obj_new(es, P_OBJECT, OC_PLAIN);
     let g = es.global;
+    es.realms.push(Realm { global: g });
+    es.slots.push(0);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
     def_value(es, g, "undefined", v_undef());
     def_value(es, g, "NaN", v_num(0.0 / 0.0));

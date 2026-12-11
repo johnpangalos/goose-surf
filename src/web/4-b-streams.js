@@ -1,5 +1,5 @@
 // ------------------------------------------------------------- streams
-const ST = Symbol('stream');
+const ST = $.symbol('stream');
 // The state of a stream object, checked against its kind.
 const slot = (o, kind) => { const s = o !== null && (typeof o === 'object' || typeof o === 'function') ? o[ST] : undefined; if (!s || s.kind !== kind) throw new TypeError('Illegal invocation'); return s; };
 const isA = (o, kind) => o !== null && (typeof o === 'object' || typeof o === 'function') && !!o[ST] && o[ST].kind === kind;
@@ -684,7 +684,7 @@ const closeWritable = w => {
   advance(s.ctl);
   return d.promise;
 };
-const CLOSE = Symbol('close');
+const CLOSE = $.symbol('close');
 const startErroring = (w, e) => {
   const s = w[ST];
   s.state = 'erroring'; s.error = e;

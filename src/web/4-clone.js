@@ -212,7 +212,7 @@ const deliver = (target, record, init = {}) => {
 };
 
 // ------------------------------------------------------------- channels
-const PORT = Symbol('port');
+const PORT = $.symbol('port');
 // A port's state outlives its object, which stays behind when the port moves:
 // {id, other, queue, on, obj}. Ports in other processes are known by their id;
 // the host carries messages to them.
@@ -338,7 +338,8 @@ const hearCast = (name, record, from) => {
   for (const c of casts) if (c !== from && c._name === name) setTimeout(() => { if (casts.includes(c)) deliver(c, record, { origin: K.originHere() }); }, 0);
 };
 K.broadcast = ({ name, data }) => hearCast(name, unwire(data), null);
-K.originHere = () => G.location.origin;
+// The documents that share a process are of one origin.
+K.originHere = () => (embedder ? embedder.originHere() : G.location.origin);
 onHandlers(BroadcastChannel.prototype, ['message', 'messageerror']);
 tag(BroadcastChannel, 'BroadcastChannel');
 

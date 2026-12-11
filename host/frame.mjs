@@ -1,6 +1,6 @@
 // A frame of a page: one engine process, the document in it, and what that
 // document asks of the host. Frames inside it are engines of their own.
-import { Engine } from './engine.mjs';
+import { Engine, Seat } from './engine.mjs';
 import { displayable } from './network.mjs';
 import { Worker } from './worker.mjs';
 import { answer, decodeAs, documentEncoding } from './encoding.mjs';
@@ -34,8 +34,9 @@ export class Frame {
   #streams = new Map(); // fetch number -> controller of a response still arriving
   #closed = false;
 
-  constructor(page, { parent = null, key = 0, name = '', size = null } = {}) {
-    Object.assign(this, { page, parent, key, name, size });
+  // `place`: where documents of the parent's origin go in its engine
+  constructor(page, { parent = null, key = 0, name = '', size = null, place = 0 } = {}) {
+    Object.assign(this, { page, parent, key, name, size, place });
     this.number = page.adopt(this);
   }
   get main() { return !this.parent; }
@@ -45,11 +46,17 @@ export class Frame {
   get origin() {
     try { return new URL(this.site).origin; } catch { return 'null'; }
   }
+  #sharesOrigin() { return !!this.parent.engine && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
+  // Gets the engine for the document about to come.
   #start() {
     const { browser } = this.page;
-    const engine = this.engine = new Engine(browser.program, browser.assets);
+    const shared = !!this.place && this.#sharesOrigin();
+    if (this.engine && this.engine instanceof Seat === shared) return;
+    this.engine?.kill();
+    if (!shared && this.place) this.parent.engine?.fetched(-1, { frameRemote: this.key });
+    const engine = this.engine = shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
       if (this.#closed || engine !== this.engine) return;
@@ -154,7 +161,7 @@ export class Frame {
       case 'open': { const popup = page.browser.openPopup(page, data); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
-      case 'cookie': page.context.cookies.setHeader(this.site, data.cookie, true); break;
+      case 'cookie': page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
       case 'storage': (data.kind === 'localStorage' ? page.context.localStorage : page.sessionStorage).set(this.origin, data.items); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
@@ -222,21 +229,21 @@ export class Frame {
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
-  #frame({ key, url, html, name, width, height, method, body, contentType }) {
+  #frame({ key, url, html, place, first, name, width, height, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
-      child = new Frame(this.page, { parent: this, key, name, size: { width, height } });
+      child = new Frame(this.page, { parent: this, key, name, size: { width, height }, place });
       this.children.set(key, child);
       this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
     }
-    if (html !== null && html !== undefined) child.load({ url: 'about:srcdoc', html });
-    else if (url === 'about:blank') child.load({ url, html: '' });
+    if (html !== null && html !== undefined) child.load({ url, html, mime });
+    else if (url === 'about:blank') child.load({ url, html: '', keep: first });
     else child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
   }
-  load({ url, html }) {
+  load({ url, html, mime = 'text/html', keep }) {
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
-    this.commit({ url, html, mime: 'text/html', loaderId: newId(), referrer: this.parent?.site });
+    this.commit({ url, html, mime, loaderId: newId(), referrer: this.parent?.site, keep });
   }
   resize({ width, height }) {
     this.size = { width, height };
@@ -323,13 +330,13 @@ export class Frame {
     return { loaderId };
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '' }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false }) {
     const { page } = this;
-    if (!this.engine) this.#start();
     page.dropDialog(this);
     this.#leave('navigated');
     if (!this.main && this.base) page.dropContexts(this);
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
+    this.#start();
     this.#lifecycle = [];
     this.#doc++;
     if (history !== null) this.at = history;
@@ -343,7 +350,7 @@ export class Frame {
     page.announceContexts(this);
     this.#mark('commit');
     this.engine.commit({
-      url, html, ctx: this.base,
+      url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,

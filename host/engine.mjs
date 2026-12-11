@@ -16,7 +16,9 @@ export class Engine {
   #tail = [];
   #exited = false;
   #dialogOpen = false;
-  #commits = []; // the last call sent before each commit under way
+  #commits = []; // {last, slot, keep}: the last call sent before each commit under way
+  #seats = new Map(); // place -> Seat
+  #about = 0; // the place that the lines coming in are about
   onevent = () => {};
   onexit = () => {};
 
@@ -38,19 +40,30 @@ export class Engine {
   }
 
   // Runs a CDP method in the page.
-  call(method, params = {}) {
+  call(method, params = {}, r = 0) {
     if (this.#exited) return Promise.reject(new Error('Target crashed'));
     const id = ++this.#nextId;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#send({ t: 'cdp', id, method, params });
+      this.#pending.set(id, { resolve, reject, r });
+      this.#send({ t: 'cdp', id, ...(r ? { place: r } : {}), method, params });
     });
   }
   // `t` must stay the first key of every line: the engine looks for it there.
   commit(message) {
-    this.#commits.push(this.#nextId);
+    this.#commits.push({ last: this.#nextId, slot: 0 });
     this.#send({ t: 'commit', ...message });
   }
+  // A document in a frame of the engine's page. `place` in a line says which.
+  seat(place) {
+    const seat = new Seat(this, place, message => {
+      if (message.t === 'enter') this.#commits.push({ last: this.#nextId, slot: place });
+      if (message.t === 'leave') { this.#drop(p => p.r === place, 'Cannot find context with specified id'); if (this.#seats.get(place) === seat) this.#seats.delete(place); }
+      if (!this.#exited) this.#send(message);
+    });
+    this.#seats.set(place, seat);
+    return seat;
+  }
+  #drop(which, why) { for (const [id, p] of this.#pending) if (which(p, id)) { this.#pending.delete(id); p.reject(new Error(why)); } }
   fetched(id, r) { this.#send({ t: 'fetched', id, r }); }
   answerDialog(accept, text) {
     this.#dialogOpen = false;
@@ -100,13 +113,31 @@ export class Engine {
       else p.resolve(m.result);
       return;
     }
+    if (m.realm !== undefined) { this.#about = m.realm; return; }
     if (m.committed) {
       // calls still waiting on the old document never finish
-      const last = this.#commits.shift() ?? 0;
-      for (const [id, p] of this.#pending) if (id <= last) { this.#pending.delete(id); p.reject(new Error('Inspected target navigated or closed')); }
+      const { last, slot } = this.#commits.shift() ?? { last: 0, slot: 0 };
+      this.#drop((p, id) => id <= last && (!slot || (p.r === slot)), 'Inspected target navigated or closed');
       return;
     }
     if (m.dialog) { this.#dialogOpen = true; this.#guard(); }
-    this.onevent(m);
+    (this.#about ? this.#seats.get(this.#about) : this)?.onevent(m);
   }
 }
+
+// A document that shares the engine of the document its frame is in.
+class Seat {
+  #engine;
+  #place;
+  #send;
+  onevent = () => {};
+  onexit = () => {};
+  constructor(engine, place, send) { this.#engine = engine; this.#place = place; this.#send = send; }
+  call(method, params) { return this.#engine.call(method, params, this.#place); }
+  commit(message) { this.#send({ t: 'enter', place: this.#place, ...message }); }
+  fetched(id, r) { this.#send({ t: 'fetched', place: this.#place, id, r }); }
+  answerDialog(accept, text) { this.#engine.answerDialog(accept, text); }
+  seat(place) { return this.#engine.seat(place); }
+  kill() { this.#send({ t: 'leave', place: this.#place }); }
+}
+export { Seat };

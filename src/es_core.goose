@@ -132,7 +132,8 @@ struct Tmpl {
     nlocals: i64 = 0,
     max_stack: i64 = 0,
     line: i64 = 0,
-    world: i64 = 0,       // whose globals it sees, see Es.worlds
+    world: i64 = 0,       // whose globals it sees, see Es.realms
+    delta: i64 = 0,       // how far the templates that its code names are from the ones it means
 }
 const TF_ARROW: i64 = 1;
 const TF_ASYNC: i64 = 2;
@@ -250,6 +251,26 @@ struct Hs {
     script: i64 = -1,             // a script ended: it runs before the rest
 }
 
+// One document of a process, with its own global object.
+struct Realm {
+    global: i64 = -1,
+    alone: i64 = -1,       // globals of the isolated world, in front of the page's own
+    hooks: i64 = -1,       // prelude hook object
+    ctx: i64 = 1,          // id of its execution context
+    slot: i64 = 0,
+    parent: i64 = 0,       // the realm of the frame's element
+    gone: bool = false,    // another document took its place
+    // the state of the document while another is shown
+    doc: i64 = -1,
+    focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
+    quirks: bool = true,
+    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0,
+    mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
+    sx: f64 = 0.0, sy: f64 = 0.0,
+    h: Hs = Hs {},
+    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
+}
+
 // CSS values, declarations, rules and computed styles (ks_css).
 struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0 }
@@ -312,7 +333,7 @@ struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
 struct OpenI { box: i64, x: f64, shift: f64 }
 
-struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool }
+struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, realm: i64 = 0 }
 
 root struct Es {
     units: u16[>..] = [],
@@ -340,7 +361,18 @@ root struct Es {
     jobs: Job[>..] = [],
     bytes: u8[>..] = [],      // contents of all array buffers
     quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces
-    worlds: i64[>..] = [],    // objects holding the globals of worlds 1.., in front of the page's own
+    // The documents of one process. Code belongs to world 2r, the page's own,
+    // or 2r+1, the isolated world, of realm r.
+    realms: Realm[>..] = [],
+    realm: i64 = 0,           // the realm that the host is dealing with
+    shown: i64 = 0,           // the realm whose document's state is in `doc`, `vw` and so on
+    slots: i64[>..] = [],     // realm in each place for a document; the main frame's is the first
+    out_slot: i64 = 0,        // the place that the last line of output was about
+    doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
+    hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
+    basics: i64 = -1,         // the globals of the language, as they were at first
+    prelude: i64 = -1,        // template of the prelude
+    parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,
     world: i64 = 0,           // world of the CDP call under way
     handle_worlds: i64[>..] = [],
@@ -434,12 +466,10 @@ root struct Es {
     svg_attrs: dictionary<i64, i64> = dictionary<i64, i64> {},
     ents: dictionary<i64, i64> = dictionary<i64, i64> {},
     ents_ready: bool = false,
-    hooks: i64 = -1,       // prelude hook object
     wall_ms: f64 = 1767225600000.0,
     // page
     out: u8[>..] = [],          // pending output lines
     inq: u8[>..] = [],          // input lines that arrived during a dialog
-    ctx: i64 = 1,               // main execution context id
     handles: Val[>..] = [],     // remote objects
     handle_group: i64[>..] = [],
     awaits: Await[>..] = [],
@@ -1150,6 +1180,14 @@ fn pkey(obj: i64, key: i64) -> u64 {
     return ((obj as! u64) << 32) ^ ((key as! u64) & 0xFFFFFFFF);
 }
 // Own property slot or -1.
+// The realm of the code that is running.
+fn realm_now(es: const Es&) -> i64 {
+    if es.fp > 0 { return es.tmpls[es.frames[es.fp - 1].tmpl].world >> 1; }
+    return es.realm;
+}
+fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
+// Is the function part of the prelude?
+fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls || es.tmpls[t].delta > 0; }
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
     if es.objs[obj].count == 0 { return -1; }
     let found = es.pmap.get(pkey(obj, key));

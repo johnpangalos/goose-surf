@@ -169,7 +169,7 @@ KINDS.forEach(([name, size], kind) => {
   expose(name, C);
 });
 
-const VIEW = Symbol('view');
+const VIEW = $.symbol('view');
 const isDataView = v => v !== null && typeof v === 'object' && v[VIEW] !== undefined;
 const viewOf = v => { if (!isDataView(v)) throw new TypeError('Receiver is not a DataView'); return v[VIEW]; };
 // How long a view is now; -1 when its place in the buffer is gone.

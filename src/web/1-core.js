@@ -8,6 +8,10 @@ const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number
 for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
 const K = {}; // hooks called by the host, and shared internals
 $.hooks(K);
+// The hooks of the document that this one is in a frame of, if they share the
+// process, and the number of the frame's place there.
+const [embedder, place] = $.embedder() || [null, 0];
+K.realms = !!embedder; // is there another document here?
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
 // Publish an interface: its members are enumerable, unlike a class's own.
@@ -37,7 +41,7 @@ const toLong = v => { v = Number(v); return Number.isFinite(v) ? v | 0 : 0; };
 const toULong = v => { v = Number(v); return Number.isFinite(v) ? v >>> 0 : 0; };
 
 const CODES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
-const DOMEX = Symbol('exception');
+const DOMEX = $.symbol('exception');
 const DOMException = (() => {
   const D = function DOMException(message = '', name = 'Error') {
     if (!new.target) throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator");
@@ -59,7 +63,7 @@ for (const [c, n] of 'INDEX_SIZE_ERR DOMSTRING_SIZE_ERR HIERARCHY_REQUEST_ERR WR
 const fail = (name, msg) => { throw new DOMException(msg, name); };
 
 // ---------------------------------------------------------------- events
-const LIST = Symbol('listeners'), HAND = Symbol('handlers'), EV = Symbol('event');
+const LIST = $.symbol('listeners'), HAND = $.symbol('handlers'), EV = $.symbol('event');
 const trustGetter = { get isTrusted() { return this[EV].trusted; } };
 const isTrusted = { get: Object.getOwnPropertyDescriptor(trustGetter, 'isTrusted').get, enumerable: true, configurable: false };
 class Event {
@@ -130,7 +134,7 @@ tag(Event, 'Event');
 for (const [k, v] of [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['BUBBLING_PHASE', 3]]) for (const o of [Event, Event.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 
 // Event subclasses: each lists its init members and their defaults.
-const DATA = Symbol('data');
+const DATA = $.symbol('data');
 const eventTarget = (v, what) => { if (v !== null && !(v instanceof EventTarget)) throw new TypeError(`Failed to read '${what}': Failed to convert value to 'EventTarget'.`); return v; };
 const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null && v !== G && !(G.Window && v instanceof G.Window)) throw new TypeError("Failed to construct 'UIEvent': member view is not of type Window."); return v; }, relatedTarget: v => eventTarget(v, 'relatedTarget'), source: v => v, code: v => v };
 const INTS = new Set(['detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
@@ -379,7 +383,7 @@ const dispatch = (target, ev, shown) => {
 const isRootShadow = n => !!K.shadows && $.isNode(n) && isShadow($.root(n));
 const isClosedRoot = n => $.isNode(n) && isShadow(n) && n.mode === 'closed';
 const isClosed = n => !!K.shadows && isClosedRoot(n);
-K.PARENT = Symbol('event parent');
+K.PARENT = $.symbol('event parent');
 // Dispatch a browser-generated event.
 const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
@@ -527,7 +531,7 @@ tag(MutationRecord, 'MutationRecord');
 // ------------------------------------------------------------- node lists
 // A live list is a proxy over a function that computes its items; they hold
 // until the tree changes. names(), if any, finds items by name.
-const ITEMS = Symbol('items'), NAMES = Symbol('names');
+const ITEMS = $.symbol('items'), NAMES = $.symbol('names');
 const indexKey = k => { if (typeof k !== 'string' || k === '' || k.length > 10) return -1; const c = k.charCodeAt(0); if (c < 48 || c > 57) return -1; const n = Number(k); return n < 4294967295 && String(n) === k ? n : -1; };
 const liveHandler = {
   get(t, k, r) {

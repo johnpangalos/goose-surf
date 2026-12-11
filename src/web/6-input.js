@@ -47,7 +47,7 @@ K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc(
 const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && $.attr(n, 'inert') === null && (K.naturallyFocusable(n) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && $.rects(n).length > 0 && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
-const EDITED = Symbol('edited by the user');
+const EDITED = $.symbol('edited by the user');
 K.focus = (n, o) => {
   const old = $.focus();
   if (n && !focusable(n)) return;
@@ -129,7 +129,7 @@ K.click = (target, ev, trusted) => {
 
 // ------------------------------------------------------------------ forms
 const isSubmitButton = n => { const t = $.name(n), type = n.type; return $.ns(n) === 0 && ((t === 'input' && (type === 'submit' || type === 'image')) || (t === 'button' && type === 'submit')); };
-const BUILDING = Symbol('building'), CLICKED = Symbol('clicked');
+const BUILDING = $.symbol('building'), CLICKED = $.symbol('clicked');
 // The names and values a form sends; null while it is already at it.
 K.formEntries = (form, submitter, encoding = 'UTF-8') => {
   if (form[BUILDING]) return null;
@@ -158,7 +158,7 @@ K.formEntries = (form, submitter, encoding = 'UTF-8') => {
   hide(form, BUILDING, false);
   return data._l.slice();
 };
-const FORMVALUE = Symbol('form value');
+const FORMVALUE = $.symbol('form value');
 // Names and values as application/x-www-form-urlencoded, in an encoding.
 const urlencoded = (list, encoding) => {
   const one = s => (encoding === 'UTF-8' || !/[^\0-\x7f]/.test(s) ? encodeForm(s) : encodedText(s, encoding).replace(/[^*\-.0-9A-Z_a-z ]/g, c => hexByte(c.charCodeAt(0))).replace(/ /g, '+'));
@@ -200,7 +200,7 @@ K.requestSubmit = (form, btn) => {
     if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn })) && $.connected(form)) K.submitForm(form, btn);
   } finally { hide(form, SUBMITTING, false); }
 };
-const SUBMITTING = Symbol('submitting');
+const SUBMITTING = $.symbol('submitting');
 const implicitSubmit = n => {
   const f = formOf(n);
   if (!f) return;
