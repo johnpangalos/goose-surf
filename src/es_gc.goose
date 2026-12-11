@@ -290,10 +290,10 @@ fn gc_sweep(es: Es&) {
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
     if used < es.gc_next && es.gc_text_size < 1048576 { return; }
-    // A single large initial load often accounts for the entire lifetime
-    // of a page. Wait for another allocation burst before paying to compact
-    // that working set. Never defer twice, even on a very busy page.
-    if !es.gc_started && used > es.gc_next + 8192 {
+    // The initial DOM is usually live. Allow one further burst before
+    // compacting it, regardless of how far the first load overshot the
+    // budget. The long-lived host and large text bursts collect promptly.
+    if !es.gc_started && !es.gc_host && es.gc_text_size < 1048576 {
         es.gc_started = true;
         es.gc_next = used + 8192;
         return;
