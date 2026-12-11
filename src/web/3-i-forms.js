@@ -229,7 +229,7 @@ const setSelRange = (n, s, e, dir) => {
   if (was.start === s && was.end === e && was.dir === dir) return;
   selectLater(n);
 };
-const selectLater = n => { if (n[SELECTING]) return; hide(n, SELECTING, true); queueTask(() => { hide(n, SELECTING, false); fireSimple(n, 'select', true); fireSimple(n, 'selectionchange', true); }); };
+const selectLater = n => { if (n[SELECTING]) return; hide(n, SELECTING, true); queueTask(() => { hide(n, SELECTING, false); fireSimple(n, 'select', true); fire(n, new Event('selectionchange', { bubbles: true, composed: true })); }); };
 const mustSelect = (n, what) => { if (!selects(n)) fail('InvalidStateError', `Failed to ${what} on '${n.constructor.name}': The input element's type ('${n.type}') does not support selection.`); };
 const TextEditing = {
   get selectionStart() { return selects(this) ? selRange(this).start : null; },

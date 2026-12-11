@@ -30,7 +30,7 @@ const fillModule = (m, text, type) => {
   try {
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
-    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text);
+    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1);
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };
@@ -47,7 +47,7 @@ const fetchModule = (url, type) => {
   }));
   return m;
 };
-const inlineModule = text => { const m = newModule(K.baseURL()); fillModule(m, text); return m; };
+const inlineModule = (text, line) => { const m = newModule(K.baseURL()); m.line = line; fillModule(m, text); return m; };
 // Waits for a module and everything it imports, then links them.
 const loadGraph = async m => {
   const all = new Set();

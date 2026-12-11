@@ -53,10 +53,15 @@ fn show_realm(es: Es&, r: i64) {
     es.layout_ver = -1;
     es.dl_ver = -1;
 }
+// The script compiled next is a URL's, from a line of it.
+fn source_is(es: Es&, url: Val, line: Val) {
+    if url.k == VK_STR { es.src_url = url.r; }
+    if line.k == VK_NUM { es.src_line = line.n as! i64; }
+}
 fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1567;
 }
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
@@ -293,6 +298,11 @@ fn web_init(es: Es&) {
     web_fn(es, o, "rect", 1450);
     web_fn(es, o, "offset", 1529);
     web_fn(es, o, "hit", 1451);
+    web_fn(es, o, "caretAt", 1567);
+    web_fn(es, o, "thrownAt", 1569);
+    web_fn(es, o, "feedLines", 1570);
+    web_fn(es, o, "dropTimers", 1571);
+    web_fn(es, o, "selection", 1568);
     web_fn(es, o, "style", 1452);
     web_fn(es, o, "metrics", 1453);
     web_fn(es, o, "scrollTo", 1454);
@@ -303,6 +313,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "animate", 1477);
     web_fn(es, o, "keyframes", 1478);
     web_fn(es, o, "version", 1528);
+    web_fn(es, o, "target", 1565);
+    web_fn(es, o, "nsIndex", 1566);
     web_fn(es, o, "imageWants", 1515);
     web_fn(es, o, "imageGot", 1516);
     web_fn(es, o, "longhands", 1479);
@@ -513,7 +525,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_int(-1), true;
     }
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
-    if id >= 1540 { return native_wasm(es, id, ab, argc); }
+    if id >= 1540 && id < 1565 { return native_wasm(es, id, ab, argc); }
     if id == 1518 { // knowProps(name): a property only the prelude knows
         let s = web_str(es, a0);
         es.css_known.insert(intern(es, s), 1);
@@ -575,8 +587,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if n >= 0 { let w = arg(es, ab, argc, 3); let h = arg(es, ab, argc, 4); es.cssi[i].how = 2; es.cssi[i].node = n; es.cssi[i].w = w.n; es.cssi[i].h = h.n; }
         return v_undef(), true;
     }
-    if id >= 1530 { return cv_native(es, id, ab, argc); }
-    if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
+    if id >= 1530 && id < 1565 { return cv_native(es, id, ab, argc); }
+    if id >= 1507 && id < 1565 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
@@ -616,6 +628,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let su = es.strs[sid];
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
+        source_is(es, a1, arg(es, ab, argc, 2));
         es.compile_world = realm_now(es) * 2;
         let t = compile_module_source(es, start, end);
         es.compile_world = 0;
@@ -643,6 +656,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_obj(l), true;
     }
     if id == 1480 { return v_int(es.dom_ver), true; }
+    if id == 1569 { // thrownAt(error): the URL, line and column of what was thrown last, if that's a script that doesn't parse's error (or no error)
+        if a0.k == VK_OBJ && a0.r != es.syntax_error { return v_null(), true; }
+        let k, line, col = source_place(es, es.thrown_pos);
+        if k < 0 { return v_null(), true; }
+        let l = array_new(es);
+        if es.srcs[k].url >= 0 { el_push(es, l, v_str(es.srcs[k].url)); } else { el_push(es, l, v_str(A_EMPTY)); }
+        el_push(es, l, v_int(line)); el_push(es, l, v_int(col));
+        return v_obj(l), true;
+    }
+    if id == 1571 { es.no_timers = true; for i in es.timers.len { es.timers[i].live = false; } return v_undef(), true; }
+    if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through
+    if id == 1566 { let u = web_str(es, a0); return v_int(ns_index(es, u)), true; }
+    if id == 1565 { // target(id or null)
+        let r = es.shown;
+        if es.targets.contains(r) { let _o = es.targets.remove(r); }
+        if a0.k == VK_STR { es.targets.insert(r, web_str(es, a0)); }
+        dom_touch(es);
+        return v_undef(), true;
+    }
     if id == 1485 { if a0.k == VK_BOOL { es.doc_quirks = truthy(es, a0); dom_touch(es); } return v_bool(es.doc_quirks), true; }
     if id == 1486 { // list(array, prototype): the array's elements in an object that is no array
         if a0.k != VK_OBJ || a1.k != VK_OBJ { return v_undef(), true; }
@@ -742,6 +774,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let su = es.strs[sid];
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
+        source_is(es, a1, arg(es, ab, argc, 2));
         return eval_source(es, start, end, 1);
     }
     if id == 1443 { if a0.k == VK_OBJ { es.realms[realm_now(es)].hooks = a0.r; } return v_undef(), true; }

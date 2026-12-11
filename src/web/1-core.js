@@ -153,7 +153,8 @@ const subEvent = (name, Base, fields, extra) => {
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
     }
   } })[name];
-  for (const k of Object.keys(fields)) Object.defineProperty(cls.prototype, k, { get: k === 'relatedTarget' ? function () { return this[EV].related; } : function () { return this[DATA][k]; }, configurable: true, enumerable: true });
+  Object.defineProperty(cls, 'length', { value: 1, configurable: true });
+  for (const k of Object.keys(fields)) Object.defineProperty(cls.prototype, k, { ...Object.getOwnPropertyDescriptor(k === 'relatedTarget' ? { get [k]() { return this[EV].related; } } : { get [k]() { return this[DATA][k]; } }, k), configurable: true, enumerable: true });
   if (extra) Object.defineProperties(cls.prototype, Object.getOwnPropertyDescriptors(extra));
   return tag(cls, name);
 };
@@ -187,7 +188,7 @@ const KeyboardEvent = subEvent('KeyboardEvent', UIEvent, { key: '', code: '', lo
 const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, { getTargetRanges() { return []; } });
 for (const o of [KeyboardEvent, KeyboardEvent.prototype]) for (const k of Object.keys(KEY_PLACES)) Object.defineProperty(o, k, { value: KEY_PLACES[k], enumerable: true });
 const FocusEvent = subEvent('FocusEvent', UIEvent, { relatedTarget: null });
-const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null });
+const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null, agentInvoked: false }, { respondWith(p) { need(1, arguments, "'respondWith' on 'SubmitEvent'"); K.formAnswered(this.target, Promise.resolve(p)); } });
 const CompositionEvent = subEvent('CompositionEvent', UIEvent, { data: '' }, { initCompositionEvent: initMethod('initCompositionEvent', ['view', 'data']) });
 const TouchEvent = subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS });
 subEvent('ClipboardEvent', Event, { clipboardData: null });
@@ -214,11 +215,20 @@ subEvent('SecurityPolicyViolationEvent', Event, {});
 // document.createEvent's names for them.
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
+// Where an error is from: a URL, line and column.
+const errorPlace = e => {
+  let m = null;
+  const at = e && typeof e === 'object' && $.thrownAt(e);
+  if (at) return at;
+  try { m = e && typeof e === 'object' && typeof e.stack === 'string' && /^\s+at (?:[^\n]* \()?([^\n(]*):(\d+):(\d+)\)?$/m.exec(e.stack); } catch {}
+  return m ? [m[1] === '<anonymous>' ? '' : m[1], +m[2], +m[3]] : $.thrownAt() || ['', 0, 0];
+};
 const report = e => {
   if (K.reporting) return;
   K.reporting = true;
   try {
-    const ev = new ErrorEvent('error', { cancelable: true, message: e && e.message !== undefined ? 'Uncaught ' + (e.name || 'Error') + ': ' + e.message : 'Uncaught ' + String(e), filename: K.url || '', error: e });
+    const at = errorPlace(e);
+    const ev = new ErrorEvent('error', { cancelable: true, message: e && e.message !== undefined ? 'Uncaught ' + (e.name || 'Error') + ': ' + e.message : 'Uncaught ' + String(e), filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
     ev[EV].trusted = true;
     dispatch(G, ev);
     if (!ev.defaultPrevented) $.report(e);
@@ -264,7 +274,7 @@ const LEGACY = { animationend: 'webkitAnimationEnd', animationiteration: 'webkit
 const callHandler = (t, ev, fn) => {
   const e = ev[EV];
   try {
-    if (e.type === 'error' && ev instanceof ErrorEvent && (t === G || (G.WorkerGlobalScope && t instanceof G.WorkerGlobalScope))) { if (fn.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) === true) e.prevented = true; return; }
+    if (e.type === 'error' && Object.prototype.toString.call(ev) === '[object ErrorEvent]' && (t === G || t.window === t || (G.WorkerGlobalScope && t instanceof G.WorkerGlobalScope))) { if (fn.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) === true) e.prevented = true; return; }
     const r = fn.call(t, ev);
     if (e.type === 'beforeunload' && ev instanceof BeforeUnloadEvent) { if (r !== undefined && r !== null) { e.prevented = true; if (!e.returns) e.returns = str(r); } }
     else if (r === false) ev.preventDefault();
@@ -443,20 +453,22 @@ tag(EventTarget, 'EventTarget');
 Object.setPrototypeOf(Event.prototype, Object.prototype);
 const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'touchcancel', 'touchend', 'touchmove', 'touchstart', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
 const onHandlers = (proto, names) => {
+  const owns = proto === G ? function (o) { return o === G || o instanceof Window; } : Object.prototype.isPrototypeOf;
   for (const n of names) {
     const type = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' }[n] || n;
     // Some of body's handlers are really the window's.
     const at = t => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
-    Object.defineProperty(proto, 'on' + n, {
-      get() { return handlerOf(at(this || G), type) || null; },
-      set(v) {
+    const pair = {
+      get ['on' + n]() { if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation'); return handlerOf(at(this || G), type) || null; },
+      set ['on' + n](v) {
+        if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation');
         const t = at(this || G), h = t[HAND] || hide(t, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
         const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
         if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr.push({ handler: true, capture: false });
       },
-      configurable: true, enumerable: true,
-    });
+    };
+    Object.defineProperty(proto, 'on' + n, Object.getOwnPropertyDescriptor(pair, 'on' + n));
   }
 };
 

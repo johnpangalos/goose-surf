@@ -301,6 +301,11 @@ const finish = (el, p, v, pe) => {
   if (v in WIDTHS && /-width$/.test(p) && p !== 'scrollbar-width') return WIDTHS[v];
   if (/^corner-.*-shape$/.test(p)) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
   switch (p) {
+    case 'box-shadow': case 'text-shadow': return v === 'none' || !v ? v : CSSP.splitList(v).map(t => {
+      const l = CSSP.splitTop(t.trim()), inset = l.includes('inset'), n = l.filter(x => /^[-+.\d]/.test(x)), c = l.find(x => x !== 'inset' && !n.includes(x));
+      while (n.length < (p === 'box-shadow' ? 4 : 3)) n.push('0px');
+      return [c === undefined || c === 'currentcolor' ? $.style(el, 'color', pe) : c, ...n, ...(inset ? ['inset'] : [])].join(' ');
+    }).join(', ');
     case 'fill-opacity': case 'stroke-opacity': case 'stop-opacity': case 'flood-opacity': case 'shape-image-threshold': return /^-/.test(v) ? '0' : +v > 1 ? '1' : v;
     case 'font-width': return STRETCH[v] || v;
     case 'font-feature-settings': case 'font-variation-settings': {
@@ -346,6 +351,7 @@ const get = (el, name, pe, plain) => {
   if (p === 'white-space-collapse' || p === 'text-wrap-mode') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
   if (sh) { if (sh.longs.length > 100) return ''; const v = {}; return sh.text(l => (l in v ? v[l] : (v[l] = get(el, l, pe)))); }
   if (!PROPS.has(p)) return '';
+  if (/first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (plain && p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
@@ -354,7 +360,9 @@ const get = (el, name, pe, plain) => {
   const v = compute(contextOf(el, pe), p, raw);
   return finish(el, p, v === null ? raw : v, pe);
 };
-const position = (el, pe) => { const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe); const T = CSSP.splitList(raw).map(t => { const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t))); return r ? CSSV.join(r) : t; }); return T.join(', '); };
+// What ::first-letter and ::first-line take.
+const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
+const position = (el, pe) => { const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe); const T = CSSP.splitList(raw).map(t => { const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t))); return (r ? CSSV.join(r) : t).replace(/calc\(((?:100|50|0)%) \+ 0px\)/g, '$1'); }); return T.join(', '); };
 let list = null;
 const longhands = () => list || (list = [...PROPS.keys()].filter(p => p !== 'border-shape').sort((a, b) => (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1)));
 const locked = p => { fail('NoModificationAllowedError', `Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore ${p ? `the '${p}' property is` : 'they are'} read-only.`); };

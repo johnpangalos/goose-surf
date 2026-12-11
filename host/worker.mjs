@@ -38,7 +38,7 @@ export class Worker {
   async #load(text, module) {
     if (typeof text !== 'string') {
       const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
-      if (r.error || r.status >= 400) { this.#tell({ type: 'error', message: '' }); return; }
+      if (r.error || r.status >= 400) { this.#tell({ type: 'error', plain: true }); return; }
       text = this.#frame.page.network.text(this.#frame, r, 'worker');
     }
     this.#script = { text, module };
@@ -58,13 +58,14 @@ export class Worker {
   #event(m) {
     if (m.event) {
       this.emit(m.event.split('.')[0], m.event, m.params);
-      if (m.event === 'Runtime.exceptionThrown') this.#tell({ type: 'error', message: (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).split('\n')[0] });
+      if (m.event === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; this.#tell({ type: 'error', message: 'Uncaught ' + (d.exception?.description ?? String(d.exception?.value ?? '')).split('\n')[0], filename: d.url, lineno: d.lineNumber + 1, colno: d.columnNumber + 1 }); }
     } else if (m.post === 'fetch') this.#fetch(m.data);
     else if (m.post === 'ask') this.#ask(m.data);
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
     else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this.#frame, this.#engine, m.data);
+    else if (m.post === 'workerFailed') this.#tell({ type: 'error', plain: true });
     else if (m.post === 'close') setImmediate(() => this.close());
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.#engine.answerDialog(false, '');

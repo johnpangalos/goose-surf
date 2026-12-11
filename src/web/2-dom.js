@@ -1,7 +1,7 @@
 // ------------------------------------------------------------- namespaces
 const NS = ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg', 'http://www.w3.org/1998/Math/MathML', null, 'http://www.w3.org/1999/xlink', 'http://www.w3.org/XML/1998/namespace', 'http://www.w3.org/2000/xmlns/'];
 const XMLNS = NS[6];
-const nsIndex = u => { let i = NS.indexOf(u); if (i < 0) { i = NS.length; NS.push(u); } return i; };
+const nsIndex = u => { let i = NS.indexOf(u); if (i < 0) NS[i = $.nsIndex(u)] = u; return i; };
 // An attribute's namespace is numbered apart: none is 0, XHTML 3.
 const attrNs = u => (u === null ? 0 : u === NS[0] ? 3 : nsIndex(u));
 const attrNsURI = i => (i === 0 ? null : i === 3 ? NS[0] : NS[i]);
@@ -934,8 +934,8 @@ class HTMLElement extends Element {
   set hidden(v) { this.toggleAttribute('hidden', !!v); }
   get tabIndex() { const v = parseInt($.attr(this, 'tabindex')); return Number.isNaN(v) ? (K.naturallyFocusable(this) ? 0 : -1) : v; }
   set tabIndex(v) { this.setAttribute('tabindex', v); }
-  get contentEditable() { return $.attr(this, 'contenteditable') === null ? 'inherit' : $.attr(this, 'contenteditable') || 'true'; }
-  set contentEditable(v) { if (v === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', v); }
+  get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
+  set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return $.attr(this, 'draggable') === 'true'; }
   set draggable(v) { this.setAttribute('draggable', !!v); }
@@ -953,7 +953,6 @@ class HTMLElement extends Element {
 tag(HTMLElement, 'HTMLElement');
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
-onHandlers(Element.prototype, ON);
 
 // Reflected attributes: property -> attribute, by type.
 const reflect = (C, props) => {
@@ -991,6 +990,7 @@ class MathMLElement extends Element {
   focus(opts) { K.focus(this, opts); } blur() { if ($.focus() === this) K.focus(null); }
 }
 tag(MathMLElement, 'MathMLElement');
+for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
 reflect(MathMLElement, 'tabIndex:n:tabindex');
 
 class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }

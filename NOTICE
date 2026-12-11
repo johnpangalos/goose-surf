@@ -192,3 +192,10 @@ Cloudflare upstream todo fixture
     SCRIPT template bodies from docker/examples/app/server.ts at upstream
     commit 7c050cb21480ae52cc9a811806bcdf9bc76f69be.
   - Copyright (c) 2026 Cloudflare, Inc. Apache License 2.0; see LICENSE.
+
+Editing commands
+  - src/editing/commands.js is the reference implementation of the HTML editing
+    commands by Aryeh Gregor, from web-platform-tests
+    (https://github.com/web-platform-tests/wpt, editing/include/implementation.js),
+    with its first and last lines changed. 3-Clause BSD License, see
+    src/editing/LICENSE.md

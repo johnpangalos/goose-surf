@@ -519,8 +519,18 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     let q = es.strs[v.s];
     css_tokens(es, q.start, q.start + q.len);
     let end = es.vt.len;
-    var i = mark;
-    while i < end {
+    var at: i64[64] = [0; 64];
+    var n: i64 = 1;
+    at[0] = mark;
+    for t in mark..end { if n < 64 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
+    // under an opaque background, a shadow goes on a little
+    let solid = !within && (s_color(es, st, X_BACKGROUND_COLOR) & 255) == 255;
+    var hole = s;
+    if solid { hole = shape_inset(s, 0.0, 1.0, 1.0, 1.0, 1.0); }
+    while n > 0 {
+        n -= 1;
+        // the first of them is on top
+        var i = at[n];
         var l0 = 0.0; var l1 = 0.0; var l2 = 0.0; var l3 = 0.0;
         var k: i64 = 0;
         var color = s_color_own(es, st);
@@ -536,7 +546,6 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
             else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
             i += 1;
         }
-        i += 1;
         l2 = max(0.0, l2);
         if k < 2 || inset != within { continue; }
         let z = es.p_s;
@@ -558,7 +567,7 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
             for x in max(es.cx0, floor(rx0) as! i64)..min(es.cx1, ceil_f(rx1) as! i64) {
                 let px = (x as f64) + 0.5;
                 let py = (y as f64) + 0.5;
-                var under = shape_cov(s, px, py);
+                var under = shape_cov(hole, px, py);
                 if inset { under = 1.0 - under; }
                 if under >= 1.0 { continue; }
                 // signed distance to the rounded shadow rectangle
@@ -724,6 +733,33 @@ fn draw_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, w: f64, y: f64, c: i64) {
     else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { if room > 0.0 || rtl { at += room; } }
     draw_text(es, st, lo, n, at, y, c, 1.0, 0.0);
 }
+// What's behind the units from..to that are selected of a line of a control's
+// text: as draw_run's.
+fn draw_chosen(es: Es&, st: i64, lo: i64, n: i64, from: i64, to: i64, x: f64, w: f64, y: f64) {
+    let a = max(0, from);
+    let z = min(n, to);
+    if z <= a { return; }
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    let al = s_kw(es, st, X_TEXT_ALIGN);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    let room = w - text_width(es, face, fs, sp, lo, n);
+    var at = x;
+    if al == W_CENTER && room > 0.0 { at += room / 2.0; } else if (al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl) && room > 0.0 { at += room; }
+    let x0 = at + text_width(es, face, fs, sp, lo, a);
+    let x1 = at + text_width(es, face, fs, sp, lo, z);
+    fill_rect(es, dev_x(es, x0), dev_y(es, y - face_asc(es, face, fs)), dev_x(es, x1), dev_y(es, y + face_desc(es, face, fs)), CHOSEN, 1.0);
+}
+// The colour behind selected text.
+const CHOSEN: i64 = 0x3390FFFF;
+// Which units of fragment f, of text node n, are selected.
+fn chosen_part(es: const Es&, f: const Frag&, n: i64) -> i64, i64 {
+    let i = dict_or(es.sel_at, n, -1);
+    if i < 0 { return 0, 0; }
+    let lo = max(0, es.sel_lo[i] - f.d0);
+    return lo, max(lo, min(f.n, es.sel_hi[i] - f.d0));
+}
 fn draw_control(es: Es&, b: i64) {
     let q = es.boxes[b];
     let n = q.node;
@@ -774,10 +810,12 @@ fn draw_control(es: Es&, b: i64) {
             v = str_from_tail(es, u0);
         }
         set_clip(es, q.iclip);
+        let chosen = dict_or(es.sel_at, n, -1);
         if q.ctl == CT_TEXT {
             let z = es.strs[v];
             let lo = es.ltext.len;
             for i in z.len { es.ltext.push(es.units[z.start + i]); }
+            if chosen >= 0 { draw_chosen(es, st, lo, z.len, es.sel_lo[chosen], es.sel_hi[chosen], x, w, q.ay + q.b0); }
             draw_run(es, st, lo, z.len, x, w, q.ay + q.b0, c);
             es.ltext.resize(lo);
             return;
@@ -791,16 +829,8 @@ fn draw_control(es: Es&, b: i64) {
         for i in z.len { es.ltext.push(es.units[z.start + i]); }
         var s: i64 = 0;
         while s <= z.len {
-            // one visual line: to a newline, or the last space that fits
-            var e = s;
-            var brk: i64 = -1;
-            while e < z.len && es.ltext[lo + e] != 10 {
-                if es.ltext[lo + e] == 32 { brk = e + 1; }
-                if e > s && text_width(es, face, fs, 0.0, lo + s, e - s + 1) > w { break; }
-                e += 1;
-            }
-            var next = e + 1;
-            if e < z.len && es.ltext[lo + e] != 10 { if brk > s { e = brk; } next = e; }
+            let e, next = area_line(es, st, lo, s, z.len, w);
+            if chosen >= 0 { draw_chosen(es, st, lo + s, e - s, es.sel_lo[chosen] - s, es.sel_hi[chosen] - s, x, w, y); }
             draw_run(es, st, lo + s, e - s, x, w, y, c);
             y += lh;
             if next <= s { break; }
@@ -929,6 +959,17 @@ fn paint_item(es: Es&, d: DItem) {
         if dev_y(es, y) > es.ph as f64 || dev_y(es, y + f.h) < 0.0 { return; }
         if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro); return; }
         if f.n == 0 { return; }
+        let sa, sz = chosen_part(es, f, q.node);
+        if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE {
+            let face = style_face(es, q.st);
+            let fs = s_fs(es, q.st);
+            let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
+            var xa = text_width(es, face, fs, sp, f.s, sa);
+            var xz = text_width(es, face, fs, sp, f.s, sz);
+            if sz == f.n { xz = f.w; }
+            if f.rev { let t = xa; xa = f.w - xz; xz = f.w - t; }
+            fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0);
+        }
         // justified spaces and letters carry their own widths
         draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);
         draw_lines(es, f, x);

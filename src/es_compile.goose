@@ -211,6 +211,9 @@ root struct Cs {
     fin_stack: i64[>..] = [],
     withs: i64 = 0,          // with statements around
     with_jumps: i64[>..] = [],
+    base: i64 = 0,
+    mark_pc: i64[>..] = [],  // places in code, and where they come from
+    mark_pos: i64[>..] = [],
 }
 
 fn cs_error(c: Cs&, msg: const u8[:]) {
@@ -219,6 +222,27 @@ fn cs_error(c: Cs&, msg: const u8[:]) {
 
 fn fn_start(c: const Cs&) -> i64 { return c.fctx[c.fctx.len - 1].code_mark; }
 fn here(c: const Cs&) -> i64 { return c.code.len - fn_start(c); }
+// What is emitted next is from a place in the source.
+fn mark_at(c: Cs&, pos: i64) {
+    let n = c.mark_pc.len;
+    if n > 0 && c.mark_pc[n - 1] == c.code.len { c.mark_pos[n - 1] = pos; return; }
+    c.mark_pc.push(c.code.len);
+    c.mark_pos.push(pos);
+}
+// A function's code, from mark on, is done: move it and its places to es.
+fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
+    let start = es.code.len;
+    for i in mark..c.code.len { es.code.push(c.code[i]); }
+    c.code.resize(mark, 0);
+    for i in marks..c.mark_pc.len {
+        if es.quiet_tmpls == 0 { break; }
+        es.mark_pc.push(start + c.mark_pc[i] - mark);
+        es.mark_pos.push(c.base + c.mark_pos[i]);
+    }
+    c.mark_pc.resize(marks, 0);
+    c.mark_pos.resize(marks, 0);
+    return start;
+}
 fn emit(c: Cs&, op: i64) { c.code.push(op); }
 fn emit1(c: Cs&, op: i64, a: i64) { c.code.push(op); c.code.push(a); }
 fn emit2(c: Cs&, op: i64, a: i64, b: i64) { c.code.push(op); c.code.push(a); c.code.push(b); }
@@ -617,6 +641,7 @@ recursive fn compile_callee(c: Cs&, p: const Ps&, es: Es&, callee: i64) {
         }
         compile_expr(c, p, es, n.a);
         if n.f == 1 { record_chain(c, emit_jnullish(c, 0)); }
+        mark_at(c, n.end - es.strs[n.b].len);
         emit1(c, OP_GET_PROP_KEEP, n.b);
         emit(c, OP_SWAP);
         return;
@@ -679,8 +704,9 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         record_chain(c, emit_jnullish(c, 1));
         emit(c, OP_SWAP);
     }
-    if compile_args(c, p, es, n.b, n.c) { emit(c, OP_CALL_SPREAD); }
-    else { emit1(c, OP_CALL, n.c); }
+    let spread = compile_args(c, p, es, n.b, n.c);
+    if p.nodes[callee].k == N_DOT { mark_at(c, p.nodes[callee].end - es.strs[p.nodes[callee].b].len); } else { mark_at(c, n.pos); }
+    if spread { emit(c, OP_CALL_SPREAD); } else { emit1(c, OP_CALL, n.c); }
 }
 
 recursive fn compile_template(c: Cs&, p: const Ps&, es: Es&, id: i64) {
@@ -741,6 +767,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
                 let hops, slot, b = resolve(c, n.a);
                 if b < 0 { emit(c, OP_UNDEF); return; }
             }
+            mark_at(c, n.pos);
             emit_load_name(c, es, n.a);
         },
         N_THIS => { emit_this(c, es); },
@@ -801,8 +828,9 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         N_CALL => { compile_call(c, p, es, id); },
         N_NEW => {
             compile_expr(c, p, es, n.a);
-            if compile_args(c, p, es, n.b, n.c) { emit(c, OP_NEW_SPREAD); }
-            else { emit1(c, OP_NEW, n.c); }
+            let spread = compile_args(c, p, es, n.b, n.c);
+            mark_at(c, n.pos);
+            if spread { emit(c, OP_NEW_SPREAD); } else { emit1(c, OP_NEW, n.c); }
         },
         N_DOT => {
             if p.nodes[n.a].k == N_SUPER {
@@ -814,6 +842,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             }
             compile_expr(c, p, es, n.a);
             if n.f == 1 { record_chain(c, emit_jnullish(c, 0)); }
+            mark_at(c, n.end - es.strs[n.b].len);
             emit1(c, OP_GET_PROP, n.b);
         },
         N_INDEX => {
@@ -1441,6 +1470,7 @@ recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         N_EMPTY, N_DEBUGGER => {},
         N_THROW => {
             compile_expr(c, p, es, n.a);
+            mark_at(c, n.pos);
             emit(c, OP_THROW);
         },
         N_WITH => {
@@ -1982,6 +2012,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let parent_strict = c.fctx.len > 0 && (es.tmpls[c.fctx[c.fctx.len - 1].tmpl].flags & TF_STRICT) != 0;
     if (fr.flags & FN_STRICT) != 0 || parent_strict || (fr.flags & (FN_METHOD | FN_CTOR)) != 0 { tf = tf | TF_STRICT; }
     let mark = c.code.len;
+    let marks = c.mark_pc.len;
     c.nfns += 1;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags, inner: c.nfns });
     es.tmpls[t].flags = tf;
@@ -2048,9 +2079,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     }
     pop_scope(c);
     // move code into es.code
-    let start = es.code.len;
-    for i in mark..c.code.len { es.code.push(c.code[i]); }
-    c.code.resize(mark, 0);
+    let start = code_done(c, es, mark, marks);
     if c.fctx[c.fctx.len - 1].inner == c.nfns && (tf & (TF_ASYNC | TF_GEN)) == 0 { es.tmpls[t].flags = es.tmpls[t].flags | TF_CLOSED; }
     c.fctx.pop();
     es.tmpls[t].code_start = start;
@@ -2165,6 +2194,7 @@ const OP_DEFAULT_SUPER: i64 = 147; // derived default ctor: super(...arguments),
 
 // Compile a whole script (global code). Returns template id.
 fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i64 {
+    c.base = p.base;
     init_compiler_atoms(es);
     let fr = p.funcs[fi];
     let t = es.tmpls.len;
@@ -2174,6 +2204,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     if (fr.flags & FN_ASYNC) != 0 { tf = tf | TF_ASYNC; }
     es.tmpls[t].flags = tf;
     let mark = c.code.len;
+    let marks = c.mark_pc.len;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags });
     // script scope: names resolve globally
     let s = push_scope(c, true, false);
@@ -2218,9 +2249,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     }
     emit(c, OP_RETURN);
     pop_scope(c);
-    let start = es.code.len;
-    for i in mark..c.code.len { es.code.push(c.code[i]); }
-    c.code.resize(mark, 0);
+    let start = code_done(c, es, mark, marks);
     c.fctx.pop();
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
@@ -2234,12 +2263,14 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
 // requests...) that sets up its scope and returns [body, export getters...]:
 // the getters work before the body has run, as cyclic imports need.
 fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
+    c.base = p.base;
     init_compiler_atoms(es);
     let fr = p.funcs[fi];
     let t = es.tmpls.len;
     es.tmpls.push(Tmpl { world: es.compile_world });
     es.tmpls[t].flags = TF_STRICT;
     let mark = c.code.len;
+    let marks = c.mark_pc.len;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: FN_STRICT });
     let s = push_scope(c, true, true);
     c.fctx[c.fctx.len - 1].scope = s;
@@ -2280,9 +2311,7 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     }
     emit(c, OP_RETURN);
     pop_scope(c);
-    let start = es.code.len;
-    for i in mark..c.code.len { es.code.push(c.code[i]); }
-    c.code.resize(mark, 0);
+    let start = code_done(c, es, mark, marks);
     c.fctx.pop();
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;

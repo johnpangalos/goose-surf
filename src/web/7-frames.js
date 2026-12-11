@@ -156,7 +156,8 @@ K.workerEvent = m => {
   const w = workers.get(m.id);
   if (!w) return;
   if (m.type === 'message') deliver(w, unwire(m.data));
-  else fire(w, new ErrorEvent('error', { message: m.message, cancelable: true }));
+  else if (m.plain) fire(w, new Event('error', { cancelable: true }));
+  else if (fire(w, new ErrorEvent('error', { message: m.message, filename: m.filename, lineno: m.lineno, colno: m.colno, error: null, cancelable: true }))) fire(G, new ErrorEvent('error', { message: m.message, filename: m.filename, lineno: m.lineno, colno: m.colno, error: null, cancelable: true }));
 };
 // This global is a worker's.
 K.enterWorker = o => {
@@ -176,7 +177,7 @@ K.enterWorker = o => {
   if (!/^https?:/.test(url)) K.base = o.origin;
   expose('name', name);
   expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")) })); });
-  expose('close', () => { K.workerClosing = true; $.post('close', '{}'); });
+  expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
   expose('importScripts', (...list) => {
     const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
@@ -184,7 +185,7 @@ K.enterWorker = o => {
       let r;
       if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) r = blobResponse(url, 'GET'); else r = K.ask('load', { kind: 'worker', url });
       if (!r || r.error || r.status >= 300) bad();
-      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body);
+      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url);
     }
   });
 };
@@ -193,6 +194,11 @@ let unheard = [];
 K.workerMessage = data => { if (unheard) unheard.push(data); else if (!K.workerClosing) deliver(G, unwire(data)); };
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
 K.workerRun = async ({ text, module }) => {
-  try { if (module) { const m = inlineModule(text); await loadGraph(m); await runModule(m); } else $.run(text); } catch (f) { report(f && f.e ? f.e : f); }
+  let ran = false;
+  try { if (module) { const m = inlineModule(text); await loadGraph(m); ran = true; await runModule(m); } else { $.run(text, K.url); } } catch (f) {
+    const e = f && f.e ? f.e : f;
+    // a script that can't be parsed or loaded fails the worker itself
+    if (f && f.fetch || (!ran && e instanceof SyntaxError && !/:\d+:\d+\)?$/m.test(e.stack))) $.post('workerFailed', '{}'); else report(e);
+  }
   listening();
 };

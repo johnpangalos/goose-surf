@@ -263,7 +263,7 @@ class Document extends Node {
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }
   close() { noXML(this); K.close(this); }
-  execCommand(c, ui, v) { return K.execCommand(lc(c), v); } queryCommandSupported() { return true; } queryCommandEnabled() { return true; } queryCommandState() { return false; } queryCommandIndeterm() { return false; } queryCommandValue() { return ''; } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
+  execCommand(c, ui = false, v = '') { c = lc(c); v = str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
   get designMode() { return this[DESIGN] || 'off'; }
   set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
   get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
@@ -275,6 +275,7 @@ class Document extends Node {
 }
 const DESIGN = $.symbol('design mode');
 const bodyAttr = (d, n, v) => { const b = d.body; if (!b || $.name(b) !== 'body') return ''; if (v === undefined) return $.attr(b, n) || ''; b.setAttribute(n, nullStr(v)); };
+const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? K.editing(ask, c, or) : or; };
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
 mixin(Document, ParentNode);
 mixin(Document, DocumentOrShadow);
@@ -452,12 +453,15 @@ const nodeLen = n => { const k = $.kind(n); if (k === 10 || k === 2) return 0; i
 const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p); } return i; };
 // Compare boundary points: -1, 0 or 1.
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
+// The ranges, and the ends of the selection.
+const withSelected = () => (theSelection[SEL].r ? [...ranges, theSelection[SEL].c] : ranges);
 const rangesRemove = (node, parent) => {
   let i = -1;
-  for (const r of ranges) {
-    if ($.contains(node, r.sc)) { if (i < 0) i = indexOf(node); r.sc = parent; r.so = i; }
+  for (const r of withSelected()) {
+    const holds = r.whole ? n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; } : n => $.contains(node, n);
+    if (holds(r.sc)) { if (i < 0) i = indexOf(node); r.sc = parent; r.so = i; }
     else if (r.sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
-    if ($.contains(node, r.ec)) { if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i; }
+    if (holds(r.ec)) { if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i; }
     else if (r.ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
   }
   for (const w of iterators) {
@@ -473,16 +477,16 @@ const rangesRemove = (node, parent) => {
     w.at = p;
   }
 };
-const rangesInsert = (parent, i, count) => { for (const r of ranges) { if (r.sc === parent && r.so > i) r.so += count; if (r.ec === parent && r.eo > i) r.eo += count; } };
+const rangesInsert = (parent, i, count) => { for (const r of withSelected()) { if (r.sc === parent && r.so > i) r.so += count; if (r.ec === parent && r.eo > i) r.eo += count; } };
 const rangesReplace = (n, o, c, len) => {
-  for (const r of ranges) {
+  for (const r of withSelected()) {
     if (r.sc === n) { if (r.so > o && r.so <= o + c) r.so = o; else if (r.so > o + c) r.so += len - c; }
     if (r.ec === n) { if (r.eo > o && r.eo <= o + c) r.eo = o; else if (r.eo > o + c) r.eo += len - c; }
   }
 };
 const rangesSplit = (n, t, o, p) => {
   const i = indexOf(n);
-  for (const r of ranges) {
+  for (const r of withSelected()) {
     if (r.sc === n && r.so > o) { r.sc = t; r.so -= o; }
     if (r.ec === n && r.eo > o) { r.ec = t; r.eo -= o; }
     if (r.sc === p && r.so === i + 1) r.so++;
@@ -493,12 +497,12 @@ const rangesSplit = (n, t, o, p) => {
 const rangesMerge = (m, c, len) => {
   if (!ranges.length) return;
   const p = $.parent(m), i = indexOf(m);
-  for (const r of ranges) {
+  for (const r of withSelected()) {
     if (r.sc === m) { r.sc = c; r.so += len; } else if (r.sc === p && r.so === i) { r.sc = c; r.so = len; }
     if (r.ec === m) { r.ec = c; r.eo += len; } else if (r.ec === p && r.eo === i) { r.ec = c; r.eo = len; }
   }
 };
-const setBoundary = (r, sc, so, ec, eo) => { const p = r[R]; p.sc = sc; p.so = so; p.ec = ec; p.eo = eo; };
+const setBoundary = (r, sc, so, ec, eo) => { const p = r[R]; p.sc = sc; p.so = so; p.ec = ec; p.eo = eo; if (theSelection[SEL].r === r) rangeMoved(0); };
 const contained = (p, n) => { const q = $.parent(n); if (!q) return false; const i = indexOf(n); return cmpPoint(n, 0, p.sc, p.so) > 0 && cmpPoint(n, nodeLen(n), p.ec, p.eo) < 0; };
 class AbstractRange {
   constructor() { illegal(); }
@@ -517,6 +521,7 @@ const setPoint = (r, n, o, start) => {
   const p = r[R];
   if (start) { if ($.root(n) !== $.root(p.sc) || cmpPoint(n, o, p.ec, p.eo) > 0) { p.ec = n; p.eo = o; } p.sc = n; p.so = o; }
   else { if ($.root(n) !== $.root(p.sc) || cmpPoint(n, o, p.sc, p.so) < 0) { p.sc = n; p.so = o; } p.ec = n; p.eo = o; }
+  if (theSelection[SEL].r === r) rangeMoved(start ? 1 : 2);
 };
 const parentFor = n => $.parent(n) || fail('InvalidNodeTypeError', 'the given Node has no parent.');
 const newRange = (sc, so, ec, eo) => { const r = new Range(); setBoundary(r, sc, so, ec, eo); return r; };
@@ -531,7 +536,7 @@ class Range extends AbstractRange {
   setStartAfter(n) { need(1, arguments, "'setStartAfter' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setStartAfter')), indexOf(n) + 1, true); }
   setEndBefore(n) { need(1, arguments, "'setEndBefore' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setEndBefore')), indexOf(n), false); }
   setEndAfter(n) { need(1, arguments, "'setEndAfter' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setEndAfter')), indexOf(n) + 1, false); }
-  collapse(start = false) { const p = this[R]; if (start) { p.ec = p.sc; p.eo = p.so; } else { p.sc = p.ec; p.so = p.eo; } }
+  collapse(start = false) { const p = this[R]; if (start) { p.ec = p.sc; p.eo = p.so; } else { p.sc = p.ec; p.so = p.eo; } if (theSelection[SEL].r === this) rangeMoved(0); }
   selectNode(n) { need(1, arguments, "'selectNode' on 'Range'"); const q = parentFor(rangeNode(n, 'selectNode')), i = indexOf(n); setBoundary(this, q, i, q, i + 1); }
   selectNodeContents(n) { need(1, arguments, "'selectNodeContents' on 'Range'"); if ($.kind(rangeNode(n, 'selectNodeContents')) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); setBoundary(this, n, 0, n, nodeLen(n)); }
   compareBoundaryPoints(how, r) {
@@ -663,63 +668,232 @@ tag(class StaticRange extends AbstractRange {
 
 // ---------------------------------------------------------- selection
 const SEL = $.symbol('selection');
-const selected = (s, r, back) => {
-  const was = s[SEL].r;
-  s[SEL].r = r;
-  s[SEL].back = !!back;
-  s[SEL].dir = r ? (back ? 'backward' : 'forward') : 'none';
+// Whether a node is in the document, be it through shadow roots.
+const ours = n => hostTop(n) === G.document;
+// Compare boundary points across shadow roots: -1, 0, 1, or NaN for separate trees.
+const treeSteps = n => { const l = []; for (;;) { const p = $.parent(n); if (p) { l.push(indexOf(n)); n = p; continue; } const h = $.kind(n) === 11 ? $.hostOf(n) : null; if (!h) break; l.push(-1); n = h; } return [n, l.reverse()]; };
+const cmpComposed = (a, ao, b, bo) => {
+  if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0;
+  const [ra, x] = treeSteps(a), [rb, y] = treeSteps(b);
+  if (ra !== rb) return NaN;
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  if (x.length === y.length) return 0;
+  return x.length < y.length ? (ao <= y[n] ? -1 : 1) : bo <= x[n] ? 1 : -1;
+};
+const selected = (s, r, back, ends) => {
+  const st = s[SEL], was = st.r, c = st.c;
+  st.r = r;
+  st.back = !!back;
+  st.dir = r ? (back ? 'backward' : 'forward') : 'none';
+  if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
+  else if (r) { const p = r[R]; c.sc = p.sc; c.so = p.so; c.ec = p.ec; c.eo = p.eo; } else { c.sc = c.ec = null; }
   if (r && !ranges.includes(r[R])) ranges.push(r[R]);
   if (was === null && r === null) return;
-  if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; fireSimple(G.document, 'selectionchange'); }, 0); }
+  selectionMoved();
 };
-const ours = n => $.root(n) === G.document || hostTop(n) === G.document;
+const selectionMoved = () => { if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0); } };
+// Have what's selected painted as that.
+let shown = false;
+const showSelection = () => {
+  const n = $.focus();
+  let list = [];
+  const r = selRange0();
+  if (n && n[SELR] && n[SELR].start < n[SELR].end) list.push([n, n[SELR].start, n[SELR].end]);
+  else if (r) {
+    const c = theSelection[SEL].c;
+    if ($.root(c.sc) === $.root(c.ec) && !K.shadows) { if (!r.collapsed) list = rangeTexts(r); }
+    else {
+      // across shadow roots, what's seen between the two ends
+      const visit = x => {
+        if ($.kind(x) === 3) { const len = $.data(x).length; const s = x === c.sc ? c.so : cmpComposed(x, 0, c.sc, c.so) < 0 ? len : 0, e = x === c.ec ? c.eo : cmpComposed(x, len, c.ec, c.eo) > 0 ? 0 : len; if (s < e) list.push([x, s, e]); return; }
+        if ($.kind(x) !== 1 && $.kind(x) !== 11) return;
+        const sh = $.kind(x) === 1 ? $.shadow(x, false) : null;
+        const l = sh ? $.kids(sh, false) : $.name(x) === 'slot' ? x.assignedNodes() : [];
+        for (const k of l.length || sh ? l : $.kids(x, false)) visit(k);
+      };
+      visit(document.documentElement);
+    }
+  }
+  if (!list.length && !shown) return;
+  shown = list.length > 0;
+  $.selection(null);
+  for (const [x, s, e] of list) $.selection(x, s, e);
+};
+// The selection's range was changed by itself: which end of it, 1 or 2, or 0 for both.
+const rangeMoved = end => {
+  const { r, c } = theSelection[SEL], p = r[R];
+  if (end !== 2) { c.sc = p.sc; c.so = p.so; }
+  if (end !== 1) { c.ec = p.ec; c.eo = p.eo; }
+  if (end && cmpComposed(c.sc, c.so, c.ec, c.eo) > 0) { if (end === 1) { c.ec = c.sc; c.eo = c.so; } else { c.sc = c.ec; c.so = c.eo; } }
+  selectionMoved();
+};
+// The selection's range, as long as it's in the document.
+const selRange0 = (s = theSelection) => {
+  const { r, c } = s[SEL];
+  if (!r) return null;
+  if (!ours(c.sc) || !ours(c.ec)) { s[SEL].r = null; s[SEL].back = false; s[SEL].dir = 'none'; c.sc = c.ec = null; return null; }
+  if (!ours(r[R].sc)) { const p = r[R]; const q = newRange(c.sc, c.so, c.sc, c.so); setPoint(q, c.ec, c.eo, false); void p; s[SEL].r = q; return q; }
+  return r;
+};
+// Select from one point to another, either of which may come first.
+const selectFrom = (s, a, ao, b, bo) => {
+  const back = cmpComposed(a, ao, b, bo) > 0;
+  if (back) [a, ao, b, bo] = [b, bo, a, ao];
+  const r = newRange(a, ao, a, ao);
+  setPoint(r, b, bo, false);
+  selected(s, r, back, [a, ao, b, bo]);
+};
+const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
+// Words, lines and characters, over the text of a document as it is shown.
+const UNSEEN = ['script', 'style', 'head', 'template', 'noscript', 'title', 'textarea', 'select', 'option'];
+const textRun = () => {
+  const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
+  let text = '';
+  const visit = n => {
+    const k = $.kind(n);
+    if (k === 3) { starts.set(n, text.length); list.push({ n, at: text.length, len: $.data(n).length, text: true }); text += $.data(n); return; }
+    if (k !== 1 || UNSEEN.includes($.name(n))) return;
+    const d = $.style(n, 'display');
+    if (d === 'none') return;
+    starts.set(n, text.length);
+    if ($.name(n) === 'br') { breaks.add(text.length); list.push({ n, at: text.length, len: 1, text: false }); text += '\n'; breaks.add(text.length); return; }
+    const line = !/^(inline|ruby|contents|none)/.test(d);
+    if (line) breaks.add(text.length);
+    const from = text.length;
+    for (let c = $.first(n); c; c = $.next(c)) visit(c);
+    if (line) breaks.add(text.length);
+    extents.set(n, [from, text.length]);
+  };
+  if (document.body || document.documentElement) visit(document.body || document.documentElement);
+  breaks.add(text.length);
+  return { list, starts, extents, breaks, text };
+};
+const runPlace = (run, n, o) => {
+  if ($.kind(n) === 3) return run.starts.has(n) ? run.starts.get(n) + o : -1;
+  const kids = $.kids(n, false);
+  if (kids[o] && run.starts.has(kids[o])) return run.starts.get(kids[o]);
+  if (!run.starts.has(n)) return -1;
+  return (run.extents.get(n) || [0, run.starts.get(n)])[1];
+};
+const runPoint = (run, p, forward) => {
+  let before = null, after = null, last = null;
+  for (const e of run.list) {
+    if (!e.text) continue;
+    last = e;
+    if (e.at < p && p <= e.at + e.len) before = e;
+    if (e.at === p && !after) after = e;
+  }
+  if (after && before && !forward) return [after.n, 0];
+  if (before) return [before.n, p - before.at];
+  return after ? [after.n, 0] : last ? [last.n, last.len] : null;
+};
+const runWord = (run, p, forward) => {
+  const s = run.text, ws = i => /\s/.test(s[i]);
+  if (forward) { while (p < s.length && ws(p)) p++; while (p < s.length && !ws(p)) p++; return p; }
+  while (p > 0 && ws(p - 1)) p--;
+  while (p > 0 && !ws(p - 1)) p--;
+  return p;
+};
+const directionAt = n => { for (; n; n = $.parent(n)) if ($.kind(n) === 1) return $.style(n, 'direction'); return 'ltr'; };
+// Where a caret is: its left, top and height.
+const caretPlace = (n, o) => {
+  if ($.kind(n) === 3) { const l = $.rangeRect(n, o, o); return l.length ? l[l.length - 1] : null; }
+  const k = $.kids(n, false)[o] || $.last(n);
+  const l = k ? ($.kind(k) === 3 ? $.rangeRect(k, 0, 0) : $.rects(k)) : $.kind(n) === 1 ? $.rects(n) : [];
+  return l.length ? l[0] : null;
+};
+const isSelection = s => { if (s === null || s === undefined || !s[SEL]) throw new TypeError('Illegal invocation'); return s; };
 class Selection {
   constructor() { illegal(); }
-  get anchorNode() { const { r, back } = this[SEL]; return r ? (back ? r.endContainer : r.startContainer) : null; }
-  get anchorOffset() { const { r, back } = this[SEL]; return r ? (back ? r.endOffset : r.startOffset) : 0; }
-  get focusNode() { const { r, back } = this[SEL]; return r ? (back ? r.startContainer : r.endContainer) : null; }
-  get focusOffset() { const { r, back } = this[SEL]; return r ? (back ? r.startOffset : r.endOffset) : 0; }
-  get isCollapsed() { const { r } = this[SEL]; return !r || r.collapsed; }
-  get rangeCount() { return this[SEL].r ? 1 : 0; }
-  get type() { const { r } = this[SEL]; return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
-  get direction() { const { r, dir } = this[SEL]; return r ? dir : 'none'; }
-  getRangeAt(i) { need(1, arguments, "'getRangeAt' on 'Selection'"); if (toULong(i) !== 0 || !this[SEL].r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return this[SEL].r; }
-  addRange(r) { need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!this[SEL].r && ours(r.startContainer)) selected(this, r); }
-  removeRange(r) { need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (this[SEL].r !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
-  removeAllRanges() { selected(this, null); }
-  empty() { selected(this, null); }
-  getComposedRanges() { const { r } = this[SEL]; return r ? [new G.StaticRange(r)] : []; }
-  collapse(n, o = 0) { need(1, arguments, "'collapse' on 'Selection'"); if (n === null) { selected(this, null); return; } rangeNode(n, 'collapse'); o = toULong(o); pointOk(n, o); if (ours(n)) selected(this, newRange(n, o, n, o)); }
-  setPosition(n, o = 0) { this.collapse(n, o); }
-  collapseToStart() { const { r } = this[SEL]; if (!r) fail('InvalidStateError', "Failed to execute 'collapseToStart' on 'Selection': there is no selection."); selected(this, newRange(r.startContainer, r.startOffset, r.startContainer, r.startOffset)); }
-  collapseToEnd() { const { r } = this[SEL]; if (!r) fail('InvalidStateError', "Failed to execute 'collapseToEnd' on 'Selection': there is no selection."); selected(this, newRange(r.endContainer, r.endOffset, r.endContainer, r.endOffset)); }
+  get anchorNode() { const r = selRange0(isSelection(this)); return r ? (this[SEL].back ? r.endContainer : r.startContainer) : null; }
+  get anchorOffset() { const r = selRange0(isSelection(this)); return r ? (this[SEL].back ? r.endOffset : r.startOffset) : 0; }
+  get focusNode() { const r = selRange0(isSelection(this)); return r ? (this[SEL].back ? r.startContainer : r.endContainer) : null; }
+  get focusOffset() { const r = selRange0(isSelection(this)); return r ? (this[SEL].back ? r.startOffset : r.endOffset) : 0; }
+  get isCollapsed() { const r = selRange0(isSelection(this)); return !r || r.collapsed; }
+  get rangeCount() { return selRange0(isSelection(this)) ? 1 : 0; }
+  get type() { const r = selRange0(isSelection(this)); return r ? (r.collapsed ? 'Caret' : 'Range') : 'None'; }
+  get direction() { return selRange0(isSelection(this)) ? this[SEL].dir : 'none'; }
+  getRangeAt(i) { isSelection(this); need(1, arguments, "'getRangeAt' on 'Selection'"); const r = selRange0(this); if (toULong(i) !== 0 || !r) fail('IndexSizeError', `Failed to execute 'getRangeAt' on 'Selection': ${i} is not a valid index.`); return r; }
+  addRange(r) { isSelection(this); need(1, arguments, "'addRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'."); if (!selRange0(this) && ours(r.startContainer)) selected(this, r); }
+  removeRange(r) { isSelection(this); need(1, arguments, "'removeRange' on 'Selection'"); if (!(r instanceof Range)) throw new TypeError("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'."); if (selRange0(this) !== r) fail('NotFoundError', 'The given range isn\'t in document.'); selected(this, null); }
+  removeAllRanges() { selected(isSelection(this), null); }
+  empty() { selected(isSelection(this), null); }
+  getComposedRanges(options = undefined) {
+    isSelection(this);
+    const roots = [];
+    if (options !== undefined && options !== null) {
+      if (typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to execute 'getComposedRanges' on 'Selection': parameter 1 is not of type 'GetComposedRangesOptions'.");
+      if (options.shadowRoots !== undefined) for (const r of options.shadowRoots) { if (!$.isNode(r) || $.kind(r) !== 11 || !$.hostOf(r)) throw new TypeError("Failed to execute 'getComposedRanges' on 'Selection': Failed to convert value to 'ShadowRoot'."); roots.push(r); }
+    }
+    if (!selRange0(this)) return [];
+    const known = root => roots.some(r => { for (; r; r = $.kind(r) === 11 && $.hostOf(r) ? $.root($.hostOf(r)) : null) if (r === root) return true; return false; });
+    const out = (n, o, after) => { for (;;) { const root = $.root(n), host = $.kind(root) === 11 ? $.hostOf(root) : null; if (!host || known(root)) return [n, o]; const p = $.parent(host); if (!p) return [n, o]; n = p; o = indexOf(host) + after; } };
+    const c = this[SEL].c, [startContainer, startOffset] = out(c.sc, c.so, 0), [endContainer, endOffset] = out(c.ec, c.eo, 1);
+    return [new G.StaticRange({ startContainer, startOffset, endContainer, endOffset })];
+  }
+  collapse(n, o = 0) { isSelection(this); need(1, arguments, "'collapse' on 'Selection'"); if (n === null || n === undefined) { selected(this, null); return; } rangeNode(n, 'collapse'); o = toULong(o); pointOk(n, o); if (ours(n)) selected(this, newRange(n, o, n, o)); }
+  setPosition(n, o = 0) { isSelection(this); need(1, arguments, "'setPosition' on 'Selection'"); this.collapse(n, o); }
+  collapseToStart() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToStart' on 'Selection': there is no selection."); selected(this, newRange(r.startContainer, r.startOffset, r.startContainer, r.startOffset)); }
+  collapseToEnd() { const r = selRange0(isSelection(this)); if (!r) fail('InvalidStateError', "Failed to execute 'collapseToEnd' on 'Selection': there is no selection."); selected(this, newRange(r.endContainer, r.endOffset, r.endContainer, r.endOffset)); }
   extend(n, o = 0) {
+    isSelection(this);
     need(1, arguments, "'extend' on 'Selection'");
     rangeNode(n, 'extend');
     if (!ours(n)) return;
-    if (!this[SEL].r) fail('InvalidStateError', "Failed to execute 'extend' on 'Selection': This Selection object doesn't have any Ranges.");
+    if (!selRange0(this)) fail('InvalidStateError', "Failed to execute 'extend' on 'Selection': This Selection object doesn't have any Ranges.");
     o = toULong(o);
     pointOk(n, o);
-    const a = this.anchorNode, ao = this.anchorOffset;
-    if ($.root(a) !== $.root(n)) { selected(this, newRange(n, o, n, o)); return; }
-    const back = cmpPoint(n, o, a, ao) < 0;
-    selected(this, back ? newRange(n, o, a, ao) : newRange(a, ao, n, o), back);
+    const [a, ao] = selAnchor(this);
+    if (hostTop(a) !== hostTop(n)) { selected(this, newRange(n, o, n, o)); return; }
+    selectFrom(this, a, ao, n, o);
   }
   setBaseAndExtent(a, ao, b, bo) {
+    isSelection(this);
     need(4, arguments, "'setBaseAndExtent' on 'Selection'");
     rangeNode(a, 'setBaseAndExtent'); rangeNode(b, 'setBaseAndExtent');
     ao = toULong(ao); bo = toULong(bo);
     if (ao > nodeLen(a) || bo > nodeLen(b)) fail('IndexSizeError', "Failed to execute 'setBaseAndExtent' on 'Selection': the offset is larger than the node's length.");
     if (!ours(a) || !ours(b)) return;
-    const back = cmpPoint(a, ao, b, bo) > 0 && $.root(a) === $.root(b);
-    selected(this, back ? newRange(b, bo, a, ao) : newRange(a, ao, b, bo), back);
+    selectFrom(this, a, ao, b, bo);
   }
-  selectAllChildren(n) { need(1, arguments, "'selectAllChildren' on 'Selection'"); rangeNode(n, 'selectAllChildren'); if ($.kind(n) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); if (!ours(n)) return; const k = $.kids(n, false).length; selected(this, newRange(n, 0, n, isData(n) ? 0 : k)); }
-  modify() {}
-  deleteFromDocument() { const { r } = this[SEL]; if (r) r.deleteContents(); }
-  containsNode(n, part = false) { need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const { r } = this[SEL]; if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
-  toString() { const a = $.focus(), { r } = this[SEL]; if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return a.value.slice(a[SELR].start, a[SELR].end); return r ? r.toString() : ''; }
+  selectAllChildren(n) { isSelection(this); need(1, arguments, "'selectAllChildren' on 'Selection'"); rangeNode(n, 'selectAllChildren'); if ($.kind(n) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); if (!ours(n)) return; const k = $.kids(n, false).length; selected(this, newRange(n, 0, n, isData(n) ? 0 : k)); }
+  modify(alter = '', direction = '', by = '') {
+    isSelection(this);
+    alter = lc(str(alter)); direction = lc(str(direction)); by = lc(str(by));
+    if (!['move', 'extend'].includes(alter) || !['forward', 'backward', 'left', 'right'].includes(direction) || !['character', 'word', 'sentence', 'line', 'paragraph', 'lineboundary', 'sentenceboundary', 'paragraphboundary', 'documentboundary'].includes(by)) return;
+    const now = selRange0(this);
+    if (!now) return;
+    const fn = this.focusNode, fo = this.focusOffset;
+    const rtl = directionAt(fn) === 'rtl', forward = direction === 'forward' || direction === (rtl ? 'left' : 'right');
+    const run = textRun();
+    let p = runPlace(run, fn, fo), point = null;
+    if (p < 0) return;
+    if (alter === 'move' && !now.collapsed && by === 'character') { point = forward ? [now.endContainer, now.endOffset] : [now.startContainer, now.startOffset]; }
+    else if (by === 'line') {
+      const c = caretPlace(fn, fo);
+      const root = K.richHost(fn) || document.documentElement;
+      const at = c && $.caretAt(c[0], forward ? c[1] + c[3] * 1.5 : c[1] - c[3] * 0.5, root);
+      if (at) { const q = caretPlace(at[0], at[1]); if (q && Math.abs(q[1] - c[1]) > 1) point = at; }
+      if (!point) p = forward ? run.text.length : 0;
+    } else if (by === 'documentboundary') p = forward ? run.text.length : 0;
+    else if (by === 'character') { const u = run.text.charCodeAt(forward ? p : p - 1); p = forward ? Math.min(p + (u >= 0xd800 && u < 0xdc00 ? 2 : 1), run.text.length) : Math.max(p - (u >= 0xdc00 && u < 0xe000 ? 2 : 1), 0); }
+    else if (by === 'word') p = runWord(run, p, forward);
+    else if (by.startsWith('sentence')) { const m = forward ? /[.!?]\s+/.exec(run.text.slice(p)) : null; p = forward ? (m ? p + m.index + m[0].length : run.text.length) : Math.max(0, ...[...run.text.slice(0, Math.max(0, p - 1)).matchAll(/[.!?]\s+/g)].map(x => x.index + x[0].length)); }
+    else { let best = forward ? run.text.length : 0; for (const b of run.breaks) if (forward ? b > p && b < best : b <= p && b > best) best = b; p = best; }
+    if (!point) {
+      const host = K.richHost(fn), extent = host && run.extents.get(host);
+      if (extent) p = Math.min(Math.max(p, extent[0]), extent[1]);
+      point = runPoint(run, p, forward);
+    }
+    if (!point) return;
+    if (alter === 'move') selectFrom(this, point[0], point[1], point[0], point[1]);
+    else { const [a, ao] = selAnchor(this); selectFrom(this, a, ao, point[0], point[1]); }
+  }
+  deleteFromDocument() { const r = selRange0(isSelection(this)); if (r) r.deleteContents(); }
+  containsNode(n, part = false) { isSelection(this); need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const r = selRange0(this); if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
+  toString() { const a = $.focus(), r = selRange0(isSelection(this)); if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return a.value.slice(a[SELR].start, a[SELR].end); return r ? r.toString() : ''; }
 }
 tag(Selection, 'Selection');
 const theSelection = Object.create(Selection.prototype);
-hide(theSelection, SEL, { r: null, back: false, dir: 'none' });
+hide(theSelection, SEL, { r: null, back: false, dir: 'none', c: { sc: null, so: 0, ec: null, eo: 0, whole: true }, shown: null });

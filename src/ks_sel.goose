@@ -32,7 +32,7 @@ const PS_ACTIVE: i64 = 9; const PS_LINK: i64 = 10; const PS_NEVER: i64 = 11; con
 const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: i64 = 15; const PS_PLACEHOLDER: i64 = 16;
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
-const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27;
+const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29;
 
 // mode: 1 inside :has(), 2 a single compound, 4 without pseudo-elements.
 struct SelP { pos: i64, end: i64, err: bool = false, mode: i64 = 0 }
@@ -255,8 +255,10 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "out-of-range") { return PS_OUT_RANGE; }
     if str_eq_ascii(es, n, "valid") || str_eq_ascii(es, n, "user-valid") { return PS_VALID; }
     if str_eq_ascii(es, n, "invalid") || str_eq_ascii(es, n, "user-invalid") { return PS_INVALID; }
-    if str_eq_ascii(es, n, "visited") || str_eq_ascii(es, n, "target") || str_eq_ascii(es, n, "fullscreen")
+    if str_eq_ascii(es, n, "visited") || str_eq_ascii(es, n, "fullscreen")
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
+    if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
+    if str_eq_ascii(es, n, "target") { return PS_TARGET; }
     if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") { return PS_NEVER; }
     return -1;
 }
@@ -818,6 +820,8 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_SCOPE => { if scope >= 0 && es.nodes[scope].kind == NK_ELEMENT { return n == scope; } let p = es.nodes[n].parent; return p >= 0 && es.nodes[p].kind == NK_DOCUMENT; },
         PS_INDETERMINATE => { return (es.nodes[n].state & NS_INDETERMINATE) != 0; },
         PS_ALWAYS => { return true; },
+        PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
+        PS_TARGET => { let t = dict_or(es.targets, node_realm(es, n), -1); let v = attr_get(es, n, A_ID); return t >= 0 && v >= 0 && str_eq(es, v, t); },
         PS_DEFINED => { return es.nodes[n].ns != 0 || !has_dash(es, nm) || es.protos.contains(nm); },
         PS_POPOVER => { return attr_has(es, n, atom(es, "popover-open")); },
         PS_DEFAULT => { return sel_default(es, n); },

@@ -183,7 +183,7 @@ export class Browser {
       }
       case 'Target.createTarget': return { targetId: this.#create(this.#context(p.browserContextId), p.url).id };
       case 'Target.closeTarget': return { success: this.closePage(this.#page(p.targetId)) };
-      case 'Target.attachToTarget': return { sessionId: this.attach(this.#page(p.targetId)) };
+      case 'Target.attachToTarget': return { sessionId: this.attach(this.#page(p.targetId), false, sessionId) };
       case 'Target.attachToBrowserTarget': { const s = newId(); this.#sessions.set(s, null); return { sessionId: s }; }
       case 'Target.detachFromTarget': this.detach(p.sessionId ?? sessionId); return {};
       case 'Target.activateTarget': case 'Target.setRemoteLocations': return {};

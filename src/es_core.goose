@@ -159,6 +159,9 @@ struct Reaction { kind: i64, cap: i64, handler: Val, next: i64 = -1 }
 struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 
 // Call frames.
+// A script's text, from start to end in Es.src. Its first line is `line` of the
+// URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
+struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
     fobj: i64,
     tmpl: i64,
@@ -406,6 +409,17 @@ root struct Es {
     consts: Val[>..] = [],
     sources: Source[>..] = [],
     src: u8[>..] = [],
+    // Where code comes from: the scripts, in order, and the places in src of
+    // some of their code, in order.
+    srcs: Src[>..] = [],
+    src_nl: i64[>..] = [],    // where lines end, of the scripts that has been asked for
+    mark_pc: i64[>..] = [],
+    mark_pos: i64[>..] = [],
+    src_url: i64 = -1,        // of the script to be compiled next
+    src_line: i64 = 1,
+    syntax_error: i64 = -1,   // what was thrown over the last script that didn't parse
+    thrown_pos: i64 = -1,     // of what was thrown last
+
     // Map/Set
     maptabs: MapTab[>..] = [],
     mapents: MapEnt[>..] = [],
@@ -456,6 +470,7 @@ root struct Es {
     global_lex_env: i64 = -1,
     timers: HostTimer[>..] = [],
     timer_seq: i64 = 0,
+    no_timers: bool = false,
     now_ms: i64 = 0,
     steps: i64 = 0,
     step_limit: i64 = 0,
@@ -509,6 +524,7 @@ root struct Es {
     hp_fmt: i64[>..] = [],
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
+    hp_lines: i64 = 0,
     hp_nb: u16[>..] = [],
     hp_vb: u16[>..] = [],
     hp_an: i64[>..] = [],
@@ -549,6 +565,8 @@ root struct Es {
     quirks: bool = false,     // the document has no doctype
     adopted: i64 = -1,          // text of the adopted style sheets
     img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
+    targets: dictionary<i64, i64> = dictionary<i64, i64> {}, // each realm's :target, by id
+    ns_uris: i64[>..] = [], // namespaces from the seventh on, as atoms
     vw: f64 = 1280.0,
     vh: f64 = 720.0,
     dpr: f64 = 1.0,
@@ -643,6 +661,9 @@ root struct Es {
     layout_ver: i64 = -1,
     layout_seq: i64 = 0,        // counts layouts
     dl_ver: i64 = -1,
+    // What's selected, to be painted as that: which of a text's or a text
+    // control's units, by node.
+    sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],
     ltext: u16[>..] = [],

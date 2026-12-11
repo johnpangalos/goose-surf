@@ -9,7 +9,7 @@ class Window extends EventTarget {}
 tag(Window, 'Window');
 Object.setPrototypeOf(G, Window.prototype);
 const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
-onHandlers(Window.prototype, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
+onHandlers(G, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const document = $.document();
 expose('document', K.document = document);
@@ -79,7 +79,7 @@ const timingObject = new PerformanceTiming();
 const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
 tag(Performance, 'Performance');
 expose('performance', new Performance());
-expose('getSelection', () => theSelection);
+Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
   const pe = pseudo ? lc(pseudo).replace(/^:+/, '') : '';
@@ -315,11 +315,13 @@ const goTo = (u, replace) => {
   if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace); return; }
   navigate(t.href, { replace: !!replace });
 };
+K.targetNow = () => { let id = new URL(K.url).hash.slice(1); if (id && !document.getElementById(id)) try { id = decodeURIComponent(id); } catch {} $.target(id || null); };
 const hashTo = (href, replace) => {
   const old = K.url;
   if (href !== old) sameDoc(href, null, !replace);
   let id = new URL(href).hash.slice(1);
   try { id = decodeURIComponent(id); } catch {}
+  K.targetNow();
   const n = id && document.getElementById(id);
   if (n) K.reveal(n, { block: 'start' }); else if (!id || id === 'top') K.scroll(document, 0, 0);
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
@@ -558,10 +560,11 @@ let importSeq = 0;
 
 // ------------------------------------------------------------ scripts
 K.pending = 0;
+const LINE = $.symbol('line');
 const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
-const runScript = (n, text, quiet) => { const prev = K.currentScript, q = K.quiet; K.currentScript = $.kind($.root(n)) === 11 ? null : n; K.quiet = quiet; try { $.run(text); } catch (e) { report(e); } finally { K.currentScript = prev; K.quiet = q; } };
+const runScript = (n, text, quiet) => { const src = $.attr(n, 'src'); let url = K.url; if (src) try { url = new URL(src, K.baseURL()).href; } catch {} const prev = K.currentScript, q = K.quiet; K.currentScript = $.kind($.root(n)) === 11 ? null : n; K.quiet = quiet; try { $.run(text, url, src ? 1 : n[LINE] || 1); } catch (e) { report(e); } finally { K.currentScript = prev; K.quiet = q; } };
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
   const src = $.attr(n, 'src');
@@ -571,7 +574,7 @@ const moduleScript = (n, run) => {
   (async () => {
     let go = () => {};
     try {
-      const m = src === null ? inlineModule($.text(n)) : fetchModule(new URL(src, K.baseURL()).href);
+      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href);
       await loadGraph(m);
       go = () => {
         const done = () => { if (src !== null) fireSimple(n, 'load'); };
@@ -610,7 +613,7 @@ const declareShadow = t => {
 };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
+const parser = { on: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
 // What the parser's new elements need done.
 const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
@@ -689,6 +692,8 @@ const parse = () => {
           try { n = parser.xml(); } catch (e) { if (!e.xml) throw e; parser.xml = () => null; xmlFailed(document, e.message); }
         } else {
           n = $.feed(parser.rest, parser.closed);
+          parser.lines += $.feedLines();
+          if (n && $.attr(n, 'src') === null) hide(n, LINE, 1 + parser.lines - ($.text(n).match(/\n/g) || []).length);
           parser.rest = n || !parser.closed ? $.rest() : '';
         }
         settleParsed();
@@ -737,7 +742,7 @@ K.open = d => {
   if (parser.on || parser.level) return;
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, rest: '', written: '', closed: false, wait: null, deferred: [] });
+  Object.assign(parser, { on: true, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
   $.parseOpen(d);
   K.parsed = false; K.loadedSoon = false;
   K.readyState = 'loading';
@@ -785,6 +790,7 @@ K.start = (url, html, o) => {
   o = o || {};
   K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
+  if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; if (!embedder) for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
   if (!K.may('same-origin') && !embedder) seal();

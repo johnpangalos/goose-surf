@@ -141,7 +141,12 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     for i in first..argc { if i > first { out(es, ","); } out_remote_preview(es, es.stack[ab + i], group); }
     out(es, "],\"executionContextId\":"); out_int(es, realm_ctx(es));
     out(es, ",\"timestamp\":"); out_num(es, host_now_ms(es));
-    out(es, ",\"stackTrace\":{\"callFrames\":[]}}");
+    out(es, ",\"stackTrace\":{\"callFrames\":[");
+    es.ubuf.clear();
+    push_stack(es, es.ubuf, es.fp - 1);
+    let t = str_new_units(es, es.ubuf[..]);
+    out_frames(es, es.strs[t]);
+    out(es, "]}}");
     event_close(es);
     es.world = held;
 }
@@ -481,10 +486,90 @@ recursive fn out_by_value(es: Es&, v: Val, group: i64) -> bool {
     out(es, "}");
     return true;
 }
+// The line of a stack's text from i on: what's called, the URL, the line and the
+// column (0: there's no such), and where the line ends.
+fn frame_at(es: Es&, s: Str, i: i64) -> i64, i64, i64, i64, i64 {
+    let end = s.start + s.len;
+    var z = i;
+    while z < end && es.units[z] as i64 != 10 { z += 1; }
+    var a = i;
+    while a < z && es.units[a] as i64 == 32 { a += 1; }
+    if z - a < 4 || es.units[a] as i64 != 97 || es.units[a + 1] as i64 != 116 || es.units[a + 2] as i64 != 32 { return -1, -1, 0, 0, z; }
+    a += 3;
+    var e = z;
+    var name: i64 = -1;
+    if es.units[e - 1] as i64 == 41 {
+        var o = a;
+        while o + 1 < e && !(es.units[o] as i64 == 32 && es.units[o + 1] as i64 == 40) { o += 1; }
+        if o + 1 < e { name = str_part(es, a, o); a = o + 2; e -= 1; }
+    }
+    // from the back, :line:column
+    var at = e;
+    var got: i64[2] = [0; 2];
+    var k: i64 = 0;
+    while k < 2 {
+        var d = at - 1;
+        var v: i64 = 0;
+        var m: i64 = 1;
+        while d > a && es.units[d] as i64 >= 48 && es.units[d] as i64 <= 57 { v += m * ((es.units[d] as i64) - 48); m = m * 10; d -= 1; }
+        if d <= a || d == at - 1 || es.units[d] as i64 != 58 { break; }
+        got[k] = v;
+        at = d;
+        k += 1;
+    }
+    if k < 2 { return name, -1, 0, 0, z; }
+    if name < 0 { name = A_EMPTY; }
+    let url = str_part(es, a, at);
+    if str_eq_ascii(es, url, "<anonymous>") { return name, A_EMPTY, got[1], got[0], z; }
+    return name, url, got[1], got[0], z;
+}
+// A string of what's already in es.units.
+fn str_part(es: Es&, a: i64, z: i64) -> i64 { es.strs.push(Str { start: a, len: z - a }); return es.strs.len - 1; }
+fn frame_first(es: Es&, s: Str) -> i64, i64, i64 {
+    var i = s.start;
+    while i < s.start + s.len {
+        let name, url, line, col, next = frame_at(es, s, i);
+        if line > 0 { let _n = name; return url, line, col; }
+        i = next + 1;
+    }
+    return -1, 0, 0;
+}
+// A stack's text, as the protocol's call frames.
+fn out_frames(es: Es&, s: Str) {
+    var i = s.start;
+    var first = true;
+    while i < s.start + s.len {
+        let name, url, line, col, next = frame_at(es, s, i);
+        i = next + 1;
+        if line == 0 { continue; }
+        if !first { out(es, ","); }
+        first = false;
+        out(es, "{\"functionName\":"); out_q(es, name); out(es, ",\"scriptId\":\"0\",\"url\":"); out_q(es, url);
+        out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1); out(es, "}");
+    }
+}
 recursive fn out_exception(es: Es&, e: Val, group: i64) {
     es.exc_seq += 1;
     out(es, "{\"exceptionId\":"); out_int(es, es.exc_seq);
-    out(es, ",\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"url\":\"\",\"stackTrace\":{\"callFrames\":[]},\"exception\":");
+    out(es, ",\"text\":\"Uncaught\"");
+    var st: i64 = -1;
+    if e.k == VK_OBJ && es.objs[e.r].cls == OC_ERROR { let sv, ok = get(es, e, A_STACK); if ok && sv.k == VK_STR { st = sv.r; } }
+    let mark = es.units.len;
+    var text = Str { start: mark, len: 0 };
+    if st >= 0 { text = es.strs[st]; }
+    let url, line, col = frame_first(es, text);
+    if line > 0 {
+        out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1);
+        out(es, ",\"url\":"); out_q(es, url); out(es, ",\"stackTrace\":{\"callFrames\":["); out_frames(es, text); out(es, "]}");
+    } else {
+        let k, l, c = source_place(es, es.thrown_pos);
+        if k >= 0 {
+            out(es, ",\"lineNumber\":"); out_int(es, l - 1); out(es, ",\"columnNumber\":"); out_int(es, c - 1); out(es, ",\"url\":");
+            if es.srcs[k].url >= 0 { out_q(es, es.srcs[k].url); } else { out(es, "\"\""); }
+        } else { out(es, ",\"lineNumber\":0,\"columnNumber\":0,\"url\":\"\""); }
+        out(es, ",\"stackTrace\":{\"callFrames\":[]}");
+    }
+    out(es, ",\"exception\":");
     out_remote(es, e, group);
     out(es, "}");
 }
@@ -587,6 +672,7 @@ recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) ->
     units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
     es.src.append(post);
     let end = es.src.len;
+    es.src_line = 1;
     es.compile_world = es.world;
     let t = compile_source(es, start, end, false);
     es.compile_world = 0;

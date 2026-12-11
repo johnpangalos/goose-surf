@@ -1072,6 +1072,107 @@ fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
     rects_out(es, b, mark);
 }
 
+// Where in n units of es.ltext, from lo, x falls between two.
+fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var was = 0.0;
+    for i in n {
+        let now = text_width(es, face, fs, sp, lo, i + 1);
+        if x < (was + now) / 2.0 { return i; }
+        was = now;
+    }
+    return n;
+}
+fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
+    layout_update(es);
+    let rb = es.nodes[root].box;
+    if rb >= 0 && (es.boxes[rb].ctl == CT_TEXT || es.boxes[rb].ctl == CT_AREA) {
+        let q = es.boxes[rb];
+        let x, y, ok = tf_in(es, q.tf, vx + es.doc_sx, vy + es.doc_sy);
+        if !ok { return -1, 0; }
+        let v = control_value(es, root);
+        let z = es.strs[v];
+        let lo = es.ltext.len;
+        for i in z.len { es.ltext.push(es.units[z.start + i]); }
+        let left = q.ax + q.bl + q.pl;
+        let w = q.w - hedge(es, rb);
+        var out = z.len;
+        if q.ctl == CT_TEXT {
+            if input_type_is(es, root, "password") { for i in z.len { es.ltext[lo + i] = 0x2022 as u16; } }
+            out = control_caret(es, q.st, lo, z.len, left, w, x);
+        } else {
+            let lh = line_height(es, q.st);
+            var top = q.ay + q.bt + q.pt;
+            var s: i64 = 0;
+            while s <= z.len {
+                let e, next = area_line(es, q.st, lo, s, z.len, w);
+                if y < top + lh || next > z.len { out = s + control_caret(es, q.st, lo + s, e - s, left, w, x); break; }
+                top += lh;
+                s = next;
+            }
+        }
+        es.ltext.resize(lo);
+        return root, out;
+    }
+    var best_y = 1.0e9;
+    var best_x = 1.0e9;
+    var best: i64 = -1;
+    var into = 0.0;
+    for b in es.boxes.len {
+        let q = es.boxes[b];
+        if q.kind != BX_TEXT || q.node < 0 { continue; }
+        var p = q.node;
+        while p >= 0 && p != root { let up = es.nodes[p].parent; if up < 0 { p = es.nodes[p].host; } else { p = up; } }
+        if p < 0 { continue; }
+        let r = ifc_root(es, b);
+        if r < 0 { continue; }
+        let x, y, ok = tf_in(es, q.tf, vx + es.doc_sx, vy + es.doc_sy);
+        if !ok { continue; }
+        let z = es.boxes[r];
+        for i in z.f0..z.f0 + z.fn_ {
+            let f = es.frags[i];
+            if f.box != b || f.k != 1 { continue; }
+            let x0 = q.ax + f.x;
+            let y0 = q.ay + f.y;
+            let dy = max(0.0, max(y0 - y, y - (y0 + f.h)));
+            let dx = max(0.0, max(x0 - x, x - (x0 + f.w)));
+            if dy < best_y || dy == best_y && dx < best_x { best_y = dy; best_x = dx; best = i; into = x - x0; }
+        }
+    }
+    if best < 0 { return -1, 0; }
+    let f = es.frags[best];
+    let q = es.boxes[f.box];
+    var at: i64 = 0;
+    if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
+    return q.node, f.d0 + min(at, f.dn);
+}
+// Where in a line of a control's text, shown between left and left + w, x is.
+fn control_caret(es: Es&, st: i64, lo: i64, n: i64, left: f64, w: f64, x: f64) -> i64 {
+    let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    let al = s_kw(es, st, X_TEXT_ALIGN);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    var at = left;
+    if room > 0.0 { if al == W_CENTER { at += room / 2.0; } else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { at += room; } }
+    return caret_in(es, st, lo, n, x - at);
+}
+// One visual line of a textarea: from s to a newline, or the last space that
+// fits. Where it ends, and where the next starts.
+fn area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, i64 {
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    var e = s;
+    var brk: i64 = -1;
+    while e < n && es.ltext[lo + e] != 10 {
+        if es.ltext[lo + e] == 32 { brk = e + 1; }
+        if e > s && text_width(es, face, fs, 0.0, lo + s, e - s + 1) > w { break; }
+        e += 1;
+    }
+    if e < n && es.ltext[lo + e] != 10 { if brk > s { e = brk; } return e, e; }
+    return e, e + 1;
+}
+
 // ---------------------------------------------------------------- innerText
 struct InnerT { nl: i64 = 0, space: bool = false, any: bool = false }
 fn inner_block(t: InnerT&, n: i64) { t.nl = max(t.nl, n); t.space = false; }
@@ -1161,17 +1262,17 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         let x = es.boxes[b];
         if x.kind != BX_INLINE {
             let inner = s_kw(es, st, X_BOX_SIZING) != W_BORDER_BOX;
-            if p == X_WIDTH { if inner { return px_text(es, x.w - hedge(es, b)); } return px_text(es, x.w); }
-            if p == X_HEIGHT { if inner { return px_text(es, x.h - vedge(es, b)); } return px_text(es, x.h); }
+            if p == X_WIDTH { if inner { return px_text(es, snap(x.w - hedge(es, b))); } return px_text(es, snap(x.w)); }
+            if p == X_HEIGHT { if inner { return px_text(es, snap(x.h - vedge(es, b))); } return px_text(es, snap(x.h)); }
         }
         if p == X_MARGIN_TOP { return px_text(es, x.mt); }
         if p == X_MARGIN_RIGHT { return px_text(es, x.mr); }
         if p == X_MARGIN_BOTTOM { return px_text(es, x.mb); }
         if p == X_MARGIN_LEFT { return px_text(es, x.ml); }
-        if p == X_PADDING_TOP { return px_text(es, x.pt); }
-        if p == X_PADDING_RIGHT { return px_text(es, x.pr); }
-        if p == X_PADDING_BOTTOM { return px_text(es, x.pb); }
-        if p == X_PADDING_LEFT { return px_text(es, x.pl); }
+        if p == X_PADDING_TOP { return px_text(es, snap(x.pt)); }
+        if p == X_PADDING_RIGHT { return px_text(es, snap(x.pr)); }
+        if p == X_PADDING_BOTTOM { return px_text(es, snap(x.pb)); }
+        if p == X_PADDING_LEFT { return px_text(es, snap(x.pl)); }
         if p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STICKY && s_pct(es, st, p) {
             let col = p == X_TOP || p == X_BOTTOM;
             var span = es.vw;
@@ -1428,6 +1529,26 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let o = array_new(es);
         el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
         return v_obj(o), true;
+    }
+    if id == 1567 {
+        // caretAt(x, y, root): the text node in the root, or the control that it is, nearest to a place; and where in that
+        let r = node_of(es, a2);
+        if r < 0 { return v_null(), true; }
+        let n, at = caret_at(es, a0.n, a1.n, r);
+        if n < 0 { return v_null(), true; }
+        let o = array_new(es);
+        let w = v_node(es, n);
+        el_push(es, o, w);
+        el_push(es, o, v_int(at));
+        return v_obj(o), true;
+    }
+    if id == 1568 {
+        // selection(node, lo, hi): that of it is selected too; of no node, nothing is
+        let n = node_of(es, a0);
+        if n < 0 { es.sel_at.clear(); es.sel_lo.clear(); es.sel_hi.clear(); }
+        else { es.sel_at.insert(n, es.sel_lo.len); es.sel_lo.push(a1.n as! i64); es.sel_hi.push(a2.n as! i64); }
+        es.dl_ver = -1;
+        return v_undef(), true;
     }
     if id == 1451 {
         let n = hit_test(es, a0.n, a1.n);

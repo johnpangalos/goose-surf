@@ -169,6 +169,7 @@ const urlencoded = (list, encoding) => {
 };
 K.submitForm = (form, btn) => {
   if (!$.connected(form) || !K.may('forms')) return;
+  K.formSent(form);
   const at = (n, d) => (btn && $.attr(btn, 'form' + n) !== null ? $.attr(btn, 'form' + n) : $.attr(form, n)) ?? d;
   const method = lc(at('method', 'get'));
   let encoding = outEncoding();
@@ -200,7 +201,9 @@ K.requestSubmit = (form, btn) => {
   hide(form, SUBMITTING, true);
   try {
     if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = formControls(form).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
-    if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn })) && $.connected(form)) K.submitForm(form, btn);
+    const run = K.formRuns(form);
+    if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn, agentInvoked: !!run })) && $.connected(form)) K.submitForm(form, btn);
+    if (run && K.formRuns(form) === run) run.settle();
   } finally { hide(form, SUBMITTING, false); }
 };
 const SUBMITTING = $.symbol('submitting');
@@ -215,7 +218,8 @@ const implicitSubmit = n => {
 
 // ----------------------------------------------------------- text editing
 const editRange = n => { const len = n.value.length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
-const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = $.attr(n, 'contenteditable'); if (v === 'false') break; if (v !== null) h = n; } return h; };
+const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = lc($.attr(n, 'contenteditable') ?? 'inherit'); if (v === 'false') break; if (v === '' || v === 'true' || v === 'plaintext-only') h = n; } return h; };
+K.richHost = n => richHost($.kind(n) === 1 ? n : $.parent(n));
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
 // Replace [s, e) of a control with text, with beforeinput and input events.
 const editControl = (n, s, e, text, inputType, data) => {
@@ -232,9 +236,10 @@ const editControl = (n, s, e, text, inputType, data) => {
   fire(n, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
   return true;
 };
+const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data) => {
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return;
-  let r = theSelection[SEL].r;
+  let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
   act(r);
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
@@ -252,7 +257,9 @@ K.insertText = text => {
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }
   const h = richHost(n);
-  if (h) editRich(h, r => insertRich(r, text), 'insertText', text);
+  if (h) editRich(h, r => {
+    if (plainHost(h) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
+  }, 'insertText', text);
 };
 const deleteText = (n, back, word) => {
   if (isEditable(n)) {
@@ -268,14 +275,49 @@ const deleteText = (n, back, word) => {
   const h = richHost(n);
   if (!h) return;
   editRich(h, r => {
+    if (!plainHost(h)) { editCommand(back ? 'delete' : 'forwarddelete', ''); return; }
     if (!r.collapsed) { r.deleteContents(); return; }
     let c = r.startContainer, o = r.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
     if (back && o > 0) { c.deleteData(o - 1, 1); const nr = new Range(); nr.setStart(c, o - 1); nr.setEnd(c, o - 1); selected(theSelection, nr); } else if (!back) c.deleteData(o, 1);
   }, back ? 'deleteContentBackward' : 'deleteContentForward', null);
 };
-const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, n.value.length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
-K.execCommand = (c, v) => { const n = $.focus(); switch (c) { case 'inserttext': K.insertText(str(v)); return true; case 'delete': if (n) deleteText(n, true); return true; case 'forwarddelete': if (n) deleteText(n, false); return true; case 'selectall': selectAll(n); return true; case 'copy': K.clip = theSelection.toString(); return true; } return false; };
+const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, n.value.length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
+// The editing commands, which are loaded once a page first asks for one.
+let editCommands = null;
+const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node', K.ask('editing', {}).text)(document, () => theSelection, e => $.kind(e) === 1 ? getComputedStyle(e) : {}, Node);
+// A question about a command: an unknown one, or one that fails, answers `or`.
+K.editing = (ask, c, or) => { try { return commands()['queryCommand' + ask](c); } catch { return or; } };
+const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
+const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
+let executing = false;
+K.execCommand = (c, v) => {
+  const n = $.focus();
+  switch (c) {
+    case 'selectall': selectAll(n); return true;
+    case 'copy': case 'cut': {
+      const control = n && isEditable(n);
+      if (c === 'cut' && !control && !(theSelection.anchorNode && richHost(theSelection.anchorNode))) return false;
+      defaultKey({ key: c === 'cut' ? 'x' : 'c', modifiers: 2 });
+      return true;
+    }
+    case 'paste': if (K.clip) K.insertText(K.clip); return true;
+  }
+  if (executing) return false;
+  executing = true;
+  try {
+    if (n && isEditable(n)) switch (c) {
+      case 'inserttext': K.insertText(v); return true;
+      case 'insertparagraph': case 'insertlinebreak': if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); return true; } return false;
+      case 'delete': case 'forwarddelete': deleteText(n, c === 'delete'); return true;
+    }
+    const was = theSelection.rangeCount ? theSelection.getRangeAt(0).startContainer : null;
+    const host = was && $.kind(was) !== 1 ? richHost($.parent(was)) : was && richHost(was);
+    if (!editCommand(c, v)) return false;
+    if (host && COMMAND_INPUT[c] !== undefined) fire(host, new InputEvent('input', { bubbles: true, composed: true, inputType: COMMAND_INPUT[c], data: c === 'inserttext' ? v : null }));
+    return true;
+  } finally { executing = false; }
+};
 
 // --------------------------------------------------------------- keyboard
 const MOVE = { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1, Home: 1, End: 1 };
@@ -293,7 +335,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true);
-    } else { const h = richHost(n); if (h) editRich(h, r => insertRich(r, '\n'), 'insertParagraph', null); }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, r => { if (plainHost(h)) insertRich(r, '\n'); else editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
@@ -316,6 +358,13 @@ const defaultKey = p => {
   }
   if (n && $.name(n) === 'input' && n.type === 'radio' && MOVE[k]) { const g = radioGroup(n).filter(r => !$.disabled(r)), i = g.indexOf(n), to = g[(i + (k === 'ArrowDown' || k === 'ArrowRight' ? 1 : g.length - 1)) % g.length]; if (to && to !== n) { K.focus(to); to.click(); } return; }
   if (n && $.name(n) === 'input' && (n.type === 'range' || n.type === 'number') && (k === 'ArrowUp' || k === 'ArrowDown')) { const step = parseFloat($.attr(n, 'step')) || 1, old = n.value; let v = (+old || 0) + (k === 'ArrowUp' ? step : -step); const lo = parseFloat($.attr(n, 'min')), hi = parseFloat($.attr(n, 'max')); if (v < lo) v = lo; if (v > hi) v = hi; n.value = String(v); if (n.value !== old) toggleInput(n); return; }
+  const rich = n && !isEditable(n) && MOVE[k] && (richHost(n) || (theSelection.anchorNode && K.richHost(theSelection.anchorNode)));
+  if (rich) {
+    if (!selRange0()) return;
+    const by = k === 'Home' || k === 'End' ? (mod ? 'documentboundary' : 'lineboundary') : k === 'ArrowUp' || k === 'ArrowDown' ? 'line' : mod ? 'word' : 'character';
+    theSelection.modify(p.modifiers & 8 ? 'extend' : 'move', k === 'ArrowLeft' ? 'left' : k === 'ArrowRight' ? 'right' : k === 'ArrowUp' || k === 'Home' ? 'backward' : 'forward', by);
+    return;
+  }
   if (n && isEditable(n) && MOVE[k]) {
     const r = editRange(n), v = n.value, fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
     const back = r.dir === 'backward', anchor = back ? r.end : r.start, head = back ? r.start : r.end;
@@ -406,6 +455,91 @@ const dragMove = (t, p) => {
   dragging.ok = !!t && !fire(t, dragEv('dragover', p));
 };
 const dragEnd = p => { const d = dragging; if (d.over) { if (d.ok) fire(d.over, dragEv('drop', p)); else fire(d.over, dragEv('dragleave', p)); } fire(d.el, dragEv('dragend', p, { cancelable: false })); dragging = null; downAt = null; };
+// Selecting with the mouse: from where, in a control or text.
+let selecting = null;
+// Whether the page prevented the mouse's events, of the pointer that's down.
+let quiet = false;
+// Whether the last press was dragged from.
+let dragged = false;
+// Whether user-select keeps an element's text from being selected.
+const unselectable = e => { for (; e; e = $.kind(e) === 11 ? $.hostOf(e) : $.parent(e)) { if ($.kind(e) !== 1) continue; const v = $.style(e, 'user-select'); if (richHost(e) === e) return false; if (v === 'none') return true; if (v !== 'auto' && v !== '') return false; } return false; };
+// The text nearest to a point in the box an element is in, or one around that.
+const textAt = (t, x, y, out) => {
+  for (let e = t; e; e = $.kind(e) === 11 ? $.hostOf(e) : $.parent(e)) {
+    if ($.kind(e) !== 1) continue;
+    if (/^(inline|contents)$/.test($.style(e, 'display'))) continue;
+    const c = $.caretAt(x, y, e);
+    if (c) return c;
+    if (e === out) return null;
+  }
+  return null;
+};
+// The word, or the whole block's text, around a place in a text node.
+const wordAt = (n, o) => {
+  const s = $.data(n), kind = c => (/[\p{L}\p{N}_]/u.test(c) ? 1 : /\s/.test(c) ? 2 : 3);
+  if (!s) return [0, 0];
+  const i = Math.min(o, s.length - 1), k = kind(s[i]);
+  let a = i, z = i + 1;
+  while (a > 0 && kind(s[a - 1]) === k) a--;
+  while (z < s.length && kind(s[z]) === k) z++;
+  return [a, z];
+};
+const press = (t, f, p, n) => {
+  selecting = null;
+  if (n > 1 && dragged) n = 1;
+  dragged = false;
+  if (f && isEditable(f)) {
+    const at = $.caretAt(p.x, p.y, f), v = f.value, o = at ? Math.min(at[1], v.length) : v.length;
+    if ((p.modifiers & 8) && f[SELR]) { const r = f[SELR], from = r.dir === 'backward' ? r.end : r.start; setSelRange(f, Math.min(from, o), Math.max(from, o), o < from ? 'backward' : 'forward'); selecting = { control: f, at: from }; }
+    else if (n === 2 && v) {
+      let a = o, z = o;
+      const k = /\w/.test(v[o] || v[o - 1] || '') ? /\w/ : /\S/;
+      while (a > 0 && k.test(v[a - 1])) a--;
+      while (z < v.length && k.test(v[z])) z++;
+      caret(f, a, z); selectLater(f);
+    } else if (n >= 3) {
+      const area = $.name(f) === 'textarea', nl = area ? v.indexOf('\n', o) : -1;
+      caret(f, area ? v.lastIndexOf('\n', o - 1) + 1 : 0, nl < 0 ? v.length : nl + 1); selectLater(f);
+    } else { caret(f, o); selecting = { control: f, at: o }; }
+    selectionMoved();
+    return;
+  }
+  const e = $.kind(t) === 1 ? t : $.parent(t);
+  if (!e || $.closest(e, 'button, select, input, textarea')) return;
+  if (unselectable(e)) { if (selRange0() && !richHost(e)) selected(theSelection, null); return; }
+  const host = f && richHost(f);
+  if (!host && /^(img|canvas|video|audio|iframe|object|embed|svg)$/.test($.name(e))) { if (selRange0()) selected(theSelection, null); return; }
+  const at = textAt(e, p.x, p.y, host), more = (p.modifiers & 8) && !$.closest(e, 'a[href]');
+  if (!at) {
+    if (host) { const r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
+    else if (selRange0()) selected(theSelection, null);
+    return;
+  }
+  if (!fire(at[0], new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return;
+  if (more && selRange0()) theSelection.extend(at[0], at[1]);
+  else if (n === 2) { const [a, z] = wordAt(at[0], at[1]); selectFrom(theSelection, at[0], a, at[0], z); }
+  else if (n >= 3) {
+    let b = $.parent(at[0]);
+    while ($.parent(b) && $.kind($.parent(b)) === 1 && /^(inline|contents)$/.test($.style(b, 'display'))) b = $.parent(b);
+    const r = new Range();
+    r.selectNodeContents(b);
+    const l = rangeTexts(r);
+    if (l.length) selectFrom(theSelection, l[0][0], 0, l[l.length - 1][0], l[l.length - 1][2]);
+  } else selectFrom(theSelection, at[0], at[1], at[0], at[1]);
+  selecting = { host };
+};
+const dragSelect = (t, p) => {
+  dragged = true;
+  if (selecting.control) {
+    const f = selecting.control, at = $.caretAt(p.x, p.y, f);
+    if (at) setSelRange(f, Math.min(at[1], selecting.at), Math.max(at[1], selecting.at), at[1] < selecting.at ? 'backward' : 'forward');
+    return;
+  }
+  const e = $.kind(t) === 1 ? t : $.parent(t);
+  if (!e || !selRange0() || (!selecting.host && unselectable(e))) return;
+  const at = selecting.host && !$.contains(selecting.host, e) ? $.caretAt(p.x, p.y, selecting.host) : textAt(e, p.x, p.y, selecting.host);
+  if (at && (at[0] !== theSelection.focusNode || at[1] !== theSelection.focusOffset)) theSelection.extend(at[0], at[1]);
+};
 K.mouse = p => {
   const t = K.hitTest(p.x, p.y) || document.documentElement;
   if (p.type === 'mouseMoved') {
@@ -416,28 +550,30 @@ K.mouse = p => {
       if (el) { dragging = { el, data: new DataTransfer(), over: null, ok: false }; if (fire(el, dragEv('dragstart', p))) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; } dragging = null; }
     }
     hover(t, p);
-    fire(t, pointer('pointermove', p)); fire(t, new MouseEvent('mousemove', mouseInit(p)));
+    fire(t, pointer('pointermove', p)); if (!quiet) fire(t, new MouseEvent('mousemove', mouseInit(p)));
+    if (selecting && (p.buttons & 1)) dragSelect(t, p);
   } else if (p.type === 'mousePressed') {
     hover(t, p);
     const n = p.clickCount || 1;
     downAt = { t, x: p.x, y: p.y };
-    const go = fire(t, pointer('pointerdown', p));
-    const ok = fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
+    quiet = !fire(t, pointer('pointerdown', p));
+    const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
     if (ok) {
       let f = t;
       while (f && !($.kind(f) === 1 && focusable(f))) f = $.kind(f) === 11 ? $.hostOf(f) : $.parent(f);
       const lab = !f && $.closest(t, 'label');
       if (!lab) K.focus(f || null);
-      if (f && isEditable(f) && mouseInit(p).button === 0) { if (n >= 2) selectAll(f); else caret(f, f.value.length); }
-      else if (f && richHost(f)) { const r = new Range(); r.selectNodeContents(richHost(f)); if (n < 3) r.collapse(false); selected(theSelection, r); }
-      else if (n >= 2 && $.kind(t) === 1) { const r = new Range(); r.selectNodeContents(t); selected(theSelection, r); }
-      else if (theSelection[SEL].r) selected(theSelection, null);
+      const { button } = mouseInit(p);
+      if (button === 0) press(t, f, p, n);
+      else if (button < 3 && f && !isEditable(f) && richHost(f) && (!selRange0() || selRange0().collapsed || p.modifiers & 8)) press(t, f, p, 1);
     }
     if (p.button === 'right') fire(t, pointer('contextmenu', p));
   } else if (p.type === 'mouseReleased') {
     if (dragging) { dragEnd(p); K.mx = p.x; K.my = p.y; return; }
     const n = p.clickCount === undefined ? 1 : p.clickCount;
-    fire(t, pointer('pointerup', p)); fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    selecting = null;
+    fire(t, pointer('pointerup', p)); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    quiet = false;
     const d = downAt;
     downAt = null;
     if (d && n > 0 && $.connected(t)) {

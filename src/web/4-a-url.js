@@ -321,6 +321,7 @@ const urlParts = {
 };
 const UD = $.symbol('url');
 const usv = v => str(v).toWellFormed();
+const blobId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => ((c === 'y' ? 8 : 0) | (Math.random() * (c === 'y' ? 4 : 16))).toString(16));
 class URL {
   constructor(url, base = undefined) {
     need(1, arguments, "'URL'");
@@ -342,7 +343,7 @@ class URL {
     hide(u, UD, r);
     return u;
   }
-  static createObjectURL(b) { need(1, arguments, "'createObjectURL' on 'URL'"); if (!(b instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed."); const id = `blob:${G.location.origin}/${crypto.randomUUID()}`; blobs.set(id, b); return id; }
+  static createObjectURL(b) { need(1, arguments, "'createObjectURL' on 'URL'"); if (!(b instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed."); const id = `blob:${G.location.origin}/${blobId()}`; blobs.set(id, b); return id; }
   static revokeObjectURL(id) { need(1, arguments, "'revokeObjectURL' on 'URL'"); blobs.delete(str(id)); }
   get href() { return hrefOf(this[UD]); }
   set href(v) { const r = parseURL(usv(v)); if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL"); this[UD] = r; if (this._sp) this._sp._l = parseQS(r.query || ''); }

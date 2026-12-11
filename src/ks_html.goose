@@ -1757,6 +1757,8 @@ fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
     es.h.end = s.start + s.len;
     es.h.final = final;
     let r = h_run(es);
+    es.hp_lines = 0;
+    for i in s.start..es.h.pos { if es.units[i] == 10 { es.hp_lines += 1; } }
     return r;
 }
 fn h_close(es: Es&) {

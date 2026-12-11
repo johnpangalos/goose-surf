@@ -13,6 +13,7 @@ const HANDLE_STEP = 2 ** 24;
 
 export class Page {
   sessions = new Map(); // sessionId -> Set of enabled domains
+  parents = new Map(); // sessionId -> session that asked for it
   autoAttach = new Set(); // sessions that attach to the page's workers
   opener = null; // id of the page that opened this one
   openerReachable = false;

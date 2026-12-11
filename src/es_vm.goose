@@ -31,12 +31,58 @@ fn error_stack_text(es: Es&, proto: i64, m: i64) -> i64 {
 }
 // "\n    at f (<anonymous>)" for the functions running, innermost first. The
 // platform's own functions are left out.
-fn push_stack(es: const Es&, out: u16[>..]&, from: i64) {
+recursive fn push_int(out: u16[>..]&, n: i64) {
+    if n >= 10 { push_int(out, n / 10); }
+    out.push((48 + n % 10) as! u16);
+}
+// Where in es.src the code at pc, or right before it, is from; or -1.
+fn code_pos(es: const Es&, t: i64, pc: i64) -> i64 {
+    var lo: i64 = 0;
+    var hi = es.mark_pc.len;
+    while lo < hi { let m = (lo + hi) / 2; if es.mark_pc[m] < pc { lo = m + 1; } else { hi = m; } }
+    if lo == 0 || es.mark_pc[lo - 1] < es.tmpls[t].code_start { return -1; }
+    return es.mark_pos[lo - 1];
+}
+// The script that a place in es.src is in (or -1), and the line and column there.
+fn source_place(es: Es&, pos: i64) -> i64, i64, i64 {
+    if pos < 0 { return -1, 0, 0; }
+    var lo: i64 = 0;
+    var hi = es.srcs.len;
+    while lo < hi { let m = (lo + hi) / 2; if es.srcs[m].start <= pos { lo = m + 1; } else { hi = m; } }
+    let k = lo - 1;
+    if k < 0 || pos > es.srcs[k].end { return -1, 0, 0; }
+    if es.srcs[k].l0 < 0 {
+        let l0 = es.src_nl.len;
+        es.srcs[k].l0 = l0;
+        for i in es.srcs[k].start..es.srcs[k].end { if es.src[i] == 10 { es.src_nl.push(i); } }
+        es.srcs[k].ln = es.src_nl.len - l0;
+    }
+    let s = es.srcs[k];
+    var a: i64 = 0;
+    var z = s.ln;
+    while a < z { let m = (a + z) / 2; if es.src_nl[s.l0 + m] < pos { a = m + 1; } else { z = m; } }
+    var from = s.start;
+    if a > 0 { from = es.src_nl[s.l0 + a - 1] + 1; }
+    var col = pos - from;
+    if col < 4096 { col = 0; for i in from..pos { let b = es.src[i] as i64; if (b & 0xC0) != 0x80 { col += 1; if b >= 0xF0 { col += 1; } } } }
+    return k, s.line + a, col + 1;
+}
+// "url:line:column" of a place in es.src.
+fn push_place(es: Es&, out: u16[>..]&, pos: i64) {
+    let k, line, col = source_place(es, pos);
+    var url: i64 = -1;
+    if k >= 0 { url = es.srcs[k].url; }
+    if url >= 0 { let s = es.strs[url]; for i in s.len { out.push(es.units[s.start + i]); } } else { push_ascii(out, "<anonymous>"); }
+    if k < 0 { return; }
+    out.push(58 as u16); push_int(out, line); out.push(58 as u16); push_int(out, col);
+}
+fn push_stack(es: Es&, out: u16[>..]&, from: i64) {
     var fi = from;
     var n: i64 = 0;
     while fi >= 0 && n < 10 {
         let t = es.frames[fi].tmpl;
         let fr_new = es.frames[fi].construct;
+        let pos = code_pos(es, t, es.frames[fi].pc);
         fi -= 1;
         if is_prelude(es, t) { continue; }
         n += 1;
@@ -46,8 +92,8 @@ fn push_stack(es: const Es&, out: u16[>..]&, from: i64) {
             if fr_new { push_ascii(out, "new "); }
             let s = es.strs[nm];
             for i in s.len { out.push(es.units[s.start + i]); }
-            push_ascii(out, " (<anonymous>)");
-        } else { push_ascii(out, "<anonymous>"); }
+            push_ascii(out, " ("); push_place(es, out, pos); push_ascii(out, ")");
+        } else { push_place(es, out, pos); }
     }
     if n == 0 { push_ascii(out, "\n    at <anonymous>"); }
 }
@@ -2633,6 +2679,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_SET_RET => { es.frames[fi].thisv = pop(es); },
             OP_THROW => {
                 es.exc = pop(es);
+                es.thrown_pos = code_pos(es, es.frames[fi].tmpl, pc);
                 ok = false;
             },
             OP_THROW_CONST => {

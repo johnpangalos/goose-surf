@@ -3,6 +3,8 @@
 import { intl } from './intl.mjs';
 import { subtle } from './crypto.mjs';
 import { domainToASCII } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import zlib from 'node:zlib';
 
 const NAMES = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-16LE', 'utf-16be': 'UTF-16BE', gbk: 'GBK', big5: 'Big5', shift_jis: 'Shift_JIS', ibm866: 'IBM866', replacement: 'replacement' };
@@ -47,7 +49,7 @@ export const documentEncoding = (bytes, type, mime, parent = null) => {
 };
 // The text of something a document in `fallback` loaded.
 export const textOf = (bytes, { type, kind, label, fallback = 'UTF-8' }) =>
-  decodeAs(bytes, bom(bytes) ?? (kind === 'worker' || kind === 'module' || kind === 'eventsource' ? 'UTF-8' : inHeader(type) ?? (kind === 'stylesheet' ? inCSS(bytes) : null) ?? (label ? encodingOf(label) : null) ?? fallback));
+  decodeAs(bytes, kind === 'worker' || kind === 'module' || kind === 'eventsource' ? 'UTF-8' : bom(bytes) ?? ( inHeader(type) ?? (kind === 'stylesheet' ? inCSS(bytes) : null) ?? (label ? encodingOf(label) : null) ?? fallback));
 
 // ---------------------------------------------------------------- encoding
 const tables = new Map();
@@ -149,6 +151,7 @@ export const answer = async (network, frame, o) => {
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
     case 'crypto': return subtle(frame.page.context, o);
     case 'intl': return intl(o);
+    case 'editing': return { text: readFileSync(join(frame.page.browser.assets, 'editing.js'), 'utf8') };
     case 'domain': return domainToASCII(o.text);
     case 'encoding': return encodingOf(o.label);
     case 'encode': return encodeAs(o.text, o.encoding);

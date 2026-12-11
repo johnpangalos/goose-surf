@@ -30,3 +30,4 @@ build_native es_main es
 mkdir -p out/assets/fonts
 cp fonts/*.ttf out/assets/fonts/
 cat src/web/*.js > out/assets/web.js
+cp src/editing/commands.js out/assets/editing.js

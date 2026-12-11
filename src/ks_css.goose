@@ -52,6 +52,13 @@ const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 bord
 const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style border-block-start-color border-top-color border-block-end-color border-bottom-color border-block-start-style border-top-style border-block-end-style border-bottom-style corner-start-start-shape corner-top-left-shape corner-start-end-shape corner-top-right-shape corner-end-start-shape corner-bottom-left-shape corner-end-end-shape corner-bottom-right-shape";
 
 // The user agent style sheet.
+// The number of a namespace beyond the known ones.
+fn ns_index(es: Es&, uri: i64) -> i64 {
+    let a = intern(es, uri);
+    for i in es.ns_uris.len { if es.ns_uris[i] == a { return 7 + i; } }
+    es.ns_uris.push(a);
+    return 6 + es.ns_uris.len;
+}
 fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\n*|style,*|script,*|title,*|desc,*|metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
@@ -1615,6 +1622,7 @@ fn css_namespace(es: Es&, lo: i64, hi: i64) {
     else if str_eq_ascii(es, uri, "http://www.w3.org/2000/svg") { ns = 1; }
     else if str_eq_ascii(es, uri, "http://www.w3.org/1998/Math/MathML") { ns = 2; }
     else if es.strs[uri].len == 0 { ns = 3; }
+    else { ns = ns_index(es, uri); }
     if prefix < 0 { es.sel_ns_any = ns; }
     else { es.sel_ns.push(prefix); es.sel_ns.push(ns); }
 }
@@ -3972,7 +3980,11 @@ fn css_content(es: Es&, st: i64, n: i64) -> i64 {
 // ------------------------------------------------------------ serialization
 fn units_num(es: Es&, x: f64) {
     // at most 6 decimals, like Chrome's computed lengths
-    let r = floor(x * 1000000.0 + 0.5) / 1000000.0;
+    var k = 1000000.0;
+    // and six digits in all
+    var m = abs_f(x);
+    if m < 1000000.0 { while m >= 10.0 && k > 1.0 { k = k / 10.0; m = m / 10.0; } if abs_f(x) >= 1.0 { k = k / 10.0; } }
+    let r = floor(x * k + 0.5) / k;
     num_to_units(es.units, r, es.buf);
 }
 fn css_units_color(es: Es&, c: i64) {

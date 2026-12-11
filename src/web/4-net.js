@@ -200,7 +200,9 @@ class Blob {
   slice(start = 0, end = undefined, contentType = '') {
     const n = this._d.length, clamp = v => { v = Number(v); if (Number.isNaN(v)) return 0; v = Math.trunc(Math.max(-9007199254740991, Math.min(9007199254740991, v))); return v < 0 ? Math.max(n + v, 0) : Math.min(v, n); };
     const a = clamp(start), b = end === undefined ? n : clamp(end);
-    return makeBlob(this._d.slice(a, Math.max(a, b)), blobType(contentType));
+    const r = makeBlob(this._d.slice(a, Math.max(a, b)), blobType(contentType));
+    if (!(this instanceof Blob)) { let p; for (p = Object.getPrototypeOf(this); p && !Object.hasOwn(p, 'slice');) p = Object.getPrototypeOf(p); if (p) Object.setPrototypeOf(r, p); }
+    return r;
   }
   stream() { return byteStream(this._d); }
   text() { return resolvedWith(unbom(this._d)); }

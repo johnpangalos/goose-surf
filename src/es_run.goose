@@ -3,6 +3,25 @@ import es_vm;
 
 // Parse + compile source as a script. Returns template id or -1 (es.exc set to SyntaxError).
 // Source text must already be in es.src[start..end].
+// The URL a script's text is known by: what its sourceURL comment says, else
+// what it was loaded from.
+fn source_url(es: Es&, start: i64, end: i64) -> i64 {
+    let tag: const u8[:] = "# sourceURL=";
+    var i = end - tag.len;
+    let lo = max(start, end - 512);
+    while i >= lo {
+        var hit = true;
+        for c, k in tag { if es.src[i + k] != c { hit = false; break; } }
+        if hit && i >= start + 2 && es.src[i - 1] == 47 && es.src[i - 2] == 47 {
+            let a = i + tag.len;
+            var z = a;
+            while z < end && es.src[z] > 32 { z += 1; }
+            if z > a { return str_new(es, es.src[a..z]); }
+        }
+        i -= 1;
+    }
+    return es.src_url;
+}
 fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
     var p = Ps {};
     p.base = start;
@@ -10,10 +29,15 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
     var flags: i64 = 0;
     if async_top { flags = FN_ASYNC; }
     let fi = parse_script(p, es, flags);
+    es.srcs.push(Src { start: start, end: end, url: source_url(es, start, end), line: es.src_line });
+    es.src_url = -1;
+    es.src_line = 1;
     if p.err {
+        es.thrown_pos = start + p.err_pos;
         var b: u8[>..] = [];
         b.append(p.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
         return -1;
     }
     var c = Cs {};
@@ -22,6 +46,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         var b: u8[>..] = [];
         b.append(c.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
         return -1;
     }
     return t;
@@ -39,10 +64,15 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
     p.base = start;
     p.s.append(es.src[start..end]);
     let fi = parse_script(p, es, FN_ASYNC | FN_MODULE | FN_STRICT);
+    es.srcs.push(Src { start: start, end: end, url: source_url(es, start, end), line: es.src_line });
+    es.src_url = -1;
+    es.src_line = 1;
     if p.err {
+        es.thrown_pos = start + p.err_pos;
         var b: u8[>..] = [];
         b.append(p.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
         return -1;
     }
     var fl = FN_ARROW | FN_STRICT | FN_MODULE_BODY;
@@ -55,6 +85,7 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
         var b: u8[>..] = [];
         b.append(c.err_msg[..]);
         es.exc = make_error(es, P_SYNTAX_ERROR, b[..]);
+        es.syntax_error = es.exc.r;
         return -1;
     }
     es.mod_out.clear();
