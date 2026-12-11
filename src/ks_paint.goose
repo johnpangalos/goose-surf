@@ -1888,8 +1888,23 @@ fn fixed_span(es: Es&, b: Bits&, base: i64, start: i64, stop: i64, n: i64) -> i6
             if at >= 0 && i - at <= 32768 {
                 var l: i64 = 0;
                 let lim = min(258, n - i);
-                // Long runs of the same pixels dominate page screenshots.
-                while l + 8 <= lim && binary::u64le(es.zin[..], at + l) == binary::u64le(es.zin[..], i + l) { l += 8; }
+                // Fixed-size slices let the native compiler check a whole run
+                // once and combine adjacent byte reads into wide loads.
+                while l + 32 <= lim {
+                    let x = es.zin[at + l..at + l + 32];
+                    let y = es.zin[i + l..i + l + 32];
+                    if binary::u64le(x, 0) != binary::u64le(y, 0) { break; }
+                    if binary::u64le(x, 8) != binary::u64le(y, 8) { l += 8; break; }
+                    if binary::u64le(x, 16) != binary::u64le(y, 16) { l += 16; break; }
+                    if binary::u64le(x, 24) != binary::u64le(y, 24) { l += 24; break; }
+                    l += 32;
+                }
+                while l + 8 <= lim {
+                    let x = binary::u64le(es.zin[at + l..at + l + 8], 0);
+                    let y = binary::u64le(es.zin[i + l..i + l + 8], 0);
+                    if x != y { break; }
+                    l += 8;
+                }
                 while l < lim && es.zin[at + l] == es.zin[i + l] { l += 1; }
                 if l >= 4 {
                     put_match(es, b, l, i - at);
@@ -1960,14 +1975,15 @@ fn adler_update(data: const u8[:], state: i64) -> i64 {
         // Eight Adler-32 steps at once. The first byte contributes eight
         // times to the running sum, the last just once.
         while k + 8 <= e {
-            let a = data[k] as i64;
-            let b0 = data[k + 1] as i64;
-            let c = data[k + 2] as i64;
-            let d = data[k + 3] as i64;
-            let f = data[k + 4] as i64;
-            let g = data[k + 5] as i64;
-            let h = data[k + 6] as i64;
-            let j = data[k + 7] as i64;
+            let group = data[k..k + 8];
+            let a = group[0] as i64;
+            let b0 = group[1] as i64;
+            let c = group[2] as i64;
+            let d = group[3] as i64;
+            let f = group[4] as i64;
+            let g = group[5] as i64;
+            let h = group[6] as i64;
+            let j = group[7] as i64;
             s2 += 8 * (s1 + a) + 7 * b0 + 6 * c + 5 * d + 4 * f + 3 * g + 2 * h + j;
             s1 += a + b0 + c + d + f + g + h + j;
             k += 8;
