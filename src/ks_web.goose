@@ -681,7 +681,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         dom_touch(es);
         return v_undef(), true;
     }
-    if id == 1571 { es.no_timers = true; for i in es.timers.len { es.timers[i].live = false; } return v_undef(), true; }
+    if id == 1571 { es.no_timers = true; es.timer_seq = 0; for i in es.timers.len { es.timers[i].live = false; } return v_undef(), true; }
     if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through
     if id == 1566 { let u = web_str(es, a0); return v_int(ns_index(es, u)), true; }
     if id == 1565 { // target(id or null)

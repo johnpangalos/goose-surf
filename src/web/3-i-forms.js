@@ -442,7 +442,7 @@ el('HTMLProgressElement', 'progress', '', {
   get labels() { return labelsOf(this); },
 });
 el('HTMLDataListElement', 'datalist', '', { get options() { return liveOf(this, 'options', () => optionsOf(this)); } });
-for (const c of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFieldSetElement', 'HTMLOutputElement']) for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(Control))) if (!Object.hasOwn(G[c].prototype, k) && !(k === 'labels' && c === 'HTMLFieldSetElement') && !(k === 'disabled' && c === 'HTMLOutputElement')) Object.defineProperty(G[c].prototype, k, d);
+for (const c of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFieldSetElement', 'HTMLOutputElement']) for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(Control))) if (!Object.hasOwn(G[c].prototype, k) && !(k === 'labels' && c === 'HTMLFieldSetElement') && !(k === 'disabled' && c === 'HTMLOutputElement')) mixMember(G[c], k, d);
 for (const c of ['HTMLInputElement', 'HTMLTextAreaElement']) mixin(G[c], TextEditing);
 
 // A form's controls, in tree order.

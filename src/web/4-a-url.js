@@ -359,7 +359,7 @@ for (const k of Object.keys(urlParts)) {
 for (const k of ['canParse', 'parse', 'createObjectURL', 'revokeObjectURL']) Object.defineProperty(URL, k, { enumerable: true });
 tag(URL, 'URL');
 // The parts of the URL an element or location has.
-const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { const u = read(this); if (!u) return; urlParts[k][1](u, usv(v), outEncoding()); write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
+const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { const u = read(this); if (!u) return; urlParts[k][1](u, usv(v), 'UTF-8'); write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
 const blobs = K.blobs = embedder ? embedder.blobs : new Map();
 
 const decodeForm = s => unutf8(unpct(s.replace(/\+/g, ' ')));
@@ -423,10 +423,10 @@ tag(URLSearchParams, 'URLSearchParams');
 
 // A URL as the document reads it: its record, or null; and as text.
 let baseText = null, baseRecord = null;
-const resolveURL = s => { const b = K.baseURL(); if (b !== baseText) { baseText = b; baseRecord = parseURL(b); } return parseURL(usv(s), baseRecord, outEncoding()); };
-const resolved = s => { const u = resolveURL(s); return u ? hrefOf(u) : null; };
+const resolveURL = (s, n) => { const b = K.baseURL(); if (b !== baseText) { baseText = b; baseRecord = parseURL(b); } return parseURL(usv(s), baseRecord, n && n.ownerDocument !== document ? 'UTF-8' : outEncoding()); };
+const resolved = (s, n) => { const u = resolveURL(s, n); return u ? hrefOf(u) : null; };
 for (const C of [G.HTMLAnchorElement, G.HTMLAreaElement]) {
-  const own = n => { const v = $.attr(n, 'href'); return v === null ? null : resolveURL(v); };
+  const own = n => { const v = $.attr(n, 'href'); return v === null ? null : resolveURL(v, n); };
   partsOn(C.prototype, own, (n, v) => n.setAttribute('href', v));
   Object.defineProperty(C.prototype, 'origin', { get() { const u = own(this); return u ? originOf(u) : ''; }, configurable: true, enumerable: true });
 }

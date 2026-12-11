@@ -208,9 +208,9 @@ subEvent('PageTransitionEvent', Event, { persisted: false });
 const BeforeUnloadEvent = subEvent('BeforeUnloadEvent', Event, {}, { get returnValue() { return this[EV].returns || ''; }, set returnValue(v) { this[EV].returns = str(v); } });
 subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
 // The button an event came from, as far in as what hears of it may know.
-const fromButton = { get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } };
-subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton);
-subEvent('CommandEvent', Event, { command: '', source: null }, fromButton);
+const fromButton = () => ({ get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } });
+subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton());
+subEvent('CommandEvent', Event, { command: '', source: null }, fromButton());
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
 const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });

@@ -1,5 +1,6 @@
 // Character encodings: what a resource's bytes are written in, and text in the
 // encodings a page cannot read or write by itself.
+import { createHash } from 'node:crypto';
 import { intl } from './intl.mjs';
 import { subtle } from './crypto.mjs';
 import { domainToASCII } from 'node:url';
@@ -150,6 +151,7 @@ export const answer = async (network, frame, o) => {
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
     case 'crypto': return subtle(frame.page.context, o);
+    case 'hash': return { hash: createHash('sha' + o.bits).update(o.text).digest('base64') };
     case 'intl': return intl(o);
     case 'editing': return { text: readFileSync(join(frame.page.browser.assets, 'editing.js'), 'utf8') };
     case 'domain': return domainToASCII(o.text);

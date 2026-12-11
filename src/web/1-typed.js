@@ -115,7 +115,14 @@ class TypedArray {
   subarray(a, b) { const len = this.length, from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0); return new (speciesOf(this, G[KINDS[$.typedInfo(this, 0)][0]]))(this.buffer, this.byteOffset + from * this.BYTES_PER_ELEMENT, b === undefined && $.typedInfo(this, 4) ? undefined : n); }
   slice(a, b) {
     usable(this);
-    const len = this.length, from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0), out = new (speciesOf(this, G[KINDS[$.typedInfo(this, 0)][0]]))(n);
+    const kind = $.typedInfo(this, 0), own = MAKERS[kind], c = this.constructor, len = $.typedInfo(this, 3), from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0);
+    if (c === own && c[Symbol.species] === c) {
+      if ($.typedInfo(this, 3) !== len) { usable(this); }
+      const z = KINDS[kind][1], m = $.typedInfo(this, 3), buffer = $.buffer(n * z, ArrayBuffer.prototype);
+      $.bytesCopy($.typedInfo(this, 1), $.typedInfo(this, 2) + from * z, buffer, 0, Math.max(0, Math.min(n, m - from)) * z);
+      return $.typed(kind, buffer, 0, n, own.prototype);
+    }
+    const out = new (speciesOf(this, own))(n);
     if (n) out.set(this.subarray(from, from + n));
     return out;
   }
@@ -140,6 +147,7 @@ hide(TypedArray.prototype, Symbol.iterator, Array.prototype.values);
 for (const k of Object.getOwnPropertyNames(TypedArray.prototype)) { const d = Object.getOwnPropertyDescriptor(TypedArray.prototype, k); if (d.enumerable) Object.defineProperty(TypedArray.prototype, k, { ...d, enumerable: false }); }
 
 const KINDS = [['Uint8Array', 1], ['Int8Array', 1], ['Uint16Array', 2], ['Int16Array', 2], ['Uint32Array', 4], ['Int32Array', 4], ['Float32Array', 4], ['Float64Array', 8], ['Uint8ClampedArray', 1], ['BigInt64Array', 8], ['BigUint64Array', 8], ['Float16Array', 2]];
+const MAKERS = [];
 KINDS.forEach(([name, size], kind) => {
   const C = class extends TypedArray {
     constructor(a, off, len) {
@@ -169,6 +177,7 @@ KINDS.forEach(([name, size], kind) => {
   Object.defineProperty(C, 'name', { value: name, configurable: true });
   for (const o of [C, C.prototype]) Object.defineProperty(o, 'BYTES_PER_ELEMENT', { value: size });
   expose(name, C);
+  MAKERS[kind] = C;
 });
 
 const VIEW = $.symbol('view');

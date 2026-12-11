@@ -4,6 +4,7 @@ import { Engine, Seat } from './engine.mjs';
 import { displayable } from './network.mjs';
 import { Worker } from './worker.mjs';
 import { answer, decodeAs, documentEncoding } from './encoding.mjs';
+import { Sockets } from './socket.mjs';
 import { basename } from 'node:path';
 import { newId, now, safeDecode } from './common.mjs';
 
@@ -36,6 +37,7 @@ export class Frame {
   #navigation = 0;
   #idleTimer = null;
   #windows = new Map(); // window number -> page the document opened
+  #sockets = new Sockets();
   #streams = new Map(); // fetch number -> controller of a response still arriving
   #closed = false;
 
@@ -100,6 +102,7 @@ export class Frame {
     clearTimeout(this.#idleTimer);
     this.page.network.cancel(this);
     this.#streams.clear();
+    this.#sockets.drop();
     for (const w of this.workers.values()) w.close();
     this.workers.clear();
     for (const c of [...this.children.values()]) this.#remove(c, reason);
@@ -186,6 +189,7 @@ export class Frame {
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'port': page.context.ports.post(data, this.engine); break;
       case 'broadcast': page.browser.broadcast(this, this.engine, data); break;
+      case 'socket': case 'socketSend': case 'socketClose': { const { engine } = this; this.#sockets.post(this, type, data, (id, r) => { if (engine === this.engine) engine.fetched(id, r); }); break; }
       case 'worker': this.workers.set(data.id, new Worker(this, data)); break;
       case 'workerMessage': this.workers.get(data.id)?.message(data.data); break;
       case 'workerGone': this.workers.get(data.id)?.close(); this.workers.delete(data.id); break;
@@ -263,7 +267,10 @@ export class Frame {
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime });
     else if (url === 'about:blank') child.load({ url, html: '', keep: first });
-    else child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
+    else {
+      const go = () => child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
+      if (first) go(); else child.#soon(go); // in turn with what the frame asked for itself
+    }
   }
   load({ url, html, mime = 'text/html', keep }) {
     this.#navigation++;

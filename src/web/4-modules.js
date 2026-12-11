@@ -2,13 +2,21 @@
 // $.module(text) compiles one; see compile_module_source for what it returns.
 const moduleMap = new Map(); // type and URL -> module
 const importMap = { imports: [], scopes: [] };
+// Mappings of an earlier map stand; the longest comes first.
+const addMappings = (list, more) => { for (const m of more) if (!list.some(([k]) => k === m[0])) list.push(m); list.sort((a, b) => b[0].length - a[0].length); };
 K.importMap = text => {
   const base = K.baseURL();
-  const entries = o => Object.entries(o || {}).map(([k, v]) => [/^(\/|\.\.?\/)/.test(k) ? new URL(k, base).href : k, new URL(v, base).href]).sort((a, b) => b[0].length - a[0].length);
+  const entries = o => Object.entries(o || {}).map(([k, v]) => [/^(\/|\.\.?\/)/.test(k) ? new URL(k, base).href : k, new URL(v, base).href]);
   try {
     const m = JSON.parse(text);
-    importMap.imports.push(...entries(m.imports));
-    for (const [k, v] of Object.entries(m.scopes || {})) importMap.scopes.push([new URL(k, base).href, entries(v)]);
+    addMappings(importMap.imports, entries(m.imports));
+    for (const [k, v] of Object.entries(m.scopes || {})) {
+      const prefix = new URL(k, base).href;
+      let scope = importMap.scopes.find(s => s[0] === prefix);
+      if (!scope) importMap.scopes.push(scope = [prefix, []]);
+      addMappings(scope[1], entries(v));
+    }
+    importMap.scopes.sort(([a], [b]) => (a < b ? 1 : -1));
   } catch (e) { report(e); }
 };
 const mapped = (list, key) => {
@@ -40,6 +48,7 @@ const fetchModule = (url, type) => {
   const key = (type || '') + ' ' + url;
   let m = moduleMap.get(key);
   if (m) return m;
+  if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
   moduleMap.set(key, m = newModule(url));
   m.loaded = new Promise(done => loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => {
     if (r.error || r.status >= 400) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type);

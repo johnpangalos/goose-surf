@@ -120,7 +120,6 @@ recursive fn page_error(es: Es&, e: Val) {
 
 // Console calls become Runtime.consoleAPICalled with live arguments.
 recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
-    if id == 1203 { return; }
     if id == 1202 && argc > 0 && truthy(es, es.stack[ab]) { return; }
     var kind: const u8[:] = "log";
     if id == 1201 { kind = "warning"; }
@@ -131,6 +130,13 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     else if id == 1207 { kind = "trace"; }
     else if id == 1208 { kind = "dir"; }
     else if id == 1209 { kind = "table"; }
+    else if id == 1210 { kind = "clear"; }
+    else if id == 1211 { kind = "count"; }
+    else if id == 1212 { kind = "startGroup"; }
+    else if id == 1213 { kind = "startGroupCollapsed"; }
+    else if id == 1214 { kind = "endGroup"; }
+    else if id == 1215 { kind = "timeEnd"; }
+    else if id == 1216 { kind = "dirxml"; }
     let held = es.world;
     if (es.world >> 1) != realm_now(es) { es.world = realm_now(es) * 2; }
     event_open(es, "Runtime.consoleAPICalled");
@@ -138,6 +144,17 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     var first: i64 = 0;
     if id == 1202 { first = 1; }
     let group = atom(es, "console");
+    // what's said with nothing says what it is
+    if argc <= first {
+        var what: const u8[:] = "";
+        if id == 1202 { what = "console.assert"; }
+        else if id == 1207 { what = "console.trace"; }
+        else if id == 1210 { what = "console.clear"; }
+        else if id == 1212 { what = "console.group"; }
+        else if id == 1213 { what = "console.groupCollapsed"; }
+        else if id == 1214 { what = "console.groupEnd"; }
+        if what.len > 0 { let w = atom(es, what); out_remote_preview(es, v_str(w), group); }
+    }
     for i in first..argc { if i > first { out(es, ","); } out_remote_preview(es, es.stack[ab + i], group); }
     out(es, "],\"executionContextId\":"); out_int(es, realm_ctx(es));
     out(es, ",\"timestamp\":"); out_num(es, host_now_ms(es));

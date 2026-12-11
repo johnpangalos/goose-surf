@@ -101,6 +101,7 @@ K.click = (target, ev, trusted) => {
   if (!send()) return false;
   switch ($.name(a)) {
     case 'a': case 'area': {
+      if (richHost(a)) return true;
       const href = resolved($.attr(a, 'href'));
       if (href === null) return true;
       const to = $.attr(a, 'target') || '';

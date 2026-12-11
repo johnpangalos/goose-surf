@@ -1342,9 +1342,7 @@ recursive fn merge_sort(es: Es&, vb: i64, tb: i64, lo: i64, hi: i64, cmp: Val) -
     return true;
 }
 
-recursive fn join_array(es: Es&, o: Val, sep: i64) -> Val, bool {
-    let len, ok = len_of(es, o);
-    if !ok { return v_undef(), false; }
+recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64) -> Val, bool {
     let mark = es.ktmp.len;
     for i in len {
         let v, ok2 = get_index(es, o, i as f64);
@@ -1652,6 +1650,8 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 }
             }
             var sep = atom(es, ",");
+            let jlen, jok = len_of(es, o);
+            if !jok { return v_undef(), false; }
             if id == 317 && a0.k != VK_UNDEF {
                 let s, ok = to_string(es, a0);
                 if !ok { return v_undef(), false; }
@@ -1662,7 +1662,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if o.k == VK_OBJ && es.host_obj_cache.contains(o.r + 9000000000000) { return v_str(A_EMPTY), true; }
             if o.k == VK_OBJ { es.host_obj_cache.insert(o.r + 9000000000000, 1); }
             JOIN_DEPTH += 1;
-            let r, ok = join_array(es, o, sep);
+            let r, ok = join_array(es, o, sep, jlen);
             JOIN_DEPTH -= 1;
             if o.k == VK_OBJ { es.host_obj_cache.remove(o.r + 9000000000000); }
             return r, ok;

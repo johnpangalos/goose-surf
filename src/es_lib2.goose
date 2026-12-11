@@ -1765,12 +1765,14 @@ fn init_console(es: Es&) {
     def_fn(es, c, "trace", 1207, 0);
     def_fn(es, c, "dir", 1208, 0);
     def_fn(es, c, "assert", 1202, 0);
-    def_fn(es, c, "time", 1203, 0);
-    def_fn(es, c, "timeEnd", 1203, 0);
-    def_fn(es, c, "group", 1203, 0);
-    def_fn(es, c, "groupEnd", 1203, 0);
+    def_fn(es, c, "timeEnd", 1215, 0);
+    def_fn(es, c, "group", 1212, 0);
+    def_fn(es, c, "groupCollapsed", 1213, 0);
+    def_fn(es, c, "groupEnd", 1214, 0);
     def_fn(es, c, "table", 1209, 0);
-    def_fn(es, c, "count", 1203, 0);
+    def_fn(es, c, "count", 1211, 0);
+    def_fn(es, c, "clear", 1210, 0);
+    def_fn(es, c, "dirxml", 1216, 0);
 }
 
 fn ib_str(es: Es&, s: i64) {
@@ -2008,7 +2010,6 @@ fn ib_units(es: Es&, s: i64, lo: i64, hi: i64) {
 }
 
 recursive fn native_console(es: Es&, id: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
-    if id == 1203 { return v_undef(), true; }
     let mark = es.ibuf.len;
     if id == 1202 {
         if argc > 0 && truthy(es, es.stack[ab]) { return v_undef(), true; }

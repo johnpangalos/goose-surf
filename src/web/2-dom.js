@@ -360,7 +360,15 @@ class DocumentType extends Node { constructor() { illegal(); } get name() { retu
 tag(DocumentType, 'DocumentType');
 
 // Mixins.
-const mixin = (C, o) => { const d = Object.getOwnPropertyDescriptors(o); for (const k of Object.keys(d)) Object.defineProperty(C.prototype, k, d[k]); };
+// Adds a mixin's member; each class after the first gets accessors of its own.
+const mixedIn = new Set();
+const mixMember = (C, k, d) => {
+  const { get, set } = d;
+  if (get && mixedIn.has(get)) d = { ...d, ...Object.getOwnPropertyDescriptor({ get [k]() { return get.call(this); } }, k), enumerable: d.enumerable, set: set && Object.getOwnPropertyDescriptor({ set [k](v) { set.call(this, v); } }, k).set };
+  mixedIn.add(get);
+  Object.defineProperty(C.prototype, k, d);
+};
+const mixin = (C, o) => { const d = Object.getOwnPropertyDescriptors(o); for (const k of Object.keys(d)) mixMember(C, k, d[k]); };
 const unscopable = (C, ...names) => { const o = Object.create(null); for (const n of names) o[n] = true; Object.defineProperty(C.prototype, Symbol.unscopables, { value: o, configurable: true }); };
 const nextElement = n => { while (n && $.kind(n) !== 1) n = $.next(n); return n; };
 const prevElement = n => { while (n && $.kind(n) !== 1) n = $.prev(n); return n; };
@@ -422,7 +430,7 @@ K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {
   elementFromPoint(x, y) { let e = K.hitTest(x, y); for (let n = e; n; ) { const r = $.root(n); if (r === this) return n; n = $.hostOf(r); } return e; },
   elementsFromPoint(x, y) { const out = []; let e = this.elementFromPoint(x, y); while (e) { out.push(e); e = e.parentElement; } return out; },
-  getSelection() { return G.getSelection(); },
+  getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return G.getSelection(); },
   get adoptedStyleSheets() { return this[ADOPTED] || adopt(this, []); },
   set adoptedStyleSheets(v) { adopt(this, v); syncAdopted(); },
   get styleSheets() { return styleSheetsOf(this); },
@@ -991,7 +999,7 @@ const reflect = (C, props) => {
     if (type === 'S') { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, nullStr(v)); }; }
     else if (type === 'b') { get = function () { return $.attr(this, attr) !== null; }; set = function (v) { this.toggleAttribute(attr, !!v); }; }
     else if (type === 'n') { get = function () { const n = parseInt($.attr(this, attr)); return Number.isNaN(n) ? 0 : n; }; set = function (v) { this.setAttribute(attr, Math.trunc(+v) || 0); }; }
-    else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; return resolved(v) ?? v.toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
+    else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; return resolved(v, this) ?? v.toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
     else { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, v); }; }
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }

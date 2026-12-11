@@ -601,6 +601,6 @@ class OffscreenCanvasRenderingContext2D { constructor() { illegal(); } get canva
 for (const cls of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
   mixIn(cls, pathMethods);
   mixIn(cls, methods);
-  for (const k in attributes) Object.defineProperty(cls.prototype, k, { ...attributes[k], configurable: true, enumerable: true });
+  for (const k in attributes) mixMember(cls, k, { ...attributes[k], configurable: true, enumerable: true });
   tag(cls, cls === CanvasRenderingContext2D ? 'CanvasRenderingContext2D' : 'OffscreenCanvasRenderingContext2D');
 }

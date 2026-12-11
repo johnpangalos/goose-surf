@@ -754,6 +754,7 @@ recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only
             es.ktmp[j + 1] = x;
             i += 1;
         }
+        if !enum_only && (cls == OC_ARRAY || cls == OC_STRING) { es.ktmp.push(A_LENGTH); }
         p = es.objs[obj].first;
         while p >= 0 {
             let pr = es.props[p];
@@ -762,8 +763,6 @@ recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only
             }
             p = pr.next;
         }
-        if !enum_only && cls == OC_ARRAY { es.ktmp.push(A_LENGTH); }
-        if !enum_only && cls == OC_STRING { es.ktmp.push(A_LENGTH); }
     }
     if symbols {
         var p = es.objs[obj].first;
@@ -2913,6 +2912,8 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     es.objs[ctor].proto = ctor_parent;
                     es.objs[ctor].ctor = true;
                     es.objs[ctor].c = proto;
+                    add_prop(es, ctor, A_LENGTH, v_int(es.tmpls[t].nparams), PF_CONF);
+                    add_prop(es, ctor, A_NAME, v_str(if name >= 0 { name } else { A_EMPTY }), PF_CONF);
                     add_prop(es, ctor, A_PROTOTYPE, v_obj(proto), 0);
                     add_prop(es, proto, A_CONSTRUCTOR, v_obj(ctor), PF_HIDDEN);
                     es.tmpls[t].name = name;

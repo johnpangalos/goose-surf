@@ -2,6 +2,7 @@
 // its own for the clients of its page.
 import { Engine } from './engine.mjs';
 import { newId } from './common.mjs';
+import { Sockets } from './socket.mjs';
 import { answer } from './encoding.mjs';
 
 const CONTEXT = 1;
@@ -16,6 +17,7 @@ export class Worker {
   #waiting = new Set(); // sessions that have not let the script run yet
   #script = null;
   #closed = false;
+  #sockets = new Sockets();
   #streams = new Map();
 
   constructor(frame, { id, url, text, name, module }) {
@@ -61,6 +63,7 @@ export class Worker {
       if (m.event === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; this.#tell({ type: 'error', message: 'Uncaught ' + (d.exception?.description ?? String(d.exception?.value ?? '')).split('\n')[0], filename: d.url, lineno: d.lineNumber + 1, colno: d.columnNumber + 1 }); }
     } else if (m.post === 'fetch') this.#fetch(m.data);
     else if (m.post === 'ask') this.#ask(m.data);
+    else if (/^socket/.test(m.post ?? '')) this.#sockets.post(this.#frame, m.post, m.data, (id, r) => { if (!this.#closed) this.#engine.fetched(id, r); });
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
@@ -88,6 +91,7 @@ export class Worker {
     this.#closed = true;
     this.#engine.kill();
     for (const c of this.#streams.values()) c.abort();
+    this.#sockets.drop();
     for (const id of [...this.sessions.keys()]) this.#frame.page.browser.detach(id);
   }
   detached(sessionId) {

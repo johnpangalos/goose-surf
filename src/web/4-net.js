@@ -63,7 +63,7 @@ const safelisted = (k, v) => {
   if (k === 'accept') return !/[\0-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/.test(v);
   if (k === 'accept-language' || k === 'content-language') return /^[0-9A-Za-z *,\-.;=]*$/.test(v);
   if (k === 'content-type') return !/[\0-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/.test(v) && simpleType(v);
-  if (k === 'range') return /^bytes=\d+-\d*$/.test(v);
+  if (k === 'range') { const m = /^bytes=(\d{1,18})-(\d{0,18})$/.exec(v); return !!m && (!m[2] || Number(m[1]) <= Number(m[2])); }
   return false;
 };
 const HL = $.symbol('headers');
@@ -773,7 +773,9 @@ const queueTask = f => { setTimeout(f, 0); };
 const exposedHeaders = (list, credentials) => {
   const names = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']);
   let all = false;
-  for (const [k, v] of list) if (lc(k) === 'access-control-expose-headers') for (const n of v.split(',')) { if (n.trim() === '*' && credentials !== 'include') all = true; names.add(lc(n.trim())); }
+  // all of it is ignored if any of it isn't a name
+  const said = list.filter(([k]) => lc(k) === 'access-control-expose-headers').flatMap(([, v]) => v.split(',')).map(v => v.replace(/^[ \t]+|[ \t]+$/g, '')).filter(Boolean);
+  if (said.every(n => TOKEN.test(n))) for (const n of said) { if (n === '*' && credentials !== 'include') all = true; names.add(lc(n)); }
   return list.filter(([k]) => all || names.has(lc(k)));
 };
 const lowerHeaders = l => l.filter(([k]) => !/^set-cookie2?$/i.test(k)).map(([k, v]) => [lc(k), v]);
@@ -1083,7 +1085,68 @@ class EventSource extends EventTarget {
 onHandlers(EventSource.prototype, ['open', 'message', 'error']);
 for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSED', 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }
 tag(EventSource, 'EventSource');
-class WebSocket extends EventTarget { constructor(u) { super(); this.url = new URL(str(u), K.baseURL()).href; this.readyState = 0; setTimeout(() => { this.readyState = 3; fireSimple(this, 'error'); fire(this, new CloseEvent('close', { code: 1006 })); }, 0); } send() { fail('InvalidStateError', 'Still in CONNECTING state.'); } close() { this.readyState = 3; } }
+class WebSocket extends EventTarget {
+  constructor(url, protocols = []) {
+    const what = "Failed to construct 'WebSocket': ";
+    if (!arguments.length) throw new TypeError(what + '1 argument required, but only 0 present.');
+    url = usv(url);
+    const list = protocols !== null && (typeof protocols === 'object' || typeof protocols === 'function') && typeof protocols[Symbol.iterator] === 'function' ? [...protocols].map(usv) : [usv(protocols)];
+    if (arguments.length < 2 || protocols === undefined) list.length = 0;
+    super();
+    let u;
+    try { u = new URL(url, K.baseURL()); } catch { fail('SyntaxError', `${what}The URL '${url}' is invalid.`); }
+    if (u.protocol === 'http:') u.protocol = 'ws:'; else if (u.protocol === 'https:') u.protocol = 'wss:';
+    if (u.protocol !== 'ws:' && u.protocol !== 'wss:') fail('SyntaxError', `${what}The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '${u.protocol.slice(0, -1)}' is not allowed.`);
+    if (u.href.includes('#')) fail('SyntaxError', `${what}The URL contains a fragment identifier ('${u.hash.slice(1)}'). Fragment identifiers are not allowed in WebSocket URLs.`);
+    list.forEach((p, i) => {
+      if (!/^[!#$%&'*+\-.^\w`|~]+$/.test(p)) fail('SyntaxError', `${what}The subprotocol '${p}' is invalid.`);
+      if (list.findIndex(x => lc(x) === lc(p)) < i) fail('SyntaxError', `${what}The subprotocol '${p}' is duplicated.`);
+    });
+    const s = { id: ++fetchSeq, url: u.href, state: 0, buffered: 0, protocol: '', extensions: '', binary: 'blob' };
+    hide(this, '_s', s);
+    const says = data => fire(this, new MessageEvent('message', { data, origin: u.origin }));
+    inflight.set(s.id, r => {
+      if (r.opened) { if (s.state === 0) { s.state = 1; s.protocol = r.opened.protocol; s.extensions = r.opened.extensions; fireSimple(this, 'open'); } }
+      else if (r.sent !== undefined) s.buffered = Math.max(0, s.buffered - r.sent);
+      else if (r.text !== undefined) { if (s.state === 1) says(r.text); }
+      else if (r.bytes !== undefined) { if (s.state === 1) says(s.binary === 'blob' ? makeBlob(r.bytes) : unpack(r.bytes).buffer); }
+      else if (r.failed !== undefined) { s.state = 3; fireSimple(this, 'error'); }
+      else if (r.closed) { s.state = 3; fire(this, new CloseEvent('close', { code: r.closed.code, reason: r.closed.reason, wasClean: r.closed.clean })); }
+    });
+    $.post('socket', JSON.stringify({ id: s.id, url: s.url, protocols: list }));
+  }
+  get url() { return this._s.url; }
+  get readyState() { return this._s.state; }
+  get bufferedAmount() { return this._s.buffered; }
+  get extensions() { return this._s.extensions; }
+  get protocol() { return this._s.protocol; }
+  get binaryType() { return this._s.binary; }
+  set binaryType(v) { v = str(v); if (v === 'blob' || v === 'arraybuffer') this._s.binary = v; }
+  send(data) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
+    const s = this._s;
+    if (s.state === 0) fail('InvalidStateError', "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
+    const bytes = bytesOf(data), text = bytes === null ? usv(data) : undefined;
+    s.buffered += bytes === null ? utf8(text).length : bytes.length;
+    if (s.state === 1) $.post('socketSend', JSON.stringify(bytes === null ? { id: s.id, text } : { id: s.id, bytes }));
+  }
+  close(code = undefined, reason = undefined) {
+    const s = this._s, what = "Failed to execute 'close' on 'WebSocket': ";
+    if (code !== undefined) {
+      code = +code;
+      code = Number.isNaN(code) ? 0 : Math.max(0, Math.min(65535, Math.round(code)));
+      if (code !== 1000 && (code < 3000 || code > 4999)) fail('InvalidAccessError', `${what}The close code must be either 1000, or between 3000 and 4999. ${code} is neither.`);
+    }
+    if (reason !== undefined) {
+      reason = usv(reason);
+      if (utf8(reason).length > 123) fail('SyntaxError', `${what}The message must not be greater than 123 bytes.`);
+      if (reason && code === undefined) code = 1000;
+    }
+    if (s.state >= 2) return;
+    s.state = 2;
+    $.post('socketClose', JSON.stringify({ id: s.id, code, reason }));
+  }
+}
 onHandlers(WebSocket.prototype, ['open', 'message', 'error', 'close']);
 for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
 tag(WebSocket, 'WebSocket');

@@ -28,6 +28,29 @@ expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
 Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object.defineProperty(G.visualViewport, 'height', { get: () => vp()[1] });
+// The console: what counts and times is kept here.
+{
+  const c = G.console, say = {}, counts = new Map(), timers = new Map();
+  for (const k of ['count', 'timeEnd', 'log', 'warn']) { const f = c[k]; say[k] = (...a) => f.apply(c, a); }
+  const named = l => (l === undefined ? 'default' : str(l));
+  const took = l => { const ms = performance.now() - timers.get(l); return `${l}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + ' s' : ms.toFixed(3).replace(/\.?0+$/, '') + ' ms'}`; };
+  const more = {
+    count(label = undefined) { label = named(label); counts.set(label, (counts.get(label) || 0) + 1); say.count(`${label}: ${counts.get(label)}`); },
+    countReset(label = undefined) { label = named(label); if (counts.has(label)) counts.set(label, 0); else say.warn(`Count for '${label}' does not exist`); },
+    time(label = undefined) { label = named(label); if (timers.has(label)) say.warn(`Timer '${label}' already exists`); else timers.set(label, performance.now()); },
+    timeLog(label = undefined, ...data) { label = named(label); if (timers.has(label)) say.log(took(label), ...data); else say.warn(`Timer '${label}' does not exist`); },
+    timeEnd(label = undefined) { label = named(label); if (timers.has(label)) { say.timeEnd(took(label)); timers.delete(label); } else say.warn(`Timer '${label}' does not exist`); },
+    timeStamp() {}, profile() {}, profileEnd() {},
+    context() { return G.console; },
+    createTask(name) { if (typeof name !== 'string' || !name) throw new TypeError('First argument must be a non-empty string.'); return { run(f) { return f(); } }; },
+  };
+  for (const k of Object.keys(more)) c[k] = more[k];
+  c.memory = { jsHeapSizeLimit: 2248146944, totalJSHeapSize: 10000000, usedJSHeapSize: 10000000 };
+  for (const k of Object.getOwnPropertyNames(c)) Object.defineProperty(c, k, { enumerable: true });
+  Object.setPrototypeOf(c, Object.create(Object.prototype));
+  Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
+}
+expose('crossOriginIsolated', false);
 class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
@@ -91,7 +114,8 @@ const otherWindow = (id, url, w = {}) => {
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
     postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: K.originHere(), targetOrigin: target }); } },
   });
-  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { value: w, configurable: true });
+  const inside = id.startsWith('frame:');
+  for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { get: () => (!inside || n === 'window' || n === 'self' || n === 'frames' ? w : n === 'parent' ? G : K.top()), configurable: true });
   return w;
 };
 K.gone = new Set(); // windows that have closed
@@ -460,13 +484,16 @@ K.inlineAllowed = () => K.may('scripts') && policies.every(p => {
   return !name || (p.get(name).includes("'unsafe-inline'") && !p.get(name).some(s => /^'(nonce|sha\d+)-/.test(s)));
 });
 // Does every policy let the element load the URL, or with no URL its own text?
+// The element is null for what a module imports.
 const allowed = (n, kind, url) => {
   if (kind === 'script' && !K.may('scripts')) return false;
   for (const p of policies) {
     const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
     if (!name) continue;
-    const list = p.get(name), nonce = $.attr(n, 'nonce');
+    const list = p.get(name), nonce = n && $.attr(n, 'nonce');
+    if (!n && list.some(s => /^'(nonce-.*|strict-dynamic)'$/.test(s))) continue;
     if (nonce && list.includes(`'nonce-${nonce}'`)) continue;
+    if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text: $.text(n) }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
     const strict = list.some(s => /^'(nonce|sha\d+)-/.test(s));
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
     const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
@@ -526,7 +553,7 @@ const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), 
 K.script = n => {
   const st = $.state(n);
   if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
-  if (isImportMap(n)) { $.setState(n, st | 16); K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = $.attr(n, 'src');
   if (src === null && !$.text(n)) return;
@@ -568,7 +595,7 @@ const settleParsed = () => {
 // A script element the parser came to: run it, or note what it waits for.
 const parsedScript = n => {
   if ($.state(n) & 16 || !$.connected(n)) return;
-  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = $.attr(n, 'src'), later = $.attr(n, 'async') !== null;
   if (src === null && !$.text(n)) return;

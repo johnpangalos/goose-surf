@@ -55,7 +55,7 @@ const safelisted = (name, value) => {
     case 'accept': return !UNSAFE_BYTE.test(value);
     case 'accept-language': case 'content-language': return /^[\w *,\-.;=]*$/.test(value) && !value.includes('_');
     case 'content-type': return !UNSAFE_BYTE.test(value) && SIMPLE_TYPE.test(value);
-    case 'range': return /^bytes=\d+-\d*$/.test(value);
+    case 'range': { const m = /^bytes=(\d{1,18})-(\d{0,18})$/.exec(value); return !!m && (!m[2] || Number(m[1]) <= Number(m[2])); }
     default: return false;
   }
 };
@@ -138,6 +138,8 @@ export class PageNetwork {
   offline = false;
 
   constructor(page) { this.#page = page; }
+  // Whether the emulated conditions keep requests from a URL.
+  unreachable(url) { return this.offline || BAD_PORTS.has(Number(new URL(url).port)) || this.blocked.some(p => globToRegExp('*' + p + '*').test(url)); }
 
   // Does the frame's document have requests under way?
   busy(frame) { return [...this.#inflight.values()].some(r => r.frame === frame && !r.quiet); }
@@ -164,6 +166,7 @@ export class PageNetwork {
     let tainted = false; // some hop left the page's origin
     let sent = origin; // the Origin header's value
     let pass = null; // the preflight that let this request through
+    const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
     if (script && BAD_PORTS.has(Number(new URL(url).port))) return fail('net::ERR_UNSAFE_PORT');
     try {
       const cased = k => headers.find(([x]) => x.toLowerCase() === k)?.[0] ?? CASES.get(k) ?? k;
@@ -244,7 +247,7 @@ export class PageNetwork {
               method: request.method, headers: request.headers.map(([k, v]) => [cased(k), v]), redirect: 'manual', signal: control.signal,
               body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
             }));
-          } catch (e) { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); return fail(errorText(e)); }
+          } catch (e) { forget(); return fail(errorText(e)); }
           const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
           for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
           response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
@@ -270,7 +273,7 @@ export class PageNetwork {
         if (script && tainted && mode !== 'no-cors') {
           const allow = get('access-control-allow-origin').trim(), include = credentials === 'include';
           const why = allow !== sent && !(allow === '*' && !include) ? `No matching 'Access-Control-Allow-Origin' header is present on the requested resource.` : include && get('access-control-allow-credentials') !== 'true' ? `The value of the 'Access-Control-Allow-Credentials' header in the response is '${get('access-control-allow-credentials')}' which must be 'true' when the request's credentials mode is 'include'.` : '';
-          if (why) return barred(why);
+          if (why) { forget(); return barred(why); }
         }
         const location = get('location');
         if ([301, 302, 303, 307, 308].includes(response.status) && location && redirect !== 'manual') {

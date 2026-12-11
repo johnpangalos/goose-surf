@@ -291,7 +291,7 @@ const inserting = (rules, text, i, make) => {
 };
 const deleting = (rules, i) => { if (i >= rules.length) fail('IndexSizeError', `Failed to execute 'deleteRule': The index provided (${i}) is larger than the maximum index (${rules.length - 1}).`); hide(rules[i], RU, { ...rules[i][RU], gone: true, parent: null }); rules.splice(i, 1); };
 const groupOf = { get cssRules() { const d = this[RU]; return d.list || (d.list = cssRulesOf(() => d.rules)); }, insertRule(t, i = 0) { need(1, arguments, "'insertRule' on 'CSSGroupingRule'"); const d = this[RU]; if (/^\s*@(import|namespace)\b/i.test(str(t))) fail('HierarchyRequestError', "Failed to execute 'insertRule' on 'CSSGroupingRule': This rule can't be in a group."); inserting(d.rules, t, toULong(i), s => oneRule(s, this)); ruleChanged(this); return toULong(i); }, deleteRule(i) { need(1, arguments, "'deleteRule' on 'CSSGroupingRule'"); deleting(this[RU].rules, toULong(i)); ruleChanged(this); } };
-const mix = (C, o) => { for (const k of Object.keys(o)) Object.defineProperty(C.prototype, k, { ...Object.getOwnPropertyDescriptor(o, k), enumerable: true }); return C; };
+const mix = (C, o) => { for (const k of Object.keys(o)) mixMember(C, k, { ...Object.getOwnPropertyDescriptor(o, k), enumerable: true }); return C; };
 class CSSStyleRule extends CSSRule {
   get selectorText() { return this[RU].sel; }
   set selectorText(v) { const s = SELECT.text(str(v), { nested: !!this[RU].parent, ns: namespaces(this) }); if (s !== null) { this[RU].sel = s; ruleChanged(this); } }
@@ -348,7 +348,7 @@ tag(CSSNamespaceRule, 'CSSNamespaceRule');
 class CSSPropertyRule extends CSSRule { get name() { return this[RU].name; } get syntax() { return this[RU].get('syntax'); } get inherits() { return this[RU].get('inherits'); } get initialValue() { return this[RU].get('initial-value'); } }
 tag(CSSPropertyRule, 'CSSPropertyRule');
 class CSSCounterStyleRule extends CSSRule { get name() { return this[RU].name; } set name(v) { v = str(v); const t = CSSV.tokenize(v); if (t.length === 1 && t[0].t === 'i' && counterName(t[0])) { this[RU].name = t[0].v; ruleChanged(this); } } }
-for (const k of ['system', 'symbols', 'additive-symbols', 'negative', 'prefix', 'suffix', 'range', 'pad', 'speak-as', 'fallback']) Object.defineProperty(CSSCounterStyleRule.prototype, k.replace(/-(.)/g, (m, c) => c.toUpperCase()), { get() { return this[RU].decls.get(k) || ''; }, set(v) { const d = this[RU]; const s = descriptor('counter-style', k, str(v)); if (s !== null) { d.decls.set(k, s); ruleChanged(this); } }, enumerable: true, configurable: true });
+for (const k of ['system', 'symbols', 'additive-symbols', 'negative', 'prefix', 'suffix', 'range', 'pad', 'speak-as', 'fallback']) { const p = k.replace(/-(.)/g, (m, c) => c.toUpperCase()); Object.defineProperty(CSSCounterStyleRule.prototype, p, { ...Object.getOwnPropertyDescriptor({ get [p]() { return this[RU].decls.get(k) || ''; }, set [p](v) { const d = this[RU]; const s = descriptor('counter-style', k, str(v)); if (s !== null) { d.decls.set(k, s); ruleChanged(this); } } }, p), enumerable: true }); }
 tag(CSSCounterStyleRule, 'CSSCounterStyleRule');
 class CSSFontPaletteValuesRule extends CSSRule { get name() { return this[RU].name; } get fontFamily() { return this[RU].decls.get('font-family') || ''; } get basePalette() { return this[RU].decls.get('base-palette') || ''; } get overrideColors() { return this[RU].decls.get('override-colors') || ''; } }
 tag(CSSFontPaletteValuesRule, 'CSSFontPaletteValuesRule');
