@@ -505,14 +505,20 @@ against an in-memory fixture response. Aborting before send or after
 completion emits no abort events. An active abort emits readystatechange,
 abort, and loadend, then resets the request. A late host response does
 not revive an aborted request. Canceling inside loadstart prevents a host
-request from being issued. This is page-side cancellation; it does not
-cancel an already-running host transfer or enable live networking.
+request from being issued. The pipe test verifies a cancellation frame
+for an active request; it does not verify cancellation of an actual
+network transfer.
 
 `node test-engine-fetch.mjs` checks page-owned Fetch on a fixed offline
 fixture: UTF-8 POST data and DOM updates, cloning buffered responses,
 HTTP error responses versus transport errors, aborts, and an empty 204.
 Cloning copies response metadata and rejects an already consumed body.
-This does not test response streaming, CORS or live browser networking.
+This test does not exercise CORS or live browser networking.
+`node test-engine-fetch-stream.mjs` additionally checks the streamed
+response protocol over inherited pipes: headers before EOF, split UTF-8
+bytes, two cloned readers, cancel after headers, and transport error.
+The Chromium reference uses a locally constructed byte stream, not a
+network server or the browser's real transport.
 
 Run the pinned Playwright and Chrome paths with
 `node test-engine-parser.mjs <playwright-package> <chrome-headless-shell>`
