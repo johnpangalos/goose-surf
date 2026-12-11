@@ -541,3 +541,10 @@ activation with Chromium. It checks the parent pipe's hit and offset
 responses and sends translated coordinates to the child pipe, verifying one
 click, button focus, and hit removal. It does not launch the network host or
 verify compositing, keyboard focus transfer, or cross-origin input.
+
+`node test-engine-frame-paint.mjs <playwright-package> <chrome-headless-shell>`
+relays a trusted child-frame PNG through the same pipe command used by the
+host. All viewport RGB pixels match Chromium after initial composition,
+child repaint, and removal. Removal also restores the original engine PNG
+byte-for-byte. The fixture is a single opaque same-origin frame at device
+scale 1; it does not exercise the network host or nested/cross-origin frames.
