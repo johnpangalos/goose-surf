@@ -53,7 +53,7 @@ class FontFace {
     const next = () => {
       const s = list.shift();
       if (!s) { fontFailed(this, makeError('NetworkError', 'A network error occurred.')); return; }
-      loadURL({ kind: 'font', url: s, method: 'GET', headers: [], body: null }, r => {
+      loadURL({ kind: 'font', url: s.url, policy: s.policy, method: 'GET', headers: [], body: null }, r => {
         if (r.error || r.status >= 400) { next(); return; }
         f.data = r.body || '';
         if (!takeFont(this, list.length > 0)) next();
@@ -70,17 +70,60 @@ const fontBytes = v => (v instanceof Blob ? null : bytesOf(v));
 const fontSources = (src, base) => {
   const out = [];
   for (const one of commas(src)) {
-    const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)\s*(?:format\(\s*["']?([\w-]+)["']?[^)]*\))?/i.exec(one);
-    if (!m || (m[4] && !/^(truetype|opentype|woff)$/i.test(m[4].replace(/-variations$/, '')))) continue;
-    try { out.push(new URL(m[1] ?? m[2] ?? m[3], base).href); } catch {}
+    const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))(?:\s+[\w-]+\((?:"[^"]*"|'[^']*'|[^)"'])*\))*\s*\)\s*(?:format\(\s*["']?([\w-]+)["']?[^)]*\))?/i.exec(one);
+    if (!m || (m[4] && !/^(truetype|opentype|woff2?)$/i.test(m[4].replace(/-variations$/, '')))) continue;
+    const policy = /\sreferrer-policy\(\s*([\w-]+)\s*\)/i.exec(m[0]);
+    try { out.push({ url: new URL(m[1] ?? m[2] ?? m[3], base).href, policy: policy ? lc(policy[1]) : undefined }); } catch {}
   }
   return out;
 };
+// The characters a font is for, as pairs of numbers; none for all.
+const charRanges = s => {
+  const out = [];
+  for (const r of s.split(',')) {
+    const m = /^\s*u\+([0-9a-f]{0,6})(\?{0,6})(?:-([0-9a-f]{1,6}))?\s*$/i.exec(r);
+    if (!m || !(m[1] + m[2])) return '';
+    out.push(parseInt(m[1] + m[2].replace(/\?/g, '0'), 16), m[3] ? parseInt(m[3], 16) : parseInt(m[1] + m[2].replace(/\?/g, 'f'), 16));
+  }
+  return out.length === 2 && out[0] === 0 && out[1] >= 0x10ffff ? '' : out.join(' ');
+};
+// A WOFF2 file with its tables' one stream let out, which the host does.
+const letOut = s => {
+  if (!s.startsWith('wOF2') || s.length < 48) return s;
+  const b = i => s.charCodeAt(i), n = b(12) * 256 + b(13), num = () => { let v = 0; for (let i = 0; i < 5; i++) { const c = b(at++); v = v * 128 + (c & 127); if (c < 128) break; } return v; };
+  let at = 48;
+  for (let i = 0; i < n; i++) {
+    const f = b(at++), tag = f & 63, kind = f >> 6;
+    if (tag === 63) at += 4;
+    num();
+    if (tag === 10 || tag === 11 ? kind !== 3 : kind !== 0) num();
+  }
+  const size = ((b(20) * 256 + b(21)) * 256 + b(22)) * 256 + b(23);
+  const r = K.ask('decompress', { format: 'brotli', bytes: s.slice(at, at + size), last: true });
+  return r && r.bytes ? s.slice(0, at) + r.bytes : '';
+};
 // Gives the loaded bytes to the engine. (`more`: there are other sources.)
+const fontFace = f => [lc(f.family), ...fontWeights(f.weight), /^(italic|oblique)/.test(f.style.trim()), charRanges(f.unicodeRange)];
+// The fonts that get loaded once the page has text for them, by number.
+const waitingFonts = new Map();
+const awaitFont = face => { const f = face[FACE]; if (f.id !== null) return; f.id = $.addFont(null, ...fontFace(f)); waitingFonts.set(f.id, face); };
+// Loads what fonts the text of the page has come to ask for. (`now`: going by
+// how it is laid out this moment.)
+K.fontsNow = now => {
+  if (!waitingFonts.size) return;
+  for (const i of $.fontWants(!!now)) {
+    const face = waitingFonts.get(i);
+    waitingFonts.delete(i);
+    if (!face || face[FACE].status !== 'unloaded') continue;
+    K.pending++; K.cssPending++;
+    const done = () => { K.cssPending--; K.settle(); };
+    face.load().then(done, done);
+  }
+};
 const takeFont = (face, more) => {
-  const f = face[FACE], [lo, hi] = fontWeights(f.weight);
-  f.id = $.addFont(f.data, lc(f.family), lo, hi, /^(italic|oblique)/.test(f.style.trim()));
-  if (f.id === null) { if (!more) fontFailed(face, makeError('SyntaxError', 'The font could not be decoded.')); return false; }
+  const f = face[FACE], bytes = letOut(f.data), had = f.id;
+  if (had === null) f.id = $.addFont(bytes, ...fontFace(f));
+  if (had === null ? f.id === null : !$.fontGot(had, bytes)) { if (!more) fontFailed(face, makeError('SyntaxError', 'The font could not be decoded.')); return false; }
   f.data = null;
   if (!f.sets.size) $.dropFont(f.id);
   f.status = 'loaded';
@@ -89,12 +132,12 @@ const takeFont = (face, more) => {
   $.touch();
   return true;
 };
-const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; f.no(e); for (const s of f.sets) fontsChanged(s); };
+const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; if (f.id !== null) { $.dropFont(f.id); waitingFonts.delete(f.id); f.id = null; } f.no(e); for (const s of f.sets) fontsChanged(s); };
 class FontFaceSet extends EventTarget {
   constructor() { super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, done: [] }); readySet(this[FACE], this, true); }
   get size() { return this[FACE].list.size; }
   get status() { return this[FACE].busy ? 'loading' : 'loaded'; }
-  get ready() { return this[FACE].ready; }
+  get ready() { if (!this[FACE].busy) K.fontsNow(true); return this[FACE].ready; }
   has(f) { return this[FACE].list.has(f); }
   add(face) {
     if (!(face instanceof FontFace)) throw new TypeError("Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.");
@@ -102,7 +145,7 @@ class FontFaceSet extends EventTarget {
     if (f.rule && !this[FACE].list.has(face)) fail('InvalidModificationError', 'Cannot add a CSS-connected FontFace.');
     if (this[FACE].list.has(face)) return this;
     this[FACE].list.add(face); f.sets.add(this);
-    if (f.status === 'loaded') { const d = fontWeights(f.weight); f.id = $.useFont(f.id, lc(f.family), ...d, /^(italic|oblique)/.test(f.style.trim())); $.touch(); }
+    if (f.status === 'loaded') { f.id = $.useFont(f.id, ...fontFace(f)); $.touch(); } else if (f.sources.length && f.status !== 'error') awaitFont(face);
     fontsChanged(this);
     return this;
   }
@@ -123,8 +166,9 @@ tag(FontFaceSet, 'FontFaceSet');
 class FontFaceSetLoadEvent extends Event { constructor(t, o = {}) { super(t, o); hide(this, FACE, Object.freeze([...(o && o.fontfaces || [])])); } get fontfaces() { return this[FACE]; } }
 tag(FontFaceSetLoadEvent, 'FontFaceSetLoadEvent');
 const readySet = (s, set, now) => { s.ready = new Promise(r => { s.wake = r; }); if (now) s.wake(set); };
-const removeFont = (set, face) => { const f = face[FACE]; set[FACE].list.delete(face); f.sets.delete(set); if (f.id !== null && !f.sets.size) { $.dropFont(f.id); $.touch(); } fontsChanged(set); };
+const removeFont = (set, face) => { const f = face[FACE]; set[FACE].list.delete(face); f.sets.delete(set); if (f.id !== null && !f.sets.size) { $.dropFont(f.id); if (waitingFonts.delete(f.id) || f.status !== 'loaded') f.id = null; $.touch(); } fontsChanged(set); };
 const fontsFor = (set, font) => {
+  if (set === K.fonts) pageFonts();
   const s = parseFont(str(font));
   if (!s) fail('SyntaxError', `Could not resolve '${font}' as a font.`);
   const names = s.families.map(lc), bold = s.weight, slant = s.style !== 'normal';
@@ -150,7 +194,12 @@ const fontsChanged = set => {
     }, 0);
   }
 };
-const pageFonts = () => K.fonts || (K.fonts = new FontFaceSet());
+const pageFonts = () => {
+  // a stylesheet that's gone takes its fonts with it
+  for (const n of ruledOwners) if ($.isNode(n) && !$.connected(n)) { ruledOwners.delete(n); const l = n[RULED]; hide(n, RULED, null); for (const f of l || []) removeFont(K.fonts, f); }
+  return K.fonts || (K.fonts = new FontFaceSet());
+};
+const ruledOwners = new Set();
 // The @font-face rules of a stylesheet, whose owner had others before.
 const RULED = $.symbol('font rules');
 const readFonts = (owner, text, base) => {
@@ -170,11 +219,10 @@ const readFonts = (owner, text, base) => {
     f.rule = true;
     all.push(face);
     if (!f.sources.length) continue;
-    K.pending++;
-    const done = () => K.settle();
-    face.load().then(done, done);
+    awaitFont(face);
   }
   hide(owner, RULED, all);
+  if (all.length) ruledOwners.add(owner);
 };
 // Puts together a stylesheet's text and what it imports.
 const IMPORT = /^((?:\s|\/\*[^]*?\*\/|<!--|-->|@charset[^;]*;|@layer[^{;]*;)*)@import\s+(?:url\(\s*("[^"]*"|'[^']*'|[^)\s]*)\s*\)|("[^"]*"|'[^']*'))\s*([^;]*)(?:;|$)/i;

@@ -5,6 +5,8 @@ import ks_css;
 import ks_image;
 import os;
 import dictionary;
+import ks_shape;
+import ks_cff;
 
 fn fu16(es: const Es&, at: i64) -> i64 {
     if at < 0 || at + 1 >= es.fdata.len { return 0; }
@@ -29,15 +31,16 @@ fn face_load(es: Es&, i: i64) {
     face_path(i, path);
     let at = es.fdata.len;
     if !read_file(path[..], es.fdata) { write_stderr("cannot read font "); write_stderr(path[..]); write_stderr("\n"); es.faces[i] = Face { ok: true, at: at }; return; }
-    face_parse(es, i, at);
+    face_parse(es, i, at, at);
 }
-// Finds the tables of the font at es.fdata[at..], which becomes face i.
-fn face_parse(es: Es&, i: i64, at: i64) {
+// Finds the tables of the font at es.fdata[at..], by the list of them at dir,
+// which becomes face i.
+fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
     var f = Face { ok: true, at: at };
-    let n = fu16(es, at + 4);
+    let n = fu16(es, dir + 4);
     var typo: i64 = -1;
     for k in n {
-        let e = at + 12 + k * 16;
+        let e = dir + 12 + k * 16;
         let tag = fu32(es, e);
         let off = at + fu32(es, e + 8);
         if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
@@ -55,6 +58,13 @@ fn face_parse(es: Es&, i: i64, at: i64) {
             }
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
+        else if tag == 0x43464620 { f.cff = off; }
+        else if tag == 0x66766172 { f.fvar = off; }
+        else if tag == 0x61766172 { f.avar = off; }
+        else if tag == 0x67766172 { f.gvar = off; }
+        else if tag == 0x48564152 { f.hvar = off; }
+        else if tag == 0x47504f53 { f.gpos = off; }
+        else if tag == 0x47535542 { f.gsub = off; }
         else if tag == 0x4f532f32 {  // OS/2
             f.avg = fi16(es, off + 2) as f64;
             if fu16(es, off) >= 2 { f.xh = fi16(es, off + 86) as f64; f.cap = fi16(es, off + 88) as f64; }
@@ -113,13 +123,6 @@ fn is_unseen(cp: i64) -> bool {
     if cp < 0x200B { return cp == 0xAD || cp == 0x34F || cp == 0x61C; }
     return cp <= 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp >= 0xE0000;
 }
-// The face that shows a character: a page's font may not have it.
-fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
-    if face < BUILTIN_FACES || is_unseen(cp) || face_gid(es, face, cp) != 0 { return face; }
-    let b = es.faces[face].back;
-    face_load(es, b);
-    return b;
-}
 // Advance of a character in em units.
 fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     let face = face_for(es, first, cp);
@@ -130,37 +133,44 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     let f = es.faces[face];
     var a = 0.6;
     if f.nhm > 0 {
-        var g = face_gid(es, face, cp);
+        let g = face_gid(es, face, cp);
         if is_unseen(cp) { a = 0.0; }
         else if g == 0 && cp >= 0x1100 && cp != 0xA0 { a = 1.0; }
         else {
-            if g >= f.nhm { g = f.nhm - 1; }
-            a = (fu16(es, f.hmtx + g * 4) as f64) / f.upem;
+            a = hmtx_adv(es, face, g);
         }
     }
     es.advs.insert(key, a);
     return a;
 }
-// The page's font of a family nearest to a weight and style, or -1.
-fn web_face(es: Es&, family: i64, weight: f64, italic: bool) -> i64 {
-    var best: i64 = -1;
+// Puts the page's fonts of a family that are nearest to a weight and style on
+// es.links, the last declared first.
+fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
     var cost = 1.0e9;
     for i in es.web_fonts.len {
         let w = es.web_fonts[i];
-        if !w.live || w.family != family || w.realm != es.shown { continue; }
-        var c = 0.0;
-        if weight < w.lo || weight > w.hi {
-            // lighter or bolder is first choice by the side of regular
-            let near = if weight < w.lo { w.lo } else { w.hi };
-            c = abs_f(near - weight);
-            if weight >= 400.0 && weight <= 500.0 { if near > 500.0 { c += 2000.0; } else if near < weight { c += 1000.0; } }
-            else if weight < 400.0 { if near > weight { c += 2000.0; } }
-            else if near < weight { c += 2000.0; }
-        }
-        if w.italic != italic { c += 10000.0; }
-        if c <= cost { cost = c; best = w.face; }
+        if w.live && w.family == family && w.realm == es.shown { cost = min(cost, web_cost(w, weight, italic)); }
     }
-    return best;
+    for k in es.web_fonts.len {
+        let w = es.web_fonts[es.web_fonts.len - 1 - k];
+        if !w.live || w.family != family || w.realm != es.shown || web_cost(w, weight, italic) > cost { continue; }
+        var face = -2 - (es.web_fonts.len - 1 - k); // one that's yet to be loaded
+        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic); }
+        es.links.push(FaceLink { face: face, at: w.ranges_at, n: w.ranges_n });
+    }
+}
+fn web_cost(w: const WebFont&, weight: f64, italic: bool) -> f64 {
+    var c = 0.0;
+    if weight < w.lo || weight > w.hi {
+        // lighter or bolder is first choice by the side of regular
+        let near = if weight < w.lo { w.lo } else { w.hi };
+        c = abs_f(near - weight);
+        if weight >= 400.0 && weight <= 500.0 { if near > 500.0 { c += 2000.0; } else if near < weight { c += 1000.0; } }
+        else if weight < 400.0 { if near > weight { c += 2000.0; } }
+        else if near < weight { c += 2000.0; }
+    }
+    if w.italic != italic { c += 10000.0; }
+    return c;
 }
 fn style_face(es: Es&, st: i64) -> i64 {
     let weight = s_num(es, st, X_FONT_WEIGHT, 400.0);
@@ -183,7 +193,7 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
     str_utf8(es, list, text);
     for i in text.len { if text[i] >= 'A' && text[i] <= 'Z' { text[i] = text[i] + 32; } }
     var r: i64 = -1;
-    var web: i64 = -1;
+    let from = es.links.len;
     var i: i64 = 0;
     while i < text.len && r < 0 {
         while i < text.len && (text[i] == ' ' || text[i] == '"' || text[i] == '\'' || text[i] == ',') { i += 1; }
@@ -192,17 +202,16 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
         if e > i {
             var z = e;
             while z > i && text[z - 1] == ' ' { z -= 1; }
-            if web < 0 && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web = web_face(es, name, weight, italic); }
+            if es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
             r = family_word(text[i..e]);
         }
         while e < text.len && text[e] != ',' { e += 1; }
         i = e + 1;
     }
-    if r < 0 { r = 0; if text.len == 0 || web >= 0 { r = 1; } }
+    if r < 0 { r = 1; }
     r = r * 4 + kind;
-    if web < 0 { face_load(es, r); return r; }
-    es.faces[web].back = r;
-    return web;
+    if es.links.len == from { face_load(es, r); return r; }
+    return face_chain(es, from, r);
 }
 const BUILTIN_FACES: i64 = 12;
 // Takes in the font file at es.isrc: its face, or -1.
@@ -233,17 +242,35 @@ fn font_add(es: Es&) -> i64 {
             } else { for j in size { let x = es.isrc[from + j]; es.fdata.push(x); } }
             while es.fdata.len % 4 != 0 { es.fdata.push(0); }
         }
+    } else if src_is(es, 0, "wOF2") {
+        if es.isrc.len < 48 || !font_woff2(es) { es.fdata.resize(at, 0); return -1; }
     } else {
         for x in es.isrc { es.fdata.push(x); }
     }
-    let tag = fu32(es, at);
-    if tag != 0x00010000 && tag != 0x74727565 { return -1; }
+    var dir = at;
+    // the first of a collection
+    if fu32(es, at) == 0x74746366 { dir = at + fu32(es, at + 12); }
+    let tag = fu32(es, dir);
+    if tag != 0x00010000 && tag != 0x74727565 && tag != 0x4f54544f { return -1; }
     let i = es.faces.len;
     es.faces.push(Face {});
-    face_parse(es, i, at);
+    face_parse(es, i, at, dir);
     let f = es.faces[i];
-    if f.glyf == 0 || f.loca == 0 || f.hmtx == 0 || f.upem <= 0.0 || (f.cmap < 0 && f.cmap12 < 0) { return -1; }
-    es.faces[i].back = 4;
+    if f.cff > 0 { if !cff_parse(es, i, f.cff) { return -1; } }
+    else if f.glyf == 0 || f.loca == 0 { return -1; }
+    if f.hmtx == 0 || f.upem <= 0.0 || (f.cmap < 0 && f.cmap12 < 0) { return -1; }
+    if f.gsub > 0 {
+        let n = es.looks.len;
+        find_lookups(es, f.gsub, "ligarligclig", 4, 7);
+        es.faces[i].ligs_at = n;
+        es.faces[i].ligs_n = es.looks.len - n;
+    }
+    if f.gpos > 0 {
+        let n = es.looks.len;
+        find_lookups(es, f.gpos, "kern", 2, 9);
+        es.faces[i].kerns_at = n;
+        es.faces[i].kerns_n = es.looks.len - n;
+    }
     return i;
 }
 fn put_be32(es: Es&, at: i64, v: i64) { for i in 4 { es.fdata[at + i] = ((v >> (24 - i * 8)) & 255) as! u8; } }
@@ -274,31 +301,25 @@ fn font_size(size: f64) -> f64 { return floor(size * 64.0 + 0.001) / 64.0; }
 fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> f64 {
     let size = font_size(size0);
     var w = 0.0;
-    var k: i64 = 0;
-    var prev: i64 = -1;
-    var i: i64 = 0;
-    while i < n {
-        var c = es.ltext[lo + i] as i64;
-        if c >= 0xD800 && c < 0xDC00 && i + 1 < n {
-            c = ((c - 0xD800) << 10) + ((es.ltext[lo + i + 1] as i64) - 0xDC00) + 0x10000;
-            i += 1;
-        }
-        w += char_adv(es, face, c) * size + spacing;
-        let g = face_gid(es, face, c);
-        if prev > 0 { k += kern_of(es, face, prev, g); }
-        prev = g;
-        i += 1;
+    var k = 0.0;
+    var pg: i64 = -1;
+    var pf: i64 = -1;
+    var i = lo;
+    while i < lo + n {
+        let shown, g, used, c = next_glyph(es, face, i, lo + n, spacing == 0.0);
+        w += glyph_adv(es, shown, g, c) * size + spacing;
+        if pg > 0 && pf == shown { k += pair_em(es, shown, pg, g); }
+        pg = g;
+        pf = shown;
+        i += used;
     }
-    if k != 0 { w += (k as f64) * size / es.faces[face].upem; }
-    return w;
+    return w + k * size;
 }
 // How far into its n characters the k-th of a text begins.
 fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i64) -> f64 {
     let w = text_width(es, face, size, spacing, lo, k);
     if k <= 0 || k >= n { return w; }
-    let p = face_gid(es, face, es.ltext[lo + k - 1] as i64);
-    let q = face_gid(es, face, es.ltext[lo + k] as i64);
-    return w + (kern_of(es, face, p, q) as f64) * font_size(size) / es.faces[face].upem;
+    return w + pair_of(es, face, es.ltext[lo + k - 1] as i64, es.ltext[lo + k] as i64) * font_size(size);
 }
 fn kern_of(es: const Es&, face: i64, l: i64, r: i64) -> i64 {
     let v = es.kerns.get((face << 32) | (l << 16) | r);

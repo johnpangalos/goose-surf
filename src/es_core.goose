@@ -309,10 +309,17 @@ struct Face {
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
     avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
+    cff: i64 = 0, cff_chars: i64 = 0, cff_global: i64 = 0, cff_own: i64 = -1, cff_fds: i64 = 0, cff_pick: i64 = 0,
+    chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
+    ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
+    fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
+    wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // a font's other weights
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true }
+struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false }
+// One of a list of faces, and the characters it's for: pairs on es.font_ranges.
+struct FaceLink { face: i64, at: i64, n: i64 }
 // One box of the layout tree. x/y are relative to the parent box's border box
 // (inline-level boxes: to the block container of their lines).
 struct LBox {
@@ -669,6 +676,12 @@ root struct Es {
     kerns: dictionary<i64, i64> = dictionary<i64, i64> {},   // face, left, right glyph -> font units
     face_of: dictionary<i64, i64> = dictionary<i64, i64> {}, // of a font-family list, weight and style
     web_fonts: WebFont[>..] = [],
+    links: FaceLink[>..] = [],
+    font_ranges: i64[>..] = [],
+    shown_by: dictionary<i64, i64> = dictionary<i64, i64> {},
+    insts: dictionary<i64, i64> = dictionary<i64, i64> {},
+    looks: i64[>..] = [],
+    gv_x: f64[>..] = [], gv_y: f64[>..] = [], gv_t: f64[>..] = [],
     // layout
     layout_ver: i64 = -1,
     layout_seq: i64 = 0,        // counts layouts

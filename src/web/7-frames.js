@@ -137,7 +137,7 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
-  images() { K.cssImages(); return K.cssPending; },
+  images() { K.cssImages(true); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },
   frameBox({ key }) { const n = K.frameElement(key); return n && frameBox(n); },
   frameAt({ x, y }) { const n = K.hitTest(x, y), key = K.frameKey(n); return key ? { key, ...frameBox(n) } : null; },

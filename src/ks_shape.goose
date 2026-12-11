@@ -1,0 +1,538 @@
+// Fonts past their outlines: which face of a list shows a character, letters
+// drawn closer together or joined, and weights between those a font has.
+import ks_font;
+import dictionary;
+
+// ------------------------------------------------------------ lists of faces
+// The face that stands for a list: text in it takes each character from the
+// first of es.links[from..] that has it, or else from the face `back`.
+fn face_chain(es: Es&, from: i64, back: i64) -> i64 {
+    let n = es.links.len - from;
+    face_load(es, back);
+    // the one made for such a list before
+    for i in BUILTIN_FACES..es.faces.len {
+        let f = es.faces[i];
+        if f.chain < 0 || f.chain_n != n || f.back != back { continue; }
+        var same = true;
+        for k in n { let a = es.links[f.chain + k]; let b = es.links[from + k]; if a.face != b.face || a.at != b.at || a.n != b.n { same = false; break; } }
+        if same { es.links.resize(from); return i; }
+    }
+    // the first that has the space is what its lines go by
+    var f = es.faces[back];
+    for k in n { let x = es.links[from + k]; if x.face >= 0 && range_has(es, x, 32) { f = es.faces[x.face]; break; } }
+    f.chain = from;
+    f.chain_n = n;
+    f.back = back;
+    es.faces.push(f);
+    return es.faces.len - 1;
+}
+fn range_has(es: const Es&, x: FaceLink, cp: i64) -> bool {
+    if x.n == 0 { return true; }
+    for k in x.n { if cp >= es.font_ranges[x.at + k * 2] && cp <= es.font_ranges[x.at + k * 2 + 1] { return true; } }
+    return false;
+}
+// The face that shows a character.
+fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
+    if face < BUILTIN_FACES { return face; }
+    let f = es.faces[face];
+    if f.chain < 0 { return face; }
+    let key = face * 0x200000 + cp;
+    let hit = es.shown_by.get(key);
+    if hit { return hit; }
+    var to = f.back;
+    var any: i64 = -1;
+    for k in f.chain_n {
+        let x = es.links[f.chain + k];
+        if !range_has(es, x, cp) { continue; }
+        if x.face < 0 { if !is_unseen(cp) { es.web_fonts[-2 - x.face].wanted = true; } continue; }
+        if any < 0 { any = x.face; }
+        if face_gid(es, x.face, cp) != 0 { to = x.face; any = -1; break; }
+    }
+    if any >= 0 && is_unseen(cp) { to = any; }
+    es.shown_by.insert(key, to);
+    return to;
+}
+// What's next of the text es.ltext[at..end]: the face that shows it, its
+// glyph, how much of the text that is, and its first character. `join`:
+// letters may make one shape.
+fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i64, i64 {
+    var c = es.ltext[at] as i64;
+    var used: i64 = 1;
+    if c >= 0xD800 && c < 0xDC00 && at + 1 < end { c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000; used = 2; }
+    let shown = face_for(es, face, c);
+    var g = face_gid(es, shown, c);
+    if join && es.faces[shown].ligs_n > 0 {
+        let to, n = ligature(es, shown, g, face, at + used, end);
+        if n > 0 { return shown, to, used + n, -1; }
+    }
+    return shown, g, used, c;
+}
+// How far a glyph takes the text, in ems; `c` is its character, if it's of one.
+fn glyph_adv(es: Es&, shown: i64, g: i64, c: i64) -> f64 {
+    if c >= 0 { return char_adv(es, shown, c); }
+    let key = shown * 0x200000 + 0x110000 + g;
+    let hit = es.advs.get(key);
+    if hit { return hit; }
+    let a = hmtx_adv(es, shown, g);
+    es.advs.insert(key, a);
+    return a;
+}
+fn hmtx_adv(es: Es&, face: i64, g: i64) -> f64 {
+    let f = es.faces[face];
+    let a = fu16(es, f.hmtx + min(g, f.nhm - 1) * 4) as f64;
+    if f.wght != 0.0 { return (a + r0(var_adv(es, face, g))) / f.upem; }
+    return a / f.upem;
+}
+// How much nearer, in ems, the second of two characters is drawn.
+fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
+    let s = face_for(es, face, a);
+    if face_for(es, face, b) != s { return 0.0; }
+    let l = face_gid(es, s, a);
+    let r = face_gid(es, s, b);
+    return pair_em(es, s, l, r);
+}
+fn pair_em(es: Es&, face: i64, l: i64, r: i64) -> f64 {
+    let f = es.faces[face];
+    if f.kerns_n == 0 { return (kern_of(es, if f.base >= 0 { f.base } else { face }, l, r) as f64) / f.upem; }
+    let key = (face << 32) | (l << 16) | r;
+    let hit = es.kerns.get(key);
+    if hit { return (hit as f64) / f.upem; }
+    var sum: i64 = 0;
+    for k in f.kerns_n { sum += pair_in(es, es.looks[f.kerns_at + k], l, r); }
+    es.kerns.insert(key, sum);
+    return (sum as f64) / f.upem;
+}
+
+// ------------------------------------------------------------ OpenType tables
+// Puts what a table's features have it look up on es.looks: the place of each
+// lookup of kind `want`, or of kind `far`, which says where one is.
+fn find_lookups(es: Es&, tab: i64, tags: const u8[:], want: i64, far: i64) {
+    let from = es.looks.len;
+    let scripts = tab + fu16(es, tab + 4);
+    let feats = tab + fu16(es, tab + 6);
+    let list = tab + fu16(es, tab + 8);
+    var script: i64 = -1;
+    var rank: i64 = 0;
+    for i in fu16(es, scripts) {
+        let t = fu32(es, scripts + 2 + i * 6);
+        let at = scripts + fu16(es, scripts + 2 + i * 6 + 4);
+        let k: i64 = if t == 0x6c61746e { 3 } else if t == 0x44464c54 { 2 } else { 1 };
+        if k > rank { rank = k; script = at; }
+    }
+    if script < 0 { return; }
+    var sys = fu16(es, script);
+    if sys == 0 && fu16(es, script + 2) > 0 { sys = fu16(es, script + 8); }
+    if sys == 0 { return; }
+    sys += script;
+    var uses: i64[>..] = [];
+    for i in fu16(es, sys + 4) {
+        let e = feats + 2 + fu16(es, sys + 6 + i * 2) * 6;
+        var hit = false;
+        for k in tags.len / 4 {
+            var same = true;
+            for j in 4 { if fu8(es, e + j) != (tags[k * 4 + j] as i64) { same = false; } }
+            if same { hit = true; }
+        }
+        if !hit { continue; }
+        let f = feats + fu16(es, e + 4);
+        for j in fu16(es, f + 2) { uses.push(fu16(es, f + 4 + j * 2)); }
+    }
+    // in the order they're in, each once
+    for k in fu16(es, list) {
+        var used = false;
+        for u in uses { if u == k { used = true; } }
+        if !used { continue; }
+        let at = list + fu16(es, list + 2 + k * 2);
+        let kind = fu16(es, at);
+        if kind == far && fu16(es, at + 4) > 0 && fu16(es, at + fu16(es, at + 6) + 2) == want || kind == want { es.looks.push(at); }
+    }
+}
+// A lookup's k-th table.
+fn sub_table(es: const Es&, look: i64, k: i64) -> i64 {
+    let at = look + fu16(es, look + 6 + k * 2);
+    let kind = fu16(es, look);
+    // one that's further off
+    if kind == 9 || kind == 7 { return at + fu32(es, at + 4); }
+    return at;
+}
+fn coverage(es: const Es&, at: i64, g: i64) -> i64 {
+    let n = fu16(es, at + 2);
+    var a: i64 = 0;
+    var z = n;
+    if fu16(es, at) == 1 {
+        while a < z { let m = (a + z) / 2; let v = fu16(es, at + 4 + m * 2); if v == g { return m; } if v < g { a = m + 1; } else { z = m; } }
+        return -1;
+    }
+    while a < z {
+        let m = (a + z) / 2;
+        let e = at + 4 + m * 6;
+        if g < fu16(es, e) { z = m; } else if g > fu16(es, e + 2) { a = m + 1; } else { return fu16(es, e + 4) + g - fu16(es, e); }
+    }
+    return -1;
+}
+fn glyph_class(es: const Es&, at: i64, g: i64) -> i64 {
+    if fu16(es, at) == 1 {
+        let s = fu16(es, at + 2);
+        if g < s || g >= s + fu16(es, at + 4) { return 0; }
+        return fu16(es, at + 6 + (g - s) * 2);
+    }
+    var a: i64 = 0;
+    var z = fu16(es, at + 2);
+    while a < z {
+        let m = (a + z) / 2;
+        let e = at + 4 + m * 6;
+        if g < fu16(es, e) { z = m; } else if g > fu16(es, e + 2) { a = m + 1; } else { return fu16(es, e + 4); }
+    }
+    return 0;
+}
+fn bits_of(v: i64) -> i64 { var n: i64 = 0; for i in 16 { if ((v >> i) & 1) != 0 { n += 1; } } return n; }
+fn pair_in(es: const Es&, look: i64, l: i64, r: i64) -> i64 {
+    for k in fu16(es, look + 4) {
+        let at = sub_table(es, look, k);
+        let c = coverage(es, at + fu16(es, at + 2), l);
+        if c < 0 { continue; }
+        let v1 = fu16(es, at + 4);
+        let v2 = fu16(es, at + 6);
+        let size = (bits_of(v1) + bits_of(v2)) * 2;
+        let skip = bits_of(v1 & 3) * 2;
+        if fu16(es, at) == 1 {
+            let set = at + fu16(es, at + 10 + c * 2);
+            var a: i64 = 0;
+            var z = fu16(es, set);
+            while a < z {
+                let m = (a + z) / 2;
+                let e = set + 2 + m * (2 + size);
+                let x = fu16(es, e);
+                if x == r { if (v1 & 4) == 0 { return 0; } return fi16(es, e + 2 + skip); }
+                if x < r { a = m + 1; } else { z = m; }
+            }
+            continue;
+        }
+        let c1 = glyph_class(es, at + fu16(es, at + 8), l);
+        let c2 = glyph_class(es, at + fu16(es, at + 10), r);
+        if c1 >= fu16(es, at + 12) || c2 >= fu16(es, at + 14) { continue; }
+        if (v1 & 4) == 0 { return 0; }
+        return fi16(es, at + 16 + (c1 * fu16(es, at + 14) + c2) * size + skip);
+    }
+    return 0;
+}
+// What a glyph and the text after it join into: the glyph and how much more
+// of the text it takes, or nothing.
+fn ligature(es: Es&, shown: i64, g: i64, face: i64, at: i64, end: i64) -> i64, i64 {
+    let f = es.faces[shown];
+    for q in f.ligs_n {
+        let look = es.looks[f.ligs_at + q];
+        for k in fu16(es, look + 4) {
+            let sub = sub_table(es, look, k);
+            let c = coverage(es, sub + fu16(es, sub + 2), g);
+            if c < 0 { continue; }
+            let set = sub + fu16(es, sub + 6 + c * 2);
+            for i in fu16(es, set) {
+                let lig = set + fu16(es, set + 2 + i * 2);
+                let n = fu16(es, lig + 2) - 1;
+                if n < 1 || at + n > end { continue; }
+                var same = true;
+                for j in n {
+                    let u = es.ltext[at + j] as i64;
+                    if u >= 0xD800 && u < 0xE000 || face_for(es, face, u) != shown || face_gid(es, shown, u) != fu16(es, lig + 4 + j * 2) { same = false; break; }
+                }
+                if same { return fu16(es, lig), n; }
+            }
+        }
+    }
+    return 0, 0;
+}
+
+// ------------------------------------------------------------ weights in between
+// A face as a style has it: at a weight, when it's one that varies, and made
+// heavier or leaning when it's not what was asked for.
+fn face_styled(es: Es&, face: i64, lo: f64, hi: f64, weight: f64, italic: bool, leans: bool) -> i64 {
+    var f = es.faces[face];
+    let w = max(lo, min(hi, weight));
+    var z = 0.0;
+    if f.fvar > 0 { z = var_place(es, face, w); }
+    let bold = weight >= 600.0 && hi < 600.0;
+    let slant = italic && !leans;
+    if z == 0.0 && !bold && !slant { return face; }
+    let key = ((face << 24) | (((z + 2.0) * 16384.0) as! i64) << 2) | (bold as i64 * 2) | (slant as i64);
+    let hit = es.insts.get(key);
+    if hit { return hit; }
+    f.wght = z;
+    f.bold = bold;
+    f.slant = slant;
+    if f.base < 0 { f.base = face; }
+    es.faces.push(f);
+    es.insts.insert(key, es.faces.len - 1);
+    return es.faces.len - 1;
+}
+fn fixed(es: const Es&, at: i64) -> f64 { return (fi16(es, at) as f64) + (fu16(es, at + 2) as f64) / 65536.0; }
+fn f2d14(es: const Es&, at: i64) -> f64 { return (fi16(es, at) as f64) / 16384.0; }
+// Where a weight is between the least and most a font goes to: -1 to 1.
+fn var_place(es: Es&, face: i64, w: f64) -> f64 {
+    let at = es.faces[face].fvar;
+    let axes = at + fu16(es, at + 4);
+    let size = fu16(es, at + 10);
+    for i in fu16(es, at + 8) {
+        let e = axes + i * size;
+        if fu32(es, e) != 0x77676874 { continue; }
+        es.faces[face].axis = i;
+        let lo = fixed(es, e + 4);
+        let mid = fixed(es, e + 8);
+        let hi = fixed(es, e + 12);
+        let x = max(lo, min(hi, w));
+        var z = 0.0;
+        if x < mid && mid > lo { z = (x - mid) / (mid - lo); } else if x > mid && hi > mid { z = (x - mid) / (hi - mid); }
+        let av = es.faces[face].avar;
+        if av > 0 && i < fu16(es, av + 6) {
+            var p = av + 8;
+            for k in i { p += 2 + fu16(es, p) * 4; }
+            let n = fu16(es, p);
+            for k in 1..max(n, 1) {
+                let x0 = f2d14(es, p + 2 + (k - 1) * 4); let x1 = f2d14(es, p + 2 + k * 4);
+                if z < x0 || z > x1 || x1 <= x0 { continue; }
+                let y0 = f2d14(es, p + 4 + (k - 1) * 4); let y1 = f2d14(es, p + 4 + k * 4);
+                z = y0 + (y1 - y0) * (z - x0) / (x1 - x0);
+                break;
+            }
+        }
+        return z;
+    }
+    return 0.0;
+}
+// How much of what's meant for a place along an axis counts at another.
+fn var_part(v: f64, lo: f64, peak: f64, hi: f64) -> f64 {
+    if peak == 0.0 || v == peak { return 1.0; }
+    if v <= lo || v >= hi { return 0.0; }
+    if v < peak { return (v - lo) / (peak - lo); }
+    return (hi - v) / (hi - peak);
+}
+fn var_adv(es: Es&, face: i64, g: i64) -> f64 {
+    let f = es.faces[face];
+    if f.hvar <= 0 {
+        if f.gvar <= 0 { return 0.0; }
+        let n = glyph_points(es, face, g);
+        if !glyph_vary(es, face, g, n, 0) { return 0.0; }
+        return es.gv_x[n + 1] - es.gv_x[n];
+    }
+    let store = f.hvar + fu32(es, f.hvar + 4);
+    let map = fu32(es, f.hvar + 8);
+    var outer: i64 = 0;
+    var inner = g;
+    if map > 0 {
+        let m = f.hvar + map;
+        let ef = fu8(es, m + 1);
+        var n = fu16(es, m + 2);
+        var at = m + 4;
+        if fu8(es, m) == 1 { n = fu32(es, m + 2); at = m + 6; }
+        if n == 0 { return 0.0; }
+        let k = min(g, n - 1);
+        let size = ((ef >> 4) & 3) + 1;
+        var v: i64 = 0;
+        for j in size { v = v * 256 + fu8(es, at + k * size + j); }
+        let bits = (ef & 15) + 1;
+        outer = v >> bits;
+        inner = v & ((1 << bits) - 1);
+    }
+    if outer >= fu16(es, store + 6) { return 0.0; }
+    let data = store + fu32(es, store + 8 + outer * 4);
+    let regions = store + fu32(es, store + 2);
+    let axes = fu16(es, regions);
+    let words0 = fu16(es, data + 2);
+    let long = (words0 & 0x8000) != 0;
+    let words = words0 & 0x7FFF;
+    let count = fu16(es, data + 4);
+    if inner >= fu16(es, data) { return 0.0; }
+    let unit: i64 = if long { 2 } else { 1 };
+    let row = words * unit * 2 + (count - words) * unit;
+    var p = data + 6 + count * 2 + inner * row;
+    var sum = 0.0;
+    for k in count {
+        var d = 0.0;
+        if k < words {
+            if long { d = ((fi16(es, p) * 65536) + fu16(es, p + 2)) as f64; p += 4; } else { d = fi16(es, p) as f64; p += 2; }
+        }
+        else if long { d = fi16(es, p) as f64; p += 2; }
+        else { d = fi8(es, p) as f64; p += 1; }
+        if d == 0.0 { continue; }
+        let r = regions + 4 + fu16(es, data + 6 + k * 2) * axes * 6;
+        var part = 1.0;
+        for a in axes { part *= var_part(if a == f.axis { f.wght } else { 0.0 }, f2d14(es, r + a * 6), f2d14(es, r + a * 6 + 2), f2d14(es, r + a * 6 + 4)); }
+        sum += d * part;
+    }
+    return sum;
+}
+// How many points a glyph has, or parts.
+fn glyph_points(es: const Es&, face: i64, g: i64) -> i64 {
+    let at = glyph_at(es, face, g);
+    if at < 0 { return 0; }
+    let nc = fi16(es, at);
+    if nc > 0 { return fu16(es, at + 10 + (nc - 1) * 2) + 1; }
+    if nc == 0 { return 0; }
+    var p = at + 10;
+    var n: i64 = 0;
+    loop {
+        let fl = fu16(es, p);
+        n += 1;
+        p += if (fl & 1) != 0 { 8 } else { 6 };
+        if (fl & 8) != 0 { p += 2; } else if (fl & 64) != 0 { p += 4; } else if (fl & 128) != 0 { p += 8; }
+        if (fl & 32) == 0 || n > 200 { break; }
+    }
+    return n;
+}
+fn glyph_at(es: const Es&, face: i64, g: i64) -> i64 {
+    let f = es.faces[face];
+    if g >= f.nglyphs { return -1; }
+    var o0: i64 = 0;
+    var o1: i64 = 0;
+    if f.long_loca { o0 = fu32(es, f.loca + g * 4); o1 = fu32(es, f.loca + g * 4 + 4); }
+    else { o0 = fu16(es, f.loca + g * 2) * 2; o1 = fu16(es, f.loca + g * 2 + 2) * 2; }
+    if o1 <= o0 { return -1; }
+    return f.glyf + o0;
+}
+// How far the weight a face is at moves each of a glyph's n points and the
+// four after those that hold its edges: es.gv_x and es.gv_y. `ends`, where its
+// contours' last points are told, has points left unsaid go with those beside
+// them, as es.gl_x and es.gl_y have them.
+fn glyph_vary(es: Es&, face: i64, g: i64, n: i64, ends: i64) -> bool {
+    let f = es.faces[face];
+    let np = n + 4;
+    es.gv_x.clear(); es.gv_y.clear();
+    es.gv_x.resize(np, 0.0); es.gv_y.resize(np, 0.0);
+    let t = f.gvar;
+    if t <= 0 || g >= fu16(es, t + 12) { return false; }
+    let axes = fu16(es, t + 4);
+    let shared = t + fu32(es, t + 8);
+    let long = (fu16(es, t + 14) & 1) != 0;
+    let base = t + fu32(es, t + 16);
+    var o0: i64 = 0;
+    var o1: i64 = 0;
+    if long { o0 = fu32(es, t + 20 + g * 4); o1 = fu32(es, t + 24 + g * 4); } else { o0 = fu16(es, t + 20 + g * 2) * 2; o1 = fu16(es, t + 22 + g * 2) * 2; }
+    if o1 <= o0 { return false; }
+    let d = base + o0;
+    let count = fu16(es, d);
+    var data = d + fu16(es, d + 2);
+    var h = d + 4;
+    var common: i64[>..] = [];
+    var all = true;   // the points in common are all of them
+    if (count & 0x8000) != 0 { let to, whole = var_points(es, data, common); data = to; all = whole; }
+    var own: i64[>..] = [];
+    var dx: f64[>..] = [];
+    var dy: f64[>..] = [];
+    for k in count & 0xFFF {
+        let size = fu16(es, h);
+        let ti = fu16(es, h + 2);
+        h += 4;
+        var peak = shared + (ti & 0xFFF) * axes * 2;
+        if (ti & 0x8000) != 0 { peak = h; h += axes * 2; }
+        let between = (ti & 0x4000) != 0;
+        let mid = h;
+        if between { h += axes * 4; }
+        var part = 1.0;
+        for a in axes {
+            let pk = f2d14(es, peak + a * 2);
+            let v = if a == f.axis { f.wght } else { 0.0 };
+            var lo = min(pk, 0.0);
+            var hi = max(pk, 0.0);
+            if between { lo = f2d14(es, mid + a * 2); hi = f2d14(es, mid + axes * 2 + a * 2); }
+            part *= var_part(v, lo, pk, hi);
+        }
+        let next = data + size;
+        if part != 0.0 {
+            var p = data;
+            var every = all;
+            own.clear();
+            if (ti & 0x2000) != 0 { let to, whole = var_points(es, p, own); p = to; every = whole; }
+            else { for x in common { own.push(x); } }
+            let m = if every { np } else { own.len };
+            dx.clear(); dy.clear();
+            p = var_deltas(es, p, m, dx);
+            p = var_deltas(es, p, m, dy);
+            if every { for i in np { es.gv_x[i] += dx[i] * part; es.gv_y[i] += dy[i] * part; } }
+            else { vary_some(es, own, dx, dy, part, n, ends); }
+        }
+        data = next;
+    }
+    return true;
+}
+// Some points' moves, and what they come to for the rest.
+fn vary_some(es: Es&, own: const i64[:], dx: const f64[:], dy: const f64[:], part: f64, n: i64, ends: i64) {
+    let np = n + 4;
+    es.gv_t.clear();
+    es.gv_t.resize(np * 3, 0.0);   // whether it's told, and how far
+    for i in own.len {
+        let p = own[i];
+        if p >= np { continue; }
+        es.gv_t[p * 3] = 1.0; es.gv_t[p * 3 + 1] = dx[i]; es.gv_t[p * 3 + 2] = dy[i];
+    }
+    if ends > 0 {
+        var s: i64 = 0;
+        var c: i64 = 0;
+        while s < n {
+            let e = fu16(es, ends + c * 2);
+            c += 1;
+            if e < s || e >= n { break; }
+            var first: i64 = -1;
+            for i in s..(e + 1) { if es.gv_t[i * 3] == 1.0 { first = i; break; } }
+            if first >= 0 {
+                var a = first;
+                var i = first;
+                loop {
+                    // the next that's told, around the contour
+                    var z = if a == e { s } else { a + 1 };
+                    while es.gv_t[z * 3] != 1.0 { z = if z == e { s } else { z + 1 }; }
+                    i = if a == e { s } else { a + 1 };
+                    while i != z {
+                        let mx = vary_between(es.gl_x[i], es.gl_x[a], es.gl_x[z], es.gv_t[a * 3 + 1], es.gv_t[z * 3 + 1]);
+                        let my = vary_between(es.gl_y[i], es.gl_y[a], es.gl_y[z], es.gv_t[a * 3 + 2], es.gv_t[z * 3 + 2]);
+                        es.gv_t[i * 3 + 1] = mx; es.gv_t[i * 3 + 2] = my;
+                        i = if i == e { s } else { i + 1 };
+                    }
+                    a = z;
+                    if a == first { break; }
+                }
+            }
+            s = e + 1;
+        }
+    }
+    for i in np { es.gv_x[i] += es.gv_t[i * 3 + 1] * part; es.gv_y[i] += es.gv_t[i * 3 + 2] * part; }
+}
+fn vary_between(x: f64, a: f64, z: f64, da: f64, dz: f64) -> f64 {
+    if a == z { if da == dz { return da; } return 0.0; }
+    var lo = a; var hi = z; var dl = da; var dh = dz;
+    if a > z { lo = z; hi = a; dl = dz; dh = da; }
+    if x <= lo { return dl; }
+    if x >= hi { return dh; }
+    return dl + (dh - dl) * (x - lo) / (hi - lo);
+}
+// The points told at `at`; false with where they end when it's all of them.
+fn var_points(es: Es&, at: i64, out: i64[>..]&) -> i64, bool {
+    var p = at;
+    var n = fu8(es, p);
+    p += 1;
+    if n == 0 { return p, true; }
+    if n >= 128 { n = (n & 127) * 256 + fu8(es, p); p += 1; }
+    var v: i64 = 0;
+    while out.len < n && p < es.fdata.len {
+        let c = fu8(es, p);
+        p += 1;
+        for i in (c & 127) + 1 {
+            if (c & 128) != 0 { v += fu16(es, p); p += 2; } else { v += fu8(es, p); p += 1; }
+            if out.len < n { out.push(v); }
+        }
+    }
+    return p, false;
+}
+fn var_deltas(es: Es&, at: i64, n: i64, out: f64[>..]&) -> i64 {
+    var p = at;
+    while out.len < n && p < es.fdata.len {
+        let c = fu8(es, p);
+        p += 1;
+        for i in (c & 63) + 1 {
+            var v = 0.0;
+            if (c & 128) == 0 { if (c & 64) != 0 { v = fi16(es, p) as f64; p += 2; } else { v = fi8(es, p) as f64; p += 1; } }
+            if out.len < n { out.push(v); }
+        }
+    }
+    while out.len < n { out.push(0.0); }
+    return p;
+}

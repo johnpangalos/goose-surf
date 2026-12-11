@@ -417,7 +417,8 @@ const drawingOf = (url, r) => {
 };
 // Fetches the images the styles ask for.
 K.cssPending = 0;
-K.cssImages = () => {
+K.cssImages = now => {
+  K.fontsNow(now);
   for (const [i, raw] of $.imageWants()) {
     const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
     let url;
@@ -733,7 +734,7 @@ K.settle = first => {
   if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
     K.loadedSoon = true;
     setTimeout(() => {
-      if (!K.loaded) K.cssImages();
+      if (!K.loaded) K.cssImages(true);
       if (K.pending > 0) { K.loadedSoon = false; return; }
       K.loaded = true;
       K.times.domComplete = K.now(); setReady('complete');

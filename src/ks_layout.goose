@@ -1,6 +1,7 @@
 // Layout: the box tree, then block, inline, flex, grid, table and positioned
 // layout. Everything is recomputed when the DOM version changes.
 import ks_font;
+import ks_woff2;
 import ks_css;
 import ks_web;
 import ks_grid;
@@ -1620,13 +1621,11 @@ fn kern_items(es: Es&, mark: i64) {
                 let sw = es.boxes[was.box].st;
                 let face = style_face(es, st);
                 if st == sw || face == style_face(es, sw) && s_fs(es, st) == s_fs(es, sw) {
-                    let l = face_gid(es, face, es.ltext[was.s + was.n - 1] as i64);
-                    let r = face_gid(es, face, es.ltext[it.s] as i64);
-                    let k = kern_of(es, face, l, r);
+                    let k = pair_of(es, face, es.ltext[was.s + was.n - 1] as i64, es.ltext[it.s] as i64);
                     // with a space the space takes it, which goes at the end of a line
                     var to = last;
                     if it.k == IT_SPACE { to = j; }
-                    if k != 0 { es.items[to].w += (k as f64) * font_size(s_fs(es, st)) / es.faces[face].upem; }
+                    if k != 0.0 { es.items[to].w += k * font_size(s_fs(es, st)); }
                 }
             }
             last = -1;
@@ -1699,7 +1698,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 continue;
             }
             if it.k == IT_ABS { var at = x0 + l + x; if is_rtl(es, b) { at = x0 + r - x; } es.boxes[it.box].sux = at; es.boxes[it.box].suy = y0 + y; i += 1; continue; }
-            if it.k == IT_BR { i += 1; forced = true; break; }
+            if it.k == IT_BR { i += 1; forced = true; while i < end && es.items[i].k == IT_CLOSE { i += 1; } break; }
             if it.k == IT_ATOM && it.wrap && content { bp = i; }
             if it.tab > 0.0 {
                 // on to the next stop, half a space away at least
@@ -1774,6 +1773,26 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 }
                 // a space that nothing comes after hangs
                 if it.k == IT_WORD || it.k == IT_ATOM { a = max(a, sp_a); d = max(d, sp_d); }
+            }
+            if it.k == IT_WORD && es.links.len > 0 {
+                // the other fonts its characters come from
+                let st = es.boxes[it.box].st;
+                let f = style_face(es, st);
+                if f >= BUILTIN_FACES && es.faces[f].chain >= 0 && s_kw(es, st, X_LINE_HEIGHT) == W_NORMAL {
+                    let size = s_fs(es, st);
+                    var was = f;
+                    for u in it.s..(it.s + it.n) {
+                        let x = face_for(es, f, es.ltext[u] as i64);
+                        if x == was { continue; }
+                        was = x;
+                        let ua = face_asc(es, x, size);
+                        let ud = face_desc(es, x, size);
+                        let gap = face_gap(es, x, size);
+                        let up = ua + floor(gap / 2.0);
+                        a = max(a, up - shift);
+                        d = max(d, ua + ud + gap - up + shift);
+                    }
+                }
             }
             if it.k == IT_OPEN {
                 let s2 = shift + inl_shift(es, it.box);

@@ -662,17 +662,18 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     let s = es.strs[text];
     var pen = 0.0;
     var prev: i64 = -1;
+    var pf: i64 = -1;
+    let lo = es.ltext.len;
+    for j in s.len { es.ltext.push(es.units[s.start + j]); }
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     var i: i64 = 0;
     while i < s.len {
-        var c = es.units[s.start + i] as i64;
-        if c >= 0xD800 && c < 0xDC00 && i + 1 < s.len { c = ((c - 0xD800) << 10) + ((es.units[s.start + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
-        i += 1;
-        let shown = face_for(es, face, c);
-        let g = face_gid(es, shown, c);
+        let shown, g, used, c = next_glyph(es, face, lo + i, lo + s.len, sp == 0.0);
+        i += used;
         let k = size / es.faces[shown].upem;
-        if prev >= 0 { pen += (kern_of(es, shown, prev, g) as f64) * k; }
+        if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * size; }
         prev = g;
+        pf = shown;
         es.segs.clear();
         if g != 0 && c != 32 {
             if mn == 6 {
@@ -693,9 +694,10 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
                 while j < es.segs.len { x0 = min(x0, es.segs[j]); x1 = max(x1, es.segs[j]); y0 = min(y0, es.segs[j + 1]); y1 = max(y1, es.segs[j + 1]); j += 2; }
             }
         }
-        pen += char_adv(es, shown, c) * size + sp;
+        pen += glyph_adv(es, shown, g, c) * size + sp;
         if c == 32 { pen += wsp; }
     }
+    es.ltext.resize(lo);
     if mn == 6 { return l; }
     if x1 < x0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
     let f = es.faces[face];

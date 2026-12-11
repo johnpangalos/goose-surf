@@ -14,9 +14,16 @@ struct Shape {
 // ------------------------------------------------------------------ glyphs
 // Outline of glyph g as line segments in font units, through the transform
 // (a b c d e f), appended to es.segs.
+// How far a part of a glyph made of others moves at the face's weight.
+fn part_moved(es: Es&, face: i64, g: i64, part: i64) -> f64, f64 {
+    let n = glyph_points(es, face, g);
+    if part >= n || !glyph_vary(es, face, g, n, 0) { return 0.0, 0.0; }
+    return es.gv_x[part], es.gv_y[part];
+}
 recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, depth: i64) {
     let fc = es.faces[face];
     if g >= fc.nglyphs || depth > 5 { return; }
+    if fc.cff > 0 { cff_outline(es, face, g, a, b, c, d, e, f); return; }
     var o0: i64 = 0;
     var o1: i64 = 0;
     if fc.long_loca { o0 = fu32(es, fc.loca + g * 4); o1 = fu32(es, fc.loca + g * 4 + 4); }
@@ -26,6 +33,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
     let nc = fi16(es, at);
     var p = at + 10;
     if nc < 0 {
+        var part: i64 = 0;
         loop {
             let fl = fu16(es, p);
             let sub = fu16(es, p + 2);
@@ -35,6 +43,12 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
             if (fl & 1) != 0 { dx = fi16(es, p) as f64; dy = fi16(es, p + 2) as f64; p += 4; }
             else { dx = fi8(es, p) as f64; dy = fi8(es, p + 1) as f64; p += 2; }
             if (fl & 2) == 0 { dx = 0.0; dy = 0.0; }
+            if (fl & 2) != 0 && fc.wght != 0.0 {
+                let vx, vy = part_moved(es, face, g, part);
+                dx += vx;
+                dy += vy;
+            }
+            part += 1;
             var ma = 1.0; var mb = 0.0; var mc = 0.0; var md = 1.0;
             if (fl & 8) != 0 { ma = (fi16(es, p) as f64) / 16384.0; md = ma; p += 2; }
             else if (fl & 64) != 0 { ma = (fi16(es, p) as f64) / 16384.0; md = (fi16(es, p + 2) as f64) / 16384.0; p += 4; }
@@ -72,6 +86,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
         else if (fl & 32) == 0 { v += fi16(es, p); p += 2; }
         es.gl_y.push(v as f64);
     }
+    if fc.wght != 0.0 && glyph_vary(es, face, g, np, ends) { for i in np { let vx = es.gv_x[i]; let vy = es.gv_y[i]; es.gl_x[i] += vx; es.gl_y[i] += vy; } }
     for i in np { let x = es.gl_x[i]; let y = es.gl_y[i]; es.gl_x[i] = a * x + c * y + e; es.gl_y[i] = b * x + d * y + f; }
     var s: i64 = 0;
     for k in nc {
@@ -174,12 +189,49 @@ fn acc_line(es: Es&, w: i64, h: i64, x0: f64, y0: f64, x1: f64, y1: f64) {
     }
 }
 // Coverage image of glyph g at `size` pixels, shifted right by sub/4 pixel.
+// Makes the shapes in es.segs, each a run of lines that meet, heavier.
+fn segs_bolder(es: Es&, by: f64) {
+    let n = es.segs.len / 4;
+    var turn = 0.0;
+    for i in n { turn += es.segs[i * 4] * es.segs[i * 4 + 3] - es.segs[i * 4 + 2] * es.segs[i * 4 + 1]; }
+    var half = by / 2.0;
+    if turn > 0.0 { half = -half; }
+    var out: f64[>..] = [];
+    var s: i64 = 0;
+    while s < n {
+        var e = s;
+        while e + 1 < n && es.segs[e * 4 + 2] == es.segs[e * 4 + 4] && es.segs[e * 4 + 3] == es.segs[e * 4 + 5] { e += 1; }
+        let m = e - s + 1;
+        out.clear();
+        for k in m {
+            let i = s + k;
+            let h = s + (k + m - 1) % m;
+            let ax = es.segs[h * 4 + 2] - es.segs[h * 4]; let ay = es.segs[h * 4 + 3] - es.segs[h * 4 + 1];
+            let bx = es.segs[i * 4 + 2] - es.segs[i * 4]; let by = es.segs[i * 4 + 3] - es.segs[i * 4 + 1];
+            let al = max(0.0001, sqrt(ax * ax + ay * ay)); let bl = max(0.0001, sqrt(bx * bx + by * by));
+            // out along what both sides face
+            var nx = -(ay / al + by / bl); var ny = ax / al + bx / bl;
+            let q = nx * nx + ny * ny;
+            if q > 0.1 { nx = nx * 2.0 / q; ny = ny * 2.0 / q; }
+            out.push(es.segs[i * 4] + nx * half);
+            out.push(es.segs[i * 4 + 1] + ny * half);
+        }
+        for k in m {
+            let i = s + k;
+            let z = (k + 1) % m;
+            es.segs[i * 4] = out[k * 2]; es.segs[i * 4 + 1] = out[k * 2 + 1];
+            es.segs[i * 4 + 2] = out[z * 2]; es.segs[i * 4 + 3] = out[z * 2 + 1];
+        }
+        s = e + 1;
+    }
+}
 fn glyph_image(es: Es&, face: i64, g: i64, size: f64, sub: i64) -> i64 {
     let key = (((face * 65536 + g) * 4 + sub) << 20) | ((size * 16.0) as! i64);
     let hit = es.gcache.get(key);
     if hit { return hit; }
     es.segs.clear();
-    glyph_outline(es, face, g, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0);
+    glyph_outline(es, face, g, 1.0, 0.0, if es.faces[face].slant { 0.25 } else { 0.0 }, 1.0, 0.0, 0.0, 0);
+    if es.faces[face].bold { segs_bolder(es, es.faces[face].upem / 28.0); }
     let id = es.gimgs.len;
     es.gcache.insert(key, id);
     if es.segs.len == 0 { es.gimgs.push(GImg { at: 0, w: 0, h: 0, left: 0, top: 0 }); return id; }
@@ -410,17 +462,16 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
     let by = r0(dev_y(es, y)) as! i64;
     var pen = x;
     var prev: i64 = -1;
+    var pf: i64 = -1;
     var i: i64 = 0;
     while i < n {
-        var c = es.ltext[lo + i] as i64;
-        if c >= 0xD800 && c < 0xDC00 && i + 1 < n { c = ((c - 0xD800) << 10) + ((es.ltext[lo + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
-        i += 1;
-        let shown = face_for(es, face, c);
-        let g = face_gid(es, shown, c);
-        if prev >= 0 { pen += (kern_of(es, face, prev, g) as f64) * fs / es.faces[face].upem; }
+        let shown, g, used, c = next_glyph(es, face, lo + i, lo + n, sp == 0.0);
+        i += used;
+        if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * fs; }
         prev = g;
+        pf = shown;
         let dx = dev_x(es, pen);
-        pen += char_adv(es, shown, c) * fs + sp;
+        pen += glyph_adv(es, shown, g, c) * fs + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
@@ -1300,17 +1351,16 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
     var pen = x;
     var prev: i64 = -1;
+    var pf: i64 = -1;
     var i: i64 = 0;
     while i < f.n {
-        var c = es.ltext[f.s + i] as i64;
-        if c >= 0xD800 && c < 0xDC00 && i + 1 < f.n { c = ((c - 0xD800) << 10) + ((es.ltext[f.s + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
-        i += 1;
-        let shown = face_for(es, face, c);
-        let g = face_gid(es, shown, c);
-        if prev >= 0 { pen += (kern_of(es, face, prev, g) as f64) * fs / es.faces[face].upem; }
+        let shown, g, used, c = next_glyph(es, face, f.s + i, f.s + f.n, sp == 0.0);
+        i += used;
+        if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * fs; }
         prev = g;
+        pf = shown;
         let dx = dev_x(es, pen);
-        pen += char_adv(es, shown, c) * fs + sp;
+        pen += glyph_adv(es, shown, g, c) * fs + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
         es.segs.clear();

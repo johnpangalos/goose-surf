@@ -59,9 +59,17 @@ fn source_is(es: Es&, url: Val, line: Val) {
     if line.k == VK_NUM { es.src_line = line.n as! i64; }
 }
 fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
+fn font_from(es: Es&, t: i64) -> i64 {
+    let s = es.strs[t];
+    es.isrc.clear();
+    for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
+    let face = font_add(es);
+    es.isrc.clear();
+    return face;
+}
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1567;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1567 || id == 1575;
 }
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
@@ -139,6 +147,8 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "addFont", 1520);
     web_fn(es, o, "dropFont", 1521);
     web_fn(es, o, "useFont", 1522);
+    web_fn(es, o, "fontGot", 1574);
+    web_fn(es, o, "fontWants", 1575);
     web_fn(es, o, "bitmap", 1530);
     web_fn(es, o, "draw", 1531);
     web_fn(es, o, "strokePath", 1532);
@@ -482,25 +492,57 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
     }
     if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
-    if id == 1520 { // addFont(bytes, family, lowest weight, highest, italic): its number or null
-        let t = web_str(es, a0);
-        let s = es.strs[t];
-        es.isrc.clear();
-        for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
-        let face = font_add(es);
-        es.isrc.clear();
-        if face < 0 { return v_null(), true; }
+    if id == 1574 { // fontGot(number, bytes): the file of a font that had none yet; false if it can't be read
+        let t = web_str(es, arg(es, ab, argc, 1));
+        let face = font_from(es, t);
+        if face < 0 { return v_bool(false), true; }
+        es.web_fonts[a0.n as! i64].face = face;
+        fonts_changed(es);
+        return v_bool(true), true;
+    }
+    if id == 1575 { // fontWants(whether to lay out first): the numbers of fonts without a file that text goes by
+        if truthy(es, a0) { layout_update(es); }
+        let l = array_new(es);
+        for i in es.web_fonts.len {
+            let w = es.web_fonts[i];
+            if w.live && w.wanted && w.face < 0 && w.realm == realm_now(es) { es.web_fonts[i].wanted = false; el_push(es, l, v_int(i)); }
+        }
+        return v_obj(l), true;
+    }
+    if id == 1520 { // addFont(bytes or null, family, lowest weight, highest, italic, characters): its number or null
+        var face: i64 = -1;
+        if a0.k != VK_NULL {
+            let t = web_str(es, a0);
+            face = font_from(es, t);
+            if face < 0 { return v_null(), true; }
+        }
         let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
         let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
-        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es) });
+        let at = es.font_ranges.len;
+        let which = web_str(es, arg(es, ab, argc, 5));
+        let z = es.strs[which];
+        var num: i64 = -1;
+        for i in z.len + 1 {
+            let c = if i < z.len { es.units[z.start + i] as i64 } else { 32 };
+            if c >= '0' && c <= '9' { num = max(num, 0) * 10 + c - '0'; } else if num >= 0 { es.font_ranges.push(num); num = -1; }
+        }
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2 });
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }
-    if id == 1522 { // useFont(number, family, lowest weight, highest, italic): a font again, under another number
+    if id == 1522 { // useFont(number, family, lowest weight, highest, italic, characters): a font again, under another number
         let face = es.web_fonts[a0.n as! i64].face;
         let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
         let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
-        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es) });
+        let at = es.font_ranges.len;
+        let which = web_str(es, arg(es, ab, argc, 5));
+        let z = es.strs[which];
+        var num: i64 = -1;
+        for i in z.len + 1 {
+            let c = if i < z.len { es.units[z.start + i] as i64 } else { 32 };
+            if c >= '0' && c <= '9' { num = max(num, 0) * 10 + c - '0'; } else if num >= 0 { es.font_ranges.push(num); num = -1; }
+        }
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2 });
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }
