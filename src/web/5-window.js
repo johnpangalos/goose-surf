@@ -356,6 +356,7 @@ expose('history', Object.create(History.prototype));
 K.sheets = 0; // stylesheets scripts wait for
 K.link = (n, parsed) => {
   if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.attr(n, 'disabled') !== null) return;
+
   const h = $.attr(n, 'href');
   if (!h || !$.connected(n) || n[LINKED] === h) return;
   hide(n, LINKED, h);
@@ -367,7 +368,8 @@ K.link = (n, parsed) => {
   loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
     const ok = !r.error && r.status < 400;
     const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
-    if (!ok) { end(); return; }
+    if (r.error) { end(); return; }
+    if (!ok) { giveText(n, ''); end(); return; }
     const got = hide(n, IMPORTS, new Map());
     withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); end(); }, got);
   });

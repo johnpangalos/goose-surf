@@ -56,12 +56,13 @@ fn face_parse(es: Es&, i: i64, at: i64) {
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x4f532f32 {  // OS/2
-            if fu16(es, off) >= 2 { f.xh = fi16(es, off + 86) as f64; }
+            if fu16(es, off) >= 2 { f.xh = fi16(es, off + 86) as f64; f.cap = fi16(es, off + 88) as f64; }
             if fu16(es, off) >= 4 && (fu16(es, off + 62) & 0x80) != 0 { typo = off + 68; }
         }
     }
     if typo >= 0 { f.asc = fi16(es, typo) as f64; f.desc = -(fi16(es, typo + 2) as f64); f.gap = fi16(es, typo + 4) as f64; }
     if f.xh == 0.0 { f.xh = f.upem * 0.519; }
+    if f.cap == 0.0 { f.cap = f.upem * 0.7; }
     es.faces[i] = f;
 }
 fn face_gid(es: Es&, face: i64, cp: i64) -> i64 {
@@ -161,7 +162,7 @@ fn web_face(es: Es&, family: i64, weight: f64, italic: bool) -> i64 {
 fn style_face(es: Es&, st: i64) -> i64 {
     let weight = s_num(es, st, X_FONT_WEIGHT, 400.0);
     let it = s_kw(es, st, X_FONT_STYLE);
-    let italic = it == W_ITALIC || it == W_OBLIQUE;
+    let italic = it == W_ITALIC || it == W_OBLIQUE || sv(es, st, X_FONT_STYLE).k == CV_STR;
     var kind: i64 = 0;
     if weight >= 600.0 { kind = 1; }
     if italic { kind += 2; }
@@ -254,6 +255,7 @@ fn has_sub(b: const u8[:], s: const u8[:]) -> bool {
     return false;
 }
 fn family_word(w: const u8[:]) -> i64 {
+    if w.len > 8 && has_sub(w[0..8], "-webkit-") { return -1; }
     if has_sub(w, "mono") || has_sub(w, "courier") || has_sub(w, "consol") || has_sub(w, "menlo") { return 2; }
     if has_sub(w, "sans") || has_sub(w, "arial") || has_sub(w, "helvetica") || has_sub(w, "system-ui") || has_sub(w, "verdana") || has_sub(w, "tahoma") || has_sub(w, "segoe") || has_sub(w, "roboto") || has_sub(w, "inter") || has_sub(w, "apple-system") { return 0; }
     if has_sub(w, "serif") || has_sub(w, "times") || has_sub(w, "georgia") { return 1; }

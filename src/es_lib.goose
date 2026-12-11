@@ -1176,7 +1176,7 @@ fn function_source(es: Es&, f: i64) -> i64 {
     let cls = es.objs[f].cls;
     if cls == OC_FUNC {
         let t = es.tmpls[es.objs[f].a];
-        if t.src_end > t.src_start && t.src_end <= es.src.len {
+        if !is_prelude(es, es.objs[f].a) && t.src_end > t.src_start && t.src_end <= es.src.len {
             return str_new(es, es.src[t.src_start..t.src_end]);
         }
     }

@@ -341,7 +341,25 @@ for (const k of ['system', 'symbols', 'additive-symbols', 'negative', 'prefix', 
 tag(CSSCounterStyleRule, 'CSSCounterStyleRule');
 class CSSFontPaletteValuesRule extends CSSRule { get name() { return this[RU].name; } get fontFamily() { return this[RU].decls.get('font-family') || ''; } get basePalette() { return this[RU].decls.get('base-palette') || ''; } get overrideColors() { return this[RU].decls.get('override-colors') || ''; } }
 tag(CSSFontPaletteValuesRule, 'CSSFontPaletteValuesRule');
+const FEATURES = { annotation: 'annotation', ornaments: 'ornaments', stylistic: 'stylistic', swash: 'swash', styleset: 'styleset', 'character-variant': 'characterVariant', 'historical-forms': 'historicalForms' };
+const FV = $.symbol('feature values');
+class CSSFontFeatureValuesMap {
+  constructor() { illegal(); }
+  get size() { return this[FV].size; }
+  get(k) { return this[FV].get(str(k)); }
+  has(k) { return this[FV].has(str(k)); }
+  set(k, v) { this[FV].set(str(k), (v !== null && typeof v === 'object' ? [...v] : [v]).map(x => x >>> 0)); return this; }
+  delete(k) { return this[FV].delete(str(k)); }
+  clear() { this[FV].clear(); }
+  entries() { return this[FV].entries(); }
+  keys() { return this[FV].keys(); }
+  values() { return this[FV].values(); }
+  forEach(f, self) { this[FV].forEach((v, k) => f.call(self, v, k, this)); }
+}
+hide(CSSFontFeatureValuesMap.prototype, Symbol.iterator, CSSFontFeatureValuesMap.prototype.entries);
+tag(CSSFontFeatureValuesMap, 'CSSFontFeatureValuesMap');
 class CSSFontFeatureValuesRule extends CSSRule { get fontFamily() { return this[RU].family; } set fontFamily(v) { this[RU].family = str(v); } }
+for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototype, FEATURES[k], { get() { return this[RU].maps[k]; }, enumerable: true, configurable: true });
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
@@ -352,7 +370,8 @@ tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');
 
 const newRule = (C, data) => { const r = Object.create(C.prototype); hide(r, RU, data); return r; };
 // The declarations of a rule: read when wanted.
-const declared = (r, map, C) => { const d = r[RU]; d.decls = map; let s = null; d.style = () => s || (s = makeStyle(blockData(() => d.decls, m => { d.decls = m; ruleChanged(r); }, { rule: r }), C)); };
+const BARRED = [[() => CSSKeyframeRule, /^animation-(?!timing-function|composition)/], [() => CSSPageRule, /^(?:transform|animation-.*)$/]];
+const declared = (r, map, C) => { const d = r[RU]; d.decls = map; let s = null; d.style = () => s || (s = makeStyle(blockData(() => d.decls, m => { for (const [c, p] of BARRED) if (r instanceof c()) for (const n of [...m.keys()]) if (p.test(n)) m.delete(n); d.decls = m; ruleChanged(r); }, { rule: r }), C)); };
 const namespaces = r => { const s = r && (r instanceof CSSStyleSheet ? r : sheetOfRule(r)), set = new Map(); if (s) for (const x of s[SH].rules || []) if (x instanceof CSSNamespaceRule) set.set(x[RU].prefix, x[RU].uri); return set; };
 // Splits text into statements: [prelude, block or null] each.
 const statements = (text, each) => {
@@ -428,8 +447,20 @@ const DESCRIPTORS = {
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
   'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
 };
-const descriptor = (kind, k, v) => { const syn = DESCRIPTORS[kind][k]; if (!syn) return null; if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v); const T = CSSV.tokenize(v); if (!T.length) return null; const p = CSSV.matchAll(CSSV.compile(syn), T); return p ? CSSV.join(p) : null; };
+const descriptor = (kind, k, v) => { const syn = DESCRIPTORS[kind][k]; if (!syn) return null; if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(CSSV.tokenize(v)).some(fontEntry)) return null; if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v); const T = CSSV.tokenize(v); if (!T.length) return null; const p = CSSV.matchAll(CSSV.compile(syn), T); return p ? CSSV.join(p) : null; };
 const descriptors = (kind, body) => { const map = new Map(); DECLS.split(body, (n, v, imp) => { if (imp) return; const s = descriptor(kind, n, v); if (s !== null) { map.delete(n); map.set(n, kind === 'font-face' && n === 'src' ? fontSource(s) : s); } }); return map; };
+const FORMATS = /^(?:collection|opentype|truetype|woff|woff2|svg|embedded-opentype)$/, TECHS = /^(?:features-(?:opentype|aat|graphite)|color-(?:colrv0|colrv1|svg|sbix|cbdt)|variations|palettes|incremental(?:-patch|-range|-auto)?)$/;
+// Is one entry of a font's sources something?
+const fontEntry = T => {
+  const t = T[0];
+  if (!t) return false;
+  if (t.t === 'f' && t.l === 'local') return T.length === 1 && t.a.length > 0 && (t.a.length === 1 && t.a[0].t === 's' || t.a.every(x => x.t === 'i') && (t.a.length > 1 || !(CSSV.WIDE.has(t.a[0].l) || t.a[0].l === 'default')));
+  if (!(t.t === 'u' || (t.t === 'f' && (t.l === 'url' || t.l === 'src')))) return false;
+  let i = 1;
+  if (T[i] && T[i].t === 'f' && T[i].l === 'format') { const a = T[i++].a; if (a.length !== 1 || (a[0].t !== 's' && !(a[0].t === 'i' && FORMATS.test(a[0].l)))) return false; }
+  if (T[i] && T[i].t === 'f' && T[i].l === 'tech') { const l = CSSV.splitComma(T[i++].a); if (!l.length || !l.every(x => x.length === 1 && x[0].t === 'i' && TECHS.test(x[0].l) && !/^incremental|graphite/.test(x[0].l))) return false; }
+  return i === T.length;
+};
 const fontSource = s => s.replace(/\s*,\s*/g, ', ').replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)/g, (m, a, b, c) => CSSV.urlText(a || b || c || '')).replace(/format\(\s*(?:'([^']*)'|"([^"]*)")\s*\)/g, (m, a, b) => `format("${a || b}")`);
 const descText = (head, map) => { const l = [...map].map(([k, v]) => `${k}: ${v};`); return l.length ? `${head} { ${l.join(' ')} }` : `${head} { }`; };
 const descStyle = (r, kind, map) => {
@@ -531,7 +562,10 @@ const makeRule = (head, body, parent, sheet, before) => {
     }
     case 'counter-style': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !counterName(T[0])) return null; return newRule(CSSCounterStyleRule, { ...base, type: 11, name: T[0].v, decls: descriptors('counter-style', body), text() { return descText(`@counter-style ${CSSV.idText(this.name)}`, this.decls); } }); }
     case 'font-palette-values': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null; return newRule(CSSFontPaletteValuesRule, { ...base, name: T[0].v, decls: descriptors('font-palette-values', body), text() { return descText(`@font-palette-values ${CSSV.idText(this.name)}`, this.decls); } }); }
-    case 'font-feature-values': { if (body === null || !T.length) return null; const b = body.trim().replace(/\s+/g, ' '); return newRule(CSSFontFeatureValuesRule, { ...base, type: 14, family: raw(), text() { return `@font-feature-values ${this.family} {${b ? ' ' + b + ' ' : ' '}}`; } }); }
+    case 'font-feature-values': { if (body === null || !T.length) return null; const maps = {};
+      for (const k in FEATURES) { maps[k] = Object.create(CSSFontFeatureValuesMap.prototype); hide(maps[k], FV, new Map()); }
+      statements(body, (h, b) => { const k = lc(h.trim()).slice(1); if (b !== null && FEATURES[k]) DECLS.split(b, (n, v) => { const l = v.trim().split(/\s+/); if (l.every(x => /^\d+$/.test(x))) maps[k][FV].set(n, l.map(Number)); }); });
+      return newRule(CSSFontFeatureValuesRule, { ...base, type: 14, family: raw(), maps, text() { let o = ''; for (const k in FEATURES) { const m = maps[k][FV]; if (m.size) o += `  @${k} {\n${[...m].map(([n, v]) => `    ${CSSV.idText(n)}: ${v.join(' ')};\n`).join('')}  }\n`; } return `@font-feature-values ${this.family} {\n${o}}`; } }); }
     case 'position-try': { if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null; const r = newRule(CSSPositionTryRule, { ...base, name: T[0].v, text() { return `@position-try ${CSSV.idText(this.name)}${styleText2(this)}`; } }); declared(r, DECLS.read(body)); return r; }
     case 'view-transition': { if (body === null || T.length) return null; return newRule(CSSViewTransitionRule, { ...base, decls: descriptors('view-transition', body), text() { return descText('@view-transition', this.decls); } }); }
   }
@@ -553,13 +587,14 @@ const WRITTEN = $.symbol('sheet text'); // [what the engine has, what the sheet 
 const lowered = text => {
   if (!/@supports/i.test(text)) return text;
   let out = '', at = 0, m;
+  const top = /^(?:\s+|\/\*[^]*?\*\/|@(?:charset|import|namespace|layer)[^{;]*;)*/i.exec(text)[0] || true;
   const re = /@supports(?=[\s(])/gi;
   while ((m = re.exec(text))) {
     // the condition goes up to a brace outside brackets
     let i = m.index + 9, d = 0;
     for (; i < text.length; i++) { const c = text[i]; if (c === '"' || c === "'") { const e = text.indexOf(c, i + 1); if (e < 0) break; i = e; } else if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; else if (c === ';' && d <= 0) break; else if (c === '{' && d <= 0) break; }
     if (text[i] !== '{') continue;
-    out += text.slice(at, m.index) + (supportsText(DECLS.strip(text.slice(m.index + 9, i)), text || true) ? '@media all{' : '@media not all{');
+    out += text.slice(at, m.index) + (supportsText(DECLS.strip(text.slice(m.index + 9, i)), top) ? '@media all{' : '@media not all{');
     at = re.lastIndex = i + 1;
   }
   return out + text.slice(at);

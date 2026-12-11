@@ -107,7 +107,7 @@ counter = counter( <custom-ident^none> [ , <counter-style> ]? ) | counters( <cus
 counter-style = <counter-name> | <symbols()>
 symbols() = symbols( [ cyclic | symbolic | fixed ]? <string>+ ) | symbols( [ numeric | alphabetic ] <string>{2,} )
 family = <family-string> | <generic-family> | <family-idents> | generic( <ident> )
-family-idents = <custom-ident>+
+family-idents = <ident>+
 generic-family = serif | sans-serif | system-ui | cursive | fantasy | math | monospace | ui-serif | ui-sans-serif | ui-monospace | ui-rounded | emoji | fangsong
 feature-tag = <tag-string> [ <integer [0,∞]> | on | off ]?
 corner = round | scoop | bevel | notch | square | squircle | superellipse( [ <number> | infinity | -infinity ] )
@@ -708,7 +708,7 @@ for (const p of ['counter-increment', 'counter-reset', 'counter-set']) SERIAL["'
 SERIAL['line-names'] = ps => { const s = texts(ps); return s[0] === '[]' ? [''] : s; };
 SYNTAX['sub-names'] = SYNTAX['line-names'];
 const GENERIC = new Set(SYNTAX['generic-family'].split(' | '));
-SERIAL['family-idents'] = ps => (GENERIC.has(low(texts(ps)[0])) ? null : [texts(ps).join(' ')]);
+SERIAL['family-idents'] = ps => (texts(ps).length === 1 && (CSSV.WIDE.has(low(texts(ps)[0])) || low(texts(ps)[0]) === 'default') ? null : GENERIC.has(low(texts(ps)[0])) ? null : [texts(ps).join(' ')]);
 SYNTAX['family-string'] = (T, i, k) => { const t = T[i]; if (!t || t.t !== 's') return null; const plain = /^-?[a-zA-Z_][-\w]*(?: -?[a-zA-Z_][-\w]*)*$/.test(t.v) && !t.v.split(' ').some(w => WIDE.has(low(w)) || low(w) === 'default' || GENERIC.has(low(w))); return k(i + 1, [plain ? t.v : CSSV.strText(t.v)]); };
 SYNTAX['area-strings'] = (T, i, k) => {
   const rows = [];
@@ -755,7 +755,7 @@ SERIAL["'animation-range-end"] = edgeText(true);
 SERIAL["'mask-clip"] = ps => texts(ps);
 
 // ------------------------------------------------------------- aliases
-const ALIAS = {};
+const ALIAS = Object.create(null);
 lines(`
 word-wrap overflow-wrap
 grid-row-gap row-gap
@@ -1111,8 +1111,9 @@ short('font', ['font-style', 'font-variant-caps', 'font-weight', 'font-width', '
   return o;
 }, g => {
   for (const l of FONT_RESET) if (g(l) !== initial(l)) return '';
-  if (!['normal', 'small-caps'].includes(g('font-variant-caps')) || g('font-width').includes('%') || g('font-width').includes('(')) return '';
-  const v = ['font-style', 'font-variant-caps', 'font-weight', 'font-width'].map(l => [l, g(l)]).filter(([l, x]) => x !== 'normal' && !(l === 'font-weight' && x === '400' && false)).map(x => x[1]);
+  const wide = { '100%': 'normal', '50%': 'ultra-condensed', '62.5%': 'extra-condensed', '75%': 'condensed', '87.5%': 'semi-condensed', '112.5%': 'semi-expanded', '125%': 'expanded', '150%': 'extra-expanded', '200%': 'ultra-expanded' }[g('font-width')] || g('font-width');
+  if (!['normal', 'small-caps'].includes(g('font-variant-caps')) || wide.includes('%') || wide.includes('(')) return '';
+  const v = ['font-style', 'font-variant-caps', 'font-weight', 'font-width'].map(l => [l, l === 'font-width' ? wide : g(l)]).filter(([l, x]) => x !== 'normal' && !(l === 'font-weight' && x === '400' && g('font-width').endsWith('%'))).map(x => x[1]);
   const lh = g('line-height');
   return [...v, g('font-size') + (lh === 'normal' ? '' : ' / ' + lh), g('font-family')].join(' ');
 });

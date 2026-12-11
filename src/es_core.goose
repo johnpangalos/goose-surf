@@ -302,7 +302,7 @@ struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
-    cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0,
+    cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
@@ -619,6 +619,8 @@ root struct Es {
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
     cvars: CssVar[>..] = [],
+    // styles of pseudo-elements only script asks for, by 65536 * style + name
+    style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     // registered custom properties: those read, the places of those in effect,
     // those script registers, and what counts
     css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,

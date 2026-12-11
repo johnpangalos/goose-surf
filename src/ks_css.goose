@@ -738,6 +738,20 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     }
     es.vt.resize(mark);
 }
+// A declaration's text with var() put in, or -1 when it means nothing: there
+// is no <!-- or --> in a value.
+fn css_subst_decl(es: Es&, d: CssDecl, vars: i64) -> i64 {
+    let t = css_subst(es, d.v.s, vars, true);
+    if t < 0 { return -1; }
+    let s = es.strs[t];
+    for i in s.len {
+        if es.units[s.start + i] as i64 != '-' || i + 2 >= s.len && i < 3 { continue; }
+        let at = s.start + i;
+        if i + 2 < s.len && es.units[at + 1] as i64 == '-' && es.units[at + 2] as i64 == '>' { return -1; }
+        if i >= 3 && es.units[at - 1] as i64 == '-' && es.units[at - 2] as i64 == '!' && es.units[at - 3] as i64 == '<' { return -1; }
+    }
+    return t;
+}
 fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || css_reverts(t.s)); }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
@@ -749,6 +763,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
         if n == 1 && t.t == VT_IDENT {
             // the names of lines keep their case
+            if id == X_FONT_FAMILY && !css_generic(es, t.s) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
             if id == X_LIST_STYLE_TYPE { css_push(es, id, cv_kw(cnt_style_name(es, t)), imp); return; }
             if id >= X_COUNTER_RESET && id <= X_COUNTER_SET && t.s != W_NONE { let a = cnt_name(es, t); css_push(es, id, cv_kw(a), imp); return; }
             if id >= X_GRID_COLUMN_START && id <= X_GRID_ROW_END && t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); css_push(es, id, cv_kw(a), imp); return; }
@@ -765,6 +780,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
+    if id == X_FONT_STYLE && n > 1 {
+        let q = es.vt[m + 1];
+        if n > 2 || t.t != VT_IDENT || t.s != W_OBLIQUE || q.t != VT_FUNC && (q.t != VT_DIM || !css_angle(q.s)) { return; }
+        let v = css_oblique(es, q);
+        if v.k != 0 { css_push(es, id, v, imp); }
+        return;
+    }
     // "safe center", "unsafe end", "underline dotted" and friends: last keyword wins
     if css_aligns(id) {
         let v, used = css_align(es, id, m, m + n);
@@ -915,7 +937,10 @@ fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     else if code == SH_BSTYLE { p0 = X_BORDER_TOP_STYLE; n = 4; }
     else if code == SH_BCOLOR { p0 = X_BORDER_TOP_COLOR; n = 4; }
     else if code == SH_ALL { p0 = 0; n = NX; }
-    for i in n { css_push(es, p0 + i, v, imp); }
+    for i in n {
+        if code == SH_ALL && (i == X_DIRECTION || i == X_UNICODE_BIDI) { continue; }
+        css_push(es, p0 + i, v, imp);
+    }
 }
 // Which part of a transition or animation a token is, given how many times
 // came before it.
@@ -1424,6 +1449,16 @@ fn css_flow(es: const Es&, i0: i64, j: i64) -> i64 {
 fn str_starts_rgb(es: const Es&, s: i64) -> bool {
     return str_eq_ascii(es, s, "rgb") || str_eq_ascii(es, s, "rgba") || str_eq_ascii(es, s, "hsl") || str_eq_ascii(es, s, "hsla") || str_eq_ascii(es, s, "oklch") || str_eq_ascii(es, s, "oklab");
 }
+fn css_generic(es: const Es&, w: i64) -> bool { return str_eq_ascii(es, w, "serif") || str_eq_ascii(es, w, "sans-serif") || str_eq_ascii(es, w, "monospace") || str_eq_ascii(es, w, "cursive") || str_eq_ascii(es, w, "fantasy") || str_eq_ascii(es, w, "system-ui"); }
+fn css_font_size(es: const Es&, w: i64) -> bool { return w == W_XX_SMALL || w == W_X_SMALL || w == W_SMALL || w == W_MEDIUM || w == W_LARGE || w == W_X_LARGE || w == W_XX_LARGE || w == W_SMALLER || w == W_LARGER || str_eq_ascii(es, w, "xxx-large"); }
+// The font style that slants by an angle.
+fn css_oblique(es: Es&, t: VTok) -> CVal {
+    if t.t == VT_DIM { let a = tm_angle(es, t) * 180.0 / 3.141592653589793; if a < -90.001 || a > 90.001 { return CVal {}; } }
+    let u0 = es.units.len;
+    units_ascii(es, "oblique ");
+    css_tok_text(es, t);
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+}
 fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
     var i = m;
     let end = m + n;
@@ -1432,13 +1467,29 @@ fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
     loop {
         if i >= end { return; }
         let t = es.vt[i];
-        if t.t == VT_DIM || t.t == VT_FUNC { break; }
-        if t.t == VT_IDENT && (t.s == W_XX_SMALL || t.s == W_X_SMALL || t.s == W_SMALL || t.s == W_MEDIUM || t.s == W_LARGE || t.s == W_X_LARGE || t.s == W_XX_LARGE || t.s == W_SMALLER || t.s == W_LARGER) { break; }
+        if t.t == VT_FUNC && i + 1 < end {
+            // a weight, when the size is yet to come
+            let q = es.vt[i + 1];
+            if q.t == VT_DIM || q.t == VT_FUNC || q.t == VT_IDENT && (q.s == W_ITALIC || q.s == W_OBLIQUE || css_font_size(es, q.s)) {
+                weight = css_value(es, t, es.css_types[X_FONT_WEIGHT]);
+                i += 1;
+                continue;
+            }
+        }
+        if t.t == VT_DIM || t.t == VT_FUNC || t.t == VT_NUM && t.a == 0.0 && i + 1 < end { break; }
+        if t.t == VT_IDENT && css_font_size(es, t.s) { break; }
         if t.t == VT_IDENT {
-            if t.s == W_ITALIC || t.s == W_OBLIQUE { style = cv_kw(t.s); }
+            if t.s == W_ITALIC || t.s == W_OBLIQUE {
+                style = cv_kw(t.s);
+                if t.s == W_OBLIQUE && i + 2 < end && es.vt[i + 1].t == VT_DIM && css_angle(es.vt[i + 1].s) {
+                    style = css_oblique(es, es.vt[i + 1]);
+                    if style.k == 0 { return; }
+                    i += 1;
+                }
+            }
             else if t.s == W_BOLD { weight = CVal { k: CV_NUM, a: 700.0 }; }
             else if t.s == W_BOLDER || t.s == W_LIGHTER { weight = cv_kw(t.s); }
-        } else if t.t == VT_NUM { weight = CVal { k: CV_NUM, a: t.a }; }
+        } else if t.t == VT_NUM { if t.a < 1.0 || t.a > 1000.0 { return; } weight = CVal { k: CV_NUM, a: t.a }; }
         i += 1;
     }
     let size = css_value(es, es.vt[i], 'l');
@@ -2107,6 +2158,12 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
 // ------------------------------------------------------------ lengths
 // A style's line height, for the lh unit, and the width of its 0 for ch.
 fn unit_lh(es: Es&, st: i64, fs: f64) -> f64 { if st < 0 { return fs * 1.2; } return line_height(es, st); }
+fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
+    if st < 0 { if caps { return fs * 0.7; } return fs * 0.519; }
+    let f = style_face(es, st);
+    if caps { return es.faces[f].cap * fs / es.faces[f].upem; }
+    return es.faces[f].xh * fs / es.faces[f].upem;
+}
 fn unit_ch(es: Es&, fs: f64) -> f64 { if es.cx_st < 0 { return fs * 0.5561523; } return char_adv(es, style_face(es, es.cx_st), '0') * fs; }
 fn css_abs_px(es: Es&, v: f64, u: i64, fs: f64) -> f64 {
     match u {
@@ -2118,7 +2175,7 @@ fn css_abs_px(es: Es&, v: f64, u: i64, fs: f64) -> f64 {
         U_VMIN => { return v * min(es.vw, es.vh) / 100.0; },
         U_VMAX => { return v * max(es.vw, es.vh) / 100.0; },
         U_CH => { return v * unit_ch(es, fs); },
-        U_EX => { return v * fs * 0.519; },
+        U_EX => { return v * unit_tall(es, es.cx_st, fs, false); },
         U_PT => { return v * 4.0 / 3.0; },
         U_PC => { return v * 16.0; },
         U_IN => { return v * 96.0; },
@@ -2127,11 +2184,11 @@ fn css_abs_px(es: Es&, v: f64, u: i64, fs: f64) -> f64 {
         U_Q => { return v * 96.0 / 101.6; },
         U_LH => { return v * unit_lh(es, es.cx_lh, fs); },
         U_RLH => { return v * unit_lh(es, es.root_st, es.root_fs); },
-        U_CAP => { return v * fs * 0.7; },
+        U_CAP => { return v * unit_tall(es, es.cx_st, fs, true); },
         U_IC => { return v * fs; },
         U_RCH => { return v * es.root_fs * 0.5561523; },
-        U_REX => { return v * es.root_fs * 0.519; },
-        U_RCAP => { return v * es.root_fs * 0.7; },
+        U_REX => { return v * unit_tall(es, es.root_st, es.root_fs, false); },
+        U_RCAP => { return v * unit_tall(es, es.root_st, es.root_fs, true); },
         U_RIC => { return v * es.root_fs; },
         U_CQW => { return v * cq_unit(es, false); },
         U_CQH => { return v * cq_unit(es, true); },
@@ -2385,6 +2442,7 @@ fn style_update(es: Es&) {
     es.styles.clear();
     es.cvals.clear();
     es.cvars.clear();
+    es.style_pes.clear();
     es.act.clear();
     es.rule_stale = true;
     es.css_seq = 0;
@@ -2866,7 +2924,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
         let d = es.decls[i];
         if d.prop != -3 { continue; }
         es.sub_node = n;
-        let sb = css_subst(es, d.v.s, from.vars, true);
+        let sb = css_subst_decl(es, d, from.vars);
         if sb < 0 { continue; }
         let ts = es.strs[sb];
         css_decl(es, d.name, ts.start, ts.start + ts.len, false);
@@ -2879,6 +2937,10 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
         }
     }
     for i in m..es.decls.len {
+        if es.decls[i].prop == -2 {
+            es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: es.decls[i].v.s, now: -1 });
+            k += 1;
+        }
         if es.decls[i].prop < 0 { continue; }
         let p = decl_prop(es, st, es.decls[i]);
         let v = css_value_text(es, st, p);
@@ -3156,7 +3218,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
                 if d.prop >= 0 && decl_prop(es, st, d) == p { v = d.v; found = true; }
                 else if d.prop == -3 {
                     es.sub_node = es.styles[st].node;
-                    let text = css_subst(es, d.v.s, es.styles[st].vars, true);
+                    let text = css_subst_decl(es, d, es.styles[st].vars);
                     if text < 0 { continue; }
                     let ts = es.strs[text];
                     css_decl(es, d.name, ts.start, ts.start + ts.len, false);
@@ -3176,7 +3238,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
 fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
-fn style_is_mono(es: const Es&, st: i64) -> bool { let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
+fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
 // `monospace` text is 13/16 the size.
 fn style_font_base(es: Es&, st: i64) {
@@ -3209,7 +3271,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if d.prop == -3 {
             // substitute var() and parse now
             es.sub_node = es.styles[st].node;
-            let text = css_subst(es, d.v.s, es.styles[st].vars, true);
+            let text = css_subst_decl(es, d, es.styles[st].vars);
             let m = es.decls.len;
             if text >= 0 {
                 let ts = es.strs[text];
@@ -3603,7 +3665,12 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
                 if es.cvars[v].taint { es.sub_taint = true; if inside { return -1; } }
             }
         }
-        else { sp.pos = css_scan(es, open, close, ',', -1, -1); }
+        else {
+            let start = sp.pos;
+            sp.pos = css_scan(es, open, close, ',', -1, -1);
+            // `--` is no name, but may be asked for
+            if !is_attr && name < 0 && !(start + 2 <= sp.pos && es.units[start] as i64 == '-' && es.units[start + 1] as i64 == '-') { sp.pos = close; }
+        }
         // strings may have moved nothing: text positions are fixed
         let u0 = es.units.len;
         for k in st.start..at { es.units.push(es.units[k]); }
@@ -3718,8 +3785,8 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if p == X_FONT_WEIGHT {
             var pw = 400.0;
             if parent >= 0 { pw = s_num(es, parent, X_FONT_WEIGHT, 400.0); }
-            if w == W_BOLDER { var x = 700.0; if pw >= 600.0 { x = 900.0; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
-            else if w == W_LIGHTER { var x = 100.0; if pw >= 800.0 { x = 700.0; } else if pw >= 600.0 { x = 400.0; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
+            if w == W_BOLDER { var x = 400.0; if pw >= 900.0 { x = pw; } else if pw >= 550.0 { x = 900.0; } else if pw >= 350.0 { x = 700.0; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
+            else if w == W_LIGHTER { var x = 100.0; if pw >= 750.0 { x = 700.0; } else if pw >= 550.0 { x = 400.0; } else if pw < 100.0 { x = pw; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
             return;
         }
         if p == X_COLOR && w == W_CURRENTCOLOR { if parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } return; }
@@ -3800,6 +3867,7 @@ fn style_font_kw(es: const Es&, w: i64) -> f64 {
     if w == W_LARGE { return 18.0; }
     if w == W_X_LARGE { return 24.0; }
     if w == W_XX_LARGE { return 32.0; }
+    if str_eq_ascii(es, w, "xxx-large") { return 48.0; }
     let fs = es.fs_base;
     if w == W_SMALLER { return fs / 1.2; }
     if w == W_LARGER { return fs * 1.2; }

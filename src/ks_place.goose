@@ -1246,6 +1246,7 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     if pe >= 0 && es.strs[pe].len > 0 {
         if has_ascii_end(es, pe, "before") { st = style_bare(es, st, W_BEFORE); ps = true; }
         else if has_ascii_end(es, pe, "after") { st = style_bare(es, st, W_AFTER); ps = true; }
+        else { let q = style_of(es, n, pe); ps = q != st; st = q; }
         if st < 0 {
             if ps && str_eq_ascii(es, name, "content") { return W_NONE; }
             return A_EMPTY;
@@ -1359,6 +1360,18 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     if pe >= 0 && es.strs[pe].len > 0 {
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
+        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") {
+            let s = es.strs[pe];
+            var at = s.start;
+            while es.units[at] as i64 == ':' { at += 1; }
+            let name = atom_units(es, es.units[at..s.start + s.len]);
+            let key = st * 65536 + name;
+            let had = dict_or(es.style_pes, key, -1);
+            if had >= 0 { return had; }
+            let ps = style_pseudo(es, st, n, name, true);
+            es.style_pes.insert(key, ps);
+            return ps;
+        }
     }
     return st;
 }
@@ -1480,7 +1493,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let k = style_values(es, n, s);
         let o = array_new(es);
         let m = es.css_moves.len - k;
-        for i in m..es.css_moves.len { let c = es.css_moves[i]; el_push(es, o, v_str(es.css_names[c.prop])); el_push(es, o, v_str(c.was)); }
+        for i in m..es.css_moves.len { let c = es.css_moves[i]; var nm: i64 = 0; if c.prop < 0 { nm = -1 - c.prop; } else { nm = es.css_names[c.prop]; } el_push(es, o, v_str(nm)); el_push(es, o, v_str(c.was)); }
         es.css_moves.resize(m);
         return v_obj(o), true;
     }

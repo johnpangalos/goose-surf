@@ -213,7 +213,7 @@ const { PROPS, SHORTS } = CSSP;
 const known = new Map(); // does layout know a property?
 const native = p => { let v = known.get(p); if (v === undefined) { v = $.supports(p); known.set(p, v); } return v; };
 // What layout keeps as it was written, computed here.
-const TEXTUAL = new Set('d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
+const TEXTUAL = new Set('font-style d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
 for (const p of [...PROPS.keys(), ...SHORTS.keys(), ...Object.keys(CSSP.ALIAS)]) $.knowProps(p);
 const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot)\(|^calc\(.*\(/;
 const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
@@ -279,7 +279,7 @@ const kept = (el, p, pe, plain) => {
   if (hit) {
     from = hit[2];
     const r = CSSP.parse(hit[0], hit[1]);
-    if (r) for (const l of [p, ...logical]) if (l in r) text = r[l];
+    if (r) { for (const l of [p, ...logical]) if (l in r) text = r[l]; } else if (!pe && from === el && d.inherited && hit[0] === p) { const up = el.parentElement; if (up) return get(up, p, ''); }
     if (hit[0] === 'all' && WIDEWORD.has(hit[1].trim())) text = hit[1].trim();
   }
   if (text === null && p.startsWith('font-variant-')) { const v = $.style(el, 'font-variant', pe); const r = v && CSSP.parse('font-variant', v); if (r) text = r[p]; }
@@ -303,6 +303,26 @@ const finish = (el, p, v, pe) => {
   switch (p) {
     case 'fill-opacity': case 'stroke-opacity': case 'stop-opacity': case 'flood-opacity': case 'shape-image-threshold': return /^-/.test(v) ? '0' : +v > 1 ? '1' : v;
     case 'font-width': return STRETCH[v] || v;
+    case 'font-feature-settings': case 'font-variation-settings': {
+      if (v === 'normal') return v;
+      const by = new Map();
+      for (const x of CSSP.splitList(v)) by.set(x.trim().split(' ')[0], x.trim());
+      return [...by.keys()].sort().map(k => by.get(k)).join(', ');
+    }
+    case 'font-style': return v === 'oblique 14deg' ? 'oblique' : v === 'oblique 0deg' ? 'normal' : v;
+    case 'font-size-adjust': {
+      const m = /^(?:(\S+) )?from-font$/.exec(v);
+      if (!m) return v;
+      const u = { 'ex-height': 'ex', 'cap-height': 'cap', 'ch-width': 'ch', 'ic-width': 'ic', 'ic-height': 'ic' }[m[1] || 'ex-height'];
+      const r = CSSV.numText(+($.unitPx(el, u, pe) / parseFloat($.style(el, 'font-size', pe))).toFixed(5));
+      return m[1] && m[1] !== 'ex-height' ? `${m[1]} ${r}` : r;
+    }
+    case 'math-depth': {
+      const a = /^add\((.*)\)$/.exec(v);
+      if (v !== 'auto-add' && !a) return v;
+      const up = el.parentElement, was = up ? +get(up, p, '') : 0;
+      return str(was + (a ? +a[1] : up && get(up, 'math-style', '') === 'compact' ? 1 : 0));
+    }
     case 'transform-origin': case 'perspective-origin': {
       const m = /^(\S+) (\S+)( \S+)?$/.exec(v);
       if (!m || !v.includes('%') || pe) return v;

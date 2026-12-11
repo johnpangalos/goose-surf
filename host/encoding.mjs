@@ -1,5 +1,6 @@
 // Character encodings: what a resource's bytes are written in, and text in the
 // encodings a page cannot read or write by itself.
+import { intl } from './intl.mjs';
 import { subtle } from './crypto.mjs';
 import { domainToASCII } from 'node:url';
 import zlib from 'node:zlib';
@@ -147,6 +148,7 @@ export const answer = async (network, frame, o) => {
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
     case 'crypto': return subtle(frame.page.context, o);
+    case 'intl': return intl(o);
     case 'domain': return domainToASCII(o.text);
     case 'encoding': return encodingOf(o.label);
     case 'encode': return encodeAs(o.text, o.encoding);

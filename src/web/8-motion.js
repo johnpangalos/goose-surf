@@ -7,7 +7,9 @@ const cssAnims = new Map();   // element -> Map(name -> Animation)
 const transitions = new Map(); // element -> Map(property -> Animation)
 const painted = new Map();    // element -> the declarations laid over it
 let animationSeq = 0;
-const motionNow = () => K.now();
+// The time stands still while a script runs.
+let motionAt = null;
+const motionNow = () => { if (motionAt === null) { motionAt = K.now(); setTimeout(() => { motionAt = null; }, 0); } return motionAt; };
 
 // -- easing
 const bezier = (x1, y1, x2, y2) => x => {
@@ -256,7 +258,7 @@ const tracksOf = s => {
     if (!text) continue;
     const l = $.longhands(s.target, text);
     const seen = new Map();
-    for (let i = 0; i < l.length; i += 2) seen.set(l[i], l[i + 1]);
+    for (let i = 0; i < l.length; i += 2) if (!/^(?:animation|transition)-/.test(l[i])) seen.set(l[i], l[i].startsWith('--') && /^(?:revert|revert-layer|unset)$/i.test(l[i + 1]) ? $.style(s.target, l[i]) : l[i + 1]);
     for (const [k, v] of seen) { if (!tracks.has(k)) tracks.set(k, []); tracks.get(k).push({ at: f.at, value: v, ease: easing(f.easing) }); }
   }
   for (const [k, l] of tracks) {
@@ -436,7 +438,7 @@ const readKeyframes = body => {
   while ((m = re.exec(body))) {
     const props = {};
     let ease;
-    for (const d of m[2].split(/;(?![^(]*\))/)) { const c = d.indexOf(':'); if (c < 0) continue; const k = d.slice(0, c).trim(), v = d.slice(c + 1).trim(); if (k === 'animation-timing-function') ease = v; else if (k && v) props[k] = v; }
+    for (const d of m[2].split(/;(?![^(]*\))/)) { const c = d.indexOf(':'); if (c < 0) continue; const k = d.slice(0, c).trim(), v = d.slice(c + 1).trim(); if (/!\s*important$/i.test(v)) continue; if (k === 'animation-timing-function') ease = v; else if (k && v) props[k] = v; }
     for (const s of m[1].split(',')) { const t = lc(s).trim(), at = t === 'from' ? 0 : t === 'to' ? 1 : parseFloat(t) / 100; if (at >= 0 && at <= 1) frames.push({ at, ease, props }); }
   }
   return frames.sort((a, b) => a.at - b.at);
@@ -445,7 +447,7 @@ const fireMotion = (cls, type, target, data) => fire(target, new cls(type, { bub
 const startCss = (n, names) => {
   let by = cssAnims.get(n);
   if (!by) cssAnims.set(n, (by = new Map()));
-  const get = p => motionList($.style(n, p));
+  const get = p => motionList(COMPUTED.get(n, p, ''));
   const durations = get('animation-duration'), eases = get('animation-timing-function'), delays = get('animation-delay'), counts = get('animation-iteration-count'), directions = get('animation-direction'), fills = get('animation-fill-mode'), plays = get('animation-play-state');
   names.forEach((name, i) => {
     if (name === 'none') return;
@@ -483,7 +485,7 @@ const startTransition = (n, prop, was, now) => {
   let from = was;
   if (running) { const out = new Map(); sampleInto(running, out); if (out.has(prop)) from = out.get(prop); by.delete(prop); endTransition(running); }
   if (i < 0 || from === now) return;
-  const duration = millis(cyclic(motionList($.style(n, 'transition-duration')), i)), delay = millis(cyclic(motionList($.style(n, 'transition-delay')), i));
+  const duration = millis(cyclic(motionList(COMPUTED.get(n, 'transition-duration', '')), i)), delay = millis(cyclic(motionList(COMPUTED.get(n, 'transition-delay', '')), i));
   if (Math.max(0, duration) + delay <= 0) return;
   if (mix(prop, from, now, 0.5) === null && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;
   const ease = cyclic(motionList($.style(n, 'transition-timing-function')), i);
@@ -584,10 +586,14 @@ K.motion = fresh => {
         for (const [name, a] of [...by]) if (!names.includes(name)) { by.delete(name); stopCss(a); }
         if (!by.size) cssAnims.delete(n);
       }
+      for (const [n, by] of transitions) if (n.isConnected) {
+        const props = motionList($.style(n, 'transition-property'));
+        for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(?:top|right|bottom|left)$/.test(prop)))) { by.delete(prop); endTransition(a); }
+      }
       for (const [n, by] of transitions) if (!n.isConnected) { for (const a of by.values()) endTransition(a); transitions.delete(n); }
       for (let i = 0; i < found[1].length; i += 4) startTransition(found[1][i], found[1][i + 1], found[1][i + 2], found[1][i + 3]);
     }
     if (live.size || painted.size || fireSoon.length) K.motionNow();
   } finally { moving = false; }
 };
-K.wake = () => { if (live.size || painted.size) K.motion(); };
+K.wake = () => { motionAt = null; if (live.size || painted.size) K.motion(); };

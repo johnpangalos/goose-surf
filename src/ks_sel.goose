@@ -387,6 +387,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         loop {
             let u = sp_unit(es, sp, 0);
             if u < 0 { break; }
+            if !nested && es.sel_ns_any >= 0 && es.ktmp.len == smark && (u == '.' || u == '#' || u == '[' || u == ':') { sp_simple(es, SK_NS, es.sel_ns_any, 0, 0, 0); }
             if u == '*' {
                 if es.ktmp.len != smark { sp.err = true; return -1; }
                 sp.pos += 1;
