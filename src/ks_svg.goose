@@ -1,6 +1,7 @@
 // SVG: an <svg> element's shapes, or those of an SVG image. Points go through
 // es.pm, from the units an element's attributes are in to device pixels.
 import ks_draw;
+import ks_svgtext;
 
 // What fills a shape: k 0 nothing, 1 a colour, 2 a gradient (through es.pmi).
 struct Paint { k: i64, c: i64 = 0, g: Grad = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 1.0 }, flip: bool = false }
@@ -422,39 +423,53 @@ fn svg_shape(es: Es&, n: i64, st: i64) {
     if end == from { return; }
     let box = path_bounds(es, from);
     let fill = svg_paint_of(es, n, st, X_FILL, box);
+    let pen = svg_paint_of(es, n, st, X_STROKE, box);
+    let order = svg_strokes_first(es, st);
+    if pen.k > 0 && order { svg_stroke(es, n, st, from, end, pen); }
     if fill.k > 0 && !svg_is(es, n, "line") {
         path_through(es, from, end);
         cv_flatten(es, end, es.cv_num.len - end, true);
         es.cv_num.resize(end);
         segs_fill(es, s_says(es, st, X_FILL_RULE, "evenodd") || s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd"), fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0))));
     }
-    let pen = svg_paint_of(es, n, st, X_STROKE, box);
-    if pen.k > 0 {
-        let q = es.cv_num.len;
-        if svg_pen(es, st) {
-            let dn = es.cv_num.len - q - 10;
-            let o = es.cv_num.len;
-            if dn > 0 {
-                // dashes are in the units its length is said in
-                let said = svg_len(es, n, "pathLength", 0.0, 0.0);
-                if said > 0.0 {
-                    cv_flatten(es, from, end - from, false);
-                    let k = segs_length(es) / said;
-                    for i in dn { es.cv_num[q + 10 + i] *= k; }
-                }
-            }
-            path_through(es, from, end);
-            cv_flatten(es, o, es.cv_num.len - o, false);
-            es.cv_num.resize(o);
-            es.cv_out.clear();
-            cv_stroke_path(es, q, -1, q + 10, dn);
-            es.cv_num.append(es.cv_out[..]);
-            cv_flatten(es, o, es.cv_num.len - o, true);
-            segs_fill(es, false, pen, max(0.0, min(1.0, s_num(es, st, X_STROKE_OPACITY, 1.0))));
-        }
-        es.cv_num.resize(q);
-    }
+    if pen.k > 0 && !order { svg_stroke(es, n, st, from, end, pen); }
     es.cv_num.resize(from);
+}
+// Does a style have lines drawn before what they go around is filled?
+fn svg_strokes_first(es: Es&, st: i64) -> bool {
+    let v, _w = kept_of(es, st, "paint-order", "paint-order", "paint-order", true);
+    if v < 0 { return false; }
+    let s = es.strs[v];
+    var i: i64 = 0;
+    while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+    // the first of fill, stroke and markers
+    return i < s.len && (es.units[s.start + i] as i64 | 32) == 's';
+}
+// Draws the line of element n, along the path from..end of es.cv_num.
+fn svg_stroke(es: Es&, n: i64, st: i64, from: i64, end: i64, pen: Paint) {
+    let q = es.cv_num.len;
+    if svg_pen(es, st) {
+        let dn = es.cv_num.len - q - 10;
+        let o = es.cv_num.len;
+        if dn > 0 {
+            // dashes are in the units its length is said in
+            let said = svg_len(es, n, "pathLength", 0.0, 0.0);
+            if said > 0.0 {
+                cv_flatten(es, from, end - from, false);
+                let k = segs_length(es) / said;
+                for i in dn { es.cv_num[q + 10 + i] *= k; }
+            }
+        }
+        path_through(es, from, end);
+        cv_flatten(es, o, es.cv_num.len - o, false);
+        es.cv_num.resize(o);
+        es.cv_out.clear();
+        cv_stroke_path(es, q, -1, q + 10, dn);
+        es.cv_num.append(es.cv_out[..]);
+        cv_flatten(es, o, es.cv_num.len - o, true);
+        segs_fill(es, false, pen, max(0.0, min(1.0, s_num(es, st, X_STROKE_OPACITY, 1.0))));
+    }
+    es.cv_num.resize(q);
 }
 // A style's pen, with es.pm, and its dashes, at the end of es.cv_num. Does it
 // draw anything?
@@ -510,90 +525,6 @@ fn svg_value(es: Es&, st: i64, p: i64, other: f64) -> f64 {
     if es.vt.len > mark { let t = es.vt[mark]; r = css_calc_tok(es, t, fs_for(es, st), base); }
     es.vt.resize(mark);
     return r;
-}
-
-// -------------------------------------------------------------------- text
-// Adds the letters in node n as segments of es.segs, through es.pm, with the
-// pen at es.svg_x, es.svg_y. `measure`: only moves the pen.
-fn svg_letters(es: Es&, t: i64, st: i64, measure: bool) {
-    let d = es.nodes[t].data;
-    if d < 0 { return; }
-    let s = es.strs[d];
-    let face = style_face(es, st);
-    let size = s_fs(es, st);
-    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
-    let m = es.pm;
-    var i: i64 = 0;
-    while i < s.len {
-        var c = es.units[s.start + i] as i64;
-        if c >= 0xD800 && c < 0xDC00 && i + 1 < s.len { c = ((c - 0xD800) << 10) + ((es.units[s.start + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
-        i += 1;
-        if c == 9 || c == 10 || c == 13 { c = 32; }
-        if c == 32 { if es.svg_sp { continue; } es.svg_sp = true; } else { es.svg_sp = false; }
-        let shown = face_for(es, face, c);
-        let g = face_gid(es, shown, c);
-        let k = size / es.faces[shown].upem;
-        if es.svg_on && !measure {
-            let f = es.faces[shown];
-            path_rect(es, es.svg_x, es.svg_y - f.asc * k, char_adv(es, shown, c) * size, (f.asc + abs_f(f.desc)) * k);
-        }
-        else if es.svg_probe < 0 && !measure && g != 0 && c != 32 {
-            glyph_outline(es, shown, g, m[0] * k, m[1] * k, 0.0 - m[2] * k, 0.0 - m[3] * k, m[0] * es.svg_x + m[2] * es.svg_y + m[4], m[1] * es.svg_x + m[3] * es.svg_y + m[5], 0);
-        }
-        es.svg_x += char_adv(es, shown, c) * size + sp;
-    }
-}
-recursive fn svg_text(es: Es&, n: i64, st: i64, measure: bool) {
-    let on = es.svg_on;
-    if n == es.svg_probe { es.svg_on = true; }
-    let x = svg_len(es, n, "x", es.svg_w, UNSET);
-    let y = svg_len(es, n, "y", es.svg_h, UNSET);
-    if x != UNSET { es.svg_x = x; }
-    if y != UNSET { es.svg_y = y; }
-    es.svg_x += svg_len(es, n, "dx", es.svg_w, 0.0);
-    es.svg_y += svg_len(es, n, "dy", es.svg_h, 0.0);
-    if !measure && x != UNSET {
-        // where it starts depends on how long it is
-        let a = s_kw(es, st, X_TEXT_ANCHOR);
-        if a == atom(es, "middle") || a == W_END {
-            let sx = es.svg_x; let sy = es.svg_y; let was = es.svg_sp;
-            var c = es.nodes[n].first;
-            while c >= 0 {
-                if es.nodes[c].kind == NK_TEXT { svg_letters(es, c, st, true); }
-                else if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].style >= 0 { let cs = es.nodes[c].style; svg_text(es, c, cs, true); }
-                c = es.nodes[c].next;
-            }
-            let l = es.svg_x - sx;
-            es.svg_x = sx; es.svg_y = sy; es.svg_sp = was;
-            if a == W_END { es.svg_x -= l; } else { es.svg_x -= l / 2.0; }
-        }
-    }
-    var c = es.nodes[n].first;
-    while c >= 0 {
-        if es.nodes[c].kind == NK_TEXT {
-            es.segs.clear();
-            svg_letters(es, c, st, measure);
-            if !measure && es.segs.len > 0 && s_kw(es, st, X_VISIBILITY) != W_HIDDEN {
-                let p = svg_paint_of(es, n, st, X_FILL, Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h });
-                if p.k > 0 { segs_fill(es, false, p, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0)))); }
-            }
-        }
-        else if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].style >= 0 && (svg_is(es, c, "tspan") || svg_is(es, c, "a") || svg_is(es, c, "textPath")) { let cs = es.nodes[c].style; svg_text(es, c, cs, measure); }
-        c = es.nodes[c].next;
-    }
-    es.svg_on = on;
-}
-fn svg_is_text(es: Es&, n: i64) -> bool { return svg_is(es, n, "text") || svg_is(es, n, "tspan") || svg_is(es, n, "textPath"); }
-// The cells of the letters in n, through es.pm, as a path.
-fn svg_cells(es: Es&, n: i64) {
-    var t = n;
-    while t >= 0 && !svg_is(es, t, "text") { t = es.nodes[t].parent; }
-    if t < 0 || es.nodes[t].style < 0 { return; }
-    es.svg_x = 0.0; es.svg_y = 0.0; es.svg_sp = true; es.svg_on = false;
-    es.svg_probe = n;
-    let st = es.nodes[t].style;
-    svg_text(es, t, st, false);
-    es.svg_probe = -1;
 }
 
 // ---------------------------------------------------------------- elements
@@ -666,8 +597,7 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         return;
     }
     if svg_is(es, n, "text") {
-        es.svg_x = 0.0; es.svg_y = 0.0; es.svg_sp = true;
-        svg_text(es, n, st, false);
+        svg_text(es, n);
         return;
     }
     if svg_is(es, n, "image") { svg_image(es, n); return; }
@@ -860,7 +790,12 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, w: i64, h: i64, depth: 
         let from = es.cv_num.len;
         let cst = es.nodes[t].style;
         if svg_is_shape(es, t) { svg_outline(es, t); }
-        if svg_is(es, t, "text") { es.segs.clear(); es.svg_x = svg_len(es, t, "x", es.svg_w, 0.0); es.svg_y = svg_len(es, t, "y", es.svg_h, 0.0); es.svg_sp = true; let k = es.nodes[t].first; if k >= 0 && es.nodes[k].kind == NK_TEXT { svg_letters(es, k, cst, false); } }
+        if svg_is(es, t, "text") {
+            svg_lay(es, t);
+            es.segs.clear();
+            let q = es.pm;
+            for i in es.schars.len { let k = es.schars[i]; if svg_seen(es, k) { svg_letter(es, k, q); } }
+        }
         let odd = s_kw(es, cst, X_CLIP_RULE) == atom(es, "evenodd");
         if es.cv_num.len > from { path_cover(es, from, odd, w, h, false); }
         else if svg_is(es, t, "text") { cv_cover(es, 0.0, 0.0, w, h, false, false); }
@@ -1055,6 +990,7 @@ fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
         el_push(es, o, v_num(r.x)); el_push(es, o, v_num(r.y)); el_push(es, o, v_num(r.w)); el_push(es, o, v_num(r.h));
         return v_obj(o);
     }
+    if what == 5 { return svg_chars_said(es, n); }
     let from = es.cv_num.len;
     // in finer units, for curves
     let fine = 16.0;
@@ -1222,8 +1158,11 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     else if svg_is_text(es, n) || svg_is(es, n, "image") {
         if svg_is_text(es, n) { hit = svg_hit_kids(es, n, x, y, depth + 1); }
         if hit < 0 && pe != W_NONE && s_kw(es, st, X_VISIBILITY) == W_VISIBLE {
-            let r = svg_bbox(es, n, depth);
-            if a >= r.x && b >= r.y && a < r.x + r.w && b < r.y + r.h { hit = n; }
+            if svg_is_text(es, n) { if svg_text_at(es, n, a, b) { hit = n; } }
+            else {
+                let r = svg_bbox(es, n, depth);
+                if a >= r.x && b >= r.y && a < r.x + r.w && b < r.y + r.h { hit = n; }
+            }
         }
     }
     else { hit = svg_hit_kids(es, n, x, y, depth + 1); }

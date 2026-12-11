@@ -227,7 +227,21 @@ svgEl('SVGCircleElement', 'circle', GEO); svgLengths(G.SVGCircleElement, 'cx:x c
 svgEl('SVGEllipseElement', 'ellipse', GEO); svgLengths(G.SVGEllipseElement, 'cx:x cy:y rx:x ry:y');
 svgEl('SVGLineElement', 'line', GEO); svgLengths(G.SVGLineElement, 'x1:x y1:y x2:x y2:y');
 for (const [c, t] of [['SVGPolylineElement', 'polyline'], ['SVGPolygonElement', 'polygon']]) { svgEl(c, t, GEO); for (const k of ['points', 'animatedPoints']) lazily(G[c], k, n => pointList(n, 'points')); }
-svgEl('SVGTextContentElement', '', GRA, { getNumberOfChars() { return this.textContent.length; }, getComputedTextLength() { return this.getBBox().width; }, getSubStringLength(i, n) { const l = this.textContent.length || 1; return this.getBBox().width * Math.min(n, l - i) / l; }, getStartPositionOfChar() { const b = this.getBBox(); return new DOMPoint(b.x, b.y + b.height); }, getEndPositionOfChar() { const b = this.getBBox(); return new DOMPoint(b.x + b.width, b.y + b.height); }, getExtentOfChar() { return this.getBBox(); }, getRotationOfChar() { return 0; }, getCharNumAtPosition() { return -1; }, selectSubString() {} });
+// The letters of a text: [x, y, how far it takes the text, how it's turned, up, down, units].
+const lettersOf = n => { const a = $.svgInfo(n, 5) || [], out = []; for (let i = 0; i < a.length; i += 7) { const l = a.slice(i, i + 7); for (let k = 0; k < l[6]; k++) out.push(l); } return out; };
+const letterAt = (n, i, what) => { need(1, [i].filter(x => x !== undefined), `'${what}' on 'SVGTextContentElement'`); i = i >>> 0; const l = lettersOf(n); if (i >= l.length) fail('IndexSizeError', `Failed to execute '${what}' on 'SVGTextContentElement': The charnum provided (${i}) is greater than or equal to the maximum bound (${l.length}).`); return l[i]; };
+const lettersLong = l => { let sum = 0; l.forEach((c, i) => { if (c !== l[i - 1]) sum += c[2]; }); return sum; };
+svgEl('SVGTextContentElement', '', GRA, {
+  getNumberOfChars() { return lettersOf(this).length; },
+  getComputedTextLength() { return lettersLong(lettersOf(this)); },
+  getSubStringLength(i, n) { need(2, arguments, "'getSubStringLength' on 'SVGTextContentElement'"); i = i >>> 0; n = n >>> 0; const l = lettersOf(this); if (i >= l.length) fail('IndexSizeError', `Failed to execute 'getSubStringLength' on 'SVGTextContentElement': The charnum provided (${i}) is greater than or equal to the maximum bound (${l.length}).`); return lettersLong(l.slice(i, i + n)); },
+  getStartPositionOfChar(i) { const c = letterAt(this, i, 'getStartPositionOfChar'); return new DOMPoint(c[0], c[1]); },
+  getEndPositionOfChar(i) { const c = letterAt(this, i, 'getEndPositionOfChar'), r = c[3] * Math.PI / 180; return new DOMPoint(c[0] + Math.cos(r) * c[2], c[1] + Math.sin(r) * c[2]); },
+  getExtentOfChar(i) { const c = letterAt(this, i, 'getExtentOfChar'), r = c[3] * Math.PI / 180, xs = [], ys = []; for (const [u, v] of [[0, -c[4]], [c[2], -c[4]], [0, c[5]], [c[2], c[5]]]) { xs.push(c[0] + Math.cos(r) * u - Math.sin(r) * v); ys.push(c[1] + Math.sin(r) * u + Math.cos(r) * v); } const x = Math.min(...xs), y = Math.min(...ys); return new DOMRect(x, y, Math.max(...xs) - x, Math.max(...ys) - y); },
+  getRotationOfChar(i) { return letterAt(this, i, 'getRotationOfChar')[3]; },
+  getCharNumAtPosition(p = {}) { const x = +p.x || 0, y = +p.y || 0; return lettersOf(this).findIndex(c => { const r = c[3] * Math.PI / 180, dx = x - c[0], dy = y - c[1], u = Math.cos(r) * dx + Math.sin(r) * dy, v = Math.cos(r) * dy - Math.sin(r) * dx; return u >= 0 && u < c[2] && v >= -c[4] && v < c[5]; }); },
+  selectSubString() {},
+});
 svgLengths(G.SVGTextContentElement, 'textLength:x'); svgEnums(G.SVGTextContentElement, 'lengthAdjust', ['spacing', 'spacingAndGlyphs'], 1);
 svgEl('SVGTextPositioningElement', '', G.SVGTextContentElement);
 for (const [k, w] of [['x', 'x'], ['y', 'y'], ['dx', 'x'], ['dy', 'y']]) lazily(G.SVGTextPositioningElement, k, n => { const l = lengthList(n, k, w); return newPart(SVGAnimatedLengthList, { get: () => l }); });

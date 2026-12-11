@@ -696,7 +696,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 // a scroller also reaches its children's margins and padding
                 let k = es.boxes[c];
                 if clips && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
-                    d = max(d, by + k.y + k.h + max(0.0, k.mb) + x.pb);
+                    let under = if x.pb == 0.0 && x.bb == 0.0 && !is_bfc(es, b) { 0.0 } else { k.mb };
+                    d = max(d, by + k.y + k.h + under + x.pb);
                     r = max(r, bx + k.x + k.w + k.mr + x.pr);
                     es.ext_l = min(es.ext_l, bx + k.x - k.ml - x.pl);
                     es.ext_t = min(es.ext_t, by + k.y - max(0.0, k.mt) - x.pt);
@@ -1441,6 +1442,7 @@ fn rects_array(es: Es&, mark: i64) -> Val {
 fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
     layout_update(es);
     var b = es.nodes[n].box;
+    if b < 0 { svg_text_rects(es, n, lo, hi); return; }
     while b >= 0 && es.boxes[b].kind == BX_TEXT {
         box_text_rects(es, b, lo, hi);
         b = es.boxes[b].part;
@@ -2212,7 +2214,7 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
             else { let r, d = content_extent(es, c); mr = max(mr, r); mb = max(mb, d); }
             if k.out < 3 && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
                 mr = max(mr, x.ax + k.x + k.w + k.mr + x.pr);
-                var under = max(0.0, k.mb);
+                var under = k.mb;
                 // a margin that collapses through the bottom is outside
                 if x.pb == 0.0 && x.bb == 0.0 && !is_bfc(es, b) { under = 0.0; }
                 mb = max(mb, x.ay + x.cdy + k.y + k.h + under + x.pb);

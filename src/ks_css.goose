@@ -3342,7 +3342,7 @@ fn style_hints(es: Es&, n: i64) {
     hints_of(es, n);
 }
 // The attributes of SVG that are properties too.
-const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip-path mask filter letter-spacing overflow pointer-events cursor mask-type";
+const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip-path mask filter letter-spacing overflow pointer-events cursor mask-type dominant-baseline alignment-baseline baseline-shift paint-order text-decoration word-spacing direction unicode-bidi font-variant font-stretch font-size-adjust writing-mode image-rendering shape-rendering text-rendering color-interpolation color-interpolation-filters flood-color flood-opacity lighting-color marker-start marker-mid marker-end vector-effect transform-origin";
 // Which of an SVG element's attributes are its geometry.
 fn svg_geometry(es: Es&, n: i64) -> const u8[:] {
     let nm = es.nodes[n].name;
@@ -3368,7 +3368,7 @@ fn svg_hint(es: Es&, n: i64, name: i64) {
     es.vt.resize(mark);
     if plain && id >= 0 && (es.css_types[id] == 'l' || es.css_types[id] == 'f') { style_hint(es, id, cv_px(num)); return; }
     css_decl(es, name, s.start, s.start + s.len, false);
-    for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } }
+    for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } else if d.prop == -4 { es.hints.push(CssHint { prop: -4, v: d.v, name: d.name }); } }
     es.decls.resize(m);
 }
 fn svg_hint_geometry(es: Es&, n: i64) {
@@ -3489,7 +3489,7 @@ fn style_outside(es: Es&) {
     es.cur_key = 2 * 0x400000000000000 + 8000 * 0x200000000000;
 }
 fn style_hinted(es: Es&, st: i64, pass: i64) {
-    for i in es.hints.len { let h = es.hints[i]; if style_pass(h.prop) == pass { style_set(es, st, h.prop, h.v); } }
+    for i in es.hints.len { let h = es.hints[i]; if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s); } } else if style_pass(h.prop) == pass { style_set(es, st, h.prop, h.v); } }
 }
 // Property p as the rules weaker than the one being applied have it: those of
 // weaker origins (revert), of weaker layers (revert-layer), or just the one

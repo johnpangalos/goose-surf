@@ -303,7 +303,7 @@ struct CssLayerUse { layer: i64, media: i64 }
 struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool }
-struct CssHint { prop: i64, v: CVal }
+struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 struct Style { node: i64, parent: i64, full: i64 = -1, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
@@ -325,6 +325,12 @@ struct Face {
 struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false }
 // One of a list of faces, and the characters it's for: pairs on es.font_ranges.
 struct FaceLink { face: i64, at: i64, n: i64 }
+// A letter of a drawing's text.
+struct SChar {
+    u: i64 = 0, node: i64 = -1, off: i64 = 0, units: i64 = 1, el: i64 = -1, st: i64 = -1, path: i64 = -1, keep: bool = false, nth: i64 = 0,
+    x: f64 = 1.0e300, y: f64 = 1.0e300, dx: f64 = 1.0e300, dy: f64 = 1.0e300, turn: f64 = 1.0e300, // as its elements say, or UNSET
+    face: i64 = 0, g: i64 = 0, adv: f64 = 0.0, wide: f64 = 1.0, px: f64 = 0.0, py: f64 = 0.0, down: f64 = 0.0, held: f64 = 0.0, hid: bool = false,
+}
 // One box of the layout tree. x/y are relative to the parent box's border box
 // (inline-level boxes: to the block container of their lines).
 struct LBox {
@@ -807,7 +813,7 @@ root struct Es {
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, feats_used: bool = false,
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
-    svg_lent: i64[>..] = [], svg_probe: i64 = -1, line_blank: bool = false, svg_on: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
+    svg_lent: i64[>..] = [], line_blank: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, schars: SChar[>..] = [], slist: f64[>..] = [], sspans: i64[>..] = [], svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
