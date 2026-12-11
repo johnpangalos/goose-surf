@@ -571,3 +571,10 @@ after style mutations, container-relative lengths and the sibling outside
 both containers. Geometry, computed color and every pixel match Chromium in
 five states at device scale 1, including a return to the original layout.
 This is one trusted local page, not general container-query conformance.
+
+`node test-engine-editing.mjs <playwright-package> <chrome-headless-shell>`
+exercises a trusted local contenteditable element. It compares focus, caret,
+formatted HTML and input-event order for Unicode insertion, canceled
+beforeinput, Backspace, Delete and Tab. The test answers only the synchronous
+request for the bundled editing asset; it does not start the network host,
+exercise the system clipboard or establish general editing conformance.
