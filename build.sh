@@ -22,7 +22,8 @@ toolchain/wtime/wtime-aot out/kitesurf.wasm --backend x64 -o out/kitesurf
 cc="${CC:-clang}"
 build_native() {
   "toolchain/$goose/bin/goosew" "src/$1.goose" --target native -O2 --stack-reserve 64G -o "out/$2.c"
-  "$cc" -O2 -w -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now "out/$2.c" "${@:3}" -o "out/$2" -lm
+  "$cc" -O2 -w -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "out/$2.c" "${@:3}" -o "out/$2.new" -lm
+  mv "out/$2.new" "out/$2"
   rm "out/$2.c"
 }
 build_native ks_engine ks-engine src/native/sandbox.c
@@ -31,3 +32,19 @@ mkdir -p out/assets/fonts
 cp fonts/*.ttf out/assets/fonts/
 cat src/web/*.js > out/assets/web.js
 cp src/editing/commands.js out/assets/editing.js
+
+# Use the system HTTP/WebSocket implementation on supported Linux builds.
+# KS_NATIVE_HOST=1 requires this target, 0 builds only the original targets.
+if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
+  if command -v python3 >/dev/null && command -v pkg-config >/dev/null &&
+      pkg-config --exists libsoup-3.0 json-c; then
+    python3 tools/bundle-host.py > out/assets/host.js
+    read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c)"
+    build_native ks_host ks-serve src/native/host.c "${host_flags[@]}"
+  elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
+    echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0 and json-c development files' >&2
+    exit 1
+  else
+    echo 'Skipping the optional native host (missing Python 3, pkg-config, libsoup-3.0 or json-c)' >&2
+  fi
+fi

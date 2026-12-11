@@ -281,6 +281,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "data", 1410);
     web_fn(es, o, "setData", 1411);
     web_fn(es, o, "insert", 1412);
+    web_fn(es, o, "tryAppend", 1579);
     web_fn(es, o, "remove", 1413);
     web_fn(es, o, "attr", 1414);
     web_fn(es, o, "setAttr", 1415);
@@ -324,6 +325,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "parseEnd", 1448);
     web_fn(es, o, "seen", 1449);
     web_fn(es, o, "version", 1480);
+    web_fn(es, o, "renderVersion", 1577);
+    web_fn(es, o, "walkNext", 1578);
     web_fn(es, o, "attrs", 1481);
     web_fn(es, o, "attrNS", 1482);
     web_fn(es, o, "setNS", 1483);
@@ -375,11 +378,14 @@ recursive fn web_str(es: Es&, v: Val) -> i64 {
 // ------------------------------------------------------------------ realms
 // Takes every property off an object.
 fn wipe_object(es: Es&, o: i64) {
-    var p = es.objs[o].first;
-    while p >= 0 {
-        let pr = es.props[p];
-        es.pmap.remove(pkey(o, pr.key));
-        p = pr.next;
+    if es.objs[o].indexed {
+        var p = es.objs[o].first;
+        while p >= 0 {
+            let pr = es.props[p];
+            es.pmap.remove(pkey(o, pr.key));
+            p = pr.next;
+        }
+        es.objs[o].indexed = false;
     }
     es.objs[o].first = -1;
     es.objs[o].last = -1;
@@ -393,9 +399,10 @@ fn copy_props(es: Es&, from: i64, to: i64) {
         let pr = es.props[p];
         p = pr.next;
         add_prop(es, to, pr.key, pr.v, pr.flags);
-        let last = es.objs[to].last;
-        es.props[last].getter = pr.getter;
-        es.props[last].setter = pr.setter;
+        if (pr.flags & PF_ACCESSOR) != 0 {
+            let pair = es.accessors[pr.access];
+            set_access(es, es.objs[to].last, pair.getter, pair.setter);
+        }
     }
 }
 fn realm_end(es: Es&, r: i64) {
@@ -510,6 +517,47 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
     }
     return v_undef(), true;
 }
+// Ordinary append without removal or JS insertion steps. The caller
+// excludes registration-dependent hooks, observers and tracked ranges.
+// Fail before touching the tree so insertNode can perform full validation.
+fn try_append(es: Es&, parent: i64, child: i64) -> bool {
+    if parent < 0 || child < 0 || es.nodes[child].parent >= 0 { return false; }
+    let pk = es.nodes[parent].kind;
+    let ck = es.nodes[child].kind;
+    if pk != NK_ELEMENT && pk != NK_FRAGMENT { return false; }
+    if ck != NK_ELEMENT && ck != NK_TEXT && ck != NK_COMMENT && ck != NK_FRAGMENT { return false; }
+    let root = node_root(es, parent);
+    // A detached child can only contain parent if it is parent's root.
+    if root == child { return false; }
+    if es.nodes[root].kind == NK_FRAGMENT {
+        // Template contents and shadow roots have additional ancestors.
+        let wrap = es.nodes[root].wrap;
+        if es.nodes[root].host >= 0 || wrap < 0 || es.objs[wrap].count != 0 { return false; }
+    }
+    if es.nodes[root].kind == NK_DOCUMENT {
+        let name = es.nodes[parent].name;
+        if name == A_SCRIPT || name == A_STYLE { return false; }
+        // Keep this in sync with inserted() in web/2-dom.js.
+        var n = child;
+        while n >= 0 {
+            if es.nodes[n].kind == NK_ELEMENT {
+                let tag = es.nodes[n].name;
+                if es.nodes[n].ns != 0 || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
+                    tag == A_IMG || tag == A_IFRAME || str_eq_ascii(es, tag, "frame") { return false; }
+            }
+            n = node_next(es, n, child);
+        }
+    }
+    if ck == NK_FRAGMENT {
+        if es.nodes[child].host >= 0 { return false; }
+        while es.nodes[child].first >= 0 {
+            let c = es.nodes[child].first;
+            node_detach(es, c);
+            node_append(es, parent, c);
+        }
+    } else { node_append(es, parent, child); }
+    return true;
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     if es.realms.len > 1 && about_document(id) {
@@ -525,6 +573,24 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.web_fonts[a0.n as! i64].face = face;
         fonts_changed(es);
         return v_bool(true), true;
+    }
+    if id == 1579 {
+        return v_bool(try_append(es, node_of(es, a0), node_of(es, arg(es, ab, argc, 1)))), true;
+    }
+    if id == 1578 {
+        // TreeWalker without a callback. Skip unrequested node types
+        // without materializing JS wrappers or crossing back into the VM.
+        let at = node_of(es, a0);
+        let root = node_of(es, arg(es, ab, argc, 1));
+        let show = arg(es, ab, argc, 2).n as! i64;
+        if at < 0 || root < 0 { return v_null(), true; }
+        var c = node_next(es, at, root);
+        while c >= 0 && (show & (1 << (es.nodes[c].kind - 1))) == 0 { c = node_next(es, c, root); }
+        return v_node(es, c), true;
+    }
+    if id == 1577 {
+        let version = if truthy(es, a0) { es.render_tree } else { es.realms[realm_now(es)].render_ver };
+        return v_int(max(es.render_all, version)), true;
     }
     if id == 1576 { // zoom(element): how much bigger than they say its lengths are
         style_now(es);
@@ -831,6 +897,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var key: i64 = 0;
         if a0.k == VK_STR { key = intern(es, a0.r); } else { key = a0.n as! i64; }
         key += realm_now(es) << 40;
+        es.gc_pins.push(a1.r);
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }
         return v_undef(), true;
     }
@@ -949,7 +1016,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let fr = node_new(es, NK_FRAGMENT, atom(es, "#document-fragment"));
                 es.nodes[fr].host = n;
                 es.nodes[n].shadow = fr;
-                dom_touch(es);
+                touch_document(es, n);
             }
             return v_node(es, es.nodes[n].shadow), true;
         },
@@ -959,11 +1026,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1431 => { return v_str_or_null(es.nodes[n].value), true; },
         1432 => {
             if is_nullish(a1) { es.nodes[n].value = -1; } else { let vs = web_str(es, a1); es.nodes[n].value = vs; }
-            dom_touch(es);
+            touch_document(es, n);
             return v_undef(), true;
         },
         1433 => { return v_int(es.nodes[n].state), true; },
-        1434 => { es.nodes[n].state = a1.n as! i64; dom_touch(es); return v_undef(), true; },
+        1434 => { es.nodes[n].state = a1.n as! i64; touch_document(es, n); return v_undef(), true; },
         1439 => {
             // kids(n, elementsOnly)
             let out = array_new(es);

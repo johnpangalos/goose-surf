@@ -9,7 +9,11 @@ K.frameSoon = () => { if (!frameTimer) { frameTimer = true; setTimeout(() => { f
 const settledFrames = K.settled;
 K.settled = () => {
   settledFrames();
-  if ((sizeWatchers.size || sightWatchers.size) && G.document && $.version() !== frameSeen) { frameSeen = $.version(); K.frameSoon(); }
+  if ((!sizeWatchers.size && !sightWatchers.size) || !G.document) return;
+  // Observations can cross frames, but parsing a detached tree cannot
+  // change any target's geometry.
+  const version = $.renderVersion(true);
+  if (version !== frameSeen) { frameSeen = version; K.frameSoon(); }
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
 const elementArg = (e, what) => { if (!$.isNode(e) || $.kind(e) !== 1) throw new TypeError(`Failed to execute ${what}: parameter 1 is not of type 'Element'.`); };

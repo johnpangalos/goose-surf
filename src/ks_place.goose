@@ -2103,8 +2103,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // animate(element, declarations or null): what its animations say now
         if a1.k == VK_STR { es.css_over.insert(n, a1.r); } else { es.css_over.remove(n); }
         es.css_motion = true;
-        es.dom_ver += 1;
-        if in_light_doc(es, n) { style_mark(es, n); }
+        if touch_node(es, n) { style_mark(es, n); }
         return v_undef(), true;
     }
     if id == 1479 {
@@ -2126,9 +2125,18 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1453 {
         layout_update(es);
+        // An offset dimension needs just the untransformed border box.
+        // Computing the scroll extent can walk the whole subtree.
+        if a1.k == VK_BOOL {
+            es.rect_flat = true;
+            let r = node_rect(es, n);
+            es.rect_flat = false;
+            if truthy(es, a1) { return v_num(snap(r.x + r.w) - snap(r.x)), true; }
+            return v_num(snap(r.y + r.h) - snap(r.y)), true;
+        }
         let o = array_new(es);
         let b = es.nodes[n].box;
-        if n == scroll_node(es) && a1.k != VK_BOOL {
+        if n == scroll_node(es) {
             el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
             el_push(es, o, v_num(es.doc_w)); el_push(es, o, v_num(es.doc_h)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.doc_sx));
             el_push(es, o, v_int(0)); el_push(es, o, v_int(0));

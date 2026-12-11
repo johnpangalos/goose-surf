@@ -1,0 +1,166 @@
+const process = {env:{KS_TOUCH:bridge(20)}};
+const performance = {now: () => Date.now()};
+const setImmediate = fn => setTimeout(fn, 0);
+const now = () => performance.now() / 1000;
+const safeDecode = s => { try { return decodeURIComponent(s); } catch { return s; } };
+const basename = path => path.split('/').pop();
+const extname = path => /\.[^.]*$/.exec(basename(path))?.[0] ?? '';
+const newId = () => bridge(21);
+class AsyncLocalStorage { run(counter, f) { return f(); } }
+let handshake;
+const subscribe = (name, fn) => { if (name === 'undici:websocket:open') handshake = fn; };
+const str = String, embedder = null;
+const need = (n, args) => { if (args.length < n) throw TypeError('Missing argument'); };
+const hide = (o, k, v) => Object.defineProperty(o, k, {value:v, writable:true});
+const tag = (c, name) => hide(c.prototype, Symbol.toStringTag, name);
+const $ = {
+  symbol: Symbol,
+  utf8: s => unescape(encodeURIComponent(s)),
+  unutf8: b => decodeURIComponent(escape(b)),
+};
+const K = {ask: (what, o) => { if (what === 'domain') return bridge(12, 0, o.text); }};
+const engines = new Map();
+class Process {
+  constructor() {
+    this.id = bridge(5);
+    if (this.id < 0) throw Error('Cannot start page engine');
+    engines.set(this.id, this);
+  }
+  on(name, fn) { this[name] = fn; }
+  write(text) { bridge(6, this.id, text); }
+  kill() { engines.delete(this.id); bridge(7, this.id); }
+}
+async function answer(network, frame, o) {
+  switch (o.what) {
+    case 'editing': return {text: bridge(10)};
+    case 'load': return network.loadForPage(frame, o, {control() {}});
+    case 'domain': return bridge(12, 0, o.text);
+    case 'encoding': return encodingOf(o.label);
+    case 'declared': return inMeta(o.text);
+    case 'encode': return $.utf8(o.text);
+    case 'decode': return {text: $.unutf8(o.bytes)};
+    default: return null;
+  }
+}
+
+class AbortController {
+  constructor() {
+    this.callbacks = [];
+    this.signal = {aborted:false, addEventListener: (_, fn) => this.callbacks.push(fn)};
+  }
+  abort() {
+    if (this.signal.aborted) return;
+    this.signal.aborted = true;
+    for (const fn of this.callbacks) fn();
+  }
+}
+class Headers extends Map {
+  constructor(init) { super(Array.isArray(init) ? init : Object.entries(init)); }
+  set(k,v) { return super.set(k.toLowerCase(), String(v)); }
+}
+
+class Buffer {
+  constructor(bytes) {
+    this.bytes = bytes;
+    this.length = bytes.length;
+    for (let i = 0; i < Math.min(bytes.length, 32); i++) this[i] = bytes.charCodeAt(i);
+  }
+  static byteLength(text) { return $.utf8(text).length; }
+  static from(text, encoding) {
+    if (text instanceof Buffer) return text;
+    return new Buffer(encoding === 'base64' ? atob(text) : encoding === 'latin1' ? text : $.utf8(text));
+  }
+  static concat(parts) { return new Buffer(parts.map(b => b.bytes).join('')); }
+  toString(encoding, start, end) {
+    const bytes = this.bytes.slice(start, end);
+    return encoding === 'base64' ? btoa(bytes) : encoding === 'latin1' ? bytes : $.unutf8(bytes);
+  }
+  some(fn) { for (let i = 0; i < this.length; i++) if (fn(this.bytes.charCodeAt(i))) return true; return false; }
+  readUInt32BE(i) { return this[i]*16777216 + this[i+1]*65536 + this[i+2]*256 + this[i+3]; }
+  readUInt16LE(i) { return this[i] + 256*this[i+1]; }
+  readUInt16BE(i) { return this[i]*256 + this[i+1]; }
+}
+const decoderFor = () => null;
+class TextDecoder {
+  constructor(label = 'utf-8') {
+    this.encoding = label.toLowerCase().replace(/^utf8$/, 'utf-8').replace(/^(latin1|iso-8859-1|ascii)$/, 'windows-1252');
+    if (!['utf-8','windows-1252'].includes(this.encoding)) throw RangeError('Unsupported encoding');
+  }
+  decode(bytes) { return this.encoding === 'utf-8' ? bytes.toString().replace(/^\uFEFF/, '') : bytes.toString('latin1'); }
+}
+const requests = new Map();
+function fetch(url, {method, headers, signal, body}) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('Aborted'));
+    const id = bridge(8, 0, JSON.stringify({url, method, headers:[...new Headers(headers)], body: body?.toString('base64')}));
+    if (id < 0) return reject(new Error('Only loopback fixtures are supported'));
+    signal.addEventListener('abort', () => bridge(9, id));
+    requests.set(id, {resolve, reject});
+  });
+}
+function fetched(id, text) {
+  const {resolve, reject} = requests.get(id);
+  requests.delete(id);
+  if (!text) return reject(Object.assign(new Error('HTTP request failed'), {code:'ECONNREFUSED'}));
+  const {headers, bytes, status, statusText} = JSON.parse(text);
+  headers.get = k => headers.find(([key]) => key === k)?.[1];
+  headers.getSetCookie = () => headers.filter(([k]) => k === 'set-cookie').map(([,v]) => v);
+  const body = [Buffer.from(bytes, 'base64')];
+  body.cancel = () => {};
+  resolve({status, statusText, headers, body, ok:status >= 200 && status < 300});
+}
+
+// The native download operation creates the destination directory and
+// commits the file in one request. Input paths come from DOM.setFileInputFiles.
+const join = (dir, file) => ({dir, file});
+const mkdir = async () => {};
+async function writeFile({dir, file}, bytes) {
+  if (bridge(13, 0, JSON.stringify({dir, file, body:bytes.toString('base64')}))) throw Error('Download failed');
+}
+async function readFile(path) {
+  const bytes = bridge(11, 0, path);
+  if (typeof bytes !== 'string') throw Error('Cannot read input file');
+  return atob(bytes);
+}
+
+// Page sockets share the native HTTP session. The JS network module still
+// decides which cookies and request headers accompany each handshake.
+const channels = new Map();
+class WebSocket {
+  static OPEN = 1;
+  readyState = 0;
+  extensions = '';
+  constructor(url, {headers, protocols}) {
+    this.id = bridge(16, 0, JSON.stringify({url, headers, protocols}));
+    if (this.id < 0) throw Error('Only loopback WebSockets are supported');
+    channels.set(this.id, this);
+  }
+  send(data) {
+    if (typeof data === 'string') bridge(17, this.id, data);
+    else bridge(18, this.id, data.toString('base64'));
+  }
+  close(code = 1000, reason = '') {
+    if (this.readyState >= 2) return;
+    this.readyState = 2;
+    bridge(19, this.id, code + ' ' + reason);
+  }
+  dispatch(kind, text) {
+    switch (kind) {
+      case 9: {
+        if (this.readyState !== 0) return;
+        const {protocol, headers} = JSON.parse(text);
+        this.protocol = protocol;
+        this.readyState = 1;
+        handshake({websocket:this, handshakeResponse:{status:101, headers:Object.fromEntries(headers)}});
+        this.onopen();
+        return;
+      }
+      case 10: this.onmessage({data:text}); return;
+      case 11: this.onmessage({data:Buffer.from(text, 'base64')}); return;
+      case 13: this.onerror({message:'WebSocket handshake failed'}); break;
+    }
+    channels.delete(this.id);
+    this.readyState = 3;
+    this.onclose(text ? JSON.parse(text) : {code:1006, reason:'', wasClean:false});
+  }
+}

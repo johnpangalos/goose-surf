@@ -1,0 +1,173 @@
+// Run from the project root on Linux. Only generated, local content is loaded.
+// node tools/bench-browser.mjs goose [static|script]
+// CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
+// KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { colors } from './reference-png.mjs';
+
+const env = process.env;
+const deps = env.KITESURF_TEST_DEPS ?? join(env.HOME, '.cache/kitesurf-goose-deps');
+const require = createRequire(join(deps, 'package.json'));
+const { chromium } = require('playwright-core');
+
+const target = process.argv[2] ?? 'goose';
+const runs = Number(env.RUNS ?? 5);
+assert(Number.isInteger(runs) && runs >= 1);
+const workload = process.argv[3] ?? 'static';
+assert(['static', 'script'].includes(workload));
+const rows = 500;
+const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
+const style = `<!doctype html><style>
+  :root{${vars}}body{margin:0;font:14px Arial}
+  main{width:720px}.row{height:var(--v23);background:#eee}
+  .row:nth-child(odd){background:#ddd}
+  .row span{display:inline-block;width:var(--v179)}
+  .row b{color:#145} .row.selected{height:32px}
+</style>`;
+const html = workload === 'script' ? style + `<main></main><script>
+  const list = document.querySelector('main');
+  for (let i = 0; i < ${rows}; i++) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const name = document.createElement('span');
+    name.textContent = 'Item ' + i;
+    const desc = document.createElement('b');
+    desc.textContent = 'Details';
+    row.append(name, desc);
+    list.appendChild(row);
+  }
+</script>` : style + '<main>' + Array.from({length:rows}, (_, i) =>
+  `<div class="row"><span>Item ${i}</span><b>Details</b></div>`).join('') + '</main>';
+
+// Linux proportional set size counts shared pages only once across processes.
+function treeKiB(pid, seen = new Set()) {
+  if (seen.has(pid)) return 0;
+  seen.add(pid);
+  const dir = '/proc/' + pid;
+  let sum = 0;
+  try {
+    sum = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(dir + '/smaps_rollup', 'utf8'))[1]);
+    for (const tid of readdirSync(dir + '/task')) {
+      let children;
+      try { children = readFileSync(dir + '/task/' + tid + '/children', 'utf8'); }
+      catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; throw e; }
+      for (const child of children.trim().split(/\s+/)) if (child) sum += treeKiB(Number(child), seen);
+    }
+  } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e; }
+  return sum;
+}
+
+const close = [];
+async function launch(kind) {
+  let host, server, browser, pid;
+  close.push(async () => {
+    try { await browser?.close(); }
+    finally { host?.kill(); await server?.close(); }
+  });
+  if (kind === 'chromium') {
+    server = await chromium.launch({executablePath: env.CHROMIUM, args: ['--remote-debugging-port=0', '--enable-automation']});
+    const session = await server.newBrowserCDPSession();
+    const info = await session.send('SystemInfo.getProcessInfo');
+    pid = info.processInfo.find(p => p.type === 'browser').id;
+    const cmd = await session.send('Browser.getBrowserCommandLine');
+    const dir = cmd.arguments.find(a => a.startsWith('--user-data-dir=')).slice(16);
+    const [port, path] = readFileSync(join(dir, 'DevToolsActivePort'), 'utf8').trim().split('\n');
+    browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + path);
+  } else {
+    let endpoint = env.KITESURF_WS;
+    pid = Number(env.KITESURF_PID);
+    if (kind === 'goose' || kind === 'baseline') {
+      const engine = kind === 'goose' ? env.KS_ENGINE ?? 'out/ks-engine' : env.BASE_ENGINE;
+      const assets = kind === 'goose' ? env.KS_ASSETS ?? 'out/assets' : env.BASE_ASSETS;
+      assert(engine && assets, 'A baseline requires BASE_ENGINE and BASE_ASSETS');
+      const native = kind === 'goose' && env.KS_HOST;
+      host = spawn(native || process.execPath, [...(native ? [] : ['host/ks-serve.mjs']), '--port', '0', '--engine', engine, '--assets', assets],
+                   {stdio: ['ignore', 'pipe', 'inherit']});
+      pid = host.pid;
+      const [line] = await once(host.stdout, 'data');
+      endpoint = /ws:\S+/.exec(String(line))[0];
+    } else assert.equal(kind, 'kitesurf');
+    browser = await chromium.connectOverCDP(endpoint);
+  }
+  const context = browser.contexts()[0] ?? await browser.newContext();
+  return { kind, context, pid, data: [], peak: 0 };
+}
+
+async function measure(lane, i) {
+  const { context, pid, data } = lane;
+  const sample = () => pid ? treeKiB(pid) : null;
+  // Sample during a separate, untimed iteration to keep /proc I/O out of latencies.
+  let sampler;
+  if (i > runs && pid) sampler = setInterval(() => { lane.peak = Math.max(lane.peak, sample()); }, 10);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({width:1280, height:800});
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const start = performance.now();
+    await page.setContent(html);
+    const height = await page.evaluate(() => document.querySelector('main').offsetHeight);
+    const loaded = performance.now();
+    assert.equal(height, rows * 24);
+    const sum = await page.evaluate(() => {
+      const main = document.querySelector('main');
+      let total = 0;
+      for (let j = 0; j < 20; j++) {
+        main.firstElementChild.className = j % 2 ? 'row' : 'row selected';
+        total += main.offsetHeight;
+      }
+      return total;
+    });
+    const updated = performance.now();
+    assert.equal(sum, rows * 24 * 20 + 80);
+    const png = await page.screenshot({type:'png'});
+    const painted = performance.now();
+    assert.equal(png.readUInt32BE(16), 1280);
+    assert.equal(png.readUInt32BE(20), 800);
+    assert.deepEqual(errors, []);
+    if (!i) {
+      const rgb = colors(png, 1280, 800);
+      const pixel = (x, y) => rgb.readUIntBE(3 * (1280 * y + x), 3);
+      assert.equal(pixel(650, 5), 0xdddddd);
+      assert.equal(pixel(650, 29), 0xeeeeee);
+      assert.equal(pixel(900, 5), 0xffffff);
+      assert.equal(await page.evaluate(() => document.querySelector('main').lastElementChild.textContent), 'Item 499Details');
+    }
+    const pss = sample();
+    if (pid) assert(pss > 0, 'No browser memory sample available');
+    lane.peak = Math.max(lane.peak, pss);
+    const result = {load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-start, pss};
+    if (i && i <= runs) data.push(result);
+    if (env.VERBOSE) console.error(result);
+    await page.close();
+  } finally { clearInterval(sampler); }
+}
+
+function report({kind, data, peak}) {
+  const median = {};
+  for (const key of Object.keys(data[0])) {
+    const values = data.map(d => d[key]).sort((a,b) => a-b);
+    const mid = Math.floor(values.length / 2);
+    median[key] = values[mid] === null ? null : runs % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  }
+  console.log(JSON.stringify({kind, workload, runs, median, peakSampleKiB: peak || null, data}));
+}
+
+try {
+  const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf'] : [target];
+  if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
+  const lanes = [];
+  for (const kind of kinds) lanes.push(await launch(kind));
+  // Rotate which browser goes first to spread out changes in machine load.
+  for (let i = 0; i <= runs + 1; i++) {
+    for (let j = 0; j < lanes.length; j++) await measure(lanes[(i + j) % lanes.length], i);
+  }
+  for (const lane of lanes) report(lane);
+} finally {
+  await Promise.all(close.map(stop => stop()));
+}

@@ -1,7 +1,9 @@
 // The engine process: one page. Reads JSON lines on stdin, writes JSON lines
 // on stdout. A "commit" line brings the document; everything else acts on it.
 import ks_page;
+import es_gc;
 import ks_canvas;
+import os;
 
 // Next input line into `line`; lines set aside during a dialog come first.
 fn next_line(es: Es&, line: u8[>..]&) -> bool {
@@ -145,7 +147,7 @@ recursive fn handle(es: Es&, line: const u8[:]) {
 
 // One document, made before the line that says what is in it is read: what
 // comes up to there is shared by every engine that comes of this process.
-fn run_document(prelude: const u8[:]) {
+fn main() {
     var line: u8[>..] = [];
     var es = Es {};
     es_init(es);
@@ -157,7 +159,14 @@ fn run_document(prelude: const u8[:]) {
     web_init(es);
     page_natives(es);
     let start = es.src.len;
-    es.src.append(prelude);
+    // Load the built-ins straight into the source store. The compiler
+    // keeps byte offsets here for stack traces and function bodies.
+    es.src.append("(() => {\n");
+    var path: u8[>..] = [];
+    arg(arg_count() - 1, path);
+    path.append("/web.js");
+    if !read_file(path[..], es.src) { write_stderr("cannot read web.js\n"); return; }
+    es.src.append("\n})();\n");
     es.ktmp.clear();
     es.prelude = compile_source(es, start, es.src.len, false);
     es.quiet_tmpls = es.tmpls.len;
@@ -167,6 +176,10 @@ fn run_document(prelude: const u8[:]) {
         if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
+    gc_init(es);
+    // Drop the parser and compiler scratch pages before forking. Their
+    // high-water marks would otherwise be inherited by every new page.
+    let _trimmed = trim_memory();
     if !read_line(line) { return; }
     es.wall_ms = floor((time_ns() as f64) / 1000000.0);
     es.random_state = random_seed() | 1;
@@ -175,18 +188,7 @@ fn run_document(prelude: const u8[:]) {
         clock_tick(es);
         handle(es, line[..]);
         settle(es);
+        gc_idle(es);
         if !next_line(es, line) { return; }
     }
-}
-
-fn main() {
-    // kitesurf-engine <asset directory>
-    var prelude: u8[>..] = [];
-    prelude.append("(() => {\n");
-    var path: u8[>..] = [];
-    arg(arg_count() - 1, path);
-    path.append("/web.js");
-    if !read_file(path[..], prelude) { write_stderr("cannot read web.js\n"); return; }
-    prelude.append("\n})();\n");
-    run_document(prelude[..]);
 }

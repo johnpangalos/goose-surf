@@ -41,6 +41,7 @@ fn flat_up(es: Es&, n: i64) -> i64 {
 }
 // One hundredth of the container's width or height, for units such as cqw.
 fn cq_unit(es: Es&, down: bool) -> f64 {
+    es.node_dependent = true;
     es.cq_used = true;
     var n = es.cx_node;
     if n >= 0 { n = flat_up(es, n); }

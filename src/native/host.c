@@ -1,0 +1,565 @@
+/* Linux I/O for the Goose CDP host. No callbacks enter the VM. The driver
+   dequeues one message at a time and drains JS microtasks between messages. */
+#include <libsoup/soup.h>
+#include <glib-unix.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/syscall.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <signal.h>
+#include <json-c/json.h>
+
+typedef struct { void *data; int64_t len; } Slice;
+typedef struct { int kind, id; GBytes *data; } Event;
+static GQueue queue;
+static Event current;
+static GHashTable *clients, *pages;
+static int serial, port = 8787;
+static const char *program = "out/ks-engine", *assets = "out/assets";
+static char *socket_path;
+static SoupServer *server;
+static SoupSession *http;
+#define KEY(n) GINT_TO_POINTER((int)(n))
+
+static void post(int kind, int id, GBytes *data) {
+    Event *e = g_new(Event, 1);
+    *e = (Event){kind, id, data};
+    g_queue_push_tail(&queue, e);
+}
+int64_t monotonic_ms(void) { return g_get_monotonic_time() / 1000; }
+int64_t event_id(void) { return current.id; }
+int64_t payload_size(void) { return current.data ? g_bytes_get_size(current.data) : 0; }
+void copy_payload(Slice out) {
+    if (out.len && out.len == payload_size()) memcpy(out.data, g_bytes_get_data(current.data, NULL), out.len);
+}
+static gboolean wake(gpointer p) { *(int *)p = 0; return G_SOURCE_REMOVE; }
+static int poll_event(int64_t due) {
+    int64_t delay = due < 0 ? -1 : MAX(0, due - monotonic_ms());
+    int timer = 0;
+    if (delay > 0) timer = g_timeout_add(MIN(delay, G_MAXINT), wake, &timer);
+    while (g_queue_is_empty(&queue) && (timer || delay < 0)) g_main_context_iteration(NULL, TRUE);
+    if (timer) g_source_remove(timer);
+    Event *e = g_queue_pop_head(&queue);
+    if (!e) return 0;
+    current = *e;
+    g_free(e);
+    return current.kind;
+}
+static void message(SoupWebsocketConnection *ws, int type, GBytes *data, gpointer key) {
+    if (type == SOUP_WEBSOCKET_DATA_TEXT) post(2, GPOINTER_TO_INT(key), g_bytes_ref(data));
+}
+static void closed(SoupWebsocketConnection *ws, gpointer key) {
+    post(3, GPOINTER_TO_INT(key), NULL);
+    g_hash_table_remove(clients, key);
+}
+static void connected(SoupServer *s, SoupServerMessage *m, const char *path, SoupWebsocketConnection *ws, gpointer p) {
+    int id = ++serial;
+    soup_websocket_connection_set_max_incoming_payload_size(ws, 64 << 20);
+#if SOUP_CHECK_VERSION(3,8,0)
+    soup_websocket_connection_set_max_total_message_size(ws, 64 << 20);
+#endif
+    g_hash_table_insert(clients, KEY(id), g_object_ref(ws));
+    g_signal_connect(ws, "message", G_CALLBACK(message), KEY(id));
+    g_signal_connect(ws, "closed", G_CALLBACK(closed), KEY(id));
+    post(1, id, NULL);
+}
+static void route(SoupServer *s, SoupServerMessage *m, const char *path, GHashTable *q, gpointer p) {
+    SoupMessageHeaders *h = soup_server_message_get_request_headers(m);
+    if (soup_message_headers_get_one(h, "Upgrade")) {
+        if (soup_message_headers_get_one(h, "Origin"))
+            soup_server_message_set_status(m, 403, NULL);
+        else if (!g_regex_match_simple("^/devtools/browser(/[a-zA-Z0-9_-]*)?$", path, 0, 0))
+            soup_server_message_set_status(m, 404, NULL);
+        return;
+    }
+    const char *body = NULL;
+    g_autofree char *version = NULL;
+    if (!strcmp(path, "/json/version") || !strcmp(path, "/json/version/"))
+        body = version = g_strdup_printf("{\"Browser\":\"Chrome/148.0.0.0\",\"Protocol-Version\":\"1.3\",\"User-Agent\":\"Kitesurf-Goose\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}", port);
+    else if (!strcmp(path, "/health") || !strcmp(path, "/")) body = "{\"ok\":true}";
+    else if (g_regex_match_simple("^/json(/list)?/?$", path, 0, 0)) body = "[]";
+    soup_server_message_set_status(m, body ? 200 : 404, NULL);
+    if (body) soup_server_message_set_response(m, "application/json", SOUP_MEMORY_COPY, body, strlen(body));
+}
+
+// Each connection to the preloaded factory forks a sandboxed page. Writes
+// are nonblocking so large documents cannot hold up an unrelated page.
+typedef struct {
+    int id, fd, pidfd;
+    guint reader, writer;
+    GString *input, *output;
+    GBytes *image;
+    gboolean started;
+} Page;
+static void drop_page(gpointer p) {
+    Page *page = p;
+    if (page->reader) g_source_remove(page->reader);
+    if (page->writer) g_source_remove(page->writer);
+    if (page->pidfd >= 0) {
+        syscall(SYS_pidfd_send_signal, page->pidfd, SIGKILL, NULL, 0);
+        close(page->pidfd);
+    }
+    g_clear_pointer(&page->image, g_bytes_unref);
+    close(page->fd);
+    g_string_free(page->input, TRUE);
+    g_string_free(page->output, TRUE);
+    g_free(page);
+}
+// A large image is already encoded and framed by the page. Keep one pending
+// reply per engine outside the string arena until the CDP envelope is ready.
+// The ordinary JS path remains available for subframe compositing.
+static void page_message(Page *page, const char *line, gsize len) {
+    if (len >= 4096 && !page->image && g_str_has_prefix(line, "{\"id\":")) {
+        const char *id = line + 6, *sep = id;
+        while (g_ascii_isdigit(*sep)) sep++;
+        const char prefix[] = ",\"result\":{\"data\":\"";
+        if (sep > id && sep - id < 16 && g_str_has_prefix(sep, prefix) &&
+            !memcmp(line + len - 3, "\"}}", 3)) {
+            const char *data = sep + sizeof(prefix) - 1;
+            gsize n = line + len - 3 - data;
+            if (strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") == n) {
+                page->image = g_bytes_new(data, n);
+                post(8, page->id, g_bytes_new(id, sep - id));
+                return;
+            }
+        }
+    }
+    post(4, page->id, g_bytes_new(line, len));
+}
+static gboolean receive_line(int fd, GIOCondition cond, gpointer p) {
+    Page *page = p;
+    char buf[32768];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
+    if (n <= 0) {
+        post(5, page->id, NULL);
+        page->reader = 0;
+        g_hash_table_remove(pages, KEY(page->id));
+        return G_SOURCE_REMOVE;
+    }
+    GString *in = page->input;
+    gsize start = in->len;
+    g_string_append_len(in, buf, n);
+    char *end;
+    while ((end = memchr(in->str + start, '\n', in->len - start))) {
+        gsize len = end - in->str;
+        if (!page->started) {
+            int pid;
+            if (sscanf(in->str, "{\"pid\":%d}", &pid) == 1 && pid > 1)
+                page->pidfd = syscall(SYS_pidfd_open, pid, 0);
+            page->started = TRUE;
+        } else if (len) page_message(page, in->str, len);
+        g_string_erase(in, 0, len + 1);
+        start = 0;
+    }
+    return G_SOURCE_CONTINUE;
+}
+static gboolean flush_page(int fd, GIOCondition cond, gpointer p) {
+    Page *page = p;
+    GString *out = page->output;
+    ssize_t sent = send(fd, out->str, out->len, MSG_NOSIGNAL);
+    if (sent > 0) g_string_erase(out, 0, sent);
+    else if (sent < 0 && errno != EAGAIN && errno != EINTR) shutdown(fd, SHUT_RDWR);
+    if (out->len && (sent > 0 || errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
+    page->writer = 0;
+    return G_SOURCE_REMOVE;
+}
+static int open_page(void) {
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    g_strlcpy(addr.sun_path, socket_path, sizeof(addr.sun_path));
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || !g_unix_set_fd_nonblocking(fd, TRUE, NULL)) {
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    Page *page = g_new0(Page, 1);
+    page->id = ++serial;
+    page->fd = fd;
+    page->pidfd = -1;
+    page->input = g_string_new(NULL);
+    page->output = g_string_new(NULL);
+    page->reader = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, receive_line, page);
+    g_hash_table_insert(pages, KEY(page->id), page);
+    return page->id;
+}
+static int start(void) {
+    g_autoptr(GError) err = NULL;
+    g_autofree char *name = NULL;
+    g_autofree char *dir = g_dir_make_tmp("ks-engine-XXXXXX", &err);
+    if (!dir) goto failed;
+    socket_path = g_build_filename(dir, "engine", NULL);
+    GSubprocessLauncher *launch = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+    char *empty[] = { NULL };
+    g_subprocess_launcher_set_environ(launch, empty);
+    GSubprocess *factory = g_subprocess_launcher_spawn(launch, &err, program, "--from", socket_path, assets, NULL);
+    g_object_unref(launch);
+    if (!factory) goto failed;
+    char ready;
+    if (g_input_stream_read(g_subprocess_get_stdout_pipe(factory), &ready, 1, NULL, &err) != 1) goto failed;
+    clients = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
+    pages = g_hash_table_new_full(NULL, NULL, NULL, drop_page);
+    server = soup_server_new(NULL, NULL);
+    soup_server_add_early_handler(server, NULL, route, NULL, NULL);
+    soup_server_add_websocket_handler(server, "/devtools/browser", NULL, NULL, connected, NULL, NULL);
+    if (!soup_server_listen_local(server, port, SOUP_SERVER_LISTEN_IPV4_ONLY, &err)) goto failed;
+    GSList *uris = soup_server_get_uris(server);
+    port = g_uri_get_port(uris->data);
+    g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
+    http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, NULL);
+    name = g_build_filename(assets, "host.js", NULL);
+    char *js;
+    gsize n;
+    if (!g_file_get_contents(name, &js, &n, &err)) goto failed;
+    current.data = g_bytes_new_take(js, n);
+    return 0;
+failed:
+    g_printerr("ks-serve: %s\n", err ? err->message : "engine did not start");
+    return -1;
+}
+
+// The shared network module checks each redirect. The adapter handles one
+// loopback HTTP exchange, with no proxy, cookie jar or automatic redirects.
+typedef struct {
+    int id;
+    SoupMessage *msg;
+    GCancellable *cancel;
+    GInputStream *stream;
+    GByteArray *body;
+} Request;
+static GHashTable *requests;
+static void header(const char *k, const char *v, gpointer list) {
+    json_object *pair = json_object_new_array();
+    g_autofree char *key = g_ascii_strdown(k, -1);
+    g_autofree char *value = g_utf8_make_valid(v, -1);
+    json_object_array_add(pair, json_object_new_string(key));
+    json_object_array_add(pair, json_object_new_string(value));
+    json_object_array_add(list, pair);
+}
+static void finish_request(Request *r, gboolean ok) {
+    if (ok) {
+        json_object *response = json_object_new_object();
+        json_object *headers = json_object_new_array();
+        soup_message_headers_foreach(soup_message_get_response_headers(r->msg), header, headers);
+        json_object_object_add(response, "headers", headers);
+        json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
+        const char *reason = soup_message_get_reason_phrase(r->msg);
+        json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
+        g_autofree char *body = g_base64_encode(r->body->data, r->body->len);
+        json_object_object_add(response, "bytes", json_object_new_string(body));
+        const char *text = json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN);
+        post(6, r->id, g_bytes_new(text, strlen(text)));
+        json_object_put(response);
+    } else post(7, r->id, NULL);
+    g_hash_table_remove(requests, KEY(r->id));
+    g_clear_object(&r->msg);
+    g_clear_object(&r->stream);
+    g_object_unref(r->cancel);
+    g_byte_array_unref(r->body);
+    g_free(r);
+}
+static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
+    Request *r = data;
+    g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(r->stream, result, NULL);
+    if (!bytes) { finish_request(r, FALSE); return; }
+    gsize n;
+    const guint8 *chunk = g_bytes_get_data(bytes, &n);
+    if (!n) { finish_request(r, TRUE); return; }
+    if (r->body->len + n > 64 * 1024 * 1024) { finish_request(r, FALSE); return; }
+    g_byte_array_append(r->body, chunk, n);
+    g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
+}
+static void response(GObject *session, GAsyncResult *result, gpointer data) {
+    Request *r = data;
+    r->stream = soup_session_send_finish(http, result, NULL);
+    if (!r->stream) { finish_request(r, FALSE); return; }
+    g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
+}
+static gboolean local_target(GUri *uri, const char *plain, const char *secure) {
+    const char *host = g_uri_get_host(uri);
+    return host && (!strcmp(host, "127.0.0.1") || !strcmp(host, "::1") || !strcmp(host, "localhost")) &&
+        (!strcmp(g_uri_get_scheme(uri), plain) || !strcmp(g_uri_get_scheme(uri), secure));
+}
+static int request(Slice data) {
+    g_autofree char *input = g_strndup(data.data, data.len);
+    json_object *j = json_tokener_parse(input);
+    if (!j) return -1;
+    const char *url = json_object_get_string(json_object_object_get(j, "url"));
+    const char *method = json_object_get_string(json_object_object_get(j, "method"));
+    SoupMessage *msg = url && method ? soup_message_new(method, url) : NULL;
+    if (!msg) { json_object_put(j); return -1; }
+    if (!local_target(soup_message_get_uri(msg), "http", "https")) {
+        g_object_unref(msg);
+        json_object_put(j);
+        return -1;
+    }
+    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT);
+    const char *body = json_object_get_string(json_object_object_get(j, "body"));
+    if (body) {
+        gsize n;
+        guchar *s = g_base64_decode(body, &n);
+        g_autoptr(GBytes) bytes = g_bytes_new_take(s, n);
+        soup_message_set_request_body_from_bytes(msg, NULL, bytes);
+    }
+    json_object *pairs = json_object_object_get(j, "headers");
+    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
+    for (size_t i = 0; pairs && i < json_object_array_length(pairs); i++) {
+        json_object *pair = json_object_array_get_idx(pairs, i);
+        const char *k = json_object_get_string(json_object_array_get_idx(pair, 0));
+        const char *v = json_object_get_string(json_object_array_get_idx(pair, 1));
+        if (k && v && !strpbrk(k, "\r\n:") && !strpbrk(v, "\r\n"))
+            soup_message_headers_append(h, k, v);
+    }
+    json_object_put(j);
+    Request *r = g_new0(Request, 1);
+    r->id = ++serial;
+    r->msg = msg;
+    r->cancel = g_cancellable_new();
+    r->body = g_byte_array_new();
+    if (!requests) requests = g_hash_table_new(NULL, NULL);
+    g_hash_table_insert(requests, KEY(r->id), r);
+    soup_session_send_async(http, msg, 0, r->cancel, response, r);
+    return r->id;
+}
+
+// WebSockets opened by the page have their own channels, separate from CDP.
+typedef struct {
+    int id;
+    SoupMessage *msg;
+    SoupWebsocketConnection *ws;
+    GCancellable *cancel;
+} Channel;
+static GHashTable *channels;
+static void drop_channel(gpointer data) {
+    Channel *c = data;
+    if (c->ws) g_signal_handlers_disconnect_by_data(c->ws, c);
+    g_clear_object(&c->ws);
+    g_object_unref(c->msg);
+    g_object_unref(c->cancel);
+    g_free(c);
+}
+static void post_json(int kind, int id, json_object *j) {
+    const char *s = json_object_to_json_string_ext(j, JSON_C_TO_STRING_PLAIN);
+    post(kind, id, g_bytes_new(s, strlen(s)));
+    json_object_put(j);
+}
+static void socket_data(SoupWebsocketConnection *ws, int type, GBytes *data, gpointer p) {
+    Channel *c = p;
+    if (type == SOUP_WEBSOCKET_DATA_TEXT) post(10, c->id, g_bytes_ref(data));
+    else {
+        gsize n;
+        const guchar *buf = g_bytes_get_data(data, &n);
+        char *encoded = g_base64_encode(buf, n);
+        post(11, c->id, g_bytes_new_take(encoded, strlen(encoded)));
+    }
+}
+static void socket_closed(SoupWebsocketConnection *ws, gpointer p) {
+    Channel *c = p;
+    json_object *info = json_object_new_object();
+    int code = soup_websocket_connection_get_close_code(ws);
+    const char *reason = soup_websocket_connection_get_close_data(ws);
+    json_object_object_add(info, "code", json_object_new_int(code ? code : 1006));
+    json_object_object_add(info, "reason", json_object_new_string(reason ? reason : ""));
+    json_object_object_add(info, "wasClean", json_object_new_boolean(code && code != 1006));
+    post_json(12, c->id, info);
+    g_hash_table_remove(channels, KEY(c->id));
+}
+static void socket_connected(GObject *s, GAsyncResult *result, gpointer p) {
+    Channel *c = p;
+    c->ws = soup_session_websocket_connect_finish(http, result, NULL);
+    if (!c->ws) {
+        post(13, c->id, NULL);
+        g_hash_table_remove(channels, KEY(c->id));
+        return;
+    }
+    g_signal_connect(c->ws, "message", G_CALLBACK(socket_data), c);
+    g_signal_connect(c->ws, "closed", G_CALLBACK(socket_closed), c);
+    json_object *info = json_object_new_object(), *headers = json_object_new_array();
+    const char *protocol = soup_websocket_connection_get_protocol(c->ws);
+    soup_message_headers_foreach(soup_message_get_response_headers(c->msg), header, headers);
+    json_object_object_add(info, "protocol", json_object_new_string(protocol ? protocol : ""));
+    json_object_object_add(info, "headers", headers);
+    post_json(9, c->id, info);
+    if (g_cancellable_is_cancelled(c->cancel)) soup_websocket_connection_close(c->ws, 1000, NULL);
+}
+static int open_socket(Slice data) {
+    g_autofree char *input = g_strndup(data.data, data.len);
+    json_object *j = json_tokener_parse(input);
+    if (!j) return -1;
+    const char *url = json_object_get_string(json_object_object_get(j, "url"));
+    SoupMessage *msg = url ? soup_message_new("GET", url) : NULL;
+    if (!msg || !local_target(soup_message_get_uri(msg), "ws", "wss")) {
+        g_clear_object(&msg);
+        json_object_put(j);
+        return -1;
+    }
+    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT);
+    json_object *headers = json_object_object_get(j, "headers");
+    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
+    json_object_object_foreach(headers, name, value) {
+        const char *v = json_object_get_string(value);
+        if (v && g_ascii_strcasecmp(name, "origin") && !strpbrk(name, "\r\n:") && !strpbrk(v, "\r\n"))
+            soup_message_headers_append(h, name, v);
+    }
+    const char *origin = json_object_get_string(json_object_object_get(headers, "Origin"));
+    json_object *list = json_object_object_get(j, "protocols");
+    gsize n = list ? json_object_array_length(list) : 0;
+    g_auto(GStrv) protocols = g_new0(char *, n+1);
+    for (gsize i = 0; i < n; i++)
+        protocols[i] = g_strdup(json_object_get_string(json_object_array_get_idx(list, i)));
+    Channel *c = g_new0(Channel, 1);
+    c->id = ++serial;
+    c->msg = msg;
+    c->cancel = g_cancellable_new();
+    if (!channels) channels = g_hash_table_new_full(NULL, NULL, NULL, drop_channel);
+    g_hash_table_insert(channels, KEY(c->id), c);
+    soup_session_websocket_connect_async(http, msg, origin, n ? protocols : NULL, 0, c->cancel, socket_connected, c);
+    json_object_put(j);
+    return c->id;
+}
+
+int64_t transport(int64_t op, int64_t id, Slice data) {
+    static char *option;
+    g_clear_pointer(&current.data, g_bytes_unref);
+    if (op == -1) {
+        char *arg = g_strndup(data.data, data.len);
+        if (!option) { option = arg; return 0; }
+        if (!strcmp(option, "--port")) port = atoi(arg);
+        else if (!strcmp(option, "--assets")) assets = arg;
+        else if (!strcmp(option, "--engine")) program = arg;
+        else if (strcmp(option, "--host") || strcmp(arg, "127.0.0.1")) g_error("Invalid argument %s", option);
+        g_clear_pointer(&option, g_free);
+        return 0;
+    }
+    if (op == 0) return start();
+    if (op == 1) {
+        g_print("kitesurf-goose listening on ws://127.0.0.1:%d/devtools/browser\n", port);
+        fflush(stdout);
+    }
+    if (op == 2) return poll_event(id);
+    if (op == 3 || op == 4) {
+        SoupWebsocketConnection *ws = g_hash_table_lookup(clients, KEY(id));
+        if (ws && soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
+            if (op == 4) soup_websocket_connection_close(ws, 1000, NULL);
+            else {
+                GBytes *b = g_bytes_new(data.data, data.len);
+                soup_websocket_connection_send_message(ws, SOUP_WEBSOCKET_DATA_TEXT, b);
+                g_bytes_unref(b);
+            }
+        }
+    }
+    if (op == 5) return open_page();
+    if (op == 6) {
+        Page *page = g_hash_table_lookup(pages, KEY(id));
+        if (page) {
+            g_string_append_len(page->output, data.data, data.len);
+            if (!page->writer && flush_page(page->fd, 0, page))
+                page->writer = g_unix_fd_add(page->fd, G_IO_OUT, flush_page, page);
+        }
+    }
+    if (op == 7) g_hash_table_remove(pages, KEY(id));
+    if (op == 16) return open_socket(data);
+    if (op >= 17 && op <= 19) {
+        Channel *c = channels ? g_hash_table_lookup(channels, KEY(id)) : NULL;
+        if (!c) return -1;
+        if (op == 19) {
+            g_autofree char *input = g_strndup(data.data, data.len);
+            char *reason;
+            int code = strtol(input, &reason, 10);
+            if (!c->ws) g_cancellable_cancel(c->cancel);
+            else soup_websocket_connection_close(c->ws, code, *reason ? reason+1 : NULL);
+        } else if (c->ws && soup_websocket_connection_get_state(c->ws) == SOUP_WEBSOCKET_STATE_OPEN) {
+            GBytes *b;
+            if (op == 17) b = g_bytes_new(data.data, data.len);
+            else {
+                g_autofree char *input = g_strndup(data.data, data.len);
+                gsize n;
+                guchar *buf = g_base64_decode(input, &n);
+                b = g_bytes_new_take(buf, n);
+            }
+            soup_websocket_connection_send_message(c->ws, op == 17 ? SOUP_WEBSOCKET_DATA_TEXT : SOUP_WEBSOCKET_DATA_BINARY, b);
+            g_bytes_unref(b);
+        }
+    }
+    if (op == 21) {
+        char *uuid = g_uuid_string_random();
+        int n = 0;
+        for (int i = 0; uuid[i]; i++)
+            if (uuid[i] != '-') uuid[n++] = g_ascii_toupper(uuid[i]);
+        current.data = g_bytes_new_take(uuid, n);
+        return -2;
+    }
+    if (op == 20) {
+        const char *touch = g_getenv("KS_TOUCH");
+        return touch ? atoi(touch) : 0;
+    }
+    if (op == 8) return request(data);
+    if (op == 9 && requests) {
+        Request *r = g_hash_table_lookup(requests, KEY(id));
+        if (r) g_cancellable_cancel(r->cancel);
+    }
+    if (op == 10 || op == 11) {
+        g_autofree char *path = op == 10 ? g_build_filename(assets, "editing.js", NULL) : g_strndup(data.data, data.len);
+        char *bytes;
+        gsize n;
+        if (!g_file_get_contents(path, &bytes, &n, NULL)) return -1;
+        if (op == 11) {
+            char *encoded = g_base64_encode((guchar *)bytes, n);
+            g_free(bytes);
+            bytes = encoded;
+            n = strlen(bytes);
+        }
+        current.data = g_bytes_new_take(bytes, n);
+        return -2;
+    }
+    if (op == 14 || op == 15) {
+        Page *page = g_hash_table_lookup(pages, KEY(id));
+        if (!page || !page->image) return -1;
+        current.data = g_steal_pointer(&page->image);
+        if (op == 15) return -2;
+        // A decimal connection number followed by a serialized CDP header.
+        g_autofree char *header = g_strndup(data.data, data.len);
+        char *end;
+        int client = strtol(header, &end, 10);
+        SoupWebsocketConnection *ws = g_hash_table_lookup(clients, KEY(client));
+        if (ws && *end == '{' && soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
+            GString *out = g_string_sized_new(payload_size() + data.len + 32);
+            g_string_append_len(out, end, strlen(end) - 1);
+            g_string_append(out, ",\"result\":{\"data\":\"");
+            g_string_append_len(out, g_bytes_get_data(current.data, NULL), payload_size());
+            g_string_append(out, "\"}}");
+            GBytes *frame = g_string_free_to_bytes(out);
+            soup_websocket_connection_send_message(ws, SOUP_WEBSOCKET_DATA_TEXT, frame);
+            g_bytes_unref(frame);
+        }
+        g_clear_pointer(&current.data, g_bytes_unref);
+    }
+    if (op == 13) {
+        // Only the CDP client's configured download directory is used.
+        g_autofree char *input = g_strndup(data.data, data.len);
+        json_object *j = json_tokener_parse(input);
+        if (!j) return -1;
+        const char *dir = json_object_get_string(json_object_object_get(j, "dir"));
+        const char *file = json_object_get_string(json_object_object_get(j, "file"));
+        const char *body = json_object_get_string(json_object_object_get(j, "body"));
+        int result = -1;
+        if (dir && file && *file && !strchr(file, '/') && strcmp(file, ".") && strcmp(file, "..") &&
+            body && !g_mkdir_with_parents(dir, 0700)) {
+            g_autofree char *path = g_build_filename(dir, file, NULL);
+            gsize n;
+            g_autofree guchar *buf = g_base64_decode(body, &n);
+            if (g_file_set_contents(path, (char *)buf, n, NULL)) result = 0;
+        }
+        json_object_put(j);
+        return result;
+    }
+    if (op == 12) {
+        g_autofree char *input = g_strndup(data.data, data.len);
+        char *name = g_hostname_to_ascii(input);
+        if (name) current.data = g_bytes_new_take(name, strlen(name));
+        return -2;
+    }
+    return 0;
+}

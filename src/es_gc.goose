@@ -1,0 +1,170 @@
+// The event driver calls this collector only between top-level commands.
+// A native function can hold unregistered object and property indices until
+// it returns. Never collect inside a call, a dialog or a microtask checkpoint.
+import es_core;
+
+fn gc_budget(es: Es&) {
+    let used = es.objs.len + es.props.len + es.els.len;
+    es.gc_next = used + max(16384, used / 4);
+}
+fn gc_init(es: Es&) {
+    es.gc_floor = es.objs.len;
+    gc_budget(es);
+}
+fn gc_mark(es: Es&, id: i64) {
+    if id >= 0 && id < es.objs.len && !es.gc_live[id] && es.objs[id].cls >= 0 {
+        es.gc_live[id] = true;
+        es.gc_work.push(id);
+    }
+}
+fn gc_val(es: Es&, v: Val) {
+    if v.k == VK_OBJ { gc_mark(es, v.r); }
+}
+fn gc_roots(es: Es&) {
+    // Conservatively retain the builtins, native wrappers and specialized
+    // records. Side tables can own these independently of JS reachability.
+    for i in es.objs.len {
+        let cls = es.objs[i].cls;
+        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY) { gc_mark(es, i); }
+    }
+    for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
+    for i in es.realms.len {
+        let r = es.realms[i];
+        gc_mark(es, r.global); gc_mark(es, r.alone); gc_mark(es, r.hooks);
+    }
+    gc_mark(es, es.global); gc_mark(es, es.basics);
+    gc_val(es, es.exc);
+    for i in es.env_vals.len { gc_val(es, es.env_vals[i]); }
+    for i in es.consts.len { gc_val(es, es.consts[i]); }
+    for i in es.handles.len { gc_val(es, es.handles[i]); }
+    for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
+    for i in es.saved_stack.len { gc_val(es, es.saved_stack[i]); }
+    for i in es.susp.len {
+        let s = es.susp[i];
+        gc_val(es, s.frame.thisv); gc_val(es, s.frame.newtarget); gc_val(es, s.ret);
+        gc_mark(es, s.frame.gen); gc_mark(es, s.promise); gc_mark(es, s.queue_first);
+    }
+    for i in es.timers.len {
+        let t = es.timers[i];
+        if !t.live { continue; }
+        gc_val(es, t.fn_v);
+        let extra = es.host_obj_cache.get(t.id + 6000000000000);
+        if extra { gc_mark(es, extra); }
+    }
+    for i in es.mapents.len {
+        let m = es.mapents[i];
+        if m.live { gc_val(es, m.key); gc_val(es, m.v); }
+    }
+    for i in es.promises.len { gc_val(es, es.promises[i].value); }
+    for i in es.reactions.len {
+        let r = es.reactions[i];
+        gc_mark(es, r.cap); gc_val(es, r.handler);
+    }
+    for i in es.jobs.len {
+        let j = es.jobs[i];
+        gc_val(es, j.a); gc_val(es, j.b); gc_val(es, j.c); gc_mark(es, j.d);
+    }
+}
+fn gc_trace(es: Es&) {
+    es.gc_live.resize(0);
+    es.gc_live.resize(es.objs.len, false);
+    gc_roots(es);
+    while es.gc_work.len > 0 {
+        let id = es.gc_work[es.gc_work.len - 1];
+        es.gc_work.pop();
+        let o = es.objs[id];
+        gc_mark(es, o.proto); gc_val(es, o.pv);
+        // Native records also store untagged object references, including
+        // home objects, promise capabilities and proxy targets.
+        if o.cls != OC_FUNC && o.cls != OC_NODE { gc_mark(es, o.a); gc_mark(es, o.b); }
+        gc_mark(es, o.c); gc_mark(es, o.d);
+        for i in o.el_len { gc_val(es, es.els[o.el_start + i]); }
+        var p = o.first;
+        while p >= 0 {
+            let item = es.props[p];
+            gc_val(es, item.v);
+            if item.access > 0 {
+                let pair = es.accessors[item.access];
+                gc_mark(es, pair.getter); gc_mark(es, pair.setter);
+            }
+            p = item.next;
+        }
+    }
+}
+// Keep object identities stable. Compact property slots in allocation order
+// so cached_field's contiguous-range invariant still holds after collection.
+fn gc_sweep(es: Es&) {
+    es.gc_index.resize(0);
+    es.gc_index.resize(es.props.len, -1);
+    es.gc_free = -1;
+    for i in es.objs.len {
+        if !es.gc_live[i] {
+            es.objs[i] = Obj { cls: -1, a: es.gc_free };
+            es.gc_free = i;
+            continue;
+        }
+        var p = es.objs[i].first;
+        while p >= 0 { es.gc_index[p] = 0; p = es.props[p].next; }
+    }
+    var n: i64 = 0;
+    for i in es.props.len {
+        if es.gc_index[i] < 0 { continue; }
+        es.gc_index[i] = n;
+        es.props[n] = es.props[i];
+        n += 1;
+    }
+    es.props.resize(n);
+    es.pmap.clear();
+    es.field_ic.resize(0);
+    es.field_ic.resize(FIELD_SITES, FieldCache {});
+    for i in es.objs.len {
+        let o = es.objs[i];
+        if o.first < 0 { continue; }
+        es.objs[i].first = es.gc_index[o.first];
+        es.objs[i].last = es.gc_index[o.last];
+        var p = es.objs[i].first;
+        while p >= 0 {
+            let item = es.props[p];
+            if item.prev >= 0 { es.props[p].prev = es.gc_index[item.prev]; }
+            if item.next >= 0 { es.props[p].next = es.gc_index[item.next]; }
+            if o.indexed { es.pmap.insert(pkey(i, item.key), p); }
+            p = es.props[p].next;
+        }
+    }
+    // Array storage can include abandoned blocks after growth. Copy only
+    // occupied ranges in ascending order, always toward lower addresses.
+    es.gc_index.resize(0);
+    es.gc_index.resize(es.els.len, -1);
+    for i in es.objs.len {
+        let o = es.objs[i];
+        if o.el_cap > 0 { es.gc_index[o.el_start] = i; }
+    }
+    n = 0;
+    for start in es.els.len {
+        let id = es.gc_index[start];
+        if id < 0 { continue; }
+        let len = es.objs[id].el_len;
+        es.objs[id].el_start = n;
+        es.objs[id].el_cap = len;
+        for i in len { es.els[n + i] = es.els[start + i]; }
+        n += len;
+    }
+    es.els.resize(n);
+}
+fn gc_idle(es: Es&) {
+    let used = es.objs.len + es.props.len + es.els.len;
+    if used < es.gc_next { return; }
+    // A single large initial load often accounts for the entire lifetime
+    // of a page. Wait for another allocation burst before paying to compact
+    // that working set. Never defer twice, even on a very busy page.
+    if !es.gc_started && used > es.gc_next + 8192 {
+        es.gc_started = true;
+        es.gc_next = used + 8192;
+        return;
+    }
+    es.gc_started = true;
+    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_insts.len > 0 { return; }
+    gc_trace(es);
+    gc_sweep(es);
+    gc_budget(es);
+}

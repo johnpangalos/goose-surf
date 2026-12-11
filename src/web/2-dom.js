@@ -80,7 +80,10 @@ const mayInsert = (parent, node, child, replacing) => {
   }
 };
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
+const simpleAppend = (parent, node) => !observers.length && !K.shadows && !K.docs &&
+  !ranges.length && !iterators.length && !customs.size && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
+  if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
   if (before === node) before = $.next(node);
   return insertInto(parent, node, before, false);
@@ -150,8 +153,11 @@ const nowIn = (el, n) => {
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
 const replaceAll = (parent, node) => {
+  if (!$.first(parent)) {
+    if (node && !simpleAppend(parent, node)) insertInto(parent, node, null, false);
+    return;
+  }
   const old = $.kids(parent, false);
-  if (!old.length) { if (node) insertInto(parent, node, null, false); return; }
   const added = node ? ($.kind(node) === 11 ? $.kids(node, false) : [node]) : [];
   for (const c of old) removeNode(c, true);
   if (node) insertInto(parent, node, null, true);
@@ -977,8 +983,8 @@ class HTMLElement extends Element {
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return $.attr(this, 'draggable') === 'true'; }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true)[8] / $.zoom(this)); }
-  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, true)[9] / $.zoom(this)); }
+  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true) / $.zoom(this)); }
+  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false) / $.zoom(this)); }
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; const z = $.zoom(this); while (p) { if ($.name(p) === 'body' || $.zoom(p) !== z || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
   get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
   get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }

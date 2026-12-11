@@ -46,6 +46,8 @@ fn wk_symbol(es: Es&, name: const u8[:]) -> i64 {
 }
 
 fn es_init(es: Es&) {
+    es.accessors.push(Accessor {});
+    es.field_ic.resize(FIELD_SITES, FieldCache {});
     A_EMPTY = atom(es, "");
     A_LENGTH = atom(es, "length");
     A_PROTOTYPE = atom(es, "prototype");
@@ -621,8 +623,8 @@ recursive fn from_property_descriptor(es: Es&, o: i64, key: i64) -> Val, bool {
     if (pr.flags & PF_ACCESSOR) != 0 {
         var gv = v_undef();
         var sv = v_undef();
-        if pr.getter >= 0 { gv = v_obj(pr.getter); }
-        if pr.setter >= 0 { sv = v_obj(pr.setter); }
+        if es.accessors[pr.access].getter >= 0 { gv = v_obj(es.accessors[pr.access].getter); }
+        if es.accessors[pr.access].setter >= 0 { sv = v_obj(es.accessors[pr.access].setter); }
         add_prop(es, d, A_GET, gv, PF_DEFAULT);
         add_prop(es, d, A_SET, sv, PF_DEFAULT);
     } else {
@@ -709,12 +711,11 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
         if p < 0 { p = add_prop(es, o, key, v_undef(), flags | PF_ACCESSOR); }
         let old = es.props[p];
         if (old.flags & PF_ACCESSOR) != 0 {
-            if !has_get { gf = old.getter; }
-            if !has_set { sf = old.setter; }
+            if !has_get { gf = es.accessors[old.access].getter; }
+            if !has_set { sf = es.accessors[old.access].setter; }
         }
         es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
-        es.props[p].getter = gf;
-        es.props[p].setter = sf;
+        set_access(es, p, gf, sf);
         es.props[p].v = v_undef();
         return true;
     }
@@ -753,8 +754,7 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
             return true;
         }
         if (es.props[p].flags & PF_ACCESSOR) != 0 {
-            es.props[p].getter = -1;
-            es.props[p].setter = -1;
+            clear_access(es, p);
             flags = flags & ~PF_ACCESSOR;
             es.props[p].v = v;
         } else if has_value { es.props[p].v = v; }
@@ -1128,7 +1128,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             while o >= 0 {
                 let p = own(es, o, key);
                 if p >= 0 {
-                    if (es.props[p].flags & PF_ACCESSOR) != 0 && es.props[p].getter >= 0 { return v_obj(es.props[p].getter), true; }
+                    if (es.props[p].flags & PF_ACCESSOR) != 0 && es.accessors[es.props[p].access].getter >= 0 { return v_obj(es.accessors[es.props[p].access].getter), true; }
                     return v_undef(), true;
                 }
                 o = es.objs[o].proto;

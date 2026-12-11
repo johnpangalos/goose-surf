@@ -67,7 +67,7 @@ fn template_content(es: Es&, n: i64) -> i64 {
 }
 
 // Dirty the tree: anything cached about style or layout is stale.
-fn dom_touch(es: Es&) { es.dom_ver += 1; es.sd_full = true; }
+fn dom_touch(es: Es&) { es.dom_ver += 1; es.render_all = es.dom_ver; es.sd_full = true; }
 // -- what styles a change to the document can change
 fn style_mark(es: Es&, n: i64) {
     if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }
@@ -85,13 +85,26 @@ recursive fn styles_doc(es: Es&, n: i64) -> bool {
     while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
     return false;
 }
-// Is n in the document, outside shadow trees? Outside any document its
-// styles don't matter; in a shadow tree all are worked out again.
-fn in_light_doc(es: Es&, n: i64) -> bool {
-    var r = n;
-    while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
-    if es.nodes[r].host >= 0 { es.sd_full = true; }
-    return r == es.doc;
+// All mutations affect live DOM collections. Only a connected tree needs
+// rendering, and only the document currently shown can use partial styles.
+fn touch_node(es: Es&, n: i64) -> bool {
+    es.dom_ver += 1;
+    if es.sd_full && es.realms.len == 1 { es.render_all = es.dom_ver; return false; }
+    let root = node_root(es, n);
+    var doc = root;
+    while es.nodes[doc].host >= 0 { doc = node_root(es, es.nodes[doc].host); }
+    let realm = es.doc_realm.get(doc);
+    if realm {
+        es.realms[realm].render_ver = es.dom_ver;
+        es.render_tree = es.dom_ver;
+    }
+    if doc != es.doc { return false; }
+    if root != doc { es.sd_full = true; }
+    return !es.sd_full;
+}
+// A change whose effect may extend anywhere in the node's document.
+fn touch_document(es: Es&, n: i64) {
+    if touch_node(es, n) { es.sd_full = true; }
 }
 // Might what :has() says of anything change, for a class or id attribute's value?
 fn has_words(es: Es&, v: i64) -> bool {
@@ -128,13 +141,16 @@ recursive fn has_sees_under(es: Es&, n: i64) -> bool {
 }
 // An attribute (or state) of element n is changing from was to now (string ids or -1).
 fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
-    es.dom_ver += 1;
-    if es.sd_full || !in_light_doc(es, n) { return; }
+    if !touch_node(es, n) { return; }
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
     if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base"))) { es.sd_full = true; return; }
     style_mark(es, n);
+    if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
+        es.flow_ver = es.dom_ver;
+        es.flow_node = n;
+    }
     if es.sx_sib || es.sx_nth_of {
         var s = es.nodes[n].next;
         while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
@@ -143,8 +159,7 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
 }
 // Node n comes into or (gone) goes out of parent's children.
 fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
-    es.dom_ver += 1;
-    if es.sd_full || !in_light_doc(es, parent) { return; }
+    if !touch_node(es, parent) { return; }
     if es.sx_has > 0 && es.nodes[n].kind == NK_ELEMENT {
         var seen = es.has_any || has_sees_under(es, n);
         if !seen && es.has_struct { var s = es.nodes[parent].first; while s >= 0 && !seen { seen = has_sees(es, s); s = es.nodes[s].next; } }
@@ -166,9 +181,8 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
 }
 // The data of text node n changed.
 fn touch_text(es: Es&, n: i64) {
-    es.dom_ver += 1;
     let p = es.nodes[n].parent;
-    if es.sd_full || p < 0 || !in_light_doc(es, n) { return; }
+    if !touch_node(es, n) || p < 0 { return; }
     if es.sx_has > 0 && (es.has_struct || es.has_any) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; }
 }
 

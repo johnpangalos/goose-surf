@@ -500,7 +500,7 @@ fn chan_at(es: const Es&, name: i64) -> f64 {
 // Is a dark page what an element asked for?
 fn s_night(es: const Es&, st: i64) -> bool {
     if st < 0 { return false; }
-    let v = es.cvals[st * NX + X_COLOR_SCHEME];
+    let v = es.cvals[es.styles[st].values + X_COLOR_SCHEME];
     if v.k != CV_STR && v.k != CV_KW { return false; }
     return has_word(es, v.s, "dark") && (es.dark || !has_word(es, v.s, "light"));
 }
@@ -549,12 +549,12 @@ fn col_settles(es: Es&, s: i64, own: bool) -> bool {
 fn style_colors(es: Es&, st: i64) {
     for p in NX {
         if es.css_types[p] != 'c' { continue; }
-        let v = es.cvals[st * NX + p];
+        let v = es.cvals[es.styles[st].values + p];
         if v.k != CV_STR || !col_settles(es, v.s, p == X_COLOR) { continue; }
         var cur: i64 = 255;
         let parent = es.styles[st].parent;
         if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }
         let c = col_text(es, v.s, cur, st);
-        es.cvals[st * NX + p] = CVal { k: CV_COLOR, s: c };
+        es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR, s: c };
     }
 }

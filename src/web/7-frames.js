@@ -125,7 +125,15 @@ K.frameNamed = (name, url, o) => {
   return n || null;
 };
 // Nothing more to run for now: tell the host of frames that changed size.
+let settledVersion = -1;
 K.settled = () => {
+  // Every document gets this hook after every reply. Measuring an idle
+  // frame would evict the other document's style and layout.
+  const version = $.renderVersion();
+  if (!live.size && !painted.size && !fireSoon.length) {
+    if (version === settledVersion || (K.sheets && !frames.size)) return;
+  }
+  settledVersion = version;
   K.motion(true);
   if (K.loaded) K.cssImages();
   for (const [key, f] of frames) {

@@ -199,7 +199,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64));
                 let shape = arg(es, ab, argc, 3);
                 if shape.k == VK_NUM { es.img_shape.insert(n, (shape.n * 1000000.0) as! i64 * 4 + (arg(es, ab, argc, 4).n as! i64)); } else { es.img_shape.remove(n); }
-                es.dom_ver += 1;    // for layout; styles don't see it
+                let _light = touch_node(es, n);    // for layout; styles don't see it
             }
             return v_undef(), true;
         },
@@ -472,7 +472,7 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
         if cls == OC_ARRAY && idx >= 0 { x = el_get(es, v.r, idx); }
         else {
             let p = own_prop(es, v.r, key);
-            if p >= 0 { x = es.props[p].v; accessor = es.props[p].getter >= 0 || es.props[p].setter >= 0; }
+            if p >= 0 { x = es.props[p].v; accessor = es.accessors[es.props[p].access].getter >= 0 || es.accessors[es.props[p].access].setter >= 0; }
         }
         out(es, ",\"type\":\"");
         if accessor { out(es, "accessor\"}"); continue; }
@@ -757,6 +757,7 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
         if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
         if !is_callable(es, v) { reply_error(es, id, "Given expression does not evaluate to a function"); return; }
         f = v;
+        es.gc_pins.push(v.r);
         es.fn_cache.insert(key, v.r);
     }
     let args = param(es, p, "arguments");

@@ -3,6 +3,7 @@ import ks_place;
 import ks_image;
 import ks_draw;
 import ks_border;
+import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
 // (tlv...), and curvatures (1 round, 0 bevelled, -1 scooped).
@@ -1827,7 +1828,10 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let r = ((bg >> 24) & 255) as! u8;
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
-    for i in w * h { es.fb.push(r); es.fb.push(g); es.fb.push(b); }
+    es.fb.resize(w * h * 3, r);
+    if g != r || b != r {
+        for i in w * h { es.fb[i * 3 + 1] = g; es.fb[i * 3 + 2] = b; }
+    }
     es.cm_for = -1;
     if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
         set_clip(es, 0);
@@ -1878,7 +1882,7 @@ fn zlib(es: Es&) {
     es.zout.push(0x78);
     es.zout.push(0x01);
     es.zhash.clear();
-    for i in 65536 { es.zhash.push(-1); }
+    es.zhash.resize(65536, -1);
     var b = Bits {};
     put_bits(es, b, 1, 1);
     put_bits(es, b, 1, 2);
@@ -1892,6 +1896,8 @@ fn zlib(es: Es&) {
             if at >= 0 && i - at <= 32768 {
                 var l: i64 = 0;
                 let lim = min(258, n - i);
+                // Long runs of the same pixels dominate page screenshots.
+                while l + 8 <= lim && binary::u64le(es.zin[..], at + l) == binary::u64le(es.zin[..], i + l) { l += 8; }
                 while l < lim && es.zin[at + l] == es.zin[i + l] { l += 1; }
                 if l >= 4 {
                     put_match(es, b, l, i - at);
@@ -1910,6 +1916,21 @@ fn zlib(es: Es&) {
     var k: i64 = 0;
     while k < n {
         let e = min(n, k + 3800);
+        // Eight Adler-32 steps at once. The first byte contributes eight
+        // times to the running sum, the last just once.
+        while k + 8 <= e {
+            let a = es.zin[k] as i64;
+            let b0 = es.zin[k + 1] as i64;
+            let c = es.zin[k + 2] as i64;
+            let d = es.zin[k + 3] as i64;
+            let f = es.zin[k + 4] as i64;
+            let g = es.zin[k + 5] as i64;
+            let h = es.zin[k + 6] as i64;
+            let j = es.zin[k + 7] as i64;
+            s2 += 8 * (s1 + a) + 7 * b0 + 6 * c + 5 * d + 4 * f + 3 * g + 2 * h + j;
+            s1 += a + b0 + c + d + f + g + h + j;
+            k += 8;
+        }
         while k < e { s1 += es.zin[k] as i64; s2 += s1; k += 1; }
         s1 = s1 % 65521;
         s2 = s2 % 65521;
@@ -1941,7 +1962,7 @@ fn png_bytes(es: Es&, out_: u8[>..]&) {
     for y in es.ph {
         es.zin.push(0);
         let at = y * es.pw * 3;
-        if es.fa.len == 0 { for x in es.pw * 3 { es.zin.push(es.fb[at + x]); } continue; }
+        if es.fa.len == 0 { es.zin.append(es.fb[at..at + es.pw * 3]); continue; }
         for x in es.pw { for k in 3 { es.zin.push(es.fb[at + x * 3 + k]); } es.zin.push(es.fa[y * es.pw + x]); }
     }
     zlib(es);
@@ -1999,7 +2020,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
         es.under = 0;
         paint(es, x, y, s, pw as! i64, ph as! i64);
         es.itmp.clear();
-        for v in es.fb { es.itmp.push(v); }
+        es.itmp.append(es.fb[..]);
         es.under = 255;
         paint(es, x, y, s, pw as! i64, ph as! i64);
         for i in es.pw * es.ph {

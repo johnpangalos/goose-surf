@@ -4,9 +4,10 @@ An independent, local-first effort to port the functional shape of
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf) to Goose. The
 engine code in this repository is Goose. GooseW compiles the browser
 engine through C to a native executable, and the first renderer to
-WebAssembly, which Wtime AOT makes native. Node also hosts
-the experimental CDP and network adapter. No Chromium or other browser
-engine runs inside the Goose executable.
+WebAssembly, which Wtime AOT makes native. The experimental CDP host
+and each page run separate instances of the Goose JavaScript VM. Node
+is optional at runtime and remains useful for tests and the more complete
+network adapter.
 
 ## Run the experimental browser
 
@@ -14,15 +15,25 @@ For trusted local fixtures only. Do not bind the CDP host beyond loopback
 or use it to browse the public web or untrusted pages. The network host and
 process limits have not passed the isolation gates in the roadmap.
 
-On Linux x86-64 with AVX2/BMI2, Bash, curl, tar, sha256sum, Clang (or
-`CC=gcc`) and Node:
+For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
+tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
+development packages for libsoup 3 and json-c. Run from the repository root.
 
 ```sh
-bash build.sh
-node host/ks-serve.mjs --port 8787
+KS_NATIVE_HOST=1 bash build.sh
+./out/ks-serve --port 8787
 ```
 
-Then connect Playwright or Puppeteer to `ws://127.0.0.1:8787/devtools/browser`:
+The native runtime consists of `out/ks-serve`, `out/ks-engine` and
+`out/assets/` plus the system shared libraries. It listens on 127.0.0.1.
+Use `--port 0` for an automatically chosen port, or override the default
+engine and asset paths with `--engine` and `--assets`. The assets include
+the trusted control script `host.js`.
+
+Plain `bash build.sh` builds the native host when its dependencies are
+installed. Set `KS_NATIVE_HOST=0` to skip it. The original host runs with
+`node host/ks-serve.mjs --port 8787`. Connect Playwright or Puppeteer to
+the URL printed by the host.
 
 ```js
 const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/browser');
@@ -34,18 +45,92 @@ JavaScript. Frames and workers run in separate engine processes. On supported
 Linux builds, the engine applies a seccomp filter and attempts to restrict
 file reads with Landlock (`src/native/sandbox.c`). If Landlock is unavailable
 or fails to install, do not assume file reads are confined to the asset
-directory. This is not a verified boundary for untrusted pages. `host/` is
-the Node side: the WebSocket, targets, navigation, cookies and network access.
+directory. This is not a verified boundary for untrusted pages.
+
+`src/ks_host.goose` drives the host VM and timers. The shared modules in
+`host/` handle CDP, navigation, cookies, frames and workers. A C adapter
+in `src/native/host.c` uses GLib, libsoup and json-c for sockets, HTTP,
+file operations and the engine factory. It only connects to loopback
+fixtures. Responses are buffered, with limited character decoding and
+no parity yet for the Node host's streaming, compression, cryptography,
+internationalization or font services. Use the original host for those cases.
+
+The page and host collectors run between top-level messages. They trace
+cycles, recycle plain objects and arrays, and compact property and array
+storage. They conservatively keep builtins, native wrappers, lexical
+environments and specialized records. Strings, bytecode, DOM nodes and
+other arenas can still grow, especially in a long-lived host. Collection
+is deferred in pages with WebAssembly instances. A single long script
+runs to completion before this collector can reclaim memory.
 
 ```sh
 python3 test-js-engine.py            # the JavaScript engine against Node
-python3 test-engine-offline.py       # native engine over pipes; no network host
+python3 test-engine-offline.py       # native engine over pipes
+python3 test-engine-gc.py            # cycle reclamation and live references on Linux
 node test-engine-input.mjs          # native input over pipes, no network host
 node test-engine-navigation.mjs     # bundled links, fragment history, and restored screenshots
 node test-engine-resource.mjs       # offline XHR response and cancellation
 node test/playwright-features.mjs    # needs playwright-core
+KS_HOST=out/ks-serve node test/playwright-features.mjs
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```
+
+### Run and benchmark standalone JavaScript
+
+`out/es` runs a script from standard input with the same JavaScript VM
+as the browser. The standalone driver has no DOM.
+
+```sh
+printf '%s\n' 'console.log(6 * 7)' | out/es
+python3 tools/bench-js.py out/es
+python3 tools/bench-js.py /path/to/previous/es out/es --runs 7
+```
+
+The benchmark checks each result against Node and reports median process
+CPU milliseconds including startup. It rotates the executable order.
+
+The compiler emits bytecode. After 16 calls the VM checks short functions
+for direct returns, arithmetic, numeric comparisons and ordinary field
+operations it can run without a frame. It also recognizes counted loops
+that accumulate numbers, array entries or fields using addition,
+subtraction, multiplication or division. A term can include an invariant
+number such as a rate or weight. These use native routines compiled into the binary
+from `src/es_tier.goose`. If a value needs coercion, a getter, or a prototype
+lookup, execution falls back to bytecode at the first unprocessed iteration
+or before the function has any observable effect. No executable memory is
+created at runtime.
+
+### Benchmark a local page
+
+On Linux, build the engine and install `playwright-core` under
+`~/.cache/kitesurf-goose-deps` or set `KITESURF_TEST_DEPS` to its package
+root. Run each command with `static` for parsed HTML and again with
+`script` for the same page built through DOM calls.
+
+```sh
+node tools/bench-browser.mjs goose static
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose script
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
+KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
+  node tools/bench-browser.mjs kitesurf static
+```
+
+For upstream Kitesurf, supply the running local endpoint and the host PID
+of its `workerd` process. With `CHROMIUM`, `KITESURF_WS` and `KITESURF_PID`
+exported, run `node tools/bench-browser.mjs compare static` or
+`node tools/bench-browser.mjs compare script` to rotate browser order each
+round. Export `BASE_ENGINE` and `BASE_ASSETS` to include an earlier build's
+executable and matching asset directory. During a comparison,
+`KS_HOST=out/ks-serve` selects the native host for the current build
+and keeps the baseline on the Node host.
+
+The benchmark uses a fresh page in a warm browser,
+loads 500 rows, changes the first row's height 20 times while reading
+layout, and takes a 1280 × 800 PNG. It checks geometry, content and sample
+pixels. Timings in milliseconds exclude browser startup and page creation.
+Set `RUNS` to change the five measured iterations. Memory figures are
+proportional set size in KiB across the browser process tree. The peak is
+sampled after each capture and every 10 ms in a separate untimed iteration.
 
 ## Run the first renderer
 

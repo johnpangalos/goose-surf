@@ -378,6 +378,11 @@ class TreeWalker {
   }
   nextNode() {
     const w = this[W];
+    if (w.filter === null) {
+      const next = $.walkNext(w.at, w.root, w.show);
+      if (next) w.at = next;
+      return next;
+    }
     let n = w.at, r = 1;
     for (;;) {
       while (r !== 2 && $.first(n)) { n = $.first(n); r = testNode(w, n); if (r === 1) return w.at = n; }

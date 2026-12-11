@@ -107,6 +107,9 @@ export class Engine {
   }
 
   #receive(chunk) {
+    // The native driver already framed the engine's UTF-8 output.
+    if (chunk?.result) { this.#line(chunk); return; }
+    if (typeof chunk === 'string') { this.#line(JSON.parse(chunk)); return; }
     let from = 0;
     for (;;) {
       const at = chunk.indexOf(10, from);

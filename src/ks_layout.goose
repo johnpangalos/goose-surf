@@ -1,5 +1,5 @@
 // Layout: the box tree, then block, inline, flex, grid, table and positioned
-// layout. Everything is recomputed when the DOM version changes.
+// layout. Simple block flows can retain unchanged sibling subtrees.
 import ks_font;
 import ks_woff2;
 import ks_css;
@@ -51,12 +51,91 @@ fn layout_update(es: Es&) {
         layout_pass(es);
     }
 }
+// Retain the box tree for a single change of block dimensions. Inherited
+// values, generated content and all box-building decisions must be unchanged.
+// The style pass checks every restyled descendant, even those without a box.
+fn flow_compatible(es: Es&, n: i64, old: i64) -> bool {
+    if old < 0 { return false; }
+    let a = es.styles[old];
+    let b = es.styles[es.nodes[n].style];
+    if a.before >= 0 || a.after >= 0 || b.before >= 0 || b.after >= 0 ||
+        a.zoom != b.zoom || a.fabs != b.fabs { return false; }
+    // A new cascade can store the same declarations in different slots.
+    // Stop at the shared tail, usually the root's custom properties.
+    var left = a.vars;
+    var right = b.vars;
+    while left != right {
+        if left < 0 || right < 0 { return false; }
+        let x = es.cvars[left];
+        let y = es.cvars[right];
+        if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint { return false; }
+        if x.val != y.val && (x.val < 0 || y.val < 0 || !str_eq(es, x.val, y.val)) { return false; }
+        left = x.next;
+        right = y.next;
+    }
+    if a.values == b.values { return true; }
+    for p in NX {
+        if n == es.flow_node && p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { continue; }
+        let x = es.cvals[a.values + p];
+        let y = es.cvals[b.values + p];
+        if x.k != y.k || x.a != y.a || x.b != y.b || x.s != y.s { return false; }
+    }
+    return true;
+}
+fn flow_plain(es: const Es&) -> bool {
+    for b in es.boxes.len {
+        let x = es.boxes[b];
+        if x.kind == BX_TEXT { continue; }
+        if x.node < 0 || x.anon || x.out != 0 || x.ruby != 0 || x.lettered || x.marker >= 0 ||
+            es.nodes[x.node].ns != 0 || es.nodes[x.node].shadow >= 0 || es.nodes[x.node].name == A_FIELDSET { return false; }
+        if x.kind != BX_BLOCK && x.kind != BX_INLINE { return false; }
+        let d = s_kw(es, x.st, X_DISPLAY);
+        if d != W_BLOCK && d != W_INLINE && d != W_INLINE_BLOCK { return false; }
+        if s_kw(es, x.st, X_POSITION) != W_STATIC || in_columns(es, b) { return false; }
+    }
+    return true;
+}
+fn flow_prepare(es: Es&) -> bool {
+    if es.flow_ver != es.dom_ver || es.layout_ver != es.dom_ver - 1 || es.layout_ver < 0 ||
+        es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.quirks || es.any_letter { return false; }
+    // Fragments in changed branches are appended. Rebuild to reclaim old runs.
+    if es.frags.len > es.flow_frags * 2 + 256 || es.ltext.len > es.flow_text * 2 + 4096 { return false; }
+    let n = es.flow_node;
+    let b = es.nodes[n].box;
+    if b < 0 || es.boxes[b].kind != BX_BLOCK || es.boxes[b].inl { return false; }
+    if !es.flow_checked && !flow_plain(es) { return false; }
+    var a = b;
+    while a >= 0 {
+        if es.boxes[a].inl { return false; }
+        a = es.boxes[a].parent;
+    }
+    es.flow_checked = true;
+    es.boxes[b].st = es.nodes[n].style;
+    // Invalidate the path to the root and all sizes inside the changed box.
+    a = es.boxes[b].parent;
+    while a >= 0 { es.boxes[a].lw = -1.0; a = es.boxes[a].parent; }
+    flow_clear(es, b);
+    return true;
+}
+recursive fn flow_clear(es: Es&, b: i64) {
+    es.boxes[b].lw = -1.0;
+    es.boxes[b].imin = -1.0;
+    es.boxes[b].imax = -1.0;
+    es.boxes[b].imh = -1.0;
+    var c = es.boxes[b].first;
+    while c >= 0 { flow_clear(es, c); c = es.boxes[c].next; }
+}
 fn layout_pass(es: Es&) {
+    es.flow_reuse = flow_prepare(es);
     es.layout_ver = es.dom_ver;
     es.layout_seq += 1;
     feats_look(es);
-    es.boxes.clear();
-    es.frags.clear();
+    if !es.flow_reuse {
+        es.flow_checked = false;
+        es.boxes.clear();
+        es.frags.clear();
+        es.ltext.clear();
+    }
     es.col_lines.clear();
     es.tinfo.clear();
     es.subs.clear();
@@ -70,7 +149,6 @@ fn layout_pass(es: Es&) {
     es.col_atoms.clear();
     es.col_runs.clear();
     es.slices.clear();
-    es.ltext.clear();
     es.items.clear();
     es.floats.clear();
     es.clips.clear();
@@ -87,14 +165,14 @@ fn layout_pass(es: Es&) {
     es.cnts.clear();
     es.cnt_mark = 0;
     es.quote_at = 0;
-    for i in es.nodes.len { es.nodes[i].box = -1; }
+    if !es.flow_reuse { for i in es.nodes.len { es.nodes[i].box = -1; } }
     let h = doc_element(es);
     es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
     es.doc_h = es.vh;
     if h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
     es.tops_shown.clear();
-    build_node(es, h, -1, es.nodes[h].style);
+    if !es.flow_reuse { build_node(es, h, -1, es.nodes[h].style); }
     let r = es.nodes[h].box;
     if r < 0 { return; }
     if es.tops.len > 0 { build_tops(es, r); }
@@ -102,6 +180,8 @@ fn layout_pass(es: Es&) {
     box_edges(es, r, es.vw);
     let bw = block_width(es, r, es.vw);
     lay(es, r, bw, -1.0, es.vh);
+    if !es.flow_reuse { es.flow_frags = es.frags.len; es.flow_text = es.ltext.len; }
+    es.flow_reuse = false;
     let b = es.boxes[r];
     let mt = collapsed_top(es, r, es.vw);
     es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
@@ -1266,7 +1346,7 @@ fn clears(es: const Es&, b: i64) -> bool { return !es.boxes[b].anon && es.boxes[
 recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let bfc = is_bfc(es, b);
     let x0 = es.boxes[b];
-    if bfc && x0.lw == bw && x0.lh == bh && x0.lc == cbh { if x0.pct { es.pct_miss += 1; } return; }
+    if (bfc || es.flow_reuse) && x0.lw == bw && x0.lh == bh && x0.lc == cbh { if x0.pct { es.pct_miss += 1; } return; }
     let misses = es.pct_miss;
     let cl = es.clamp;
     if bfc { es.clamp = -1; }

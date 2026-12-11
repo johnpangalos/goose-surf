@@ -232,12 +232,13 @@ fn caps_style(es: Es&, st: i64) -> i64 {
     let to = es.styles.len;
     let like = es.styles[st];
     es.styles.push(like);
-    es.cvals.resize((to + 1) * NX, CVal {});
-    for p in NX { let v = es.cvals[st * NX + p]; es.cvals[to * NX + p] = v; }
+    es.styles[to].values = es.cvals.len;
+    es.cvals.resize(es.cvals.len + NX, CVal {});
+    for p in NX { let v = es.cvals[es.styles[st].values + p]; es.cvals[es.styles[to].values + p] = v; }
     es.styles[to].full = st;
     let size = floor(s_fs(es, st) * 0.7 + 0.5);
-    es.cvals[to * NX + X_FONT_SIZE].a = size;
-    es.cvals[to * NX + X_TEXT_TRANSFORM] = CVal { k: CV_KW, s: W_UPPERCASE };
+    es.cvals[es.styles[to].values + X_FONT_SIZE].a = size;
+    es.cvals[es.styles[to].values + X_TEXT_TRANSFORM] = CVal { k: CV_KW, s: W_UPPERCASE };
     es.caps_st.insert(st, to);
     return to;
 }

@@ -1,5 +1,5 @@
 // Interpreter: conversions, property access, calls and the bytecode loop.
-import es_compile;
+import es_tier;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -416,8 +416,8 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
         if p >= 0 {
             let pr = es.props[p];
             if (pr.flags & PF_ACCESSOR) != 0 {
-                if pr.getter < 0 { return v_undef(), true; }
-                return call0(es, v_obj(pr.getter), receiver);
+                if es.accessors[pr.access].getter < 0 { return v_undef(), true; }
+                return call0(es, v_obj(es.accessors[pr.access].getter), receiver);
             }
             return pr.v, true;
         }
@@ -549,8 +549,8 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
         if p >= 0 {
             let pr = es.props[p];
             if (pr.flags & PF_ACCESSOR) != 0 {
-                if pr.setter < 0 { es.set_failed = true; return true; }
-                let r, ok = call1(es, v_obj(pr.setter), receiver, v);
+                if es.accessors[pr.access].setter < 0 { es.set_failed = true; return true; }
+                let r, ok = call1(es, v_obj(es.accessors[pr.access].setter), receiver, v);
                 es.set_failed = false;
                 return ok;
             }
@@ -609,8 +609,8 @@ recursive fn set(es: Es&, base: Val, key: i64, v: Val) -> bool {
         let p = own(es, o, key);
         if p >= 0 {
             let pr = es.props[p];
-            if (pr.flags & PF_ACCESSOR) != 0 && pr.setter >= 0 {
-                let r, ok = call1(es, v_obj(pr.setter), base, v);
+            if (pr.flags & PF_ACCESSOR) != 0 && es.accessors[pr.access].setter >= 0 {
+                let r, ok = call1(es, v_obj(es.accessors[pr.access].setter), base, v);
                 es.set_failed = false;
                 return ok;
             }
@@ -929,6 +929,10 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         }
     }
     if tm.self_slot >= 0 { es.env_vals[ev + tm.self_slot] = v_obj(f); }
+    // env_new has already filled missing arguments with undefined.
+    if tm.param_start >= 0 {
+        for i in min(argc, tm.nparams) { es.env_vals[ev + tm.param_start + i] = es.stack[argbase + i]; }
+    }
     if es.fp >= es.frames.len {
         es.frames.push(Frame { fobj: f, tmpl: t, pc: tm.code_start, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop });
     } else {
@@ -967,6 +971,7 @@ recursive fn invoke(es: Es&, argbase: i64, argc: i64, construct: bool, newtarget
         if (tf & (TF_GEN | TF_ASYNC)) != 0 {
             return invoke_special(es, f, argbase, argc, tf);
         }
+        if !construct && es.depth < 400 && try_leaf(es, es.objs[f].a, argbase, argc) { return true; }
         if !enter_frame(es, f, argbase, argc, construct, newtarget, true) { es.sp = argbase - 2; return false; }
         es.depth += 1;
         if es.depth > 400 {
@@ -1850,12 +1855,7 @@ recursive fn op_less(es: Es&, a: Val, b: Val, left_first: bool) -> i64, bool {
 
 recursive fn op_compare(es: Es&, op: i64, a: Val, b: Val) -> Val, bool {
     if a.k == VK_NUM && b.k == VK_NUM {
-        match op {
-            OP_LT => { return v_bool(a.n < b.n), true; },
-            OP_GT => { return v_bool(a.n > b.n), true; },
-            OP_LE => { return v_bool(a.n <= b.n), true; },
-            _ => { return v_bool(a.n >= b.n), true; },
-        }
+        return v_bool(number_compare(op, a.n, b.n)), true;
     }
     if op == OP_LT {
         let r, ok = op_less(es, a, b, true);
@@ -2144,31 +2144,32 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             },
             OP_COPY_ENV => { env = env_copy(es, env); },
             OP_THIS_GLOBAL => { push(es, v_obj(realm_global(es, es.tmpls[es.frames[fi].tmpl].world))); },
-            OP_GET_PROP => {
+            OP_GET_PROP, OP_GET_METHOD, OP_GET_PROP_KEEP => {
                 let key = es.code[pc];
                 pc += 1;
                 let b = es.stack[es.sp - 1];
-                es.frames[fi].pc = pc;
+                var v = v_undef();
+                var hit = false;
                 if b.k == VK_OBJ && es.objs[b.r].cls == OC_PLAIN {
-                    // fast path: own data property
-                    let p = own_prop(es, b.r, key);
-                    if p >= 0 && (es.props[p].flags & PF_ACCESSOR) == 0 { es.stack[es.sp - 1] = es.props[p].v; }
-                    else {
-                        let v, ok2 = get_from(es, b.r, key, b);
-                        if ok2 { es.stack[es.sp - 1] = v; } else { ok = false; }
-                    }
-                } else {
-                    let v, ok2 = get(es, b, key);
-                    if ok2 { es.stack[es.sp - 1] = v; } else { ok = false; }
+                    let p = cached_field(es, pc, b.r, key);
+                    if p >= 0 && (es.props[p].flags & PF_ACCESSOR) == 0 { v = es.props[p].v; hit = true; }
+                } else if key == A_LENGTH && b.k == VK_OBJ && es.objs[b.r].cls == OC_ARRAY {
+                    v = v_int(es.objs[b.r].el_len);
+                    hit = true;
                 }
-            },
-            OP_GET_PROP_KEEP => {
-                let key = es.code[pc];
-                pc += 1;
-                let b = es.stack[es.sp - 1];
-                es.frames[fi].pc = pc;
-                let v, ok2 = get(es, b, key);
-                if ok2 { push(es, v); } else { ok = false; }
+                if !hit {
+                    es.frames[fi].pc = pc;
+                    let value, ok2 = get(es, b, key);
+                    ok = ok2;
+                    v = value;
+                }
+                if ok {
+                    if op == OP_GET_PROP_KEEP { push(es, v); }
+                    else {
+                        es.stack[es.sp - 1] = v;
+                        if op == OP_GET_METHOD { push(es, b); }
+                    }
+                }
             },
             OP_SET_PROP => {
                 let key = es.code[pc];
@@ -2177,8 +2178,13 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 let b = es.stack[es.sp - 1];
                 es.frames[fi].pc = pc;
                 es.set_failed = false;
-                ok = set(es, b, key, v);
-                if ok && es.set_failed { ok = set_failure(es, fi); }
+                var p: i64 = -1;
+                if b.k == VK_OBJ && es.objs[b.r].cls == OC_PLAIN { p = cached_field(es, pc, b.r, key); }
+                if p >= 0 && (es.props[p].flags & (PF_WRITE | PF_ACCESSOR)) == PF_WRITE { es.props[p].v = v; }
+                else {
+                    ok = set(es, b, key, v);
+                    if ok && es.set_failed { ok = set_failure(es, fi); }
+                }
                 es.stack[es.sp - 1] = v;
             },
             OP_GET_ELEM => {
@@ -2362,6 +2368,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     es.objs[raw.r].pv = Val { k: 2, r: 0, n: 0.0 };
                     es.objs[cooked.r].extensible = false;
                     es.objs[cooked.r].pv = Val { k: 2, r: 0, n: 0.0 };
+                    es.gc_pins.push(cooked.r);
                     es.host_obj_cache.insert(site + 7000000000000, cooked.r);
                 }
             },
@@ -2408,9 +2415,15 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_LT, OP_GT, OP_LE, OP_GE => {
                 let b = pop(es);
                 let a = es.stack[es.sp - 1];
-                es.frames[fi].pc = pc;
-                let r, ok2 = op_compare(es, op, a, b);
-                if ok2 { es.stack[es.sp - 1] = r; } else { ok = false; }
+                if a.k == VK_NUM && b.k == VK_NUM && es.code[pc] == OP_JF {
+                    es.sp -= 1;
+                    if number_compare(op, a.n, b.n) { pc += 2; }
+                    else { pc = code_base + es.code[pc + 1]; }
+                } else {
+                    es.frames[fi].pc = pc;
+                    let r, ok2 = op_compare(es, op, a, b);
+                    if ok2 { es.stack[es.sp - 1] = r; } else { ok = false; }
+                }
             },
             OP_INSTANCEOF => {
                 let b = pop(es);
@@ -2514,6 +2527,16 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     if ok2 { es.stack[es.sp - 1] = key_to_val(es, k); } else { ok = false; }
                 }
             },
+            OP_STEP => {
+                let slot = local_slot(es, env, pc);
+                let skip = es.code[pc + 2];
+                pc += 3;
+                if es.env_vals[slot].k == VK_NUM {
+                    if skip > 0 { es.env_vals[slot].n += 1.0; pc += skip; }
+                    else { es.env_vals[slot].n -= 1.0; pc -= skip; }
+                }
+            },
+            OP_REDUCE => { pc = reduce_loop(es, es.code[pc], code_base, env); },
             OP_JMP => { pc = code_base + es.code[pc]; },
             OP_JF => {
                 let v = pop(es);
@@ -2557,6 +2580,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 let construct = op == OP_NEW;
                 if fv.k == VK_OBJ && es.objs[fv.r].cls == OC_FUNC && (es.tmpls[es.objs[fv.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0 && (!construct || es.objs[fv.r].ctor) {
                     // inline call
+                    if !construct && try_leaf(es, es.objs[fv.r].a, argbase, argc) { continue; }
                     if !enter_frame(es, fv.r, argbase, argc, construct, fv, false) { ok = false; }
                     else {
                         fi = es.fp - 1;

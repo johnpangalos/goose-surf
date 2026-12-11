@@ -1,0 +1,104 @@
+// Exercise the same call sites before and after a type or layout change.
+T(() => {
+  function mix(a, b, c) { return a * b + c; }
+  let x = 0;
+  for (let i = 0; i < 80; i++) x = mix(i, 2, x);
+  let reads = 0;
+  const n = { valueOf() { reads++; return 7; } };
+  return [x, mix(1, 2, 'x'), mix(n, 2, 1), reads, mix(1, 2), mix(2n, 3n, 4n)];
+});
+T(() => {
+  function score(a, b) { return a.x * b.x + a.y * b.y; }
+  const a = { x: 2, y: 3 }, b = { y: 1, x: 4 };
+  let s = 0;
+  for (let i = 0; i < 80; ++i) s += score(a, b);
+  const hits = [];
+  delete a.x;
+  Object.setPrototypeOf(a, { get x() { hits.push('x'); b.y++; return 5; } });
+  const first = score(a, b);
+  const second = score(new Proxy(b, { get(t, k) { hits.push(k); return t[k]; } }), b);
+  Object.defineProperty(a, 'x', { value: 9, configurable: true });
+  return [s, first, second, score(a, b), hits];
+});
+T(() => {
+  const box = { value: 0, bump(n) { 'use strict'; this.value += n; return this.value; } };
+  for (let i = 0; i < 80; i++) box.bump(i);
+  const steps = [];
+  let current = box.value;
+  Object.defineProperty(box, 'value', {
+    configurable: true,
+    get() { steps.push('get'); return current; },
+    set(v) { steps.push('set'); current = v; }
+  });
+  const changed = box.bump(3);
+  Object.defineProperty(box, 'value', { value: 10, writable: false });
+  try { box.bump(1); } catch (e) { steps.push(e.name); }
+  return [changed, box.value, steps];
+});
+T(() => {
+  function sum(a) { let t = 0; for (let i = 0; i < a.length; i++) t += a[i]; return t; }
+  const a = Array.from({length: 160}, (_, i) => i);
+  const before = sum(a);
+  let count = 0;
+  Object.defineProperty(a, 102, { get() { count++; a.length = 111; return 1000; } });
+  const after = sum(a);
+  delete a[75];
+  return [before, after, count, sum(a), sum(['a', 'b'])];
+});
+T(() => {
+  function total(rows) {
+    let n = 0;
+    for (let i = 0; i < rows.length; ++i) n += rows[i].price * rows[i].qty;
+    return n;
+  }
+  const rows = Array.from({length: 100}, (_, i) => ({price: i, qty: 3}));
+  const whole = total(rows);
+  let hits = 0;
+  rows[61] = { price: 99, get qty() { hits++; return 2; } };
+  const lazy = total(rows);
+  rows[74] = { get price() { throw Error('stop'); }, qty: 1 };
+  try { total(rows); } catch (e) { return [whole, lazy, hits, e.message]; }
+});
+T(() => {
+  function run(n) {
+    let i, s = 0;
+    for (i = 1; i < n; i++) s += i * i;
+    return [s, i];
+  }
+  function alias() { let s = 50; for (let i = 0; i < s; i++) s += -1; return s; }
+  const saved = [];
+  for (let i = 0; i < 4; (saved.push(() => i), i++)) {}
+  let t = 0n;
+  for (let i = 40n; i > 0n; --i) t += i;
+  return [run(33.25), run(-1), alias(), saved.map(f => f()), t];
+});
+T(() => {
+  function duplicate(x, x) { return x; }
+  function initial(a = 7, ...rest) { return [a, rest]; }
+  function take(a, b) { return [a, b, arguments.length]; }
+  const read = o => o.value;
+  const a = { value: 1, unused: 2 }, b = { before: 2, value: 3 };
+  for (let i = 0; i < 80; i++) read(i % 2 ? a : b);
+  delete a.value;
+  a.value = 6;
+  return [read(a), read(b), duplicate(1, 2), initial(undefined, 2, 3), take(8), take(8, 9, 10)];
+});
+T(() => {
+  function scale(a, k) {
+    let n = 0;
+    for (let i = 0; i < a.length; i++) n -= a[i] * k;
+    return n;
+  }
+  function alias(a) {
+    let n = 1;
+    for (let i = 0; i < a.length; i++) n += a[i] * n;
+    return n;
+  }
+  const a = Array(25).fill(1);
+  let hits = 0;
+  Object.defineProperty(a, 21, {get() { hits++; return 2; }});
+  const below = (v, limit) => v.price <= limit;
+  for (let i = 0; i < 50; i++) below({price:i}, 35);
+  return [scale(a, 1.25), scale(a, {valueOf(){ hits++; return 4; }}), alias(a), hits,
+          below({price:NaN}, 3), below({get price(){return '20'}}, '3')];
+});

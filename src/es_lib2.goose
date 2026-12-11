@@ -1935,8 +1935,8 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
         es.ibuf.append(": ");
         let p = own(es, o, k);
         if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
-            if es.props[p].getter >= 0 && es.props[p].setter >= 0 { es.ibuf.append("[Getter/Setter]"); }
-            else if es.props[p].getter >= 0 { es.ibuf.append("[Getter]"); }
+            if es.accessors[es.props[p].access].getter >= 0 && es.accessors[es.props[p].access].setter >= 0 { es.ibuf.append("[Getter/Setter]"); }
+            else if es.accessors[es.props[p].access].getter >= 0 { es.ibuf.append("[Getter]"); }
             else { es.ibuf.append("[Setter]"); }
             continue;
         }

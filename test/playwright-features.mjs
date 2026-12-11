@@ -3,6 +3,7 @@
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { WebSocketConnection } from '../host/websocket.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +73,10 @@ const server = createServer(async (q, r) => {
   if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
   send('text/plain', 'missing', 404);
 }).listen(0, '127.0.0.1');
+server.on('upgrade', (request, socket, head) => {
+  const ws = new WebSocketConnection(request, socket, head);
+  ws.onmessage = text => ws.send(text + '!');
+});
 await new Promise(f => server.once('listening', f));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -218,6 +223,16 @@ T.events = async ({ page }) => {
   await page.waitForTimeout(100);
   assert.deepEqual(logs, ['log:hi 1 {a: 2}', 'error:bad']);
   assert.deepEqual(errors.sort(), ['oops', 'rejected']);
+};
+T.websocket = async ({ page }) => {
+  await page.goto(base + '/');
+  const reply = await page.evaluate(() => new Promise((resolve, reject) => {
+    const ws = new WebSocket(location.href.replace(/^http/, 'ws'));
+    ws.onopen = () => ws.send('hello 世界');
+    ws.onerror = () => reject(new Error('WebSocket failed'));
+    ws.onmessage = e => { resolve(e.data); ws.close(); };
+  }));
+  assert.equal(reply, 'hello 世界!');
 };
 T.network = async ({ page }) => {
   const reqs = [];
@@ -398,7 +413,8 @@ T.shadow = async ({ page }) => {
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 else {
-  host = spawn(process.execPath, [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url)), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const native = process.env.KS_HOST;
+  host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
   const line = await new Promise(f => host.stdout.once('data', d => f(String(d))));
   browser = await chromium.connectOverCDP(/ws:\S+/.exec(line)[0]);
 }

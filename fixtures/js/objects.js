@@ -65,3 +65,17 @@ T(() => delete Object.freeze({ a: 1 }).a);
 T(() => [(function (a, b = 1, ...c) { }).length, (() => 1).name, (function foo() { }).name, ({ m() { } }).m.name, (class Q { }).name]);
 T(() => { function f() { return [this === undefined, arguments.length]; } 'use strict'; return f.call(null, 1, 2)[1]; });
 T(() => { const f = function (a, b) { return [this.x, a, b]; }.bind({ x: 1 }, 2); return [f(3), f.name, f.length]; });
+T(() => {
+  const token = Symbol('token');
+  const o = { a: 1, [token]: 9, get doubled() { return this.a * 2; } };
+  delete o.a;
+  o.a = 4;
+  const before = [o[token], o.doubled, Object.keys(o)];
+  for (let i = 0; i < 12; i++) o['field' + i] = i;
+  const during = [o[token], o.doubled, o.field11];
+  for (let i = 0; i < 12; i++) delete o['field' + i];
+  delete o[token];
+  o.field0 = 5;
+  o.a = 10;
+  return [before, during, Object.keys(o), token in o, o.doubled, o.field0];
+});

@@ -62,10 +62,11 @@ const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
     proto: i64 = -1,
-    cls: i64 = 0,
+    cls: i32 = 0,
     extensible: bool = true,
     callable: bool = false,
     ctor: bool = false,
+    indexed: bool = false, // named properties have entries in pmap
     first: i64 = -1,
     last: i64 = -1,
     count: i64 = 0,
@@ -79,6 +80,11 @@ struct Obj {
     pv: Val = Val {},
 }
 
+// A bytecode site can see the same object or many consecutive records.
+// An offset is only a hint. The live property key and flags decide each hit.
+struct FieldCache { object: i64 = -1, prop: i64 = -1, offset: i64 = -1 }
+const FIELD_SITES: i64 = 1024;
+
 // Property flags.
 const PF_ENUM: i64 = 1;
 const PF_WRITE: i64 = 2;
@@ -88,11 +94,14 @@ const PF_DELETED: i64 = 16;
 const PF_DEFAULT: i64 = 7;
 const PF_HIDDEN: i64 = 6; // writable + configurable, not enumerable
 
+// Keep the common data-property record to 64 bytes. Only accessors
+// need a getter/setter pair, owned by a single property and reused on
+// redefinition. Slot zero is the empty pair.
+struct Accessor { getter: i64 = -1, setter: i64 = -1 }
 struct Prop {
     key: i64,
     v: Val,
-    getter: i64 = -1,
-    setter: i64 = -1,
+    access: i64 = 0,
     flags: i64 = 7,
     next: i64 = -1,
     prev: i64 = -1,
@@ -115,11 +124,25 @@ struct Sym { desc: i64 = -1, registered: bool = false }
 
 struct Env { parent: i64, start: i64, len: i64 }
 
+// Bytecode offsets relative to the function, never pointers into an arena.
+struct Reduction {
+    top: i64, limit: i64, acc: i64, left: i64, right: i64, exit: i64,
+    term_op: i64, acc_op: i64, warmup: i64 = 8,
+}
+
+struct Operand { arg: i64 = -1, constant: i64 = -1, key: i64 = -1, site: i64 = 0 }
+struct Leaf {
+    a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
+    first: i64 = 0, second: i64 = 0, combine: i64 = 0, store: bool = false,
+}
+const HOT_CALLS: i64 = 16;
+
 // Function templates: compiled code for one function.
 struct Tmpl {
     code_start: i64 = 0,
     code_len: i64 = 0,
     nparams: i64 = 0,     // declared length
+    param_start: i64 = -1, // consecutive argument slots bound at frame entry
     nslots: i64 = 0,      // env size
     flags: i64 = 0,
     name: i64 = -1,       // atom
@@ -132,8 +155,7 @@ struct Tmpl {
     func_slot: i64 = -1,
     self_slot: i64 = -1,   // self binding for named function expressions
     home_slot: i64 = -1,
-    nlocals: i64 = 0,
-    max_stack: i64 = 0,
+    tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, or -1 for generic
     line: i64 = 0,
     world: i64 = 0,       // whose globals it sees, see Es.realms
     delta: i64 = 0,       // how far the templates that its code names are from the ones it means
@@ -228,7 +250,7 @@ struct DNode {
     state: i64 = 0,      // NS_* bits
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
-    style_prev: i64 = -1, // computed style in the last pass
+    values_prev: i64 = -1, // offset of the previous computed values
     style_told: i64 = -1, // and when the page was last told what moves
     style: i64 = -1,     // computed style and principal box in the current pass
     box: i64 = -1,
@@ -271,6 +293,7 @@ struct Realm {
     slot: i64 = 0,
     parent: i64 = 0,       // the realm of the frame's element
     gone: bool = false,    // another document took its place
+    render_ver: i64 = 0,   // last change to this document's connected tree
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
@@ -309,7 +332,9 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, full: i64 = -1, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+// Values are immutable once shared. Each node still owns its Style and pseudos.
+struct SharedStyle { tag: i64, inherited: i64, start: i64, count: i64, template: Style }
+struct Style { node: i64, parent: i64, values: i64 = -1, full: i64 = -1, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -468,13 +493,20 @@ root struct Es {
     atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
+    gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
+    gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
+    gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],
+    accessors: Accessor[>..] = [],
+    field_ic: FieldCache[>..] = [],
     pmap: dictionary<u64, i64> = dictionary<u64, i64> {},
     els: Val[>..] = [],
     envs: Env[>..] = [],
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
     code: i64[>..] = [],
+    reductions: Reduction[>..] = [],
+    leaves: Leaf[>..] = [],
     consts: Val[>..] = [],
     sources: Source[>..] = [],
     src: u8[>..] = [],
@@ -583,6 +615,8 @@ root struct Es {
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
     dom_ver: i64 = 0,
+    render_all: i64 = 0,   // last change that may affect any document
+    render_tree: i64 = 0,  // last mutation in any connected document
     cls_pool: i64[>..] = [],       // elements' class names as atoms
     bl_nodes: i64[>..] = [],       // the elements above the one being styled, from the top
     bl_bits: i64[>..] = [],        // and per one, a filter of the names of it and those above
@@ -738,7 +772,13 @@ root struct Es {
     mkeys: i64[>..] = [],
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
+    shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
+    shared_styles: SharedStyle[>..] = [],
+    shared_rules: i64[>..] = [],
+    node_dependent: bool = false,
     cvars: CssVar[>..] = [],
+    root_vars: i64 = -1,
+    root_var_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
     // styles of pseudo-elements only script asks for, by 65536 * style + name
     style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -769,6 +809,9 @@ root struct Es {
     gv_x: f64[>..] = [], gv_y: f64[>..] = [], gv_t: f64[>..] = [],
     // layout
     layout_ver: i64 = -1,
+    flow_ver: i64 = -1, flow_node: i64 = -1, // candidate for retaining the box tree
+    flow_reuse: bool = false, flow_checked: bool = false,
+    flow_frags: i64 = 0, flow_text: i64 = 0,
     layout_seq: i64 = 0,        // counts layouts
     dl_ver: i64 = -1,
     // What's selected, to be painted as that: which of a text's or a text
@@ -1567,8 +1610,14 @@ fn to_integer_f(n: f64) -> f64 {
 // Objects and properties
 
 fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
+    if es.gc_free >= 0 {
+        let id = es.gc_free;
+        es.gc_free = es.objs[id].a;
+        es.objs[id] = Obj { proto: proto, cls: cls as! i32 };
+        return id;
+    }
     let id = es.objs.len;
-    es.objs.push(Obj { proto: proto, cls: cls });
+    es.objs.push(Obj { proto: proto, cls: cls as! i32 });
     return id;
 }
 fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
@@ -1598,11 +1647,40 @@ fn realm_now(es: const Es&) -> i64 {
 fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
 // Is the function part of the prelude?
 fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls || es.tmpls[t].delta > 0; }
+// Small objects already have an ordered list. Avoid allocating a second
+// index for each short-lived descriptor, result or function. Once promoted,
+// keep the index even after deletions so repeated edits never rebuild it.
+const SMALL_PROPS: i64 = 6;
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
-    if es.objs[obj].count == 0 { return -1; }
+    if !es.objs[obj].indexed {
+        var p = es.objs[obj].last;
+        while p >= 0 {
+            if es.props[p].key == key { return p; }
+            p = es.props[p].prev;
+        }
+        return -1;
+    }
     let found = es.pmap.get(pkey(obj, key));
     if found { return found; }
     return -1;
+}
+// Only for ordinary objects. Props append in order, and removal leaves
+// a tombstone. An unbroken range therefore belongs entirely to this object.
+fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
+    let at = site & (FIELD_SITES - 1);
+    let ic = es.field_ic[at];
+    let first = es.objs[o].first;
+    let last = es.objs[o].last;
+    if first < 0 { return -1; }
+    var p = ic.prop;
+    if ic.object != o {
+        if ic.offset < 0 || last - first + 1 != es.objs[o].count { p = -1; }
+        else { p = first + ic.offset; }
+    }
+    if p >= first && p <= last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
+    p = own_prop(es, o, key);
+    if p >= 0 { es.field_ic[at] = FieldCache { object: o, prop: p, offset: p - first }; }
+    return p;
 }
 fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     let id = es.props.len;
@@ -1611,7 +1689,16 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     if last >= 0 { es.props[last].next = id; } else { es.objs[obj].first = id; }
     es.objs[obj].last = id;
     es.objs[obj].count += 1;
-    es.pmap.insert(pkey(obj, key), id);
+    if es.objs[obj].indexed {
+        es.pmap.insert(pkey(obj, key), id);
+    } else if es.objs[obj].count > SMALL_PROPS {
+        es.objs[obj].indexed = true;
+        var p = es.objs[obj].first;
+        while p >= 0 {
+            es.pmap.insert(pkey(obj, es.props[p].key), p);
+            p = es.props[p].next;
+        }
+    }
     return id;
 }
 fn remove_prop(es: Es&, obj: i64, p: i64) {
@@ -1620,7 +1707,7 @@ fn remove_prop(es: Es&, obj: i64, p: i64) {
     if pr.next >= 0 { es.props[pr.next].prev = pr.prev; } else { es.objs[obj].last = pr.prev; }
     es.props[p].flags = PF_DELETED;
     es.objs[obj].count -= 1;
-    es.pmap.remove(pkey(obj, pr.key));
+    if es.objs[obj].indexed { es.pmap.remove(pkey(obj, pr.key)); }
 }
 // Define or overwrite a data property (no checks).
 fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
@@ -1628,11 +1715,23 @@ fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
     if p >= 0 {
         es.props[p].v = v;
         es.props[p].flags = flags;
-        es.props[p].getter = -1;
-        es.props[p].setter = -1;
+        clear_access(es, p);
         return;
     }
     add_prop(es, obj, key, v, flags);
+}
+fn clear_access(es: Es&, p: i64) {
+    let a = es.props[p].access;
+    if a != 0 { es.accessors[a] = Accessor {}; }
+}
+fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
+    let a = es.props[p].access;
+    let pair = Accessor { getter: getter, setter: setter };
+    if a != 0 { es.accessors[a] = pair; }
+    else {
+        es.props[p].access = es.accessors.len;
+        es.accessors.push(pair);
+    }
 }
 fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i64) {
     var p = own_prop(es, obj, key);
@@ -1641,13 +1740,12 @@ fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i6
     var g = getter;
     var s = setter;
     if (old.flags & PF_ACCESSOR) != 0 {
-        if g < 0 { g = old.getter; }
-        if s < 0 { s = old.setter; }
+        if g < 0 { g = es.accessors[old.access].getter; }
+        if s < 0 { s = es.accessors[old.access].setter; }
     }
     es.props[p].v = v_undef();
     es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
-    es.props[p].getter = g;
-    es.props[p].setter = s;
+    set_access(es, p, g, s);
 }
 fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
     put_prop(es, obj, atom(es, name), v, PF_HIDDEN);
