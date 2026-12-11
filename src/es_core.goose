@@ -338,7 +338,7 @@ struct FaceLink { face: i64, at: i64, n: i64 }
 struct SChar {
     u: i64 = 0, node: i64 = -1, off: i64 = 0, units: i64 = 1, el: i64 = -1, st: i64 = -1, path: i64 = -1, keep: bool = false, nth: i64 = 0,
     x: f64 = 1.0e300, y: f64 = 1.0e300, dx: f64 = 1.0e300, dy: f64 = 1.0e300, turn: f64 = 1.0e300, // as its elements say, or UNSET
-    face: i64 = 0, g: i64 = 0, adv: f64 = 0.0, wide: f64 = 1.0, px: f64 = 0.0, py: f64 = 0.0, down: f64 = 0.0, held: f64 = 0.0, hid: bool = false,
+    face: i64 = 0, g: i64 = 0, adv: f64 = 0.0, gap: f64 = 0.0, wide: f64 = 1.0, px: f64 = 0.0, py: f64 = 0.0, down: f64 = 0.0, held: f64 = 0.0, hid: bool = false,
 }
 // One box of the layout tree. x/y are relative to the parent box's border box
 // (inline-level boxes: to the block container of their lines).

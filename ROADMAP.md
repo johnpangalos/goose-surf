@@ -620,3 +620,12 @@ compares local ruby with empty inline-block bases and annotations: above,
 below, start alignment, wrapping, margins, and extra room for a tall
 annotation. It checks DOM geometry and screenshot pixels. This is coverage
 for atomic inline content, not a claim of full ruby text layout parity.
+
+`node test-engine-svg-text.mjs <playwright-package> <chrome-headless-shell>`
+compares SVG character counts, start/end points, rotation, measured lengths
+and one hit test with the same bundled font in both engines. The local
+fixtures cover anchors, position lists, tspans, whitespace, straight text
+paths, and both forms of textLength. Spacing-only adjustment moves glyphs
+without stretching their character cells. Measurements allow 1/16 CSS px or
+degrees for floating-point placement; this does not assert pixel or
+complex-script shaping parity.

@@ -228,18 +228,23 @@ fn svg_lay(es: Es&, t: i64) {
         if hi <= lo { continue; }
         let want = svg_len(es, e, "textLength", es.svg_w, 0.0);
         var len = 0.0;
-        for i in lo..hi { len += es.schars[i].adv; }
+        for i in lo..hi { len += es.schars[i].adv; if i + 1 < hi { len += es.schars[i].gap; } }
         if want < 0.0 || len <= 0.0 { continue; }
         let how = attr_get(es, e, atom(es, "lengthAdjust"));
         let x0 = es.schars[lo].px;
+        var trailing = 0.0;
         if how >= 0 && str_eq_ascii(es, how, "spacingAndGlyphs") {
             let f = want / len;
-            for i in lo..hi { es.schars[i].px = x0 + (es.schars[i].px - x0) * f; es.schars[i].adv *= f; es.schars[i].wide *= f; }
+            for i in lo..hi { es.schars[i].px = x0 + (es.schars[i].px - x0) * f; es.schars[i].adv *= f; if i + 1 < hi { es.schars[i].gap *= f; } es.schars[i].wide *= f; }
         } else {
-            let d = (want - len) / (max(1, hi - lo - 1) as f64);
-            for i in lo..hi { es.schars[i].px += d * ((i - lo) as f64); if i + 1 < hi { es.schars[i].adv += d; } }
+            // Spacing moves glyph origins without resizing their character cells.
+            if hi - lo < 2 { continue; }
+            let d = (want - len) / ((hi - lo - 1) as f64);
+            for i in lo..hi { es.schars[i].px += d * ((i - lo) as f64); if i + 1 < hi { es.schars[i].gap += d; } }
+            // Following characters in the same chunk are one more gap away.
+            if hi < n && !svg_starts(es, hi) { trailing = d; es.schars[hi - 1].gap += d; }
         }
-        for i in hi..n { if svg_starts(es, i) { break; } es.schars[i].px += want - len; }
+        for i in hi..n { if svg_starts(es, i) { break; } es.schars[i].px += want - len + trailing; }
     }
     // each of those put somewhere by its start, middle or end
     a = 0;
