@@ -31,7 +31,8 @@ K.reveal = (n, o) => {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
     if (!isRoot && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
-    const m = $.metrics(p), r = $.rect(n);
+    const m = $.metrics(p), r = $.rect(n), stuck = $.offset(n, null, true);
+    r[0] -= stuck[0]; r[1] -= stuck[1];
     let vx, vy;
     if (isRoot) { vx = 0; vy = 0; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = isRoot ? G.innerWidth : m[0], h = isRoot ? G.innerHeight : m[1];

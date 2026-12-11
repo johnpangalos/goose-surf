@@ -326,15 +326,35 @@ struct LBox {
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
     marker: i64 = -1,
+    grid: i64 = -1,           // of es.ginfo, for a grid
+    garea: i64 = -1,          // of es.gabs, for an absolutely positioned child of a grid
     tf: i64 = -1,             // the innermost transform it sits in
+    known: i64 = 0,           // 1 a height known before its contents, 2 not
+    pct: bool = false,        // has percentages of a height that is not known
+    sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
+    ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
+    stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0 }
 struct LItem { k: i64, box: i64, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
-struct GTrack { mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0 }
-struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64 }
+// A grid track: its sizing functions, size and place. fit: the argument of
+// fit-content(), or -1; gb: the gap before it; afit, gone: from an auto-fit
+// repetition, and collapsed. The rest is for sizing.
+struct GTrack {
+    mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
+    fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
+}
+struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0 }
+struct GName { col: bool, line: i64, name: i64, area: bool = false }
+struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
+// A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
+struct GInfo { at: i64, rat: i64, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
+// The area of an absolutely positioned child: how far in from the padding
+// edges; d is its bottom counted from the top, or -1e9.
+struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = false }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
@@ -511,6 +531,15 @@ root struct Es {
     dark: bool = false,
     reduced: bool = false,
     doc_sx: f64 = 0.0,
+    // placing boxes: the scrollers along each axis, and sticky positioning
+    stx: i64 = -1,
+    sty: i64 = -1,
+    unstuck: i64 = 0,
+    pct_miss: i64 = 0,        // how many such percentages were met
+    // what holds fixed boxes, if not the viewport, and its clip
+    fcb: i64 = -1,
+    fclip: i64 = 0,
+    saw_sticky: bool = false,
     doc_sy: f64 = 0.0,
     doc_w: f64 = 0.0,
     doc_h: f64 = 0.0,
@@ -524,6 +553,8 @@ root struct Es {
     css_colors: dictionary<i64, i64> = dictionary<i64, i64> {},
     css_names: i64[>..] = [],
     css_types: u8[>..] = [],
+    css_worded: bool[>..] = [],       // properties whose keywords are in css_words
+    css_words: dictionary<i64, i64> = dictionary<i64, i64> {},   // property << 32 | word
     css_inh: bool[>..] = [],
     css_init: CVal[>..] = [],
     vt: VTok[>..] = [],
@@ -580,6 +611,9 @@ root struct Es {
     fx: FlexI[>..] = [],
     gt: GTrack[>..] = [],
     gi: GItem[>..] = [],
+    gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
+    gar: GArea[>..] = [],
+    ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],

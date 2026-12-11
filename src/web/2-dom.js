@@ -734,9 +734,9 @@ class Element extends Node {
   set scrollTop(v) { K.scroll(this, this.scrollLeft, +v || 0); }
   get scrollLeft() { return $.metrics(this)[7]; }
   set scrollLeft(v) { K.scroll(this, +v || 0, this.scrollTop); }
-  scrollTo(x, y) { const o = typeof x === 'object' && x ? x : { left: x, top: y }; K.scroll(this, o.left === undefined ? this.scrollLeft : +o.left, o.top === undefined ? this.scrollTop : +o.top); }
-  scroll(x, y) { this.scrollTo(x, y); }
-  scrollBy(x, y) { const o = typeof x === 'object' && x ? x : { left: x, top: y }; K.scroll(this, this.scrollLeft + (+o.left || 0), this.scrollTop + (+o.top || 0)); }
+  scrollTo(...a) { return K.scrolls(a, false, this); }
+  scroll(...a) { return K.scrolls(a, false, this); }
+  scrollBy(...a) { return K.scrolls(a, true, this); }
   scrollIntoView(opts) { K.reveal(this, opts); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
@@ -864,6 +864,22 @@ class CustomElementRegistry {
 }
 tag(CustomElementRegistry, 'CustomElementRegistry');
 
+// The scroll methods, of an element or (without one) the window.
+K.scrolls = (a, by, n) => {
+  let o = { left: a[0], top: a[1] };
+  if (a.length < 2) {
+    o = a[0] ?? {};
+    if (typeof o !== 'object' && typeof o !== 'function') return Promise.reject(new TypeError('The options are not an object'));
+    if (o.behavior !== undefined && !['auto', 'instant', 'smooth'].includes('' + o.behavior)) return Promise.reject(new TypeError(`'${o.behavior}' is not a valid scroll behavior`));
+  }
+  const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
+  const x = n ? n.scrollLeft : G.scrollX, y = n ? n.scrollTop : G.scrollY;
+  const left = o.left === undefined ? x : px(o.left) + (by ? x : 0), top = o.top === undefined ? y : px(o.top) + (by ? y : 0);
+  K.scroll(n || document, left, top);
+  return Promise.resolve();
+};
+// Offsets in a body that isn't positioned are the document's.
+K.offsetBase = p => (p && $.name(p) === 'body' && $.style(p, 'position') === 'static' ? null : p);
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
@@ -910,8 +926,8 @@ class HTMLElement extends Element {
   get offsetWidth() { return Math.round($.rect(this)[2]); }
   get offsetHeight() { return Math.round($.rect(this)[3]); }
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; while (p) { if ($.name(p) === 'body' || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
-  get offsetTop() { const p = this.offsetParent; return Math.round($.rect(this)[1] - (p ? $.rect(p)[1] + p.clientTop : -G.scrollY)); }
-  get offsetLeft() { const p = this.offsetParent; return Math.round($.rect(this)[0] - (p ? $.rect(p)[0] + p.clientLeft : -G.scrollX)); }
+  get offsetTop() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
+  get offsetLeft() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0 }), true); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }

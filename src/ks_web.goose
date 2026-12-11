@@ -70,7 +70,7 @@ fn show_realm(es: Es&, r: i64) {
 fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529;
 }
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
@@ -288,6 +288,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "putAttr", 1488);
     web_fn(es, o, "dropAttr", 1489);
     web_fn(es, o, "rect", 1450);
+    web_fn(es, o, "offset", 1529);
     web_fn(es, o, "hit", 1451);
     web_fn(es, o, "style", 1452);
     web_fn(es, o, "metrics", 1453);
@@ -504,6 +505,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
     if id >= 1540 { return native_wasm(es, id, ab, argc); }
     if id == 1526 { return native_computed(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
+    if id == 1529 { return native_layout(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     if id == 1528 { return v_num(es.dom_ver as f64), true; }
     if id == 1527 { return native_customs(es, a0); }
     if id == 1525 {

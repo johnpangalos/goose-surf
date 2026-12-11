@@ -8,6 +8,28 @@ fn transformed(es: const Es&, b: i64) -> bool {
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
     return sv(es, x.st, X_TRANSFORM).k == CV_STR;
 }
+// Does a property's text have a word in it?
+fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
+    let v = sv(es, st, p);
+    if v.k != CV_STR { return false; }
+    let s = es.strs[v.s];
+    var i: i64 = 0;
+    while i + w.len <= s.len {
+        var k: i64 = 0;
+        while k < w.len && (es.units[s.start + i + k] as i64 | 32) == w[k] as i64 { k += 1; }
+        if k == w.len { return true; }
+        i += 1;
+    }
+    return false;
+}
+// Does b hold the fixed boxes in it?
+fn holds_fixed(es: const Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
+    if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR { return true; }
+    if sv(es, x.st, X_CONTAIN).k == CV_STR && (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
+    return sv(es, x.st, X_WILL_CHANGE).k == CV_STR && (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
+}
 fn tm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     let ma = es.tm[0]; let mb = es.tm[1]; let mc = es.tm[2]; let md = es.tm[3]; let me = es.tm[4]; let mf = es.tm[5];
     es.tm[0] = ma * a + mc * b;
@@ -166,10 +188,10 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
 }
 // Place a box; when its transform does more than move it, its contents keep
 // untransformed coordinates and a matrix of their own.
-recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, scr: i64, alpha: f64) -> f64, f64 {
+recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var turned = false;
     if transformed(es, b) { transform_matrix(es, b); turned = !only_moves(es); }
-    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, scr, alpha); return r, d; }
+    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
     let m = es.tm;
     let was = es.cur_tf;
     let i = es.tforms.len;
@@ -177,7 +199,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
     es.cur_tf = i;
     es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
     let open = es.clips.len - 1;
-    let r, d = place_in(es, b, ox, oy, open, open, cb, scr, alpha);
+    let r, d = place_in(es, b, ox, oy, open, open, cb, alpha);
     es.cur_tf = was;
     let x = es.boxes[b];
     let px, py = transform_origin(es, b);
@@ -190,6 +212,110 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
     let o = tf_bounds(es, i, x.ax, x.ay, r - x.ax, d - x.ay);
     es.tforms[i].parent = was;
     return o.x + o.w, o.y + o.h;
+}
+// The containing block of a box in the flow, from its parent.
+fn flow_cb(es: const Es&, b: i64) -> i64 {
+    var c = b;
+    while c >= 0 && es.boxes[c].parent >= 0 {
+        let k = es.boxes[c].kind;
+        if es.boxes[c].anon && k != BX_TABLE || k == BX_INLINE || k == BX_ROW || k == BX_GROUP { c = es.boxes[c].parent; } else { break; }
+    }
+    return c;
+}
+// Is b's height known before its contents'?
+fn definite_height(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.known != 0 { return x.known == 1; }
+    if x.out >= 3 { return x.lh >= 0.0; }
+    return x.lh >= 0.0 && x.parent >= 0 || height_prop(es, b, X_HEIGHT, x.lc) >= 0.0;
+}
+// How far a sticky box moves along an axis to stay in view of its scroller,
+// within its containing block.
+fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
+    let x = es.boxes[b];
+    var p0 = X_LEFT;
+    var p1 = X_RIGHT;
+    if col { p0 = X_TOP; p1 = X_BOTTOM; }
+    let has0 = !s_auto(es, x.st, p0);
+    let has1 = !s_auto(es, x.st, p1);
+    if !has0 && !has1 { return 0.0; }
+    // the view
+    var v0 = es.doc_sx;
+    var v1 = es.doc_sx + es.vw;
+    var scr = es.stx;
+    if col { v0 = es.doc_sy; v1 = es.doc_sy + es.vh; scr = es.sty; }
+    if scr >= 0 {
+        let s = es.boxes[scr];
+        if col { v0 = s.ay + s.bt + s.pt; v1 = s.ay + s.h - s.bb - s.pb; }
+        else { v0 = s.ax + s.bl + s.pl; v1 = s.ax + s.w - s.br - s.pr; }
+    }
+    let span = v1 - v0;
+    if has0 { v0 += s_len(es, x.st, p0, span); }
+    if has1 { v1 -= s_len(es, x.st, p1, span); }
+    // the box
+    var b0 = x.ax;
+    var size = x.w;
+    if col { b0 = x.ay; size = x.h; }
+    if x.kind == BX_INLINE {
+        let r = inline_bounds(es, b);
+        b0 = r.x; size = r.w;
+        if col { b0 = r.y; size = r.h; }
+    }
+    // its containing block
+    let c = flow_cb(es, x.parent);
+    let q = es.boxes[c];
+    var c0 = q.ax + q.bl + q.pl;
+    var c1 = q.ax + q.w - q.br - q.pr;
+    if !margin_auto(es, b, X_MARGIN_LEFT) { c0 += x.ml; }
+    if !margin_auto(es, b, X_MARGIN_RIGHT) { c1 -= x.mr; }
+    if col { c0 = q.ay + q.bt + q.pt + x.mt; c1 = q.ay + q.h - q.bb - q.pb - x.mb; }
+    if c == scr && q.node >= 0 {
+        if col { c0 -= es.nodes[q.node].sy; c1 += q.sh - (q.h - q.bt - q.bb) - es.nodes[q.node].sy; }
+        else { c0 -= es.nodes[q.node].sx; c1 += q.sw - (q.w - q.bl - q.br) - es.nodes[q.node].sx; }
+    }
+    // what moves its ancestors afterwards has no part in it
+    var a = x.parent;
+    var t = 0.0;
+    while a >= 0 && a != scr {
+        if transformed(es, a) { transform_matrix(es, a); if only_moves(es) { if col { t += es.tm[5]; } else { t += es.tm[4]; } } }
+        a = es.boxes[a].parent;
+    }
+    b0 -= t;
+    c0 -= t;
+    c1 -= t;
+    var d = 0.0;
+    let turn = !col && is_rtl(es, c);
+    if turn && has0 && b0 < v0 { d = max(0.0, min(v0 - b0, c1 - size - b0)); }
+    if has1 && b0 + d + size > v1 { d += min(0.0, max(v1 - size - b0 - d, c0 - b0 - d)); }
+    if !turn && has0 && b0 + d < v0 { d += max(0.0, min(v0 - b0 - d, c1 - size - b0 - d)); }
+    return d;
+}
+// Where n is in the padding box of its ancestor p, or the document, however
+// anything is scrolled or transformed.
+fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
+    layout_update(es);
+    let b = es.nodes[n].box;
+    if b < 0 { return 0.0, 0.0; }
+    var x = es.boxes[b].ax;
+    var y = es.boxes[b].ay;
+    let kind = es.boxes[b].kind;
+    if kind == BX_INLINE || kind == BX_BR {
+        let root = ifc_root(es, b);
+        if root >= 0 { for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ { let f = es.frags[i]; if f.box == b { x += f.x; y += f.y; break; } } }
+    }
+    var to: i64 = -1;
+    if p >= 0 { to = es.nodes[p].box; }
+    var c = b;
+    while c >= 0 && c != to {
+        let q = es.boxes[c];
+        if transformed(es, c) { transform_matrix(es, c); if only_moves(es) { x -= es.tm[4]; y -= es.tm[5]; } }
+        if q.out == 4 { x -= es.doc_sx; y -= es.doc_sy; break; }
+        c = q.parent;
+        if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
+        if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += es.nodes[es.boxes[c].node].sx; y += es.nodes[es.boxes[c].node].sy; }
+    }
+    if to >= 0 { let q = es.boxes[to]; x -= q.ax + q.bl; y -= q.ay + q.bt; }
+    return x, y;
 }
 fn clip_with(es: Es&, c: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
     let p = es.clips[c];
@@ -209,10 +335,14 @@ fn clips_content(es: const Es&, b: i64) -> bool {
 }
 // Give b and everything below it absolute (document) positions. (ox, oy) is
 // the parent's content origin; clip applies here, aclip to absolute
-// descendants of the containing block cb, scr is the nearest scroller.
+// descendants of the containing block cb.
 // Returns the rightmost and lowest extent.
-recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, scr: i64, alpha: f64) -> f64, f64 {
+recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     let x = es.boxes[b];
+    let stx = es.stx;
+    let sty = es.sty;
+    let fcb = es.fcb;
+    let fclip = es.fclip;
     var ax = ox + x.x;
     var ay = oy + x.y;
     if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR { ax = ox; ay = oy; }
@@ -223,24 +353,39 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         let pos = s_kw(es, x.st, X_POSITION);
         if pos == W_RELATIVE {
             var bw = es.vw;
-            var bh = 0.0;
-            if x.parent >= 0 { bw = es.boxes[x.parent].w; bh = es.boxes[x.parent].h; }
+            var bh = -1.0;
+            let c = flow_cb(es, x.parent);
+            if c >= 0 {
+                bw = max(0.0, es.boxes[c].w - hedge(es, c));
+                if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
+            }
+            let t0 = !s_auto(es, x.st, X_TOP) && !(bh < 0.0 && s_pct(es, x.st, X_TOP));
+            let t1 = !s_auto(es, x.st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, x.st, X_BOTTOM));
             if !s_auto(es, x.st, X_LEFT) { ax += s_len(es, x.st, X_LEFT, bw); } else if !s_auto(es, x.st, X_RIGHT) { ax -= s_len(es, x.st, X_RIGHT, bw); }
-            if !s_auto(es, x.st, X_TOP) { ay += s_len(es, x.st, X_TOP, bh); } else if !s_auto(es, x.st, X_BOTTOM) { ay -= s_len(es, x.st, X_BOTTOM, bh); }
+            if t0 { ay += s_len(es, x.st, X_TOP, bh); } else if t1 { ay -= s_len(es, x.st, X_BOTTOM, bh); }
         }
         else if pos == W_STICKY && x.parent >= 0 {
-            var top = es.doc_sy;
-            var bottom = es.doc_sy + es.vh;
-            if scr >= 0 { let sb = es.boxes[scr]; top = sb.ay + sb.bt; bottom = sb.ay + sb.h - sb.bb; }
-            let pb = es.boxes[x.parent];
-            if !s_auto(es, x.st, X_TOP) { let want = top + s_len(es, x.st, X_TOP, es.vh); if ay < want { ay = max(ay, min(want, oy - pb.cdy - pb.bt - pb.pt + pb.h - pb.bb - pb.pb - x.h)); } }
-            else if !s_auto(es, x.st, X_BOTTOM) { let want = bottom - s_len(es, x.st, X_BOTTOM, es.vh) - x.h; if ay > want { ay = max(oy, want); } }
+            es.saw_sticky = true;
+            if es.unstuck == 0 {
+                es.boxes[b].ax = ax;
+                es.boxes[b].ay = ay;
+                es.boxes[b].sdx = 0.0;
+                es.boxes[b].sdy = 0.0;
+                let dx = sticky_shift(es, b, false);
+                let dy = sticky_shift(es, b, true);
+                ax += dx;
+                ay += dy;
+                es.boxes[b].sdx = dx;
+                es.boxes[b].sdy = dy;
+            }
         }
         if transformed(es, b) { transform_matrix(es, b); if only_moves(es) { ax += es.tm[4]; ay += es.tm[5]; } }
         al = alpha * s_num(es, x.st, X_OPACITY, 1.0);
     }
     es.boxes[b].ax = ax;
     es.boxes[b].ay = ay;
+    es.boxes[b].ostx = stx;
+    es.boxes[b].osty = sty;
     es.boxes[b].clip = clip;
     es.boxes[b].iclip = clip;
     es.boxes[b].alpha = al;
@@ -249,25 +394,34 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     if x.kind == BX_REPL { let rc = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb); es.boxes[b].iclip = rc; return ax + x.w, ay + x.h; }
     var kcb = cb;
     var kac = aclip;
-    if own && (positioned(es, b) || transformed(es, b)) { kcb = b; kac = clip; }
+    if own && positioned(es, b) { kcb = b; kac = clip; }
     var kclip = clip;
-    var kscr = scr;
     let clips = clips_content(es, b);
     if clips {
         kclip = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb);
         es.boxes[b].iclip = kclip;
         if kcb == b { kac = kclip; }
-        kscr = b;
+        if x.kind != BX_INLINE {
+            if s_kw(es, x.st, X_OVERFLOW_X) != W_CLIP { es.stx = b; }
+            if s_kw(es, x.st, X_OVERFLOW_Y) != W_CLIP { es.sty = b; }
+        }
     }
+    if own && holds_fixed(es, b) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
+    es.boxes[b].stx = es.stx;
+    es.boxes[b].sty = es.sty;
     if x.kind == BX_INLINE {
         var mr = ax;
         var mb = ay;
         var c = x.first;
         while c >= 0 {
-            if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, clip, kscr, al); mr = max(mr, r); mb = max(mb, d); }
-            else { let r, d = place(es, c, ax, ay, kclip, kac, kcb, kscr, al); mr = max(mr, r); mb = max(mb, d); }
+            if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, clip, al); mr = max(mr, r); mb = max(mb, d); }
+            else { let r, d = place(es, c, ax, ay, kclip, kac, kcb, al); mr = max(mr, r); mb = max(mb, d); }
             c = es.boxes[c].next;
         }
+        es.stx = stx;
+        es.sty = sty;
+        es.fcb = fcb;
+        es.fclip = fclip;
         return mr, mb;
     }
     var sx = 0.0;
@@ -275,23 +429,30 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     if clips && x.node >= 0 { sx = es.nodes[x.node].sx; sy = es.nodes[x.node].sy; }
     var mr = ax + x.w;
     var mb = ay + x.h;
-    for round in 2 {
+    let saw = es.saw_sticky;
+    for round in 3 {
+        // first without anything stuck, for the extent of the contents
+        if clips && round == 0 { es.unstuck += 1; es.saw_sticky = false; }
         let bx = ax - sx;
         let by = ay - sy + x.cdy;
-        mr = ax + x.bl;
-        mb = ay + x.bt;
+        mr = ax - sx + x.bl;
+        mb = ay - sy + x.bt;
         if !clips { mr = ax + x.w; mb = ay + x.h; }
         var c = x.first;
         while c >= 0 {
             var r = 0.0;
             var d = 0.0;
-            if es.boxes[c].out >= 3 { let r1, d1 = place_abs(es, c, bx, by, kcb, kac, clip, kscr, al); r = r1; d = d1; }
+            if es.boxes[c].out >= 3 { let r1, d1 = place_abs(es, c, bx, by, kcb, kac, clip, al); r = r1; d = d1; }
             else {
-                let r1, d1 = place(es, c, bx, by, kclip, kac, kcb, kscr, al);
+                let r1, d1 = place(es, c, bx, by, kclip, kac, kcb, al);
                 r = r1;
                 d = d1;
                 // a scroller also reaches its children's margins and padding
-                if clips && es.boxes[c].kind != BX_TEXT && es.boxes[c].kind != BX_INLINE { d += max(0.0, es.boxes[c].mb) + x.pb; if x.kind == BX_FLEX { r += es.boxes[c].mr + x.pr; } }
+                let k = es.boxes[c];
+                if clips && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
+                    d = max(d, by + k.y + k.h + max(0.0, k.mb) + x.pb);
+                    r = max(r, bx + k.x + k.w + k.mr + x.pr);
+                }
             }
             mr = max(mr, r);
             mb = max(mb, d);
@@ -307,28 +468,71 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         let chei = x.h - x.bt - x.bb;
         let sw = max(cwid, mr - bx - x.bl);
         let sh = max(chei, mb - (ay - sy) - x.bt);
-        es.boxes[b].sw = sw;
-        es.boxes[b].sh = sh;
-        if x.node < 0 || (sx <= sw - cwid + 0.01 && sy <= sh - chei + 0.01) { break; }
+        if round == 0 { es.boxes[b].sw = sw; es.boxes[b].sh = sh; }
+        let again = round == 0 && es.unstuck == 1 && es.saw_sticky;
+        if round == 0 { es.unstuck -= 1; es.saw_sticky = es.saw_sticky || saw; }
+        if x.node < 0 || (!again && sx <= sw - cwid + 0.01 && sy <= sh - chei + 0.01) { break; }
         sx = min(sx, sw - cwid);
         sy = min(sy, sh - chei);
         es.nodes[x.node].sx = sx;
         es.nodes[x.node].sy = sy;
     }
+    es.stx = stx;
+    es.sty = sty;
+    es.fcb = fcb;
+    es.fclip = fclip;
     if clips { return ax + x.w, ay + x.h; }
     return mr, mb;
 }
 // Lay out and place the absolutely positioned box c; (ox, oy) is its parent's
 // origin, for the static position.
-recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb: i64, aclip: i64, clip: i64, scr: i64, alpha: f64) -> f64, f64 {
+// Where an absolutely positioned box would be: the start, from its parent's
+// border edge, of the space it has along an axis, the size of that, and what
+// share of the room left goes before it.
+fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
+    let x = es.boxes[c];
+    var at = x.suy;
+    if col { at = x.sux; }
+    if x.parent < 0 { return at, 0.0, 0.0; }
+    let b = x.parent;
+    let p = es.boxes[b];
+    if p.kind != BX_GRID && p.kind != BX_FLEX { return at, 0.0, 0.0; }
+    var size = p.h - vedge(es, b);
+    if col { size = p.w - hedge(es, b); }
+    let rtl = is_rtl(es, b);
+    let own = col && is_rtl(es, c);
+    if p.kind == BX_GRID {
+        if col { return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, own); }
+        return at, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), false, false);
+    }
+    let row = flex_is_row(es, b);
+    let back = col && rtl;
+    if row == col {
+        let dir = s_kw(es, p.st, X_FLEX_DIRECTION);
+        let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
+        let jc = s_kw(es, p.st, X_JUSTIFY_CONTENT);
+        if jc == W_CENTER || jc == W_SPACE_AROUND || jc == W_SPACE_EVENLY { return at, size, 0.5; }
+        if jc == W_START || jc == W_END || col && (jc == W_LEFT || jc == W_RIGHT) { return at, size, align_share(jc, back, own); }
+        if jc == W_LEFT || jc == W_RIGHT { return at, size, align_share(W_START, back, own); }
+        if jc == W_FLEX_END { return at, size, align_share(W_END, back != rev, own); }
+        return at, size, align_share(W_START, back != rev, own);
+    }
+    let al = item_align(es, b, c);
+    let flip = s_kw(es, p.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    if flip && (al == W_FLEX_END || al == W_FLEX_START || al == W_STRETCH) { return at, size, align_share(al, !back, own); }
+    return at, size, align_share(al, back, own);
+}
+recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
     var x0 = 0.0;
     var y0 = 0.0;
     var cw = es.vw;
     var ch = es.vh;
     let st = es.boxes[c].st;
-    let fixed = es.boxes[c].out == 4;
-    var kcb = cb;
+    var cb = cb0;
     var kc = aclip;
+    if es.boxes[c].out == 4 { cb = es.fcb; kc = es.fclip; }
+    let fixed = es.boxes[c].out == 4 && cb < 0;
+    var kcb = cb;
     if fixed { x0 = es.doc_sx; y0 = es.doc_sy; kcb = -1; kc = 0; }
     else if cb >= 0 {
         let p = es.boxes[cb];
@@ -343,6 +547,19 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb: i64, aclip: i64, c
             if clips_content(es, cb) && p.node >= 0 { x0 -= es.nodes[p.node].sx; y0 -= es.nodes[p.node].sy; }
         }
     }
+    let own = es.boxes[c];
+    var acol = false;
+    var arow = false;
+    if !fixed && cb >= 0 && own.parent == cb && own.garea >= 0 {
+        // in its area of a grid
+        let a = es.gabs[own.garea];
+        acol = a.col;
+        arow = a.row;
+        x0 += a.l;
+        y0 += a.t;
+        cw = max(0.0, cw - a.l - a.r);
+        if a.d > -0.5e9 { ch = max(0.0, a.d - a.t); } else { ch = max(0.0, ch - a.t); }
+    }
     box_edges(es, c, cw);
     let la = s_auto(es, st, X_LEFT);
     let ra = s_auto(es, st, X_RIGHT);
@@ -353,34 +570,83 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb: i64, aclip: i64, c
     let t = s_len(es, st, X_TOP, ch);
     let d = s_len(es, st, X_BOTTOM, ch);
     let x = es.boxes[c];
-    var w = width_prop(es, c, X_WIDTH, cw);
     let m = x.ml + x.mr;
-    if w < 0.0 && !la && !ra && x.kind != BX_REPL && x.kind != BX_TABLE && width_keyword(es, c, cw) < 0.0 { w = clamp_w(es, c, cw - l - r - m, cw); }
+    let js = s_kw(es, st, X_JUSTIFY_SELF);
+    let al = s_kw(es, st, X_ALIGN_SELF);
+    let j_fills = js == W_AUTO || js == W_NORMAL || js == W_STRETCH;
+    let a_fills = al == W_AUTO || al == W_NORMAL || al == W_STRETCH;
+    var rtl = false;
+    if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
+    let own_rtl = is_rtl(es, c);
+    let ratio = x.kind != BX_REPL && aspect_of(es, c) > 0.0;
+    var w = width_prop(es, c, X_WIDTH, cw);
+    let auto_w = w < 0.0 && width_keyword(es, c, cw) < 0.0;
+    var h = height_prop(es, c, X_HEIGHT, ch);
+    let auto_h = h < 0.0;
+    if !auto_h { h = clamp_h(es, c, h, ch); }
+    else if !ta && !ba && x.kind != BX_REPL && x.kind != BX_TABLE && a_fills && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
+    if auto_w && !la && !ra && x.kind != BX_REPL && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
+    else if auto_w && ratio && h >= 0.0 {
+        let k = aspect_of(es, c);
+        if border_sized(es, c) { w = h * k; } else { w = (h - vedge(es, c)) * k + hedge(es, c); }
+        w = clamp_w(es, c, w, cw);
+    }
     else {
         var avail = cw - m;
-        if !la { avail -= l; } else if !ra { avail -= r; } else { avail = max(0.0, x0 + cw - ox - x.sux - m); }
-        w = fit_width(es, c, cw, avail);
+        if !la { avail -= l; }
+        if !ra { avail -= r; }
+        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); }
+        if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
+        else { w = fit_width(es, c, cw, avail); }
     }
-    var h = height_prop(es, c, X_HEIGHT, ch);
-    if h >= 0.0 { h = clamp_h(es, c, h, ch); }
-    else if !ta && !ba && x.kind != BX_REPL { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
     lay(es, c, w, h, ch);
     h = es.boxes[c].h;
     var nx = 0.0;
     var ny = 0.0;
-    if !la && !ra && margin_auto(es, c, X_MARGIN_LEFT) && margin_auto(es, c, X_MARGIN_RIGHT) { nx = x0 + l + max(0.0, (cw - l - r - w) / 2.0); }
-    else if !la && !ra && margin_auto(es, c, X_MARGIN_LEFT) { nx = x0 + cw - r - x.mr - w; }
+    let mla = margin_auto(es, c, X_MARGIN_LEFT);
+    let mra = margin_auto(es, c, X_MARGIN_RIGHT);
+    let mta = margin_auto(es, c, X_MARGIN_TOP);
+    let mba = margin_auto(es, c, X_MARGIN_BOTTOM);
+    if !la && !ra {
+        let room = cw - l - r - w - m;
+        if mla && mra { nx = x0 + l; if room >= 0.0 { nx += room / 2.0; } else if rtl { nx += room; } }
+        else if mla { nx = x0 + cw - r - x.mr - w; }
+        else if mra { nx = x0 + l + x.ml; }
+        else if j_fills { nx = x0 + l + x.ml; if rtl { nx += room; } }
+        else { var how = js; if room < 0.0 && s_safe(es, st, X_JUSTIFY_SELF) { how = W_START; } nx = x0 + l + x.ml + room * align_share(how, rtl, own_rtl); }
+    }
     else if !la { nx = x0 + l + x.ml; }
     else if !ra { nx = x0 + cw - r - x.mr - w; }
-    else { nx = ox + x.sux + x.ml; }
-    if !ta && !ba && margin_auto(es, c, X_MARGIN_TOP) && margin_auto(es, c, X_MARGIN_BOTTOM) { ny = y0 + t + max(0.0, (ch - t - d - h) / 2.0); }
+    else {
+        let sx, sw, share = static_side(es, c, true);
+        if acol { nx = x0 + x.ml + (cw - w - m) * share; }
+        else { nx = ox + sx + x.ml + (sw - w - m) * share; }
+    }
+    if !ta && !ba {
+        let room = ch - t - d - h - x.mt - x.mb;
+        ny = y0 + t + x.mt;
+        if mta && mba { ny += max(0.0, room / 2.0); }
+        else if mta { ny += room; }
+        else if !mba && !a_fills && !(room < 0.0 && s_safe(es, st, X_ALIGN_SELF)) { ny += room * align_share(al, false, false); }
+    }
     else if !ta { ny = y0 + t + x.mt; }
     else if !ba { ny = y0 + ch - d - x.mb - h; }
-    else { ny = oy + x.suy + x.mt; }
+    else {
+        let sy, sh, share = static_side(es, c, false);
+        if arow { ny = y0 + x.mt + (ch - h - x.mt - x.mb) * share; }
+        else { ny = oy + sy + x.mt + (sh - h - x.mt - x.mb) * share; }
+    }
     es.boxes[c].x = 0.0;
     es.boxes[c].y = 0.0;
     let _cl = clip;
-    let mr, mb = place(es, c, nx, ny, kc, kc, kcb, scr, alpha);
+    let stx = es.stx;
+    let sty = es.sty;
+    es.stx = -1;
+    es.sty = -1;
+    if kcb >= 0 { es.stx = es.boxes[kcb].stx; es.sty = es.boxes[kcb].sty; }
+    let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
+    es.stx = stx;
+    es.sty = sty;
     if fixed { return 0.0, 0.0; }
     return mr, mb;
 }
@@ -413,7 +679,7 @@ fn inline_bounds(es: Es&, b: i64) -> Rect {
 fn is_layered(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_BR { return false; }
-    if positioned(es, b) || transformed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0 { return true; }
+    if positioned(es, b) || holds_fixed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0 || s_kw(es, x.st, X_ISOLATION) != W_AUTO || s_kw(es, x.st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
     if x.parent >= 0 && (es.boxes[x.parent].kind == BX_FLEX || es.boxes[x.parent].kind == BX_GRID) { return sv(es, x.st, X_Z_INDEX).k == CV_NUM; }
     return false;
 }
@@ -421,7 +687,7 @@ fn is_context(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
     let p = s_kw(es, x.st, X_POSITION);
-    return p == W_FIXED || p == W_STICKY || transformed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0;
+    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0 || s_kw(es, x.st, X_ISOLATION) != W_AUTO || s_kw(es, x.st, X_MIX_BLEND_MODE) != W_NORMAL;
 }
 recursive fn layer_collect(es: Es&, b: i64) {
     var c = es.boxes[b].first;
@@ -464,7 +730,10 @@ recursive fn paint_context(es: Es&, b: i64, context: bool) {
     if turned { es.dl[group].f = es.dl.len; }
     es.zl.resize(mark);
 }
+// Does a box's children paint one whole after another?
+fn paints_items(es: const Es&, b: i64) -> bool { return es.boxes[b].kind == BX_FLEX || es.boxes[b].kind == BX_GRID; }
 recursive fn paint_blocks(es: Es&, b: i64) {
+    if paints_items(es, b) { return; }
     var c = es.boxes[b].first;
     while c >= 0 {
         let x = es.boxes[c];
@@ -476,6 +745,7 @@ recursive fn paint_blocks(es: Es&, b: i64) {
     }
 }
 recursive fn paint_floats(es: Es&, b: i64) {
+    if paints_items(es, b) { return; }
     var c = es.boxes[b].first;
     while c >= 0 {
         let x = es.boxes[c];
@@ -505,7 +775,8 @@ recursive fn paint_inline(es: Es&, b: i64) {
     var c = x.first;
     while c >= 0 {
         let y = es.boxes[c];
-        if y.out == 0 && y.kind != BX_REPL && y.kind != BX_TEXT && !is_layered(es, c) { paint_inline(es, c); }
+        if paints_items(es, b) { if y.out == 0 && y.kind != BX_TEXT && !is_layered(es, c) { paint_context(es, c, false); } }
+        else if y.out == 0 && y.kind != BX_REPL && y.kind != BX_TEXT && !is_layered(es, c) { paint_inline(es, c); }
         c = y.next;
     }
 }
@@ -727,6 +998,8 @@ fn rect_array(es: Es&, x: f64, y: f64, w: f64, h: f64) -> Val {
     el_push(es, o, v_num(x)); el_push(es, o, v_num(y)); el_push(es, o, v_num(w)); el_push(es, o, v_num(h));
     return v_obj(o);
 }
+// Sizes come in 64ths of a pixel.
+fn snap(v: f64) -> f64 { return floor(v * 64.0 + 0.5) / 64.0; }
 // Rects pushed to es.rect_out since mark, as an array of arrays.
 fn rects_array(es: Es&, mark: i64) -> Val {
     let o = array_new(es);
@@ -866,6 +1139,14 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if p == X_PADDING_RIGHT { return px_text(es, x.pr); }
         if p == X_PADDING_BOTTOM { return px_text(es, x.pb); }
         if p == X_PADDING_LEFT { return px_text(es, x.pl); }
+        if p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STICKY && s_pct(es, st, p) {
+            let col = p == X_TOP || p == X_BOTTOM;
+            var span = es.vw;
+            var scr = -1;
+            if col { span = es.vh; scr = x.osty; } else { scr = x.ostx; }
+            if scr >= 0 { if col { span = es.boxes[scr].h - vedge(es, scr); } else { span = es.boxes[scr].w - hedge(es, scr); } }
+            return px_text(es, s_len(es, st, p, span));
+        }
         if p == X_TRANSFORM && transformed(es, b) {
             transform_matrix(es, b);
             let u0 = es.units.len;
@@ -875,6 +1156,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
             return str_from_tail(es, u0);
         }
     }
+    if (p == X_GRID_TEMPLATE_COLUMNS || p == X_GRID_TEMPLATE_ROWS) && b >= 0 && !pseudo && es.boxes[b].grid >= 0 { return grid_resolved(es, b, p == X_GRID_TEMPLATE_ROWS); }
     let v = sv(es, st, p);
     if v.k == CV_CALC && p >= X_MARGIN_TOP && p <= X_LEFT { return px_text(es, s_len(es, st, p, es.vw)); }
     return css_value_text(es, st, p);
@@ -1097,7 +1379,20 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
-    if id == 1450 { let r = node_rect(es, n); return rect_array(es, r.x, r.y, r.w, r.h), true; }
+    if id == 1450 { let r = node_rect(es, n); let x = snap(r.x); let y = snap(r.y); return rect_array(es, x, y, snap(r.x + r.w) - x, snap(r.y + r.h) - y), true; }
+    if id == 1529 {
+        if truthy(es, a2) {
+            // how far it has stuck
+            layout_update(es);
+            var dx = 0.0;
+            var dy = 0.0;
+            var b = es.nodes[n].box;
+            while b >= 0 { dx += es.boxes[b].sdx; dy += es.boxes[b].sdy; b = es.boxes[b].parent; }
+            return rect_array(es, dx, dy, 0.0, 0.0), true;
+        }
+        let x, y = node_offset(es, n, node_of(es, a1));
+        return rect_array(es, x, y, 0.0, 0.0), true;
+    }
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // animate(element, declarations or null): what its animations say now
@@ -1138,7 +1433,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         var sw = x.sw;
         var sh = x.sh;
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
-        else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = content_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
+        else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = visible_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
         el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
         return v_obj(o), true;
@@ -1151,6 +1446,32 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return rects_array(es, mark), true;
     }
     return v_undef(), true;
+}
+// How far the contents of a box that doesn't clip them reach, with its
+// padding around those in the flow.
+fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
+    let x = es.boxes[b];
+    var mr = x.ax + x.bl;
+    var mb = x.ay + x.bt;
+    for i in x.f0..x.f0 + x.fn_ { let f = es.frags[i]; if f.k == 1 { mr = max(mr, es.boxes[f.box].ax + f.x + f.w); mb = max(mb, es.boxes[f.box].ay + f.y + f.h); } }
+    if x.kind == BX_REPL { return mr, mb; }
+    var c = x.first;
+    while c >= 0 {
+        let k = es.boxes[c];
+        if k.out != 4 {
+            if clips_content(es, c) { mr = max(mr, k.ax + k.w); mb = max(mb, k.ay + k.h); }
+            else { let r, d = content_extent(es, c); mr = max(mr, r); mb = max(mb, d); }
+            if k.out < 3 && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
+                mr = max(mr, x.ax + k.x + k.w + k.mr + x.pr);
+                var under = max(0.0, k.mb);
+                // a margin that collapses through the bottom is outside
+                if x.pb == 0.0 && x.bb == 0.0 && !is_bfc(es, b) { under = 0.0; }
+                mb = max(mb, x.ay + x.cdy + k.y + k.h + under + x.pb);
+            }
+        }
+        c = k.next;
+    }
+    return mr, mb;
 }
 // How far b's contents reach (document coordinates).
 recursive fn content_extent(es: const Es&, b: i64) -> f64, f64 {

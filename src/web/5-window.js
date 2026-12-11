@@ -149,9 +149,7 @@ expose('open', (u, t, f) => {
   return noopener ? null : windowFor(id, url);
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
-const scrollArgs = (x, y) => (typeof x === 'object' && x ? [x.left, x.top] : [x, y]);
-expose('scrollTo', (x, y) => { const [l, t] = scrollArgs(x, y); K.scroll(document, l === undefined ? G.scrollX : +l, t === undefined ? G.scrollY : +t); }); expose('scroll', G.scrollTo);
-expose('scrollBy', (x, y) => { const [l, t] = scrollArgs(x, y); K.scroll(document, G.scrollX + (+l || 0), G.scrollY + (+t || 0)); });
+for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) expose(name, { [name](...a) { return K.scrolls(a, by); } }[name]);
 class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 'media', q); } get matches() { return $.media(this.media); } addListener(f) { this.addEventListener('change', f); } removeListener(f) { this.removeEventListener('change', f); } }
 onHandlers(MediaQueryList.prototype, ['change']);
 tag(MediaQueryList, 'MediaQueryList');

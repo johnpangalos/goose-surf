@@ -439,7 +439,7 @@ const startTransition = (n, prop, was, now) => {
   if (i < 0 || from === now) return;
   const duration = millis(cyclic(motionList($.style(n, 'transition-duration')), i)), delay = millis(cyclic(motionList($.style(n, 'transition-delay')), i));
   if (Math.max(0, duration) + delay <= 0) return;
-  if (mix(prop, from, now, 0.5) === null) return;
+  if (mix(prop, from, now, 0.5) === null && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;
   const ease = cyclic(motionList($.style(n, 'transition-timing-function')), i);
   const e = new KeyframeEffect(n, [{ [prop]: from }, { [prop]: now }], { duration, delay, easing: easing(ease) ? ease : 'ease', fill: 'backwards' });
   e[MOTION].tracks = new Map([[prop, [{ at: 0, value: from, ease: straight }, { at: 1, value: now, ease: straight }]]]);

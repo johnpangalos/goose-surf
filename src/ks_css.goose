@@ -38,8 +38,8 @@ const SH_DECO: i64 = 21; const SH_GCOL: i64 = 22; const SH_GROW: i64 = 23; const
 const SH_PITEMS: i64 = 25; const SH_PCONTENT: i64 = 26; const SH_PSELF: i64 = 27; const SH_MINLINE: i64 = 28;
 const SH_MBLOCK: i64 = 29; const SH_PINLINE: i64 = 30; const SH_PBLOCK: i64 = 31; const SH_IINLINE: i64 = 32;
 const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 35; const SH_BINLINE: i64 = 36;
-const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
-const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 35 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40";
+const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_GRID: i64 = 41; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
+const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40";
 // Aliases: name and the longhand it stands for.
 const CSS_ALIASES = "word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style";
 
@@ -103,7 +103,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input[type=range i]{width:129px;height:16px;border:0;padding:0;margin:2px;background-color:transparent}\n");
     b.append(":is(input,textarea,select,button):disabled{color:#545454}\n");
     b.append("button:disabled,input[type=submit i]:disabled{color:rgba(16,16,16,.3)}\n");
-    b.append("img,svg,canvas,video,iframe,embed,object{overflow:hidden}\n");
+    b.append("img,svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;width:160px;height:16px;vertical-align:-3px}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
@@ -135,6 +135,7 @@ fn css_init(es: Es&) {
         es.css_ids.insert(name, id);
         es.css_names.push(name);
         es.css_types.push(ty);
+        es.css_worded.push(false);
         es.css_inh.push(inh);
         es.css_init.push(CVal {});
         let s = atom(es, txt[..]);
@@ -147,6 +148,35 @@ fn css_init(es: Es&) {
         if inh { i += 2; }
         i += 1;
         id += 1;
+    }
+    let ws = CSS_WORDS;
+    i = 0;
+    while i < ws.len {
+        // the words come after the names
+        var w0 = i;
+        while ws[w0] != ' ' { w0 += 1; }
+        var end = w0;
+        while end < ws.len && ws[end] != ';' { end += 1; }
+        var a = i;
+        while a < w0 {
+            var z = a;
+            while z < w0 && ws[z] != ',' { z += 1; }
+            let prop = dict_or(es.css_ids, atom(es, ws[a..z]), -1);
+            if prop >= 0 {
+                es.css_worded[prop] = true;
+                var p = w0 + 1;
+                while p < end {
+                    let q = min(css_word_end(ws, p), end);
+                    var word: u8[>..] = [];
+                    for k in p..q { if ws[k] == '_' { word.push(' '); } else { word.push(ws[k]); } }
+                    let key = (prop << 32) | atom(es, word[..]);
+                    es.css_words.insert(key, 1);
+                    p = q + 1;
+                }
+            }
+            a = z + 1;
+        }
+        i = end + 1;
     }
     let sh = CSS_SHORTS;
     i = 0;
@@ -432,7 +462,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         return CVal {};
     }
     // l, f, w, h: lengths
-    if t.t == VT_DIM { if t.s < 0 { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
+    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
     if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX }; } return CVal {}; }
     if t.t == VT_IDENT { return cv_kw(t.s); }
     if t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") { return cv_kw(W_FIT_CONTENT); }
@@ -448,8 +478,14 @@ fn css_least(p: i64) -> f64 {
     return -1.0e300;
 }
 fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT; }
+// May a property be this, if it's a keyword?
+fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
+    if v.k != CV_KW || prop < 0 || !es.css_worded[prop] { return v.k != CV_NONE; }
+    let s = v.s;
+    return s == W_INHERIT || s == W_INITIAL || s == W_UNSET || css_reverts(s) || dict_or(es.css_words, (prop << 32) | s, 0) == 1;
+}
 fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
-    if v.k == CV_NONE || prop < 0 { return; }
+    if v.k == CV_NONE || prop < 0 || !css_takes(es, prop, v) { return; }
     if (v.k == CV_DIM || v.k == CV_NUM) && v.a < css_least(prop) && prop != X_OPACITY { return; }
     if v.k == CV_NUM && css_whole(prop) && floor(v.a) != v.a { return; }
     es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp });
@@ -604,7 +640,12 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
     if ty == 's' {
         if id == X_ANIMATION_NAME && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
-        if n == 1 && t.t == VT_IDENT { css_push(es, id, cv_kw(t.s), imp); return; }
+        if n == 1 && t.t == VT_IDENT {
+            // the names of lines keep their case
+            if id >= X_GRID_COLUMN_START && id <= X_GRID_ROW_END && t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); css_push(es, id, cv_kw(a), imp); return; }
+            css_push(es, id, cv_kw(t.s), imp);
+            return;
+        }
         css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp);
         return;
     }
@@ -616,8 +657,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
     // "safe center", "unsafe end", "underline dotted" and friends: last keyword wins
-    var k = m;
-    if n > 1 && ty == 'k' && t.t == VT_IDENT && (t.s == W_SAFE || t.s == W_UNSAFE) { k = m + 1; }
+    if css_aligns(id) {
+        let v, used = css_align(es, id, m, m + n);
+        if used == n { css_push(es, id, v, imp); }
+        return;
+    }
+    let k = m;
+    if n > 1 && ty == 'k' && es.css_worded[id] && id != X_TEXT_DECORATION_LINE && id != X_TEXT_TRANSFORM && id != X_FONT_STYLE { return; }
     if n > 1 && ty != 'k' && id != X_BORDER_SPACING { if es.vt[m + 1].t != VT_CHAR { return; } }
     css_push(es, id, css_value(es, es.vt[k], ty), imp);
 }
@@ -625,6 +671,40 @@ fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;
     return s == W_NONE || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT;
+}
+fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
+// An alignment property's value from the tokens m..end, and how many it takes
+// (none if it isn't one). A safe one has an a of 1, an unsafe one 2.
+fn css_align(es: const Es&, id: i64, m: i64, end: i64) -> CVal, i64 {
+    if m >= end || es.vt[m].t != VT_IDENT { return CVal {}, 0; }
+    let s = es.vt[m].s;
+    var next: i64 = -1;
+    if m + 1 < end && es.vt[m + 1].t == VT_IDENT { next = es.vt[m + 1].s; }
+    if next >= 0 && (s == W_SAFE || s == W_UNSAFE) {
+        if next == W_NORMAL || next == W_STRETCH || next == W_BASELINE || next == W_AUTO || next == W_SPACE_BETWEEN || next == W_SPACE_AROUND || next == W_SPACE_EVENLY || next == W_LEGACY { return CVal {}, 0; }
+        var how = 1.0;
+        if s == W_UNSAFE { how = 2.0; }
+        return CVal { k: CV_KW, a: how, s: next }, 2;
+    }
+    if next == W_BASELINE && str_eq_ascii(es, s, "last") { return cv_kw(W_LAST_BASELINE), 2; }
+    if next == W_BASELINE && str_eq_ascii(es, s, "first") { return cv_kw(W_BASELINE), 2; }
+    if id == X_JUSTIFY_ITEMS && next >= 0 && (s == W_LEGACY || next == W_LEGACY) {
+        var o = s;
+        if s == W_LEGACY { o = next; }
+        if o == W_LEFT || o == W_RIGHT || o == W_CENTER { return CVal { k: CV_KW, a: 3.0, s: o }, 2; }
+    }
+    return cv_kw(s), 1;
+}
+// A place- shorthand.
+fn css_place(es: Es&, p0: i64, p1: i64, m: i64, n: i64, imp: bool) {
+    let a, k = css_align(es, p0, m, m + n);
+    if k == 0 { return; }
+    var b = a;
+    if k < n { let v, j = css_align(es, p1, m + k, m + n); if k + j != n { return; } b = v; }
+    else if p0 == X_ALIGN_CONTENT && (a.s == W_BASELINE || a.s == W_LAST_BASELINE) { b = cv_kw(W_START); }
+    if !css_takes(es, p0, a) || !css_takes(es, p1, b) { return; }
+    css_push(es, p0, a, imp);
+    css_push(es, p1, b, imp);
 }
 fn css_four(es: Es&, p0: i64, p1: i64, p2: i64, p3: i64, ty: u8, m: i64, n: i64, imp: bool) {
     if n > 4 { return; }
@@ -635,13 +715,14 @@ fn css_four(es: Es&, p0: i64, p1: i64, p2: i64, p3: i64, ty: u8, m: i64, n: i64,
     if n > 2 { c = css_value(es, es.vt[m + 2], ty); }
     var d = b;
     if n > 3 { d = css_value(es, es.vt[m + 3], ty); }
-    if a.k == CV_NONE || b.k == CV_NONE || c.k == CV_NONE || d.k == CV_NONE { return; }
+    if !css_takes(es, p0, a) || !css_takes(es, p1, b) || !css_takes(es, p2, c) || !css_takes(es, p3, d) { return; }
     css_push(es, p0, a, imp); css_push(es, p1, b, imp); css_push(es, p2, c, imp); css_push(es, p3, d, imp);
 }
 fn css_two(es: Es&, p0: i64, p1: i64, ty: u8, m: i64, n: i64, imp: bool) {
     let a = css_value(es, es.vt[m], ty);
     var b = a;
     if n > 1 { b = css_value(es, es.vt[m + 1], ty); }
+    if n > 2 || !css_takes(es, p0, a) || !css_takes(es, p1, b) { return; }
     css_push(es, p0, a, imp);
     css_push(es, p1, b, imp);
 }
@@ -779,9 +860,9 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
     if code == SH_GAP { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); return; }
     if code == SH_OVERFLOW { css_two(es, X_OVERFLOW_X, X_OVERFLOW_Y, 'k', m, n, imp); return; }
-    if code == SH_PITEMS { css_two(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, 'k', m, n, imp); return; }
-    if code == SH_PCONTENT { css_two(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, 'k', m, n, imp); return; }
-    if code == SH_PSELF { css_two(es, X_ALIGN_SELF, X_JUSTIFY_SELF, 'k', m, n, imp); return; }
+    if code == SH_PITEMS { css_place(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, m, n, imp); return; }
+    if code == SH_PCONTENT { css_place(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, m, n, imp); return; }
+    if code == SH_PSELF { css_place(es, X_ALIGN_SELF, X_JUSTIFY_SELF, m, n, imp); return; }
     if code == SH_BORDER || code == SH_BINLINE || code == SH_BBLOCK {
         for i in 4 {
             if code == SH_BINLINE && i % 2 == 0 { continue; }
@@ -826,10 +907,19 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         }
         var g = 1.0; var s = 1.0; var nums: i64 = 0;
         var basis = CVal { k: CV_DIM, a: 0.0, s: U_PCT };
+        var based = false;
+        var last: i64 = -2;
+        if n > 3 { return; }
         for i in m..(m + n) {
             let t = es.vt[i];
-            if t.t == VT_NUM && nums < 2 { if nums == 0 { g = t.a; } else { s = t.a; } nums += 1; }
-            else { basis = css_value(es, t, 'l'); if t.t == VT_NUM { basis = CVal { k: CV_DIM, a: 0.0, s: U_PX }; } }
+            if t.t == VT_NUM && nums < 2 && (nums == 0 || last == i - 1) { if nums == 0 { g = t.a; } else { s = t.a; } nums += 1; last = i; if t.a < 0.0 { return; } }
+            else {
+                if based { return; }
+                based = true;
+                basis = css_value(es, t, 'l');
+                if t.t == VT_NUM { if t.a != 0.0 || nums < 2 { return; } basis = CVal { k: CV_DIM, a: 0.0, s: U_PX }; }
+                if !css_takes(es, X_FLEX_BASIS, basis) || basis.k == CV_DIM && basis.a < 0.0 { return; }
+            }
         }
         css_push(es, X_FLEX_GROW, CVal { k: CV_NUM, a: g }, imp);
         css_push(es, X_FLEX_SHRINK, CVal { k: CV_NUM, a: s }, imp);
@@ -893,7 +983,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         }
         // an omitted line repeats a name, and is auto otherwise
         var rest = cv_kw(W_AUTO);
-        if n == 1 && es.vt[m].t == VT_IDENT { rest = cv_kw(es.vt[m].s); }
+        if n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s != W_SPAN { let t = es.vt[m]; if t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); rest = cv_kw(a); } }
         if code == SH_GCOL && got == 0 { css_push(es, X_GRID_COLUMN_END, rest, imp); }
         if code == SH_GROW && got == 0 { css_push(es, X_GRID_ROW_END, rest, imp); }
         if code == SH_GAREA {
@@ -903,13 +993,107 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         }
         return;
     }
-    if code == SH_GTEMPLATE {
-        var i = lo;
-        while i < hi && es.units[i] as i64 != '/' { i += 1; }
-        if i >= hi { return; }
-        css_push(es, X_GRID_TEMPLATE_ROWS, CVal { k: CV_STR, s: css_text(es, lo, i) }, imp);
-        css_push(es, X_GRID_TEMPLATE_COLUMNS, CVal { k: CV_STR, s: css_text(es, i + 1, hi) }, imp);
+    if code == SH_GTEMPLATE || code == SH_GRID { css_grid(es, code == SH_GRID, m, n, lo, hi, imp); }
+}
+// grid and grid-template.
+fn css_grid(es: Es&, all: bool, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
+    // the slash, outside of functions
+    var cut: i64 = -1;
+    for i in m..m + n { let t = es.vt[i]; if t.t == VT_CHAR && t.s == '/' { cut = i; } }
+    let none = cv_kw(W_NONE);
+    var rows = none;
+    var cols = none;
+    var areas = none;
+    var flow = cv_kw(W_ROW);
+    var arows = cv_kw(W_AUTO);
+    var acols = cv_kw(W_AUTO);
+    var end = m + n;
+    var rend = hi;
+    if cut >= 0 { end = cut; rend = es.vt[cut].lo; }
+    var strs = false;
+    for i in m..end { if es.vt[i].t == VT_STR { strs = true; } }
+    let a = css_flow(es, m, end);
+    var b: i64 = -1;
+    if cut >= 0 { b = css_flow(es, cut + 1, m + n); }
+    if all && a >= 0 {
+        // auto-flow [dense] rows / columns
+        if a / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "row dense") }; }
+        arows = css_tracks(es, a / 4, end, rend);
+        if cut >= 0 { cols = css_tracks(es, cut + 1, m + n, hi); }
+    } else if strs {
+        // rows of areas, with their sizes and lines
+        let u0 = es.units.len;
+        for i in m..end { let t = es.vt[i]; if t.t == VT_STR { if es.units.len > u0 { es.units.push(32); } for k in t.lo..t.hi { es.units.push(es.units[k]); } } }
+        areas = CVal { k: CV_STR, s: str_from_tail(es, u0) };
+        let v0 = es.units.len;
+        var open = false;      // an area row without a size yet
+        var inside = false;
+        for i in m..end {
+            let t = es.vt[i];
+            if t.t == VT_STR { if open { units_ascii(es, " auto "); } open = true; continue; }
+            if t.t == VT_CHAR && t.s == '[' { if open && !css_sized_next(es, i, end) { units_ascii(es, " auto "); open = false; } inside = true; }
+            else if t.t == VT_CHAR && t.s == ']' { inside = false; }
+            else if !inside { open = false; }
+            es.units.push(32);
+            css_tok_text(es, t);
+        }
+        if open { units_ascii(es, " auto"); }
+        rows = CVal { k: CV_STR, s: str_from_tail(es, v0) };
+        if cut >= 0 { cols = css_tracks(es, cut + 1, m + n, hi); }
+    } else if cut >= 0 {
+        rows = css_tracks(es, m, end, rend);
+        if all && b >= 0 {
+            // rows / auto-flow [dense] columns
+            if b / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "column dense") }; } else { flow = cv_kw(W_COLUMN); }
+            acols = css_tracks(es, b / 4, m + n, hi);
+        } else { cols = css_tracks(es, cut + 1, m + n, hi); }
+    } else if !(n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s == W_NONE) { return; }
+    let _l = lo;
+    css_push(es, X_GRID_TEMPLATE_ROWS, rows, imp);
+    css_push(es, X_GRID_TEMPLATE_COLUMNS, cols, imp);
+    css_push(es, X_GRID_TEMPLATE_AREAS, areas, imp);
+    if all {
+        css_push(es, X_GRID_AUTO_FLOW, flow, imp);
+        css_push(es, X_GRID_AUTO_ROWS, arows, imp);
+        css_push(es, X_GRID_AUTO_COLUMNS, acols, imp);
     }
+}
+fn css_ascii(es: Es&, t: const u8[:]) -> i64 { let u0 = es.units.len; units_ascii(es, t); return str_from_tail(es, u0); }
+fn css_tok_text(es: Es&, t: VTok) {
+    if t.t == VT_FUNC { units_add(es, t.s); es.units.push('('); }
+    for k in t.lo..t.hi { es.units.push(es.units[k]); }
+    if t.t == VT_FUNC { es.units.push(')'); }
+}
+// Is there a track size after the names at i, before the next row of areas?
+fn css_sized_next(es: const Es&, i0: i64, end: i64) -> bool {
+    var i = i0;
+    while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ']') { i += 1; }
+    return i + 1 < end && es.vt[i + 1].t != VT_STR && es.vt[i + 1].t != VT_CHAR;
+}
+// Tokens i..j, up to `hi` in the text, as a track list.
+fn css_tracks(es: Es&, i: i64, j: i64, hi: i64) -> CVal {
+    if i >= j { return cv_kw(W_AUTO); }
+    let t = es.vt[i];
+    if j == i + 1 && t.t == VT_IDENT { return cv_kw(t.s); }
+    let u0 = es.units.len;
+    let _h = hi;
+    for k in i..j { if k > i { es.units.push(32); } css_tok_text(es, es.vt[k]); }
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+}
+// `auto-flow [dense]` at the start of tokens i..j: 4 times the token after it
+// plus 2 for dense; -1 when there is none.
+fn css_flow(es: const Es&, i0: i64, j: i64) -> i64 {
+    var i = i0;
+    var flow = false;
+    var dense: i64 = 0;
+    while i < j && es.vt[i].t == VT_IDENT {
+        if str_eq_ascii(es, es.vt[i].s, "auto-flow") { flow = true; }
+        else if es.vt[i].s == W_DENSE { dense = 2; }
+        else { break; }
+        i += 1;
+    }
+    if !flow { return -1; }
+    return i * 4 + dense;
 }
 fn str_starts_rgb(es: const Es&, s: i64) -> bool {
     return str_eq_ascii(es, s, "rgb") || str_eq_ascii(es, s, "rgba") || str_eq_ascii(es, s, "hsl") || str_eq_ascii(es, s, "hsla") || str_eq_ascii(es, s, "oklch") || str_eq_ascii(es, s, "oklab");
@@ -1964,7 +2148,7 @@ fn style_hints(es: Es&, n: i64) {
     if es.nodes[n].ns != 0 {
         if nm != A_SVG { return; }
     }
-    if nm == A_IMG || nm == A_CANVAS || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
+    if nm == A_IMG || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
         style_hint_len(es, n, A_WIDTH, X_WIDTH);
         style_hint_len(es, n, A_HEIGHT, X_HEIGHT);
     }
@@ -2560,6 +2744,13 @@ fn css_units_color(es: Es&, c: i64) {
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     let v = sv(es, st, p);
     if v.k == CV_STR { return v.s; }
+    if v.k == CV_KW && v.a != 0.0 && css_aligns(p) {
+        let u0 = es.units.len;
+        if v.a == 1.0 { units_ascii(es, "safe "); } else if v.a == 2.0 { units_ascii(es, "unsafe "); } else { units_ascii(es, "legacy "); }
+        let w = es.strs[v.s];
+        for i in w.len { es.units.push(es.units[w.start + i]); }
+        return str_from_tail(es, u0);
+    }
     if v.k == CV_KW && !(v.s == W_CURRENTCOLOR) { return v.s; }
     let u0 = es.units.len;
     if v.k == CV_COLOR || v.k == CV_KW { css_units_color(es, s_color(es, st, p)); }
