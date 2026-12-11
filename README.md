@@ -51,15 +51,22 @@ directory. This is not a verified boundary for untrusted pages.
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter
 in `src/native/host.c` uses GLib, libsoup and json-c for sockets, HTTP,
 file operations and the engine factory. It only connects to loopback
-fixtures. Responses are buffered, with limited character decoding and
-no parity yet for the Node host's streaming, compression, cryptography,
-internationalization or font services. Use the original host for those cases.
+fixtures. Responses are buffered, with limited character decoding.
+Both hosts use the page engine’s Goose codec for gzip, deflate and
+deflate-raw in CompressionStream and DecompressionStream. Compression
+buffers the input until close. Decompression reprocesses the accumulated
+input on each write, which can be expensive for many small chunks.
+Use the original host for Brotli, HTTP streaming, cryptography,
+internationalization and system font services.
 
 The page and host collectors run between top-level messages. They trace
-cycles, recycle plain objects and arrays, and compact property and array
-storage. They conservatively keep builtins, native wrappers, lexical
-environments and specialized records. Strings, bytecode, DOM nodes and
-other arenas can still grow, especially in a long-lived host. Collection
+cycles, recycle plain objects, arrays and functions, and compact property,
+array and lexical environment storage. Live closures, suspended generators
+and async functions keep their scopes. Large temporary strings from
+operations such as repeat, padding, case conversion and JSON serialization
+can release UTF-16 storage. Interned strings, native references, surviving
+strings, string metadata, bytecode, DOM nodes and other arenas can still
+grow, especially in a long-lived host. Collection
 is deferred in pages with WebAssembly instances. A single long script
 runs to completion before this collector can reclaim memory.
 
@@ -91,7 +98,9 @@ CPU milliseconds including startup. It rotates the executable order.
 
 The compiler emits bytecode. After 16 calls the VM checks short functions
 for direct returns, arithmetic, numeric comparisons and ordinary field
-operations it can run without a frame. It also recognizes counted loops
+operations it can run without a frame. A comparison can select between
+two simple return values using a ternary or an early return. Only the
+chosen branch is evaluated. It also recognizes counted loops
 that accumulate numbers, array entries or fields using addition,
 subtraction, multiplication or division. A term can include an invariant
 number such as a rate or weight. These use native routines compiled into the binary
@@ -122,7 +131,8 @@ exported, run `node tools/bench-browser.mjs compare static` or
 round. Export `BASE_ENGINE` and `BASE_ASSETS` to include an earlier build's
 executable and matching asset directory. During a comparison,
 `KS_HOST=out/ks-serve` selects the native host for the current build
-and keeps the baseline on the Node host.
+and `BASE_HOST=/path/to/previous/ks-serve` selects the native host for
+the baseline. Each defaults to the Node host when omitted.
 
 The benchmark uses a fresh page in a warm browser,
 loads 500 rows, changes the first row's height 20 times while reading

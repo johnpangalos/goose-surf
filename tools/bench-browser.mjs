@@ -85,7 +85,7 @@ async function launch(kind) {
       const engine = kind === 'goose' ? env.KS_ENGINE ?? 'out/ks-engine' : env.BASE_ENGINE;
       const assets = kind === 'goose' ? env.KS_ASSETS ?? 'out/assets' : env.BASE_ASSETS;
       assert(engine && assets, 'A baseline requires BASE_ENGINE and BASE_ASSETS');
-      const native = kind === 'goose' && env.KS_HOST;
+      const native = kind === 'goose' ? env.KS_HOST : env.BASE_HOST;
       host = spawn(native || process.execPath, [...(native ? [] : ['host/ks-serve.mjs']), '--port', '0', '--engine', engine, '--assets', assets],
                    {stdio: ['ignore', 'pipe', 'inherit']});
       pid = host.pid;
