@@ -43,6 +43,14 @@ fn ruby_centres(es: Es&, b: i64) -> bool {
     let a = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
     return a < 0 || !str_eq_ascii(es, a, "start");
 }
+// A single empty inline-block uses box edges rather than glyph metrics.
+fn ruby_empty_atom(es: const Es&, b: i64) -> i64 {
+    let c = es.boxes[b].first;
+    if c < 0 || es.boxes[b].last != c { return -1; }
+    let x = es.boxes[c];
+    if x.first >= 0 || x.anon || x.out != 0 || !x.inl || x.st < 0 { return -1; }
+    return if s_kw(es, x.st, X_DISPLAY) == W_INLINE_BLOCK { c } else { -1 };
+}
 // Lays out a base and its text, w wide.
 recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let base = es.boxes[b].first;
@@ -77,6 +85,13 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     if first < 0.0 { first = asc; last = asc; }
     es.boxes[t].x = es.boxes[t].ml;
     es.boxes[t].y = if ruby_under(es, b) { floor(last + down - t0 + tup + 0.45) } else { floor(first - ceil(up) - t1 - face_desc(es, tface, tf) + 0.5) };
+    let ba = ruby_empty_atom(es, base);
+    let ta = ruby_empty_atom(es, t);
+    if ba >= 0 && ta >= 0 {
+        let q = es.boxes[ba];
+        let r = es.boxes[ta];
+        es.boxes[t].y = if ruby_under(es, b) { q.y + q.h + q.mb - r.y } else { q.y - (r.y + r.h + r.mb) };
+    }
     es.boxes[b].b0 = first;
     es.boxes[b].b1 = last;
     let _l = lo;
@@ -136,6 +151,14 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
         if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 { continue; }
         let x = es.boxes[it.box];
         let t = es.boxes[x.last];
+        let ta = ruby_empty_atom(es, x.last);
+        if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
+            let r = es.boxes[ta];
+            let y = a - x.b1 + t.y + r.y;
+            if ruby_under(es, it.box) { under = max(under, y + r.h + r.mb); }
+            else { over = min(over, y - r.mt); }
+            continue;
+        }
         // as far as its em
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);

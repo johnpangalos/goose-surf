@@ -614,3 +614,9 @@ compares seven local fieldset fixtures against Chromium. It checks fieldset,
 legend and content geometry and every viewport RGB pixel at 1×, including
 centered and RTL legends, legend selection and ordering, and a legend
 shorter than the top border. It does not cover border images or legend text.
+
+`node test-engine-ruby.mjs <playwright-package> <chrome-headless-shell>`
+compares local ruby with empty inline-block bases and annotations: above,
+below, start alignment, wrapping, margins, and extra room for a tall
+annotation. It checks DOM geometry and screenshot pixels. This is coverage
+for atomic inline content, not a claim of full ruby text layout parity.
