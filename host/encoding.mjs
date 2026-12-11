@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { intl } from './intl.mjs';
 import { subtle } from './crypto.mjs';
+import { fontFor } from './fonts.mjs';
 import { domainToASCII } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -173,6 +174,7 @@ export const answer = async (network, frame, o) => {
     case 'hash': return { hash: createHash('sha' + o.bits).update(o.text).digest('base64') };
     case 'intl': return intl(o);
     case 'editing': return { text: readFileSync(join(frame.page.browser.assets, 'editing.js'), 'utf8') };
+    case 'font': return fontFor(o);
     case 'domain': return domainToASCII(o.text);
     case 'encoding': return encodingOf(o.label);
     case 'declared': return inMeta(o.text);

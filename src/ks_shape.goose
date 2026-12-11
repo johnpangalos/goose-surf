@@ -33,15 +33,16 @@ fn range_has(es: const Es&, x: FaceLink, cp: i64) -> bool {
 }
 // The face that shows a character.
 fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
-    if face < BUILTIN_FACES { return face; }
+    if face < BUILTIN_FACES && (cp < 0x250 || !es.hosted) { return face; }
     let f = es.faces[face];
-    if f.chain < 0 { return face; }
+    if f.chain < 0 && (cp < 0x250 || !es.hosted) { return face; }
     let key = face * 0x200000 + cp;
     let hit = es.shown_by.get(key);
     if hit { return hit; }
-    var to = f.back;
+    var to = face;
+    if f.chain >= 0 { to = f.back; }
     var any: i64 = -1;
-    for k in f.chain_n {
+    for k in if f.chain >= 0 { f.chain_n } else { 0 } {
         let x = es.links[f.chain + k];
         if !range_has(es, x, cp) { continue; }
         if x.face < 0 { if !is_unseen(cp) { es.web_fonts[-2 - x.face].wanted = true; } continue; }
@@ -49,6 +50,10 @@ fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
         if face_gid(es, x.face, cp) != 0 { to = x.face; any = -1; break; }
     }
     if any >= 0 && is_unseen(cp) { to = any; }
+    if cp >= 0x250 && es.hosted && !is_unseen(cp) && !(cp >= 0xD800 && cp < 0xF900) && face_gid(es, to, cp) == 0 {
+        let other = fallback_face(es, cp, face_kind(es, face));
+        if other >= 0 { to = other; }
+    }
     es.shown_by.insert(key, to);
     return to;
 }
@@ -59,6 +64,13 @@ fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i6
     var c = es.ltext[at] as i64;
     var used: i64 = 1;
     if c >= 0xD800 && c < 0xDC00 && at + 1 < end { c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000; used = 2; }
+    if es.hosted && (c >= 0x203C || at + used < end && (es.ltext[at + used] as i64 == 0xFE0F || es.ltext[at + used] as i64 == 0x20E3)) {
+        let n = emoji_span(es.ltext[at..end], 0);
+        if n > 0 {
+            let e = emoji_face(es);
+            if e >= 0 { let eg, en = emoji_glyph(es, e, at, n); if eg > 0 { return e, eg, en, -1; } }
+        }
+    }
     let shown = face_for(es, face, c);
     var g = face_gid(es, shown, c);
     var said = c;
@@ -68,6 +80,12 @@ fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i6
         if n > 0 { return shown, to, used + n, -1; }
     }
     return shown, g, used, said;
+}
+// How far a glyph takes the text at a size.
+fn adv_px(es: Es&, shown: i64, g: i64, c: i64, size: f64) -> f64 {
+    let w = glyph_adv(es, shown, g, c) * size;
+    if es.faces[shown].whole { return floor(w + 0.5); }
+    return w;
 }
 // How far a glyph takes the text, in ems; `c` is its character, if it's of one.
 fn glyph_adv(es: Es&, shown: i64, g: i64, c: i64) -> f64 {
@@ -85,9 +103,29 @@ fn hmtx_adv(es: Es&, face: i64, g: i64) -> f64 {
     if f.wght != 0.0 { return (a + r0(var_adv(es, face, g))) / f.upem; }
     return a / f.upem;
 }
+// Is there half a character too much between two wide marks?
+fn wide_mark(a: i64, b: i64) -> bool {
+    let ka = wide_kind(a);
+    let kb = wide_kind(b);
+    return ka == 2 && kb > 0 || ka == 1 && kb == 1;
+}
+// 1 for a wide mark that opens, 2 for one that closes.
+fn wide_kind(c: i64) -> i64 {
+    if c >= 0x3001 && c <= 0x301F {
+        if c <= 0x3002 { return 2; }
+        if c >= 0x3008 && c <= 0x3011 || c >= 0x3014 && c <= 0x301B { return if c % 2 == 0 { 1 } else { 2 }; }
+        if c == 0x301D { return 1; }
+        if c == 0x301E || c == 0x301F { return 2; }
+        return 0;
+    }
+    if c == 0xFF08 || c == 0xFF3B || c == 0xFF5B || c == 0xFF5F { return 1; }
+    if c == 0xFF09 || c == 0xFF0C || c == 0xFF0E || c == 0xFF3D || c == 0xFF5D || c == 0xFF60 { return 2; }
+    return 0;
+}
 // How much nearer, in ems, the second of two characters is drawn.
 fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
     let s = face_for(es, face, a);
+    if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) { return -0.5; }
     if face_for(es, face, b) != s { return 0.0; }
     let l = face_gid(es, s, a);
     let r = face_gid(es, s, b);

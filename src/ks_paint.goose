@@ -25,6 +25,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
     let fc = es.faces[face];
     if g >= fc.nglyphs || depth > 5 { return; }
     if fc.cff > 0 { cff_outline(es, face, g, a, b, c, d, e, f); return; }
+    if fc.glyf == 0 { return; }
     var o0: i64 = 0;
     var o1: i64 = 0;
     if fc.long_loca { o0 = fu32(es, fc.loca + g * 4); o1 = fu32(es, fc.loca + g * 4 + 4); }
@@ -486,8 +487,9 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         prev = g;
         pf = shown;
         let dx = dev_x(es, pen);
-        pen += glyph_adv(es, shown, g, c) * fs + sp;
+        pen += adv_px(es, shown, g, c, fs) + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
+        if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a); continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
         let sub = (q - ix * 4.0) as! i64;
@@ -1313,7 +1315,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
         prev = g;
         pf = shown;
         let dx = dev_x(es, pen);
-        pen += glyph_adv(es, shown, g, c) * fs + sp;
+        pen += adv_px(es, shown, g, c, fs) + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
         es.segs.clear();

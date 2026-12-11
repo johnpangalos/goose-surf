@@ -188,7 +188,7 @@ fn svg_lay(es: Es&, t: i64) {
         var g = face_gid(es, shown, c.u);
         var said = c.u;
         if es.faces[shown].subs_n > 0 { let to = glyph_swap(es, shown, g); if to != g { g = to; said = -1; } }
-        var w = glyph_adv(es, shown, g, said) * size + s_len(es, c.st, X_LETTER_SPACING, 0.0);
+        var w = adv_px(es, shown, g, said, size) + s_len(es, c.st, X_LETTER_SPACING, 0.0);
         if c.u == 32 { w += s_len(es, c.st, X_WORD_SPACING, 0.0); }
         es.schars[i].face = shown;
         es.schars[i].g = g;

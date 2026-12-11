@@ -1,5 +1,5 @@
 /* Runs before the engine, which executes whatever script a page brings: from
-   then on the process may read its assets and its standard streams, use
+   then on the process may read its assets, the system's fonts and its standard streams, use
    memory, the clock and random numbers, and nothing else. Linux only; elsewhere
    it does nothing. */
 #ifdef __linux__
@@ -43,9 +43,10 @@ static void only_files_under(const char *dir) {
   int set = (int)syscall(__NR_landlock_create_ruleset, &all, sizeof all, 0);
   if (set < 0) return; /* a kernel without it: the system call filter stands */
   /* the Goose runtime looks up its own stack in maps as it starts, and takes
-     the random numbers of crypto.getRandomValues from the kernel */
-  const char *paths[] = { dir, "/proc/self/maps", "/dev/urandom" };
-  for (int i = 0; i < 3; i++) {
+     the random numbers of crypto.getRandomValues from the kernel; the
+     system's fonts are for the characters that those of the assets lack */
+  const char *paths[] = { dir, "/proc/self/maps", "/dev/urandom", "/usr/share/fonts", "/usr/local/share/fonts" };
+  for (int i = 0; i < 5; i++) {
     int at = open(paths[i], O_PATH | O_CLOEXEC);
     if (at < 0) continue;
     struct landlock_path rule = { i ? LL_READ_FILE : LL_READ_FILE | LL_READ_DIR, at };

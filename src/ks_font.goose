@@ -60,6 +60,8 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x43464620 { f.cff = off; }
         else if tag == 0x66766172 { f.fvar = off; }
+        else if tag == 0x43424c43 { f.cblc = off; }
+        else if tag == 0x43424454 { f.cbdt = off; }
         else if tag == 0x61766172 { f.avar = off; }
         else if tag == 0x67766172 { f.gvar = off; }
         else if tag == 0x48564152 { f.hvar = off; }
@@ -258,9 +260,12 @@ fn font_add(es: Es&) -> i64 {
     } else {
         for x in es.isrc { es.fdata.push(x); }
     }
+    return font_take(es, at, 0);
+}
+// Takes in the font at es.fdata[at..], or the index-th of those there.
+fn font_take(es: Es&, at: i64, index: i64) -> i64 {
     var dir = at;
-    // the first of a collection
-    if fu32(es, at) == 0x74746366 { dir = at + fu32(es, at + 12); }
+    if fu32(es, at) == 0x74746366 { if index >= fu32(es, at + 8) { return -1; } dir = at + fu32(es, at + 12 + index * 4); }
     let tag = fu32(es, dir);
     if tag != 0x00010000 && tag != 0x74727565 && tag != 0x4f54544f { return -1; }
     let i = es.faces.len;
@@ -268,7 +273,7 @@ fn font_add(es: Es&) -> i64 {
     face_parse(es, i, at, dir);
     let f = es.faces[i];
     if f.cff > 0 { if !cff_parse(es, i, f.cff) { return -1; } }
-    else if f.glyf == 0 || f.loca == 0 { return -1; }
+    else if (f.glyf == 0 || f.loca == 0) && f.cblc == 0 { return -1; }
     if f.hmtx == 0 || f.upem <= 0.0 || (f.cmap < 0 && f.cmap12 < 0) { return -1; }
     if f.gsub > 0 {
         let n = es.looks.len;
@@ -318,7 +323,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
     var i = lo;
     while i < lo + n {
         let shown, g, used, c = next_glyph(es, face, i, lo + n, spacing == 0.0);
-        w += glyph_adv(es, shown, g, c) * size + spacing;
+        w += adv_px(es, shown, g, c, size) + spacing;
         if pg > 0 && pf == shown { k += pair_em(es, shown, pg, g); }
         pg = g;
         pf = shown;

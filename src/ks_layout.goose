@@ -12,6 +12,7 @@ import ks_columns;
 import ks_table;
 import ks_ruby;
 import ks_letters;
+import ks_fallback;
 import ks_fieldset;
 
 const BX_BLOCK: i64 = 1;
@@ -1672,7 +1673,11 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         while i < s.len {
             let u = es.units[s.start + i] as i64;
             if is_css_space(u) { break; }
-            if is_cjk(u) { if i == st0 { es.ltext.push(u as u16); i += 1; brk = true; } break; }
+            let ideo = ideo_span(es.units[s.start + i..s.start + s.len], 0);
+            if ideo > 0 {
+                if i == st0 { for k in ideo { let x = es.units[s.start + i + k]; es.ltext.push(x); } i += ideo; brk = true; }
+                break;
+            }
             var o = u;
             if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
             if cap { o = upper_unit(u); cap = false; }
@@ -1684,12 +1689,19 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;
             let q = es.units[s.start + i] as i64;
-            if (is_cjk(p) || is_cjk(q)) && !is_css_space(q) { brk = may_break(es, b, st, p, q); }
+            if (brk || is_cjk(p) || ideo_span(es.units[s.start + i..s.start + s.len], 0) > 0) && !is_css_space(q) { brk = may_break(es, b, st, p, q); }
         }
         let n = es.ltext.len - at;
+        for k in n { let u = es.ltext[at + k] as i64; if u >= 0x620 && u < 0x6E0 { arab_join(es, face, at, n); break; } }
         let w = text_width(es, face, fs, sp, at, n);
         if any_break && n > 1 && (cw >= 0.0 && w > cw || wb == W_BREAK_ALL) {
-            for k in n { let cwid = text_width(es, face, fs, sp, at + k, 1); es.items.push(LItem { k: IT_WORD, box: b, s: at + k, n: 1, d0: st0 + k, dn: 1, w: cwid, brk: true, wrap: true }); }
+            var k: i64 = 0;
+            while k < n {
+                let m = char_span(es.ltext[at..at + n], k);
+                let cwid = text_width(es, face, fs, sp, at + k, m);
+                es.items.push(LItem { k: IT_WORD, box: b, s: at + k, n: m, d0: st0 + k, dn: m, w: cwid, brk: true, wrap: true });
+                k += m;
+            }
         } else {
             es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: i - st0, w: w, brk: brk, wrap: wrap });
         }
@@ -1885,15 +1897,17 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 // a space that nothing comes after hangs
                 if it.k == IT_WORD || it.k == IT_ATOM { a = max(a, sp_a); d = max(d, sp_d); }
             }
-            if it.k == IT_WORD && es.links.len > 0 {
+            if it.k == IT_WORD && (es.fallen || es.links.len > 0) {
                 // the other fonts its characters come from
                 let st = es.boxes[it.box].st;
                 let f = style_face(es, st);
-                if f >= BUILTIN_FACES && es.faces[f].chain >= 0 && s_kw(es, st, X_LINE_HEIGHT) == W_NORMAL {
+                if (es.fallen || f >= BUILTIN_FACES && es.faces[f].chain >= 0) && s_kw(es, st, X_LINE_HEIGHT) == W_NORMAL {
                     let size = s_fs(es, st);
                     var was = f;
-                    for u in it.s..(it.s + it.n) {
-                        let x = face_for(es, f, es.ltext[u] as i64);
+                    var u = it.s;
+                    while u < it.s + it.n {
+                        let x, _g, took, _c = next_glyph(es, f, u, it.s + it.n, false);
+                        u += took;
                         if x == was { continue; }
                         was = x;
                         let ua = face_asc(es, x, size);

@@ -170,6 +170,7 @@ fn run_document(prelude: const u8[:]) {
     if !read_line(line) { return; }
     es.wall_ms = floor((time_ns() as f64) / 1000000.0);
     es.random_state = random_seed() | 1;
+    es.hosted = true;
     loop {
         clock_tick(es);
         handle(es, line[..]);
