@@ -461,7 +461,8 @@ Trusted fixture CSS separates paint and interaction from geometry for
 `visibility: hidden`, even when a descendant is explicitly visible. The
 native SVG and bitmaps omit the hidden paint; the box model still reports
 dimensions, pointer and Tab skip hidden fields, and session text omits
-hidden text. `visibility: collapse` and table layout remain unsupported.
+hidden text. This legacy fixture path does not implement `visibility: collapse`
+or table layout; see the native engine table checks below.
 
 Tab and Shift+Tab traverse the supported form controls in both directions.
 Hidden and disabled inputs are skipped; leaving either end clears focus
@@ -590,3 +591,11 @@ compares keyboard and pointer focus, keyboard use on an already focused box,
 programmatic transfers and mouse focus on a text field. It checks matching
 elements and every RGB pixel of a solid author outline in nine trusted
 local states at device scale 1, not native outlines or all focus heuristics.
+
+`node test-engine-table.mjs <playwright-package> <chrome-headless-shell>`
+compares twelve trusted local table fixtures with Chromium: fixed column
+hints and first-row widths, colspan, rowspan, two-axis border spacing, and
+collapsed border conflicts (including hidden and RTL edges). It checks table,
+row and cell rectangles and every viewport RGB pixel at 1×. The fractional
+spacing case allows a 1/64 CSS px difference per edge; other rectangles must
+match exactly. This is not a full CSS table conformance suite.
