@@ -564,3 +564,10 @@ local fixtures. Covers intrinsic sizing from `viewBox`, definite dimensions
 from CSS or an attribute, translated origins, meet/stretch/slice behavior,
 and column- and row-derived sizing in Grid. The fixtures are axis-aligned
 rectangles at device scale 1, not general SVG conformance or a network test.
+
+`node test-engine-container.mjs <playwright-package> <chrome-headless-shell>`
+checks named and nearest inline-size container selection, threshold crossings
+after style mutations, container-relative lengths and the sibling outside
+both containers. Geometry, computed color and every pixel match Chromium in
+five states at device scale 1, including a return to the original layout.
+This is one trusted local page, not general container-query conformance.
