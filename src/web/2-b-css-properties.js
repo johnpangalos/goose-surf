@@ -1048,7 +1048,7 @@ short('animation', [...ANIM.map(x => x[0]), 'animation-range-start', 'animation-
   const names = ANIM.slice(0, 8).map(x => x[0]), v = columns(g, names);
   if (!v) return '';
   return v[0].map((_, i) => {
-    const o = names.map((n, j) => [n, v[j][i]]), name = o[7][1], show = (n, x, j) => x !== initial(n) || (n === 'animation-duration' && v[2][i] !== '0s' && x !== 'auto') || clash(n, name);
+    const o = names.map((n, j) => [n, v[j][i]]), name = o[7][1], show = (n, x, j) => (n === 'animation-duration' ? x !== 'auto' && (x !== '0s' || v[2][i] !== '0s') : x !== initial(n)) || clash(n, name);
     const out = o.slice(0, 7).filter(([n, x], j) => show(n, x, j)).map(x => x[1]);
     if (name !== 'none') out.push(name);
     return out.length ? out.join(' ') : 'none';

@@ -228,11 +228,12 @@ const mathFn = t => {
   if (!ar) return null;
   const parts = splitComma(t.a);
   let how = '';
+  if (name === 'progress' && parts[0].length > 1 && parts[0][0].t === 'i' && parts[0][0].l === 'no-clamp') { how = 'no-clamp'; parts[0].shift(); }
   if (name === 'round' && parts[0].length === 1 && parts[0][0].t === 'i' && ROUNDING.includes(parts[0][0].l)) how = parts.shift()[0].l;
   if (parts.length < ar[0] || parts.length > (name === 'round' ? 2 : ar[1])) return null;
   const a = parts.map((p, j) => (name === 'clamp' && j !== 1 && p.length === 1 && p[0].t === 'i' && p[0].l === 'none' ? { k: 'x', s: 'none', type: null } : mathArg(p)));
   if (a.some(x => !x)) return null;
-  if (name === 'calc') return a[0];
+  if (name === 'calc' || (a.length === 1 && (name === 'min' || name === 'max'))) return a[0];
   return { k: 'f', name, a, how };
 };
 // The type of a calculation, as powers of its base types; null when broken.
@@ -249,7 +250,10 @@ const typeOf = x => {
     case '+': return allSame(x.a);
     case '*': { let o = {}; for (const c of x.a) { const t = typeOf(c); if (!t) return null; o = powers(o, t, 1); } return o; }
   }
-  const args = x.a.filter(c => c.type !== null), t = allSame(args);
+  const args = x.a.filter(c => c.type !== null), was = pctBase;
+  if (x.name === 'progress' && !pctBase) pctBase = 'percent';
+  const t = allSame(args);
+  pctBase = was;
   if (!t) return null;
   const num = sameType(t, {});
   switch (x.name) {
@@ -270,7 +274,7 @@ const simplify = x => {
     case 'n': { const [v, u] = canon(x.v, x.u); return N(v, u); }
     case 'w': { const v = channels && channels.get(x.v); return typeof v === 'number' ? N(v) : x; }
     case 'x': return x;
-    case '-': { const c = simplify(x.a[0]); return isN(c) ? N(-c.v, c.u) : c.k === '-' ? c.a[0] : { k: '-', a: [c] }; }
+    case '-': { const c = simplify(x.a[0]); return isN(c) ? N(-c.v, c.u) : c.k === '-' ? c.a[0] : c.k === '+' && c.a.every(isN) ? { k: '+', a: c.a.map(n => N(-n.v, n.u)) } : { k: '-', a: [c] }; }
     case '/': { const c = simplify(x.a[0]); return isN(c) && c.u === '' ? N(1 / c.v) : c.k === '/' ? c.a[0] : { k: '/', a: [c] }; }
     case '+': {
       const out = [];
@@ -293,7 +297,7 @@ const simplify = x => {
       }
       if (!had) return out.length === 1 ? out[0] : { k: '*', a: out };
       if (out.length === 1 && out[0].k === '+' && out[0].a.every(isN)) return { k: '+', a: out[0].a.map(c => N(c.v * k, c.u)) };
-      if (k === 1 && out.length === 1) return out[0];
+      if (k === 1 && out.length === 1 && out[0].k !== '+') return out[0];
       const j = out.findIndex(isN);
       if (j >= 0 && out.filter(isN).length === 1) { out[j] = N(out[j].v * k, out[j].u); return { k: '*', a: out }; }
       return { k: '*', a: [N(k), ...out] };
@@ -309,7 +313,7 @@ const solve = ({ name, a, how }) => {
   }
   if (!a.every(c => isN(c) && c.u === a[0].u)) return null;
   const u = a[0].u, v = a.map(c => c.v), rad = x => (u === 'deg' ? x * Math.PI / 180 : x), deg = x => N(x * 180 / Math.PI, 'deg');
-  if (u === '%' && pctBase !== 'percent' && !['min', 'max', 'clamp', 'hypot'].includes(name)) return null;
+  if (u === '%' && pctBase !== 'percent' && !(name === 'progress' && !pctBase) && !['min', 'max', 'clamp', 'hypot'].includes(name)) return null;
   switch (name) {
     case 'min': case 'max': if (a.length === 1) return a[0]; if (u === '%' && pctBase !== 'percent') return null; return N(v.some(z => z !== z) ? NaN : Math[name](...v), u);
     case 'clamp': if (u === '%' && pctBase !== 'percent') return null; return N(v.some(z => z !== z) ? NaN : Math.max(v[0], Math.min(v[1], v[2])), u);
@@ -323,14 +327,14 @@ const solve = ({ name, a, how }) => {
     case 'acos': return deg(Math.acos(v[0]));
     case 'atan': return deg(Math.atan(v[0]));
     case 'atan2': return deg(Math.atan2(v[0], v[1]));
-    case 'pow': return N(v[0] ** v[1]);
+    case 'pow': return N(v[0] !== v[0] ? NaN : v[0] ** v[1]);
     case 'sqrt': return N(Math.sqrt(v[0]));
-    case 'hypot': return N(v.length === 1 ? Math.abs(v[0]) : Math.hypot(...v), u);
-    case 'log': return N(v.length > 1 ? Math.log(v[0]) / Math.log(v[1]) : Math.log(v[0]));
+    case 'hypot': return N(v.some(z => z !== z) ? NaN : v.length === 1 ? Math.abs(v[0]) : Math.hypot(...v), u);
+    case 'log': return N(v.length > 1 ? (v[1] === 1 ? NaN : Math.log(v[0]) / Math.log(v[1])) : Math.log(v[0]));
     case 'exp': return N(Math.exp(v[0]));
     case 'abs': return N(Math.abs(v[0]), u);
     case 'sign': return N(Math.sign(v[0]));
-    case 'progress': { const [p, s, e] = v; return N(s === e ? (p < s ? 0 : p > s ? 1 : 0) : Math.min(1, Math.max(0, (p - s) / (e - s)))); }
+    case 'progress': { const [p, s, e] = v; return N(how ? (s === e ? (p === s ? 0 : p < s ? -Infinity : Infinity) : (p - s) / (e - s)) : s === e ? 0 : Math.min(1, Math.max(0, (p - s) / (e - s)))); }
   }
   return null;
 };
@@ -362,7 +366,7 @@ const mathTextOf = x => {
     case '+': { let o = ''; sorted(x.a).forEach((c, i) => { if (!i) o += c.k === '-' ? '(-1 * ' + wrap(c.a[0]) + ')' : bare(c); else if (c.k === '-') o += ' - ' + wrap(c.a[0]); else if (isN(c) && (c.v < 0)) o += ' - ' + numUnit(N(-c.v, c.u)); else o += ' + ' + bare(c); }); return o; }
     case '*': { let o = ''; sorted(x.a).forEach((c, i) => { if (c.k === '/') o += (i ? ' / ' : '1 / ') + wrap(c.a[0]); else o += (i ? ' * ' : '') + wrap(c); }); return o; }
   }
-  return `${x.name}(${[...(x.how && x.how !== 'nearest' ? [x.how] : []), ...x.a.map(mathTextOf)].join(', ')})`;
+  return `${x.name}(${x.how === 'no-clamp' ? 'no-clamp ' : ''}${[...(x.how && x.how !== 'nearest' && x.how !== 'no-clamp' ? [x.how] : []), ...x.a.map(mathTextOf)].join(', ')})`;
 };
 const bare = c => (c.k === '+' ? '(' + mathTextOf(c) + ')' : isN(c) && !Number.isFinite(c.v) && c.u ? '(' + mathTextOf(c) + ')' : c.k === '*' ? '(' + mathTextOf(c) + ')' : mathTextOf(c));
 const wrap = c => (c.k === '+' || c.k === '*' || c.k === '-' || c.k === '/' || (isN(c) && c.u && !Number.isFinite(c.v)) ? '(' + mathTextOf(c) + ')' : mathTextOf(c));

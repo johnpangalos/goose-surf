@@ -149,6 +149,9 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "cascaded", 1525);
     web_fn(es, o, "computed", 1526);
+    web_fn(es, o, "unitPx", 1517);
+    web_fn(es, o, "registered", 1519);
+    web_fn(es, o, "knowProps", 1518);
     web_fn(es, o, "customs", 1527);
     web_fn(es, o, "wasmModule", 1540);
     web_fn(es, o, "wasmNames", 1541);
@@ -511,6 +514,31 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
     if id >= 1540 { return native_wasm(es, id, ab, argc); }
+    if id == 1518 { // knowProps(name): a property only the prelude knows
+        let s = web_str(es, a0);
+        es.css_known.insert(intern(es, s), 1);
+        return v_undef(), true;
+    }
+    if id == 1519 { // registered(name [, syntax, inherits, initial value or null]): the syntax a custom property is registered with
+        let nm = web_str(es, a0);
+        let name = intern(es, nm);
+        let a = arg(es, ab, argc, 1);
+        if a.k == VK_STR {
+            let c = arg(es, ab, argc, 3);
+            var initial: i64 = -1;
+            if c.k == VK_STR { initial = c.r; }
+            let b = truthy(es, arg(es, ab, argc, 2));
+            es.reg_js.push(CssReg { name: name, syntax: a.r, inherits: b, initial: initial });
+            dom_touch(es);
+            return v_undef(), true;
+        }
+        for r in es.reg_js { if r.name == name { return v_str(r.syntax), true; } }
+        style_update(es);
+        let at = dict_or(es.reg_at, name, -1);
+        if at >= 0 { return v_str(es.regs[at].syntax), true; }
+        return v_null(), true;
+    }
+    if id == 1517 { return native_unit_px(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     if id == 1526 { return native_computed(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     if id == 1529 { return native_layout(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     if id == 1528 { return v_num(es.dom_ver as f64), true; }
@@ -525,7 +553,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return svg_info(es, node_of(es, a0), arg(es, ab, argc, 1).n as! i64, x.n, y.n), true;
     }
     if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
-        style_update(es);
+        style_now(es);
         let l = array_new(es);
         for i in es.cssi.len {
             let c = es.cssi[i];

@@ -3,7 +3,7 @@ const G = globalThis, $ = G.__ks;
 delete G.__ks;
 // The prelude keeps its own copies of what a page may replace.
 const own = (f, o) => { for (const k of G.Object.getOwnPropertyNames(o)) if (typeof o[k] === 'function' || k === 'prototype') f[k] = o[k]; return f; };
-const Object = own(v => G.Object(v), G.Object), JSON = own({}, G.JSON), Math = own({ PI: G.Math.PI }, G.Math);
+const Object = own(v => G.Object(v), G.Object), JSON = own({}, G.JSON), Math = own({ PI: G.Math.PI, E: G.Math.E }, G.Math);
 const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number, Array, Error, TypeError, Symbol, setTimeout, clearTimeout, queueMicrotask } = G;
 for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
 const K = {}; // hooks called by the host, and shared internals

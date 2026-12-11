@@ -48,6 +48,11 @@ fn tm_angle(es: const Es&, t: VTok) -> f64 {
     }
     return t.a * pi / 180.0;
 }
+// An angle that may be calculated.
+fn tm_turn(es: Es&, t: VTok, fs: f64) -> f64 {
+    if t.t == VT_FUNC { let d = css_calc_tok(es, t, fs, 0.0); if d - d != 0.0 { return 0.0; } return d * 3.14159265358979323846 / 180.0; }
+    return tm_angle(es, t);
+}
 fn name_is(es: const Es&, s: i64, t: const u8[:]) -> bool { return str_eq_ascii(es, s, t); }
 // The matrix of b's transform, about its top left corner, into es.tm.
 fn transform_matrix(es: Es&, b: i64) {
@@ -72,15 +77,16 @@ fn transform_matrix(es: Es&, b: i64) {
         for j in m2..es.vt.len {
             let a = es.vt[j];
             if a.t == VT_CHAR || k >= 16 { continue; }
+            es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node;
             if is_len {
                 var base = x.w;
                 if k == 1 || only_y { base = x.h; }
-                let _k, n = track_breadth(es, a, fs, base);
-                g[k] = n;
+                if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, base)); }
+                else { let _k, n = track_breadth(es, a, fs, base); g[k] = n; }
             }
-            else if turn { g[k] = tm_angle(es, a); }
+            else if turn { g[k] = tm_turn(es, a, fs); }
             else if a.t == VT_DIM && a.s == U_PCT { g[k] = a.a / 100.0; }
-            else if a.t == VT_FUNC { let _k, n = track_breadth(es, a, fs, 1.0); g[k] = n; }
+            else if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, 1.0)); }
             else { g[k] = a.a; }
             k += 1;
         }
@@ -101,7 +107,7 @@ fn transform_matrix(es: Es&, b: i64) {
             css_tokens(es, t.lo, t.hi);
             last = es.vt[es.vt.len - 1];
             es.vt.resize(m3);
-            let r = tm_angle(es, last);
+            let r = tm_turn(es, last, fs);
             if g[2] != 0.0 { let cc = m_cos(r); let ss = m_sin(r); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); }
             else if g[0] != 0.0 { tm_mul(es, 1.0, 0.0, 0.0, m_cos(r), 0.0, 0.0); }
             else { tm_mul(es, m_cos(r), 0.0, 0.0, 1.0, 0.0, 0.0); }
@@ -131,8 +137,8 @@ fn transform_origin(es: Es&, b: i64) -> f64, f64 {
         if t.t == VT_IDENT {
             if t.s == W_LEFT { ox = 0.0; } else if t.s == W_RIGHT { ox = x.w; }
             else if t.s == W_TOP { oy = 0.0; if k == 0 { k = -1; } } else if t.s == W_BOTTOM { oy = x.h; if k == 0 { k = -1; } }
-        } else if k <= 0 && i == mark { let _k, n = track_breadth(es, t, fs, x.w); ox = n; }
-        else if k == 1 { let _k, n = track_breadth(es, t, fs, x.h); oy = n; }
+        } else if k <= 0 && i == mark { ox = css_finite(css_calc_tok(es, t, fs, x.w)); }
+        else if k == 1 { oy = css_finite(css_calc_tok(es, t, fs, x.h)); }
         k += 1;
     }
     es.vt.resize(mark);
@@ -1128,7 +1134,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
 }
 fn has_prev_cell(es: const Es&, n: i64) -> bool { let p = prev_el(es, es.nodes[n].prev); return p >= 0 && (es.nodes[p].name == A_TD || es.nodes[p].name == A_TH); }
 fn inner_text(es: Es&, n: i64) -> i64 {
-    style_update(es);
+    style_now(es);
     let st = es.nodes[n].style;
     if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return text_content(es, n); }
     let u0 = es.units.len;
@@ -1238,8 +1244,8 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     if st < 0 { return A_EMPTY; }
     var ps = false;
     if pe >= 0 && es.strs[pe].len > 0 {
-        if has_ascii_end(es, pe, "before") { st = es.styles[st].before; ps = true; }
-        else if has_ascii_end(es, pe, "after") { st = es.styles[st].after; ps = true; }
+        if has_ascii_end(es, pe, "before") { st = style_bare(es, st, W_BEFORE); ps = true; }
+        else if has_ascii_end(es, pe, "after") { st = style_bare(es, st, W_AFTER); ps = true; }
         if st < 0 {
             if ps && str_eq_ascii(es, name, "content") { return W_NONE; }
             return A_EMPTY;
@@ -1254,6 +1260,7 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     }
     let a = intern(es, name);
     let id = dict_or(es.css_ids, a, -1);
+    if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL { return W_NONE; }
     if id >= 0 { return resolved(es, n, st, id, ps); }
     if str_eq_ascii(es, a, "margin") { return join_sides(es, n, st, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, ps); }
     if str_eq_ascii(es, a, "padding") { return join_sides(es, n, st, X_PADDING_TOP, X_PADDING_RIGHT, X_PADDING_BOTTOM, X_PADDING_LEFT, ps); }
@@ -1277,6 +1284,38 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
 }
 // computed(element, property, pseudo-element): what children would inherit,
 // before layout; or undefined.
+// unitPx(element, unit, pseudo-element): the pixels in one, or undefined.
+fn native_unit_px(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
+    let n = node_of(es, a0);
+    var pe: i64 = -1;
+    if a2.k == VK_STR { pe = a2.r; }
+    var st = style_of(es, n, pe);
+    let s = web_str(es, a1);
+    let t = es.strs[s];
+    if st < 0 || t.len == 0 { return v_undef(), true; }
+    let u0 = es.units.len;
+    for i in t.len { es.units.push(es.units[t.start + i]); }
+    let u = css_unit(es, u0, u0 + t.len);
+    es.units.resize(u0);
+    if u < 0 { return v_undef(), true; }
+    es.cx_st = st;
+    es.cx_lh = st;
+    es.cx_node = n;
+    if u >= U_CQW && u <= U_CQMAX && !es.cq_used {
+        es.cq_used = true;
+        es.layout_ver = -1;
+        layout_update(es);
+        st = style_of(es, n, pe);
+        es.cx_st = st;
+        es.cx_lh = st;
+        es.cx_node = n;
+    }
+    let fs = s_fs(es, st);
+    let r = css_abs_px(es, 1.0, u, fs);
+    es.cx_st = -1;
+    es.cx_lh = -1;
+    return v_num(r), true;
+}
 fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     let n = node_of(es, a0);
     var pe: i64 = -1;
@@ -1303,6 +1342,7 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
     if st >= 0 {
         var v = es.styles[st].vars;
         while v >= 0 {
+            if es.cvars[v].name < 0 { v = es.cvars[v].next; continue; }
             let s = es.strs[es.cvars[v].name];
             if s.len > 2 && es.units[s.start] as i64 == '-' && es.units[s.start + 1] as i64 == '-' { let t = v_str(es.cvars[v].name); el_push(es, o, t); }
             v = es.cvars[v].next;
@@ -1312,13 +1352,13 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
 }
 // The style of element n or its pseudo-element, or -1.
 fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
-    style_update(es);
+    style_now(es);
     if n < 0 { return -1; }
     let st = es.nodes[n].style;
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
-        if has_ascii_end(es, pe, "before") { return es.styles[st].before; }
-        if has_ascii_end(es, pe, "after") { return es.styles[st].after; }
+        if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
+        if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
     }
     return st;
 }
@@ -1383,7 +1423,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1476 {
         // motion(): [elements with animations, changes as element, property, old, new ...]
         if a0.k != VK_BOOL && !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
-        style_update(es);
+        style_now(es);
         if !es.css_motion { return v_null(), true; }
         let o = array_new(es);
         let els = array_new(es);

@@ -911,12 +911,14 @@ fn svg_style(es: Es&, root: i64) {
     es.act_held.clear();
     for i in n { let a = es.act[i]; es.act_held.push(a); }
     es.act.clear();
+    es.rule_stale = true;
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, top);
     let fs = es.root_fs;
     style_tree(es, top);
     es.root_fs = fs;
     es.act.clear();
+    es.rule_stale = true;
     for i in n { let a = es.act_held[i]; es.act.push(a); }
 }
 // Paints an svg element over device pixels, from (x, y); k device pixels make

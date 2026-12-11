@@ -276,8 +276,13 @@ struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
 struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool, flow: bool = false }
-struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64 }
-struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0 }
+struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64, cont: i64 = -1 }
+// The condition of an @container rule, and the one it is in.
+struct CssCont { text: i64, up: i64 }
+// A custom property registered by @property or by script (syntax and initial
+// value are strings; -1 for none), and where in es.cvars its initial value is.
+struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
+struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
 struct ActRule { rule: i64, origin: i64, root: i64 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -292,7 +297,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
-struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1 }
+struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -587,6 +592,16 @@ root struct Es {
     layers: CssLayer[>..] = [],
     layer_uses: CssLayerUse[>..] = [],
     css_frs: CssFrames[>..] = [],
+    // the rules in es.act by what they ask of an element: the first with a
+    // key, and for each rule the next
+    rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    rule_stale: bool = true,
+    // container queries: the one being read, the sizes of containers (node,
+    // width, height) at the last layout, and the one being asked
+    conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
+    over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, mq_style: bool = false, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
+    css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
+    rule_cand: i64[>..] = [],
     frame_use: i64[>..] = [],      // the @keyframes rules in effect
     css_seq: i64 = 0,
     frame_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of the rule in keyframes
@@ -604,10 +619,15 @@ root struct Es {
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
     cvars: CssVar[>..] = [],
+    // registered custom properties: those read, the places of those in effect,
+    // those script registers, and what counts
+    css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,
     cvstack: i64[>..] = [],
     cvup: i64 = -1,
     style_ver: i64 = -1,
-    root_fs: f64 = 16.0,
+    root_fs: f64 = 16.0, root_st: i64 = -1,
+    // whose fonts, line height and siblings units and functions speak of
+    cx_st: i64 = -1, cx_lh: i64 = -1, cx_node: i64 = -1,
     fs_base: f64 = 16.0,
     // fonts
     faces: Face[>..] = [],

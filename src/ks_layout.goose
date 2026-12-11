@@ -6,6 +6,7 @@ import ks_web;
 import ks_grid;
 import ks_place;
 import ks_bidi;
+import ks_container;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -31,6 +32,19 @@ struct Edges { bl: f64, bt: f64, br: f64, bb: f64, pl: f64, pt: f64, pr: f64, pb
 fn layout_update(es: Es&) {
     style_update(es);
     if es.layout_ver == es.dom_ver { return; }
+    layout_pass(es);
+    if !es.cq_used { return; }
+    // containers' sizes bear on styles, and those on sizes
+    for _k in 8 {
+        if !cq_measure(es) { break; }
+        es.style_ver = -1;
+        es.cq_again = true;
+        style_update(es);
+        es.cq_again = false;
+        layout_pass(es);
+    }
+}
+fn layout_pass(es: Es&) {
     es.layout_ver = es.dom_ver;
     es.layout_seq += 1;
     es.boxes.clear();
@@ -799,7 +813,9 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             let h = height_prop(es, b, X_HEIGHT, ih);
             if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else { es.ih = -1.0; }
         }
-        let a, z = intrinsic_content(es, b);
+        var a = 0.0;
+        var z = 0.0;
+        if sizeless(es, b) & 1 == 0 { let a1, z1 = intrinsic_content(es, b); a = a1; z = z1; }
         es.ih = ih;
         lo = a + e;
         hi = z + e;
@@ -888,7 +904,9 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let o = s_kw(es, x.st, X_OVERFLOW_Y);
     if o != W_VISIBLE && o != W_CLIP || s_kw(es, x.st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, x.st, X_DISPLAY);
-    return d == W_FLOW_ROOT || d == W_TABLE_CELL || d == W_TABLE_CAPTION;
+    if d == W_FLOW_ROOT || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, x.st) != 0 { return true; }
+    let v = sv(es, x.st, X_CONTAIN);
+    return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "content"));
 }
 // Margins adjoining the top of b: positive part and negative part.
 fn margin_join(a: f64, b: f64) -> f64 {
@@ -995,9 +1013,11 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
+    if sizeless(es, b) & 2 != 0 { content = 0.0; }
     // a marker beside nothing still has its line
     if content == 0.0 && x0.marker >= 0 && x0.kind == BX_BLOCK { content = line_height(es, x0.st); }
     if bfc {
+        if sizeless(es, b) & 2 != 0 { es.floats.resize(es.fl_mark); }
         for i in es.fl_mark..es.floats.len { content = max(content, es.floats[i].y1); }
         es.floats.resize(es.fl_mark);
         es.fl_mark = fm;

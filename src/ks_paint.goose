@@ -911,6 +911,7 @@ fn draw_lines(es: Es&, f: Frag, x: f64) {
 }
 fn is_hidden(es: const Es&, st: i64) -> bool { let v = s_kw(es, st, X_VISIBILITY); return v == W_HIDDEN || v == W_COLLAPSE; }
 fn paint_item(es: Es&, d: DItem) {
+    if d.box >= 0 && es.boxes[d.box].st >= 0 { let x = es.boxes[d.box]; es.cx_st = x.st; es.cx_lh = x.st; es.cx_node = x.node; if x.node < 0 { es.cx_node = es.styles[x.st].node; } }
     if d.k == 2 {
         let f = es.frags[d.f];
         let q = es.boxes[f.box];

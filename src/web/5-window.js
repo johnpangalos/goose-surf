@@ -174,6 +174,27 @@ tag(MediaQueryList, 'MediaQueryList');
 expose('matchMedia', q => new MediaQueryList(str(q)));
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); }, highlights: new Map() };
 Object.assign(CSS, CSSFACTORIES);
+const SYNTAXES = /^(?:<(?:length|number|percentage|length-percentage|color|image|url|integer|angle|time|resolution|transform-function|transform-list|custom-ident|string)>[+#]?|(?!(?:initial|inherit|unset|revert|revert-layer|default)$)-?(?:[a-z_]|\\.)(?:[-\w]|\\.)*[+#]?|--[-\w]+[+#]?)$/i;
+CSS.registerProperty = function registerProperty(o) {
+  need(1, arguments, "'registerProperty' on 'CSS'");
+  const F = "Failed to execute 'registerProperty' on 'CSS': ";
+  if (o === null || typeof o !== 'object') throw new TypeError(F + "The provided value is not of type 'PropertyDefinition'.");
+  if (o.inherits === undefined) throw new TypeError(F + "Failed to read the 'inherits' property from 'PropertyDefinition': Required member is undefined.");
+  if (o.name === undefined) throw new TypeError(F + "Failed to read the 'name' property from 'PropertyDefinition': Required member is undefined.");
+  const name = str(o.name), syntax = o.syntax === undefined ? '*' : str(o.syntax).trim(), init = o.initialValue === undefined ? null : str(o.initialValue);
+  if (!name.startsWith('--')) fail('SyntaxError', F + 'Custom property names must start with \'--\'.');
+  if ($.registered(name) !== null && registeredHere.has(name)) fail('InvalidModificationError', F + 'The name provided has already been registered.');
+  if (syntax !== '*') {
+    if (!syntax || !syntax.split('|').every(p => SYNTAXES.test(p.trim()) && !/^<transform-list>[+#]/.test(p.trim()))) fail('SyntaxError', F + 'The syntax provided is not a valid custom property syntax.');
+    if (init === null) fail('SyntaxError', F + 'An initial value must be provided if the syntax is not \'*\'');
+    const T = CSSV.tokenize(init);
+    if (/\b(?:var|env|attr)\(/i.test(init) || CSSV.matchAll(CSSV.compile(syntax), T) === null) fail('SyntaxError', F + 'The initial value provided does not parse for the given syntax.');
+    if (/\d(?:em|rem|ex|rex|ch|rch|lh|rlh|cap|rcap|ic|ric)\b/i.test(init)) fail('SyntaxError', F + 'The initial value provided is not computationally independent.');
+  }
+  registeredHere.add(name);
+  $.registered(name, syntax, !!o.inherits, init === null ? null : init.trim());
+};
+const registeredHere = new Set();
 Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
 expose('CSS', CSS);
 expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });

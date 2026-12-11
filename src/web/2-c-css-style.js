@@ -213,8 +213,9 @@ const { PROPS, SHORTS } = CSSP;
 const known = new Map(); // does layout know a property?
 const native = p => { let v = known.get(p); if (v === undefined) { v = $.supports(p); known.set(p, v); } return v; };
 // What layout keeps as it was written, computed here.
-const TEXTUAL = new Set('d font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
-const COLOURED = /color$/;
+const TEXTUAL = new Set('d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
+for (const p of [...PROPS.keys(), ...SHORTS.keys(), ...Object.keys(CSSP.ALIAS)]) $.knowProps(p);
+const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot)\(|^calc\(.*\(/;
 const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
 const contextOf = (el, pe) => {
   let view = null, fs;
@@ -223,12 +224,7 @@ const contextOf = (el, pe) => {
     switch (u) {
       case 'em': return size();
       case 'rem': return px(document.documentElement, 'font-size', '');
-      case 'ex': case 'ch': return size() * 0.5;
-      case 'rex': case 'rch': return px(document.documentElement, 'font-size', '') * 0.5;
-      case 'cap': return size() * 0.7;
-      case 'ic': return size();
-      case 'lh': { const l = $.style(el, 'line-height', pe); return l === 'normal' ? size() * 1.2 : parseFloat(l); }
-      case 'rlh': { const l = $.style(document.documentElement, 'line-height', ''); return l === 'normal' ? px(document.documentElement, 'font-size', '') * 1.2 : parseFloat(l); }
+      case 'ex': case 'ch': case 'cap': case 'ic': case 'lh': case 'rlh': case 'rex': case 'rch': case 'rcap': case 'ric': case 'cqw': case 'cqh': case 'cqi': case 'cqb': case 'cqmin': case 'cqmax': return $.unitPx(el, u, pe);
     }
     if (!view) view = $.viewport();
     const m = /^(?:[sld]?v|cq)(w|h|i|b|min|max)$/.exec(u);
@@ -242,7 +238,7 @@ const contextOf = (el, pe) => {
     color: () => { const t = CSSV.tokenize($.style(el, 'color', pe)); return (t.length && CSSV.readColor(t[0])) || { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; },
     system(n) { return systemColor(n, this.dark()); },
     dark: () => /^dark$/.test(get(el, 'color-scheme', pe)) || (/dark/.test(get(el, 'color-scheme', pe)) && $.media('(prefers-color-scheme: dark)')),
-    url: u => { try { return u.startsWith('#') ? u : new URL(u, K.baseURL()).href; } catch { return u; } },
+    url: u => { try { return !u || u.startsWith('#') ? u : new URL(u, K.baseURL()).href; } catch { return u; } },
     sibling: n => { const p = $.parent(el); if (!p) return 1; const l = $.kids(p).filter(x => $.kind(x) === 1); return n === 'sibling-count' ? l.length : l.indexOf(el) + 1; },
   };
 };
@@ -334,7 +330,7 @@ const get = (el, name, pe, plain) => {
   if (plain && p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   if (plain && raw === 'currentcolor') return raw;
-  if (!(TEXTUAL.has(p) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\(\d/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
+  if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\(\d/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);
   return finish(el, p, v === null ? raw : v, pe);
 };

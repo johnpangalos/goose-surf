@@ -118,6 +118,7 @@ const mixFilter = (a, b, p) => {
 // Text between a and b at p, or null when the two do not mix.
 const mix = (prop, a, b, p) => {
   if (a === b) return a;
+  if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
