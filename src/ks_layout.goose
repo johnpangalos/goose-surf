@@ -46,9 +46,7 @@ fn layout_update(es: Es&) {
     es.root_box = -1;
     for i in es.nodes.len { es.nodes[i].box = -1; }
     let h = doc_element(es);
-    es.quirks = true;
-    var k = es.nodes[es.doc].first;
-    while k >= 0 { if es.nodes[k].kind == NK_DOCTYPE { es.quirks = false; } k = es.nodes[k].next; }
+    es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
     es.doc_h = es.vh;
     if h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }

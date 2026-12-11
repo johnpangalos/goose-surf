@@ -259,7 +259,6 @@ el('HTMLFormElement', 'form', 'name target enctype acceptCharset:s:accept-charse
 });
 
 // ------------------------------------------------------------- document
-const rewrite = (d, h) => { for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, h); if (K.opened !== undefined) for (const n of $.query(d, 'script', true)) K.script(n); };
 class Document extends Node {
   constructor() { return Object.setPrototypeOf($.create(9), new.target.prototype); }
   get documentElement() { return $.kids(this, true)[0] || null; }
@@ -273,10 +272,10 @@ class Document extends Node {
   get URL() { return this === G.document ? K.url : 'about:blank'; } get documentURI() { return this.URL; }
   get location() { return this === G.document ? G.location : null; } set location(v) { G.location.href = v; }
   get referrer() { return K.referrer || ''; } get domain() { return G.location.hostname; } get cookie() { return K.cookieGet(); } set cookie(v) { K.cookieSet(str(v)); }
-  get compatMode() { return this.doctype ? 'CSS1Compat' : 'BackCompat'; } get characterSet() { return 'UTF-8'; } get charset() { return 'UTF-8'; } get inputEncoding() { return 'UTF-8'; } get contentType() { return 'text/html'; }
+  get compatMode() { return (this === G.document ? !$.quirks() : this.doctype) ? 'CSS1Compat' : 'BackCompat'; } get characterSet() { return 'UTF-8'; } get charset() { return 'UTF-8'; } get inputEncoding() { return 'UTF-8'; } get contentType() { return 'text/html'; }
   get defaultView() { return this === G.document ? G : null; } get hidden() { return false; } get visibilityState() { return 'visible'; } get lastModified() { return ''; } get fullscreenElement() { return null; } get pointerLockElement() { return null; }
   get activeElement() { let a = $.focus(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
-  get scrollingElement() { return this.doctype ? this.documentElement : this.body; }
+  get scrollingElement() { return !$.quirks() ? this.documentElement : this.body; }
   get implementation() { return { createHTMLDocument(t) { const d = new Document(); Object.setPrototypeOf(d, HTMLDocument.prototype); $.parse(d, null, `<!doctype html><html><head>${t === undefined ? '' : '<title></title>'}</head><body></body></html>`); if (t !== undefined) d.title = t; return d; }, createDocument() { return new Document(); }, createDocumentType() { return null; }, hasFeature() { return true; } }; }
   get forms() { return collection($.query(this, 'form', true)); } get images() { return collection($.query(this, 'img', true)); } get links() { return collection($.query(this, 'a[href],area[href]', true)); } get scripts() { return collection($.query(this, 'script', true)); } get all() { return collection($.query(this, '*', true)); } get anchors() { return collection($.query(this, 'a[name]', true)); }
   get currentScript() { return K.currentScript || null; }
@@ -306,10 +305,10 @@ class Document extends Node {
   getElementsByName(n) { return nodeList($.query(this, `[name="${CSS.escape(str(n))}"]`, true)); }
   importNode(n, deep) { return n.cloneNode(deep); }
   adoptNode(n) { if ($.parent(n)) removeNode(n); return n; }
-  write(...a) { const h = a.join(''); if (K.readyState === 'loading' && K.currentScript && $.connected(K.currentScript)) insertNode($.parent(K.currentScript), fragmentFrom($.parent(K.currentScript), h), $.next(K.currentScript)); else { this.open(); this.write(h); } }
-  writeln(...a) { this.write(...a, '\n'); }
-  open() { for (const c of $.kids(this, false)) removeNode(c); $.focus(null); K.opened = ''; const add = h => { K.opened += h; if (!this._soon) { hide(this, '_soon', true); setTimeout(() => { hide(this, '_soon', false); if (K.opened !== undefined) rewrite(this, K.opened); }, 0); } }; hide(this, 'write', (...a) => add(a.join(''))); hide(this, 'writeln', (...a) => add(a.join('') + '\n')); return this; }
-  close() { if (K.opened === undefined) return; delete this.write; delete this.writeln; const h = K.opened; K.opened = undefined; rewrite(this, h); K.ranWrite(this); }
+  write(...a) { K.write(this, a.map(str).join('')); }
+  writeln(...a) { K.write(this, a.map(str).join('') + '\n'); }
+  open(...a) { if (a.length > 2) return G.open(...a); K.open(this); return this; }
+  close() { K.close(this); }
   execCommand(c, ui, v) { return K.execCommand(lc(c), v); } queryCommandSupported() { return true; } queryCommandEnabled() { return true; } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
   designMode = 'off';
 }

@@ -6,7 +6,7 @@ import ks_html;
 import ks_sel;
 import os;
 
-fn host_init(es: Es&) { let _g = es.global; }
+fn host_init(es: Es&) { tags_init(es); }
 fn host_now_ms(es: Es&) -> f64 { return floor((time_ns() as f64) / 1000000.0); }
 
 const PK_HTML_DEFAULT: i64 = -1;
@@ -160,6 +160,17 @@ fn web_init(es: Es&) {
     web_fn(es, o, "disabled", 1442);
     web_fn(es, o, "hooks", 1443);
     web_fn(es, o, "closest", 1444);
+    web_fn(es, o, "parseOpen", 1445);
+    web_fn(es, o, "feed", 1446);
+    web_fn(es, o, "rest", 1447);
+    web_fn(es, o, "parseEnd", 1448);
+    web_fn(es, o, "seen", 1449);
+    web_fn(es, o, "version", 1480);
+    web_fn(es, o, "attrs", 1481);
+    web_fn(es, o, "attrNS", 1482);
+    web_fn(es, o, "setNS", 1483);
+    web_fn(es, o, "doctype", 1484);
+    web_fn(es, o, "quirks", 1485);
     web_fn(es, o, "rect", 1450);
     web_fn(es, o, "hit", 1451);
     web_fn(es, o, "style", 1452);
@@ -227,8 +238,61 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if t < 0 { return v_undef(), false; }
         return v_obj(module_value(es, t)), true;
     }
+    if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return v_str(utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
+    if id == 1446 { // feed(html, final): the script to run next, or null
+        let s = html_feed(es, web_str(es, a0), truthy(es, a1));
+        return v_node(es, s), true;
+    }
+    if id == 1447 { // rest(): the source feed left
+        let start = es.units.len;
+        let id2 = es.strs.len;
+        es.strs.push(Str { start: es.h.pos, len: es.h.end - es.h.pos });
+        return v_str(id2), true;
+    }
+    if id == 1448 { h_eof(es); h_close(es); return v_undef(), true; }
+    if id == 1449 {
+        let l = array_new(es);
+        for i in es.hp_seen.len { el_push(es, l, v_node(es, es.hp_seen[i])); }
+        es.hp_seen.clear();
+        return v_obj(l), true;
+    }
+    if id == 1480 { return v_int(es.dom_ver), true; }
+    if id == 1485 { if a0.k == VK_BOOL { es.doc_quirks = truthy(es, a0); dom_touch(es); } return v_bool(es.doc_quirks), true; }
+    if id >= 1481 && id <= 1484 {
+        let n = node_of(es, a0);
+        if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
+        if id == 1481 { // attrs(n): name, local name, namespace and value of each
+            let l = array_new(es);
+            var a = es.nodes[n].attr;
+            while a >= 0 {
+                let d = es.attrs[a];
+                el_push(es, l, v_str(d.name));
+                if d.local >= 0 { el_push(es, l, v_str(d.local)); } else { el_push(es, l, v_str(d.name)); }
+                el_push(es, l, v_int(d.ns));
+                el_push(es, l, v_str(d.val));
+                a = d.next;
+            }
+            return v_obj(l), true;
+        }
+        if id == 1482 { // attrNS(n, name, namespace, local name)
+            let at = attr_find(es, n, intern(es, web_str(es, a1)));
+            if at >= 0 {
+                es.attrs[at].ns = a2.n as! i64;
+                let lo = intern(es, web_str(es, arg(es, ab, argc, 3)));
+                if lo != es.attrs[at].name { es.attrs[at].local = lo; }
+            }
+            return v_undef(), true;
+        }
+        if id == 1483 { es.nodes[n].ns = a1.n as! i64; return v_undef(), true; }
+        // doctype(n, public id, system id)
+        if a1.k == VK_STR { es.nodes[n].data = a1.r; es.nodes[n].value = a2.r; }
+        let l = array_new(es);
+        if es.nodes[n].data >= 0 { el_push(es, l, v_str(es.nodes[n].data)); } else { el_push(es, l, v_str(A_EMPTY)); }
+        if es.nodes[n].value >= 0 { el_push(es, l, v_str(es.nodes[n].value)); } else { el_push(es, l, v_str(A_EMPTY)); }
+        return v_obj(l), true;
+    }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {
         var key: i64 = 0;
@@ -246,7 +310,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else { name = atom(es, "#document-fragment"); }
         let n = node_new(es, kind, name);
         if a2.k == VK_NUM { es.nodes[n].ns = a2.n as! i64; }
-        if kind == NK_TEXT || kind == NK_COMMENT { es.nodes[n].data = A_EMPTY; }
+        if kind == NK_TEXT || kind == NK_COMMENT || kind == 4 || kind == 7 { es.nodes[n].data = A_EMPTY; }
         return v_node(es, n), true;
     }
     if id == 1435 {
@@ -282,7 +346,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1407 => { return v_node(es, es.nodes[n].last), true; },
         1408 => { return v_node(es, es.nodes[n].next), true; },
         1409 => { return v_node(es, es.nodes[n].prev), true; },
-        1410 => { return v_str_or_null(es.nodes[n].data), true; },
+        1410 => { if es.nodes[n].kind == NK_DOCTYPE { return v_null(), true; } return v_str_or_null(es.nodes[n].data), true; },
         1411 => { let ds = web_str(es, a1); es.nodes[n].data = ds; dom_touch(es); return v_undef(), true; },
         1412 => {
             let c = node_of(es, a1);
@@ -307,10 +371,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1421 => { return v_int(node_order(es, n, node_of(es, a1))), true; },
         1422 => { return v_str(html_of(es, n, truthy(es, a1))), true; },
         1423 => {
-            // parse(target, contextName | null for a document, html)
+            // parse(target, contextName | null for a document, html, context namespace)
             var ctx: i64 = -1;
             if a1.k == VK_STR { ctx = intern(es, a1.r); }
-            html_parse(es, web_str(es, a2), n, ctx);
+            let ns = arg(es, ab, argc, 3);
+            var nsi: i64 = 0;
+            if ns.k == VK_NUM { nsi = ns.n as! i64; }
+            html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks);
             return v_undef(), true;
         },
         1424 => {

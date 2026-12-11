@@ -60,7 +60,7 @@ const inserted = node => {
     else if (n === 'link') K.link(el);
     else if (n === 'img') K.image(el);
     else if (n === 'iframe' || n === 'frame') K.frameChanged(el);
-    else if (n === 'style' && !K.parsing) { K.style(el); K.pending++; setTimeout(() => { fireSimple(el, 'load'); K.settle(); }, 0); }
+    else if (n === 'style') { K.style(el); K.pending++; setTimeout(() => { fireSimple(el, 'load'); K.settle(); }, 0); }
     else if (customs.size && customs.has(customName(el))) upgrade(el, true);
   }
 };
@@ -217,7 +217,8 @@ const setHTML = (target, ctxEl, html) => {
 };
 const fragmentFrom = (ctxEl, html) => {
   const f = $.create(11);
-  $.parse(f, ctxEl && $.kind(ctxEl) === 1 ? $.name(ctxEl) : 'div', html);
+  const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
+  $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0);
   return f;
 };
 

@@ -1,40 +1,108 @@
-// HTML tokenizer and tree builder over UTF-16 source text.
+// The HTML parser of the specification: tokenizer and tree construction over
+// UTF-16 source text. A document parse stops at each script for the prelude to
+// run it (html_run returns the script), so what it writes can come next.
 import ks_dom;
+import ks_tags;
 
-root struct Hp {
-    pos: i64 = 0,
-    end: i64 = 0,
-    root: i64 = -1,
-    ctx: i64 = -1,        // fragment context element name, -1 for a document
-    doc: bool = false,
-    html: i64 = -1,
-    head: i64 = -1,
-    body: i64 = -1,
-    phase: i64 = 0,       // 0 before head, 1 in head, 2 after head, 3 in body
-    stack: i64[>..] = [],
-    reopen: i64[>..] = [], // formatting elements to reopen before inline content
-    nb: u16[>..] = [],
-    vb: u16[>..] = [],
-    an: i64[>..] = [],
-    av: i64[>..] = [],
-    selfclose: bool = false,
-    skip_nl: bool = false,
-}
+const IM_INITIAL: i64 = 0;
+const IM_BEFORE_HTML: i64 = 1;
+const IM_BEFORE_HEAD: i64 = 2;
+const IM_HEAD: i64 = 3;
+const IM_AFTER_HEAD: i64 = 4;
+const IM_BODY: i64 = 5;
+const IM_TEXT: i64 = 6;
+const IM_TABLE: i64 = 7;
+const IM_CAPTION: i64 = 8;
+const IM_COLGROUP: i64 = 9;
+const IM_TBODY: i64 = 10;
+const IM_ROW: i64 = 11;
+const IM_CELL: i64 = 12;
+const IM_TEMPLATE: i64 = 13;
+const IM_AFTER_BODY: i64 = 14;
+const IM_FRAMESET: i64 = 15;
+const IM_AFTER_FRAMESET: i64 = 16;
+const IM_AFTER_AFTER_BODY: i64 = 17;
+const IM_AFTER_AFTER_FRAMESET: i64 = 18;
 
-const HTML_ENTITIES: const u8[:] = ";amp:38;lt:60;gt:62;quot:34;apos:39;nbsp:160;iexcl:161;cent:162;pound:163;curren:164;yen:165;brvbar:166;sect:167;uml:168;copy:169;ordf:170;laquo:171;not:172;shy:173;reg:174;macr:175;deg:176;plusmn:177;sup2:178;sup3:179;acute:180;micro:181;para:182;middot:183;cedil:184;sup1:185;ordm:186;raquo:187;frac14:188;frac12:189;frac34:190;iquest:191;Agrave:192;Aacute:193;Acirc:194;Atilde:195;Auml:196;Aring:197;AElig:198;Ccedil:199;Egrave:200;Eacute:201;Ecirc:202;Euml:203;Igrave:204;Iacute:205;Icirc:206;Iuml:207;ETH:208;Ntilde:209;Ograve:210;Oacute:211;Ocirc:212;Otilde:213;Ouml:214;times:215;Oslash:216;Ugrave:217;Uacute:218;Ucirc:219;Uuml:220;Yacute:221;THORN:222;szlig:223;agrave:224;aacute:225;acirc:226;atilde:227;auml:228;aring:229;aelig:230;ccedil:231;egrave:232;eacute:233;ecirc:234;euml:235;igrave:236;iacute:237;icirc:238;iuml:239;eth:240;ntilde:241;ograve:242;oacute:243;ocirc:244;otilde:245;ouml:246;divide:247;oslash:248;ugrave:249;uacute:250;ucirc:251;uuml:252;yacute:253;thorn:254;yuml:255;OElig:338;oelig:339;Scaron:352;scaron:353;fnof:402;circ:710;tilde:732;alpha:945;beta:946;gamma:947;delta:948;epsilon:949;lambda:955;mu:956;pi:960;sigma:963;omega:969;Delta:916;Sigma:931;Omega:937;ensp:8194;emsp:8195;thinsp:8201;zwnj:8204;zwj:8205;lrm:8206;rlm:8207;ndash:8211;mdash:8212;lsquo:8216;rsquo:8217;sbquo:8218;ldquo:8220;rdquo:8221;bdquo:8222;dagger:8224;Dagger:8225;bull:8226;hellip:8230;permil:8240;prime:8242;Prime:8243;lsaquo:8249;rsaquo:8250;euro:8364;trade:8482;larr:8592;uarr:8593;rarr:8594;darr:8595;harr:8596;rArr:8658;hArr:8660;forall:8704;part:8706;exist:8707;empty:8709;nabla:8711;isin:8712;sum:8721;minus:8722;radic:8730;infin:8734;cap:8745;cup:8746;int:8747;asymp:8776;ne:8800;equiv:8801;le:8804;ge:8805;loz:9674;spades:9824;clubs:9827;hearts:9829;diams:9830;check:10003;cross:10007;star:9734;phone:9742;";
+// How the tokenizer reads what follows a start tag.
+const RAW_NONE: i64 = 0;
+const RAW_RCDATA: i64 = 1;
+const RAW_TEXT: i64 = 2;
+const RAW_SCRIPT: i64 = 3;
+const RAW_PLAIN: i64 = 4;
 
 fn is_alpha_unit(c: i64) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 fn is_digit_unit(c: i64) -> bool { return c >= '0' && c <= '9'; }
 fn is_html_ws(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 12 || c == 13; }
 fn ascii_lower(c: i64) -> i64 { if c >= 'A' && c <= 'Z' { return c + 32; } return c; }
 
+fn tags_init(es: Es&) {
+    var at: i64 = 0;
+    var code: i64 = 1;
+    for i in TAG_NAMES.len {
+        if TAG_NAMES[i] == ' ' {
+            let a = atom(es, TAG_NAMES[at..i]);
+            es.tag_codes.insert(a, code);
+            code += 1;
+            at = i + 1;
+        }
+    }
+    es.hp_annotation = atom(es, "annotation-xml");
+    es.hp_encoding = atom(es, "encoding");
+    es.hp_color = atom(es, "color");
+    es.hp_face = atom(es, "face");
+    es.hp_is = atom(es, "is");
+    camel_init(es, SVG_TAGS, 0);
+    camel_init(es, SVG_ATTRS, 1);
+}
+// Names SVG spells in mixed case, by their lower case.
+fn camel_init(es: Es&, list: const u8[:], which: i64) {
+    var at: i64 = 0;
+    for i in list.len {
+        if list[i] == ' ' {
+            let start = es.units.len;
+            for j in at..i { es.units.push(ascii_lower(list[j] as i64) as u16); }
+            let low = intern(es, str_from_tail(es, start));
+            let a = atom(es, list[at..i]);
+            if which == 0 { es.svg_tags.insert(low, a); } else { es.svg_attrs.insert(low, a); }
+            at = i + 1;
+        }
+    }
+}
+fn ents_init(es: Es&) {
+    let t = HTML_ENTITIES;
+    var at: i64 = 0;
+    for i in t.len {
+        if t[i] != ' ' { continue; }
+        var k = at;
+        while t[k] != ':' && t[k] != '*' { k += 1; }
+        let a = atom(es, t[at..k]);
+        var info: i64 = 0;
+        if t[k] == '*' { info = 1 << 42; k += 1; }
+        k += 1;
+        var v: i64 = 0;
+        var shift: i64 = 0;
+        while k <= i {
+            let c = t[k] as i64;
+            if c >= '0' && c <= '9' { v = v * 10 + c - '0'; }
+            else { info = info | (v << shift); shift += 21; v = 0; }
+            k += 1;
+        }
+        es.ents.insert(a, info);
+        at = i + 1;
+    }
+}
+
+// What bytes 0x80..0x9F mean as numeric references (windows-1252).
+const CP1252: i64[32] = [0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0x8D, 0x17D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178];
+
 // Decode a character reference at p (which is '&'); appends to out and
 // returns the position after it.
-fn html_entity(es: const Es&, p: i64, end: i64, out: u16[>..]&, in_attr: bool) -> i64 {
+fn html_entity(es: Es&, p: i64, end: i64, in_attr: bool) -> i64 {
     var i = p + 1;
     if i < end && es.units[i] == '#' {
         i += 1;
-        var v = 0;
+        var v: i64 = 0;
         var any = false;
         if i < end && (es.units[i] == 'x' || es.units[i] == 'X') {
             i += 1;
@@ -55,534 +123,1693 @@ fn html_entity(es: const Es&, p: i64, end: i64, out: u16[>..]&, in_attr: bool) -
         if any {
             if i < end && es.units[i] == ';' { i += 1; }
             if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v < 0xE000) { v = 0xFFFD; }
-            // Windows-1252 leftovers
-            if v == 0x91 { v = 0x2018; } else if v == 0x92 { v = 0x2019; } else if v == 0x93 { v = 0x201C; } else if v == 0x94 { v = 0x201D; }
-            else if v == 0x95 { v = 0x2022; } else if v == 0x96 { v = 0x2013; } else if v == 0x97 { v = 0x2014; } else if v == 0x80 { v = 0x20AC; } else if v == 0x85 { v = 0x2026; } else if v == 0x99 { v = 0x2122; }
-            push_cp(out, v);
+            else if v >= 0x80 && v < 0xA0 { v = CP1252[v - 0x80]; }
+            push_cp(es.hp_vb, v);
             return i;
         }
-        out.push('&');
+        es.hp_vb.push('&');
         return p + 1;
     }
     let s = i;
-    while i < end && i - s < 10 && (is_alpha_unit(es.units[i]) || is_digit_unit(es.units[i])) { i += 1; }
-    let semi = i < end && es.units[i] == ';';
-    let n = i - s;
-    // Without a semicolon only the classic names are recognized, never inside attribute words.
-    if n > 0 && (semi || (n <= 5 && (!in_attr || i >= end || es.units[i] != '='))) {
-        let t = HTML_ENTITIES;
-        var k = 0;
-        while k + n + 1 < t.len {
-            if t[k] == ';' && t[k + n + 1] == ':' {
-                var same = true;
-                for j in n { if (t[k + 1 + j] as i64) != (es.units[s + j] as i64) { same = false; break; } }
-                if same {
-                    var v = 0;
-                    var q = k + n + 2;
-                    while t[q] != ';' { v = v * 10 + (t[q] as i64) - '0'; q += 1; }
-                    if semi || v < 256 {
-                        out.push(v as u16);
-                        if semi { i += 1; }
-                        return i;
+    while i < end && i - s < 32 && (is_alpha_unit(es.units[i]) || is_digit_unit(es.units[i])) { i += 1; }
+    if i == s { es.hp_vb.push('&'); return p + 1; }
+    if !es.ents_ready { es.ents_ready = true; ents_init(es); }
+    // The longest name; without a semicolon only the old ones count, and in
+    // an attribute not before more of a word.
+    var n = i - s;
+    var semi = i < end && es.units[i] == ';';
+    while n > 0 {
+        es.hp_nb.clear();
+        for j in n { es.hp_nb.push(es.units[s + j]); }
+        let h = str_hash_units(es.hp_nb[..]);
+        if es.atoms.contains(h) {
+            let a = atom_units(es, es.hp_nb[..]);
+            let found = es.ents.get(a);
+            if found {
+                let info = found;
+                if semi || (info >> 42) & 1 == 1 {
+                    if !semi && in_attr && s + n < end {
+                        let c = es.units[s + n] as i64;
+                        if c == '=' || is_alpha_unit(c) || is_digit_unit(c) { break; }
                     }
+                    push_cp(es.hp_vb, info & 0x1FFFFF);
+                    if (info >> 21) & 0x1FFFFF != 0 { push_cp(es.hp_vb, (info >> 21) & 0x1FFFFF); }
+                    if semi { return s + n + 1; }
+                    return s + n;
                 }
             }
-            k += 1;
         }
+        semi = false;
+        n -= 1;
     }
-    out.push('&');
+    es.hp_vb.push('&');
     return p + 1;
 }
 
-fn hp_top(hp: const Hp&) -> i64 { if hp.stack.len == 0 { return -1; } return hp.stack[hp.stack.len - 1]; }
-// Local name of the current insertion element (the context element at the bottom of a fragment).
-fn hp_top_name(hp: const Hp&, es: const Es&) -> i64 {
-    let t = hp_top(hp);
-    if t < 0 { return hp.ctx; }
-    return es.nodes[t].name;
+// ----------------------------------------------------- stack of open elements
+fn tag_code(es: const Es&, name: i64) -> i64 {
+    let hit = es.tag_codes.get(name);
+    if hit { return hit; }
+    return 0;
 }
-fn hp_parent(hp: const Hp&, es: Es&) -> i64 {
-    let t = hp_top(hp);
-    if t < 0 { return hp.root; }
-    if es.nodes[t].name == A_TEMPLATE && es.nodes[t].ns == 0 { return template_content(es, t); }
-    return t;
+// Tag code of an HTML element, 0 for anything else.
+fn node_code(es: const Es&, n: i64) -> i64 {
+    if n < 0 || es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 0 { return 0; }
+    return tag_code(es, es.nodes[n].name);
 }
-fn hp_name_in(es: const Es&, name: i64, list: const u8[:]) -> bool {
-    // list: " a b c "
-    if name < 0 { return false; }
-    let u = str_units(es, name);
-    var i = 0;
-    while i + u.len + 1 < list.len {
-        if list[i] == ' ' && list[i + u.len + 1] == ' ' {
-            var same = true;
-            for j in u.len { if (list[i + 1 + j] as i64) != (u[j] as i64) { same = false; break; } }
-            if same { return true; }
+fn tag_has(c: i64, bit: i64) -> bool { return TAG_BITS[c] & bit != 0; }
+fn h_len(es: const Es&) -> i64 { return es.hp_stack.len - es.h.base; }
+fn h_top(es: const Es&) -> i64 {
+    if h_len(es) <= 0 { return -1; }
+    return es.hp_stack[es.hp_stack.len - 1];
+}
+fn h_top_code(es: const Es&) -> i64 { return node_code(es, h_top(es)); }
+fn h_pop(es: Es&) { if h_len(es) > 0 { es.hp_stack.resize(es.hp_stack.len - 1); } }
+// Does an element end a scope?
+fn h_barrier(es: const Es&, n: i64) -> bool {
+    let d = es.nodes[n];
+    if d.ns == 0 { return tag_has(tag_code(es, d.name), TB_SCOPE); }
+    return h_integration(es, n) || h_mathml_text(es, n) || (d.ns == 2 && d.name == es.hp_annotation);
+}
+// Index in the stack of tag `c` in scope, or -1. kind: 0 plain, 1 list item,
+// 2 button, 3 table.
+fn h_scope(es: const Es&, c: i64, kind: i64) -> i64 {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base {
+        let k = node_code(es, es.hp_stack[i]);
+        if k == c { return i; }
+        if kind == 3 { if k == HT_HTML || k == HT_TABLE || k == HT_TEMPLATE { return -1; } }
+        else if h_barrier(es, es.hp_stack[i]) { return -1; }
+        else if kind == 1 && (k == HT_OL || k == HT_UL) { return -1; }
+        else if kind == 2 && k == HT_BUTTON { return -1; }
+        i -= 1;
+    }
+    return -1;
+}
+fn h_on_stack(es: const Es&, n: i64) -> i64 {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base { if es.hp_stack[i] == n { return i; } i -= 1; }
+    return -1;
+}
+fn h_has_template(es: const Es&) -> bool {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base { if node_code(es, es.hp_stack[i]) == HT_TEMPLATE { return true; } i -= 1; }
+    return false;
+}
+// The same, counting a fragment's context.
+fn h_in_template(es: const Es&) -> bool { return h_has_template(es) || (es.h.frag && es.h.ctx_ns == 0 && es.h.ctx == A_TEMPLATE); }
+fn h_pop_until(es: Es&, c: i64) {
+    while h_len(es) > 0 {
+        let k = h_top_code(es);
+        h_pop(es);
+        if k == c { return; }
+    }
+}
+// Pop back to a table, row group or row context.
+fn h_clear_to(es: Es&, a: i64, b: i64, c: i64) {
+    loop {
+        let k = h_top_code(es);
+        if h_len(es) <= 1 || k == HT_HTML || k == HT_TEMPLATE || k == a || k == b || k == c { return; }
+        if a == HT_TBODY && (k == HT_TFOOT || k == HT_THEAD) { return; }
+        h_pop(es);
+    }
+}
+fn h_implied(es: Es&, but: i64) {
+    loop {
+        let k = h_top_code(es);
+        if k == 0 || k == but || !tag_has(k, TB_IMPLIED) { return; }
+        h_pop(es);
+    }
+}
+fn h_implied_all(es: Es&) {
+    loop {
+        let k = h_top_code(es);
+        if k == 0 || !tag_has(k, TB_THOROUGH) { return; }
+        h_pop(es);
+    }
+}
+fn h_close_p(es: Es&) {
+    if h_scope(es, HT_P, 2) >= 0 { h_implied(es, HT_P); h_pop_until(es, HT_P); }
+}
+fn h_close_cell(es: Es&) {
+    h_implied(es, 0);
+    loop {
+        let k = h_top_code(es);
+        if h_len(es) <= 1 { break; }
+        h_pop(es);
+        if k == HT_TD || k == HT_TH { break; }
+    }
+    h_fmt_clear(es);
+    es.h.mode = IM_ROW;
+}
+
+// ----------------------------------------------------------- inserting nodes
+// Where a node goes when inserted at `target` (the current node, or an
+// override): a parent and the child to insert before (-1 to append).
+fn h_place(es: Es&, target: i64) -> i64, i64 {
+    if target < 0 { return es.h.root, -1; }
+    let k = node_code(es, target);
+    if es.h.foster && tag_has(k, TB_TABLEY) {
+        var i = es.hp_stack.len - 1;
+        var table: i64 = -1;
+        var tpl: i64 = -1;
+        while i >= es.h.base {
+            let c = node_code(es, es.hp_stack[i]);
+            if c == HT_TABLE && table < 0 { table = i; }
+            if c == HT_TEMPLATE && tpl < 0 { tpl = i; }
+            i -= 1;
         }
+        if tpl >= 0 && tpl > table { return template_content(es, es.hp_stack[tpl]), -1; }
+        if table < 0 { return es.hp_stack[es.h.base], -1; }
+        let t = es.hp_stack[table];
+        let p = es.nodes[t].parent;
+        if p >= 0 { return p, t; }
+        return es.hp_stack[table - 1], -1;
+    }
+    if k == HT_TEMPLATE { return template_content(es, target), -1; }
+    return target, -1;
+}
+fn h_put(es: Es&, n: i64) {
+    let p, b = h_place(es, h_top(es));
+    node_insert(es, p, n, b);
+}
+// Move a node to the place for `target`.
+fn h_move(es: Es&, n: i64, target: i64) {
+    node_detach(es, n);
+    let p, b = h_place(es, target);
+    node_insert(es, p, n, b);
+}
+// Insert units lo..hi of the pending text.
+fn h_text(es: Es&, lo: i64, hi: i64) {
+    if lo >= hi { return; }
+    let p, b = h_place(es, h_top(es));
+    if es.nodes[p].kind == NK_DOCUMENT { return; }
+    let start = es.units.len;
+    var prev: i64 = es.nodes[p].last;
+    if b >= 0 { prev = es.nodes[b].prev; }
+    if prev >= 0 && es.nodes[prev].kind == NK_TEXT {
+        units_add(es, es.nodes[prev].data);
+        for i in lo..hi { es.units.push(es.hp_vb[i]); }
+        let joined = str_from_tail(es, start);
+        es.nodes[prev].data = joined;
+        dom_touch(es);
+        return;
+    }
+    for i in lo..hi { es.units.push(es.hp_vb[i]); }
+    let t = text_new(es, str_from_tail(es, start));
+    node_insert(es, p, t, b);
+}
+fn h_new(es: Es&, name: i64, ns: i64) -> i64 {
+    let n = node_new(es, NK_ELEMENT, name);
+    es.nodes[n].ns = ns;
+    return n;
+}
+// The element for the start tag at hand.
+fn h_create(es: Es&, name: i64) -> i64 {
+    let n = h_new(es, name, 0);
+    for i in es.hp_an.len { attr_set(es, n, es.hp_an[i], es.hp_av[i]); }
+    let c = tag_code(es, name);
+    if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | NS_CHECKED; }
+    if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | NS_SELECTED; }
+    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | NS_SCRIPT_DONE; }
+    h_seen(es, n, c, name);
+    return n;
+}
+// Elements the prelude has work to do for once they are in the document.
+fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
+    if es.h.frag { return; }
+    var dash = false;
+    if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
+    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS || attr_has(es, n, es.hp_is) { es.hp_seen.push(n); }
+}
+fn h_insert(es: Es&, name: i64) -> i64 {
+    let n = h_create(es, name);
+    h_put(es, n);
+    es.hp_stack.push(n);
+    return n;
+}
+fn h_void(es: Es&, name: i64) { h_insert(es, name); h_pop(es); }
+fn h_merge(es: Es&, n: i64) {
+    for i in es.hp_an.len { if !attr_has(es, n, es.hp_an[i]) { attr_set(es, n, es.hp_an[i], es.hp_av[i]); } }
+}
+fn h_attr(es: const Es&, name: i64) -> i64 {
+    for i in es.hp_an.len { if es.hp_an[i] == name { return es.hp_av[i]; } }
+    return -1;
+}
+fn h_raw(es: Es&, name: i64, how: i64) {
+    h_insert(es, name);
+    es.h.raw = how;
+    es.h.raw_name = name;
+    es.h.omode = es.h.mode;
+    es.h.mode = IM_TEXT;
+}
+
+// --------------------------------------------------- formatting elements
+fn h_fmt_len(es: const Es&) -> i64 { return es.hp_fmt.len - es.h.fbase; }
+fn h_fmt_clear(es: Es&) {
+    while h_fmt_len(es) > 0 {
+        let e = es.hp_fmt[es.hp_fmt.len - 1];
+        es.hp_fmt.resize(es.hp_fmt.len - 1);
+        if e < 0 { return; }
+    }
+}
+fn same_attrs(es: const Es&, a: i64, b: i64) -> bool {
+    var x = es.nodes[a].attr;
+    var n: i64 = 0;
+    while x >= 0 {
+        if attr_get(es, b, es.attrs[x].name) != es.attrs[x].val {
+            let v = attr_get(es, b, es.attrs[x].name);
+            if v < 0 || !str_eq(es, v, es.attrs[x].val) { return false; }
+        }
+        n += 1;
+        x = es.attrs[x].next;
+    }
+    var y = es.nodes[b].attr;
+    while y >= 0 { n -= 1; y = es.attrs[y].next; }
+    return n == 0;
+}
+fn h_fmt_push(es: Es&, n: i64) {
+    // at most three alike since the last marker
+    var i = es.hp_fmt.len - 1;
+    var seen: i64 = 0;
+    while i >= es.h.fbase && es.hp_fmt[i] >= 0 {
+        let e = es.hp_fmt[i];
+        if es.nodes[e].name == es.nodes[n].name && same_attrs(es, e, n) {
+            seen += 1;
+            if seen == 3 { h_fmt_remove(es, i); break; }
+        }
+        i -= 1;
+    }
+    es.hp_fmt.push(n);
+}
+fn h_fmt_remove(es: Es&, at: i64) {
+    for i in at + 1..es.hp_fmt.len { es.hp_fmt[i - 1] = es.hp_fmt[i]; }
+    es.hp_fmt.resize(es.hp_fmt.len - 1);
+}
+fn h_fmt_find(es: const Es&, n: i64) -> i64 {
+    var i = es.hp_fmt.len - 1;
+    while i >= es.h.fbase { if es.hp_fmt[i] == n { return i; } i -= 1; }
+    return -1;
+}
+// The last formatting element with this tag since the last marker.
+fn h_fmt_tag(es: const Es&, c: i64) -> i64 {
+    var i = es.hp_fmt.len - 1;
+    while i >= es.h.fbase && es.hp_fmt[i] >= 0 {
+        if node_code(es, es.hp_fmt[i]) == c { return i; }
+        i -= 1;
+    }
+    return -1;
+}
+fn h_copy(es: Es&, src: i64) -> i64 {
+    let n = h_new(es, es.nodes[src].name, 0);
+    var a = es.nodes[src].attr;
+    while a >= 0 { attr_set(es, n, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
+    return n;
+}
+fn h_reconstruct(es: Es&) {
+    if h_fmt_len(es) == 0 { return; }
+    var i = es.hp_fmt.len - 1;
+    if es.hp_fmt[i] < 0 || h_on_stack(es, es.hp_fmt[i]) >= 0 { return; }
+    while i > es.h.fbase {
+        if es.hp_fmt[i - 1] < 0 || h_on_stack(es, es.hp_fmt[i - 1]) >= 0 { break; }
+        i -= 1;
+    }
+    while i < es.hp_fmt.len {
+        let n = h_copy(es, es.hp_fmt[i]);
+        h_put(es, n);
+        es.hp_stack.push(n);
+        es.hp_fmt[i] = n;
         i += 1;
+    }
+}
+fn h_unstack(es: Es&, at: i64) {
+    for i in at + 1..es.hp_stack.len { es.hp_stack[i - 1] = es.hp_stack[i]; }
+    es.hp_stack.resize(es.hp_stack.len - 1);
+}
+fn h_special(es: const Es&, n: i64) -> bool {
+    let d = es.nodes[n];
+    if d.ns == 0 { return tag_has(tag_code(es, d.name), TB_SPECIAL); }
+    return h_integration(es, n) || h_mathml_text(es, n) || (d.ns == 2 && d.name == es.hp_annotation);
+}
+// The adoption agency: an end tag for a formatting element.
+fn h_adoption(es: Es&, name: i64, c: i64) {
+    let top = h_top(es);
+    if node_code(es, top) == c && h_fmt_find(es, top) < 0 { h_pop(es); return; }
+    for round in 8 {
+        let fi = h_fmt_tag(es, c);
+        if fi < 0 { if round == 0 { h_any_end(es, name); } return; }
+        let fe = es.hp_fmt[fi];
+        let si = h_on_stack(es, fe);
+        if si < 0 { h_fmt_remove(es, fi); return; }
+        if h_scope_node(es, si) < 0 { return; }
+        // the furthest block
+        var fb = si + 1;
+        while fb < es.hp_stack.len && !h_special(es, es.hp_stack[fb]) { fb += 1; }
+        if fb >= es.hp_stack.len {
+            es.hp_stack.resize(si);
+            h_fmt_remove(es, fi);
+            return;
+        }
+        let blk = es.hp_stack[fb];
+        let ancestor = es.hp_stack[si - 1];
+        var bookmark = fi;
+        var ni = fb;
+        var last = blk;
+        var inner: i64 = 0;
+        loop {
+            inner += 1;
+            ni -= 1;
+            let node = es.hp_stack[ni];
+            if node == fe { break; }
+            var at = h_fmt_find(es, node);
+            if inner > 3 && at >= 0 {
+                h_fmt_remove(es, at);
+                if at < bookmark { bookmark -= 1; }
+                at = -1;
+            }
+            if at < 0 { h_unstack(es, ni); continue; }
+            let copy = h_copy(es, node);
+            es.hp_fmt[at] = copy;
+            es.hp_stack[ni] = copy;
+            if last == blk { bookmark = at + 1; }
+            node_detach(es, last);
+            node_append(es, copy, last);
+            last = copy;
+        }
+        h_move(es, last, ancestor);
+        let made = h_copy(es, fe);
+        var kid = es.nodes[blk].first;
+        while kid >= 0 {
+            let nx = es.nodes[kid].next;
+            node_detach(es, kid);
+            node_append(es, made, kid);
+            kid = nx;
+        }
+        node_append(es, blk, made);
+        let old = h_fmt_find(es, fe);
+        if old >= 0 {
+            h_fmt_remove(es, old);
+            if old < bookmark { bookmark -= 1; }
+        }
+        es.hp_fmt.push(made);
+        var k = es.hp_fmt.len - 1;
+        while k > bookmark { es.hp_fmt[k] = es.hp_fmt[k - 1]; k -= 1; }
+        es.hp_fmt[bookmark] = made;
+        let gone = h_on_stack(es, fe);
+        if gone >= 0 { h_unstack(es, gone); }
+        let bi = h_on_stack(es, blk);
+        es.hp_stack.push(made);
+        k = es.hp_stack.len - 1;
+        while k > bi + 1 { es.hp_stack[k] = es.hp_stack[k - 1]; k -= 1; }
+        es.hp_stack[bi + 1] = made;
+    }
+}
+// Is stack entry `at` in scope?
+fn h_scope_node(es: const Es&, at: i64) -> i64 {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base {
+        if i == at { return i; }
+        if h_barrier(es, es.hp_stack[i]) { return -1; }
+        i -= 1;
+    }
+    return -1;
+}
+// Any other end tag in body.
+fn h_any_end(es: Es&, name: i64) {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base {
+        let n = es.hp_stack[i];
+        if es.nodes[n].ns == 0 && es.nodes[n].name == name {
+            h_implied(es, tag_code(es, name));
+            if i < es.hp_stack.len { es.hp_stack.resize(i); }
+            return;
+        }
+        if h_special(es, n) { return; }
+        i -= 1;
+    }
+}
+
+// ------------------------------------------------------- foreign content
+fn h_mathml_text(es: const Es&, n: i64) -> bool {
+    if es.nodes[n].ns != 2 { return false; }
+    let c = tag_code(es, es.nodes[n].name);
+    return c == HT_MI || c == HT_MO || c == HT_MN || c == HT_MS || c == HT_MTEXT;
+}
+// An HTML integration point: foreign on the outside, HTML inside.
+fn h_integration(es: const Es&, n: i64) -> bool {
+    let d = es.nodes[n];
+    let c = tag_code(es, d.name);
+    if d.ns == 1 { return c == HT_FOREIGNOBJECT || c == HT_DESC || c == HT_TITLE; }
+    if d.ns == 2 && d.name == es.hp_annotation {
+        let e = attr_get(es, n, es.hp_encoding);
+        return e >= 0 && (str_is_nocase(es, e, "text/html") || str_is_nocase(es, e, "application/xhtml+xml"));
     }
     return false;
 }
-fn is_formatting(es: const Es&, name: i64) -> bool { return hp_name_in(es, name, " a b big code em font i nobr s small strike strong tt u "); }
-fn is_scope_barrier(es: const Es&, name: i64) -> bool { return hp_name_in(es, name, " html table td th caption template marquee object applet foreignObject "); }
-fn is_tableish(es: const Es&, name: i64) -> bool { return hp_name_in(es, name, " table tbody thead tfoot tr "); }
-
-// Index in the stack of `name` within scope, or -1.
-fn hp_in_scope(hp: const Hp&, es: const Es&, name: i64, button: bool) -> i64 {
-    var i = hp.stack.len - 1;
-    while i >= 0 {
-        let nm = es.nodes[hp.stack[i]].name;
-        if nm == name { return i; }
-        if is_scope_barrier(es, nm) { return -1; }
-        if button && nm == A_BUTTON { return -1; }
-        i -= 1;
+fn str_is_nocase(es: const Es&, id: i64, b: const u8[:]) -> bool {
+    let s = es.strs[id];
+    if s.len != b.len { return false; }
+    for i in s.len { if ascii_lower(es.units[s.start + i] as i64) != ascii_lower(b[i] as i64) { return false; } }
+    return true;
+}
+fn str_starts_nocase(es: const Es&, id: i64, b: const u8[:]) -> bool {
+    if id < 0 { return false; }
+    let s = es.strs[id];
+    if s.len < b.len { return false; }
+    for i in b.len { if ascii_lower(es.units[s.start + i] as i64) != ascii_lower(b[i] as i64) { return false; } }
+    return true;
+}
+// Is the token (0 start tag, 1 text, 2 anything else) for foreign content?
+fn h_foreign(es: const Es&, kind: i64, c: i64) -> bool {
+    if h_len(es) <= 0 { return false; }
+    var ns = es.nodes[h_top(es)].ns;
+    let ctx = es.h.frag && h_len(es) == 1;
+    if ctx { ns = es.h.ctx_ns; }
+    if ns == 0 { return false; }
+    if ctx {
+        if es.h.ctx_math && (kind == 1 || (kind == 0 && c != HT_MGLYPH && c != HT_MALIGNMARK)) { return false; }
+        return !es.h.ctx_point;
     }
-    return -1;
+    let top = h_top(es);
+    if kind == 2 { return true; }
+    if h_mathml_text(es, top) && (kind == 1 || (c != HT_MGLYPH && c != HT_MALIGNMARK)) { return false; }
+    if kind == 0 && c == HT_SVG && ns == 2 && es.nodes[top].name == es.hp_annotation { return false; }
+    return !h_integration(es, top);
 }
-// Pop the stack down to length `to`; formatting elements above `keep_from` reopen later.
-fn hp_pop_to(hp: Hp&, es: Es&, to: i64) {
-    for i in to + 1..hp.stack.len {
-        let n = hp.stack[i];
-        if is_formatting(es, es.nodes[n].name) && hp.reopen.len < 12 { hp.reopen.push(n); }
+fn h_foreign_start(es: Es&, name: i64, c: i64) -> bool {
+    var leave = tag_has(c, TB_BREAKOUT);
+    if c == HT_FONT {
+        leave = h_attr(es, es.hp_color) >= 0 || h_attr(es, es.hp_face) >= 0 || h_attr(es, A_SIZE) >= 0;
     }
-    if to < hp.stack.len && hp_name_in(es, es.nodes[hp.stack[to]].name, " td th caption template ") { hp.reopen.clear(); }
-    hp.stack.resize(to);
-}
-fn hp_close_p(hp: Hp&, es: Es&) {
-    let i = hp_in_scope(hp, es, A_P, true);
-    if i >= 0 { hp_pop_to(hp, es, i); }
-}
-
-fn hp_insert_point(hp: Hp&, es: Es&, n: i64, tableish: bool) {
-    // Foster parenting: stray content directly inside a table goes before it.
-    let t = hp_top(hp);
-    if !tableish && t >= 0 && es.nodes[t].ns == 0 && is_tableish(es, es.nodes[t].name) {
-        var i = hp.stack.len - 1;
-        while i >= 0 && es.nodes[hp.stack[i]].name != A_TABLE { i -= 1; }
-        if i >= 0 && es.nodes[hp.stack[i]].parent >= 0 {
-            node_insert(es, es.nodes[hp.stack[i]].parent, n, hp.stack[i]);
-            return;
-        }
+    if leave {
+        h_leave_foreign(es);
+        return true;
     }
-    node_append(es, hp_parent(hp, es), n);
+    var ns = es.h.ctx_ns;
+    if !(es.h.frag && h_len(es) == 1) { ns = es.nodes[h_top(es)].ns; }
+    h_foreign_el(es, name, ns);
+    return false;
 }
-fn hp_push_new(hp: Hp&, es: Es&, name: i64) -> i64 {
-    let n = node_new(es, NK_ELEMENT, name);
-    node_append(es, hp_parent(hp, es), n);
-    hp.stack.push(n);
-    return n;
-}
-fn hp_ensure_html(hp: Hp&, es: Es&) {
-    if hp.html >= 0 { return; }
-    let n = node_new(es, NK_ELEMENT, A_HTML);
-    node_append(es, hp.root, n);
-    hp.html = n;
-    hp.stack.push(n);
-}
-fn hp_ensure_head(hp: Hp&, es: Es&) {
-    hp_ensure_html(hp, es);
-    if hp.head >= 0 { return; }
-    hp.stack.resize(1);
-    hp.head = hp_push_new(hp, es, A_HEAD);
-    hp.phase = 1;
-}
-fn hp_ensure_body(hp: Hp&, es: Es&) {
-    if hp.phase == 3 { return; }
-    hp_ensure_head(hp, es);
-    hp.stack.resize(1);
-    hp.body = hp_push_new(hp, es, A_BODY);
-    hp.phase = 3;
-}
-fn hp_reconstruct(hp: Hp&, es: Es&) {
-    if hp.reopen.len == 0 { return; }
-    let t = hp_top_name(hp, es);
-    if is_tableish(es, t) || t == A_SELECT { return; }
-    for i in hp.reopen.len {
-        let src = hp.reopen[i];
-        let n = hp_push_new(hp, es, es.nodes[src].name);
-        var a = es.nodes[src].attr;
-        while a >= 0 { attr_set(es, n, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
+fn h_leave_foreign(es: Es&) {
+    while h_len(es) > 1 {
+        let t = h_top(es);
+        if es.nodes[t].ns == 0 || h_mathml_text(es, t) || h_integration(es, t) { return; }
+        h_pop(es);
     }
-    hp.reopen.clear();
 }
-
-// Insert hp.vb as text.
-fn hp_text(hp: Hp&, es: Es&) {
-    if hp.vb.len == 0 { return; }
-    var ws = true;
-    for c in hp.vb { if !is_html_ws(c) { ws = false; break; } }
-    if hp.doc && hp.phase < 3 {
-        if ws { if hp.phase == 1 && hp.stack.len >= 2 { hp_put_text(hp, es, true); } return; }
-        if hp.stack.len <= 2 { hp_ensure_body(hp, es); }
-    }
-    if !ws { hp_reconstruct(hp, es); }
-    hp_put_text(hp, es, ws);
-}
-fn hp_put_text(hp: Hp&, es: Es&, ws: bool) {
-    let id = str_new_units(es, hp.vb[..]);
-    let t = hp_top(hp);
-    if ws || t < 0 || !is_tableish(es, es.nodes[t].name) {
-        let par = hp_parent(hp, es);
-        let last = es.nodes[par].last;
-        if last >= 0 && es.nodes[last].kind == NK_TEXT {
-            let joined = str_concat(es, es.nodes[last].data, id);
-            es.nodes[last].data = joined;
-            return;
-        }
-    }
-    let n = text_new(es, id);
-    hp_insert_point(hp, es, n, ws);
-}
-
-fn svg_name(es: Es&, name: i64) -> i64 {
-    if str_eq_ascii(es, name, "foreignobject") { return atom(es, "foreignObject"); }
-    if str_eq_ascii(es, name, "lineargradient") { return atom(es, "linearGradient"); }
-    if str_eq_ascii(es, name, "radialgradient") { return atom(es, "radialGradient"); }
-    if str_eq_ascii(es, name, "clippath") { return atom(es, "clipPath"); }
-    if str_eq_ascii(es, name, "textpath") { return atom(es, "textPath"); }
-    return name;
-}
-
-// Create an element for the current tag token and insert it.
-fn hp_element(hp: Hp&, es: Es&, name: i64) -> i64 {
-    var ns = 0;
-    let t = hp_top(hp);
+fn h_foreign_el(es: Es&, name: i64, ns: i64) {
     var nm = name;
-    if name == A_SVG { ns = 1; }
-    else if str_eq_ascii(es, name, "math") { ns = 2; }
-    else if t >= 0 && es.nodes[t].ns != 0 && !hp_name_in(es, es.nodes[t].name, " foreignObject desc title ") { ns = es.nodes[t].ns; }
-    if ns == 1 { nm = svg_name(es, name); }
-    let n = node_new(es, NK_ELEMENT, nm);
-    es.nodes[n].ns = ns;
-    for i in hp.an.len {
-        var an = hp.an[i];
-        if ns == 1 && str_eq_ascii(es, an, "viewbox") { an = atom(es, "viewBox"); }
-        if !attr_has(es, n, an) { attr_set(es, n, an, hp.av[i]); }
+    if ns == 1 { let hit = es.svg_tags.get(name); if hit { nm = hit; } }
+    let n = h_new(es, nm, ns);
+    for i in es.hp_an.len {
+        var an = es.hp_an[i];
+        if ns == 1 { let hit = es.svg_attrs.get(an); if hit { an = hit; } }
+        else if ns == 2 && str_eq_ascii(es, an, "definitionurl") { an = atom(es, "definitionURL"); }
+        attr_set(es, n, an, es.hp_av[i]);
+        h_attr_ns(es, n, an);
     }
-    if name == A_INPUT_TAG && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | NS_CHECKED; }
-    if name == A_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | NS_SELECTED; }
-    if !hp.doc && name == A_SCRIPT { es.nodes[n].state = es.nodes[n].state | NS_SCRIPT_DONE; }
-    hp_insert_point(hp, es, n, hp_name_in(es, name, " tbody thead tfoot tr td th caption colgroup col script style template form "));
-    let closed = (ns == 0 && is_void_tag(es, name)) || (ns != 0 && hp.selfclose);
-    if !closed { hp.stack.push(n); }
-    return n;
+    h_put(es, n);
+    es.hp_stack.push(n);
+    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | NS_SCRIPT_DONE; }
+    if es.h.selfclose { h_pop(es); }
 }
-fn hp_merge_attrs(hp: Hp&, es: Es&, n: i64) {
-    for i in hp.an.len { if !attr_has(es, n, hp.an[i]) { attr_set(es, n, hp.an[i], hp.av[i]); } }
-}
-
-const BLOCK_TAGS: const u8[:] = " address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer header hgroup main menu nav ol p search section summary ul pre listing form table hr h1 h2 h3 h4 h5 h6 li dd dt plaintext ";
-
-fn hp_start(hp: Hp&, es: Es&, name: i64) {
-    if hp.doc {
-        hp_ensure_html(hp, es);
-        if name == A_HTML { hp_merge_attrs(hp, es, hp.html); return; }
-        if name == A_HEAD { if hp.head < 0 { hp_ensure_head(hp, es); hp_merge_attrs(hp, es, hp.head); } return; }
-        if name == A_BODY { hp_ensure_body(hp, es); hp_merge_attrs(hp, es, hp.body); return; }
-        if hp.phase < 3 && hp.stack.len <= 2 {
-            if hp_name_in(es, name, " title meta link style script base noscript template ") {
-                hp_ensure_head(hp, es);
-                if hp.stack.len < 2 { hp.stack.push(hp.head); }
-                hp.phase = 1;
-            } else { hp_ensure_body(hp, es); }
-        }
-    } else if name == A_HTML || name == A_HEAD || name == A_BODY { return; }
-
-    let top = hp_top(hp);
-    let foreign = top >= 0 && es.nodes[top].ns != 0 && !hp_name_in(es, es.nodes[top].name, " foreignObject desc title ");
-    if !foreign {
-        if hp_name_in(es, name, BLOCK_TAGS) { hp_close_p(hp, es); }
-        if hp_name_in(es, name, " h1 h2 h3 h4 h5 h6 ") && hp_name_in(es, hp_top_name(hp, es), " h1 h2 h3 h4 h5 h6 ") && hp.stack.len > 0 { hp_pop_to(hp, es, hp.stack.len - 1); }
-        if name == A_LI {
-            var i = hp.stack.len - 1;
-            while i >= 0 {
-                let nm = es.nodes[hp.stack[i]].name;
-                if nm == A_LI { hp_pop_to(hp, es, i); break; }
-                if nm == A_UL || nm == A_OL || is_scope_barrier(es, nm) { break; }
-                i -= 1;
-            }
-        }
-        if hp_name_in(es, name, " dd dt ") {
-            var i = hp.stack.len - 1;
-            while i >= 0 {
-                let nm = es.nodes[hp.stack[i]].name;
-                if hp_name_in(es, nm, " dd dt ") { hp_pop_to(hp, es, i); break; }
-                if hp_name_in(es, nm, " dl ") || is_scope_barrier(es, nm) { break; }
-                i -= 1;
-            }
-        }
-        if name == A_OPTION && hp_top_name(hp, es) == A_OPTION && hp.stack.len > 0 { hp.stack.resize(hp.stack.len - 1); }
-        if name == A_OPTGROUP {
-            if hp_top_name(hp, es) == A_OPTION && hp.stack.len > 0 { hp.stack.resize(hp.stack.len - 1); }
-            if hp_top_name(hp, es) == A_OPTGROUP && hp.stack.len > 0 { hp.stack.resize(hp.stack.len - 1); }
-        }
-        if name == A_BUTTON {
-            let i = hp_in_scope(hp, es, A_BUTTON, false);
-            if i >= 0 { hp_pop_to(hp, es, i); }
-        }
-        if name == A_A {
-            let i = hp_in_scope(hp, es, A_A, false);
-            if i >= 0 { hp_pop_to(hp, es, i); }
-        }
-        // Table structure.
-        let section = hp_name_in(es, name, " tbody thead tfoot caption colgroup ");
-        let cell = name == A_TD || name == A_TH;
-        if section || name == A_TR || cell {
-            let has_table = hp_table_index(hp, es);
-            if has_table >= 0 {
-                var stop: const u8[:] = " table template ";
-                if name == A_TR { stop = " table tbody thead tfoot template "; }
-                if cell { stop = " table tbody thead tfoot tr template "; }
-                while hp.stack.len > has_table + 1 && !hp_name_in(es, es.nodes[hp_top(hp)].name, stop) { hp.stack.resize(hp.stack.len - 1); }
-                hp.reopen.clear();
-            }
-            if name == A_TR && hp_top_name(hp, es) == A_TABLE { hp_push_new(hp, es, A_TBODY); }
-            if cell {
-                if hp_top_name(hp, es) == A_TABLE { hp_push_new(hp, es, A_TBODY); }
-                if hp_name_in(es, hp_top_name(hp, es), " tbody thead tfoot ") { hp_push_new(hp, es, A_TR); }
-            }
-        }
-        if !hp_name_in(es, name, BLOCK_TAGS) && !section && !cell && name != A_TR && name != A_SCRIPT && name != A_STYLE && name != A_TEMPLATE { hp_reconstruct(hp, es); }
+// xlink:, xml: and xmlns attributes of foreign elements have namespaces.
+fn h_attr_ns(es: Es&, n: i64, an: i64) {
+    let s = es.strs[an];
+    var ns: i64 = 0;
+    var cut: i64 = 0;
+    if str_eq_ascii(es, an, "xmlns") { ns = 6; }
+    else if str_eq_ascii(es, an, "xmlns:xlink") { ns = 6; cut = 6; }
+    else if str_eq_ascii(es, an, "xml:lang") || str_eq_ascii(es, an, "xml:space") { ns = 5; cut = 4; }
+    else if str_eq_ascii(es, an, "xlink:href") || str_eq_ascii(es, an, "xlink:title") || str_eq_ascii(es, an, "xlink:show") || str_eq_ascii(es, an, "xlink:role") || str_eq_ascii(es, an, "xlink:type") || str_eq_ascii(es, an, "xlink:actuate") || str_eq_ascii(es, an, "xlink:arcrole") { ns = 4; cut = 6; }
+    if ns == 0 { return; }
+    let at = attr_find(es, n, an);
+    es.attrs[at].ns = ns;
+    if cut > 0 {
+        let local = intern(es, str_slice(es, an, cut, s.len));
+        es.attrs[at].local = local;
     }
-    let n = hp_element(hp, es, name);
-    if es.nodes[n].ns != 0 { return; }
-    if hp_name_in(es, name, " pre textarea listing ") { hp.skip_nl = true; }
-    if is_raw_tag(es, name) || name == A_TEXTAREA || name == A_TITLE { hp_raw(hp, es, name); }
 }
-// Stack index of the innermost open table/template, or -1.
-fn hp_table_index(hp: const Hp&, es: const Es&) -> i64 {
-    var i = hp.stack.len - 1;
-    while i >= 0 {
-        if es.nodes[hp.stack[i]].name == A_TABLE || es.nodes[hp.stack[i]].name == A_TEMPLATE { return i; }
+fn h_foreign_end(es: Es&, name: i64, c: i64) -> bool {
+    if c == HT_BR || c == HT_P { h_leave_foreign(es); return true; }
+    var i = es.hp_stack.len - 1;
+    if i <= es.h.base { return false; }
+    while i >= es.h.base {
+        let n = es.hp_stack[i];
+        if es.nodes[n].ns == 0 { return true; }
+        let nm = es.nodes[n].name;
+        var low = name;
+        if es.nodes[n].ns == 1 { let hit = es.svg_tags.get(name); if hit { low = hit; } }
+        if nm == low || nm == name {
+            if es.nodes[n].ns == 1 && tag_code(es, nm) == HT_SCRIPT && i == es.hp_stack.len - 1 && !es.h.frag { es.h.script = n; }
+            es.hp_stack.resize(i);
+            return false;
+        }
         i -= 1;
     }
-    return -1;
+    return false;
 }
 
-// Raw text element: consume up to its end tag and pop it.
-fn hp_raw(hp: Hp&, es: Es&, name: i64) {
-    hp.vb.clear();
-    let decode = name == A_TEXTAREA || name == A_TITLE;
-    let nl = es.strs[name].len;
-    if hp.skip_nl && hp.pos < hp.end && es.units[hp.pos] == '\n' { hp.pos += 1; }
-    hp.skip_nl = false;
-    while hp.pos < hp.end {
-        let c = es.units[hp.pos];
-        if c == '<' && hp.pos + 1 + nl < hp.end && es.units[hp.pos + 1] == '/' {
-            var same = true;
-            for j in nl { if ascii_lower(es.units[hp.pos + 2 + j]) != (es.units[es.strs[name].start + j] as i64) { same = false; break; } }
-            if same {
-                let q = hp.pos + 2 + nl;
-                if q >= hp.end || is_html_ws(es.units[q]) || es.units[q] == '>' || es.units[q] == '/' {
-                    hp.pos = q;
-                    while hp.pos < hp.end && es.units[hp.pos] != '>' { hp.pos += 1; }
-                    if hp.pos < hp.end { hp.pos += 1; }
+// ------------------------------------------------------- tree construction
+fn h_doc_html(es: Es&) {
+    let n = h_create(es, A_HTML);
+    node_append(es, es.h.root, n);
+    es.hp_stack.push(n);
+    es.h.mode = IM_BEFORE_HEAD;
+}
+fn h_template_start(es: Es&, name: i64) {
+    h_insert(es, name);
+    es.hp_fmt.push(-1);
+    es.h.mode = IM_TEMPLATE;
+    es.hp_tmodes.push(IM_TEMPLATE);
+}
+fn h_template_end(es: Es&) {
+    if !h_has_template(es) { return; }
+    h_implied_all(es);
+    h_pop_until(es, HT_TEMPLATE);
+    h_fmt_clear(es);
+    if es.hp_tmodes.len > es.h.tbase { es.hp_tmodes.resize(es.hp_tmodes.len - 1); }
+    h_reset_mode(es);
+}
+fn h_reset_mode(es: Es&) {
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base {
+        var k = node_code(es, es.hp_stack[i]);
+        let last = i == es.h.base;
+        if last && es.h.frag { k = 0; if es.h.ctx_ns == 0 { k = tag_code(es, es.h.ctx); } }
+        if (k == HT_TD || k == HT_TH) && !last { es.h.mode = IM_CELL; return; }
+        if k == HT_TR { es.h.mode = IM_ROW; return; }
+        if k == HT_TBODY || k == HT_THEAD || k == HT_TFOOT { es.h.mode = IM_TBODY; return; }
+        if k == HT_CAPTION { es.h.mode = IM_CAPTION; return; }
+        if k == HT_COLGROUP { es.h.mode = IM_COLGROUP; return; }
+        if k == HT_TABLE { es.h.mode = IM_TABLE; return; }
+        if k == HT_TEMPLATE { es.h.mode = IM_TEMPLATE; if es.hp_tmodes.len > es.h.tbase { es.h.mode = es.hp_tmodes[es.hp_tmodes.len - 1]; } return; }
+        if k == HT_HEAD && !last { es.h.mode = IM_HEAD; return; }
+        if k == HT_BODY { es.h.mode = IM_BODY; return; }
+        if k == HT_FRAMESET { es.h.mode = IM_FRAMESET; return; }
+        if k == HT_HTML { if es.h.head < 0 { es.h.mode = IM_BEFORE_HEAD; } else { es.h.mode = IM_AFTER_HEAD; } return; }
+        if last { es.h.mode = IM_BODY; return; }
+        i -= 1;
+    }
+}
+
+fn h_start(es: Es&, name: i64) {
+    let c = tag_code(es, name);
+    if h_foreign(es, 0, c) { if !h_foreign_start(es, name, c) { return; } }
+    loop { if !h_start_in(es, es.h.mode, name, c) { return; } }
+}
+// One start tag in insertion mode m; true to try again in the new mode.
+fn h_start_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
+    match m {
+        IM_INITIAL => { h_no_doctype(es); es.h.mode = IM_BEFORE_HTML; return true; },
+        IM_BEFORE_HTML => {
+            if c == HT_HTML { h_doc_html(es); return false; }
+            return h_before_html(es);
+        },
+        IM_BEFORE_HEAD => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            if c == HT_HEAD { let h = h_insert(es, name); es.h.head = h; es.h.mode = IM_HEAD; return false; }
+            return h_keep_attrs_head(es);
+        },
+        IM_HEAD => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            if c == HT_HEAD { return false; }
+            if h_head_start(es, name, c) { return false; }
+            h_pop(es);
+            es.h.mode = IM_AFTER_HEAD;
+            return true;
+        },
+        IM_AFTER_HEAD => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            if c == HT_BODY { h_insert(es, name); es.h.frameset_ok = false; es.h.mode = IM_BODY; return false; }
+            if c == HT_FRAMESET { h_insert(es, name); es.h.mode = IM_FRAMESET; return false; }
+            if c == HT_HEAD { return false; }
+            if tag_has(c, TB_HEADY) && es.h.head >= 0 {
+                es.hp_stack.push(es.h.head);
+                h_head_start(es, name, c);
+                let at = h_on_stack(es, es.h.head);
+                if at >= 0 { h_unstack(es, at); }
+                return false;
+            }
+            return h_keep_attrs_body(es);
+        },
+        IM_BODY, IM_TEXT => { h_body_start(es, name, c); return false; },
+        IM_TABLE => { return h_table_start(es, name, c); },
+        IM_CAPTION => {
+            if c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_TBODY || c == HT_TD || c == HT_TFOOT || c == HT_TH || c == HT_THEAD || c == HT_TR { return h_end_caption(es); }
+            h_body_start(es, name, c);
+            return false;
+        },
+        IM_COLGROUP => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            if c == HT_COL { h_void(es, name); return false; }
+            if c == HT_TEMPLATE { h_head_start(es, name, c); return false; }
+            return h_end_colgroup(es);
+        },
+        IM_TBODY => {
+            if c == HT_TR { h_clear_to(es, HT_TBODY, -1, -1); h_insert(es, name); es.h.mode = IM_ROW; return false; }
+            if c == HT_TH || c == HT_TD { return h_keep(es, A_TR, IM_ROW, HT_TBODY); }
+            if c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD { return h_end_section(es); }
+            return h_table_start(es, name, c);
+        },
+        IM_ROW => {
+            if c == HT_TH || c == HT_TD {
+                h_clear_to(es, HT_TR, -1, -1);
+                h_insert(es, name);
+                es.h.mode = IM_CELL;
+                es.hp_fmt.push(-1);
+                return false;
+            }
+            if c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD || c == HT_TR { return h_end_row(es); }
+            return h_table_start(es, name, c);
+        },
+        IM_CELL => {
+            if c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_TBODY || c == HT_TD || c == HT_TFOOT || c == HT_TH || c == HT_THEAD || c == HT_TR {
+                if h_scope(es, HT_TD, 3) < 0 && h_scope(es, HT_TH, 3) < 0 { return false; }
+                h_close_cell(es);
+                return true;
+            }
+            h_body_start(es, name, c);
+            return false;
+        },
+        IM_TEMPLATE => {
+            if tag_has(c, TB_HEADY) { h_head_start(es, name, c); return false; }
+            var to: i64 = IM_BODY;
+            if c == HT_CAPTION || c == HT_COLGROUP || c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD { to = IM_TABLE; }
+            else if c == HT_COL { to = IM_COLGROUP; }
+            else if c == HT_TR { to = IM_TBODY; }
+            else if c == HT_TD || c == HT_TH { to = IM_ROW; }
+            if es.hp_tmodes.len > es.h.tbase { es.hp_tmodes.resize(es.hp_tmodes.len - 1); }
+            es.hp_tmodes.push(to);
+            es.h.mode = to;
+            return true;
+        },
+        IM_AFTER_BODY, IM_AFTER_AFTER_BODY => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            es.h.mode = IM_BODY;
+            return true;
+        },
+        IM_FRAMESET => {
+            if c == HT_HTML { h_html_again(es); }
+            else if c == HT_FRAMESET { h_insert(es, name); }
+            else if c == HT_FRAME { h_void(es, name); }
+            else if c == HT_NOFRAMES { h_head_start(es, name, c); }
+            return false;
+        },
+        _ => {
+            if c == HT_HTML { h_html_again(es); }
+            else if c == HT_NOFRAMES { h_head_start(es, name, c); }
+            return false;
+        },
+    }
+    return false;
+}
+// The tag at hand waits while the element it implies goes in.
+fn h_keep(es: Es&, name: i64, mode: i64, ctx: i64) -> bool {
+    h_clear_to(es, ctx, -1, -1);
+    h_implied_el(es, name);
+    es.h.mode = mode;
+    return true;
+}
+fn h_implied_el(es: Es&, name: i64) -> i64 {
+    let n = h_new(es, name, 0);
+    h_put(es, n);
+    es.hp_stack.push(n);
+    return n;
+}
+fn h_before_html(es: Es&) -> bool {
+    let n = h_new(es, A_HTML, 0);
+    node_append(es, es.h.root, n);
+    es.hp_stack.push(n);
+    es.h.mode = IM_BEFORE_HEAD;
+    return true;
+}
+fn h_keep_attrs_head(es: Es&) -> bool { let h = h_implied_el(es, A_HEAD); es.h.head = h; es.h.mode = IM_HEAD; return true; }
+fn h_keep_attrs_body(es: Es&) -> bool { h_implied_el(es, A_BODY); es.h.mode = IM_BODY; return true; }
+fn h_html_again(es: Es&) {
+    if h_has_template(es) || h_len(es) <= 0 { return; }
+    h_merge(es, es.hp_stack[es.h.base]);
+}
+// Start tags that belong in head, wherever they are found.
+fn h_head_start(es: Es&, name: i64, c: i64) -> bool {
+    if c == HT_BASE || c == HT_BASEFONT || c == HT_BGSOUND || c == HT_LINK || c == HT_META { h_void(es, name); return true; }
+    if c == HT_TITLE { h_raw(es, name, RAW_RCDATA); return true; }
+    if c == HT_NOSCRIPT {
+        if es.h.scripting { h_raw(es, name, RAW_TEXT); } else { return false; }
+        return true;
+    }
+    if c == HT_NOFRAMES || c == HT_STYLE { h_raw(es, name, RAW_TEXT); return true; }
+    if c == HT_SCRIPT { h_raw(es, name, RAW_SCRIPT); return true; }
+    if c == HT_TEMPLATE { h_template_start(es, name); return true; }
+    return false;
+}
+fn h_end_caption(es: Es&) -> bool {
+    if h_scope(es, HT_CAPTION, 3) < 0 { return false; }
+    h_implied(es, 0);
+    h_pop_until(es, HT_CAPTION);
+    h_fmt_clear(es);
+    es.h.mode = IM_TABLE;
+    return true;
+}
+fn h_end_colgroup(es: Es&) -> bool {
+    if h_top_code(es) != HT_COLGROUP { return false; }
+    h_pop(es);
+    es.h.mode = IM_TABLE;
+    return true;
+}
+fn h_end_section(es: Es&) -> bool {
+    if h_scope(es, HT_TBODY, 3) < 0 && h_scope(es, HT_THEAD, 3) < 0 && h_scope(es, HT_TFOOT, 3) < 0 { return false; }
+    h_clear_to(es, HT_TBODY, -1, -1);
+    h_pop(es);
+    es.h.mode = IM_TABLE;
+    return true;
+}
+fn h_end_row(es: Es&) -> bool {
+    if h_scope(es, HT_TR, 3) < 0 { return false; }
+    h_clear_to(es, HT_TR, -1, -1);
+    h_pop(es);
+    es.h.mode = IM_TBODY;
+    return true;
+}
+fn h_table_start(es: Es&, name: i64, c: i64) -> bool {
+    if c == HT_CAPTION { h_clear_to(es, HT_TABLE, -1, -1); es.hp_fmt.push(-1); h_insert(es, name); es.h.mode = IM_CAPTION; return false; }
+    if c == HT_COLGROUP { h_clear_to(es, HT_TABLE, -1, -1); h_insert(es, name); es.h.mode = IM_COLGROUP; return false; }
+    if c == HT_COL { return h_keep(es, atom(es, "colgroup"), IM_COLGROUP, HT_TABLE); }
+    if c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD { h_clear_to(es, HT_TABLE, -1, -1); h_insert(es, name); es.h.mode = IM_TBODY; return false; }
+    if c == HT_TD || c == HT_TH || c == HT_TR { return h_keep(es, A_TBODY, IM_TBODY, HT_TABLE); }
+    if c == HT_TABLE {
+        if h_scope(es, HT_TABLE, 3) < 0 { return false; }
+        h_pop_until(es, HT_TABLE);
+        h_reset_mode(es);
+        return true;
+    }
+    if c == HT_STYLE || c == HT_SCRIPT || c == HT_TEMPLATE { h_head_start(es, name, c); return false; }
+    if c == HT_INPUT {
+        let t = h_attr(es, A_TYPE);
+        if t >= 0 && str_is_nocase(es, t, "hidden") { h_void(es, name); return false; }
+    }
+    if c == HT_FORM {
+        let tpl = h_in_template(es);
+        if es.h.form >= 0 && !tpl { return false; }
+        let f = h_insert(es, name);
+        if !tpl { es.h.form = f; }
+        h_pop(es);
+        return false;
+    }
+    es.h.foster = true;
+    h_body_start(es, name, c);
+    es.h.foster = false;
+    return false;
+}
+fn h_body_start(es: Es&, name: i64, c: i64) {
+    if c == HT_HTML { h_html_again(es); return; }
+    if tag_has(c, TB_HEADY) { h_head_start(es, name, c); return; }
+    if c == HT_BODY {
+        if h_len(es) < 2 || node_code(es, es.hp_stack[es.h.base + 1]) != HT_BODY || h_has_template(es) { return; }
+        es.h.frameset_ok = false;
+        h_merge(es, es.hp_stack[es.h.base + 1]);
+        return;
+    }
+    if c == HT_FRAMESET {
+        if h_len(es) < 2 || node_code(es, es.hp_stack[es.h.base + 1]) != HT_BODY || !es.h.frameset_ok { return; }
+        node_detach(es, es.hp_stack[es.h.base + 1]);
+        es.hp_stack.resize(es.h.base + 1);
+        h_insert(es, name);
+        es.h.mode = IM_FRAMESET;
+        return;
+    }
+    if tag_has(c, TB_CLOSEP) { h_close_p(es); h_insert(es, name); return; }
+    if tag_has(c, TB_HEADING) {
+        h_close_p(es);
+        if tag_has(h_top_code(es), TB_HEADING) { h_pop(es); }
+        h_insert(es, name);
+        return;
+    }
+    match c {
+        HT_PRE, HT_LISTING => { h_close_p(es); h_insert(es, name); es.h.skip_nl = true; es.h.frameset_ok = false; return; },
+        HT_FORM => {
+            let tpl = h_in_template(es);
+            if es.h.form >= 0 && !tpl { return; }
+            h_close_p(es);
+            let f = h_insert(es, name);
+            if !tpl { es.h.form = f; }
+            return;
+        },
+        HT_LI, HT_DD, HT_DT => {
+            es.h.frameset_ok = false;
+            var i = es.hp_stack.len - 1;
+            while i >= es.h.base {
+                let k = node_code(es, es.hp_stack[i]);
+                if (c == HT_LI && k == HT_LI) || (c != HT_LI && (k == HT_DD || k == HT_DT)) {
+                    h_implied(es, k);
+                    h_pop_until(es, k);
                     break;
                 }
+                if h_special(es, es.hp_stack[i]) && k != HT_ADDRESS && k != HT_DIV && k != HT_P { break; }
+                i -= 1;
             }
-        }
-        if c == '&' && decode { hp.pos = html_entity(es, hp.pos, hp.end, hp.vb, false); continue; }
-        hp.vb.push(c);
-        hp.pos += 1;
+            h_close_p(es);
+            h_insert(es, name);
+            return;
+        },
+        HT_PLAINTEXT => { h_close_p(es); h_insert(es, name); es.h.raw = RAW_PLAIN; return; },
+        HT_BUTTON => {
+            if h_scope(es, HT_BUTTON, 0) >= 0 { h_implied(es, 0); h_pop_until(es, HT_BUTTON); }
+            h_reconstruct(es);
+            h_insert(es, name);
+            es.h.frameset_ok = false;
+            return;
+        },
+        HT_A => {
+            let at = h_fmt_tag(es, HT_A);
+            if at >= 0 {
+                let old = es.hp_fmt[at];
+                h_adoption(es, name, c);
+                let f = h_fmt_find(es, old);
+                if f >= 0 { h_fmt_remove(es, f); }
+                let k = h_on_stack(es, old);
+                if k >= 0 { h_unstack(es, k); }
+            }
+            h_reconstruct(es);
+            let n = h_insert(es, name);
+            h_fmt_push(es, n);
+            return;
+        },
+        HT_NOBR => {
+            h_reconstruct(es);
+            if h_scope(es, HT_NOBR, 0) >= 0 { h_adoption(es, name, c); h_reconstruct(es); }
+            let n = h_insert(es, name);
+            h_fmt_push(es, n);
+            return;
+        },
+        HT_APPLET, HT_MARQUEE, HT_OBJECT => { h_reconstruct(es); h_insert(es, name); es.hp_fmt.push(-1); es.h.frameset_ok = false; return; },
+        HT_TABLE => {
+            if !es.h.quirks { h_close_p(es); }
+            h_insert(es, name);
+            es.h.frameset_ok = false;
+            es.h.mode = IM_TABLE;
+            return;
+        },
+        HT_AREA, HT_BR, HT_EMBED, HT_IMG, HT_KEYGEN, HT_WBR => { h_reconstruct(es); h_void(es, name); es.h.frameset_ok = false; return; },
+        HT_INPUT => {
+            if h_scope(es, HT_SELECT, 0) >= 0 { h_pop_until(es, HT_SELECT); }
+            else if es.h.frag && es.h.ctx == A_SELECT && es.h.ctx_ns == 0 { return; }
+            h_reconstruct(es);
+            h_void(es, name);
+            let t = h_attr(es, A_TYPE);
+            if t < 0 || !str_is_nocase(es, t, "hidden") { es.h.frameset_ok = false; }
+            return;
+        },
+        HT_PARAM, HT_SOURCE, HT_TRACK => { h_void(es, name); return; },
+        HT_HR => {
+            h_close_p(es);
+            if h_scope(es, HT_SELECT, 0) >= 0 { h_implied(es, 0); }
+            h_void(es, name);
+            es.h.frameset_ok = false;
+            return;
+        },
+        HT_IMAGE => { h_body_start_img(es); return; },
+        HT_TEXTAREA => {
+            h_raw(es, name, RAW_RCDATA);
+            es.h.skip_nl = true;
+            es.h.frameset_ok = false;
+            return;
+        },
+        HT_XMP => { h_close_p(es); h_reconstruct(es); es.h.frameset_ok = false; h_raw(es, name, RAW_TEXT); return; },
+        HT_IFRAME => { es.h.frameset_ok = false; h_raw(es, name, RAW_TEXT); return; },
+        HT_NOEMBED => { h_raw(es, name, RAW_TEXT); return; },
+        HT_NOSCRIPT => {
+            if es.h.scripting { h_raw(es, name, RAW_TEXT); return; }
+            h_reconstruct(es);
+            h_insert(es, name);
+            return;
+        },
+        HT_SELECT => {
+            if h_scope(es, HT_SELECT, 0) >= 0 { h_pop_until(es, HT_SELECT); return; }
+            h_reconstruct(es);
+            h_insert(es, name);
+            es.h.frameset_ok = false;
+            return;
+        },
+        HT_OPTION => {
+            if h_scope(es, HT_SELECT, 0) >= 0 { h_implied(es, HT_OPTGROUP); }
+            else if h_top_code(es) == HT_OPTION { h_pop(es); }
+            h_reconstruct(es);
+            h_insert(es, name);
+            return;
+        },
+        HT_OPTGROUP => {
+            if h_scope(es, HT_SELECT, 0) >= 0 { h_implied(es, 0); }
+            else if h_top_code(es) == HT_OPTION { h_pop(es); }
+            h_reconstruct(es);
+            h_insert(es, name);
+            return;
+        },
+        HT_RB, HT_RTC => { if h_scope(es, HT_RUBY, 0) >= 0 { h_implied(es, 0); } h_insert(es, name); return; },
+        HT_RP, HT_RT => { if h_scope(es, HT_RUBY, 0) >= 0 { h_implied(es, HT_RTC); } h_insert(es, name); return; },
+        HT_MATH => { h_reconstruct(es); h_foreign_el(es, name, 2); return; },
+        HT_SVG => { h_reconstruct(es); h_foreign_el(es, name, 1); return; },
+        HT_CAPTION, HT_COL, HT_COLGROUP, HT_FRAME, HT_HEAD, HT_TBODY, HT_TD, HT_TFOOT, HT_TH, HT_THEAD, HT_TR => { return; },
+        _ => {},
     }
-    if hp.vb.len > 0 { hp_put_text(hp, es, true); }
-    hp.vb.clear();
-    hp.stack.resize(hp.stack.len - 1);
+    h_reconstruct(es);
+    let n = h_insert(es, name);
+    if tag_has(c, TB_FMT) { h_fmt_push(es, n); }
+}
+fn h_body_start_img(es: Es&) { h_reconstruct(es); h_void(es, A_IMG); es.h.frameset_ok = false; }
+
+fn h_end(es: Es&, name: i64) {
+    let c = tag_code(es, name);
+    if h_foreign(es, 2, c) { if !h_foreign_end(es, name, c) { return; } }
+    loop { if !h_end_in(es, es.h.mode, name, c) { return; } }
+}
+fn h_end_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
+    match m {
+        IM_INITIAL => { h_no_doctype(es); es.h.mode = IM_BEFORE_HTML; return true; },
+        IM_BEFORE_HTML => {
+            if c == HT_HEAD || c == HT_BODY || c == HT_HTML || c == HT_BR { return h_before_html(es); }
+            return false;
+        },
+        IM_BEFORE_HEAD => {
+            if c == HT_HEAD || c == HT_BODY || c == HT_HTML || c == HT_BR { return h_keep_attrs_head(es); }
+            return false;
+        },
+        IM_HEAD => {
+            if c == HT_HEAD { h_pop(es); es.h.mode = IM_AFTER_HEAD; return false; }
+            if c == HT_BODY || c == HT_HTML || c == HT_BR { h_pop(es); es.h.mode = IM_AFTER_HEAD; return true; }
+            if c == HT_TEMPLATE { h_template_end(es); }
+            return false;
+        },
+        IM_AFTER_HEAD => {
+            if c == HT_TEMPLATE { h_template_end(es); return false; }
+            if c == HT_BODY || c == HT_HTML || c == HT_BR { return h_keep_attrs_body(es); }
+            return false;
+        },
+        IM_BODY => { return h_body_end(es, name, c); },
+        IM_TEXT => {
+            let t = h_top(es);
+            h_pop(es);
+            es.h.mode = es.h.omode;
+            if c == HT_SCRIPT && !es.h.frag && node_root(es, t) == es.h.root { es.h.script = t; }
+            return false;
+        },
+        IM_TABLE => { return h_table_end(es, name, c); },
+        IM_CAPTION => {
+            if c == HT_CAPTION { h_end_caption(es); return false; }
+            if c == HT_TABLE { return h_end_caption(es); }
+            if c == HT_BODY || c == HT_COL || c == HT_COLGROUP || c == HT_HTML || c == HT_TBODY || c == HT_TD || c == HT_TFOOT || c == HT_TH || c == HT_THEAD || c == HT_TR { return false; }
+            return h_body_end(es, name, c);
+        },
+        IM_COLGROUP => {
+            if c == HT_COLGROUP { h_end_colgroup(es); return false; }
+            if c == HT_COL { return false; }
+            if c == HT_TEMPLATE { h_template_end(es); return false; }
+            return h_end_colgroup(es);
+        },
+        IM_TBODY => {
+            if c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD {
+                if h_scope(es, c, 3) < 0 { return false; }
+                h_end_section(es);
+                return false;
+            }
+            if c == HT_TABLE { return h_end_section(es); }
+            if c == HT_BODY || c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_HTML || c == HT_TD || c == HT_TH || c == HT_TR { return false; }
+            return h_table_end(es, name, c);
+        },
+        IM_ROW => {
+            if c == HT_TR { h_end_row(es); return false; }
+            if c == HT_TABLE { return h_end_row(es); }
+            if c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD {
+                if h_scope(es, c, 3) < 0 { return false; }
+                return h_end_row(es);
+            }
+            if c == HT_BODY || c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_HTML || c == HT_TD || c == HT_TH { return false; }
+            return h_table_end(es, name, c);
+        },
+        IM_CELL => {
+            if c == HT_TD || c == HT_TH {
+                if h_scope(es, c, 3) < 0 { return false; }
+                h_implied(es, 0);
+                h_pop_until(es, c);
+                h_fmt_clear(es);
+                es.h.mode = IM_ROW;
+                return false;
+            }
+            if c == HT_BODY || c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_HTML { return false; }
+            if c == HT_TABLE || c == HT_TBODY || c == HT_TFOOT || c == HT_THEAD || c == HT_TR {
+                if h_scope(es, c, 3) < 0 { return false; }
+                h_close_cell(es);
+                return true;
+            }
+            return h_body_end(es, name, c);
+        },
+        IM_TEMPLATE => { if c == HT_TEMPLATE { h_template_end(es); } return false; },
+        IM_AFTER_BODY => {
+            if c == HT_HTML { if !es.h.frag { es.h.mode = IM_AFTER_AFTER_BODY; } return false; }
+            es.h.mode = IM_BODY;
+            return true;
+        },
+        IM_FRAMESET => {
+            if c == HT_FRAMESET && h_len(es) > 1 {
+                h_pop(es);
+                if !es.h.frag && h_top_code(es) != HT_FRAMESET { es.h.mode = IM_AFTER_FRAMESET; }
+            }
+            return false;
+        },
+        IM_AFTER_FRAMESET => { if c == HT_HTML { es.h.mode = IM_AFTER_AFTER_FRAMESET; } return false; },
+        IM_AFTER_AFTER_BODY => { es.h.mode = IM_BODY; return true; },
+        _ => { return false; },
+    }
+    return false;
+}
+fn h_table_end(es: Es&, name: i64, c: i64) -> bool {
+    if c == HT_TABLE {
+        if h_scope(es, HT_TABLE, 3) < 0 { return false; }
+        h_pop_until(es, HT_TABLE);
+        h_reset_mode(es);
+        return false;
+    }
+    if c == HT_BODY || c == HT_CAPTION || c == HT_COL || c == HT_COLGROUP || c == HT_HTML || c == HT_TBODY || c == HT_TD || c == HT_TFOOT || c == HT_TH || c == HT_THEAD || c == HT_TR { return false; }
+    if c == HT_TEMPLATE { h_template_end(es); return false; }
+    es.h.foster = true;
+    h_body_end(es, name, c);
+    es.h.foster = false;
+    return false;
+}
+fn h_body_end(es: Es&, name: i64, c: i64) -> bool {
+    if c == HT_TEMPLATE { h_template_end(es); return false; }
+    if c == HT_BODY || c == HT_HTML {
+        if h_scope(es, HT_BODY, 0) < 0 { return false; }
+        es.h.mode = IM_AFTER_BODY;
+        return c == HT_HTML;
+    }
+    if tag_has(c, TB_ENDBLOCK) {
+        if h_scope(es, c, 0) < 0 { return false; }
+        h_implied(es, 0);
+        h_pop_until(es, c);
+        return false;
+    }
+    if c == HT_FORM {
+        if !h_in_template(es) {
+            let f = es.h.form;
+            es.h.form = -1;
+            if f < 0 { return false; }
+            let at = h_on_stack(es, f);
+            if at < 0 || h_scope_node(es, at) < 0 { return false; }
+            h_implied(es, 0);
+            let k = h_on_stack(es, f);
+            if k >= 0 { h_unstack(es, k); }
+            return false;
+        }
+        if h_scope(es, HT_FORM, 0) < 0 { return false; }
+        h_implied(es, 0);
+        h_pop_until(es, HT_FORM);
+        return false;
+    }
+    if c == HT_P {
+        if h_scope(es, HT_P, 2) < 0 { h_implied_el(es, A_P); }
+        h_close_p(es);
+        return false;
+    }
+    if c == HT_LI {
+        if h_scope(es, HT_LI, 1) < 0 { return false; }
+        h_implied(es, HT_LI);
+        h_pop_until(es, HT_LI);
+        return false;
+    }
+    if c == HT_DD || c == HT_DT {
+        if h_scope(es, c, 0) < 0 { return false; }
+        h_implied(es, c);
+        h_pop_until(es, c);
+        return false;
+    }
+    if tag_has(c, TB_HEADING) {
+        var found = false;
+        for k in HT_H1..HT_H6 + 1 { if h_scope(es, k, 0) >= 0 { found = true; } }
+        if !found { return false; }
+        h_implied(es, 0);
+        while h_len(es) > 1 {
+            let k = h_top_code(es);
+            h_pop(es);
+            if tag_has(k, TB_HEADING) { break; }
+        }
+        return false;
+    }
+    if tag_has(c, TB_FMT) { h_adoption(es, name, c); return false; }
+    if c == HT_APPLET || c == HT_MARQUEE || c == HT_OBJECT {
+        if h_scope(es, c, 0) < 0 { return false; }
+        h_implied(es, 0);
+        h_pop_until(es, c);
+        h_fmt_clear(es);
+        return false;
+    }
+    if c == HT_BR { es.hp_an.clear(); es.hp_av.clear(); h_body_start(es, A_BR, HT_BR); return false; }
+    h_any_end(es, name);
+    return false;
 }
 
-fn hp_end(hp: Hp&, es: Es&, name: i64) {
-    if name == A_HTML || name == A_BODY { return; }
-    if name == A_HEAD { if hp.doc && hp.phase == 1 { hp.stack.resize(1); hp.phase = 2; } return; }
-    if name == A_BR { hp.an.clear(); hp.av.clear(); hp_start(hp, es, A_BR); return; }
-    if hp_name_in(es, name, " h1 h2 h3 h4 h5 h6 ") {
-        var i = hp.stack.len - 1;
-        while i >= 0 {
-            let nm = es.nodes[hp.stack[i]].name;
-            if hp_name_in(es, nm, " h1 h2 h3 h4 h5 h6 ") { hp_pop_to(hp, es, i); return; }
-            if is_scope_barrier(es, nm) { return; }
-            i -= 1;
+// The pending text, es.hp_vb.
+fn h_chars(es: Es&) {
+    var at: i64 = 0;
+    let end = es.hp_vb.len;
+    if h_foreign(es, 1, 0) {
+        for i in end {
+            if es.hp_vb[i] == 0 { es.hp_vb[i] = 0xFFFD; }
+            else if !is_html_ws(es.hp_vb[i]) { es.h.frameset_ok = false; }
         }
+        h_text(es, 0, end);
         return;
     }
-    // A closed formatting element must not reopen.
-    var w = 0;
-    var dropped = false;
-    for i in hp.reopen.len {
-        let k = hp.reopen[hp.reopen.len - 1 - i];
-        if !dropped && es.nodes[k].name == name { dropped = true; w = hp.reopen.len - 1 - i; }
-    }
-    if dropped {
-        for i in w + 1..hp.reopen.len { hp.reopen[i - 1] = hp.reopen[i]; }
-        hp.reopen.resize(hp.reopen.len - 1);
-        if hp_in_scope(hp, es, name, false) < 0 { return; }
-    }
-    let tabley = hp_name_in(es, name, " table tbody thead tfoot tr td th caption ");
-    var i = hp.stack.len - 1;
-    while i >= 0 {
-        let nd = es.nodes[hp.stack[i]];
-        var nm = nd.name;
-        if nd.ns != 0 && nm != name {
-            // foreign names keep their case; compare folded
-            if svg_name(es, name) == nm { hp_pop_to(hp, es, i); return; }
+    while at < end {
+        let m = es.h.mode;
+        var w = at;
+        while w < end && is_html_ws(es.hp_vb[w]) { w += 1; }
+        match m {
+            IM_INITIAL, IM_BEFORE_HTML, IM_BEFORE_HEAD => {
+                at = w;
+                if at >= end { return; }
+                if m == IM_INITIAL { h_no_doctype(es); es.h.mode = IM_BEFORE_HTML; }
+                else if m == IM_BEFORE_HTML { h_before_html(es); }
+                else { h_keep_attrs_head(es); }
+            },
+            IM_HEAD => { h_text(es, at, w); at = w; if at < end { h_pop(es); es.h.mode = IM_AFTER_HEAD; } },
+            IM_AFTER_HEAD => { h_text(es, at, w); at = w; if at < end { h_keep_attrs_body(es); } },
+            IM_TEXT => { h_text(es, at, end); return; },
+            IM_TABLE, IM_TBODY, IM_ROW => {
+                let k = h_top_code(es);
+                if !tag_has(k, TB_TABLEY) && k != HT_TEMPLATE { h_body_chars(es, at); return; }
+                if w == end { h_text(es, at, end); return; }
+                es.h.foster = true;
+                h_body_chars(es, at);
+                es.h.foster = false;
+                return;
+            },
+            IM_COLGROUP => {
+                h_text(es, at, w);
+                at = w;
+                if at < end && !h_end_colgroup(es) { return; }
+            },
+            IM_AFTER_BODY, IM_AFTER_AFTER_BODY => {
+                if w < end { es.h.mode = IM_BODY; }
+                h_body_chars(es, at);
+                return;
+            },
+            IM_FRAMESET, IM_AFTER_FRAMESET, IM_AFTER_AFTER_FRAMESET => {
+                var k: i64 = at;
+                for i in at..end { if is_html_ws(es.hp_vb[i]) { es.hp_vb[k] = es.hp_vb[i]; k += 1; } }
+                h_text(es, at, k);
+                return;
+            },
+            _ => { h_body_chars(es, at); return; },
         }
-        if nm == name { hp_pop_to(hp, es, i); return; }
-        if nm == A_TEMPLATE || (!tabley && is_scope_barrier(es, nm)) { break; }
-        if tabley && nm == A_TABLE && name != A_TABLE { break; }
-        i -= 1;
-    }
-    if name == A_P {
-        hp.an.clear();
-        hp.av.clear();
-        let n = node_new(es, NK_ELEMENT, A_P);
-        hp_insert_point(hp, es, n, true);
     }
 }
-
-// Parse a tag at hp.pos ('<' consumed state: pos at the name). Fills nb/an/av.
-fn hp_tag(hp: Hp&, es: Es&) -> i64 {
-    hp.nb.clear();
-    hp.an.clear();
-    hp.av.clear();
-    hp.selfclose = false;
-    while hp.pos < hp.end {
-        let c: i64 = es.units[hp.pos];
-        if is_html_ws(c) || c == '>' || c == '/' { break; }
-        hp.nb.push(ascii_lower(c) as u16);
-        hp.pos += 1;
+fn h_body_chars(es: Es&, from: i64) {
+    var k = from;
+    for i in from..es.hp_vb.len {
+        let c = es.hp_vb[i] as i64;
+        if c == 0 { continue; }
+        if !is_html_ws(c) { es.h.frameset_ok = false; }
+        es.hp_vb[k] = es.hp_vb[i];
+        k += 1;
     }
-    let name = atom_units(es, hp.nb[..]);
+    if k == from { return; }
+    h_reconstruct(es);
+    h_text(es, from, k);
+}
+fn h_eof(es: Es&) {
     loop {
-        while hp.pos < hp.end && is_html_ws(es.units[hp.pos]) { hp.pos += 1; }
-        if hp.pos >= hp.end { return name; }
-        let c: i64 = es.units[hp.pos];
-        if c == '>' { hp.pos += 1; return name; }
-        if c == '/' { hp.pos += 1; hp.selfclose = hp.pos < hp.end && es.units[hp.pos] == '>'; continue; }
-        hp.nb.clear();
-        let first = hp.pos;
-        while hp.pos < hp.end {
-            let d: i64 = es.units[hp.pos];
-            if is_html_ws(d) || d == '>' || d == '/' || (d == '=' && hp.pos > first) { break; }
-            hp.nb.push(ascii_lower(d) as u16);
-            hp.pos += 1;
+        match es.h.mode {
+            IM_INITIAL => { h_no_doctype(es); es.h.mode = IM_BEFORE_HTML; },
+            IM_BEFORE_HTML => { h_before_html(es); },
+            IM_BEFORE_HEAD => { h_keep_attrs_head(es); },
+            IM_HEAD => { h_pop(es); es.h.mode = IM_AFTER_HEAD; },
+            IM_AFTER_HEAD => { h_keep_attrs_body(es); },
+            IM_TEXT => {
+                let t = h_top(es);
+                if t >= 0 && node_code(es, t) == HT_SCRIPT { es.nodes[t].state = es.nodes[t].state | NS_SCRIPT_DONE; }
+                h_pop(es);
+                es.h.mode = es.h.omode;
+            },
+            _ => {
+                if es.hp_tmodes.len <= es.h.tbase || !h_has_template(es) { break; }
+                h_pop_until(es, HT_TEMPLATE);
+                h_fmt_clear(es);
+                es.hp_tmodes.resize(es.hp_tmodes.len - 1);
+                h_reset_mode(es);
+            },
         }
-        let an = atom_units(es, hp.nb[..]);
-        while hp.pos < hp.end && is_html_ws(es.units[hp.pos]) { hp.pos += 1; }
-        hp.vb.clear();
-        if hp.pos < hp.end && es.units[hp.pos] == '=' {
-            hp.pos += 1;
-            while hp.pos < hp.end && is_html_ws(es.units[hp.pos]) { hp.pos += 1; }
-            if hp.pos < hp.end && (es.units[hp.pos] == '"' || es.units[hp.pos] == '\'') {
-                let q = es.units[hp.pos];
-                hp.pos += 1;
-                while hp.pos < hp.end && es.units[hp.pos] != q {
-                    if es.units[hp.pos] == '&' { hp.pos = html_entity(es, hp.pos, hp.end, hp.vb, true); continue; }
-                    hp.vb.push(es.units[hp.pos]);
-                    hp.pos += 1;
-                }
-                if hp.pos < hp.end { hp.pos += 1; }
-            } else {
-                while hp.pos < hp.end && !is_html_ws(es.units[hp.pos]) && es.units[hp.pos] != '>' {
-                    if es.units[hp.pos] == '&' { hp.pos = html_entity(es, hp.pos, hp.end, hp.vb, true); continue; }
-                    hp.vb.push(es.units[hp.pos]);
-                    hp.pos += 1;
-                }
+    }
+}
+fn h_comment(es: Es&, data: i64) {
+    let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
+    es.nodes[n].data = data;
+    let m = es.h.mode;
+    if m == IM_INITIAL || m == IM_BEFORE_HTML || m == IM_AFTER_AFTER_BODY || m == IM_AFTER_AFTER_FRAMESET { node_append(es, es.h.root, n); return; }
+    if m == IM_AFTER_BODY { node_append(es, es.hp_stack[es.h.base], n); return; }
+    h_put(es, n);
+}
+fn h_no_doctype(es: Es&) { if !es.h.frag { es.h.quirks = true; if es.h.root == es.doc { es.doc_quirks = true; } } }
+fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
+    if es.h.mode != IM_INITIAL { return; }
+    let n = node_new(es, NK_DOCTYPE, name);
+    es.nodes[n].data = pub;
+    es.nodes[n].value = sys;
+    node_append(es, es.h.root, n);
+    es.h.mode = IM_BEFORE_HTML;
+    var quirks = force || !str_eq_ascii(es, name, "html");
+    if pub >= 0 {
+        if str_is_nocase(es, pub, "-//W3O//DTD W3 HTML Strict 3.0//EN//") || str_is_nocase(es, pub, "-/W3C/DTD HTML 4.0 Transitional/EN") || str_is_nocase(es, pub, "HTML") { quirks = true; }
+        var at: i64 = 0;
+        for i in QUIRKY_DOCTYPES.len {
+            if QUIRKY_DOCTYPES[i] == '|' {
+                if str_starts_nocase(es, pub, QUIRKY_DOCTYPES[at..i]) { quirks = true; }
+                at = i + 1;
             }
         }
-        let val = atom_units(es, hp.vb[..]);
-        hp.an.push(an);
-        hp.av.push(val);
+        if sys < 0 && (str_starts_nocase(es, pub, "-//W3C//DTD HTML 4.01 Frameset//") || str_starts_nocase(es, pub, "-//W3C//DTD HTML 4.01 Transitional//")) { quirks = true; }
+    }
+    if sys >= 0 && str_is_nocase(es, sys, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd") { quirks = true; }
+    es.h.quirks = quirks;
+    if es.h.root == es.doc { es.doc_quirks = quirks; }
+}
+const QUIRKY_DOCTYPES: const u8[:] = "+//Silmaril//dtd html Pro v0r11 19970101//|-//AS//DTD HTML 3.0 asWedit + extensions//|-//AdvaSoft Ltd//DTD HTML 3.0 asWedit + extensions//|-//IETF//DTD HTML 2.0 Level 1//|-//IETF//DTD HTML 2.0 Level 2//|-//IETF//DTD HTML 2.0 Strict Level 1//|-//IETF//DTD HTML 2.0 Strict Level 2//|-//IETF//DTD HTML 2.0 Strict//|-//IETF//DTD HTML 2.0//|-//IETF//DTD HTML 2.1E//|-//IETF//DTD HTML 3.0//|-//IETF//DTD HTML 3.2 Final//|-//IETF//DTD HTML 3.2//|-//IETF//DTD HTML 3//|-//IETF//DTD HTML Level 0//|-//IETF//DTD HTML Level 1//|-//IETF//DTD HTML Level 2//|-//IETF//DTD HTML Level 3//|-//IETF//DTD HTML Strict Level 0//|-//IETF//DTD HTML Strict Level 1//|-//IETF//DTD HTML Strict Level 2//|-//IETF//DTD HTML Strict Level 3//|-//IETF//DTD HTML Strict//|-//IETF//DTD HTML//|-//Metrius//DTD Metrius Presentational//|-//Microsoft//DTD Internet Explorer 2.0 HTML Strict//|-//Microsoft//DTD Internet Explorer 2.0 HTML//|-//Microsoft//DTD Internet Explorer 2.0 Tables//|-//Microsoft//DTD Internet Explorer 3.0 HTML Strict//|-//Microsoft//DTD Internet Explorer 3.0 HTML//|-//Microsoft//DTD Internet Explorer 3.0 Tables//|-//Netscape Comm. Corp.//DTD HTML//|-//Netscape Comm. Corp.//DTD Strict HTML//|-//O'Reilly and Associates//DTD HTML 2.0//|-//O'Reilly and Associates//DTD HTML Extended 1.0//|-//O'Reilly and Associates//DTD HTML Extended Relaxed 1.0//|-//SQ//DTD HTML 2.0 HoTMetaL + extensions//|-//SoftQuad Software//DTD HoTMetaL PRO 6.0::19990601::extensions to HTML 4.0//|-//SoftQuad//DTD HoTMetaL PRO 4.0::19971010::extensions to HTML 4.0//|-//Spyglass//DTD HTML 2.0 Extended//|-//Sun Microsystems Corp.//DTD HotJava HTML//|-//Sun Microsystems Corp.//DTD HotJava Strict HTML//|-//W3C//DTD HTML 3 1995-03-24//|-//W3C//DTD HTML 3.2 Draft//|-//W3C//DTD HTML 3.2 Final//|-//W3C//DTD HTML 3.2//|-//W3C//DTD HTML 3.2S Draft//|-//W3C//DTD HTML 4.0 Frameset//|-//W3C//DTD HTML 4.0 Transitional//|-//W3C//DTD HTML Experimental 19960712//|-//W3C//DTD HTML Experimental 970421//|-//W3C//DTD W3 HTML//|-//W3O//DTD W3 HTML 3.0//|-//WebTechs//DTD Mozilla HTML 2.0//|-//WebTechs//DTD Mozilla HTML//|";
+
+// --------------------------------------------------------------- tokenizer
+// Reads the tag at es.h.pos (at its name) into hp_an and hp_av. Returns its
+// name, or -1 when the source ends inside it.
+fn h_tag(es: Es&) -> i64 {
+    es.hp_nb.clear();
+    es.hp_an.clear();
+    es.hp_av.clear();
+    es.h.selfclose = false;
+    let end = es.h.end;
+    var p = es.h.pos;
+    while p < end {
+        let c = es.units[p] as i64;
+        if is_html_ws(c) || c == '>' || c == '/' { break; }
+        if c == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(c) as u16); }
+        p += 1;
+    }
+    let name = atom_units(es, es.hp_nb[..]);
+    loop {
+        while p < end && (is_html_ws(es.units[p]) || es.units[p] == '/') {
+            es.h.selfclose = es.units[p] == '/' && p + 1 < end && es.units[p + 1] == '>';
+            p += 1;
+        }
+        if p >= end { es.h.pos = p; return -1; }
+        if es.units[p] == '>' { es.h.pos = p + 1; return name; }
+        es.hp_nb.clear();
+        let first = p;
+        while p < end {
+            let d = es.units[p] as i64;
+            if is_html_ws(d) || d == '>' || d == '/' || (d == '=' && p > first) { break; }
+            if d == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(d) as u16); }
+            p += 1;
+        }
+        let an = atom_units(es, es.hp_nb[..]);
+        while p < end && is_html_ws(es.units[p]) { p += 1; }
+        es.hp_vb.clear();
+        if p < end && es.units[p] == '=' {
+            p += 1;
+            while p < end && is_html_ws(es.units[p]) { p += 1; }
+            if p < end && (es.units[p] == '"' || es.units[p] == '\'') {
+                let q = es.units[p];
+                p += 1;
+                while p < end && es.units[p] != q { p = h_value_unit(es, p, end); }
+                if p < end { p += 1; } else { es.h.pos = p; return -1; }
+            } else {
+                while p < end && !is_html_ws(es.units[p]) && es.units[p] != '>' { p = h_value_unit(es, p, end); }
+            }
+        }
+        var dup = false;
+        for i in es.hp_an.len { if es.hp_an[i] == an { dup = true; } }
+        if dup { continue; }
+        let val = atom_units(es, es.hp_vb[..]);
+        es.hp_an.push(an);
+        es.hp_av.push(val);
     }
     return name;
 }
-
-// Parse the string `src` into `root`. `ctx` is the fragment context element
-// name, or -1 to build a full document.
-fn html_parse(es: Es&, src: i64, root: i64, ctx: i64) {
-    var hp = Hp {};
-    let s = es.strs[src];
-    hp.pos = s.start;
-    hp.end = s.start + s.len;
-    hp.root = root;
-    hp.ctx = ctx;
-    hp.doc = ctx < 0;
-    while hp.pos < hp.end {
-        let c: i64 = es.units[hp.pos];
-        if c == '<' && hp.pos + 1 < hp.end {
-            let d: i64 = es.units[hp.pos + 1];
-            if is_alpha_unit(d) {
-                hp.pos += 1;
-                let name = hp_tag(hp, es);
-                hp.vb.clear();
-                hp_start(hp, es, name);
-                continue;
-            }
-            if d == '/' && hp.pos + 2 < hp.end && is_alpha_unit(es.units[hp.pos + 2]) {
-                hp.pos += 2;
-                let name = hp_tag(hp, es);
-                hp.vb.clear();
-                hp_end(hp, es, name);
-                continue;
-            }
-            if d == '!' || d == '?' || d == '/' {
-                hp_markup_decl(hp, es);
-                continue;
-            }
-        }
-        // Text run.
-        hp.vb.clear();
-        if hp.skip_nl && c == '\n' { hp.pos += 1; }
-        hp.skip_nl = false;
-        while hp.pos < hp.end {
-            let t: i64 = es.units[hp.pos];
-            if t == '<' && hp.pos + 1 < hp.end {
-                let d: i64 = es.units[hp.pos + 1];
-                if is_alpha_unit(d) || d == '!' || d == '?' || d == '/' { break; }
-            }
-            if t == '&' { hp.pos = html_entity(es, hp.pos, hp.end, hp.vb, false); continue; }
-            if t == '\r' { if hp.pos + 1 >= hp.end || es.units[hp.pos + 1] != '\n' { hp.vb.push('\n'); } hp.pos += 1; continue; }
-            hp.vb.push(t as u16);
-            hp.pos += 1;
-        }
-        hp_text(hp, es);
-        hp.vb.clear();
-    }
-    if hp.doc { hp_ensure_body(hp, es); }
+fn h_value_unit(es: Es&, p: i64, end: i64) -> i64 {
+    let c = es.units[p];
+    if c == '&' { return html_entity(es, p, end, true); }
+    if c == 0 { es.hp_vb.push(0xFFFD); } else { es.hp_vb.push(c); }
+    return p + 1;
 }
-// Comments, doctypes and bogus comments at '<'.
-fn hp_markup_decl(hp: Hp&, es: Es&) {
-    var parent = hp.root;
-    if hp.stack.len > 0 { parent = hp_parent(hp, es); }
-    let p = hp.pos;
-    if p + 3 < hp.end && es.units[p + 1] == '!' && es.units[p + 2] == '-' && es.units[p + 3] == '-' {
+// Is the raw element's name at p, as a whole word?
+fn h_word(es: const Es&, p: i64, name: i64) -> bool {
+    let s = es.strs[name];
+    if p + s.len >= es.h.end { return false; }
+    for j in s.len { if ascii_lower(es.units[p + j] as i64) != es.units[s.start + j] as i64 { return false; } }
+    let c = es.units[p + s.len] as i64;
+    return is_html_ws(c) || c == '>' || c == '/';
+}
+// Where a raw text element's end tag starts, or -1.
+fn h_raw_end(es: const Es&) -> i64 {
+    var p = es.h.pos;
+    let end = es.h.end;
+    if es.h.raw == RAW_PLAIN || es.h.raw_name < 0 { return -1; }
+    var escaped: i64 = 0;
+    while p < end {
+        let c = es.units[p] as i64;
+        if c == '<' {
+            if escaped < 2 && p + 1 < end && es.units[p + 1] == '/' && h_word(es, p + 2, es.h.raw_name) { return p; }
+            if es.h.raw == RAW_SCRIPT {
+                if escaped == 0 && p + 3 < end && es.units[p + 1] == '!' && es.units[p + 2] == '-' && es.units[p + 3] == '-' {
+                    escaped = 1;
+                    p += 2; // the dashes may also end it
+                    continue;
+                }
+                if escaped == 1 && h_word(es, p + 1, es.h.raw_name) { escaped = 2; }
+                else if escaped == 2 && p + 1 < end && es.units[p + 1] == '/' && h_word(es, p + 2, es.h.raw_name) { escaped = 1; }
+            }
+        }
+        if escaped > 0 && c == '-' && p + 2 < end && es.units[p + 1] == '-' {
+            var q = p + 2;
+            while q < end && es.units[q] == '-' { q += 1; }
+            if q < end && es.units[q] == '>' { escaped = 0; p = q; }
+        }
+        p += 1;
+    }
+    return -1;
+}
+fn h_units_str(es: Es&, lo: i64, hi: i64) -> i64 {
+    let start = es.units.len;
+    for i in lo..hi { let c = es.units[i]; if c == 0 { es.units.push(0xFFFD); } else { es.units.push(c); } }
+    return str_from_tail(es, start);
+}
+// Comments, doctypes, CDATA and bogus comments, at '<'. False when the source
+// ends inside one.
+fn h_markup(es: Es&) -> bool {
+    let p = es.h.pos;
+    let end = es.h.end;
+    let d = es.units[p + 1] as i64;
+    if d == '!' && p + 3 < end && es.units[p + 2] == '-' && es.units[p + 3] == '-' {
         let st = p + 4;
         var q = st;
-        while q < hp.end && !(es.units[q] == '-' && q + 2 < hp.end && es.units[q + 1] == '-' && es.units[q + 2] == '>') { q += 1; }
-        if st < hp.end && es.units[st] == '>' { q = st - 2; }
-        var stop = q;
-        if stop < st { stop = st; }
-        let slice_start = es.units.len;
-        for i in st..stop { es.units.push(es.units[i]); }
-        let id = str_from_tail(es, slice_start);
-        let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
-        es.nodes[n].data = id;
-        node_append(es, parent, n);
-        hp.pos = min(q + 3, hp.end);
+        var after: i64 = -1;
+        if st < end && es.units[st] == '>' { after = st + 1; }
+        else if st + 1 < end && es.units[st] == '-' && es.units[st + 1] == '>' { after = st + 2; }
+        else {
+            while q < end {
+                if es.units[q] == '-' && q + 1 < end && es.units[q + 1] == '-' {
+                    if q + 2 < end && es.units[q + 2] == '>' { after = q + 3; break; }
+                    if q + 3 < end && es.units[q + 2] == '!' && es.units[q + 3] == '>' { after = q + 4; break; }
+                }
+                q += 1;
+            }
+        }
+        if after < 0 {
+            if !es.h.final { return false; }
+            // dashes at the end of the source are the start of "-->"
+            q = end;
+            if q - st >= 3 && es.units[q - 1] == '!' && es.units[q - 2] == '-' && es.units[q - 3] == '-' { q -= 3; }
+            else if q - st >= 2 && es.units[q - 1] == '-' && es.units[q - 2] == '-' { q -= 2; }
+            else if q - st >= 1 && es.units[q - 1] == '-' { q -= 1; }
+            after = end;
+        }
+        let t = h_units_str(es, st, q);
+        es.h.pos = after;
+        h_comment(es, t);
+        return true;
+    }
+    if d == '!' && h_ahead(es, p + 2, "doctype") { return h_doctype_tok(es); }
+    if d == '!' && p + 8 < end && es.units[p + 2] == '[' && es.units[p + 3] == 'C' && es.units[p + 4] == 'D' && es.units[p + 5] == 'A' && es.units[p + 6] == 'T' && es.units[p + 7] == 'A' && es.units[p + 8] == '[' {
+        var ns = es.h.ctx_ns;
+        if !(es.h.frag && h_len(es) == 1) { ns = 0; if h_len(es) > 0 { ns = es.nodes[h_top(es)].ns; } }
+        if ns != 0 {
+            var q = p + 9;
+            while q < end && !(es.units[q] == ']' && q + 2 < end && es.units[q + 1] == ']' && es.units[q + 2] == '>') { q += 1; }
+            if q >= end && !es.h.final { return false; }
+            es.hp_vb.clear();
+            for i in p + 9..q { es.hp_vb.push(es.units[i]); }
+            es.h.pos = min(q + 3, end);
+            h_chars(es);
+            return true;
+        }
+    }
+    // a bogus comment
+    var st = p + 2;
+    if d == '?' { st = p + 1; }
+    var q = st;
+    while q < end && es.units[q] != '>' { q += 1; }
+    if q >= end && !es.h.final { return false; }
+    if d == '?' {
+        // a processing instruction, if it starts like one
+        if q >= end { es.h.pos = end; if end - p > 2 && is_html_ws(es.units[p + 2]) { let t = h_units_str(es, st, q); h_comment(es, t); } return true; }
+        var k = p + 2;
+        while k < q && (is_alpha_unit(es.units[k]) || es.units[k] == '_' || (k > p + 2 && (is_digit_unit(es.units[k]) || es.units[k] == '-'))) { k += 1; }
+        if k > p + 2 && (k == q || es.units[k] == '?' || is_html_ws(es.units[k])) {
+            es.hp_nb.clear();
+            for i in p + 2..k { es.hp_nb.push(es.units[i]); }
+            let target = atom_units(es, es.hp_nb[..]);
+            var stop = q;
+            if es.units[q - 1] == '?' && q - 1 >= k { stop = q - 1; }
+            while k < stop && is_html_ws(es.units[k]) { k += 1; }
+            let text = h_units_str(es, k, stop);
+            es.h.pos = q + 1;
+            h_comment(es, text);
+            let pi = es.nodes.len - 1;
+            es.nodes[pi].kind = 7;
+            es.nodes[pi].name = target;
+            return true;
+        }
+    }
+    let t = h_units_str(es, st, q);
+    es.h.pos = min(q + 1, end);
+    h_comment(es, t);
+    return true;
+}
+fn h_ahead(es: const Es&, p: i64, w: const u8[:]) -> bool {
+    if p + w.len > es.h.end { return false; }
+    for i in w.len { if ascii_lower(es.units[p + i] as i64) != w[i] as i64 { return false; } }
+    return true;
+}
+fn h_doctype_tok(es: Es&) -> bool {
+    let end = es.h.end;
+    var p = es.h.pos + 9;
+    var close = p;
+    while close < end && es.units[close] != '>' { close += 1; }
+    if close >= end && !es.h.final { return false; }
+    var force = close >= end;
+    es.h.pos = min(close + 1, end);
+    while p < close && is_html_ws(es.units[p]) { p += 1; }
+    es.hp_nb.clear();
+    while p < close && !is_html_ws(es.units[p]) {
+        if es.units[p] == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(es.units[p] as i64) as u16); }
+        p += 1;
+    }
+    if es.hp_nb.len == 0 { force = true; }
+    let name = atom_units(es, es.hp_nb[..]);
+    while p < close && is_html_ws(es.units[p]) { p += 1; }
+    var pub: i64 = -1;
+    var sys: i64 = -1;
+    var system = h_ahead(es, p, "system");
+    if h_ahead(es, p, "public") {
+        p += 6;
+        while p < close && is_html_ws(es.units[p]) { p += 1; }
+        if p < close && (es.units[p] == '"' || es.units[p] == '\'') {
+            let q = es.units[p];
+            let st = p + 1;
+            p = st;
+            while p < close && es.units[p] != q { p += 1; }
+            if p >= close { force = true; }
+            pub = h_units_str(es, st, p);
+            p += 1;
+            system = true;
+        } else { force = true; }
+    } else if system { p += 6; }
+    else if p < close { force = true; }
+    if system {
+        while p < close && is_html_ws(es.units[p]) { p += 1; }
+        if p < close && (es.units[p] == '"' || es.units[p] == '\'') {
+            let q = es.units[p];
+            let st = p + 1;
+            p = st;
+            while p < close && es.units[p] != q { p += 1; }
+            if p >= close { force = true; }
+            sys = h_units_str(es, st, p);
+        } else if pub < 0 || p < close { force = true; }
+    }
+    h_doctype(es, name, pub, sys, force);
+    return true;
+}
+// A newline right after <pre> or <textarea> does not count.
+fn h_drop_nl(es: Es&) {
+    if !es.h.skip_nl || es.hp_vb.len == 0 { return; }
+    es.h.skip_nl = false;
+    if es.hp_vb[0] != 10 { return; }
+    for i in 1..es.hp_vb.len { es.hp_vb[i - 1] = es.hp_vb[i]; }
+    es.hp_vb.resize(es.hp_vb.len - 1);
+}
+// Parse es.h.pos..end. Returns the script to run before going on, or -1 when
+// the source is used up (all but an unfinished token, unless it is final).
+fn h_run(es: Es&) -> i64 {
+    while es.h.pos < es.h.end {
+        let p = es.h.pos;
+        let end = es.h.end;
+        if es.h.raw != RAW_NONE {
+            let q = h_raw_end(es);
+            if q < 0 && !es.h.final { return -1; }
+            var stop = q;
+            if q < 0 { stop = end; }
+            es.hp_vb.clear();
+            var i = p;
+            while i < stop {
+                let c = es.units[i];
+                if c == '&' && es.h.raw == RAW_RCDATA { i = html_entity(es, i, stop, false); continue; }
+                if c == 0 { es.hp_vb.push(0xFFFD); } else { es.hp_vb.push(c); }
+                i += 1;
+            }
+            h_drop_nl(es);
+            if es.hp_vb.len > 0 { if es.h.mode == IM_TEXT { h_text(es, 0, es.hp_vb.len); } else { h_chars(es); } }
+            es.h.pos = stop;
+            if q < 0 { break; }
+            es.h.raw = RAW_NONE;
+            continue;
+        }
+        let c = es.units[p] as i64;
+        if c == '<' {
+            if p + 1 >= end { if !es.h.final { return -1; } }
+            else {
+                let d = es.units[p + 1] as i64;
+                if is_alpha_unit(d) || (d == '/' && p + 2 < end && is_alpha_unit(es.units[p + 2])) {
+                    es.h.skip_nl = false;
+                    es.h.pos = p + 1;
+                    if d == '/' { es.h.pos = p + 2; }
+                    let name = h_tag(es);
+                    if name < 0 {
+                        if !es.h.final { es.h.pos = p; }
+                        return -1;
+                    }
+                    if d == '/' { h_end(es, name); } else { h_start(es, name); }
+                    if es.h.script >= 0 { let s = es.h.script; es.h.script = -1; return s; }
+                    continue;
+                }
+                if d == '!' || d == '?' || (d == '/' && p + 2 < end) {
+                    es.h.skip_nl = false;
+                    if d == '/' && es.units[p + 2] == '>' { es.h.pos = p + 3; continue; }
+                    if !h_markup(es) { return -1; }
+                    continue;
+                }
+                if d == '/' && !es.h.final { return -1; }
+            }
+        }
+        // A run of text.
+        es.hp_vb.clear();
+        var i = p;
+        while i < end {
+            let t = es.units[i] as i64;
+            if t == '<' {
+                if i + 1 >= end { if es.h.final { es.hp_vb.push('<'); i += 1; } break; }
+                let d = es.units[i + 1] as i64;
+                if is_alpha_unit(d) || d == '!' || d == '?' || (d == '/' && (i + 2 < end || !es.h.final)) { break; }
+            }
+            if t == '&' {
+                if !es.h.final {
+                    // an unfinished reference waits for the rest
+                    var k = i + 1;
+                    while k < end && (is_alpha_unit(es.units[k]) || is_digit_unit(es.units[k]) || es.units[k] == '#') { k += 1; }
+                    if k >= end { break; }
+                }
+                i = html_entity(es, i, end, false);
+                continue;
+            }
+            es.hp_vb.push(t as u16);
+            i += 1;
+        }
+        if i == p { return -1; }
+        es.h.pos = i;
+        h_drop_nl(es);
+        if es.hp_vb.len > 0 { h_chars(es); }
+    }
+    return -1;
+}
+// The source with its line ends made plain.
+fn h_source(es: Es&, src: i64) -> i64 {
+    let s = es.strs[src];
+    var any = false;
+    for i in s.len { if es.units[s.start + i] == 13 { any = true; break; } }
+    if !any { return src; }
+    let start = es.units.len;
+    for i in s.len {
+        let c = es.units[s.start + i];
+        if c != 13 { es.units.push(c); continue; }
+        if i + 1 >= s.len || es.units[s.start + i + 1] != 10 { es.units.push(10); }
+    }
+    return str_from_tail(es, start);
+}
+fn h_begin(es: Es&, root: i64) {
+    es.h = Hs { base: es.hp_stack.len, fbase: es.hp_fmt.len, tbase: es.hp_tmodes.len, root: root };
+    es.h.scripting = es.hp_scripting;
+}
+// Start parsing a document; html_feed supplies the source.
+fn html_open(es: Es&, root: i64) {
+    h_begin(es, root);
+    es.h.frag = false;
+}
+// Parse more of the open document: `src`, the end of it if final.
+fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
+    let t = h_source(es, src);
+    let s = es.strs[t];
+    es.h.pos = s.start;
+    es.h.end = s.start + s.len;
+    es.h.final = final;
+    let r = h_run(es);
+    return r;
+}
+fn h_close(es: Es&) {
+    es.hp_stack.resize(es.h.base);
+    es.hp_fmt.resize(es.h.fbase);
+    es.hp_tmodes.resize(es.h.tbase);
+}
+// Parse the string `src` into `root` in one go. `ctx` is the fragment context
+// element's name in namespace `ns`, or -1 to build a full document.
+fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool) {
+    let saved = es.h;
+    h_begin(es, root);
+    let t = h_source(es, src);
+    let s = es.strs[t];
+    es.h.pos = s.start;
+    es.h.end = s.start + s.len;
+    es.h.final = true;
+    es.h.frag = true;
+    if ctx < 0 {
+        es.h.frag = false;
+        loop { if h_run(es) < 0 { break; } }
+        h_eof(es);
+        es.hp_seen.clear();
+        h_close(es);
+        es.h = saved;
         return;
     }
-    var q = p + 2;
-    let st = q;
-    while q < hp.end && es.units[q] != '>' { q += 1; }
-    if es.units[p + 1] == '!' && q - st >= 7 && ascii_lower(es.units[st]) == 'd' && ascii_lower(es.units[st + 1]) == 'o' {
-        if hp.doc && hp.html < 0 {
-            let n = node_new(es, NK_DOCTYPE, A_HTML);
-            node_append(es, hp.root, n);
-        }
-    } else if q > st {
-        let slice_start = es.units.len;
-        for i in st..q { es.units.push(es.units[i]); }
-        let id = str_from_tail(es, slice_start);
-        let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
-        es.nodes[n].data = id;
-        node_append(es, parent, n);
+    es.h.quirks = quirks;
+    es.h.ctx = ctx;
+    es.h.ctx_ns = ns;
+    let c = tag_code(es, ctx);
+    let top = h_new(es, A_HTML, 0);
+    es.hp_stack.push(top);
+    if ns == 0 {
+        if c == HT_TITLE || c == HT_TEXTAREA { es.h.raw = RAW_RCDATA; }
+        else if c == HT_STYLE || c == HT_XMP || c == HT_IFRAME || c == HT_NOEMBED || c == HT_NOFRAMES || (c == HT_NOSCRIPT && es.h.scripting) { es.h.raw = RAW_TEXT; }
+        else if c == HT_SCRIPT { es.h.raw = RAW_SCRIPT; }
+        else if c == HT_PLAINTEXT { es.h.raw = RAW_PLAIN; }
+        if c == HT_TEMPLATE { es.hp_tmodes.push(IM_TEMPLATE); }
+        if c == HT_FORM { es.h.form = top; }
+    } else if ns == 1 { es.h.ctx_point = c == HT_FOREIGNOBJECT || c == HT_DESC || c == HT_TITLE; }
+    else { es.h.ctx_math = c == HT_MI || c == HT_MO || c == HT_MN || c == HT_MS || c == HT_MTEXT; }
+    h_reset_mode(es);
+    if es.h.raw != RAW_NONE { es.h.mode = IM_BODY; }
+    h_run(es);
+    h_eof(es);
+    var k = es.nodes[top].first;
+    while k >= 0 {
+        let nx = es.nodes[k].next;
+        node_detach(es, k);
+        node_append(es, root, k);
+        k = nx;
     }
-    hp.pos = min(q + 1, hp.end);
+    h_close(es);
+    es.h = saved;
 }

@@ -252,7 +252,15 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
     es.nodes[id].value = src.value;
     es.nodes[id].state = src.state & ~NS_SCRIPT_DONE;
     var a = src.attr;
-    while a >= 0 { attr_set(es, id, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
+    while a >= 0 {
+        attr_set(es, id, es.attrs[a].name, es.attrs[a].val);
+        if es.attrs[a].ns != 0 || es.attrs[a].local >= 0 {
+            let at = attr_find(es, id, es.attrs[a].name);
+            es.attrs[at].ns = es.attrs[a].ns;
+            es.attrs[at].local = es.attrs[a].local;
+        }
+        a = es.attrs[a].next;
+    }
     if deep {
         var c = src.first;
         while c >= 0 {

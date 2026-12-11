@@ -231,7 +231,24 @@ const NS_SELECTED: i64 = 4;
 const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
-struct DAttr { name: i64, val: i64, next: i64 = -1 }
+// ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
+struct DAttr { name: i64, val: i64, next: i64 = -1, ns: i64 = 0, local: i64 = -1 }
+// An HTML parse under way (ks_html).
+struct Hs {
+    base: i64 = 0, fbase: i64 = 0, tbase: i64 = 0, // its parts of hp_stack, hp_fmt and hp_tmodes
+    root: i64 = -1,
+    pos: i64 = 0, end: i64 = 0,   // the source left, in es.units
+    final: bool = false,          // no more source follows
+    frag: bool = false,
+    ctx: i64 = -1, ctx_ns: i64 = 0, ctx_point: bool = false, ctx_math: bool = false, // a fragment's context element
+    mode: i64 = 0, omode: i64 = 0,
+    head: i64 = -1, form: i64 = -1,
+    frameset_ok: bool = true, foster: bool = false,
+    selfclose: bool = false, skip_nl: bool = false,
+    raw: i64 = 0, raw_name: i64 = -1,
+    quirks: bool = false, scripting: bool = true,
+    script: i64 = -1,             // a script ended: it runs before the rest
+}
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
@@ -400,8 +417,23 @@ root struct Es {
     sel: i64[>..] = [],
     sel_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
     sel_out: i64[>..] = [],
+    h: Hs = Hs {},
     hp_stack: i64[>..] = [],
-    hp_reopen: i64[>..] = [],
+    hp_fmt: i64[>..] = [],
+    hp_tmodes: i64[>..] = [],
+    hp_seen: i64[>..] = [],
+    hp_nb: u16[>..] = [],
+    hp_vb: u16[>..] = [],
+    hp_an: i64[>..] = [],
+    hp_av: i64[>..] = [],
+    hp_scripting: bool = true,
+    hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1,
+    doc_quirks: bool = true,
+    tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
+    svg_attrs: dictionary<i64, i64> = dictionary<i64, i64> {},
+    ents: dictionary<i64, i64> = dictionary<i64, i64> {},
+    ents_ready: bool = false,
     hooks: i64 = -1,       // prelude hook object
     wall_ms: f64 = 1767225600000.0,
     // page

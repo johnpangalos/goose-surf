@@ -20,7 +20,7 @@ const loadFrame = (n, url, html) => {
 };
 // A frame element became connected, or its source changed.
 K.frameChanged = n => {
-  if (K.parsing || !$.connected(n) || $.root(n) === null) return;
+  if (!$.connected(n) || $.root(n) === null) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   let url = 'about:blank';
   try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
@@ -100,7 +100,6 @@ K.workerEvent = m => {
 };
 // This global is a worker's.
 K.enterWorker = o => {
-  K.parsing = false;
   const name = o.worker.name;
   for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Worker', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen']) delete G[k];
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];

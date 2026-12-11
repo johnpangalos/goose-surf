@@ -1,0 +1,72 @@
+// Runs the web-platform-tests upstream Kitesurf curates, with upstream's own
+// runner, and compares the result with what upstream records for itself.
+//   node test/wpt-suite.mjs [--list] [path prefix or substring...]
+// WPT_SRC is a web-platform-tests checkout at upstream's revision, KITESURF_SRC
+// an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const wpt = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
+const upstream = process.env.KITESURF_SRC ?? '/tmp/ks-upstream/repo';
+const json = path => JSON.parse(readFileSync(path, 'utf8'));
+const here = name => fileURLToPath(new URL(name, import.meta.url));
+const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const flag = name => process.argv.includes(name);
+const sample = +(process.env.SAMPLE ?? 1), lanes = +(process.env.WORKERS ?? 10);
+const expectations = json(join(upstream, 'tests/wpt-expectations.json'));
+const theirs = t => expectations[t]?.expected ?? 'PASS';
+const tests = json(join(upstream, 'tests/wpt-tests.json'))
+  .filter(t => !words.length || words.some(w => (w.startsWith('/') ? t.startsWith(w) : t.includes(w))))
+  .filter(t => !flag('--passing') || theirs(t) === 'PASS')
+  .filter((t, i) => i % sample === 0);
+// The order spreads slow neighbours over the lanes and is the same every time.
+const spread = tests.map((t, i) => [(i * 7919) % 10007, t]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
+const out = mkdtempSync(join(tmpdir(), 'ks-wpt-'));
+writeFileSync(join(out, 'tests.json'), JSON.stringify(spread));
+// Every result is measured, so what upstream fails must not shorten a test.
+writeFileSync(join(out, 'expectations.json'), '{}');
+
+const up = () => fetch('http://127.0.0.1:8000/resources/testharness.js').then(r => r.ok, () => false);
+let server;
+if (!(await up())) {
+  writeFileSync(join(out, 'config.json'), JSON.stringify({ check_subdomains: false, server_host: '127.0.0.1', bind_address: true, ports: { http: [8000, 8001], https: [8443, 8444], ws: [8002], wss: [8445] } }));
+  server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
+  for (let i = 0; i < 300 && !(await up()); i++) await new Promise(f => setTimeout(f, 200));
+}
+const hosts = [], endpoints = [];
+for (let i = 0; i < Math.min(lanes, spread.length); i++) {
+  const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], { stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'], env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
+  hosts.push(host);
+  endpoints.push('--ws', /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0]);
+}
+const report = join(out, 'report.json');
+const run = spawn(process.execPath, [join(upstream, 'scripts/wpt-exec.mjs'), ...endpoints, '-j', String(hosts.length), '--tests-file', join(out, 'tests.json'), '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
+  ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], { stdio: ['ignore', flag('--verbose') ? 'inherit' : 'ignore', 'inherit'] });
+await new Promise(f => run.once('exit', f));
+for (const h of hosts) h.kill();
+if (server) process.kill(-server.pid);
+
+const raw = json(report);
+const rows = Array.isArray(raw) ? raw : raw.results;
+const results = {}, groups = {};
+let both = 0, missing = [], extra = 0, neither = 0;
+for (const r of rows) {
+  const id = r.testPath ?? r.test ?? r.path;
+  const failed = (r.subtests ?? []).filter(s => s.status !== 'PASS');
+  results[id] = { actual: r.actual, theirs: theirs(id), reason: r.reason ?? r.harness?.message ?? null, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
+  const g = (groups[id.split('/').slice(1, id.startsWith('/css/') || id.startsWith('/html/') || id.startsWith('/dom/') ? 3 : 2).join('/')] ??= [0, 0]);
+  if (theirs(id) === 'PASS') { g[1]++; if (r.actual === 'PASS') { both++; g[0]++; } else missing.push(id); } else r.actual === 'PASS' ? extra++ : neither++;
+}
+missing.sort();
+if (flag('--list') || words.length) for (const id of missing) {
+  const r = results[id];
+  console.log(`MISSING ${id} ${r.actual}${r.reason ? ' ' + String(r.reason).slice(0, 200) : ''}`);
+  for (const f of r.failed.slice(0, words.length ? 8 : 2)) console.log(`        ${f[1]} ${f[0].slice(0, 100)}: ${String(f[2]).slice(0, 200)}`);
+}
+if (flag('--groups')) for (const [g, [a, b]] of Object.entries(groups).sort((x, y) => (y[1][1] - y[1][0]) - (x[1][1] - x[1][0]))) if (b > a) console.log(`${String(b - a).padStart(6)} missing of ${String(b).padStart(5)}  ${g}`);
+writeFileSync(process.env.RESULTS ?? '/tmp/ks-wpt-results.json', JSON.stringify(results, null, 1));
+console.log(`${both + missing.length} tests pass upstream: ${both} pass here too, ${missing.length} do not. ${extra} more pass only here; ${neither} fail in both.`);
+process.exit(missing.length ? 1 : 0);
