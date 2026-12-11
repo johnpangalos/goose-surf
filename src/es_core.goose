@@ -106,7 +106,10 @@ struct Str {
     atom: i64 = -1,     // interned twin, -1 unknown
     index: i64 = -2,    // array index value, -1 none, -2 unknown
     chain: i64 = -1,    // next atom with the same hash bucket
+    room: i64 = -1,     // where it can grow, -1 nowhere
 }
+// Units from lo0 to hi0 that a string being added to grows into; lo..hi are taken.
+struct Room { lo0: i64, lo: i64, hi: i64, hi0: i64 }
 
 struct Sym { desc: i64 = -1, registered: bool = false }
 
@@ -438,7 +441,7 @@ struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, real
 
 root struct Es {
     units: u16[>..] = [],
-    strs: Str[>..] = [],
+    strs: Str[>..] = [], rooms: Room[>..] = [],
     atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
@@ -1168,10 +1171,43 @@ fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
         es.strs.push(Str { start: start, len: sa.len + sb.len });
         return id;
     }
-    let start = es.units.len;
-    for i in sa.len { es.units.push(es.units[sa.start + i]); }
-    for i in sb.len { es.units.push(es.units[sb.start + i]); }
-    return str_from_tail(es, start);
+    let n = sa.len + sb.len;
+    if n < 64 {
+        let start = es.units.len;
+        for i in sa.len { es.units.push(es.units[sa.start + i]); }
+        for i in sb.len { es.units.push(es.units[sb.start + i]); }
+        return str_from_tail(es, start);
+    }
+    // One that keeps being added to has room on that side for as much again,
+    // and shares what it has with what it becomes.
+    if sa.room >= 0 {
+        let r = es.rooms[sa.room];
+        if r.hi == sa.start + sa.len && r.hi + sb.len <= r.hi0 {
+            for i in sb.len { es.units[r.hi + i] = es.units[sb.start + i]; }
+            es.rooms[sa.room].hi = r.hi + sb.len;
+            es.strs.push(Str { start: sa.start, len: n, room: sa.room });
+            return es.strs.len - 1;
+        }
+    }
+    if sb.room >= 0 {
+        let r = es.rooms[sb.room];
+        if r.lo == sb.start && r.lo - sa.len >= r.lo0 {
+            for i in sa.len { es.units[r.lo - sa.len + i] = es.units[sa.start + i]; }
+            es.rooms[sb.room].lo = r.lo - sa.len;
+            es.strs.push(Str { start: r.lo - sa.len, len: n, room: sb.room });
+            return es.strs.len - 1;
+        }
+    }
+    let lo0 = es.units.len;
+    let before = if sb.len > sa.len { n } else { 0 };
+    let after = if sb.len > sa.len { 0 } else { n };
+    let lo = lo0 + before;
+    es.units.resize(lo + n + after, 0);
+    for i in sa.len { es.units[lo + i] = es.units[sa.start + i]; }
+    for i in sb.len { es.units[lo + sa.len + i] = es.units[sb.start + i]; }
+    es.rooms.push(Room { lo0: lo0, lo: lo, hi: lo + n, hi0: lo + n + after });
+    es.strs.push(Str { start: lo, len: n, room: es.rooms.len - 1 });
+    return es.strs.len - 1;
 }
 
 // Interning: atoms are canonical string IDs used as property keys.
