@@ -584,3 +584,9 @@ compares initial and changed content/border-box measurements, padding-only
 changes, unchanged sizes, hide/show, unobserve and disconnect in a trusted
 local fixture. Delivery is driven by the engine's own idle deadlines, not
 an extra CDP command. No network host or observer conformance claim.
+
+`node test-engine-focus-visible.mjs <playwright-package> <chrome-headless-shell>`
+compares keyboard and pointer focus, keyboard use on an already focused box,
+programmatic transfers and mouse focus on a text field. It checks matching
+elements and every RGB pixel of a solid author outline in nine trusted
+local states at device scale 1, not native outlines or all focus heuristics.

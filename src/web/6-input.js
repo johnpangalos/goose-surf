@@ -411,7 +411,13 @@ let spaced = null;
 // Whether the page kept the last key that went down from being typed.
 let held = false;
 K.key = p => {
-  if (!/^(Shift|Control|Alt|Meta)$/.test(p.key)) K.keyed = true;
+  if ((p.type === 'rawKeyDown' || p.type === 'keyDown') &&
+      !(p.modifiers & 7) && !/^(Shift|Control|Alt|Meta)$/.test(p.key)) {
+    K.keyed = true;
+    // A keyboard action can reveal the existing focus without moving it.
+    const focused = $.focus();
+    if (focused && !$.matches(focused, ':focus-visible')) $.focus(focused, true);
+  }
   const init = keyInit(p);
   if (p.type === 'char') { if (p.text && !held) charKey(p, p.text); return; }
   if (p.type === 'keyUp') {

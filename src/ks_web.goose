@@ -847,7 +847,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, n), true;
     }
     if id == 1435 {
-        if a1.k == VK_BOOL { es.focus_seen = a1.n != 0.0; }
+        if a1.k == VK_BOOL { es.focus_seen = truthy(es, a1); }
         if a0.k == VK_NULL { es.focus = -1; dom_touch(es); }
         else if a0.k == VK_OBJ { es.focus = node_of(es, a0); dom_touch(es); }
         if es.focus >= 0 && !node_connected(es, es.focus) { es.focus = -1; }
