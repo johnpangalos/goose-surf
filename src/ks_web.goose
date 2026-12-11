@@ -282,6 +282,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setData", 1411);
     web_fn(es, o, "insert", 1412);
     web_fn(es, o, "tryAppend", 1579);
+    web_fn(es, o, "tryElement", 1581);
+    web_fn(es, o, "tryAppendMany", 1582);
+    web_fn(es, o, "tryInitialText", 1583);
     web_fn(es, o, "remove", 1413);
     web_fn(es, o, "attr", 1414);
     web_fn(es, o, "setAttr", 1415);
@@ -521,7 +524,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
 // Ordinary append without removal or JS insertion steps. The caller
 // excludes registration-dependent hooks, observers and tracked ranges.
 // Fail before touching the tree so insertNode can perform full validation.
-fn try_append(es: Es&, parent: i64, child: i64) -> bool {
+fn can_append(es: Es&, parent: i64, child: i64) -> bool {
     if parent < 0 || child < 0 || es.nodes[child].parent >= 0 { return false; }
     let pk = es.nodes[parent].kind;
     let ck = es.nodes[child].kind;
@@ -549,14 +552,46 @@ fn try_append(es: Es&, parent: i64, child: i64) -> bool {
             n = node_next(es, n, child);
         }
     }
-    if ck == NK_FRAGMENT {
-        if es.nodes[child].host >= 0 { return false; }
+    return ck != NK_FRAGMENT || es.nodes[child].host < 0;
+}
+fn try_append(es: Es&, parent: i64, child: i64) -> bool {
+    if !can_append(es, parent, child) { return false; }
+    if es.nodes[child].kind == NK_FRAGMENT {
         while es.nodes[child].first >= 0 {
             let c = es.nodes[child].first;
             node_detach(es, c);
             node_append(es, parent, c);
         }
     } else { node_append(es, parent, child); }
+    return true;
+}
+// The list is the prelude's fresh rest array. Validate the entire batch
+// before inserting anything. Repeated nodes, moves and fragments require
+// the ordinary temporary DocumentFragment and its adoption semantics.
+fn append_many(es: Es&, parent: i64, list: Val) -> bool {
+    if es.realms.len != 1 || list.k != VK_OBJ || es.objs[list.r].cls != OC_ARRAY { return false; }
+    let n = es.objs[list.r].el_len;
+    if n < 1 || n > 32 { return false; }
+    var kids: i64[32] = [0; 32];
+    for i in n {
+        let c = node_of(es, el_get(es, list.r, i));
+        if c < 0 || es.nodes[c].kind == NK_FRAGMENT || !can_append(es, parent, c) { return false; }
+        for j in i { if kids[j] == c { return false; } }
+        kids[i] = c;
+    }
+    for i in n { node_append(es, parent, kids[i]); }
+    return true;
+}
+// A subset of valid HTML names which need no case conversion. Leave
+// non-ASCII names, invalid names and custom elements to the prelude.
+fn ordinary_tag(es: const Es&, name: i64) -> bool {
+    let s = str_units(es, name);
+    if s.len == 0 { return false; }
+    for i in s.len {
+        let c = s[i];
+        if c >= 'a' && c <= 'z' { continue; }
+        if i == 0 || c < '0' || c > '9' { return false; }
+    }
     return true;
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
@@ -576,6 +611,27 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if face < 0 { return v_bool(false), true; }
         es.web_fonts[a0.n as! i64].face = face;
         fonts_changed(es);
+        return v_bool(true), true;
+    }
+    if id == 1581 {
+        if a0.k != VK_STR || !ordinary_tag(es, a0.r) { return v_null(), true; }
+        let name = intern(es, a0.r);
+        return v_node(es, node_new(es, NK_ELEMENT, name)), true;
+    }
+    if id == 1582 {
+        return v_bool(append_many(es, node_of(es, a0), arg(es, ab, argc, 1))), true;
+    }
+    if id == 1583 {
+        // No JS wrapper is needed until someone observes the new node.
+        let parent = node_of(es, a0);
+        let text = arg(es, ab, argc, 1);
+        if parent < 0 || es.realms.len != 1 || text.k != VK_STR ||
+            es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].parent >= 0 ||
+            es.nodes[parent].first >= 0 { return v_bool(false), true; }
+        if es.strs[text.r].len > 0 {
+            let child = text_new(es, text.r);
+            node_append(es, parent, child);
+        }
         return v_bool(true), true;
     }
     if id == 1579 {

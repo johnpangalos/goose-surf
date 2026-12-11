@@ -83,6 +83,33 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.domConstruction = async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const parent = document.createElement('section');
+    const a = document.createElement('h2'), b = document.createElement('span');
+    a.textContent = 'A';
+    b.textContent = 'B';
+    parent.append(a, b);
+    const text = a.firstChild;
+    const initial = [parent.innerHTML, text instanceof Text, text.parentNode === a,
+                     a instanceof HTMLHeadingElement, b instanceof HTMLSpanElement];
+    const c = document.createElement('B'), d = document.createElement('i');
+    parent.append(c, d, c);
+    const order = Array.from(parent.children, el => el.localName);
+    const e = document.createElement('em');
+    let during;
+    parent.append(e, {toString() { during = e.parentNode === null; return '!'; }});
+    a.textContent = 'changed';
+    const observer = new MutationObserver(() => {});
+    observer.observe(parent, { childList: true });
+    parent.append(document.createElement('small'), document.createElement('sup'));
+    const records = observer.takeRecords();
+    return [initial, order, during, text.parentNode === null, parent.textContent,
+            records.length, records[0].addedNodes.length];
+  });
+  assert.deepEqual(result, [['<h2>A</h2><span>B</span>', true, true, true, true],
+    ['h2', 'span', 'i', 'b'], true, true, 'changedB!', 1, 2]);
+};
 T.compression = async ({ page }) => {
   const raw = Buffer.from(Array.from({length: 4096}, (_, i) => (i * 13 + (i >> 5)) & 255));
   for (const [format, pack, unpack] of [

@@ -180,6 +180,10 @@ class Document extends Node {
   createElement(n, o) {
     need(1, arguments, "'createElement' on 'Document'");
     n = str(n);
+    if (o === undefined && this === G.document && !K.mainXML && !customs.size) {
+      const element = $.tryElement(n);
+      if (element) return element;
+    }
     if (!/^[a-z][a-z0-9-]*$/.test(n)) { if (!okElementName(n)) badChar(`Failed to execute 'createElement' on 'Document': The tag name provided ('${n}') is not a valid name.`); }
     if (plainDoc(this)) return makeElement(this, lc(n), o);
     const html = this.contentType === 'application/xhtml+xml';

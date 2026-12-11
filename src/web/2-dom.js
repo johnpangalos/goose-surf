@@ -80,8 +80,9 @@ const mayInsert = (parent, node, child, replacing) => {
   }
 };
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
-const simpleAppend = (parent, node) => !observers.length && !K.shadows && !K.docs &&
-  !ranges.length && !iterators.length && !customs.size && $.tryAppend(parent, node);
+const simpleTree = () => !observers.length && !K.shadows && !K.docs &&
+  !ranges.length && !iterators.length && !customs.size;
+const simpleAppend = (parent, node) => simpleTree() && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
   if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
@@ -204,6 +205,7 @@ class Node extends EventTarget {
   set textContent(v) {
     const k = $.kind(this);
     v = v === null || v === undefined ? '' : str(v);
+    if (k === 1 && simpleTree() && $.tryInitialText(this, v)) return;
     if (k === 1 || k === 11) replaceAll(this, v === '' ? null : textIn(docOf(this), v));
     else this.nodeValue = v;
   }
@@ -384,7 +386,10 @@ const ParentNode = {
   get lastElementChild() { return prevElement($.last(this)); },
   get childElementCount() { return $.kids(this, true).length; },
   prepend(...a) { insertNode(this, toFragment(this, a), $.first(this)); },
-  append(...a) { insertNode(this, toFragment(this, a), null); },
+  append(...a) {
+    if (simpleTree() && $.tryAppendMany(this, a)) return;
+    insertNode(this, toFragment(this, a), null);
+  },
   replaceChildren(...a) { const f = toFragment(this, a); mayInsert(this, f, null, false); replaceAll(this, f); },
   moveBefore(n, ref) {
     isNode(n, 'moveBefore'); ref = isNodeOrNull(ref, 'moveBefore', 2);
