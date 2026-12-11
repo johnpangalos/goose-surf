@@ -3,6 +3,7 @@
 import ks_canvas;
 import ks_svg;
 import ks_color;
+import ks_filter;
 
 // A gradient: k 0 linear, 1 radial, 2 conic. A linear one is at
 // (u - x) * dx + (v - y) * dy; a radial one has radii dx and dy, a conic one
@@ -1421,6 +1422,10 @@ fn filter_reach(es: Es&, st: i64, prop: i64) -> f64 {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
         if str_eq_ascii(es, t.s, "blur") { r += filter_px(es, st, t) * 3.0; }
+        else if str_eq_ascii(es, t.s, "url") && es.flt.n >= 0 {
+            let f = svg_ref(es, es.flt.n, t.lo, t.hi);
+            if f >= 0 && svg_is(es, f, "filter") { let o = fx_region(es, f); let m = es.flt; r += min(500.0, max(0.0, max(max(m.bx - o.x, m.by - o.y), max(o.x + o.w - m.bx - m.bw, o.y + o.h - m.by - m.bh)))); }
+        }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, b, c = shadow_of(es, st, t); r += max(abs_f(x), abs_f(y)) + b * 3.0; let _c = c; }
     }
     es.vt.resize(mark);
@@ -1460,8 +1465,9 @@ fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
-        if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
-        else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
+        if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = svg_ref(es, es.flt.n, t.lo, t.hi); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
+        else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
+        else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); if s_says_current(es, sv(es, st, prop).s) { es.flt.hot = true; } drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
         else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[k] as f64; es.la[k] = (o * a + 0.5) as! u8; } }
         else if str_eq_ascii(es, t.s, "brightness") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 0.0); }
         else if str_eq_ascii(es, t.s, "contrast") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 127.5 - 127.5 * a); }
@@ -1547,6 +1553,7 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     if opacity <= 0.0 { return; }
     let x0, y0, x1, y1 = items_bounds(es, lo, hi, q.tf);
     if x1 <= x0 || y1 <= y0 { return; }
+    flt_of(es, b, lo, hi);
     let reach = filter_reach(es, st, X_FILTER);
     let more = ceil_f(reach * es.p_s) as! i64;
     let dx = max(0 - more, floor(dev_x(es, x0 - reach)) as! i64);
@@ -1557,6 +1564,7 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     backdrop(es, b);
     let v = layer_open(es, dx, dy, w, h);
     paint_range(es, lo, hi);
+    flt_of(es, b, lo, hi);
     filter_layer(es, st, X_FILTER, w, h);
     let base = es.cv_cov.len;
     if clip_cover(es, b, w, h) { cover_layer(es, base, w * h); }
@@ -1565,6 +1573,16 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     if more > 0 { set_clip(es, q.clip); }
     layer_onto(es, dx, dy, w, h, opacity, blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)));
     es.cm_on = false;
+}
+// A filter is of box b.
+fn flt_of(es: Es&, b: i64, lo: i64, hi: i64) {
+    let q = es.boxes[b];
+    var x0 = q.ax; var y0 = q.ay; var x1 = q.ax + q.w; var y1 = q.ay + q.h;
+    if sv(es, q.st, X_FILTER).k == CV_STR {
+        let a0, b0, a1, b1 = some_bounds(es, lo, hi, q.tf, b);
+        x0 = min(x0, a0); y0 = min(y0, b0); x1 = max(x1, a1); y1 = max(y1, b1);
+    }
+    es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: x0 - q.ax, by: y0 - q.ay, bw: x1 - x0, bh: y1 - y0, vw: es.vw, vh: es.vh };
 }
 // What is behind box b, through its backdrop-filter.
 fn backdrop(es: Es&, b: i64) {

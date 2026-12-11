@@ -376,6 +376,10 @@ struct TEdge { w: f64 = 0.0, kind: i64 = -1, color: i64 = 0, rank: i64 = 0, shut
 struct TCol { lo: f64 = 0.0, hi: f64 = 0.0, pct: f64 = 0.0, fixed: bool = false, w: f64 = 0.0, pos: f64 = 0.0, over: f64 = 0.0 }
 // The part of a picture that tiles are of.
 struct Cut { on: bool = false, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, iw: f64 = 0.0, ih: f64 = 0.0 }
+// What a filter's of: an element (or -1), from its units to the layer's pixels, its box and the view it's in.
+struct Flt { n: i64 = -1, kx: f64 = 1.0, ky: f64 = 1.0, tx: f64 = 0.0, ty: f64 = 0.0, bx: f64 = 0.0, by: f64 = 0.0, bw: f64 = 0.0, bh: f64 = 0.0, vw: f64 = 0.0, vh: f64 = 0.0, hot: bool = false }
+// A picture in a filter: in es.fx from at, in linear colours or not, and where it shows.
+struct FxR { name: i64, at: i64, lin: bool, hot: bool = false, x0: i64, y0: i64, x1: i64, y1: i64 }
 struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
@@ -726,6 +730,7 @@ root struct Es {
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],
+    flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},
     subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
     tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],

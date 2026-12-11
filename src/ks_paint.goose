@@ -1591,12 +1591,21 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
 // What items lo..hi of the display list cover, in the coordinates of
 // transform ti.
 fn items_bounds(es: Es&, lo: i64, hi: i64, ti: i64) -> f64, f64, f64, f64 {
+    let x0, y0, x1, y1 = some_bounds(es, lo, hi, ti, -1);
+    return x0, y0, x1, y1;
+}
+// The same of box b (unless -1) and only such boxes in it as are painted apart, by their edges.
+fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64 {
     // what the items cover, in their own coordinates
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     for i in lo..hi {
         let d = es.dl[i];
         if d.k == 3 { continue; }
-        if d.k == 4 && sv(es, es.boxes[d.box].st, X_FILTER).k != CV_STR { continue; }
+        if b >= 0 {
+            let c = es.boxes[d.box];
+            if d.k == 2 || d.box != b && c.tf == ti && s_kw(es, c.st, X_POSITION) == W_STATIC && sv(es, c.st, X_TRANSFORM).k != CV_STR { continue; }
+        }
+        else if d.k == 4 && sv(es, es.boxes[d.box].st, X_FILTER).k != CV_STR { continue; }
         var q = es.boxes[d.box];
         var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
         if d.k == 2 { let f = es.frags[d.f]; q = es.boxes[f.box]; r = Rect { x: q.ax + f.x, y: q.ay + f.y, w: f.w, h: f.h }; }
@@ -1610,8 +1619,9 @@ fn items_bounds(es: Es&, lo: i64, hi: i64, ti: i64) -> f64, f64, f64, f64 {
             es.tforms[k].parent = up;
             k = up;
         }
-        var edge = 4.0;
-        if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR || d.k == 4 { edge = 150.0; }
+        var edge = if b >= 0 { 0.0 } else { 4.0 };
+        if b >= 0 { }
+        else if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR || d.k == 4 { edge = 150.0; }
         x0 = min(x0, r.x - edge); y0 = min(y0, r.y - edge); x1 = max(x1, r.x + r.w + edge); y1 = max(y1, r.y + r.h + edge);
     }
     return x0, y0, x1, y1;
