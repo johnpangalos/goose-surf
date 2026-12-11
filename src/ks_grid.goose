@@ -932,6 +932,25 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT)); }
     let total = es.gt_total;
+    var hangs = false;
+    for i in gm..ge { let g = es.gi[i]; if !es.boxes[g.box].anon && s_pct(es, es.boxes[g.box].st, X_HEIGHT) && grid_known(es, s, g, rgap) < 0.0 { hangs = true; } }
+    if hangs {
+        // the rows are known now, and with them how wide those items are
+        for k in rt..rt + s.nr { let h = es.gt[k].base; es.gt[k].mink = GK_PX; es.gt[k].maxk = GK_PX; es.gt[k].minv = h; es.gt[k].maxv = h; }
+        grid_measure(es, s, false, cgap, rgap);
+        track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
+        let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
+        for i in gm..ge {
+            let g = es.gi[i];
+            let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
+            box_edges(es, g.box, aw);
+            let ih = es.ih;
+            es.ih = grid_known(es, s, g, rgap);
+            let w = grid_item_width(es, b, g.box, aw);
+            es.ih = ih;
+            if abs_f(w - es.boxes[g.box].w) > 0.001 { lay(es, g.box, w, -1.0, grid_known(es, s, g, rgap)); }
+        }
+    }
     for i in gm..ge {
         let g = es.gi[i];
         let ac_ = t0 + g.c + g.cs - 1;
@@ -959,7 +978,13 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.boxes[g.box].known = 1;
         } else if !x.anon && (s_pct(es, x.st, X_HEIGHT) || s_pct(es, x.st, X_MIN_HEIGHT) || s_pct(es, x.st, X_MAX_HEIGHT)) {
             var w = x.w;
-            if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) && !s_auto(es, x.st, X_HEIGHT) {
+            if x.kind == BX_REPL && s_auto(es, x.st, X_HEIGHT) && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {
+                let ih = es.ih;
+                es.ih = ah;
+                w = grid_item_width(es, b, g.box, aw);
+                es.ih = ih;
+            }
+            else if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) && !s_auto(es, x.st, X_HEIGHT) {
                 let h = clamp_h(es, g.box, height_prop(es, g.box, X_HEIGHT, ah), ah);
                 let r = aspect_of(es, g.box);
                 if r > 0.0 && h >= 0.0 { if border_sized(es, g.box) && x.kind != BX_REPL { w = h * r; } else { w = max(0.0, h - vedge(es, g.box)) * r + hedge(es, g.box); } w = clamp_w(es, g.box, w, aw); }

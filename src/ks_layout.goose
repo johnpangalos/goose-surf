@@ -761,7 +761,12 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     // with a ratio but no size of its own, an svg takes the width there is
     if r > 0.0 && cbw >= 0.0 && es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 { return max(0.0, cbw - es.boxes[b].ml - es.boxes[b].mr); }
     let nw, nh = natural_size(es, b);
-    let _h = nh;
+    if r > 0.0 && nh > 0.0 && h < 0.0 {
+        // limits on its height tell on its width
+        let ve = vedge(es, b);
+        let lim = clamp_h(es, b, nh + ve, es.ih);
+        if abs_f(lim - nh - ve) > 0.001 { return max(0.0, lim - ve) * r + hedge(es, b); }
+    }
     return nw + hedge(es, b);
 }
 fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
@@ -783,7 +788,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     let e = hedge(es, b);
     var fixed = width_prop(es, b, X_WIDTH, -1.0);
     if fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
-    if fixed >= 0.0 { lo = fixed; hi = fixed; }
+    if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) { lo = e; } }
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;

@@ -119,7 +119,8 @@ export const imageSize = (bytes, type) => {
     const tag = /<svg\b[^>]*>/.exec(b.toString('utf8', 0, 4096))?.[0] ?? '';
     const size = k => Number(new RegExp(`\\s${k}\\s*=\\s*["']?([\\d.]+)`).exec(tag)?.[1]);
     const box = /viewBox\s*=\s*["']([^"']+)/.exec(tag)?.[1].trim().split(/[\s,]+/).map(Number);
-    return [size('width') || box?.[2] || 300, size('height') || box?.[3] || 150];
+    const w = size('width'), h = size('height'), r = box?.[2] / box?.[3] || 0;
+    return [w || (h && r ? h * r : box?.[2] || 300), h || (w && r ? w / r : box?.[3] || 150)];
   }
   return [0, 0];
 };

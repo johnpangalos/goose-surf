@@ -389,7 +389,8 @@ const sizeOfSVG = s => {
   const t = (/<svg\b[^>]*>/.exec((s || '').slice(0, 4096)) || [])[0];
   if (!t) return null;
   const size = k => Number((new RegExp(`\\s${k}\\s*=\\s*["']?([\\d.]+)`).exec(t) || [])[1]) || 0, box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
-  return [size('width') || box[2] || 300, size('height') || box[3] || 150];
+  const w = size('width'), h = size('height'), r = box[2] / box[3] || 0;
+  return [w || (h && r ? h * r : box[2] || 300), h || (w && r ? w / r : box[3] || 150)];
 };
 // The root of an SVG image.
 const drawings = new Map();

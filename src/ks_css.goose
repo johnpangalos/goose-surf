@@ -1253,6 +1253,9 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         var st = lo;
         var i = lo;
         var got: i64 = 0;
+        // an omitted line repeats a name, and is auto otherwise
+        var rest = cv_kw(W_AUTO);
+        var over = rest; // of the columns
         loop {
             if i >= hi || es.units[i] as i64 == '/' {
                 var a = st;
@@ -1268,6 +1271,8 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
                 else if part == 2 { p = X_GRID_ROW_END; }
                 else if part == 3 { p = X_GRID_COLUMN_END; }
                 css_push(es, p, v, imp);
+                if part < 2 && line_name(es, v.s) { if part == 0 { rest = v; over = v; } else { over = v; } }
+                else if part == 1 { over = cv_kw(W_AUTO); }
                 got = part;
                 part += 1;
                 st = i + 1;
@@ -1275,19 +1280,27 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
             if i >= hi { break; }
             i += 1;
         }
-        // an omitted line repeats a name, and is auto otherwise
-        var rest = cv_kw(W_AUTO);
-        if n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s != W_SPAN { let t = es.vt[m]; if t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); rest = cv_kw(a); } }
         if code == SH_GCOL && got == 0 { css_push(es, X_GRID_COLUMN_END, rest, imp); }
         if code == SH_GROW && got == 0 { css_push(es, X_GRID_ROW_END, rest, imp); }
         if code == SH_GAREA {
             if got < 1 { css_push(es, X_GRID_COLUMN_START, rest, imp); }
             if got < 2 { css_push(es, X_GRID_ROW_END, rest, imp); }
-            if got < 3 { css_push(es, X_GRID_COLUMN_END, rest, imp); }
+            if got < 3 { css_push(es, X_GRID_COLUMN_END, over, imp); }
         }
         return;
     }
     if code == SH_GTEMPLATE || code == SH_GRID { css_grid(es, code == SH_GRID, m, n, lo, hi, imp); }
+}
+// Is text that is a grid line nothing but a name?
+fn line_name(es: const Es&, s: i64) -> bool {
+    let a = es.strs[s].start;
+    let b = a + es.strs[s].len;
+    if a >= b { return false; }
+    for i in a..b { if is_css_space(es.units[i] as i64) || es.units[i] as i64 == '(' { return false; } }
+    let c = es.units[a] as i64;
+    if c >= '0' && c <= '9' || c == '+' { return false; }
+    if (c == '-' || c == '.') && a + 1 < b { let d = es.units[a + 1] as i64; if d >= '0' && d <= '9' || d == '.' { return false; } }
+    return !str_eq_ascii(es, s, "auto") && !str_eq_ascii(es, s, "span");
 }
 // grid and grid-template.
 fn css_grid(es: Es&, all: bool, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {

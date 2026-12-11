@@ -334,7 +334,7 @@ const get = (el, name, pe, plain) => {
   if (plain && p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   if (plain && raw === 'currentcolor') return raw;
-  if (!(TEXTUAL.has(p) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\(\d/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
+  if (!(TEXTUAL.has(p) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\(\d/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);
   return finish(el, p, v === null ? raw : v, pe);
 };
