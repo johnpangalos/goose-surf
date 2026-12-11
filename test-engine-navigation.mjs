@@ -9,6 +9,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // observed and compared to expected values; this test cannot load a URL.
 const root = fileURLToPath(new URL('.', import.meta.url));
 const assets = join(root, 'out/assets');
+// Compare the actual rendered target position across alignment modes, including
+// a signed margin, start clamping, and a zero-margin control.
+const alignments = [
+  ['start', '2em', 20], ['center', '2em', -5], ['end', '2em', -30],
+  ['start', '-14px', -14], ['start', '900px', 172], ['start', '0px', 0]
+];
+const align = (block, margin) => `(() => {
+  const target=document.getElementById('target');
+  scrollTo(0,0);
+  target.style.scrollMarginTop=${JSON.stringify(margin)};
+  target.scrollIntoView({block:${JSON.stringify(block)}});
+  return target.getBoundingClientRect().top;
+})()`;
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -17,7 +31,7 @@ const docs = new Map([
     body{background:#e8c0a0;margin:0} a{display:block;width:120px;height:24px}
     </style><a id=stay href="../next.html?mode=demo">Stay</a>
     <a id=next href="../next.html?mode=demo">Next</a>
-    <a id=jump href="#target">Jump</a><div id=target style="margin-top:100px;height:120px">Target</div>
+    <a id=jump href="#target">Jump</a><div id=target style="margin-top:100px;height:120px;font-size:10px;scroll-margin-top:2em">Target</div>
     <script>window.clicks=0;document.getElementById('stay').addEventListener('click',e=>{
       clicks++; e.preventDefault();
     });</script>`],
@@ -111,6 +125,8 @@ try{
   assert.notDeepEqual(hashPixels,preJump,'Fragment scroll must change painted output');
   const hashScroll=await eval_('scrollY');
   assert(hashScroll>8);
+  assert.equal(await eval_("document.getElementById('target').getBoundingClientRect().top"),20,
+    'Fragment must honor the 2em top scroll margin');
   await eval_('history.back()');
   assert.deepEqual(await eval_('[location.href,scrollY]'),[first,8]);
   assert.deepEqual(await screenshot(),preJump,'Back restores the original scroll and paint');
@@ -127,6 +143,8 @@ try{
   await commit(first,4);
   assert.deepEqual(await state(),a);
   assert.deepEqual(await screenshot(),firstPixels);
+  for (const [block,margin,top] of alignments)
+    assert.equal(await eval_(align(block,margin)),top,block+' '+margin);
   engine.stdin.end();
   assert.deepEqual(await exited,{code:0,signal:null});
   assert.equal(stderr,'');
@@ -160,6 +178,7 @@ if (packageDir || chromePath) {
     await page.waitForURL(first+'#target');
     const hashScroll=await page.evaluate(()=>scrollY);
     assert(hashScroll>8);
+    assert.equal(await page.locator('#target').evaluate(e=>e.getBoundingClientRect().top),20);
     await page.goBack();
     await page.waitForFunction(()=>scrollY===8);
     await page.goForward();
@@ -172,6 +191,8 @@ if (packageDir || chromePath) {
     await page.goBack();
     assert.equal(await page.evaluate(()=>history.scrollRestoration),'manual');
     assert.equal(await page.evaluate(()=>scrollY),hashScroll);
+    for (const [block,margin,top] of alignments)
+      assert.equal(await page.evaluate(align(block,margin)),top,block+' '+margin);
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS top scroll margins and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
