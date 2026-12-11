@@ -526,3 +526,11 @@ to compare HTML fragment and XML trees through the engine's inherited
 pipes. The fixture checks structure, namespaces, attributes and text,
 not the browser-specific shape of XML error diagnostics. No network host
 or external fixtures are involved.
+
+`node test-engine-frames.mjs <playwright-package> <chrome-headless-shell>`
+compares a local iframe's initial blank document, two srcdoc commits,
+parent/child DOM and global access, stable window identity, and removal
+against Chromium. The frame handshake is driven directly through pipes.
+The engine still shares some JavaScript built-ins across same-origin
+documents (the fixture observes shared Array constructor identity).
+This is not a test of frame rendering, cross-origin isolation, or networking.
