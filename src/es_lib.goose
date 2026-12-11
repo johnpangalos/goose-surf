@@ -747,6 +747,11 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
     }
     let p = own(es, o, key);
     if p >= 0 {
+        if (es.props[p].flags & PF_ACCESSOR) != 0 && !has_value && !has_w {
+            // a generic descriptor keeps the accessor, changing only its flags
+            es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
+            return true;
+        }
         if (es.props[p].flags & PF_ACCESSOR) != 0 {
             es.props[p].getter = -1;
             es.props[p].setter = -1;

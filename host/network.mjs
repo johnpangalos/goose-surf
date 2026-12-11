@@ -279,7 +279,7 @@ export class PageNetwork {
           return refuse(hop, why);
         };
         if (kind !== 'document' && mode === 'no-cors' && crossOrigin && keptFrom(get('cross-origin-resource-policy'), origin, hop)) return barred('the response\'s Cross-Origin-Resource-Policy keeps it.');
-        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && /^\s*nosniff\s*$/i.test(get('x-content-type-options').split(',')[0]) && !(kind === 'stylesheet' ? /^text\/css\b/i : /^\s*(text|application)\/(x-)?(java|ecma|live|j)script\b/i).test(get('content-type'))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
+        if ((kind === 'script' || kind === 'worker' || kind === 'stylesheet') && response.status < 400 && !(response.status >= 300 && get('location')) && /^\s*nosniff\s*$/i.test(get('x-content-type-options').split(',')[0]) && !(kind === 'stylesheet' ? /^text\/css\b/i : /^\s*(text|application)\/(x-)?(java|ecma|live|j)script\b/i).test(get('content-type'))) return barred('its MIME type isn\'t one for that, and sniffing is off.');
         // A cross-origin response is readable only with the server's leave.
         if (script && tainted && mode !== 'no-cors') {
           const allow = get('access-control-allow-origin').trim(), include = credentials === 'include';
