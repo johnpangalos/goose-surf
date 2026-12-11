@@ -306,7 +306,7 @@ fn set_choice(es: Es&, t: VTok) -> VTok {
 fn pic_of(es: Es&, t0: VTok) -> Pic {
     var t = t0;
     if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set")) { t = set_choice(es, t); }
-    if t.t == VT_FUNC && is_gradient(es, t.s) { return Pic { k: 3 }; }
+    if t.t == VT_FUNC && (is_gradient(es, t.s) || str_eq_ascii(es, t.s, "image")) { return Pic { k: 3 }; }
     if t.t != VT_STR && !(t.t == VT_FUNC && str_eq_ascii(es, t.s, "url")) { return Pic { k: 0 }; }
     let i = css_img(es, t.lo, t.hi);
     let c = es.cssi[i];

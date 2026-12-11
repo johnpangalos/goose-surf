@@ -593,6 +593,7 @@ root struct Es {
     doc_sy: f64 = 0.0,
     doc_w: f64 = 0.0,
     doc_h: f64 = 0.0,
+    rect_flat: bool = false, // rectangles come as they are before transforms
     rect_out: f64[>..] = [],
     tforms: TForm[>..] = [],
     cur_tf: i64 = -1,
@@ -709,6 +710,11 @@ root struct Es {
     gcache: dictionary<i64, i64> = dictionary<i64, i64> {},
     gimgs: GImg[>..] = [],
     gcov: u8[>..] = [],
+    sh_on: bool = false,   // glyphs go to sh_buf, for a shadow
+    sh_x: i64 = 0, sh_y: i64 = 0, sh_w: i64 = 0, sh_h: i64 = 0,
+    sh_buf: f64[>..] = [],
+    sh_tmp: f64[>..] = [],
+    gaps: f64[>..] = [],   // where an underline makes room for letters, in pairs
     gstops: GStop[>..] = [],
     fb: u8[>..] = [],
     fb_held: u8[>..] = [],    // framebuffers under the layer being painted

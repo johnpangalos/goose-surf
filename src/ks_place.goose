@@ -181,6 +181,7 @@ fn tf_bounds(es: const Es&, i: i64, x: f64, y: f64, w: f64, h: f64) -> Rect {
 // Rectangles pushed to es.rect_out since mark belong to box b: show them
 // where its transforms put them.
 fn rects_out(es: Es&, b: i64, mark: i64) {
+    if es.rect_flat { return; }
     let i = es.boxes[b].tf;
     if i < 0 { return; }
     var k = mark;
@@ -1426,7 +1427,7 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     }
     let a = intern(es, name);
     let id = dict_or(es.css_ids, a, -1);
-    if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL { return W_NONE; }
+    if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL && !has_ascii_end(es, pe, "marker") { return W_NONE; }
     if id >= 0 { return resolved(es, n, st, id, ps); }
     if str_eq_ascii(es, a, "margin") { return join_sides(es, n, st, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, ps); }
     if str_eq_ascii(es, a, "padding") { return join_sides(es, n, st, X_PADDING_TOP, X_PADDING_RIGHT, X_PADDING_BOTTOM, X_PADDING_LEFT, ps); }
@@ -1773,12 +1774,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         layout_update(es);
         let o = array_new(es);
         let b = es.nodes[n].box;
-        if n == scroll_node(es) {
+        if n == scroll_node(es) && a1.k != VK_BOOL {
             el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
             el_push(es, o, v_num(es.doc_w)); el_push(es, o, v_num(es.doc_h)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.doc_sx));
             return v_obj(o), true;
         }
-        if b < 0 || es.boxes[b].kind == BX_INLINE { for i in 8 { el_push(es, o, v_int(0)); } return v_obj(o), true; }
+        es.rect_flat = true;
+        let flat = node_rect(es, n);
+        es.rect_flat = false;
+        let fw = snap(flat.x + flat.w) - snap(flat.x);
+        let fh = snap(flat.y + flat.h) - snap(flat.y);
+        if b < 0 || es.boxes[b].kind == BX_INLINE { for i in 8 { el_push(es, o, v_int(0)); } el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh)); return v_obj(o), true; }
         let x = es.boxes[b];
         let cw = x.w - x.bl - x.br;
         let ch = x.h - x.bt - x.bb;
@@ -1788,6 +1794,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = visible_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
         el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
+        el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         return v_obj(o), true;
     }
     if id == 1454 { return v_bool(scroll_set(es, n, a1.n, a2.n)), true; }

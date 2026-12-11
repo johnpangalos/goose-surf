@@ -429,6 +429,17 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         let m = es.gimgs[gi];
         let gx = (ix as! i64) + m.left;
         let gy = by - m.top;
+        if es.sh_on {
+            for yy in m.h { for xx in m.w {
+                let bx = gx + xx - es.sh_x;
+                let bb = gy + yy - es.sh_y;
+                if bx < 0 || bb < 0 || bx >= es.sh_w || bb >= es.sh_h { continue; }
+                let cov = (es.gcov[m.at + yy * m.w + xx] as f64) / 255.0;
+                let k = bb * es.sh_w + bx;
+                es.sh_buf[k] = max(es.sh_buf[k], cov);
+            } }
+            continue;
+        }
         for yy in max(0, es.cy0 - gy)..min(m.h, es.cy1 - gy) {
             for xx in max(0, es.cx0 - gx)..min(m.w, es.cx1 - gx) {
                 let cov = es.gcov[m.at + yy * m.w + xx];
@@ -899,6 +910,32 @@ fn draw_marker(es: Es&, b: i64) {
     let y = q.ay + base;
     set_clip(es, q.clip);
     let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
+    let iv = sv(es, q.st, X_LIST_STYLE_IMAGE);
+    if iv.k == CV_STR {
+        let mark = es.vt.len;
+        let t = es.strs[iv.s];
+        css_tokens(es, t.start, t.start + t.len);
+        if es.vt.len > mark {
+            let tok = es.vt[mark];
+            let pic = pic_of(es, tok);
+            if pic.k != 0 {
+                var pw = pic.w * es.p_s;
+                var ph = pic.h * es.p_s;
+                let dot = floor(face_asc(es, face, fs) / 2.0) * es.p_s;
+                if pw <= 0.0 { pw = dot; }
+                if ph <= 0.0 { ph = dot; }
+                var px = dev_x(es, q.ax) - pw - 7.0 * es.p_s;
+                if rtl { px = dev_x(es, q.ax + q.w) + 7.0 * es.p_s; }
+                let py = r0(dev_y(es, y) - ph);
+                px = r0(px);
+                let sh = Shape { x0: px, y0: py, x1: px + pw, y1: py + ph };
+                es.vt.resize(mark);
+                draw_tiles(es, st, pic, tok, sh, px, py, pw, ph, pw, ph, false, false, 0);
+                return;
+            }
+        }
+        es.vt.resize(mark);
+    }
     if q.mkind > 0 {
         let asc = face_asc(es, face, fs);
         let t = floor(asc * 2.0 / 3.0);
@@ -921,30 +958,251 @@ fn draw_marker(es: Es&, b: i64) {
     if rtl { x = q.ax + q.w; }
     draw_string(es, st, q.marker, x, y, color, 1.0);
 }
-// Lines through and under a text fragment, from the decorating ancestors.
-fn draw_lines(es: Es&, f: Frag, x: f64) {
+// Lines under, over (or, when `through`, through) a text fragment, from the
+// ancestors that decorate it.
+fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
+    let f = es.frags[fi];
+    // the words of a line are done as one, with the first
+    if fi > 0 && frag_goes_on(es, fi - 1) { return; }
+    var last = fi;
+    while last + 1 < es.frags.len && frag_goes_on(es, last) { last += 1; }
+    let wide = es.frags[last].x + es.frags[last].w - f.x;
     var p = f.box;
     var first = true;
+    var was: i64 = -1;
     while p >= 0 {
         let q = es.boxes[p];
-        if q.st >= 0 && (first || !q.anon) {
-            let k = s_kw(es, q.st, X_TEXT_DECORATION_LINE);
-            if k == W_UNDERLINE || k == W_LINE_THROUGH || k == W_OVERLINE {
-                let fs = s_fs(es, q.st);
-                let t = max(1.0, r0(fs / 14.0 * es.p_s));
-                var y = es.boxes[f.box].ay + f.base + fs * 0.11;
-                if k == W_LINE_THROUGH { y = es.boxes[f.box].ay + f.base - fs * 0.29; }
-                else if k == W_OVERLINE { y = es.boxes[f.box].ay + f.y; }
-                let yd = r0(dev_y(es, y));
+        if q.st >= 0 && q.st != was && (first || !q.anon) {
+            was = q.st;
+            let lines = sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64;
+            var want = lines & 3;
+            if through { want = lines & 4; }
+            if want != 0 {
+                let size = s_fs(es, q.st) * es.p_s;
+                let th = deco_length(es, q.st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
+                let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
+                let face = style_face(es, q.st);
+                let asc = face_asc(es, face, s_fs(es, q.st)) * es.p_s;
                 var c = s_color(es, q.st, X_TEXT_DECORATION_COLOR);
                 if c == 0 { c = s_color_own(es, q.st); }
-                fill_rect(es, dev_x(es, x), yd, dev_x(es, x + f.w), yd + t, c, 1.0);
+                let style = s_kw(es, q.st, X_TEXT_DECORATION_STYLE);
+                let x0 = dev_x(es, x);
+                let x1 = dev_x(es, x + wide);
+                if (want & 1) != 0 {
+                    let y = base + deco_length(es, q.st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
+                    es.gaps.clear();
+                    if s_kw(es, q.st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = es.frags[k]; ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
+                    draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, 1.0);
+                }
+                es.gaps.clear();
+                if (want & 2) != 0 { draw_deco(es, style, x0, x1, floor(base - asc - max(1.0, floor(th)) + 0.5), th, c, -1.0); }
+                if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor(base - asc + 2.0 * asc / 3.0 - th / 2.0 + 0.5), th, c, 0.0); }
             }
         }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
         first = false;
         p = q.parent;
     }
+}
+// Is the fragment after fi more of the same text on its line?
+fn frag_goes_on(es: const Es&, fi: i64) -> bool {
+    let a = es.frags[fi];
+    let b = es.frags[fi + 1];
+    return a.k == 1 && b.k == 1 && a.box == b.box && a.base == b.base && abs_f(a.x + a.w - b.x) < 0.01;
+}
+// A length of a decoration in pixels of the device.
+fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
+    let v = sv(es, st, p);
+    if v.k != CV_LEN && v.k != CV_CALC { return other; }
+    let d = r0(s_len(es, st, p, s_fs(es, st)) * es.p_s);
+    if least { return max(1.0, d); }
+    let _s = size;
+    return d;
+}
+// Where the letters of a fragment cross the band from y0 to y1 under their
+// baseline, with some room: pairs on es.gaps, in the device's pixels.
+fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
+    let st = es.boxes[f.box].st;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var pen = x;
+    var prev: i64 = -1;
+    var i: i64 = 0;
+    while i < f.n {
+        var c = es.ltext[f.s + i] as i64;
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < f.n { c = ((c - 0xD800) << 10) + ((es.ltext[f.s + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
+        i += 1;
+        let shown = face_for(es, face, c);
+        let g = face_gid(es, shown, c);
+        if prev >= 0 { pen += (kern_of(es, face, prev, g) as f64) * fs / es.faces[face].upem; }
+        prev = g;
+        let dx = dev_x(es, pen);
+        pen += char_adv(es, shown, c) * fs + sp;
+        if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
+        let k = fs * es.p_s / es.faces[shown].upem;
+        es.segs.clear();
+        glyph_outline(es, shown, g, k, 0.0, 0.0, 0.0 - k, 0.0, 0.0, 0);
+        var lo = 1000000.0;
+        var hi = -1000000.0;
+        var j: i64 = 0;
+        while j + 3 < es.segs.len {
+            var ax = es.segs[j]; var ay = es.segs[j + 1]; var bx = es.segs[j + 2]; var by = es.segs[j + 3];
+            j += 4;
+            if ay > by { let tx = ax; ax = bx; bx = tx; let ty = ay; ay = by; by = ty; }
+            if by < y0 || ay > y1 { continue; }
+            if ay < y0 { ax += (bx - ax) * (y0 - ay) / (by - ay); ay = y0; }
+            if by > y1 { bx = ax + (bx - ax) * (y1 - ay) / (by - ay); }
+            lo = min(lo, min(ax, bx));
+            hi = max(hi, max(ax, bx));
+        }
+        if hi >= lo { es.gaps.push(dx + lo - room); es.gaps.push(dx + hi + room); }
+    }
+    es.segs.clear();
+}
+// One line of a decoration, without the parts in es.gaps.
+fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64) {
+    var from = x0;
+    var i: i64 = 0;
+    loop {
+        var to = x1;
+        var next = x1;
+        if i + 1 < es.gaps.len { to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); }
+        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side); }
+        from = max(from, next);
+        if i + 1 >= es.gaps.len || from >= x1 { return; }
+        i += 2;
+    }
+}
+fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64) {
+    let t = max(1.0, floor(th));
+    if style == W_DOTTED || style == W_DASHED {
+        var on = t;
+        var off = t;
+        if style == W_DASHED { if t >= 3.0 { on = t * 2.0; } else { on = t * 3.0; off = t * 2.0; } }
+        // as many as fit, spread out
+        let least = max(1.0, floor((x1 - x0 + off) / (on + off)));
+        if least > 1.0 {
+            let wide = (x1 - x0 - least * on) / (least - 1.0);
+            let tight = (x1 - x0 - (least + 1.0) * on) / least;
+            if tight <= 0.0 || abs_f(wide - off) < abs_f(tight - off) { off = wide; } else { off = tight; }
+        }
+        var p = x0;
+        while p < to {
+            let a = max(p, from);
+            let z = min(p + on, to);
+            if z > a {
+                if style == W_DOTTED && t > 3.0 { fill_circle(es, p + t / 2.0, y + t / 2.0, t / 2.0, c, 1.0); }
+                else { let s = Shape { x0: a, y0: y, x1: z, y1: y + t }; fill_shape(es, s, c, 1.0); }
+            }
+            p += on + max(off, 0.5);
+        }
+        return;
+    }
+    if style == atom(es, "wavy") {
+        let w = max(1.0, th);
+        let reach = 0.5 + 2.0 * w;
+        let step = w * 2.75;
+        let mid = y + w / 2.0 + side * (w + 1.0);
+        var px = floor(from);
+        while px < to {
+            let at = px + 0.5 - x0;
+            let u = at - floor(at / (step * 2.0)) * step * 2.0;
+            var a = 0.0;
+            var z = 1.0;
+            for k in 20 { let m = (a + z) / 2.0; if 3.0 * m * (1.0 - m) * step + m * m * m * step * 2.0 < u { a = m; } else { z = m; } }
+            let m = a;
+            let dy = 3.0 * (1.0 - m) * m * (1.0 - 2.0 * m) * reach;
+            let sx = 3.0 * step * (1.0 - 2.0 * m) + 6.0 * m * m * step;
+            let sy = 3.0 * reach * (1.0 - 6.0 * m + 6.0 * m * m);
+            let half = w / 2.0 * sqrt(1.0 + (sy / max(sx, 0.1)) * (sy / max(sx, 0.1)));
+            let s = Shape { x0: max(px, from), y0: mid + dy - half, x1: min(px + 1.0, to), y1: mid + dy + half };
+            fill_shape(es, s, c, 1.0);
+            px += 1.0;
+        }
+        return;
+    }
+    let s = Shape { x0: from, y0: y, x1: to, y1: y + t };
+    fill_shape(es, s, c, 1.0);
+    if style == W_DOUBLE {
+        var d = floor(th + 1.0);
+        if side < 0.0 { d = 0.0 - d; }
+        let s2 = Shape { x0: from, y0: y + d, x1: to, y1: y + d + t };
+        fill_shape(es, s2, c, 1.0);
+    }
+}
+// The shadows of a text fragment.
+fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
+    let st = es.boxes[f.box].st;
+    let v = sv(es, st, X_TEXT_SHADOW);
+    if v.k != CV_STR { return; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    let end = es.vt.len;
+    var at: i64[32] = [0; 32];
+    var n: i64 = 1;
+    at[0] = mark;
+    for t in mark..end { if n < 32 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
+    while n > 0 {
+        n -= 1;
+        var l0 = 0.0; var l1 = 0.0; var l2 = 0.0;
+        var k: i64 = 0;
+        var color = s_color_own(es, st);
+        var i = at[n];
+        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
+            let t = es.vt[i];
+            if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+                let d = css_calc_tok(es, t, s_fs(es, st), 0.0);
+                if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else { l2 = max(0.0, d); }
+                k += 1;
+            }
+            else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
+            i += 1;
+        }
+        if k < 2 || (color & 255) == 0 { continue; }
+        if l2 == 0.0 { draw_text(es, st, f.s, f.n, x + l0, y + l1, color, 1.0, 0.0); continue; }
+        blur_text(es, st, f, x + l0, y + l1, l2 * es.p_s / 2.0, color);
+    }
+    es.vt.resize(mark);
+}
+// Text blurred, its baseline at (x, y).
+fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) {
+    let r = ceil_f(sigma * 2.5) as! i64;
+    let size = s_fs(es, st) * es.p_s;
+    let x0 = max(es.cx0 - r, (floor(dev_x(es, x) - size) as! i64) - r);
+    let x1 = min(es.cx1 + r, (ceil_f(dev_x(es, x + f.w) + size) as! i64) + r);
+    let y0 = max(es.cy0 - r, (floor(dev_y(es, y) - size * 1.5) as! i64) - r);
+    let y1 = min(es.cy1 + r, (ceil_f(dev_y(es, y) + size) as! i64) + r);
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if w <= 0 || h <= 0 || w * h > 40000000 { return; }
+    es.sh_x = x0; es.sh_y = y0; es.sh_w = w; es.sh_h = h;
+    es.sh_buf.clear();
+    es.sh_tmp.clear();
+    es.sh_buf.resize(w * h, 0.0);
+    es.sh_tmp.resize(w * h, 0.0);
+    es.sh_on = true;
+    draw_text(es, st, f.s, f.n, x, y, 255, 1.0, 0.0);
+    es.sh_on = false;
+    var ks: f64[512] = [0.0; 512];
+    let rr = min(r, 255);
+    var sum = 0.0;
+    for i in 0..(rr * 2 + 1) { let d = (i - rr) as f64; let g = m_exp(0.0 - d * d / (2.0 * sigma * sigma)); ks[i] = g; sum += g; }
+    for yy in h { for xx in w {
+        var t = 0.0;
+        for i in max(0 - rr, 0 - xx)..(min(rr, w - 1 - xx) + 1) { t += es.sh_buf[yy * w + xx + i] * ks[i + rr]; }
+        es.sh_tmp[yy * w + xx] = t / sum;
+    } }
+    let a = ((color & 255) as f64) / 255.0;
+    for yy in h { for xx in w {
+        let px = x0 + xx;
+        let py = y0 + yy;
+        if px < es.cx0 || px >= es.cx1 || py < es.cy0 || py >= es.cy1 { continue; }
+        var t = 0.0;
+        for i in max(0 - rr, 0 - yy)..(min(rr, h - 1 - yy) + 1) { t += es.sh_tmp[(yy + i) * w + xx] * ks[i + rr]; }
+        if t > 0.002 { blend(es, px, py, color, a * t / sum); }
+    } }
 }
 fn is_hidden(es: const Es&, st: i64) -> bool { let v = s_kw(es, st, X_VISIBILITY); return v == W_HIDDEN || v == W_COLLAPSE; }
 fn paint_item(es: Es&, d: DItem) {
@@ -971,8 +1229,10 @@ fn paint_item(es: Es&, d: DItem) {
             fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0);
         }
         // justified spaces and letters carry their own widths
+        draw_text_shadows(es, f, x, q.ay + f.base);
+        draw_lines(es, d.f, x, false);
         draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);
-        draw_lines(es, f, x);
+        draw_lines(es, d.f, x, true);
         return;
     }
     let q = es.boxes[d.box];

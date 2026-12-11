@@ -978,6 +978,8 @@ fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
     let iw, ih, r = svg_size(es, node);
     let _r = r;
     svg_style(es, node);
+    let back = s_color(es, es.nodes[node].style, X_BACKGROUND_COLOR);
+    if (back & 255) != 0 { let whole = Shape { x0: 0.0, y0: 0.0, x1: tw, y1: th }; fill_shape(es, whole, back, 1.0); }
     var sx = es.p_s; var sy = es.p_s;
     if svg_ratio(es, node) <= 0.0 { if iw > 0.0 { sx = tw / iw; } if ih > 0.0 { sy = th / ih; } }
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];

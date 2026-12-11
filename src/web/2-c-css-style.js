@@ -305,7 +305,7 @@ const kept = (el, p, pe, plain) => {
   for (const l of [p, ...logical]) { wanted.push(l); for (const s of PROPS.get(l).in || []) wanted.push(s); for (const a of aliases(l)) wanted.push(a); }
   for (const l of [p, ...logical]) for (const s of PROPS.get(l).in || []) for (const a of aliases(s)) wanted.push(a);
   wanted.splice(1, 0, 'all');
-  let hit = $.cascaded(el, wanted.slice(0, 16).join(' '), d.inherited, pe, castOf);
+  let hit = $.cascaded(el, wanted.slice(0, 40).join(' '), d.inherited, pe, castOf);
   let text = null, from = el;
   if (hit) {
     from = hit[2];
@@ -339,6 +339,27 @@ const linearStops = t => {
   for (let i = 1; i < l.length; i++) if (l[i][1] === null) { let j = i; while (l[j][1] === null) j++; const a = l[i - 1][1], b = l[j][1]; for (let k = i; k < j; k++) l[k][1] = a + (b - a) * (k - i + 1) / (j - i + 1); }
   return l.map(x => `${x[0]} ${CSSV.numText(x[1])}%`).join(', ');
 };
+// Computed rect() and xywh() are insets, and a shape()'s words are places.
+const insetsOf = v => v.replace(/^(rect|xywh)\((.*)\)(.*)$/, (m, f, args, rest) => {
+  const l = CSSP.splitTop(args), r = l.indexOf('round'), round = r < 0 ? '' : ' ' + l.slice(r).join(' ');
+  const sides = (r < 0 ? l : l.slice(0, r)).map(x => {
+    if (x === 'auto') return null;
+    const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(x);
+    return c ? [+c[1], c[2] === '-' ? -c[3] : +c[3]] : x.endsWith('%') ? [parseFloat(x), 0] : [0, parseFloat(x)];
+  });
+  const say = ([p, x], of) => (!x && (p || of) ? `${CSSV.numText(p)}%` : !of && !p ? `${CSSV.numText(x)}px` : `calc(${CSSV.numText(p)}% ${x < 0 ? '-' : '+'} ${CSSV.numText(Math.abs(x))}px)`);
+  const rest100 = (...a) => a.reduce(([p, x], y) => [p - y[0], x - y[1]], [100, 0]);
+  const own = s => say(s, false);
+  let t;
+  if (f === 'rect') t = [sides[0] ? own(sides[0]) : '0%', sides[1] ? say(rest100(sides[1]), true) : '0%', sides[2] ? say(rest100(sides[2]), true) : '0%', sides[3] ? own(sides[3]) : '0%'];
+  else t = [own(sides[1]), say(rest100(sides[0], sides[2]), true), say(rest100(sides[1], sides[3]), true), own(sides[0])];
+  if (t[3] === t[1]) { t.pop(); if (t[2] === t[0]) { t.pop(); if (t[1] === t[0]) t.pop(); } }
+  return `inset(${t.join(' ')}${round})${rest}`;
+}).replace(/^shape\(.*/, s => s.replace(/([hv]line to )(left|top|x-start|y-start|center|right|bottom|x-end|y-end)\b/g, (m, a, w) => a + (w === 'center' ? '50%' : /start|left|top/.test(w) ? '0%' : '100%')));
+const imageSets = v => v.replace(/-webkit-image-set\(/g, 'image-set(').replace(/image-set\(((?:[^()"']|"[^"]*"|'[^']*'|\((?:[^()"']|"[^"]*"|\([^()]*\))*\))*)\)/g, (m, list) => `image-set(${CSSP.splitList(list).map(o => {
+  const [img, ...w] = CSSP.splitTop(o.trim()), type = w.find(x => x.startsWith('type(')), at = w.find(x => x !== type);
+  return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at, ...(type ? [type] : [])].join(' ');
+}).join(', ')})`);
 const finish = (el, p, v, pe) => {
   if (v in WIDTHS && /-width$/.test(p) && p !== 'scrollbar-width') return WIDTHS[v];
   if (/^corner-.*-shape$/.test(p)) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
@@ -346,7 +367,19 @@ const finish = (el, p, v, pe) => {
     case 'transition-timing-function': case 'animation-timing-function': return v.includes('linear(') ? v.replace(/linear\(([^)]*)\)/g, (m, t) => `linear(${linearStops(t)})`) : v;
     case 'text-justify': return v === 'distribute' ? 'inter-character' : v;
     case 'text-emphasis-style': return v === 'filled' ? 'circle' : v === 'open' ? 'open circle' : v;
-    case 'zoom': return v === 'normal' ? '1' : v.endsWith('%') ? CSSV.numText(parseFloat(v) / 100) : v;
+    case 'zoom': return v === 'normal' || parseFloat(v) === 0 ? '1' : v.endsWith('%') ? CSSV.numText(parseFloat(v) / 100) : v;
+    case 'position-area': {
+      const w = v.split(' ');
+      if (w.length !== 2) return v;
+      if (w.includes('span-all')) {
+        const i = w[0] === 'span-all' ? 1 : 0, m = /^(span-)?(self-)?(start|end)$/.exec(w[i]);
+        return m ? (m[1] || '') + (m[2] || '') + (i ? 'inline-' : 'block-') + m[3] : w[i] === 'center' ? v : w[i];
+      }
+      const [a, b] = w.map(x => x.replace(/(?:block|inline)-/, ''));
+      return a === b ? a : `${a} ${b}`;
+    }
+    case 'clip-path': case 'shape-outside': case 'offset-path': return insetsOf(v);
+    case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': return v.includes('image-set(') ? imageSets(v) : v;
     case 'box-shadow': case 'text-shadow': return v === 'none' || !v ? v : CSSP.splitList(v).map(t => {
       const l = CSSP.splitTop(t.trim()), inset = l.includes('inset'), n = l.filter(x => /^[-+.\d]/.test(x)), c = l.find(x => x !== 'inset' && !n.includes(x));
       while (n.length < (p === 'box-shadow' ? 4 : 3)) n.push('0px');
@@ -385,7 +418,7 @@ const finish = (el, p, v, pe) => {
 };
 // Names of the custom properties an element has.
 // What a property's value is like where layout keeps less than all of it.
-const WHOLE = { 'text-decoration-line': / /, 'text-transform': / |full-/, 'text-indent': /hanging|each-line/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
+const WHOLE = { 'text-transform': / |full-/, 'text-indent': /hanging|each-line/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
 const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(el, n, '') !== ''); };
 const get = (el, name, pe, plain) => {
   if (name.startsWith('--')) return $.style(el, name, pe);
@@ -406,7 +439,7 @@ const get = (el, name, pe, plain) => {
   }
   if (!PROPS.has(p)) return '';
   if (/first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
-  if (p in WHOLE && !plain) { const v = kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
+  if (p in WHOLE && !plain) { const v = /-(?:width|height)$/.test(p) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (!plain && p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
@@ -414,11 +447,20 @@ const get = (el, name, pe, plain) => {
   if (p === 'outline-width') { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  if (p === 'transform' && !plain && raw.startsWith('matrix(')) { const t = $.computed(el, p, pe); if (/3d\(|rotate[xy]|translatez|scalez|perspective/i.test(t)) return solid(el, pe, t) || raw; }
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);
   return finish(el, p, v === null ? (/^(?:transition|animation)-/.test(p) ? PROPS.get(p).initial : raw) : v, pe);
+};
+// The matrix of a transform that leaves the plane.
+const solid = (el, pe, text) => {
+  const t = (compute(contextOf(el, pe), 'transform', text) || text).replace(/translate(x|y|3d)?\(([^()]*%[^()]*)\)/gi, (m, k, args) => `translate${k || ''}(${args.split(',').map((x, i) => (x.trim().endsWith('%') ? parseFloat(x) / 100 * el[lc(k || '') === 'y' || i === 1 ? 'offsetHeight' : 'offsetWidth'] + 'px' : x)).join(', ')})`);
+  let m;
+  try { m = new DOMMatrix(t).toFloat64Array(); } catch { return null; }
+  const l = [...m].map(x => str(+(+x.toPrecision(6)) + 0)), flat = [2, 3, 6, 7, 8, 9, 11, 14].every(i => +l[i] === 0) && l[10] === '1' && l[15] === '1';
+  return flat ? `matrix(${[0, 1, 4, 5, 12, 13].map(i => l[i]).join(', ')})` : `matrix3d(${l.join(', ')})`;
 };
 // What ::first-letter and ::first-line take.
 const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;

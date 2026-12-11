@@ -20,7 +20,7 @@ anchor-size() = anchor-size( [ <dashed-ident> || [ width | height | block | inli
 inset-value = <lp> | <anchor()> | <anchor-size()>
 line-width = <length [0,∞]> | thin | medium | thick | hairline
 line-style = none | hidden | dotted | dashed | solid | double | groove | ridge | inset | outset
-image = <url> | <gradient> | <image-set()> | <cross-fade()> | <element()> | <paint()> | <light-dark-image>
+image = <url> | <gradient> | image( <color> ) | <image-set()> | <cross-fade()> | <element()> | <paint()> | <light-dark-image>
 light-dark-image = light-dark( [ <image> | none ] , [ <image> | none ] )
 gradient = <linear-gradient()> | <repeating-linear-gradient()> | <radial-gradient()> | <repeating-radial-gradient()> | <conic-gradient()> | <repeating-conic-gradient()> | <legacy-gradient>
 legacy-gradient = -webkit-linear-gradient( [ [ <az> | <angle> | [ left | right ] || [ top | bottom ] ] , ]? <color-stops> ) | -webkit-repeating-linear-gradient( [ [ <az> | <angle> | [ left | right ] || [ top | bottom ] ] , ]? <color-stops> ) | -webkit-radial-gradient( [ <position> , ]? [ [ [ circle | ellipse ] || [ <radial-extent> | cover | contain ] | <lp>{2} ] , ]? <color-stops> ) | -webkit-repeating-radial-gradient( [ <position> , ]? [ [ [ circle | ellipse ] || [ <radial-extent> | cover | contain ] | <lp>{2} ] , ]? <color-stops> ) | -webkit-gradient( <any> )
@@ -494,7 +494,7 @@ text-decoration-skip-ink ~ auto | none | all ~ auto ~ i
 text-decoration-style ~ solid | double | dotted | dashed | wavy ~ solid
 text-decoration-thickness ~ auto | from-font | <lp> ~ auto
 text-emphasis-color ~ <color> ~ currentcolor ~ i
-text-emphasis-position ~ auto | [ over | under ] && [ right | left ]? ~ over ~ i
+text-emphasis-position ~ auto | [ over | under ] && [ right | left ]? ~ auto ~ i
 text-emphasis-style ~ none | [ filled | open ] || [ dot | circle | double-circle | triangle | sesame ] | <string> ~ none ~ i
 text-indent ~ <lp> && hanging? && each-line? ~ 0px ~ i
 text-justify ~ auto | none | inter-word | inter-character | distribute ~ auto ~ i
@@ -626,18 +626,19 @@ const PX = { left: '0%', center: '50%', right: '100%', top: '0%', bottom: '100%'
 // left and friends, computed: the distance from the start edge.
 const fromEnd = v => { if (v.endsWith('%') && !v.includes('(')) return CSSV.numText(100 - parseFloat(v)) + '%'; const t = tokenize(`calc(100% - ${v.startsWith('calc(') ? v.slice(4) : v})`); return CSSV.numeric(t[0], 'length-percentage'); };
 const positioned = ps => {
-  let s = texts(ps);
+  let s = texts(ps).join(' ').match(/(?:[^\s(]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))+/g);
   if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center'];
   if (s.length === 3) {
     // left 1px top · left top 1px · center top 1px
     const xs = s.findIndex(v => KX.has(v)), ys = s.findIndex(v => KY.has(v));
     if (!CSSV.computed()) return s;
-    if (ys === 2) s = [s[0], s[1], s[2], '0px']; else if (ys === 1) s = KX.has(s[0]) ? [s[0], '0px', s[1], s[2]] : [s[0], '', s[1], s[2]];
+    if (ys === 0) s = KX.has(s[1]) ? [s[1], s[2], s[0], ''] : s[1] === 'center' ? ['center', '', s[0], ''] : [s[2], '', s[0], s[1]];
+    else if (ys === 2) s = [s[0], s[1], s[2], '0px']; else if (ys === 1) s = KX.has(s[0]) ? [s[0], '', s[1], s[2]] : [s[0], '', s[1], s[2]];
     else if (xs === 0) s = [s[0], s[1], s[2], ''];
   }
   if (!CSSV.computed()) return s;
   if (s.length === 2) return s.map(v => PX[v] || v);
-  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : v) : k);
+  const edge = (k, v) => (k === 'center' ? '50%' : KX.has(k) || KY.has(k) ? (k === 'right' || k === 'bottom' ? fromEnd(v || '0px') : v || '0%') : k);
   return [edge(s[0], s[1]), edge(s[2], s[3])];
 };
 SERIAL.position = positioned;
@@ -685,7 +686,7 @@ SERIAL["'rotate"] = ps => { const s = texts(ps), a = s.find(x => /deg|grad|rad|t
 SERIAL["'scale"] = ps => { let s = texts(ps).map(v => (v.endsWith('%') && !v.includes('(') ? CSSV.numText(parseFloat(v) / 100) : v)); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 SERIAL["'translate"] = ps => { let s = texts(ps); const z = v => v === '0px'; if (s.length === 3 && z(s[2])) s = s.slice(0, 2); if (s.length === 2 && z(s[1])) s = s.slice(0, 1); return s; };
 SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || v) : s; };
-SERIAL['color-stop'] = SERIAL['angular-stop'] = ps => texts(ps);
+SERIAL['color-stop'] = SERIAL['angular-stop'] = ps => { const s = texts(ps); return s.length === 3 ? [`${s[0]} ${s[1]}, ${s[0]} ${s[2]}`] : s; };
 SERIAL['linear-head'] = ps => { const s = texts(ps); if (s.join(' ').startsWith('to bottom') && (s.length === 2 || s[2] === 'in')) return s.length === 2 ? ['\0'] : s.slice(2); return s; };
 const headless = ps => {
   const s = texts(ps), c = s.indexOf(','), i = s.indexOf('in');
@@ -1300,7 +1301,6 @@ const wellFormed = T => T.every(t => {
     const p = CSSV.splitComma(t.a)[0];
     if (!p.length || (p[0].t === '{' && !p[0].a.length) || (p.length > 1 && p.some(x => x.t === '{'))) return false;
     if (t.a.some(x => x.t === 'c' && (x.v === '!' || x.v === ';'))) return false;
-    if (t.l === 'env' && p[0].t !== 'i' && p[0].t !== 'f' && p[0].t !== '{') return false;
     if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|' && !(p[0].t === 'f' && substitutes(p[0]))) return false;
   }
   return !t.a || wellFormed(t.a);

@@ -93,7 +93,7 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         if f.k == 2 { pdf_decor(es, o, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }
         pdf_text(es, o, g, q.st, f.s, f.n, q.ax + f.x, q.ay + f.base, s_color_own(es, q.st), q.alpha);
         // underlines of links
-        if s_kw(es, q.st, X_TEXT_DECORATION_LINE) == W_UNDERLINE { let y = q.ay + f.base + s_fs(es, q.st) * 0.11; pdf_rect(es, o, g, q.ax + f.x, y, q.ax + f.x + f.w, y + 1.0, s_color_own(es, q.st), q.alpha); }
+        if (sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) % 2 == 1 { let y = q.ay + f.base + s_fs(es, q.st) * 0.11; pdf_rect(es, o, g, q.ax + f.x, y, q.ax + f.x + f.w, y + 1.0, s_color_own(es, q.st), q.alpha); }
         return;
     }
     let q = es.boxes[d.box];

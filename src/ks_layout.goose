@@ -313,6 +313,7 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64) {
         if c.k == CV_KW && c.s == W_NONE { return; }
         if c.k == CV_STR { s = css_content(es, ms, n); es.mark_kind = 0; }
     }
+    if s < 0 && sv(es, st, X_LIST_STYLE_IMAGE).k == CV_STR { s = A_EMPTY; }
     if s < 0 { return; }
     if s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
         let t = box_new(es, b, -1, ms, BX_TEXT);

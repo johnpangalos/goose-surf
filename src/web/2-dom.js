@@ -763,14 +763,14 @@ class Element extends Node {
   getHTML(options) { return htmlWith(this, options); }
   setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
   get assignedSlot() { return slotFor(this); }
-  getBoundingClientRect() { const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
-  getClientRects() { return rectList($.rects(this)); }
-  get clientWidth() { return Math.round($.metrics(this)[0]); }
-  get clientHeight() { return Math.round($.metrics(this)[1]); }
+  getBoundingClientRect() { K.motionCheck(); const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
+  getClientRects() { K.motionCheck(); return rectList($.rects(this)); }
+  get clientWidth() { K.motionCheck(); return Math.round($.metrics(this)[0]); }
+  get clientHeight() { K.motionCheck(); return Math.round($.metrics(this)[1]); }
   get clientTop() { return Math.round($.metrics(this)[2]); }
   get clientLeft() { return Math.round($.metrics(this)[3]); }
-  get scrollWidth() { return Math.round($.metrics(this)[4]); }
-  get scrollHeight() { return Math.round($.metrics(this)[5]); }
+  get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4]); }
+  get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5]); }
   get scrollTop() { return $.metrics(this)[6]; }
   set scrollTop(v) { K.scroll(this, this.scrollLeft, +v || 0); }
   get scrollLeft() { return $.metrics(this)[7]; }
@@ -975,11 +975,11 @@ class HTMLElement extends Element {
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return $.attr(this, 'draggable') === 'true'; }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { return Math.round($.rect(this)[2]); }
-  get offsetHeight() { return Math.round($.rect(this)[3]); }
+  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true)[8]); }
+  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, true)[9]); }
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; while (p) { if ($.name(p) === 'body' || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
-  get offsetTop() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
-  get offsetLeft() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
+  get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
+  get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }
