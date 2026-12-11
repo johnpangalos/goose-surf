@@ -1399,6 +1399,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
         es.boxes[g.box].h = h;
         es.boxes[g.box].x = es.gt[t0 + g.c].pos - sp;
+        if is_rtl(es, b) { es.boxes[g.box].x = max(0.0, cw - 2.0 * sp) - (es.gt[t0 + g.c].pos - sp) - es.boxes[g.box].w; }
         es.boxes[g.box].y = 0.0;
     }
     if below {

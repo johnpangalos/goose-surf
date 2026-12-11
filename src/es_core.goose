@@ -276,7 +276,8 @@ struct Realm {
 // CSS values, declarations, rules and computed styles (ks_css).
 struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
-struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool }
+// flow: it names a side by the direction text flows in.
+struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool, flow: bool = false }
 struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64 }
 struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0 }
 struct ActRule { rule: i64, origin: i64, root: i64 }
@@ -338,8 +339,8 @@ struct LBox {
     stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
-struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0 }
-struct LItem { k: i64, box: i64, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true }
+struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+struct LItem { k: i64, box: i64, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of
@@ -375,7 +376,9 @@ struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img { w: i64, h: i64, at: i64, room: i64 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
-struct OpenI { box: i64, x: f64, shift: f64 }
+struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
+// Where a line is: its box's content edges, its baseline and extent.
+struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
 
 struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, realm: i64 = 0 }
 
@@ -521,6 +524,7 @@ root struct Es {
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
     shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    css_flow: bool = false,
     hbuf: u16[>..] = [], hint_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_known: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_pool: CssHint[>..] = [],   // see ks_hints
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
@@ -618,6 +622,9 @@ root struct Es {
     frags: Frag[>..] = [],
     ltext: u16[>..] = [],
     items: LItem[>..] = [],
+    // see ks_bidi
+    bd_c: i64[>..] = [], bd_t: i64[>..] = [], bd_w: i64[>..] = [], bd_l: i64[>..] = [], bd_m: i64[>..] = [], bd_i: i64[>..] = [],
+    bd_s: i64[>..] = [], bd_k: i64[>..] = [], bd_p: i64[>..] = [], bd_x: i64[>..] = [], bd_v: i64[>..] = [], bd_open: i64[>..] = [], bd_out: LItem[>..] = [],
     floats: FloatB[>..] = [],
     fl_mark: i64 = 0,
     bfc_x: f64 = 0.0,

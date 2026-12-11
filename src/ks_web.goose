@@ -85,6 +85,7 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
             key = atom(es, es.buf[..]);
             if !es.protos.contains(key + proto_base(es, n)) { key = PK_SVG; }
         }
+        if d.ns == 2 { key = -5; }
         if d.ns == 0 {
             key = d.name;
             if !es.protos.contains(key + proto_base(es, n)) { key = PK_HTML_DEFAULT; }

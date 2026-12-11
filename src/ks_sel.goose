@@ -878,8 +878,12 @@ fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
     var v: i64 = -1;
     var c = n;
     while c >= 0 && v < 0 {
-        if es.nodes[c].kind == NK_ELEMENT { v = attr_get(es, c, a_xml); if v < 0 { v = attr_get(es, c, a_lang); } }
-        c = es.nodes[c].parent;
+        if es.nodes[c].kind == NK_ELEMENT {
+            let a = attr_find(es, c, a_xml);
+            if a >= 0 && es.attrs[a].ns == 5 { v = es.attrs[a].val; }
+            if v < 0 { v = attr_get(es, c, a_lang); }
+        }
+        if es.nodes[c].parent < 0 { c = es.nodes[c].host; } else { c = es.nodes[c].parent; }
     }
     if v < 0 { return false; }
     for i in es.sel[l] { if lang_matches(es, v, es.sel[l + 1 + i]) { return true; } }
@@ -924,9 +928,10 @@ recursive fn node_rtl(es: Es&, n: i64) -> bool {
     if d >= 0 && es.nodes[n].ns == 0 {
         if str_is_fold(es, d, "rtl") { return true; }
         if str_is_fold(es, d, "ltr") { return false; }
-        if str_is_fold(es, d, "auto") { return text_rtl(es, n); }
+        if str_is_fold(es, d, "auto") { return auto_rtl(es, n); }
     }
-    if es.nodes[n].ns == 0 && es.nodes[n].name == atom(es, "bdi") { return text_rtl(es, n); }
+    if es.nodes[n].ns == 0 && es.nodes[n].name == atom(es, "bdi") { return auto_rtl(es, n); }
+    if is_el(es, n, A_INPUT_TAG) && input_type_is(es, n, "tel") { return false; }
     return node_rtl(es, es.nodes[n].parent);
 }
 fn str_is_fold(es: const Es&, id: i64, w: const u8[:]) -> bool {
@@ -935,35 +940,55 @@ fn str_is_fold(es: const Es&, id: i64, w: const u8[:]) -> bool {
     for j in w.len { if fold_unit(u[j], true) != (w[j] as i64) { return false; } }
     return true;
 }
-// By the first strong character below n: is it of a right-to-left script?
-fn text_rtl(es: Es&, n: i64) -> bool {
-    let dir = atom(es, "dir");
+fn has_dir(es: Es&, n: i64) -> bool {
+    let d = attr_get(es, n, atom(es, "dir"));
+    return d >= 0 && es.nodes[n].ns == 0 && (str_is_fold(es, d, "rtl") || str_is_fold(es, d, "ltr") || str_is_fold(es, d, "auto"));
+}
+// What has a direction of its own, or no text that counts for one's.
+fn dir_apart(es: Es&, n: i64) -> bool {
+    if es.nodes[n].ns != 0 { return false; }
+    let nm = es.nodes[n].name;
+    return nm == A_SCRIPT || nm == A_STYLE || nm == A_TEXTAREA || nm == atom(es, "bdi") || has_dir(es, n);
+}
+// By what is in n: does it read from right to left?
+recursive fn auto_rtl(es: Es&, n: i64) -> bool {
+    if is_el(es, n, A_TEXTAREA) || is_el(es, n, A_INPUT_TAG) {
+        if is_el(es, n, A_INPUT_TAG) && !is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button") { return false; }
+        let v = es.strs[control_value(es, n)];
+        return units_dir(es, v.start, v.start + v.len) == 1;
+    }
+    if is_el(es, n, A_SLOT) {
+        let root = node_root(es, n);
+        let host = es.nodes[root].host;
+        if host >= 0 {
+            var any = false;
+            let mine = attr_get(es, n, A_NAME_ATTR);
+            let named = mine >= 0 && es.strs[mine].len > 0;
+            var c = es.nodes[host].first;
+            while c >= 0 {
+                var d: i64 = -1;
+                if is_text(es.nodes[c].kind) { if !named { any = true; let v = es.strs[es.nodes[c].data]; d = units_dir(es, v.start, v.start + v.len); } }
+                else if es.nodes[c].kind == NK_ELEMENT && slot_of(es, c) == n { any = true; if !dir_apart(es, c) { d = text_dir(es, c); } }
+                if d >= 0 { return d == 1; }
+                c = es.nodes[c].next;
+            }
+            if any { return false; }
+        }
+    }
+    return text_dir(es, n) == 1;
+}
+// The direction of the first strong character below n, or -1.
+recursive fn text_dir(es: Es&, n: i64) -> i64 {
     var c = node_next(es, n, n);
     while c >= 0 {
-        // what has a direction of its own doesn't count
-        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 {
-            let d = attr_get(es, c, dir);
-            var skip = es.nodes[c].name == A_SCRIPT || es.nodes[c].name == A_STYLE || is_el(es, c, atom(es, "bdi")) || is_el(es, c, atom(es, "textarea"));
-            if d >= 0 && (str_is_fold(es, d, "rtl") || str_is_fold(es, d, "ltr") || str_is_fold(es, d, "auto")) { skip = true; }
-            if skip {
-                // on to what follows it
-                var at = c;
-                while at != n && es.nodes[at].next < 0 { at = es.nodes[at].parent; }
-                if at == n { return false; }
-                c = es.nodes[at].next;
-                continue;
-            }
+        if es.nodes[c].kind == NK_ELEMENT {
+            if dir_apart(es, c) { c = node_skip(es, c, n); continue; }
+            if is_el(es, c, A_SLOT) { let h = es.nodes[node_root(es, c)].host; if h >= 0 { return css_yes(node_rtl(es, h)); } }
         }
-        if is_text(es.nodes[c].kind) {
-            for x in str_units(es, es.nodes[c].data) {
-                let u: i64 = x;
-                if (u >= 0x590 && u <= 0x8FF) || (u >= 0xFB1D && u <= 0xFDFF) || (u >= 0xFE70 && u <= 0xFEFC) { return true; }
-                if (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= 0xC0 && u != 0xD7 && u != 0xF7 && u < 0x590) || (u > 0x8FF && u < 0x2000) || (u >= 0x3040 && u < 0xFB00) { return false; }
-            }
-        }
+        if is_text(es.nodes[c].kind) { let v = es.strs[es.nodes[c].data]; let d = units_dir(es, v.start, v.start + v.len); if d >= 0 { return d; } }
         c = node_next(es, c, n);
     }
-    return false;
+    return -1;
 }
 recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
     let a = es.sel[at + 1];

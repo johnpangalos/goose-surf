@@ -882,6 +882,24 @@ K.scrolls = (a, by, n) => {
 };
 // Offsets in a body that isn't positioned are the document's.
 K.offsetBase = p => (p && $.name(p) === 'body' && $.style(p, 'position') === 'static' ? null : p);
+const innerFragment = v => {
+  const f = $.create(11);
+  str(v === null ? '' : v).split(/\r\n|\r|\n/).forEach((l, i) => { if (i) rawInsert(f, $.create(1, 'br'), null); if (l) rawInsert(f, textIn(G.document, l), null); });
+  return f;
+};
+const datasetOf = el => cached(el, 'dataset', () => {
+  const name = k => (typeof k !== 'string' || /-[a-z]/.test(k) ? null : 'data-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
+  const at = k => { const n = name(k); return n === null ? null : $.attr(el, n); };
+  return new Proxy(Object.create(DOMStringMap.prototype), {
+    get: (t, k) => { const v = at(k); return v === null ? t[k] : v; },
+    set: (t, k, v) => { if (typeof k === 'symbol') { t[k] = v; return true; } const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, v); return true; },
+    defineProperty: (t, k, d) => { if (typeof k === 'symbol') return Reflect.defineProperty(t, k, d); const n = name(k); if (n === null) fail('SyntaxError', `Failed to set a named property '${k}' on 'DOMStringMap': '${k}' is not a valid property name.`); el.setAttribute(n, d.value); return true; },
+    has: (t, k) => at(k) !== null || k in t,
+    deleteProperty: (t, k) => { const n = name(k); if (n !== null) el.removeAttribute(n); else if (typeof k === 'symbol') delete t[k]; return true; },
+    ownKeys: t => [...$.attrNames(el).filter(n => /^data-[^A-Z]*$/.test(n)).map(n => n.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())), ...Reflect.ownKeys(t)],
+    getOwnPropertyDescriptor: (t, k) => { const v = at(k); return v === null ? Reflect.getOwnPropertyDescriptor(t, k) : { value: v, writable: true, enumerable: true, configurable: true }; },
+  });
+});
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
@@ -896,26 +914,11 @@ class HTMLElement extends Element {
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   set style(v) { this.style.cssText = v; }
-  get dataset() {
-    return cached(this, 'dataset', () => {
-      const name = k => 'data-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-      return new Proxy(Object.create(DOMStringMap.prototype), {
-        get: (t, k) => { if (typeof k === 'symbol') return t[k]; const v = $.attr(this, name(k)); return v === null ? t[k] : v; },
-        set: (t, k, v) => { this.setAttribute(name(k), v); return true; },
-        has: (t, k) => typeof k === 'string' && $.attr(this, name(k)) !== null,
-        deleteProperty: (t, k) => { this.removeAttribute(name(k)); return true; },
-        ownKeys: () => $.attrNames(this).filter(n => n.startsWith('data-')).map(n => n.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())),
-        getOwnPropertyDescriptor: (t, k) => { const v = typeof k === 'string' ? $.attr(this, name(k)) : null; return v === null ? undefined : { value: v, writable: true, enumerable: true, configurable: true }; },
-      });
-    });
-  }
+  get dataset() { return datasetOf(this); }
   get innerText() { return $.connected(this) ? $.innerText(this) : $.text(this); }
   set innerText(v) {
-    const f = $.create(11);
-    str(v === null ? '' : v).split(/\r\n|\r|\n/).forEach((l, i) => { if (i) rawInsert(f, $.create(1, 'br'), null); if (l) rawInsert(f, textIn(G.document, l), null); });
-    replaceAll(this, f);
+    replaceAll(this, innerFragment(v));
   }
-  get outerText() { return this.innerText; }
   get hidden() { return this.hasAttribute('hidden'); }
   set hidden(v) { this.toggleAttribute('hidden', !!v); }
   get tabIndex() { const v = parseInt($.attr(this, 'tabindex')); return Number.isNaN(v) ? (K.naturallyFocusable(this) ? 0 : -1) : v; }
@@ -957,15 +960,27 @@ const reflect = (C, props) => {
   }
 };
 reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint popover autocapitalize');
-reflect(Element, ['role', ...'atomic busy checked colcount colindex current description disabled expanded haspopup hidden invalid keyshortcuts label level live modal multiline multiselectable orientation placeholder posinset pressed readonly required roledescription rowcount rowindex selected setsize sort valuemax valuemin valuenow valuetext'.split(' ').map(a => `aria${a[0].toUpperCase()}${a.slice(1)}:s:aria-${a}`)].join(' '));
-for (const p of ['ariaChecked', 'ariaExpanded', 'ariaLabel', 'role']) { const d = Object.getOwnPropertyDescriptor(Element.prototype, p); const a = p === 'role' ? 'role' : 'aria-' + p.slice(4).toLowerCase(); Object.defineProperty(Element.prototype, p, { ...d, get() { return $.attr(this, a); } }); }
+for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
+  const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
+  Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+}
 
 class SVGElement extends Element {
+  get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   focus() { K.focus(this); } blur() {}
 }
 tag(SVGElement, 'SVGElement');
+class MathMLElement extends Element {
+  get dataset() { return datasetOf(this); }
+  get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  set style(v) { this.style.cssText = v; }
+  get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
+  focus(opts) { K.focus(this, opts); } blur() { if ($.focus() === this) K.focus(null); }
+}
+tag(MathMLElement, 'MathMLElement');
+reflect(MathMLElement, 'tabIndex:n:tabindex');
 
 class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);

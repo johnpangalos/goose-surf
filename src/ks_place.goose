@@ -11,7 +11,7 @@ fn transformed(es: const Es&, b: i64) -> bool {
 // Does a property's text have a word in it?
 fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
     let v = sv(es, st, p);
-    if v.k != CV_STR { return false; }
+    if v.k != CV_STR && v.k != CV_KW { return false; }
     let s = es.strs[v.s];
     var i: i64 = 0;
     while i + w.len <= s.len {
@@ -27,8 +27,8 @@ fn holds_fixed(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
-    if sv(es, x.st, X_CONTAIN).k == CV_STR && (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
-    return sv(es, x.st, X_WILL_CHANGE).k == CV_STR && (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
+    if (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
+    return (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
 }
 fn tm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     let ma = es.tm[0]; let mb = es.tm[1]; let mc = es.tm[2]; let md = es.tm[3]; let me = es.tm[4]; let mf = es.tm[5];
@@ -494,6 +494,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
 // Where an absolutely positioned box would be: the start, from its parent's
 // border edge, of the space it has along an axis, the size of that, and what
 // share of the room left goes before it.
+fn static_rtl(es: const Es&, c: i64) -> bool { let b = ifc_root(es, c); return b >= 0 && es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && is_rtl(es, b); }
 fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     let x = es.boxes[c];
     var at = x.suy;
@@ -501,7 +502,7 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if x.parent < 0 { return at, 0.0, 0.0; }
     let b = x.parent;
     let p = es.boxes[b];
-    if p.kind != BX_GRID && p.kind != BX_FLEX { return at, 0.0, 0.0; }
+    if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }
     let rtl = is_rtl(es, b);
@@ -600,12 +601,13 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
         var avail = cw - m;
         if !la { avail -= l; }
         if !ra { avail -= r; }
-        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); }
+        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); if static_rtl(es, c) { avail = max(0.0, ox + x.sux - x0 - m); } }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else { w = fit_width(es, c, cw, avail); }
     }
     lay(es, c, w, h, ch);
     h = es.boxes[c].h;
+    box_edges(es, c, cw);
     var nx = 0.0;
     var ny = 0.0;
     let mla = margin_auto(es, c, X_MARGIN_LEFT);
@@ -1048,9 +1050,11 @@ fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
         let a = max(0, min(f.n, lo - f.d0));
         let z = max(a, min(f.n, hi - f.d0));
-        let xa = text_width(es, face, fs, sp, f.s, a);
+        var xa = text_width(es, face, fs, sp, f.s, a);
         var xz = text_width(es, face, fs, sp, f.s, z);
-        if z == f.n && f.dn >= f.n { xz = f.w; }
+        if f.rev { xa = f.w - text_width(es, face, fs, sp, f.s + f.n - a, a); xz = f.w - text_width(es, face, fs, sp, f.s + f.n - z, z); }
+        if z == f.n && f.dn >= f.n { xz = f.w; if f.rev { xz = 0.0; } }
+        if xz < xa { let t = xa; xa = xz; xz = t; }
         let fx = x.ax + f.x + xa - es.doc_sx;
         let w = max(0.0, xz - xa);
         if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 { let o = es.rect_out.len - 4; es.rect_out[o + 2] = fx + w - es.rect_out[o]; }
@@ -1072,12 +1076,18 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
     if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
         let keep = !ws_collapses(es, st);
+        let lines = s_kw(es, st, X_WHITE_SPACE) == W_PRE_LINE;
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
         let s = es.strs[d.data];
         var start = true;
         for i in s.len {
             let c = es.units[s.start + i] as i64;
-            if !keep && is_css_space(c) { if t.any && t.nl == 0 { t.space = true; } start = true; continue; }
+            if !keep && is_css_space(c) {
+                start = true;
+                if lines && c == 10 { t.space = false; inner_flush(es, t); es.units.push(10); t.any = true; }
+                else if t.any && t.nl == 0 && es.units[es.units.len - 1] as i64 != 10 { t.space = true; }
+                continue;
+            }
             inner_flush(es, t);
             if t.space { es.units.push(32); t.space = false; }
             var o = c;
@@ -1173,6 +1183,12 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     }
     if (p == X_GRID_TEMPLATE_COLUMNS || p == X_GRID_TEMPLATE_ROWS) && b >= 0 && !pseudo && es.boxes[b].grid >= 0 { return grid_resolved(es, b, p == X_GRID_TEMPLATE_ROWS); }
     let v = sv(es, st, p);
+    if (p == X_MIN_WIDTH || p == X_MIN_HEIGHT) && v.k == CV_KW && v.s == W_AUTO && !pseudo {
+        // only where it means something
+        var up: i64 = -1;
+        if b >= 0 { up = es.boxes[b].parent; }
+        if b >= 0 && (up < 0 || es.boxes[up].kind != BX_FLEX && es.boxes[up].kind != BX_GRID) && sv(es, st, X_ASPECT_RATIO).k != CV_STR { return px_text(es, 0.0); }
+    }
     if v.k == CV_CALC && p >= X_MARGIN_TOP && p <= X_LEFT { return px_text(es, s_len(es, st, p, es.vw)); }
     return css_value_text(es, st, p);
 }
@@ -1430,6 +1446,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let name = web_str(es, a1);
         var pe: i64 = -1;
         if a2.k == VK_STR { pe = a2.r; }
+        if !in_flat_tree(es, n) { return v_str(A_EMPTY), true; }
         return v_str(computed(es, n, name, pe)), true;
     }
     if id == 1453 {
@@ -1461,6 +1478,31 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return rects_array(es, mark), true;
     }
     return v_undef(), true;
+}
+// Is n, if it's in a document, somewhere that could be shown?
+fn in_flat_tree(es: Es&, n: i64) -> bool {
+    var c = n;
+    while c >= 0 {
+        let p = es.nodes[c].parent;
+        if p < 0 { c = es.nodes[c].host; continue; }
+        if es.nodes[p].kind == NK_ELEMENT {
+            if es.nodes[p].shadow >= 0 && slot_of(es, c) < 0 { return false; }
+            if es.nodes[p].name == A_SLOT && es.nodes[p].ns == 0 {
+                // what a slot holds is only there for want of something else
+                let h = es.nodes[node_root(es, p)].host;
+                var k: i64 = -1;
+                if h >= 0 { k = es.nodes[h].first; }
+                let nm = attr_get(es, p, A_NAME_ATTR);
+                let named = nm >= 0 && es.strs[nm].len > 0;
+                while k >= 0 {
+                    if is_text(es.nodes[k].kind) && !named || es.nodes[k].kind == NK_ELEMENT && slot_of(es, k) == p { return false; }
+                    k = es.nodes[k].next;
+                }
+            }
+        }
+        c = p;
+    }
+    return true;
 }
 // How far the contents of a box that doesn't clip them reach, with its
 // padding around those in the flow.

@@ -44,15 +44,20 @@ const SH_MBLOCK: i64 = 29; const SH_PINLINE: i64 = 30; const SH_PBLOCK: i64 = 31
 const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 35; const SH_BINLINE: i64 = 36;
 const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_GRID: i64 = 41; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
 const SH_MASK: i64 = 42; const SH_CORNER: i64 = 43; const SH_BIMAGE: i64 = 44;
-const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 border-image 44";
+const SH_PAIRS: i64 = 45; // border-block-width .. border-inline-color
+const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
 // Aliases: name and the longhand it stands for.
-const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style";
+const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style border-block-start-color border-top-color border-block-end-color border-bottom-color border-block-start-style border-top-style border-block-end-style border-bottom-style corner-start-start-shape corner-top-left-shape corner-start-end-shape corner-top-right-shape corner-end-start-shape corner-bottom-left-shape corner-end-end-shape corner-bottom-right-shape";
 
 // The user agent style sheet.
 fn ua_css(b: u8[>..]&) {
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,noscript,source,track{display:none}\n");
     b.append("[hidden]{display:none}\n");
+    b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
+    b.append("address,blockquote,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
+    b.append("bdo,bdo[dir]{unicode-bidi:isolate-override}\n");
+    b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i],[type=text i],:not([type])),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
     b.append("legend{display:block;width:fit-content;padding:0 2px}fieldset>legend:first-child{margin-top:calc(-2px - .35em);margin-bottom:.35em}\n");
     b.append("details>summary:first-of-type{text-indent:16.9px}details>summary>*{text-indent:0}\n");
     b.append("input[type=hidden i]{display:none}\n");
@@ -60,8 +65,8 @@ fn ua_css(b: u8[>..]&) {
     b.append("p,dl,blockquote,figure,ul,ol,menu,pre{margin-block:1em}\n");
     b.append("ul ul,ul ol,ol ul,ol ol{margin-block:0}\n");
     b.append("blockquote,figure{margin-inline:40px}\n");
-    b.append("dd{margin-left:40px}\n");
-    b.append("ul,ol,menu{padding-left:40px}\n");
+    b.append("dd{margin-inline-start:40px}\n");
+    b.append("ul,ol,menu,dir{padding-inline-start:40px}\n");
     b.append("ol{list-style-type:decimal}\n");
     b.append("ol,ul,menu,dir{counter-reset:list-item}\n");
     b.append("q::before{content:open-quote}\nq::after{content:close-quote}\n");
@@ -511,11 +516,79 @@ fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
     let s = v.s;
     return s == W_INHERIT || s == W_INITIAL || s == W_UNSET || css_reverts(s) || dict_or(es.css_words, (prop << 32) | s, 0) == 1;
 }
+// Does a property's name tell sides apart by how text flows?
+fn css_flows(es: const Es&, name: i64) -> bool {
+    let z = es.strs[name];
+    if z.len < 10 { return false; }
+    for i in z.len - 5 {
+        let c = es.units[z.start + i] as i64;
+        if c != 'b' && c != 'i' && c != 's' && c != 'e' { continue; }
+        if i > 0 && es.units[z.start + i - 1] as i64 != '-' { continue; }
+        if units_at(es, name, i, W_INLINE, false) || units_at(es, name, i, W_BLOCK, false) { return true; }
+        if i == 7 && (c == 's' || c == 'e') && es.units[z.start] as i64 == 'b' { return true; }
+    }
+    return false;
+}
+// The longhand a declaration is of on an element with style st.
+fn decl_prop(es: const Es&, st: i64, d: CssDecl) -> i64 {
+    if !d.flow { return d.prop; }
+    return flow_prop(es, st, d.prop);
+}
+const FLOW_GROUPS: i64[6] = [X_MARGIN_TOP, X_PADDING_TOP, X_TOP, X_BORDER_TOP_WIDTH, X_BORDER_TOP_STYLE, X_BORDER_TOP_COLOR];
+// A longhand by its place when text goes right and down, as it is.
+fn flow_prop(es: const Es&, st: i64, p: i64) -> i64 {
+    let mode = s_kw(es, st, X_WRITING_MODE);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    let across = mode == W_HORIZONTAL_TB;
+    if across && !rtl { return p; }
+    // where the block's start and the line's are: 0 top to 3 left
+    var bs: i64 = 0;
+    var is: i64 = 3;
+    if !across {
+        bs = 1;
+        if mode == W_VERTICAL_LR || mode == W_SIDEWAYS_LR { bs = 3; }
+        is = 0;
+        if mode == W_SIDEWAYS_LR { is = 2; }
+    }
+    if rtl { is = (is + 2) % 4; }
+    for g in FLOW_GROUPS {
+        if p < g || p > g + 3 { continue; }
+        let i = p - g;
+        if i == 0 { return g + bs; }
+        if i == 2 { return g + (bs + 2) % 4; }
+        if i == 3 { return g + is; }
+        return g + (is + 2) % 4;
+    }
+    if p >= X_BORDER_TOP_LEFT_RADIUS && p <= X_BORDER_BOTTOM_LEFT_RADIUS { return X_BORDER_TOP_LEFT_RADIUS + flow_corner(p - X_BORDER_TOP_LEFT_RADIUS, bs, is); }
+    if p >= X_CORNER_TOP_LEFT_SHAPE && p <= X_CORNER_BOTTOM_LEFT_SHAPE { return X_CORNER_TOP_LEFT_SHAPE + flow_corner(p - X_CORNER_TOP_LEFT_SHAPE, bs, is); }
+    if across { return p; }
+    if p == X_WIDTH { return X_HEIGHT; }
+    if p == X_HEIGHT { return X_WIDTH; }
+    if p == X_MIN_WIDTH { return X_MIN_HEIGHT; }
+    if p == X_MIN_HEIGHT { return X_MIN_WIDTH; }
+    if p == X_MAX_WIDTH { return X_MAX_HEIGHT; }
+    if p == X_MAX_HEIGHT { return X_MAX_WIDTH; }
+    if p == X_OVERFLOW_X { return X_OVERFLOW_Y; }
+    if p == X_OVERFLOW_Y { return X_OVERFLOW_X; }
+    return p;
+}
+// Corners go around from the top left.
+fn flow_corner(k: i64, bs: i64, is: i64) -> i64 {
+    var v = bs;
+    if k >= 2 { v = (bs + 2) % 4; }
+    var h = is;
+    if k == 1 || k == 2 { h = (is + 2) % 4; }
+    let top = v == 0 || h == 0;
+    let left = v == 3 || h == 3;
+    if top { if left { return 0; } return 1; }
+    if left { return 3; }
+    return 2;
+}
 fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
     if v.k == CV_NONE || prop < 0 || !css_takes(es, prop, v) { return; }
     if (v.k == CV_DIM || v.k == CV_NUM) && v.a < css_least(prop) && prop != X_OPACITY { return; }
     if v.k == CV_NUM && css_whole(prop) && floor(v.a) != v.a { return; }
-    es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp });
+    es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp, flow: es.css_flow });
 }
 fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
     let u0 = es.units.len;
@@ -631,6 +704,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     let nm = es.strs[name];
+    es.css_flow = css_flows(es, name);
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
     if custom {
         if !css_value_sound(es, lo, hi0) { return; }
@@ -791,6 +865,12 @@ fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     else if code == SH_PBLOCK { css_push(es, X_PADDING_TOP, v, imp); css_push(es, X_PADDING_BOTTOM, v, imp); return; }
     else if code == SH_PINLINE { css_push(es, X_PADDING_LEFT, v, imp); css_push(es, X_PADDING_RIGHT, v, imp); return; }
     else if code == SH_IBLOCK { css_push(es, X_TOP, v, imp); css_push(es, X_BOTTOM, v, imp); return; }
+    else if code >= SH_PAIRS && code < SH_PAIRS + 6 {
+        let g = FLOW_GROUPS[3 + (code - SH_PAIRS) / 2];
+        if (code - SH_PAIRS) % 2 == 0 { css_push(es, g, v, imp); css_push(es, g + 2, v, imp); }
+        else { css_push(es, g + 3, v, imp); css_push(es, g + 1, v, imp); }
+        return;
+    }
     else if code == SH_IINLINE { css_push(es, X_LEFT, v, imp); css_push(es, X_RIGHT, v, imp); return; }
     else if code == SH_PITEMS { css_push(es, X_ALIGN_ITEMS, v, imp); css_push(es, X_JUSTIFY_ITEMS, v, imp); return; }
     else if code == SH_PCONTENT { css_push(es, X_ALIGN_CONTENT, v, imp); css_push(es, X_JUSTIFY_CONTENT, v, imp); return; }
@@ -1083,6 +1163,14 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_MBLOCK { css_two(es, X_MARGIN_TOP, X_MARGIN_BOTTOM, 'l', m, n, imp); return; }
     if code == SH_PINLINE { css_two(es, X_PADDING_LEFT, X_PADDING_RIGHT, 'l', m, n, imp); return; }
     if code == SH_PBLOCK { css_two(es, X_PADDING_TOP, X_PADDING_BOTTOM, 'l', m, n, imp); return; }
+    if code >= SH_PAIRS && code < SH_PAIRS + 6 {
+        let k = (code - SH_PAIRS) / 2;
+        var ty: u8 = 'w';
+        if k == 1 { ty = 'k'; } else if k == 2 { ty = 'c'; }
+        let g = FLOW_GROUPS[3 + k];
+        if (code - SH_PAIRS) % 2 == 0 { css_two(es, g, g + 2, ty, m, n, imp); } else { css_two(es, g + 3, g + 1, ty, m, n, imp); }
+        return;
+    }
     if code == SH_IINLINE { css_two(es, X_LEFT, X_RIGHT, 'l', m, n, imp); return; }
     if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
     if code == SH_GAP { if n == 1 || css_value(es, es.vt[m + 1], 'l').k != CV_NONE { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
@@ -2277,7 +2365,8 @@ fn css_host_rule(es: const Es&, c: i64) -> bool {
     return false;
 }
 fn style_element(es: Es&, n: i64) {
-    let pn = style_parent(es, n);
+    var pn = style_parent(es, n);
+    if pn >= 0 && es.nodes[pn].shadow >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
     var parent: i64 = -1;
     if pn >= 0 { parent = es.nodes[pn].style; }
     style_under(es, n, parent);
@@ -2371,7 +2460,7 @@ fn style_motion(es: Es&, st: i64, n: i64) {
         let t = es.strs[over];
         css_decl_list(es, t.start, t.start + t.len);
         let dn = es.decls.len - m;
-        for j in dn { for q in es.imp_props { if es.decls[m + j].prop == q { es.decls[m + j].imp = true; } } }
+        for j in dn { for q in es.imp_props { if decl_prop(es, st, es.decls[m + j]) == q { es.decls[m + j].imp = true; } } }
         style_outside(es);
         for pass in 4 { if pass == 1 { css_vars_resolve(es, st); } style_decls(es, st, m, dn, pass, false); }
         es.decls.resize(m);
@@ -2414,12 +2503,12 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     for pass in 4 {
         for i in m..es.decls.len {
             let d = es.decls[i];
-            if d.prop >= 0 && style_pass(d.prop) == pass { style_set(es, st, d.prop, d.v); }
+            if d.prop >= 0 && style_pass(d.prop) == pass { style_set(es, st, decl_prop(es, st, d), d.v); }
         }
     }
     for i in m..es.decls.len {
-        let p = es.decls[i].prop;
-        if p < 0 { continue; }
+        if es.decls[i].prop < 0 { continue; }
+        let p = decl_prop(es, st, es.decls[i]);
         let v = css_value_text(es, st, p);
         es.css_moves.push(CssMove { node: n, prop: p, was: v, now: -1 });
         k += 1;
@@ -2656,7 +2745,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
         if i < 0 || es.mkeys[i] < 0x400000000000000 {
             // presentational hints are before the author's own rules
             if was >= 0x400000000000000 && how != W_REVERT {
-                for j in es.hints.len { let h = es.hints[j]; if h.prop == p { es.cvals[st * NX + p] = h.v; es.decls.resize(m); return; } }
+                for j in es.hints.len { let h = es.hints[j]; if h.prop == p { es.decls.resize(m); style_set(es, st, p, h.v); return; } }
             }
             if i < 0 { break; }
         }
@@ -2671,14 +2760,14 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
             for j in r.dn {
                 let d = es.decls[r.d0 + j];
                 if d.imp { continue; }
-                if d.prop == p { v = d.v; found = true; }
+                if d.prop >= 0 && decl_prop(es, st, d) == p { v = d.v; found = true; }
                 else if d.prop == -3 {
                     es.sub_node = es.styles[st].node;
                     let text = css_subst(es, d.v.s, es.styles[st].vars, true);
                     if text < 0 { continue; }
                     let ts = es.strs[text];
                     css_decl(es, d.name, ts.start, ts.start + ts.len, false);
-                    for q in m..es.decls.len { if es.decls[q].prop == p { v = es.decls[q].v; found = true; } }
+                    for q in m..es.decls.len { if decl_prop(es, st, es.decls[q]) == p { v = es.decls[q].v; found = true; } }
                     es.decls.resize(m);
                 }
             }
@@ -2693,7 +2782,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
     style_set(es, st, p, cv_kw(W_UNSET));
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
-fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY { return 1; } if p == X_FONT_SIZE { return 2; } return 3; }
+fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE { return 1; } if p == X_FONT_SIZE { return 2; } return 3; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
 // `monospace` text is 13/16 the size.
@@ -2742,15 +2831,15 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             for j in m..es.decls.len {
                 let e = es.decls[j];
-                if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, e.prop, e.v); }
+                if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
                 if e.prop == -4 && pass == 3 { style_keep(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
         }
         if style_pass(d.prop) == pass {
-            if imp && es.css_motion { es.imp_props.push(d.prop); }
-            style_set(es, st, d.prop, d.v);
+            if imp && es.css_motion { es.imp_props.push(decl_prop(es, st, d)); }
+            style_set(es, st, decl_prop(es, st, d), d.v);
         }
     }
 }

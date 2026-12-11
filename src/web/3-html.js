@@ -9,6 +9,7 @@ const el = (name, tags, props, members, Base) => {
 };
 $.proto(-1, HTMLElement.prototype);
 $.proto(-2, SVGElement.prototype);
+$.proto(-5, MathMLElement.prototype);
 $.proto(-3, Element.prototype);
 $.proto(-4, ShadowRoot.prototype);
 $.proto(-13, Text.prototype);
@@ -112,7 +113,7 @@ el('HTMLSlotElement', 'slot', 'name', {
 const INSLOT = $.symbol('manual slot');
 el('HTMLDetailsElement', 'details', 'open:b name');
 el('HTMLDialogElement', 'dialog', 'open:b', { returnValue: '', show() { this.open = true; }, showModal() { this.open = true; }, close(v) { if (!this.open) return; this.open = false; if (v !== undefined) this.returnValue = v; queueMicrotask(() => fireSimple(this, 'close')); } });
-el('HTMLIFrameElement', 'iframe frame', 'src:u srcdoc name width height allow loading', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
+el('HTMLIFrameElement', 'iframe', 'src:u srcdoc name width height allow loading', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { return false; }, set disabled(v) {} });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { this.toggleAttribute('disabled', !!v); } });
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
@@ -120,7 +121,7 @@ const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
 el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigin:s:crossorigin loading decoding', {
   get complete() { const i = this[imageInfo]; return !i || i.done; }, get naturalWidth() { const i = this[imageInfo]; return i && i.ok ? i.w : 0; }, get naturalHeight() { const i = this[imageInfo]; return i && i.ok ? i.h : 0; },
-  get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { this.setAttribute('width', v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { this.setAttribute('height', v); },
+  get width() { return $.connected(this) ? this.offsetWidth : parseInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); }, get height() { return $.connected(this) ? this.offsetHeight : parseInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get currentSrc() { return this.src; }, decode() { return Promise.resolve(); },
 });
 tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
@@ -264,11 +265,11 @@ class Document extends Node {
   execCommand(c, ui, v) { return K.execCommand(lc(c), v); } queryCommandSupported() { return true; } queryCommandEnabled() { return true; } queryCommandState() { return false; } queryCommandIndeterm() { return false; } queryCommandValue() { return ''; } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
   get designMode() { return this[DESIGN] || 'off'; }
   set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
-  get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', v); }
-  get fgColor() { return bodyAttr(this, 'text'); } set fgColor(v) { bodyAttr(this, 'text', v); }
-  get linkColor() { return bodyAttr(this, 'link'); } set linkColor(v) { bodyAttr(this, 'link', v); }
-  get vlinkColor() { return bodyAttr(this, 'vlink'); } set vlinkColor(v) { bodyAttr(this, 'vlink', v); }
-  get alinkColor() { return bodyAttr(this, 'alink'); } set alinkColor(v) { bodyAttr(this, 'alink', v); }
+  get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
+  get fgColor() { return bodyAttr(this, 'text'); } set fgColor(v) { bodyAttr(this, 'text', nullStr(v)); }
+  get linkColor() { return bodyAttr(this, 'link'); } set linkColor(v) { bodyAttr(this, 'link', nullStr(v)); }
+  get vlinkColor() { return bodyAttr(this, 'vlink'); } set vlinkColor(v) { bodyAttr(this, 'vlink', nullStr(v)); }
+  get alinkColor() { return bodyAttr(this, 'alink'); } set alinkColor(v) { bodyAttr(this, 'alink', nullStr(v)); }
   clear() {} captureEvents() {} releaseEvents() {}
 }
 const DESIGN = $.symbol('design mode');

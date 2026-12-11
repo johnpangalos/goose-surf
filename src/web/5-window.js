@@ -87,7 +87,25 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo) {
 });
 const raf = new Map();
 let rafSeq = 0;
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) { try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
+// Does something in the head keep the page from being shown yet?
+const heldBack = () => {
+  if (K.readyState === 'complete' || !document.head) return false;
+  for (const n of $.kids(document.head, true)) {
+    if ($.ns(n) !== 0 || !lc($.attr(n, 'blocking') || '').split(WS).includes('render')) continue;
+    const t = $.name(n);
+    if (t === 'script') { if (lc($.attr(n, 'type') || '') === 'module') return true; continue; }
+    if (t !== 'link' || K.readyState !== 'loading' || !lc($.attr(n, 'rel') || '').split(WS).includes('expect')) continue;
+    const m = $.attr(n, 'media'), h = resolved($.attr(n, 'href') || '');
+    if (m && !matchMedia(m).matches) continue;
+    const at = h === null ? -1 : h.indexOf('#');
+    if (at < 0 || h.slice(0, at) !== document.URL.split('#')[0]) continue;
+    let id = h.slice(at + 1);
+    try { id = decodeURIComponent(id); } catch { /* as it is */ }
+    if (id && !document.getElementById(id)) return true;
+  }
+  return false;
+};
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) { try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
 expose('cancelAnimationFrame', id => { raf.delete(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
@@ -231,10 +249,12 @@ K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; 
 K.cookiesNow = list => { cookies = new Map(list); };
 K.cookies = () => cookies;
 K.cookieSet = s => {
+  if (/[\0-\x08\x0a-\x1f\x7f]/.test(s)) return;
   const [pair, ...attrs] = s.split(';');
   const i = pair.indexOf('='), k = (i < 0 ? '' : pair.slice(0, i)).trim(), v = (i < 0 ? pair : pair.slice(i + 1)).trim();
   let gone = false;
   for (const a of attrs) { const [n, x = ''] = a.split('='); const an = lc(n.trim()); if (an === 'max-age' && +x <= 0) gone = true; if (an === 'expires' && Date.parse(x) < Date.now()) gone = true; if (an === 'httponly') return; }
+  if (!k && !v && !gone) return;
   if (gone) cookies.delete(k); else cookies.set(k, v);
   $.post('cookie', JSON.stringify({ url: K.url, cookie: s }));
 };

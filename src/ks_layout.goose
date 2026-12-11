@@ -5,6 +5,7 @@ import ks_css;
 import ks_web;
 import ks_grid;
 import ks_place;
+import ks_bidi;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -1026,6 +1027,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     let py = es.boxes[b].bt + es.boxes[b].pt;
     var y = 0.0;
     var pm = 0.0;          // pending bottom margin
+    let rtl = is_rtl(es, b);
     var at_top = top_collapses(es, b);
     var any = false;
     var c = es.boxes[b].first;
@@ -1033,6 +1035,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         let out_ = es.boxes[c].out;
         if out_ >= 3 {
             es.boxes[c].sux = px;
+            if is_rtl(es, b) { es.boxes[c].sux = px + cw; }
             es.boxes[c].suy = py + y + max(pm, 0.0);
             c = es.boxes[c].next;
             continue;
@@ -1066,6 +1069,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
                 else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, cw); }
             }
         }
+        else if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = cw - bw - es.boxes[c].mr; }
         let sx = es.bfc_x;
         let sy = es.bfc_y;
         es.bfc_x = sx + cx + es.boxes[c].bl + es.boxes[c].pl;
@@ -1213,9 +1217,13 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
         }
         else if k == BX_INLINE {
             box_edges(es, c, max(cw, 0.0));
-            es.items.push(LItem { k: IT_OPEN, box: c, w: es.boxes[c].ml + es.boxes[c].bl + es.boxes[c].pl });
+            let x = es.boxes[c];
+            var lead = x.ml + x.bl + x.pl;
+            var trail = x.mr + x.br + x.pr;
+            if is_rtl(es, c) { let t = lead; lead = trail; trail = t; }
+            es.items.push(LItem { k: IT_OPEN, box: c, w: lead });
             inl_collect(es, c, cw, ch, measure);
-            es.items.push(LItem { k: IT_CLOSE, box: c, w: es.boxes[c].mr + es.boxes[c].br + es.boxes[c].pr });
+            es.items.push(LItem { k: IT_CLOSE, box: c, w: trail });
         }
         else {
             box_edges(es, c, max(cw, 0.0));
@@ -1328,6 +1336,7 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
 }
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
+    let bidi = bidi_items(es, b, mark);
     let end = es.items.len;
     let st = es.boxes[b].st;
     let x0 = es.boxes[b].bl + es.boxes[b].pl;
@@ -1340,10 +1349,6 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let xh = es.faces[face].xh * fs / es.faces[face].upem;
     let strut_a = asc + floor((lh - asc - desc) / 2.0);
     let strut_d = lh - strut_a;
-    var align = s_kw(es, st, X_TEXT_ALIGN);
-    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
-    if align == W_START { align = W_LEFT; if rtl { align = W_RIGHT; } }
-    if align == W_END { align = W_RIGHT; if rtl { align = W_LEFT; } }
     var ellipsis = s_kw(es, st, X_TEXT_OVERFLOW) == W_ELLIPSIS && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE;
     if es.boxes[b].anon { ellipsis = false; }
     es.boxes[b].f0 = es.frags.len;
@@ -1353,6 +1358,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var first = true;
     while p < end {
         // -- find the end of this line
+        let rtl = es.items[p].pl == 1;
+        var align = s_kw(es, st, X_TEXT_ALIGN);
+        if align == W_START { align = W_LEFT; if rtl { align = W_RIGHT; } }
+        if align == W_END { align = W_RIGHT; if rtl { align = W_LEFT; } }
         var l, r = float_band(es, y, lh, cw);
         var indent = 0.0;
         if first { indent = s_len(es, st, X_TEXT_INDENT, cw); }
@@ -1376,7 +1385,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 i += 1;
                 continue;
             }
-            if it.k == IT_ABS { es.boxes[it.box].sux = x0 + l + x; es.boxes[it.box].suy = y0 + y; i += 1; continue; }
+            if it.k == IT_ABS { var at = x0 + l + x; if is_rtl(es, b) { at = x0 + r - x; } es.boxes[it.box].sux = at; es.boxes[it.box].suy = y0 + y; i += 1; continue; }
             if it.k == IT_BR { i += 1; forced = true; break; }
             if it.k == IT_ATOM && it.wrap && content { bp = i; }
             var over = x + it.w > r - l + 0.02;
@@ -1454,53 +1463,44 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // -- position
         var lx = l;
         let room = r - l - lw;
-        if room > 0.0 { if align == W_CENTER { lx = l + room / 2.0; } else if align == W_RIGHT { lx = l + room; } }
+        if room > 0.0 { if align == W_CENTER { lx = l + room / 2.0; } else if align == W_RIGHT || align == W_JUSTIFY && rtl { lx = l + room; } }
+        else if rtl { lx = l + room; }
         let base = y + a;
+        let ln = LineAt { x0: x0, y0: y0, y: y, base: base, a: a, d: d, xh: xh, asc: asc, desc: desc };
         var cx = lx + indent;
-        for j in om..es.opens.len { es.opens[j].x = lx; }
-        shift = shift0;
-        for j in p..e {
-            let it = es.items[j];
-            if it.k == IT_OPEN {
-                let s2 = shift + inl_shift(es, it.box);
-                es.opens.push(OpenI { box: it.box, x: cx + es.boxes[it.box].ml, shift: s2 });
-                shift = s2;
-                cx += it.w;
-            }
-            else if it.k == IT_CLOSE {
-                cx += it.w;
-                if es.opens.len > om {
-                    let o = es.opens[es.opens.len - 1];
-                    es.opens.resize(es.opens.len - 1);
-                    inline_frag(es, o.box, x0 + o.x, x0 + cx - es.boxes[it.box].mr, y0 + base + o.shift, true);
-                    shift = 0.0;
-                    if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
+        if bidi {
+            if rtl { cx = lx; }
+            es.opens.resize(om);
+            bidi_line(es, p, e, cx, ln);
+            restore_opens(es, om, mark, e);
+        } else {
+            for j in om..es.opens.len { es.opens[j].x = lx; es.opens[j].cont = true; }
+            shift = shift0;
+            for j in p..e {
+                let it = es.items[j];
+                if it.k == IT_OPEN {
+                    let s2 = shift + inl_shift(es, it.box);
+                    es.opens.push(OpenI { box: it.box, x: cx + es.boxes[it.box].ml, shift: s2 });
+                    shift = s2;
+                    cx += it.w;
+                }
+                else if it.k == IT_CLOSE {
+                    cx += it.w;
+                    if es.opens.len > om {
+                        let o = es.opens[es.opens.len - 1];
+                        es.opens.resize(es.opens.len - 1);
+                        inline_frag(es, o.box, x0 + o.x, x0 + cx - es.boxes[it.box].mr, y0 + base + o.shift, o.cont, false);
+                        shift = 0.0;
+                        if es.opens.len > om { shift = es.opens[es.opens.len - 1].shift; }
+                    }
+                }
+                else {
+                    place_leaf(es, it, cx, shift, ln);
+                    if it.k == IT_WORD || it.k == IT_SPACE || it.k == IT_ATOM { cx += it.w; }
                 }
             }
-            else if it.k == IT_WORD || it.k == IT_SPACE {
-                if it.w > 0.0 || it.k == IT_WORD {
-                    let ts = es.boxes[it.box].st;
-                    let tf = style_face(es, ts);
-                    let ta = face_asc(es, tf, s_fs(es, ts));
-                    let td = face_desc(es, tf, s_fs(es, ts));
-                    es.frags.push(Frag { k: 1, box: it.box, x: x0 + cx, y: y0 + base + shift - ta, w: it.w, h: ta + td, base: y0 + base + shift, s: it.s, n: it.n, d0: it.d0, dn: it.dn });
-                }
-                cx += it.w;
-            }
-            else if it.k == IT_ATOM {
-                let up, dn, full = atom_extent(es, it.box, xh, asc, desc);
-                var ty = y + a + shift - up;
-                if full > 0.0 { ty = y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = y + a + d - full; } }
-                es.boxes[it.box].x = x0 + cx + es.boxes[it.box].ml;
-                es.boxes[it.box].y = y0 + ty + es.boxes[it.box].mt;
-                cx += it.w;
-                let _d = dn;
-            }
-            else if it.k == IT_BR && es.boxes[it.box].kind == BX_BR {
-                es.frags.push(Frag { k: 3, box: it.box, x: x0 + cx, y: y0 + base - asc, w: 0.0, h: asc + desc, base: y0 + base });
-            }
+            for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx, y0 + base + o.shift, o.cont, true); }
         }
-        for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx, y0 + base + o.shift, false); }
         if !blank {
             if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = y0 + base; }
             es.boxes[b].b1 = y0 + base;
@@ -1513,6 +1513,29 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     es.opens.resize(om);
     es.boxes[b].fn_ = es.frags.len - es.boxes[b].f0;
     return y;
+}
+// Put a line's item at cx.
+fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
+    let x0 = ln.x0;
+    let y0 = ln.y0;
+    if it.k == IT_WORD || it.k == IT_SPACE {
+        if it.w <= 0.0 && it.k == IT_SPACE { return; }
+        let ts = es.boxes[it.box].st;
+        let tf = style_face(es, ts);
+        let ta = face_asc(es, tf, s_fs(es, ts));
+        let td = face_desc(es, tf, s_fs(es, ts));
+        es.frags.push(Frag { k: 1, box: it.box, x: x0 + cx, y: y0 + ln.base + shift - ta, w: it.w, h: ta + td, base: y0 + ln.base + shift, s: it.s, n: it.n, d0: it.d0, dn: it.dn, rev: it.rev });
+    }
+    else if it.k == IT_ATOM {
+        let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
+        var ty = ln.y + ln.a + shift - up;
+        if full > 0.0 { ty = ln.y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = ln.y + ln.a + ln.d - full; } }
+        es.boxes[it.box].x = x0 + cx + es.boxes[it.box].ml;
+        es.boxes[it.box].y = y0 + ty + es.boxes[it.box].mt;
+    }
+    else if it.k == IT_BR && es.boxes[it.box].kind == BX_BR {
+        es.frags.push(Frag { k: 3, box: it.box, x: x0 + cx, y: y0 + ln.base - ln.asc, w: 0.0, h: ln.asc + ln.desc, base: y0 + ln.base });
+    }
 }
 // Drop what overflows `edge` on the current line and end it with an ellipsis.
 fn cut_line(es: Es&, b: i64, edge: f64, face: i64, fs: f64) {
@@ -1593,14 +1616,13 @@ fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64,
     }
     return up, full - up, 0.0;
 }
-fn inline_frag(es: Es&, b: i64, xa: f64, xb: f64, base: f64, close: bool) {
+fn inline_frag(es: Es&, b: i64, xa: f64, xb: f64, base: f64, lo: bool, ro: bool) {
     let x = es.boxes[b];
     let f = style_face(es, x.st);
     let fs = s_fs(es, x.st);
     let a = face_asc(es, f, fs);
     let d = face_desc(es, f, fs);
-    es.frags.push(Frag { k: 2, box: b, x: xa, y: base - a - x.pt - x.bt, w: max(0.0, xb - xa), h: a + d + x.pt + x.pb + x.bt + x.bb, base: base });
-    let _c = close;
+    es.frags.push(Frag { k: 2, box: b, x: xa, y: base - a - x.pt - x.bt, w: max(0.0, xb - xa), h: a + d + x.pt + x.pb + x.bt + x.bb, base: base, lo: lo, ro: ro });
 }
 
 // -------------------------------------------------------------------- flex

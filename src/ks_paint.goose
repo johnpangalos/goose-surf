@@ -421,7 +421,7 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         prev = g;
         let dx = dev_x(es, pen);
         pen += char_adv(es, shown, c) * fs + sp;
-        if g == 0 || c == 32 || c == 0xA0 { continue; }
+        if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
         let sub = (q - ix * 4.0) as! i64;
@@ -606,7 +606,9 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     let q = es.boxes[b];
     let st = q.st;
     if w <= 0.0 && h <= 0.0 { return; }
-    let s = box_shape(es, b, x, y, w, h);
+    var s = box_shape(es, b, x, y, w, h);
+    if left_open { s.tl = 0.0; s.bl = 0.0; s.tlv = 0.0; s.blv = 0.0; }
+    if right_open { s.tr = 0.0; s.br = 0.0; s.trv = 0.0; s.brv = 0.0; }
     draw_shadow(es, st, s, false);
     if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
     if sv(es, st, X_BOX_SHADOW).k == CV_STR { let n = shape_inset(s, 0.0, r0(q.bt * es.p_s), r0(q.br * es.p_s), r0(q.bb * es.p_s), r0(q.bl * es.p_s)); draw_shadow(es, st, n, true); }
@@ -711,6 +713,17 @@ const GREY: i64 = 0x767676FF;
 const BLUE: i64 = 0x0075FFFF;
 const WHITE: i64 = 0xFFFFFFFF;
 
+// A line of a control's text, between x and x + w.
+fn draw_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, w: f64, y: f64, c: i64) {
+    let plain = s_kw(es, st, X_UNICODE_BIDI) == W_PLAINTEXT;
+    let rtl = bidi_text(es, lo, n, s_kw(es, st, X_DIRECTION) == W_RTL, plain);
+    let al = s_kw(es, st, X_TEXT_ALIGN);
+    let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    var at = x;
+    if al == W_CENTER && room > 0.0 { at += room / 2.0; }
+    else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { if room > 0.0 || rtl { at += room; } }
+    draw_text(es, st, lo, n, at, y, c, 1.0, 0.0);
+}
 fn draw_control(es: Es&, b: i64) {
     let q = es.boxes[b];
     let n = q.node;
@@ -761,7 +774,14 @@ fn draw_control(es: Es&, b: i64) {
             v = str_from_tail(es, u0);
         }
         set_clip(es, q.iclip);
-        if q.ctl == CT_TEXT { draw_string(es, st, v, x, q.ay + q.b0, c, 1.0); return; }
+        if q.ctl == CT_TEXT {
+            let z = es.strs[v];
+            let lo = es.ltext.len;
+            for i in z.len { es.ltext.push(es.units[z.start + i]); }
+            draw_run(es, st, lo, z.len, x, w, q.ay + q.b0, c);
+            es.ltext.resize(lo);
+            return;
+        }
         let face = style_face(es, st);
         let fs = s_fs(es, st);
         let lh = line_height(es, st);
@@ -781,7 +801,7 @@ fn draw_control(es: Es&, b: i64) {
             }
             var next = e + 1;
             if e < z.len && es.ltext[lo + e] != 10 { if brk > s { e = brk; } next = e; }
-            draw_text(es, st, lo + s, e - s, x, y, c, 1.0, 0.0);
+            draw_run(es, st, lo + s, e - s, x, w, y, c);
             y += lh;
             if next <= s { break; }
             s = next;
@@ -800,7 +820,12 @@ fn draw_control(es: Es&, b: i64) {
     if q.ctl == CT_BUTTON {
         let t = button_label(es, n);
         let tw = text_advance(es, st, t);
-        draw_string(es, st, t, x + max(0.0, (w - tw) / 2.0), q.ay + q.b0, color, 1.0);
+        let z = es.strs[t];
+        let lo = es.ltext.len;
+        for i in z.len { es.ltext.push(es.units[z.start + i]); }
+        let _r = bidi_text(es, lo, z.len, s_kw(es, st, X_DIRECTION) == W_RTL, false);
+        draw_text(es, st, lo, z.len, x + max(0.0, (w - tw) / 2.0), q.ay + q.b0, color, 1.0, 0.0);
+        es.ltext.resize(lo);
         return;
     }
     if q.ctl == CT_FILE { draw_string(es, st, atom(es, "Choose File  No file chosen"), x, q.ay + q.b0, color, 1.0); return; }
@@ -894,7 +919,7 @@ fn paint_item(es: Es&, d: DItem) {
         let x = q.ax + f.x;
         let y = q.ay + f.y;
         if dev_y(es, y) > es.ph as f64 || dev_y(es, y + f.h) < 0.0 { return; }
-        if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, false, false); return; }
+        if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro); return; }
         if f.n == 0 { return; }
         // justified spaces and letters carry their own widths
         draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);

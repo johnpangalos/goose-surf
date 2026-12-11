@@ -104,9 +104,14 @@ fn face_lookup(es: const Es&, face: i64, cp: i64) -> i64 {
     if g == 0 { return 0; }
     return (g + delta) % 65536;
 }
+// Characters that only say something about others.
+fn is_unseen(cp: i64) -> bool {
+    if cp < 0x200B { return cp == 0xAD || cp == 0x34F || cp == 0x61C; }
+    return cp <= 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp >= 0xE0000;
+}
 // The face that shows a character: a page's font may not have it.
 fn face_for(es: Es&, face: i64, cp: i64) -> i64 {
-    if face < BUILTIN_FACES || face_gid(es, face, cp) != 0 { return face; }
+    if face < BUILTIN_FACES || is_unseen(cp) || face_gid(es, face, cp) != 0 { return face; }
     let b = es.faces[face].back;
     face_load(es, b);
     return b;
@@ -122,7 +127,7 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     var a = 0.6;
     if f.nhm > 0 {
         var g = face_gid(es, face, cp);
-        if cp == 0x200B || cp == 0xFEFF || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F) { a = 0.0; }
+        if is_unseen(cp) { a = 0.0; }
         else if g == 0 && cp >= 0x1100 && cp != 0xA0 { a = 1.0; }
         else {
             if g >= f.nhm { g = f.nhm - 1; }

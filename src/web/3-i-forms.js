@@ -27,7 +27,7 @@ const leadingInt = s => { const m = s === null ? null : /^[\t\n\f\r ]*([-+]?\d+)
 // An attribute that is a count, or -1.
 const countAttr = (C, prop, other) => Object.defineProperty(C.prototype, prop, {
   configurable: true, enumerable: true,
-  get() { const n = leadingInt($.attr(this, prop.toLowerCase())); return n === null || n < 0 ? -1 : n; },
+  get() { const n = leadingInt($.attr(this, prop.toLowerCase())); return n === null || n < 0 ? -1 : n + 0; },
   set(v) { v = toLong(v); const o = this[other]; if (v < 0) fail('IndexSizeError', `Failed to set the '${prop}' property on '${C.name}': The value provided (${v}) is negative.`); if (o >= 0 && (prop === 'maxLength' ? v < o : v > o)) fail('IndexSizeError', `Failed to set the '${prop}' property on '${C.name}': The ${prop} provided (${v}) is ${prop === 'maxLength' ? 'less than the minimum' : 'greater than the maximum'} bound (${o}).`); this.setAttribute(prop.toLowerCase(), v); },
 });
 const sizeAttr = (C, prop, base, strict) => Object.defineProperty(C.prototype, prop, {
@@ -323,8 +323,8 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   get files() { if (this.type !== 'file') return null; const f = this[FILES] || hide(this, FILES, []); return fileList(f); },
   set files(v) { if (this.type !== 'file' || v === null) return; if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'."); hide(this, FILES, v); },
   get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.query($.root(this), '#' + CSS.escape(id), false) : null; return d && $.name(d) === 'datalist' && $.ns(d) === 0 ? d : null; },
-  get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { this.setAttribute('width', toULong(v)); },
-  get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { this.setAttribute('height', toULong(v)); },
+  get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
+  get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get willValidate() { return validates(this); },
   stepUp(n = 1) { stepBy(this, toLong(n), 'stepUp'); }, stepDown(n = 1) { stepBy(this, -toLong(n), 'stepDown'); }, showPicker() {},
 });

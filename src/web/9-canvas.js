@@ -243,7 +243,7 @@ const sizedCanvas = (c, w, h) => {
   if (c.el && c.id >= 0) $.showImage(c.el, c.id);
   if (c.context) resetContext(c.context);
 };
-const canvasNumber = (el, name, dflt) => { const m = /^[ \t\n\f\r]*\+?(\d+)/.exec($.attr(el, name) ?? ''); return m && +m[1] <= 0x7fffffff ? +m[1] : dflt; };
+const canvasNumber = (el, k, d) => { const n = countIn($.attr(el, k)); return n === null || n < 0 ? d : n; };
 const canvasOf = el => el[CV] || hide(el, CV, { id: -1, w: canvasNumber(el, 'width', 300), h: canvasNumber(el, 'height', 150), clean: true, context: null, el });
 K.canvasSized = el => { const c = el[CV]; if (c && c.context) sizedCanvas(c, canvasNumber(el, 'width', 300), canvasNumber(el, 'height', 150)); else if (c) { c.w = canvasNumber(el, 'width', 300); c.h = canvasNumber(el, 'height', 150); } };
 for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
