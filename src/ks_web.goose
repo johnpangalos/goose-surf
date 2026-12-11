@@ -16,20 +16,6 @@ const PK_OTHER: i64 = -3;
 const PK_SHADOW: i64 = -4;
 // -(10 + kind) for non-elements
 
-// The JS wrapper object of a node.
-// The realm of a node: its document's, or that of who is asking.
-fn node_realm(es: const Es&, n: i64) -> i64 {
-    if es.realms.len == 1 { return 0; }
-    var r = n;
-    loop {
-        while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
-        if es.nodes[r].host < 0 { break; }
-        r = es.nodes[r].host;
-    }
-    let hit = es.doc_realm.get(r);
-    if hit { return hit; }
-    return realm_now(es);
-}
 // Where a realm's prototypes start in Es.protos.
 fn proto_base(es: const Es&, n: i64) -> i64 { return node_realm(es, n) << 40; }
 // Make the document of realm r the one that es.doc, layout and the rest are about.

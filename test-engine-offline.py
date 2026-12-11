@@ -70,9 +70,18 @@ def read(docs):
     assert run.stderr == "", run.stderr
     output = [json.loads(line) for line in run.stdout.splitlines()]
     signals = [v for v in output if "id" not in v]
-    expected = [{"committed": True}, {"lifecycle": "DOMContentLoaded"}, {"lifecycle": "load"},
-                *([{"idle": -1}] * 6)]
-    assert signals == expected * len(docs), signals
+    # The pipe reports a timer deadline after each input. A local load can
+    # yield before its last scheduled task, so do not insist every deadline
+    # is -1. Still require one reply per input and a settled final capture.
+    expected = [{"committed": True}, {"lifecycle": "DOMContentLoaded"}, {"lifecycle": "load"}]
+    lifecycle = [v for v in signals if "idle" not in v]
+    assert lifecycle == expected * len(docs), signals
+    deadlines = [v for v in signals if "idle" in v]
+    assert len(deadlines) == len(frames), deadlines
+    assert all(v.keys() == {"idle"} and type(v["idle"]) is int and v["idle"] >= -1
+               for v in deadlines), deadlines
+    commands_per_doc = 2 + len(formats)
+    assert all(v == {"idle": -1} for v in deadlines[commands_per_doc - 1::commands_per_doc]), deadlines
     replies = [v for v in output if "id" in v]
     assert [v["id"] for v in replies] == [f["id"] for f in frames if "id" in f]
     result = []

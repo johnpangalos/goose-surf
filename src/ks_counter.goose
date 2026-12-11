@@ -1,9 +1,6 @@
 // CSS counters, the numbers they make and the marks before list items.
 import ks_css;
 
-// A counter: its name and value, whether it counts down.
-struct Counter { name: i64, n: i64, rev: bool }
-
 // ----------------------------------------------------------------- scopes
 fn cnt_find(es: const Es&, name: i64, from: i64) -> i64 {
     var i = es.cnts.len - 1;

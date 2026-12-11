@@ -26,8 +26,9 @@ That is an engine milestone, not a finished headless browser.
   for navigation, evaluation, input and screenshots as applicable. Report
   unsupported APIs explicitly; a passing static demo is not completion.
 
-All runtime changes use GooseW → Wasm → Wtime AOT. Publish only tested
-changes. Keep the trusted local renderer usable as capabilities are added.
+The first renderer uses GooseW → Wasm → Wtime AOT. The newer browser
+engine uses GooseW → C → native on Linux. Keep both trusted local paths
+usable and publish only tested changes.
 
 
 ## First upstream browser acceptance test
@@ -548,3 +549,11 @@ host. All viewport RGB pixels match Chromium after initial composition,
 child repaint, and removal. Removal also restores the original engine PNG
 byte-for-byte. The fixture is a single opaque same-origin frame at device
 scale 1; it does not exercise the network host or nested/cross-origin frames.
+
+`node test-engine-grid.mjs <playwright-package> <chrome-headless-shell>`
+checks CSS Grid geometry on ten trusted local fixtures. It covers fixed,
+fractional, and percentage tracks, gaps, spanning and named lines, areas,
+implicit rows, auto-fit versus auto-fill, and item alignment. Nine fixtures
+match exact rectangles; one fractional case matches each edge within
+1/64 CSS pixel because the engines round fractional boundaries differently.
+This is not full Grid conformance and does not start the network host.

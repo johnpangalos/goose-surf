@@ -1,8 +1,6 @@
 // ECMAScript runtime core: values, UTF-16 strings, atoms, objects and
 // properties. Everything lives in flat arenas inside one `Es` root struct
 // and is addressed by integer IDs.
-import ks_color;
-import ks_counter;
 import std;
 import os;
 import dictionary;
@@ -291,6 +289,8 @@ struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
 struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
+// A counter: its name and value, whether it counts down.
+struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1 }
 
@@ -364,12 +364,15 @@ struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0,
 // r: the innermost rounded clip around here; box and up are a rounded one's
 // box and the rounded one around it.
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1 }
-// An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
-// either pixels or the root of an SVG.
+// A colour in its space. `none` has a bit for each component given as that,
+// 8 for the alpha.
+struct Col { ok: bool, sp: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, al: f64 = 1.0, none: i64 = 0 }
 // The components of the colour another is made from.
 struct Chan { on: bool, k: i64, a: f64, b: f64, c: f64, al: f64 }
 // A colour of a mix, and its share.
 struct ColShare { c: Col, w: f64 }
+// An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
+// either pixels or the root of an SVG.
 struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -1368,7 +1371,20 @@ fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
 fn pkey(obj: i64, key: i64) -> u64 {
     return ((obj as! u64) << 32) ^ ((key as! u64) & 0xFFFFFFFF);
 }
-// Own property slot or -1.
+// The realm of a node: its document's, or that of who is asking.
+fn node_realm(es: const Es&, n: i64) -> i64 {
+    if es.realms.len == 1 { return 0; }
+    var r = n;
+    loop {
+        while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
+        if es.nodes[r].host < 0 { break; }
+        r = es.nodes[r].host;
+    }
+    let hit = es.doc_realm.get(r);
+    if hit { return hit; }
+    return realm_now(es);
+}
+
 // The realm of the code that is running.
 fn realm_now(es: const Es&) -> i64 {
     if es.fp > 0 { return es.tmpls[es.frames[es.fp - 1].tmpl].world >> 1; }
