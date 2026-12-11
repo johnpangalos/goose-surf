@@ -1,0 +1,523 @@
+// What a browser tells a page of itself and the machine it runs on, and the
+// services pages look for: storage, locks, task scheduling, permissions.
+const NAV = new WeakMap(); // an object's own state
+const navMade = (C, state, base) => { const o = base || Object.create(C.prototype); NAV.set(o, state || {}); return o; };
+const navOwn = (o, C) => { const s = NAV.get(o); if (!s || !(o instanceof C)) throw new TypeError('Illegal invocation'); return s; };
+const chromeVersion = () => (/(?:Headless)?Chrome\/([\d.]+)/.exec(G.navigator.userAgent) || [, '148.0.0.0'])[1];
+
+// -- the network
+class NetworkInformation extends EventTarget {
+  constructor() { illegal(); }
+  get effectiveType() { navOwn(this, NetworkInformation); return '4g'; }
+  get rtt() { navOwn(this, NetworkInformation); return 0; }
+  get downlink() { navOwn(this, NetworkInformation); return 10; }
+  get saveData() { navOwn(this, NetworkInformation); return false; }
+}
+tag(NetworkInformation, 'NetworkInformation');
+onHandlers(NetworkInformation.prototype, ['change']);
+
+// -- the browser, as client hints have it
+class NavigatorUAData {
+  constructor() { illegal(); }
+  get brands() { navOwn(this, NavigatorUAData); return uaBrands(false); }
+  get mobile() { navOwn(this, NavigatorUAData); return !!K.mobile; }
+  get platform() { navOwn(this, NavigatorUAData); return 'Linux'; }
+  getHighEntropyValues(hints) {
+    navOwn(this, NavigatorUAData);
+    const want = new Set([...(hints || [])].map(str));
+    const all = { architecture: 'x86', bitness: '64', formFactors: [K.mobile ? 'Mobile' : 'Desktop'], fullVersionList: uaBrands(true), model: '', platformVersion: '', uaFullVersion: chromeVersion(), wow64: false };
+    const r = { brands: uaBrands(false), mobile: !!K.mobile, platform: 'Linux' };
+    for (const k of Object.keys(all)) if (want.has(k)) r[k] = all[k];
+    return Promise.resolve(r);
+  }
+  toJSON() { navOwn(this, NavigatorUAData); return { brands: this.brands, mobile: this.mobile, platform: this.platform }; }
+}
+tag(NavigatorUAData, 'NavigatorUAData');
+const uaBrands = full => {
+  const v = chromeVersion(), major = v.split('.')[0];
+  const head = /HeadlessChrome/.test(G.navigator.userAgent);
+  return [{ brand: 'Chromium', version: full ? v : major }, { brand: head ? 'HeadlessChrome' : 'Google Chrome', version: full ? v : major }, { brand: 'Not)A;Brand', version: full ? '99.0.0.0' : '99' }];
+};
+
+// -- permissions: what a page asks for is neither granted nor refused
+class PermissionStatus extends EventTarget {
+  constructor() { illegal(); }
+  get state() { return navOwn(this, PermissionStatus).state; }
+  get name() { return navOwn(this, PermissionStatus).name; }
+}
+tag(PermissionStatus, 'PermissionStatus');
+onHandlers(PermissionStatus.prototype, ['change']);
+const PERMISSIONS = new Set(['accelerometer', 'background-fetch', 'background-sync', 'camera', 'clipboard-read', 'clipboard-write', 'display-capture', 'geolocation', 'gyroscope', 'idle-detection', 'keyboard-lock', 'local-fonts', 'magnetometer', 'microphone', 'midi', 'notifications', 'payment-handler', 'persistent-storage', 'pointer-lock', 'push', 'screen-wake-lock', 'storage-access', 'top-level-storage-access', 'window-management', 'captured-surface-control', 'speaker-selection', 'web-app-installation']);
+class Permissions {
+  constructor() { illegal(); }
+  query(desc) {
+    navOwn(this, Permissions);
+    if (desc === null || typeof desc !== 'object') return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'."));
+    const name = str(desc.name);
+    if (!PERMISSIONS.has(name)) return Promise.reject(new TypeError(`Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': The provided value '${name}' is not a valid enum value of type PermissionName.`));
+    const granted = (K.granted || []).includes(name);
+    return Promise.resolve(navMade(PermissionStatus, { state: granted ? 'granted' : 'prompt', name }, Object.setPrototypeOf(new EventTarget(), PermissionStatus.prototype)));
+  }
+}
+tag(Permissions, 'Permissions');
+
+// -- the clipboard
+const clipboardItems = [];
+class ClipboardItem {
+  constructor(items, options) {
+    if (items === null || typeof items !== 'object') throw new TypeError("Failed to construct 'ClipboardItem': The provided value is not of type '(record<DOMString, (Blob or DOMString or Promise<Blob or DOMString>)>)'.");
+    const types = Object.keys(items);
+    if (!types.length) throw new TypeError("Failed to construct 'ClipboardItem': Empty dictionary argument");
+    NAV.set(this, { items: { ...items }, types, presentationStyle: (options && options.presentationStyle) || 'unspecified' });
+  }
+  get types() { return Object.freeze([...navOwn(this, ClipboardItem).types]); }
+  get presentationStyle() { return navOwn(this, ClipboardItem).presentationStyle; }
+  getType(type) {
+    const s = navOwn(this, ClipboardItem);
+    if (!(str(type) in s.items)) return Promise.reject(new DOMException('The type was not found', 'NotFoundError'));
+    return Promise.resolve(s.items[type]).then(v => (v instanceof Blob ? v : new Blob([str(v)], { type: str(type) })));
+  }
+  static supports(type) { return /^(text\/plain|text\/html|image\/png|image\/svg\+xml|web .+)$/.test(str(type)); }
+}
+tag(ClipboardItem, 'ClipboardItem');
+class Clipboard extends EventTarget {
+  constructor() { illegal(); }
+  readText() { navOwn(this, Clipboard); return Promise.resolve(K.clip || ''); }
+  writeText(t) { navOwn(this, Clipboard); if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present.")); K.clip = str(t); clipboardItems.length = 0; return Promise.resolve(); }
+  read() { navOwn(this, Clipboard); return Promise.resolve(clipboardItems.length ? [...clipboardItems] : K.clip ? [new ClipboardItem({ 'text/plain': new Blob([K.clip], { type: 'text/plain' }) })] : []); }
+  write(items) {
+    navOwn(this, Clipboard);
+    const list = [...items];
+    return Promise.all(list.map(i => (i.types.includes('text/plain') ? i.getType('text/plain').then(b => b.text()) : null))).then(texts => {
+      clipboardItems.length = 0; clipboardItems.push(...list);
+      const t = texts.find(x => x != null); if (t != null) K.clip = t;
+    });
+  }
+}
+tag(Clipboard, 'Clipboard');
+onHandlers(Clipboard.prototype, ['clipboardchange']);
+
+// -- storage
+class StorageManager {
+  constructor() { illegal(); }
+  estimate() { navOwn(this, StorageManager); return Promise.resolve({ quota: 299977904946, usage: 0, usageDetails: {} }); }
+  persisted() { navOwn(this, StorageManager); return Promise.resolve(false); }
+  persist() { navOwn(this, StorageManager); return Promise.resolve(false); }
+  getDirectory() { navOwn(this, StorageManager); return Promise.reject(new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'SecurityError')); }
+}
+tag(StorageManager, 'StorageManager');
+
+// -- locks: held one at a time per name, in the order asked for
+class Lock { constructor() { illegal(); } get name() { return navOwn(this, Lock).name; } get mode() { return navOwn(this, Lock).mode; } }
+tag(Lock, 'Lock');
+const locksHeld = [], locksWaiting = [];
+const lockFree = (name, mode) => !locksHeld.some(l => l.name === name && (mode === 'exclusive' || l.mode === 'exclusive'));
+const lockPump = () => {
+  for (let i = 0; i < locksWaiting.length; i++) {
+    const w = locksWaiting[i];
+    if (!lockFree(w.name, w.mode) || locksWaiting.slice(0, i).some(x => x.name === w.name)) continue;
+    locksWaiting.splice(i--, 1);
+    locksGrant(w);
+  }
+};
+const locksGrant = w => {
+  const held = { name: w.name, mode: w.mode, clientId: 'page' };
+  locksHeld.push(held);
+  const lock = navMade(Lock, { name: w.name, mode: w.mode });
+  Promise.resolve().then(() => w.cb(lock)).then(w.resolve, w.reject).finally(() => { locksHeld.splice(locksHeld.indexOf(held), 1); lockPump(); });
+};
+class LockManager {
+  constructor() { illegal(); }
+  request(name, options, cb) {
+    navOwn(this, LockManager);
+    if (typeof options === 'function') { cb = options; options = {}; }
+    options = options || {};
+    if (typeof cb !== 'function') return Promise.reject(new TypeError("Failed to execute 'request' on 'LockManager': The callback provided as parameter 2 is not a function."));
+    name = str(name);
+    if (name[0] === '-') return Promise.reject(new DOMException("Failed to execute 'request' on 'LockManager': Names cannot start with '-'.", 'NotSupportedError'));
+    const mode = options.mode === 'shared' ? 'shared' : 'exclusive';
+    return new Promise((resolve, reject) => {
+      const w = { name, mode, cb, resolve, reject };
+      if (options.signal && options.signal.aborted) return reject(options.signal.reason);
+      if (options.steal) { for (let i = locksHeld.length - 1; i >= 0; i--) if (locksHeld[i].name === name) locksHeld.splice(i, 1); return locksGrant(w); }
+      if (!lockFree(name, mode) || locksWaiting.some(x => x.name === name)) {
+        if (options.ifAvailable) return Promise.resolve().then(() => cb(null)).then(resolve, reject);
+        locksWaiting.push(w);
+        if (options.signal) options.signal.addEventListener('abort', () => { const i = locksWaiting.indexOf(w); if (i >= 0) { locksWaiting.splice(i, 1); reject(options.signal.reason); } });
+        return;
+      }
+      locksGrant(w);
+    });
+  }
+  query() { navOwn(this, LockManager); const info = l => ({ name: l.name, mode: l.mode, clientId: 'page' }); return Promise.resolve({ held: locksHeld.map(info), pending: locksWaiting.map(info) }); }
+}
+tag(LockManager, 'LockManager');
+
+// -- cameras and microphones: there are none
+class MediaDevices extends EventTarget {
+  constructor() { illegal(); }
+  enumerateDevices() { navOwn(this, MediaDevices); return Promise.resolve([]); }
+  getSupportedConstraints() { navOwn(this, MediaDevices); return { aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true, frameRate: true, groupId: true, height: true, latency: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true }; }
+  getUserMedia() { navOwn(this, MediaDevices); return Promise.reject(new DOMException('Requested device not found', 'NotFoundError')); }
+  getDisplayMedia() { navOwn(this, MediaDevices); return Promise.reject(new DOMException('Permission denied', 'NotAllowedError')); }
+}
+tag(MediaDevices, 'MediaDevices');
+onHandlers(MediaDevices.prototype, ['devicechange']);
+
+class Geolocation {
+  constructor() { illegal(); }
+  getCurrentPosition(ok, fail) { navOwn(this, Geolocation); if (typeof fail === 'function') setTimeout(() => fail({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }), 0); }
+  watchPosition(ok, fail) { this.getCurrentPosition(ok, fail); return 1; }
+  clearWatch() {}
+}
+tag(Geolocation, 'Geolocation');
+
+class UserActivation {
+  constructor() { illegal(); }
+  get hasBeenActive() { navOwn(this, UserActivation); return !!K.everActive; }
+  get isActive() { navOwn(this, UserActivation); return !!K.everActive && Date.now() - (K.activeAt || 0) < 5000; }
+}
+tag(UserActivation, 'UserActivation');
+
+class WakeLock { constructor() { illegal(); } request() { navOwn(this, WakeLock); return Promise.reject(new DOMException('Wake Lock permission request denied', 'NotAllowedError')); } }
+tag(WakeLock, 'WakeLock');
+class MediaCapabilities {
+  constructor() { illegal(); }
+  decodingInfo(c) { navOwn(this, MediaCapabilities); return Promise.resolve({ supported: !!c, smooth: !!c, powerEfficient: false, keySystemAccess: null }); }
+  encodingInfo(c) { navOwn(this, MediaCapabilities); return Promise.resolve({ supported: !!c, smooth: !!c, powerEfficient: false }); }
+}
+tag(MediaCapabilities, 'MediaCapabilities');
+class MediaSession {
+  constructor() { illegal(); }
+  get metadata() { return navOwn(this, MediaSession).metadata || null; }
+  set metadata(v) { navOwn(this, MediaSession).metadata = v; }
+  get playbackState() { return navOwn(this, MediaSession).state || 'none'; }
+  set playbackState(v) { if (['none', 'paused', 'playing'].includes(v)) navOwn(this, MediaSession).state = v; }
+  setActionHandler() {} setPositionState() {} setMicrophoneActive() {} setCameraActive() {}
+}
+tag(MediaSession, 'MediaSession');
+class CredentialsContainer {
+  constructor() { illegal(); }
+  get() { navOwn(this, CredentialsContainer); return Promise.resolve(null); }
+  store(c) { navOwn(this, CredentialsContainer); return Promise.resolve(c); }
+  create() { navOwn(this, CredentialsContainer); return Promise.resolve(null); }
+  preventSilentAccess() { navOwn(this, CredentialsContainer); return Promise.resolve(); }
+}
+tag(CredentialsContainer, 'CredentialsContainer');
+
+const navOnce = new Map();
+const navObject = (k, f) => () => { if (!navOnce.has(k)) navOnce.set(k, f()); return navOnce.get(k); };
+getters(Navigator.prototype, {
+  connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype))),
+  userAgentData: navObject('uad', () => navMade(NavigatorUAData)),
+  permissions: navObject('permissions', () => navMade(Permissions)),
+  clipboard: navObject('clipboard', () => navMade(Clipboard, {}, Object.setPrototypeOf(new EventTarget(), Clipboard.prototype))),
+  storage: navObject('storage', () => navMade(StorageManager)),
+  locks: navObject('locks', () => navMade(LockManager)),
+  mediaDevices: navObject('mediaDevices', () => navMade(MediaDevices, {}, Object.setPrototypeOf(new EventTarget(), MediaDevices.prototype))),
+  geolocation: navObject('geolocation', () => navMade(Geolocation)),
+  userActivation: navObject('userActivation', () => navMade(UserActivation)),
+  wakeLock: navObject('wakeLock', () => navMade(WakeLock)),
+  mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities)),
+  mediaSession: navObject('mediaSession', () => navMade(MediaSession)),
+  credentials: navObject('credentials', () => navMade(CredentialsContainer)),
+  deviceMemory: () => 8,
+  pdfViewerEnabled: () => false,
+  productSub: () => '20030107',
+  vendorSub: () => '',
+});
+Navigator.prototype.getGamepads = function getGamepads() { return [null, null, null, null]; };
+Navigator.prototype.getBattery = function getBattery() { return Promise.resolve({ charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1, addEventListener() {}, removeEventListener() {} }); };
+Navigator.prototype.registerProtocolHandler = function registerProtocolHandler() {};
+Navigator.prototype.unregisterProtocolHandler = function unregisterProtocolHandler() {};
+Navigator.prototype.setAppBadge = function setAppBadge() { return Promise.resolve(); };
+Navigator.prototype.clearAppBadge = function clearAppBadge() { return Promise.resolve(); };
+Navigator.prototype.requestMediaKeySystemAccess = function requestMediaKeySystemAccess() { return Promise.reject(new DOMException('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError')); };
+Navigator.prototype.getInstalledRelatedApps = function getInstalledRelatedApps() { return Promise.resolve([]); };
+// Service workers aren't run: there is no navigator.serviceWorker, as where they're off.
+delete Navigator.prototype.serviceWorker;
+members(Navigator.prototype);
+
+// -- notifications: not allowed
+class Notification extends EventTarget {
+  constructor(title, options) { super(); if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present."); NAV.set(this, { title: str(title), ...(options || {}) }); setTimeout(() => this.dispatchEvent(new Event('error')), 0); }
+  static get permission() { return 'denied'; }
+  static requestPermission(cb) { if (typeof cb === 'function') setTimeout(() => cb('denied'), 0); return Promise.resolve('denied'); }
+  static get maxActions() { return 2; }
+  get title() { return navOwn(this, Notification).title; }
+  get body() { return str(navOwn(this, Notification).body ?? ''); }
+  get tag() { return str(navOwn(this, Notification).tag ?? ''); }
+  get data() { return navOwn(this, Notification).data ?? null; }
+  close() {}
+}
+tag(Notification, 'Notification');
+onHandlers(Notification.prototype, ['click', 'show', 'error', 'close']);
+
+// -- scheduling tasks by priority
+const PRIORITIES = ['user-blocking', 'user-visible', 'background'];
+class TaskSignal extends AbortSignal {
+  constructor() { illegal(); }
+  get priority() { return navOwn(this, TaskSignal).priority; }
+  static any(signals, init) { const s = AbortSignal.any(signals); Object.setPrototypeOf(s, TaskSignal.prototype); NAV.set(s, { priority: (init && init.priority) || 'user-visible' }); return s; }
+}
+tag(TaskSignal, 'TaskSignal');
+onHandlers(TaskSignal.prototype, ['prioritychange']);
+class TaskController extends AbortController {
+  constructor(init) {
+    super();
+    const priority = (init && init.priority) || 'user-visible';
+    if (!PRIORITIES.includes(priority)) throw new TypeError(`Failed to construct 'TaskController': Failed to read the 'priority' property from 'TaskControllerInit': The provided value '${priority}' is not a valid enum value of type TaskPriority.`);
+    Object.setPrototypeOf(this.signal, TaskSignal.prototype);
+    NAV.set(this.signal, { priority });
+  }
+  setPriority(p) {
+    if (!PRIORITIES.includes(p)) throw new TypeError(`Failed to execute 'setPriority' on 'TaskController': The provided value '${p}' is not a valid enum value of type TaskPriority.`);
+    const s = NAV.get(this.signal);
+    if (s.priority === p) return;
+    s.priority = p;
+    this.signal.dispatchEvent(new Event('prioritychange'));
+  }
+}
+tag(TaskController, 'TaskController');
+const schedQueues = { 'user-blocking': [], 'user-visible': [], background: [] };
+let schedArmed = false;
+const schedRun = () => {
+  schedArmed = false;
+  for (const p of PRIORITIES) {
+    const q = schedQueues[p];
+    if (q.length) { const t = q.shift(); t(); break; }
+  }
+  if (PRIORITIES.some(p => schedQueues[p].length)) schedArm();
+};
+const schedArm = () => { if (!schedArmed) { schedArmed = true; setTimeout(schedRun, 0); } };
+class Scheduler {
+  constructor() { illegal(); }
+  postTask(cb, options) {
+    navOwn(this, Scheduler);
+    options = options || {};
+    const signal = options.signal;
+    const prio = () => options.priority || (signal && NAV.get(signal) && NAV.get(signal).priority) || 'user-visible';
+    if (options.priority && !PRIORITIES.includes(options.priority)) return Promise.reject(new TypeError(`Failed to execute 'postTask' on 'Scheduler': Failed to read the 'priority' property from 'SchedulerPostTaskOptions': The provided value '${options.priority}' is not a valid enum value of type TaskPriority.`));
+    if (signal && signal.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const run = () => { if (done) return; done = true; try { resolve(cb()); } catch (e) { reject(e); } };
+      const queue = () => { schedQueues[prio()].push(run); schedArm(); };
+      if (signal) signal.addEventListener('abort', () => { if (!done) { done = true; reject(signal.reason); } });
+      const delay = Number(options.delay) || 0;
+      if (delay > 0) setTimeout(queue, delay); else queue();
+    });
+  }
+  yield() { navOwn(this, Scheduler); return new Promise(resolve => { schedQueues['user-visible'].unshift(resolve); schedArm(); }); }
+}
+tag(Scheduler, 'Scheduler');
+expose('scheduler', navMade(Scheduler));
+
+// -- idle callbacks
+class IdleDeadline {
+  constructor() { illegal(); }
+  timeRemaining() { const s = navOwn(this, IdleDeadline); return Math.max(0, s.end - performance.now()); }
+  get didTimeout() { return navOwn(this, IdleDeadline).timedOut; }
+}
+tag(IdleDeadline, 'IdleDeadline');
+let idleNext = 1;
+const idleTimers = new Map();
+expose('requestIdleCallback', function requestIdleCallback(cb, options) {
+  if (typeof cb !== 'function') throw new TypeError("Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.");
+  const id = idleNext++;
+  const timeout = options && Number(options.timeout) > 0 ? Number(options.timeout) : 0;
+  idleTimers.set(id, setTimeout(() => { idleTimers.delete(id); cb(navMade(IdleDeadline, { end: performance.now() + 50, timedOut: false })); }, timeout ? Math.min(timeout, 1) : 1));
+  return id;
+});
+expose('cancelIdleCallback', function cancelIdleCallback(id) { const t = idleTimers.get(id); if (t !== undefined) { clearTimeout(t); idleTimers.delete(id); } });
+
+// -- the window's bars, and what is outside it
+class BarProp { constructor() { illegal(); } get visible() { navOwn(this, BarProp); return true; } }
+tag(BarProp, 'BarProp');
+for (const k of ['locationbar', 'menubar', 'personalbar', 'scrollbars', 'statusbar', 'toolbar']) { const b = navMade(BarProp); getter(k, () => b); }
+class External { constructor() { illegal(); } AddSearchProvider() {} IsSearchProviderInstalled() {} }
+tag(External, 'External');
+const external_ = navMade(External);
+getter('external', () => external_);
+getter('originAgentCluster', () => true);
+getter('credentialless', () => false);
+expose('offscreenBuffering', true);
+expose('moveBy', function moveBy() {}); expose('moveTo', G.moveTo || function moveTo() {}); expose('resizeBy', function resizeBy() {}); expose('resizeTo', G.resizeTo || function resizeTo() {});
+expose('captureEvents', function captureEvents() {}); expose('releaseEvents', function releaseEvents() {});
+
+// -- the screen
+class ScreenOrientation extends EventTarget {
+  constructor() { illegal(); }
+  get type() { navOwn(this, ScreenOrientation); const [w, h] = vp(); return w >= h ? 'landscape-primary' : 'portrait-primary'; }
+  get angle() { navOwn(this, ScreenOrientation); return 0; }
+  lock() { navOwn(this, ScreenOrientation); return Promise.reject(new DOMException('screen.orientation.lock() is not available on this device.', 'NotSupportedError')); }
+  unlock() { navOwn(this, ScreenOrientation); }
+}
+tag(ScreenOrientation, 'ScreenOrientation');
+onHandlers(ScreenOrientation.prototype, ['change']);
+class Screen extends EventTarget {
+  constructor() { illegal(); }
+  get width() { navOwn(this, Screen); return vp()[0]; }
+  get height() { navOwn(this, Screen); return vp()[1]; }
+  get availWidth() { navOwn(this, Screen); return vp()[0]; }
+  get availHeight() { navOwn(this, Screen); return vp()[1]; }
+  get availLeft() { navOwn(this, Screen); return 0; }
+  get availTop() { navOwn(this, Screen); return 0; }
+  get colorDepth() { navOwn(this, Screen); return 24; }
+  get pixelDepth() { navOwn(this, Screen); return 24; }
+  get isExtended() { navOwn(this, Screen); return false; }
+  get orientation() { return navOwn(this, Screen).orientation; }
+}
+tag(Screen, 'Screen');
+onHandlers(Screen.prototype, ['change']);
+const screen_ = navMade(Screen, { orientation: navMade(ScreenOrientation, {}, Object.setPrototypeOf(new EventTarget(), ScreenOrientation.prototype)) }, Object.setPrototypeOf(new EventTarget(), Screen.prototype));
+delete G.screen;
+getter('screen', () => screen_);
+class VisualViewport extends EventTarget { constructor() { illegal(); } }
+tag(VisualViewport, 'VisualViewport');
+onHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
+Object.setPrototypeOf(G.visualViewport, VisualViewport.prototype);
+
+// -- caches a page keeps of responses, in memory for as long as it lives
+const cacheStores = new Map();
+const cacheKey = r => { const u = new URL(r instanceof Request ? r.url : str(r), K.url); u.hash = ''; return u.href; };
+class Cache {
+  constructor() { illegal(); }
+  match(req, options) { return this.matchAll(req, options).then(l => l[0]); }
+  matchAll(req, options) {
+    const m = navOwn(this, Cache).map;
+    if (req === undefined) return Promise.resolve([...m.values()].map(e => e.res.clone()));
+    let k = cacheKey(req);
+    if (options && options.ignoreSearch) k = k.split('?')[0];
+    const out = [];
+    for (const [key, e] of m) if ((options && options.ignoreSearch ? key.split('?')[0] : key) === k && (!(req instanceof Request) || req.method === 'GET' || (options && options.ignoreMethod))) out.push(e.res.clone());
+    return Promise.resolve(out);
+  }
+  add(req) { return this.addAll([req]); }
+  addAll(reqs) {
+    navOwn(this, Cache);
+    return Promise.all([...reqs].map(r => fetch(r).then(res => { if (!res.ok) throw new TypeError('Request failed'); return [r, res]; }))).then(list => Promise.all(list.map(([r, res]) => this.put(r, res)))).then(() => undefined);
+  }
+  put(req, res) {
+    const m = navOwn(this, Cache).map;
+    if (!(res instanceof Response)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'."));
+    if (res.status === 206) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Partial response (status code 206) is unsupported"));
+    const r = req instanceof Request ? req : new Request(cacheKey(req));
+    if (r.method !== 'GET') return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request method '" + r.method + "' is unsupported"));
+    if (!/^https?:/.test(r.url)) return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': Request scheme '" + r.url.split(':')[0] + "' is unsupported"));
+    return res.arrayBuffer().then(body => { const k = cacheKey(r); m.delete(k); m.set(k, { req: r, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) }); });
+  }
+  delete(req, options) { const m = navOwn(this, Cache).map; const k = cacheKey(req); const had = m.delete(k); return Promise.resolve(had); }
+  keys(req) { const m = navOwn(this, Cache).map; return Promise.resolve([...m.entries()].filter(([k]) => req === undefined || k === cacheKey(req)).map(([, e]) => e.req)); }
+}
+tag(Cache, 'Cache');
+class CacheStorage {
+  constructor() { illegal(); }
+  open(name) { navOwn(this, CacheStorage); name = str(name); if (!cacheStores.has(name)) cacheStores.set(name, navMade(Cache, { map: new Map() })); return Promise.resolve(cacheStores.get(name)); }
+  has(name) { navOwn(this, CacheStorage); return Promise.resolve(cacheStores.has(str(name))); }
+  delete(name) { navOwn(this, CacheStorage); return Promise.resolve(cacheStores.delete(str(name))); }
+  keys() { navOwn(this, CacheStorage); return Promise.resolve([...cacheStores.keys()]); }
+  match(req, options) { navOwn(this, CacheStorage); const list = options && options.cacheName ? [cacheStores.get(options.cacheName)].filter(Boolean) : [...cacheStores.values()]; return list.reduce((p, c) => p.then(r => r || c.match(req, options)), Promise.resolve(undefined)); }
+}
+tag(CacheStorage, 'CacheStorage');
+const caches_ = navMade(CacheStorage);
+getter('caches', () => { if (!G.isSecureContext) throw new DOMException('Cache storage is disabled because the context is not secure.', 'SecurityError'); return caches_; });
+
+// -- cookies, read and written asynchronously
+const cookieList = () => (document.cookie ? document.cookie.split('; ').map(c => { const i = c.indexOf('='); return i < 0 ? { name: '', value: c } : { name: c.slice(0, i), value: c.slice(i + 1) }; }) : []);
+class CookieStore extends EventTarget {
+  constructor() { illegal(); }
+  get(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().find(c => n === undefined || c.name === str(n)) || null); }
+  getAll(name) { navOwn(this, CookieStore); const n = name && typeof name === 'object' ? name.name : name; return Promise.resolve(cookieList().filter(c => n === undefined || c.name === str(n))); }
+  set(name, value) {
+    navOwn(this, CookieStore);
+    const o = name && typeof name === 'object' ? name : { name, value };
+    let s = `${str(o.name)}=${str(o.value)}`;
+    if (o.expires != null) s += `; expires=${new Date(o.expires).toUTCString()}`;
+    if (o.domain) s += `; domain=${o.domain}`;
+    s += `; path=${o.path || '/'}`;
+    if (o.sameSite) s += `; samesite=${o.sameSite}`;
+    if (o.partitioned) s += '; partitioned';
+    document.cookie = s;
+    return Promise.resolve();
+  }
+  delete(name) { navOwn(this, CookieStore); const o = name && typeof name === 'object' ? name : { name }; document.cookie = `${str(o.name)}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${o.path || '/'}${o.domain ? '; domain=' + o.domain : ''}`; return Promise.resolve(); }
+}
+tag(CookieStore, 'CookieStore');
+onHandlers(CookieStore.prototype, ['change']);
+const cookieStore_ = navMade(CookieStore, {}, Object.setPrototypeOf(new EventTarget(), CookieStore.prototype));
+getter('cookieStore', () => cookieStore_);
+
+// -- trusted types: policies make the strings they say they make
+const TT = new WeakMap();
+const trusted = C => {
+  class T {
+    constructor() { illegal(); }
+    toString() { const v = TT.get(this); if (v === undefined) throw new TypeError('Illegal invocation'); return v; }
+    toJSON() { return this.toString(); }
+    static fromLiteral(s) { const o = Object.create(T.prototype); TT.set(o, str(s && s.raw ? s.raw[0] : s)); return o; }
+  }
+  Object.defineProperty(T, 'name', { value: C });
+  return tag(T, C);
+};
+const TrustedHTML = trusted('TrustedHTML'), TrustedScript = trusted('TrustedScript'), TrustedScriptURL = trusted('TrustedScriptURL');
+const wrapTrusted = (C, v) => { const o = Object.create(C.prototype); TT.set(o, str(v)); return o; };
+class TrustedTypePolicy {
+  constructor() { illegal(); }
+  get name() { return navOwn(this, TrustedTypePolicy).name; }
+  createHTML(s, ...a) { return this._make('createHTML', TrustedHTML, s, a); }
+  createScript(s, ...a) { return this._make('createScript', TrustedScript, s, a); }
+  createScriptURL(s, ...a) { return this._make('createScriptURL', TrustedScriptURL, s, a); }
+  _make(k, C, s, a) {
+    const p = navOwn(this, TrustedTypePolicy).rules;
+    if (typeof p[k] !== 'function') throw new TypeError(`Failed to execute '${k}' on 'TrustedTypePolicy': Policy ${this.name}'s TrustedTypePolicyOptions did not specify a '${k}' member.`);
+    const v = p[k](str(s), ...a);
+    return wrapTrusted(C, v == null ? '' : v);
+  }
+}
+tag(TrustedTypePolicy, 'TrustedTypePolicy');
+class TrustedTypePolicyFactory extends EventTarget {
+  constructor() { illegal(); }
+  createPolicy(name, rules) { const s = navOwn(this, TrustedTypePolicyFactory); const p = navMade(TrustedTypePolicy, { name: str(name), rules: { ...(rules || {}) } }); if (str(name) === 'default') s.default = p; return p; }
+  isHTML(v) { return v instanceof TrustedHTML && TT.has(v); }
+  isScript(v) { return v instanceof TrustedScript && TT.has(v); }
+  isScriptURL(v) { return v instanceof TrustedScriptURL && TT.has(v); }
+  get emptyHTML() { return wrapTrusted(TrustedHTML, ''); }
+  get emptyScript() { return wrapTrusted(TrustedScript, ''); }
+  get defaultPolicy() { return navOwn(this, TrustedTypePolicyFactory).default || null; }
+  getAttributeType(tagName, attr) { const a = lc(str(attr)); if (/^on/.test(a)) return 'TrustedScript'; if (lc(str(tagName)) === 'script' && a === 'src' || lc(str(tagName)) === 'iframe' && a === 'srcdoc') return a === 'src' ? 'TrustedScriptURL' : 'TrustedHTML'; return null; }
+  getPropertyType(tagName, prop) { const p = str(prop); if (p === 'innerHTML' || p === 'outerHTML' || p === 'srcdoc') return 'TrustedHTML'; if (lc(str(tagName)) === 'script') return p === 'src' ? 'TrustedScriptURL' : p === 'text' || p === 'textContent' || p === 'innerText' ? 'TrustedScript' : null; return null; }
+}
+tag(TrustedTypePolicyFactory, 'TrustedTypePolicyFactory');
+const trustedTypes_ = navMade(TrustedTypePolicyFactory, {}, Object.setPrototypeOf(new EventTarget(), TrustedTypePolicyFactory.prototype));
+getter('trustedTypes', () => trustedTypes_);
+
+// -- speech: no voices to speak with
+class SpeechSynthesis extends EventTarget {
+  constructor() { illegal(); }
+  get pending() { return false; } get speaking() { return false; } get paused() { return false; }
+  getVoices() { return []; }
+  speak(u) { setTimeout(() => u && u.dispatchEvent && u.dispatchEvent(new Event('error')), 0); }
+  cancel() {} pause() {} resume() {}
+}
+tag(SpeechSynthesis, 'SpeechSynthesis');
+onHandlers(SpeechSynthesis.prototype, ['voiceschanged']);
+class SpeechSynthesisUtterance extends EventTarget {
+  constructor(text) { super(); this.text = text === undefined ? '' : str(text); this.lang = ''; this.voice = null; this.volume = 1; this.rate = 1; this.pitch = 1; }
+}
+tag(SpeechSynthesisUtterance, 'SpeechSynthesisUtterance');
+onHandlers(SpeechSynthesisUtterance.prototype, ['start', 'end', 'error', 'pause', 'resume', 'mark', 'boundary']);
+const speech_ = Object.setPrototypeOf(new EventTarget(), SpeechSynthesis.prototype);
+getter('speechSynthesis', () => speech_);
+
+// -- old names
+expose('webkitURL', G.URL);
+expose('WebKitMutationObserver', G.MutationObserver);
+expose('webkitRequestAnimationFrame', G.requestAnimationFrame);
+expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
+
+// What only a secure context has.
+const navInsecure = () => {
+  for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+};

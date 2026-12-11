@@ -312,7 +312,7 @@ fn h_text(es: Es&, lo: i64, hi: i64) {
         for i in lo..hi { es.units.push(es.hp_vb[i]); }
         let joined = str_from_tail(es, start);
         es.nodes[prev].data = joined;
-        dom_touch(es);
+        touch_text(es, prev);
         return;
     }
     for i in lo..hi { es.units.push(es.hp_vb[i]); }

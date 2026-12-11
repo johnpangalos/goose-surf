@@ -37,7 +37,7 @@ if (!(await up())) {
 }
 const hosts = [], endpoints = [];
 for (let i = 0; i < Math.min(lanes, spread.length); i++) {
-  const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], { stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'], env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
+  const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], { stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'], env: { ...process.env, KS_TOUCH: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
   hosts.push(host);
   endpoints.push('--ws', /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0]);
 }

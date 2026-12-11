@@ -124,6 +124,22 @@ fn sp_string(es: Es&, sp: SelP&) -> i64 {
 
 // Push a simple selector tuple on es.ktmp.
 fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
+    if kind == SK_NTH { es.sx_struct += 1; if d >= 0 { es.sx_nth_of = true; } }
+    else if kind == SK_HAS { es.sx_has += 1; }
+    else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; }
+    else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }
+    if es.sx_in_has > 0 {
+        // the compound's one an element must have, the rarest kind
+        var rank: i64 = 0;
+        var key: i64 = -1;
+        if kind == SK_ID { rank = 4; key = intern(es, a); }
+        else if kind == SK_CLASS { rank = 3; key = intern(es, a); }
+        else if kind == SK_ATTR { es.has_attr.insert(a, true); if d >= 256 { es.has_attr.insert(d / 256, true); } }
+        else if kind == SK_TAG && a == b { rank = 1; key = a; }
+        if rank > es.sx_key_rank { es.sx_key_rank = rank; es.sx_key = key; }
+        else if kind == SK_NTH || (kind == SK_PSEUDO && a == PS_EMPTY) { es.has_struct = true; }
+        else if kind == SK_NOT || kind == SK_HAS { es.has_any = true; }
+    }
     es.ktmp.push(kind); es.ktmp.push(a); es.ktmp.push(b); es.ktmp.push(c); es.ktmp.push(d);
 }
 recursive fn sp_nth(es: Es&, sp: SelP&, kind: i64) -> i64 {
@@ -441,6 +457,12 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
     loop {
         // one compound
         var smark = es.ktmp.len;
+        let struct0 = es.sx_struct;
+        let feats0 = es.sx_feats;
+        let key0 = es.sx_key;
+        let rank0 = es.sx_key_rank;
+        es.sx_key = -1;
+        es.sx_key_rank = 0;
         loop {
             let u = sp_unit(es, sp, 0);
             if u < 0 { break; }
@@ -587,7 +609,9 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     } else if str_eq_ascii(es, nm, "has") {
                         if mode & 1 != 0 { sp_skip_paren(es, sp); sp.err = true; return -1; }
                         sp.mode = mode | 5;
+                        es.sx_in_has += 1;
                         let l = sel_parse_list(es, sp, true, true, false);
+                        es.sx_in_has -= 1;
                         if sp.err { return -1; }
                         sp_simple(es, SK_HAS, l, 0, 0, 0);
                         spec += sel_max_spec(es, l);
@@ -680,6 +704,13 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         }
         let ns = (es.ktmp.len - smark) / 5;
         if ns == 0 && pe < 0 { sp.err = true; return -1; }
+        if es.sx_in_has > 0 {
+            if es.sx_key_rank > 0 { es.has_feat.insert(es.sx_key, true); }
+            else if es.sx_feats == feats0 { es.has_any = true; }
+            es.sx_feats += 1;
+        }
+        es.sx_key = key0;
+        es.sx_key_rank = rank0;
         let soff = es.sel.len;
         for i in ns * 5 { es.sel.push(es.ktmp[smark + i]); }
         es.ktmp.resize(smark);
@@ -691,6 +722,8 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         if u == '>' || u == '+' || u == '~' { comb = u; sp.pos += 1; sp_ws(es, sp); }
         else if ws { comb = ' '; }
         else { sp.err = true; return -1; }
+        if comb == '+' || comb == '~' { es.sx_sib = true; }
+        if es.sx_struct != struct0 { es.sx_struct_up = true; }
         if sp.mode & 2 != 0 { sp.err = true; return -1; }
         if pe >= 0 || es.ktmp[es.ktmp.len - 3] == 's' { sp.err = true; return -1; }
     }
@@ -757,6 +790,121 @@ fn has_word(es: const Es&, a: i64, b: i64, ci: bool) -> bool {
         if i - st == n && units_at(es, a, st, b, ci) { return true; }
     }
     return false;
+}
+// An element's classes, as atoms each once: where in es.cls_pool and how many.
+fn node_classes(es: Es&, n: i64) -> i64, i64 {
+    let v = attr_get(es, n, A_CLASS);
+    if v < 0 { return 0, 0; }
+    if es.nodes[n].csrc == v { return es.nodes[n].c0, es.nodes[n].cn; }
+    let c0 = es.cls_pool.len;
+    let s = es.strs[v];
+    var i: i64 = 0;
+    while i < s.len {
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let at = i;
+        while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        if i == at { break; }
+        let a = atom_units(es, es.units[s.start + at..s.start + i]);
+        var twice = false;
+        for k in c0..es.cls_pool.len { if es.cls_pool[k] == a { twice = true; } }
+        if !twice { es.cls_pool.push(a); }
+    }
+    es.nodes[n].csrc = v;
+    es.nodes[n].c0 = c0;
+    es.nodes[n].cn = es.cls_pool.len - c0;
+    return c0, es.cls_pool.len - c0;
+}
+// -- a filter of the names of the elements above the one being styled, which
+// tells most selectors that need one up there that it isn't
+const BL_WORDS: i64 = 16;
+fn bl_bit(a: i64) -> i64 { return ((a * 40503) / 7) % 1024; }
+fn bl_push(es: Es&, n: i64) {
+    let lv = es.bl_nodes.len;
+    es.bl_nodes.push(n);
+    for k in BL_WORDS { var w: i64 = 0; if lv > 0 { w = es.bl_bits[(lv - 1) * BL_WORDS + k]; } es.bl_bits.push(w); }
+    let at = lv * BL_WORDS;
+    var names: i64[24] = [0; 24];
+    var m: i64 = 0;
+    names[0] = es.nodes[n].name;
+    m = 1;
+    let id = attr_get(es, n, A_ID);
+    if id >= 0 { names[1] = intern(es, id); m = 2; }
+    let c0, cn = node_classes(es, n);
+    for k in cn { if m < 24 { names[m] = es.cls_pool[c0 + k]; m += 1; } }
+    for k in m {
+        if names[k] < 0 { continue; }
+        let b = bl_bit(names[k]);
+        let w = es.bl_bits[at + b / 64];
+        es.bl_bits[at + b / 64] = w | (1 << (b % 64));
+    }
+}
+// Make the filter be of what is above n. False when it can't be.
+fn bl_ready(es: Es&, n: i64) -> bool {
+    if es.doc_quirks { return false; }
+    if es.bl_ver != es.dom_ver { es.bl_nodes.resize(0); es.bl_bits.resize(0); es.bl_ver = es.dom_ver; }
+    let p = es.nodes[n].parent;
+    let lv = es.bl_nodes.len;
+    if lv > 0 && es.bl_nodes[lv - 1] == p { return true; }
+    if lv == 0 && (p < 0 || es.nodes[p].kind != NK_ELEMENT) { return p >= 0 && es.nodes[p].kind == NK_DOCUMENT; }
+    // the elements above, from the top
+    es.bl_tmp.resize(0);
+    var q = p;
+    while q >= 0 && es.nodes[q].kind == NK_ELEMENT { es.bl_tmp.push(q); q = es.nodes[q].parent; }
+    if q < 0 || es.nodes[q].kind != NK_DOCUMENT { return false; }
+    let d = es.bl_tmp.len;
+    var keep: i64 = 0;
+    while keep < es.bl_nodes.len && keep < d && es.bl_nodes[keep] == es.bl_tmp[d - 1 - keep] { keep += 1; }
+    es.bl_nodes.resize(keep);
+    es.bl_bits.resize(keep * BL_WORDS);
+    for k in keep..d { let x = es.bl_tmp[d - 1 - k]; bl_push(es, x); }
+    return true;
+}
+// The names (as filter bits, up to five) a complex selector needs on elements above its subject.
+fn sel_needs(es: Es&, c: i64) -> i64 {
+    let hit = es.sel_req.get(c);
+    if hit { return hit; }
+    var packed: i64 = 0;
+    var cnt: i64 = 0;
+    var up = false;     // is the compound at i an ancestor of the subject
+    var i: i64 = 0;
+    let len = es.sel[c + 2];
+    while i < len && cnt < 5 {
+        let at = c + 3 + i * 3;
+        if up {
+            let simples = es.sel[at + 1];
+            for k in es.sel[at + 2] {
+                let s = simples + k * 5;
+                var a: i64 = -1;
+                let kind = es.sel[s];
+                if kind == SK_CLASS || kind == SK_ID { a = intern(es, es.sel[s + 1]); }
+                else if kind == SK_TAG && es.sel[s + 1] == es.sel[s + 2] && es.sel[s + 1] >= 0 { a = es.sel[s + 1]; }
+                if a >= 0 && cnt < 5 { packed = packed | (bl_bit(a) << (cnt * 10)); cnt += 1; }
+            }
+        }
+        let comb = es.sel[at];
+        if comb == ' ' || comb == '>' { up = true; }
+        else if comb == '+' || comb == '~' { up = false; }
+        else { break; }
+        i += 1;
+    }
+    packed = packed | (cnt << 50);
+    if cnt == 0 { packed = 1 << 60; }
+    es.sel_req.insert(c, packed);
+    return packed;
+}
+// Might the selector match, for what is above its subject?
+fn bl_may(es: Es&, c: i64) -> bool {
+    let need = sel_needs(es, c);
+    let cnt = (need >> 50) & 7;
+    if cnt == 0 { return true; }
+    let lv = es.bl_nodes.len;
+    if lv == 0 { return false; }
+    let at = (lv - 1) * BL_WORDS;
+    for k in cnt {
+        let b = (need >> (k * 10)) & 1023;
+        if es.bl_bits[at + b / 64] & (1 << (b % 64)) == 0 { return false; }
+    }
+    return true;
 }
 fn is_css_space(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 13 || c == 12; }
 
@@ -1072,7 +1220,13 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
     match es.sel[at] {
         SK_TAG => { if es.nodes[n].ns == 0 { return es.nodes[n].name == a; } return es.nodes[n].name == es.sel[at + 2]; },
         SK_ID => { let v = attr_get(es, n, A_ID); return v >= 0 && (v == a || str_eq(es, v, a) || (es.doc_quirks && es.strs[v].len == es.strs[a].len && units_at(es, v, 0, a, true))); },
-        SK_CLASS => { let v = attr_get(es, n, A_CLASS); return v >= 0 && (v == a || has_word(es, v, a, es.doc_quirks)); },
+        SK_CLASS => {
+            if es.doc_quirks { let v = attr_get(es, n, A_CLASS); return v >= 0 && (v == a || has_word(es, v, a, true)); }
+            let want = intern(es, a);
+            let c0, cn = node_classes(es, n);
+            for k in cn { if es.cls_pool[c0 + k] == want { return true; } }
+            return false;
+        },
         SK_NS => { return es.nodes[n].ns == a; },
         SK_LANG => { return sel_lang(es, n, a); },
         SK_DIR => { let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },

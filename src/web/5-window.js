@@ -9,7 +9,9 @@ class Window extends EventTarget {}
 tag(Window, 'Window');
 Object.setPrototypeOf(G, Window.prototype);
 const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pagereveal', 'pageshow', 'pageswap', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
-onHandlers(G, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
+onHandlers(G, [...ON, ...WINDOW_EVENTS]);
+// With a touch screen, what it does has handlers too.
+const touchHandlers = () => { for (const p of [G, Document.prototype, HTMLElement.prototype, SVGElement.prototype, MathMLElement.prototype]) onHandlers(p, ON_TOUCH); onHandlers(G, ['orientationchange']); };
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const document = $.document();
 expose('document', K.document = document);
@@ -51,7 +53,7 @@ Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object
   Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
 }
 expose('crossOriginIsolated', false);
-class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
+class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return K.touch || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
@@ -80,7 +82,7 @@ const heldBack = () => {
   }
   return false;
 };
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = K.now(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } K.frame(); }, 16); } return id; });
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = motionNow(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } K.frame(); }, 16); } return id; });
 expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
@@ -761,7 +763,7 @@ const seal = () => {
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   o = o || {};
-  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touch = o.touch | 0; if (K.touch) touchHandlers(); K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);

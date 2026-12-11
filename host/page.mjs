@@ -22,6 +22,7 @@ export class Page {
   focused; // the frame that gets key events
   sessionStorage = new Map(); // origin -> items
   userAgent = USER_AGENT;
+  touch = +(process.env.KS_TOUCH ?? 0); // touch points; WPT's runs of Chrome have touch events
   #frames = new Map(); // number -> frame
   #nextFrame = 0;
   #nextEntry = 0;
@@ -281,6 +282,7 @@ export class Page {
       case 'Emulation.setDeviceMetricsOverride': this.metrics = p; return this.main.call(method, p);
       case 'Emulation.clearDeviceMetricsOverride': this.metrics = {}; return this.main.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
       case 'Emulation.setEmulatedMedia': this.#media = p; await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p))); return {};
+      case 'Emulation.setTouchEmulationEnabled': this.touch = p.enabled ? (p.maxTouchPoints || 1) : +(process.env.KS_TOUCH ?? 0); return {};
       case 'Emulation.setUserAgentOverride': case 'Network.setUserAgentOverride': this.userAgent = p.userAgent || USER_AGENT; return {};
       case 'Network.setExtraHTTPHeaders': this.network.extraHeaders = p.headers; return {};
       case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
@@ -347,7 +349,7 @@ export class Page {
 const STUBS = new Set([
   'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
   'Network.setCacheDisabled', 'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
-  'Emulation.setFocusEmulationEnabled', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
+  'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setScriptExecutionDisabled', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
   'Input.setIgnoreInputEvents', 'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',

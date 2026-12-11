@@ -2103,7 +2103,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // animate(element, declarations or null): what its animations say now
         if a1.k == VK_STR { es.css_over.insert(n, a1.r); } else { es.css_over.remove(n); }
         es.css_motion = true;
-        dom_touch(es);
+        es.dom_ver += 1;
+        if in_light_doc(es, n) { style_mark(es, n); }
         return v_undef(), true;
     }
     if id == 1479 {

@@ -1125,25 +1125,33 @@ recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
         kern_items(es, mark);
         var seg = 0.0;
         var line = 0.0;
+        var hang = 0.0;     // the spaces each ends with so far
+        var tail = 0.0;
         for i in mark..es.items.len {
             let it = es.items[i];
-            if it.k == IT_BR { lo = max(lo, seg); hi = max(hi, line); seg = 0.0; line = 0.0; continue; }
-            if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line); line = 0.0; } line += it.w; continue; }
+            if it.k == IT_BR { lo = max(lo, seg - tail); hi = max(hi, line - hang); seg = 0.0; line = 0.0; hang = 0.0; tail = 0.0; continue; }
+            if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line - hang); line = 0.0; hang = 0.0; } line += it.w; continue; }
             if it.k == IT_ABS { continue; }
-            if it.k == IT_SPACE { line += it.w; if it.wrap { lo = max(lo, seg); seg = 0.0; } else { seg += it.w; } continue; }
+            if it.k == IT_SPACE {
+                line += it.w;
+                hang += it.w;
+                if it.wrap { lo = max(lo, seg - tail); seg = 0.0; tail = 0.0; } else { seg += it.w; tail += it.w; }
+                continue;
+            }
+            if it.k == IT_WORD || it.k == IT_ATOM { hang = 0.0; }
             if it.k == IT_ATOM {
-                if it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg); seg = 0.0; }
+                if it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg - tail); seg = 0.0; }
+                tail = 0.0;
                 seg += it.m;
                 if it.wrap && it.stuck & 2 == 0 { lo = max(lo, seg); seg = 0.0; }
                 line += it.w; continue; }
+            if it.k == IT_WORD { tail = 0.0; }
             seg += it.w;
             line += it.w;
             if it.brk && it.wrap { lo = max(lo, seg); seg = 0.0; }
         }
-        // a trailing space hangs
-        if es.items.len > mark { let l = es.items[es.items.len - 1]; if l.k == IT_SPACE { line -= l.w; } }
-        lo = max(lo, seg);
-        hi = max(hi, line);
+        lo = max(lo, seg - tail);
+        hi = max(hi, line - hang);
         es.items.resize(mark);
         return lo, hi;
     }

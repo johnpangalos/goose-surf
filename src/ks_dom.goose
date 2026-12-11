@@ -67,17 +67,120 @@ fn template_content(es: Es&, n: i64) -> i64 {
 }
 
 // Dirty the tree: anything cached about style or layout is stale.
-fn dom_touch(es: Es&) { es.dom_ver += 1; }
+fn dom_touch(es: Es&) { es.dom_ver += 1; es.sd_full = true; }
+// -- what styles a change to the document can change
+fn style_mark(es: Es&, n: i64) {
+    if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }
+    if es.nodes[n].sdirty == 0 { es.sd_nodes.push(n); }
+    es.nodes[n].sdirty = 1;
+    if es.sd_nodes.len > 400 { es.sd_full = true; }
+}
+// Does the element (or what's under it) say how the document is styled?
+recursive fn styles_doc(es: Es&, n: i64) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT { return false; }
+    let k = es.nodes[n].name;
+    if k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || es.nodes[n].shadow >= 0 { return true; }
+    if es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base")) { return true; }
+    var c = es.nodes[n].first;
+    while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
+    return false;
+}
+// Is n in the document, outside shadow trees? Outside any document its
+// styles don't matter; in a shadow tree all are worked out again.
+fn in_light_doc(es: Es&, n: i64) -> bool {
+    var r = n;
+    while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
+    if es.nodes[r].host >= 0 { es.sd_full = true; }
+    return r == es.doc;
+}
+// Might what :has() says of anything change, for a class or id attribute's value?
+fn has_words(es: Es&, v: i64) -> bool {
+    if v < 0 { return false; }
+    let s = es.strs[v];
+    var i: i64 = 0;
+    while i < s.len {
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let at = i;
+        while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        if i == at { break; }
+        let a = atom_units(es, es.units[s.start + at..s.start + i]);
+        if es.has_feat.contains(a) { return true; }
+    }
+    return false;
+}
+// Is element n one :has() may see?
+fn has_sees(es: Es&, n: i64) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT { return false; }
+    if es.has_feat.contains(es.nodes[n].name) { return true; }
+    let id = attr_get(es, n, A_ID);
+    if id >= 0 { let x = intern(es, id); if es.has_feat.contains(x) { return true; } }
+    let c0, cn = node_classes(es, n);
+    for k in cn { if es.has_feat.contains(es.cls_pool[c0 + k]) { return true; } }
+    var a = es.nodes[n].attr;
+    while a >= 0 { if es.has_attr.contains(es.attrs[a].name) { return true; } a = es.attrs[a].next; }
+    return false;
+}
+recursive fn has_sees_under(es: Es&, n: i64) -> bool {
+    if has_sees(es, n) { return true; }
+    var c = es.nodes[n].first;
+    while c >= 0 { if es.nodes[c].kind == NK_ELEMENT && has_sees_under(es, c) { return true; } c = es.nodes[c].next; }
+    return false;
+}
+// An attribute (or state) of element n is changing from was to now (string ids or -1).
+fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
+    es.dom_ver += 1;
+    if es.sd_full || !in_light_doc(es, n) { return; }
+    let k = es.nodes[n].name;
+    let p = es.nodes[n].parent;
+    if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base"))) { es.sd_full = true; return; }
+    style_mark(es, n);
+    if es.sx_sib || es.sx_nth_of {
+        var s = es.nodes[n].next;
+        while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
+        if es.sx_nth_of { s = es.nodes[n].prev; while s >= 0 { style_mark(es, s); s = es.nodes[s].prev; } }
+    }
+}
+// Node n comes into or (gone) goes out of parent's children.
+fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
+    es.dom_ver += 1;
+    if es.sd_full || !in_light_doc(es, parent) { return; }
+    if es.sx_has > 0 && es.nodes[n].kind == NK_ELEMENT {
+        var seen = es.has_any || has_sees_under(es, n);
+        if !seen && es.has_struct { var s = es.nodes[parent].first; while s >= 0 && !seen { seen = has_sees(es, s); s = es.nodes[s].next; } }
+        if seen { es.sd_full = true; return; }
+    }
+    if es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].shadow >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
+    if !gone { style_mark(es, n); }
+    if es.nodes[n].kind != NK_ELEMENT {
+        if es.sx_struct > 0 { style_mark(es, parent); }
+        return;
+    }
+    if es.sx_struct > 0 {
+        // where each is among them, and whether it's empty
+        style_mark(es, parent);
+    } else if es.sx_sib {
+        var s = es.nodes[n].next;
+        while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
+    }
+}
+// The data of text node n changed.
+fn touch_text(es: Es&, n: i64) {
+    es.dom_ver += 1;
+    let p = es.nodes[n].parent;
+    if es.sd_full || p < 0 || !in_light_doc(es, n) { return; }
+    if es.sx_has > 0 && (es.has_struct || es.has_any) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; }
+}
 
 fn node_detach(es: Es&, n: i64) {
     let d = es.nodes[n];
     if d.parent < 0 { return; }
+    touch_tree(es, d.parent, n, true);
     if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
     if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }
     es.nodes[n].parent = -1;
     es.nodes[n].next = -1;
     es.nodes[n].prev = -1;
-    dom_touch(es);
 }
 // Insert a single (already detached) node before `before`, or append when it is -1.
 fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
@@ -88,7 +191,7 @@ fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     es.nodes[n].next = before;
     if prev >= 0 { es.nodes[prev].next = n; } else { es.nodes[parent].first = n; }
     if before >= 0 { es.nodes[before].prev = n; } else { es.nodes[parent].last = n; }
-    dom_touch(es);
+    touch_tree(es, parent, n, false);
 }
 fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }
 
@@ -173,7 +276,8 @@ fn says_motion(es: const Es&, val: i64) -> bool {
     return false;
 }
 fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
-    dom_touch(es);
+    let was = attr_get(es, n, name);
+    touch_attr(es, n, name, was, val);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
@@ -194,7 +298,9 @@ fn attr_is(es: const Es&, a: i64, ns: i64, local: i64) -> bool {
     return es.attrs[a].name == local;
 }
 fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
-    dom_touch(es);
+    var was: i64 = -1;
+    if ns == 0 { was = attr_get(es, n, name); }
+    touch_attr(es, n, name, was, val);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
@@ -216,8 +322,8 @@ fn attr_drop(es: Es&, n: i64, ns: i64, local: i64) {
     while a >= 0 {
         let nx = es.attrs[a].next;
         if attr_is(es, a, ns, local) {
+            touch_attr(es, n, es.attrs[a].name, es.attrs[a].val, -1);
             if last >= 0 { es.attrs[last].next = nx; } else { es.nodes[n].attr = nx; }
-            dom_touch(es);
             return;
         }
         last = a;
@@ -230,8 +336,8 @@ fn attr_del(es: Es&, n: i64, name: i64) {
     while a >= 0 {
         let nx = es.attrs[a].next;
         if es.attrs[a].name == name {
+            touch_attr(es, n, name, es.attrs[a].val, -1);
             if last >= 0 { es.attrs[last].next = nx; } else { es.nodes[n].attr = nx; }
-            dom_touch(es);
             return;
         }
         last = a;

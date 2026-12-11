@@ -2683,6 +2683,10 @@ fn style_parent(es: const Es&, n: i64) -> i64 {
 fn style_update(es: Es&) {
     if es.style_ver == es.dom_ver { return; }
     es.style_ver = es.dom_ver;
+    if !es.sd_full && !es.cq_used && !es.cq_again && es.ua_sheet >= 0 && es.root_st >= 0 && es.styles.len < es.sd_styles * 3 + 4000 { style_partial(es); return; }
+    es.sd_full = false;
+    for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
+    es.sd_nodes.resize(0);
     if es.cq_again {
         // what moves is told from the style before this one was begun
         es.css_moves.resize(es.css_moves_at);
@@ -2735,6 +2739,7 @@ fn style_update(es: Es&) {
     es.root_fs = 16.0;
     es.root_st = -1;
     style_tree(es, es.doc);
+    es.sd_styles = es.styles.len;
     es.cx_st = -1;
     es.cx_lh = -1;
     es.cx_zoom = 1.0;
@@ -2895,6 +2900,53 @@ recursive fn css_collect(es: Es&, root: i64) {
         n = node_next(es, n, root);
     }
 }
+// Work out again the styles of only the elements changes have marked, and
+// what's under them.
+fn style_partial(es: Es&) {
+    if es.css_told || !es.css_motion {
+        es.css_told = false;
+        es.told_vars.clear();
+        es.told_vars.append(es.cvars[..]);
+        es.told_styles.clear();
+        es.told_styles.append(es.styles[..]);
+        for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
+    }
+    es.css_moves_at = es.css_moves.len;
+    for i in es.nodes.len { es.nodes[i].style_prev = es.nodes[i].style; }
+    let m0 = es.css_moving.len;
+    let e0 = es.css_easing.len;
+    es.sd_inc = true;
+    style_walk(es, es.doc, false);
+    es.sd_inc = false;
+    // what was moving and has been styled again says so again
+    var w: i64 = 0;
+    for i in es.css_moving.len { let x = es.css_moving[i]; if i >= m0 || es.nodes[x].sdirty != 2 { es.css_moving[w] = x; w += 1; } }
+    es.css_moving.resize(w);
+    w = 0;
+    for i in es.css_easing.len { let x = es.css_easing[i]; if i >= e0 || es.nodes[x].sdirty != 2 { es.css_easing[w] = x; w += 1; } }
+    es.css_easing.resize(w);
+    for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
+    es.sd_nodes.resize(0);
+    es.cx_st = -1;
+    es.cx_lh = -1;
+    es.cx_zoom = 1.0;
+}
+recursive fn style_walk(es: Es&, n: i64, forced: bool) {
+    var c = es.nodes[n].first;
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT {
+            let f = forced || es.nodes[c].sdirty != 0 || es.nodes[c].style < 0;
+            if f {
+                style_element(es, c);
+                if es.nodes[c].sdirty == 0 { es.sd_nodes.push(c); }
+                es.nodes[c].sdirty = 2;
+            }
+            if es.nodes[c].shadow >= 0 { style_walk(es, es.nodes[c].shadow, f); }
+            if es.nodes[c].first >= 0 { style_walk(es, c, f); }
+        }
+        c = es.nodes[c].next;
+    }
+}
 recursive fn style_tree(es: Es&, n: i64) {
     var c = es.nodes[n].first;
     while c >= 0 {
@@ -3006,29 +3058,8 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
     if !es.doc_quirks {
         let id = attr_get(es, n, A_ID);
         if id >= 0 { let a = intern(es, id); css_candidates(es, css_rule_key(pe, 3, a)); }
-        let cl = attr_get(es, n, A_CLASS);
-        if cl >= 0 {
-            let s = es.strs[cl];
-            var i: i64 = 0;
-            while i < s.len {
-                while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
-                let at = i;
-                while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
-                if i == at { break; }
-                // a class given twice is still one
-                var twice = false;
-                var j: i64 = 0;
-                while j + (i - at) <= at {
-                    var k: i64 = 0;
-                    while k < i - at && es.units[s.start + j + k] == es.units[s.start + at + k] { k += 1; }
-                    if k == i - at && (j == 0 || is_css_space(es.units[s.start + j - 1] as i64)) && is_css_space(es.units[s.start + j + k] as i64) { twice = true; break; }
-                    j += 1;
-                }
-                if twice { continue; }
-                let a = atom_units(es, es.units[s.start + at..s.start + i]);
-                css_candidates(es, css_rule_key(pe, 2, a));
-            }
-        }
+        let c0, cn = node_classes(es, n);
+        for k in cn { let a = es.cls_pool[c0 + k]; css_candidates(es, css_rule_key(pe, 2, a)); }
     }
     // in the order they come
     for i in 1..es.rule_cand.len {
@@ -3040,6 +3071,7 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
     let root = node_root(es, n);
     let host = es.nodes[n].shadow;
     let slot = slot_of(es, n);
+    let filtered = es.rule_cand.len > 4 && bl_ready(es, n);
     for ci in es.rule_cand.len {
         let ar = es.act[es.rule_cand[ci]];
         let r = es.rules[ar.rule];
@@ -3052,6 +3084,7 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
         else if ar.root >= 0 && ar.root != root && ar.root != host { continue; }
         if r.pe != pe { continue; }
         if !slotted && (ar.root >= 0 && ar.root == host) != sel_hosts(es, r.sel, 0) { continue; }
+        if filtered && ar.root < 0 && !bl_may(es, r.sel) { continue; }
         if sel_complex(es, n, r.sel, 0, root) {
             if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
             var layer = css_layer_at(es, r.layer);
@@ -3173,7 +3206,11 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         }
         let prev = es.nodes[n].style_prev;
         var held = es.css_held[slot];
-        if !held && prev >= 0 && es.css_prev[prev * NX + X_DISPLAY].s != W_NONE {
+        if !held && prev >= 0 && es.sd_inc && es.cvals[prev * NX + X_DISPLAY].s != W_NONE {
+            for p in NX { let v = es.cvals[prev * NX + p]; es.css_base[slot * NX + p] = v; }
+            held = true;
+        }
+        if !held && prev >= 0 && !es.sd_inc && es.css_prev[prev * NX + X_DISPLAY].s != W_NONE {
             for p in NX { let v = es.css_prev[prev * NX + p]; es.css_base[slot * NX + p] = v; }
             held = true;
         }

@@ -379,7 +379,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
-        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
+        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
         histLen: page.main.history.length, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         localStorage: (!this.opaque && page.context.localStorage.get(this.origin)) || [], sessionStorage: (!this.opaque && page.sessionStorage.get(this.origin)) || [],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),

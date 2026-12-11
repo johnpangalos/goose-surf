@@ -199,7 +199,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64));
                 let shape = arg(es, ab, argc, 3);
                 if shape.k == VK_NUM { es.img_shape.insert(n, (shape.n * 1000000.0) as! i64 * 4 + (arg(es, ab, argc, 4).n as! i64)); } else { es.img_shape.remove(n); }
-                dom_touch(es);
+                es.dom_ver += 1;    // for layout; styles don't see it
             }
             return v_undef(), true;
         },
