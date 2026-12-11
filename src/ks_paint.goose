@@ -1876,15 +1876,15 @@ fn put_match(es: Es&, b: Bits&, len: i64, dist: i64) {
     if d < 4 { put_bits(es, b, bit_reverse(d, 5), 5); }
     else { let code = de * 2 + (d >> de); put_bits(es, b, bit_reverse(code, 5), 5); put_bits(es, b, d & ((1 << de) - 1), de); }
 }
-fn fixed_block(es: Es&, b: Bits&, start: i64, n: i64, last: i64) {
-    put_bits(es, b, last, 1);
-    put_bits(es, b, 1, 2);
+// Hash positions are absolute so a sliding window and a contiguous
+// input produce identical matches. A match can extend past stop.
+fn fixed_span(es: Es&, b: Bits&, base: i64, start: i64, stop: i64, n: i64) -> i64 {
     var i = start;
-    while i < n {
+    while i < stop {
         if i + 3 < n {
             let h = (((es.zin[i] as i64) * 2654435 + (es.zin[i + 1] as i64) * 40503 + (es.zin[i + 2] as i64) * 2971 + (es.zin[i + 3] as i64) * 131) >> 4) & 65535;
-            let at = es.zhash[h];
-            es.zhash[h] = i;
+            let at = es.zhash[h] - base;
+            es.zhash[h] = base + i;
             if at >= 0 && i - at <= 32768 {
                 var l: i64 = 0;
                 let lim = min(258, n - i);
@@ -1901,52 +1901,59 @@ fn fixed_block(es: Es&, b: Bits&, start: i64, n: i64, last: i64) {
         put_lit(es, b, es.zin[i] as i64);
         i += 1;
     }
+    return i;
+}
+fn fixed_block(es: Es&, b: Bits&, start: i64, n: i64, last: i64) {
+    put_bits(es, b, last, 1);
+    put_bits(es, b, 1, 2);
+    let _end = fixed_span(es, b, 0, start, n, n);
     put_lit(es, b, 256);
 }
-// zlib stream of es.zin into es.zout. For arbitrary binary streams,
-// compare the fixed-code cost against a stored block every 8 KiB. Keep
-// the history across both kinds. PNG uses one block for long pixel runs.
-fn zlib(es: Es&, split: bool) {
+fn zlib_start(es: Es&) {
     es.zout.clear();
     es.zout.push(0x78);
     es.zout.push(0x01);
     es.zhash.clear();
     es.zhash.resize(65536, -1);
+}
+// For arbitrary binary streams compare the fixed-code cost against a
+// stored block every 8 KiB. Keep the history across both kinds.
+fn zlib(es: Es&) {
+    zlib_start(es);
     var b = Bits {};
     let n = es.zin.len;
-    if !split {
-        fixed_block(es, b, 0, n, 1);
-    } else {
-        var i: i64 = 0;
-        loop {
-            let end = min(i + 8192, n);
-            let len = end - i;
-            var last: i64 = 0;
-            if end == n { last = 1; }
-            let at = es.zout.len;
-            let saved = b;
-            fixed_block(es, b, i, end, last);
-            let stored = (saved.n + 3 + 7) / 8 + 4 + len;
-            if (es.zout.len - at) * 8 + b.n > stored * 8 {
-                es.zout.resize(at);
-                b = saved;
-                put_bits(es, b, last, 3);
-                if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
-                put_bits(es, b, len, 16);
-                put_bits(es, b, 65535 - len, 16);
-                es.zout.append(es.zin[i..end]);
-            }
-            if last == 1 { break; }
-            i = end;
+    var i: i64 = 0;
+    loop {
+        let end = min(i + 8192, n);
+        let len = end - i;
+        var last: i64 = 0;
+        if end == n { last = 1; }
+        let at = es.zout.len;
+        let saved = b;
+        fixed_block(es, b, i, end, last);
+        let stored = (saved.n + 3 + 7) / 8 + 4 + len;
+        if (es.zout.len - at) * 8 + b.n > stored * 8 {
+            es.zout.resize(at);
+            b = saved;
+            put_bits(es, b, last, 3);
+            if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
+            put_bits(es, b, len, 16);
+            put_bits(es, b, 65535 - len, 16);
+            es.zout.append(es.zin[i..end]);
         }
+        if last == 1 { break; }
+        i = end;
     }
     if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
     put32(es, adler32(es.zin[..]));
 }
 fn adler32(data: const u8[:]) -> i64 {
+    return adler_update(data, 1);
+}
+fn adler_update(data: const u8[:], state: i64) -> i64 {
     let n = data.len;
-    var s1: i64 = 1;
-    var s2: i64 = 0;
+    var s1 = state & 65535;
+    var s2 = state >> 16;
     var k: i64 = 0;
     while k < n {
         let e = min(n, k + 3800);
@@ -1991,15 +1998,44 @@ fn png_chunk(out_: u8[>..]&, tag: const u8[:], body: const u8[:]) {
     let c = crc_of(out_[at..]);
     for i in 4 { out_.push(((c >> (24 - i * 8)) & 255) as! u8); }
 }
-fn png_bytes(es: Es&, out_: u8[>..]&) {
+// Feed rows to one fixed-code block. Keep a 32 KiB dictionary and
+// enough lookahead for a maximum-length match between batches.
+fn png_deflate(es: Es&) {
+    zlib_start(es);
+    var b = Bits {};
+    put_bits(es, b, 3, 3);
     es.zin.clear();
+    var base: i64 = 0;
+    var next: i64 = 0;
+    var sum: i64 = 1;
     for y in es.ph {
+        let row = es.zin.len;
         es.zin.push(0);
         let at = y * es.pw * 3;
-        if es.fa.len == 0 { es.zin.append(es.fb[at..at + es.pw * 3]); continue; }
-        for x in es.pw { for k in 3 { es.zin.push(es.fb[at + x * 3 + k]); } es.zin.push(es.fa[y * es.pw + x]); }
+        if es.fa.len == 0 { es.zin.append(es.fb[at..at + es.pw * 3]); }
+        else {
+            for x in es.pw {
+                for k in 3 { es.zin.push(es.fb[at + x * 3 + k]); }
+                es.zin.push(es.fa[y * es.pw + x]);
+            }
+        }
+        sum = adler_update(es.zin[row..], sum);
+        let n = es.zin.len;
+        if n < 196608 || y + 1 == es.ph { continue; }
+        next = fixed_span(es, b, base, next, n - 257, n);
+        let drop = next - 32768;
+        for i in (n - drop) { es.zin[i] = es.zin[drop + i]; }
+        es.zin.resize(n - drop);
+        next -= drop;
+        base += drop;
     }
-    zlib(es, false);
+    let _end = fixed_span(es, b, base, next, es.zin.len, es.zin.len);
+    put_lit(es, b, 256);
+    if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
+    put32(es, sum);
+}
+fn png_bytes(es: Es&, out_: u8[>..]&) {
+    png_deflate(es);
     let sig: u8[8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     out_.append(sig[..]);
     var head: u8[>..] = [];

@@ -75,7 +75,7 @@ fn stream_codec(es: Es&, format: i64, data: i64, decode: bool, last: bool) -> Va
     } else {
         es.zin.clear();
         for i in s.len { es.zin.push(es.units[s.start + i] as! u8); }
-        zlib(es, true);
+        zlib(es);
         if gzip {
             let header: u16[10] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
             for x in header { es.units.push(x); }
