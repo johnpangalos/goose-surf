@@ -771,7 +771,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let pk = es.boxes[x.parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
     let o = s_kw(es, x.st, X_OVERFLOW_Y);
-    if o != W_VISIBLE && o != W_CLIP { return true; }
+    if o != W_VISIBLE && o != W_CLIP || s_kw(es, x.st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, x.st, X_DISPLAY);
     return d == W_FLOW_ROOT || d == W_TABLE_CELL || d == W_TABLE_CAPTION;
 }
@@ -903,6 +903,16 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     // a button centres its content
     if !x0.anon && x0.node >= 0 && es.nodes[x0.node].name == A_BUTTON && es.nodes[x0.node].ns == 0 && x0.kind == BX_BLOCK {
         es.boxes[b].cdy = max(0.0, (h - ve - content) / 2.0);
+        if es.boxes[b].b0 >= 0.0 { es.boxes[b].b0 += es.boxes[b].cdy; es.boxes[b].b1 += es.boxes[b].cdy; }
+    }
+    else if !x0.anon && x0.kind == BX_BLOCK && s_kw(es, x0.st, X_DISPLAY) != W_TABLE_CELL {
+        // align-content in a block
+        let ac = s_kw(es, x0.st, X_ALIGN_CONTENT);
+        if ac == W_NORMAL || ac == W_STRETCH || ac == W_START || ac == W_FLEX_START || ac == W_BASELINE || ac == W_SPACE_BETWEEN { return; }
+        let room = h - ve - content;
+        if room < 0.0 && (ac == W_SPACE_AROUND || ac == W_SPACE_EVENLY || s_safe(es, x0.st, X_ALIGN_CONTENT)) { return; }
+        es.boxes[b].cdy = room;
+        if ac == W_CENTER || ac == W_SPACE_AROUND || ac == W_SPACE_EVENLY { es.boxes[b].cdy = room / 2.0; }
         if es.boxes[b].b0 >= 0.0 { es.boxes[b].b0 += es.boxes[b].cdy; es.boxes[b].b1 += es.boxes[b].cdy; }
     }
 }
@@ -1078,7 +1088,7 @@ const LB_CLOSE: i64[28] = [0x29, 0x5D, 0x7D, 0x2C, 0x2E, 0x21, 0x3F, 0x3A, 0x3B,
 const LB_SMALL: i64[34] = [0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x308E, 0x3095, 0x3096, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6, 0x30FC, 0xFF67, 0xFF68, 0xFF69, 0xFF6A, 0xFF6B, 0xFF6C, 0xFF6D, 0xFF6E, 0xFF6F];
 const LB_MARK: i64[6] = [0x3005, 0x303B, 0x309D, 0x309E, 0x30FD, 0x30FE];
 const LB_DOT: i64[10] = [0x30FB, 0xFF1A, 0xFF1B, 0xFF65, 0x203C, 0x2047, 0x2048, 0x2049, 0xFF01, 0xFF1F];
-const LB_AFTER: i64[9] = [0xB0, 0x25, 0x2030, 0x2032, 0x2033, 0x2035, 0x2103, 0xFF05, 0xFFE0];
+const LB_AFTER: i64[14] = [0xB0, 0x25, 0xA2, 0x2031, 0x2109, 0xFE6A, 0x20A7, 0x2030, 0x2032, 0x2033, 0x2035, 0x2103, 0xFF05, 0xFFE0];
 const LB_BEFORE: i64[9] = [0x24, 0x20AC, 0xA3, 0xA5, 0x2116, 0xFF04, 0xFFE1, 0xFFE5, 0x2035];
 // May a line end between two characters, one of them East Asian?
 fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {

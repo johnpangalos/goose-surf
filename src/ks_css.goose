@@ -746,7 +746,32 @@ fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
 }
 fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     var p0: i64 = -1; var n: i64 = 0;
-    if code == SH_MARGIN || code == SH_MBLOCK || code == SH_MINLINE { p0 = X_MARGIN_TOP; n = 4; }
+    if code == SH_MARGIN { p0 = X_MARGIN_TOP; n = 4; }
+    else if code == SH_MBLOCK { css_push(es, X_MARGIN_TOP, v, imp); css_push(es, X_MARGIN_BOTTOM, v, imp); return; }
+    else if code == SH_MINLINE { css_push(es, X_MARGIN_LEFT, v, imp); css_push(es, X_MARGIN_RIGHT, v, imp); return; }
+    else if code == SH_PBLOCK { css_push(es, X_PADDING_TOP, v, imp); css_push(es, X_PADDING_BOTTOM, v, imp); return; }
+    else if code == SH_PINLINE { css_push(es, X_PADDING_LEFT, v, imp); css_push(es, X_PADDING_RIGHT, v, imp); return; }
+    else if code == SH_IBLOCK { css_push(es, X_TOP, v, imp); css_push(es, X_BOTTOM, v, imp); return; }
+    else if code == SH_IINLINE { css_push(es, X_LEFT, v, imp); css_push(es, X_RIGHT, v, imp); return; }
+    else if code == SH_PITEMS { css_push(es, X_ALIGN_ITEMS, v, imp); css_push(es, X_JUSTIFY_ITEMS, v, imp); return; }
+    else if code == SH_PCONTENT { css_push(es, X_ALIGN_CONTENT, v, imp); css_push(es, X_JUSTIFY_CONTENT, v, imp); return; }
+    else if code == SH_PSELF { css_push(es, X_ALIGN_SELF, v, imp); css_push(es, X_JUSTIFY_SELF, v, imp); return; }
+    else if code == SH_FLOW { css_push(es, X_FLEX_DIRECTION, v, imp); css_push(es, X_FLEX_WRAP, v, imp); return; }
+    else if code == SH_GCOL { css_push(es, X_GRID_COLUMN_START, v, imp); css_push(es, X_GRID_COLUMN_END, v, imp); return; }
+    else if code == SH_GROW { css_push(es, X_GRID_ROW_START, v, imp); css_push(es, X_GRID_ROW_END, v, imp); return; }
+    else if code == SH_GAREA { p0 = X_GRID_COLUMN_START; n = 4; }
+    else if code == SH_GTEMPLATE || code == SH_GRID {
+        css_push(es, X_GRID_TEMPLATE_COLUMNS, v, imp); css_push(es, X_GRID_TEMPLATE_ROWS, v, imp); css_push(es, X_GRID_TEMPLATE_AREAS, v, imp);
+        if code == SH_GRID { css_push(es, X_GRID_AUTO_FLOW, v, imp); css_push(es, X_GRID_AUTO_ROWS, v, imp); css_push(es, X_GRID_AUTO_COLUMNS, v, imp); }
+        return;
+    }
+    else if code == SH_BTOP || code == SH_BRIGHT || code == SH_BBOTTOM || code == SH_BLEFT {
+        let k = code - SH_BTOP;
+        css_push(es, X_BORDER_TOP_COLOR + k, v, imp); css_push(es, X_BORDER_TOP_WIDTH + k, v, imp); css_push(es, X_BORDER_TOP_STYLE + k, v, imp);
+        return;
+    }
+    else if code == SH_TRANSITION { css_push(es, X_TRANSITION_PROPERTY, v, imp); css_push(es, X_TRANSITION_DURATION, v, imp); css_push(es, X_TRANSITION_DELAY, v, imp); css_push(es, X_TRANSITION_TIMING_FUNCTION, v, imp); css_push(es, X_TRANSITION_BEHAVIOR, v, imp); return; }
+    else if code == SH_ANIMATION { css_push(es, X_ANIMATION_NAME, v, imp); css_push(es, X_ANIMATION_DURATION, v, imp); css_push(es, X_ANIMATION_DELAY, v, imp); css_push(es, X_ANIMATION_TIMING_FUNCTION, v, imp); css_push(es, X_ANIMATION_ITERATION_COUNT, v, imp); css_push(es, X_ANIMATION_DIRECTION, v, imp); css_push(es, X_ANIMATION_FILL_MODE, v, imp); css_push(es, X_ANIMATION_PLAY_STATE, v, imp); return; }
     else if code == SH_PADDING { p0 = X_PADDING_TOP; n = 4; }
     else if code == SH_BORDER { p0 = X_BORDER_TOP_COLOR; n = 12; }
     else if code == SH_RADIUS { p0 = X_BORDER_TOP_LEFT_RADIUS; n = 4; }
@@ -774,7 +799,7 @@ fn css_motion_part(es: const Es&, anim: bool, t: VTok, times: i64, named: bool) 
     if t.t == VT_IDENT {
         if str_eq_ascii(es, t.s, "ease") || str_eq_ascii(es, t.s, "linear") || str_eq_ascii(es, t.s, "ease-in") || str_eq_ascii(es, t.s, "ease-out") || str_eq_ascii(es, t.s, "ease-in-out") || str_eq_ascii(es, t.s, "step-start") || str_eq_ascii(es, t.s, "step-end") { return 2; }
         if !anim {
-            if str_eq_ascii(es, t.s, "normal") || str_eq_ascii(es, t.s, "allow-discrete") { return -1; }
+            if str_eq_ascii(es, t.s, "normal") || str_eq_ascii(es, t.s, "allow-discrete") { return 4; }
             return 0;
         }
         if str_eq_ascii(es, t.s, "infinite") { return 4; }
@@ -790,7 +815,7 @@ fn css_motion_part(es: const Es&, anim: bool, t: VTok, times: i64, named: bool) 
 const MOTION_PROPS: i64[8] = [X_ANIMATION_NAME, X_ANIMATION_DURATION, X_ANIMATION_TIMING_FUNCTION, X_ANIMATION_DELAY, X_ANIMATION_ITERATION_COUNT, X_ANIMATION_DIRECTION, X_ANIMATION_FILL_MODE, X_ANIMATION_PLAY_STATE];
 fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
     es.css_motion = true;
-    var fields: i64 = 4;
+    var fields: i64 = 5;
     if anim { fields = 8; }
     for f in fields {
         let u0 = es.units.len;
@@ -819,6 +844,7 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
                 if f == 0 { if anim { units_ascii(es, "none"); } else { units_ascii(es, "all"); } }
                 else if f == 1 || f == 3 { units_ascii(es, "0s"); }
                 else if f == 2 { units_ascii(es, "ease"); }
+                else if f == 4 && !anim { units_ascii(es, "normal"); }
                 else if f == 4 { units_ascii(es, "1"); }
                 else if f == 5 { units_ascii(es, "normal"); }
                 else if f == 6 { units_ascii(es, "none"); }
@@ -829,7 +855,7 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
         let s = str_from_tail(es, u0);
         var prop = MOTION_PROPS[f];
         if !anim {
-            if f == 0 { prop = X_TRANSITION_PROPERTY; } else if f == 1 { prop = X_TRANSITION_DURATION; } else if f == 2 { prop = X_TRANSITION_TIMING_FUNCTION; } else { prop = X_TRANSITION_DELAY; }
+            if f == 0 { prop = X_TRANSITION_PROPERTY; } else if f == 1 { prop = X_TRANSITION_DURATION; } else if f == 2 { prop = X_TRANSITION_TIMING_FUNCTION; } else if f == 3 { prop = X_TRANSITION_DELAY; } else { prop = X_TRANSITION_BEHAVIOR; }
         }
         if anim && f == 0 && str_eq_ascii(es, s, "none") { css_push(es, prop, cv_kw(W_NONE), imp); }
         else { css_push(es, prop, CVal { k: CV_STR, s: s }, imp); }
@@ -858,7 +884,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_PBLOCK { css_two(es, X_PADDING_TOP, X_PADDING_BOTTOM, 'l', m, n, imp); return; }
     if code == SH_IINLINE { css_two(es, X_LEFT, X_RIGHT, 'l', m, n, imp); return; }
     if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
-    if code == SH_GAP { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); return; }
+    if code == SH_GAP { if n == 1 || css_value(es, es.vt[m + 1], 'l').k != CV_NONE { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
     if code == SH_OVERFLOW { css_two(es, X_OVERFLOW_X, X_OVERFLOW_Y, 'k', m, n, imp); return; }
     if code == SH_PITEMS { css_place(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, m, n, imp); return; }
     if code == SH_PCONTENT { css_place(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, m, n, imp); return; }
