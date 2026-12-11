@@ -214,7 +214,21 @@ K.cookieSet = s => {
 
 // --------------------------------------------------- location, history
 const navigate = (url, o) => $.post('navigate', JSON.stringify({ url, ...o }));
-const sameDoc = (url, state, push) => { if (push) { hist.length = histAt + 1; hist.push({ url, state }); histAt++; } else hist[histAt] = { url, state }; K.url = url; $.sameDocument(url, push ? 1 : 0); };
+const saveHistoryScroll = h => { h.x = G.scrollX; h.y = G.scrollY; };
+const historyEntry = (url, state, restoration = 'auto') => ({
+  url, state, restoration, x: G.scrollX, y: G.scrollY
+});
+const sameDoc = (url, state, push) => {
+  const h = hist[histAt], entry = historyEntry(url, state, h.restoration);
+  if (push) {
+    saveHistoryScroll(h);
+    hist.length = histAt + 1;
+    hist.push(entry);
+    histAt++;
+  } else hist[histAt] = entry;
+  K.url = url;
+  $.sameDocument(url, push ? 1 : 0);
+};
 const goTo = (u, replace) => {
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
@@ -237,15 +251,29 @@ for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', '
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
 Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
-const hist = [{ url: K.url, state: null }];
+const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0;
 class History {
-  get length() { return Math.max(hist.length, K.histLen || 1); } get state() { return hist[histAt].state; } get scrollRestoration() { return 'auto'; } set scrollRestoration(v) {}
+  get length() { return Math.max(hist.length, K.histLen || 1); } get state() { return hist[histAt].state; } get scrollRestoration() { return hist[histAt].restoration; }
+  set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
   pushState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; if (new URL(url).origin !== new URL(K.url).origin) fail('SecurityError', `Failed to execute 'pushState' on 'History': A history state object with URL '${url}' cannot be created.`); sameDoc(url, structuredClone(s), true); }
   replaceState(s, t, u) { const url = u === undefined || u === null ? K.url : new URL(str(u), K.baseURL()).href; sameDoc(url, structuredClone(s), false); }
   go(n = 0) { if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
 }
-K.traverse = n => { const h = hist[histAt + n]; if (!h) return false; histAt += n; const old = K.url; K.url = h.url; $.sameDocument(h.url, 2); fire(G, new PopStateEvent('popstate', { state: h.state })); if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url) fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url })); return true; };
+K.traverse = n => {
+  const h = hist[histAt + n];
+  if (!h) return false;
+  saveHistoryScroll(hist[histAt]);
+  histAt += n;
+  const old = K.url;
+  K.url = h.url;
+  $.sameDocument(h.url, 2);
+  fire(G, new PopStateEvent('popstate', { state: h.state }));
+  if (h.restoration === 'auto') K.scroll(document, h.x, h.y);
+  if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
+    fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url }));
+  return true;
+};
 tag(History, 'History');
 expose('history', Object.create(History.prototype));
 
@@ -510,7 +538,7 @@ K.ranWrite = d => {
 K.start = (url, html, o) => {
   o = o || {};
   K.url = url; K.origin = Date.now(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
-  hist[0] = { url, state: null };
+  hist[0] = historyEntry(url, null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
   K.parsing = true;

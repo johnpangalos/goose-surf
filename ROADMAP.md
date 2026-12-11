@@ -487,5 +487,11 @@ Unicode editing, and pointer activation through the native CDP pipe. It
 checks the exact changed paint pixel and a byte-identical screenshot after
 committing a fresh document. Optional pinned Playwright and Chrome paths
 compare the same input operations against Chromium without network loads.
+`node test-engine-navigation.mjs` checks canceled links, relative URL
+proposals, trusted fixture commits, and fragment Back/Forward. The new
+engine preserves each same-document entry’s scroll position and respects
+manual restoration. The test verifies byte-identical restored screenshots
+and optionally compares the behavior with pinned Chrome using only fixture
+responses.
 The added Node CDP network adapter is experimental; its presence does
 not satisfy the isolation or full upstream acceptance gates.

@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// A closed fixture table fills the host's role. Navigation requests are only
+// observed and compared to expected values; this test cannot load a URL.
+const root = fileURLToPath(new URL('.', import.meta.url));
+const assets = join(root, 'out/assets');
+const origin = 'https://fixture.invalid';
+const first = origin + '/demo/index.html';
+const second = origin + '/next.html?mode=demo';
+const docs = new Map([
+  [first, `<!doctype html><title>First</title><style>
+    body{background:#e8c0a0;margin:0} a{display:block;width:120px;height:24px}
+    </style><a id=stay href="../next.html?mode=demo">Stay</a>
+    <a id=next href="../next.html?mode=demo">Next</a>
+    <a id=jump href="#target">Jump</a><div id=target style="margin-top:100px;height:120px">Target</div>
+    <script>window.clicks=0;document.getElementById('stay').addEventListener('click',e=>{
+      clicks++; e.preventDefault();
+    });</script>`],
+  [second, '<!doctype html><title>Second</title><style>body{background:#264866}</style><p>Second fixture</p>']
+]);
+const engine = spawn(join(root,'out/ks-engine'),['--allow-files',assets,
+  '--output-limit','2000000','--',assets],{cwd:root,env:{},stdio:['pipe','pipe','pipe']});
+const exited = new Promise((ok,reject)=>{engine.once('error',reject);engine.once('close',(code,signal)=>ok({code,signal}));});
+const lines=createInterface({input:engine.stdout})[Symbol.asyncIterator]();
+let stderr='';
+engine.stderr.setEncoding('utf8').on('data',s=>{stderr+=s;});
+const deadline=setTimeout(()=>engine.kill('SIGKILL'),15000);
+let id=0;
+function send(frame){engine.stdin.write(JSON.stringify(frame)+'\n');}
+async function receiveUntil(done){
+  const frames=[];
+  for (let i=0;i<64;i++){
+    const line=await lines.next();
+    assert(!line.done,`Engine closed prematurely: ${stderr}`);
+    const value=JSON.parse(line.value);
+    assert.notEqual(value.event,'Runtime.exceptionThrown',JSON.stringify(value));
+    frames.push(value);
+    if(done(value))return frames;
+  }
+  throw Error('Expected frame was not received');
+}
+async function command(method,params={}){
+  const number=++id;
+  send({t:'cdp',id:number,method,params});
+  const frames=await receiveUntil(f=>Object.hasOwn(f,'idle'));
+  const reply=frames.filter(f=>Object.hasOwn(f,'id'));
+  assert.equal(reply.length,1);
+  assert.equal(reply[0].id,number);
+  assert(reply[0].result&&!reply[0].error, JSON.stringify(reply));
+  return {result:reply[0].result,posts:frames.filter(f=>Object.hasOwn(f,'post'))};
+}
+async function commit(url,ctx){
+  assert(docs.has(url),'Only bundled fixture documents may be committed');
+  send({t:'commit',ctx,url,html:docs.get(url),metrics:{width:160,height:90,deviceScaleFactor:1}});
+  const frames=await receiveUntil(f=>Object.hasOwn(f,'idle'));
+  assert.deepEqual(frames,[{committed:true},{lifecycle:'DOMContentLoaded'},{lifecycle:'load'},{idle:-1}]);
+}
+async function state(){
+  const {result,posts}=await command('Runtime.evaluate',{returnByValue:true,
+    expression:'({url:location.href,title:document.title,clicks:window.clicks ?? null})'});
+  assert.deepEqual(posts,[]);
+  return result.result.value;
+}
+async function screenshot(){
+  const {result,posts}=await command('Page.captureScreenshot',{format:'png'});
+  assert.deepEqual(posts,[]);
+  const png=Buffer.from(result.data,'base64');
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16),160);
+  assert.equal(png.readUInt32BE(20),90);
+  return png;
+}
+async function click(y){
+  const x=45;
+  for (const [type,buttons] of [['mouseMoved',0],['mousePressed',1]]){
+    const {posts}=await command('Input.dispatchMouseEvent',{type,x,y,button:type==='mouseMoved'?'none':'left',buttons,clickCount:1});
+    assert.deepEqual(posts,[]);
+  }
+  return (await command('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1})).posts;
+}
+try{
+  await commit(first,1);
+  const a={url:first,title:'First',clicks:0};
+  assert.deepEqual(await state(),a);
+  const firstPixels=await screenshot();
+  assert.deepEqual(await click(12),[],'Canceled click must never propose a navigation');
+  assert.deepEqual(await state(),{...a,clicks:1});
+  assert.deepEqual(await click(36),[{post:'navigate',data:{url:second,replace:false}}]);
+  assert.deepEqual(await state(),{...a,clicks:1},'A request is not a document commit');
+  await commit(second,2);
+  assert.deepEqual(await state(),{url:second,title:'Second',clicks:null});
+  const secondPixels=await screenshot();
+  assert.notDeepEqual(firstPixels,secondPixels);
+  await commit(first,3);
+  const eval_ = async expression => {
+    const {result,posts}=await command('Runtime.evaluate',{returnByValue:true,expression});
+    assert.deepEqual(posts,[]);
+    return result.result.value;
+  };
+  await eval_("document.getElementById('jump').focus();scrollTo(0,8)");
+  const preJump=await screenshot();
+  assert.equal(await eval_('scrollY'),8);
+  assert.deepEqual(await click(52),[],'A fragment stays in the same document');
+  assert.deepEqual(await state(),{...a,url:first+'#target'});
+  const hashPixels=await screenshot();
+  assert.notDeepEqual(hashPixels,preJump,'Fragment scroll must change painted output');
+  const hashScroll=await eval_('scrollY');
+  assert(hashScroll>8);
+  await eval_('history.back()');
+  assert.deepEqual(await eval_('[location.href,scrollY]'),[first,8]);
+  assert.deepEqual(await screenshot(),preJump,'Back restores the original scroll and paint');
+  await eval_('history.forward()');
+  assert.deepEqual(await eval_('[location.href,scrollY]'),[first+'#target',hashScroll]);
+  assert.deepEqual(await screenshot(),hashPixels,'Forward restores the fragment scroll and paint');
+  await eval_("history.back()");
+  await eval_("history.scrollRestoration='manual'");
+  await eval_('history.forward()');
+  assert.equal(await eval_('history.scrollRestoration'),'auto');
+  await eval_('history.back()');
+  assert.deepEqual(await eval_('[location.href,scrollY,history.scrollRestoration]'),
+    [first,hashScroll,'manual']);
+  await commit(first,4);
+  assert.deepEqual(await state(),a);
+  assert.deepEqual(await screenshot(),firstPixels);
+  engine.stdin.end();
+  assert.deepEqual(await exited,{code:0,signal:null});
+  assert.equal(stderr,'');
+} finally {
+  clearTimeout(deadline);
+  engine.kill();
+}
+const [packageDir, chromePath] = process.argv.slice(2);
+if (packageDir || chromePath) {
+  assert(packageDir && chromePath,'Pass both pinned Playwright and Chrome paths');
+  const pkg=resolve(packageDir), shell=resolve(chromePath);
+  assert.equal(JSON.parse(await readFile(join(pkg,'package.json'),'utf8')).version,'1.65.1');
+  assert.match(execFileSync(shell,['--version'],{encoding:'utf8'}),/159\.0\.8154\.6/);
+  const {chromium}=await import(pathToFileURL(join(pkg,'index.mjs')));
+  const browser=await chromium.launch({executablePath:shell,
+    chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',
+    args:['--disable-smooth-scrolling','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+  try {
+    const page=await browser.newPage({viewport:{width:160,height:90}});
+    await page.route('**/*',r=>docs.has(r.request().url())&&r.request().method()==='GET'?
+      r.fulfill({contentType:'text/html',body:docs.get(r.request().url())}):r.abort());
+    await page.goto(first);
+    await page.locator('#stay').click();
+    assert.equal(page.url(),first);
+    await page.locator('#next').click();
+    await page.waitForURL(second);
+    assert.equal(await page.title(),'Second');
+    await page.goto(first);
+    await page.evaluate(()=>{ document.getElementById('jump').focus();scrollTo(0,8); });
+    await page.locator('#jump').click();
+    await page.waitForURL(first+'#target');
+    const hashScroll=await page.evaluate(()=>scrollY);
+    assert(hashScroll>8);
+    await page.goBack();
+    await page.waitForFunction(()=>scrollY===8);
+    await page.goForward();
+    await page.waitForFunction(y=>scrollY===y,hashScroll);
+    await page.goBack();
+    await page.waitForFunction(()=>scrollY===8);
+    await page.evaluate(()=>{ history.scrollRestoration='manual'; });
+    await page.goForward();
+    await page.waitForFunction(y=>scrollY===y,hashScroll);
+    await page.goBack();
+    assert.equal(await page.evaluate(()=>history.scrollRestoration),'manual');
+    assert.equal(await page.evaluate(()=>scrollY),hashScroll);
+  } finally { await browser.close(); }
+}
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
