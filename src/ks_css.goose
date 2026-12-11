@@ -70,7 +70,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("address,blockquote,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
     b.append("bdo,bdo[dir]{unicode-bidi:isolate-override}\n");
     b.append("input[dir=auto i]:is([type=search i],[type=tel i],[type=url i],[type=email i],[type=text i],:not([type])),textarea[dir=auto i],pre[dir=auto i]{unicode-bidi:plaintext}\n");
-    b.append("legend{display:block;width:fit-content;padding:0 2px}fieldset>legend:first-child{margin-top:calc(-2px - .35em);margin-bottom:.35em}\n");
+    b.append("legend{display:block;padding:0 2px}legend[align=center i]{margin-inline:auto}legend[align=right i]{margin-inline-start:auto}\n");
     b.append("details>summary:first-of-type{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]>summary:first-of-type{list-style-type:disclosure-open}\n");
     b.append("input[type=hidden i]{display:none}\n");
     b.append("body{margin:8px}\n");
@@ -134,7 +134,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-.2em}meter{width:5em}\n");
     b.append("iframe{border:2px inset}\n");
-    b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
+    b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-width:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]){display:none}\n");
@@ -146,6 +146,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
     b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
+    b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial;text-indent:initial}\n");
     b.append("ruby{display:ruby}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
 }
@@ -892,6 +893,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if ty == 's' {
         if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW) && !css_shadow_ok(es, id == X_BOX_SHADOW, m, n) { return; }
         if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
+        if (id == X_BACKGROUND_IMAGE || id == X_MASK_IMAGE || id == X_LIST_STYLE_IMAGE || id == X_BORDER_IMAGE_SOURCE) && !css_images_ok(es, m, n) { return; }
         if n == 1 && t.t == VT_IDENT {
             // the names of lines keep their case
             if id == X_FONT_FAMILY && !css_generic(es, t.s) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
@@ -1214,6 +1216,25 @@ fn css_is_image(es: const Es&, t: VTok) -> bool {
     let q = es.strs[t.s];
     if q.len > 9 && es.units[q.start + q.len - 8] as i64 == 'g' && es.units[q.start + q.len - 1] as i64 == 't' && es.units[q.start + q.len - 2] as i64 == 'n' { return true; }
     return str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set") || str_eq_ascii(es, t.s, "image") || str_eq_ascii(es, t.s, "cross-fade") || str_eq_ascii(es, t.s, "element") || str_eq_ascii(es, t.s, "paint");
+}
+// Are n tokens a list of images?
+fn css_images_ok(es: Es&, m: i64, n: i64) -> bool {
+    if n % 2 == 0 { return false; }
+    for i in n {
+        let t = es.vt[m + i];
+        if i % 2 == 1 { if t.t != VT_CHAR || t.s != ',' { return false; } continue; }
+        if t.t == VT_IDENT { if n > 1 && t.s != W_NONE { return false; } continue; }
+        if t.t != VT_FUNC { return false; }
+        let z = es.strs[t.s];
+        if z.len < 15 || es.units[z.start + z.len - 1] as i64 != 't' || !units_at(es, t.s, z.len - 15, atom(es, "linear-gradient"), false) { continue; }
+        let mark = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        var bad = false;
+        if es.vt.len > mark { let a = es.vt[mark]; bad = a.t == VT_DIM && a.s != U_DEG && a.s != U_RAD && a.s != U_TURN && a.s != U_GRAD; }
+        es.vt.resize(mark);
+        if bad { return false; }
+    }
+    return true;
 }
 // What a token of a background or mask is: 0 image, 1 position, 2 size, 3 repeat,
 // 4 a box, 5 a clip, 6 attachment or composite, 7 mode, 8 colour, -1 nothing.
@@ -4233,7 +4254,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     // no border line, no border width
     for i in 4 {
         let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
-        if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
+        if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); continue; }
+        // a whole number of the screen's pixels, one at least
+        let w = s_px(es, st, X_BORDER_TOP_WIDTH + i) * es.dpr;
+        if w <= 0.0 || w == floor(w) { continue; }
+        let whole = if w < 1.0 { 1.0 } else { floor(w + 0.0001) };
+        es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(whole / es.dpr);
     }
     style_spaces(es, st);
     if es.col_any { style_colors(es, st); }

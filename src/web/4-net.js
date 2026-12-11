@@ -866,7 +866,8 @@ const xhrDocument = s => {
   const mark = markOf(s.body);
   let body = s.body;
   if (mark) { name = mark[0]; body = body.slice(mark[1]); }
-  if (!name) { const d = xml ? /^<\?xml\s[^>]*?encoding\s*=\s*["']([^"']+)/.exec(body) : /<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(body.slice(0, 1024)); if (d) name = encodingNamed(d[1]); }
+  if (!name && xml) { const d = /^<\?xml\s[^>]*?encoding\s*=\s*["']([^"']+)/.exec(body); if (d) name = encodingNamed(d[1]); }
+  else if (!name) name = K.ask('declared', { text: body.slice(0, 65536) });
   const t = decodeAll(body, name || 'UTF-8');
   const d = xml ? xmlDocument(t, m.essence, s.url) : htmlDocument(t, s.url);
   if (xml && d.documentElement && $.name(d.documentElement) === 'parsererror') return null;

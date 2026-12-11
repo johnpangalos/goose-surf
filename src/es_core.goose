@@ -365,6 +365,7 @@ struct LBox {
     tbl: i64 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i64 = -1,                     // its transform, in es.form3
     sub: i64 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
+    leg: f64 = 0.0, leg_off: f64 = 0.0, // how much thicker a legend makes the top border, and how far down it puts it
     ruby: i64 = 0,                    // 1 a base and what's written above it, 2 the base, 3 that text
     cut: bool = false, bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
@@ -420,7 +421,7 @@ struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0,
 struct Form3 { up: i64, base: i64, clip: i64, box: i64, tf: i64 = -1, m: f64[16] = [0.0; 16] }
 // r: the innermost rounded clip around here; box and up are a rounded one's
 // box and the rounded one around it.
-struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1 }
+struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1, own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
 // A colour in its space. `none` has a bit for each component given as that,
 // 8 for the alpha.
 struct Col { ok: bool, sp: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, al: f64 = 1.0, none: i64 = 0 }
@@ -758,7 +759,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    gstack: i64[>..] = [], ih: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     dl: DItem[>..] = [],
@@ -792,7 +793,7 @@ root struct Es {
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
     cmask: u8[>..] = [],      // what the rounded clips let through
-    cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
+    clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     any_blend: bool = false,
     cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
     // colours: what relative ones' letters are, the current colour, is it dark

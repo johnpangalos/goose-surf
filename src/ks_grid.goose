@@ -173,8 +173,8 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64) -> i64 {
         var mx = -1.0;
         var mn = -1.0;
         var e = 0.0;
-        if rows { mx = height_prop(es, b, X_MAX_HEIGHT, -1.0); mn = height_prop(es, b, X_MIN_HEIGHT, -1.0); e = vedge(es, b); }
-        else { mx = width_prop(es, b, X_MAX_WIDTH, -1.0); mn = width_prop(es, b, X_MIN_WIDTH, -1.0); e = hedge(es, b); }
+        if rows { let of = es.boxes[b].lc; mx = height_prop(es, b, X_MAX_HEIGHT, of); mn = height_prop(es, b, X_MIN_HEIGHT, of); e = vedge(es, b); }
+        else { let of = if es.grid_of == b { es.grid_in } else { -1.0 }; mx = width_prop(es, b, X_MAX_WIDTH, of); mn = width_prop(es, b, X_MIN_WIDTH, of); e = hedge(es, b); }
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
@@ -585,6 +585,12 @@ fn track_collapse(es: Es&, t: i64) { es.gt[t] = GTrack { mink: GK_PX, minv: 0.0,
 // ------------------------------------------------------------------- sizing
 // What the items contribute along an axis: in min-content (lo), max-content
 // (hi) and at least (mn).
+// Is an item of grid b's as tall as the rows it's in?
+fn grid_tall(es: const Es&, b: i64, c: i64) -> bool {
+    let x = es.boxes[c];
+    if x.anon || x.kind == BX_REPL || !s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_HEIGHT) != W_AUTO { return false; }
+    return item_align(es, b, c) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
+}
 recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
     var t0 = s.t0;
     if rows { t0 += s.nc; }
@@ -613,8 +619,14 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
             let known = grid_known(es, s, g, cross);
             let ih = es.ih;
             es.ih = known;
+            let sb = es.stretch_box;
+            let sh = es.stretch_h;
+            es.stretch_box = -1;
+            if known >= 0.0 && grid_tall(es, es.boxes[b].parent, b) { es.stretch_box = b; es.stretch_h = known - es.boxes[b].mt - es.boxes[b].mb; }
             let a, z = intrinsic(es, b);
             es.ih = ih;
+            es.stretch_box = sb;
+            es.stretch_h = sh;
             lo = a;
             hi = z;
             let w = grid_ratio_width(es, b, known);
@@ -1089,13 +1101,16 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.gt_total = total;
         }
         else {
+            // lined up in no more than its greatest height
+            let mx = height_prop(es, b, X_MAX_HEIGHT, es.boxes[b].lc);
+            if room < 0.0 && mx >= 0.0 && mx - vedge(es, b) < total { room = max(0.0, mx - vedge(es, b)); }
             es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
         }
     }
     else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT)); }
     let total = es.gt_total;
     var hangs = false;
-    for i in gm..ge { let g = es.gi[i]; if !es.boxes[g.box].anon && s_pct(es, es.boxes[g.box].st, X_HEIGHT) && grid_known(es, s, g, rgap) < 0.0 { hangs = true; } }
+    for i in gm..ge { let g = es.gi[i]; if !es.boxes[g.box].anon && (s_pct(es, es.boxes[g.box].st, X_HEIGHT) || es.boxes[g.box].pct && grid_tall(es, b, g.box)) && grid_known(es, s, g, rgap) < 0.0 { hangs = true; } }
     if hangs && !sc {
         // the rows are known now, and with them how wide those items are
         for k in rt..rt + s.nr { let h = es.gt[k].base; es.gt[k].mink = GK_PX; es.gt[k].maxk = GK_PX; es.gt[k].minv = h; es.gt[k].maxv = h; }

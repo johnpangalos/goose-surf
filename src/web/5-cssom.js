@@ -705,7 +705,7 @@ hide(CSSStyleSheet.prototype, '_replace', CSSStyleSheet.prototype._replace);
 tag(CSSStyleSheet, 'CSSStyleSheet');
 const sheetOf = n => {
   if (!$.connected(n)) return null;
-  if ($.name(n) === 'link' && (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.value(n) === null)) return null;
+  if ($.name(n) === 'link' && (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.value(n) === null || $.attr(n, 'disabled') !== null)) return null;
   if ($.name(n) === 'style') { const t = lc(($.attr(n, 'type') || '').trim()); if (t !== '' && t !== 'text/css') return null; }
   let s = n[SHEETED];
   if (!s) { s = Object.create(CSSStyleSheet.prototype); hide(s, SH, { owner: n, text: '', src: null, rules: null, disabled: false, made: false, media: null }); hide(n, SHEETED, s); }

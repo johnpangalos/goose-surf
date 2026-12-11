@@ -531,7 +531,7 @@ const pipe = (source, dest, { preventAbort, preventCancel, preventClose, signal 
   const sourceErrored = e => { if (!preventAbort) shutdown(() => abortWritable(dest, e), true, e); else shutdown(null, true, e); };
   const destErrored = e => { if (!preventCancel) shutdown(() => cancelReadable(source, e), true, e); else shutdown(null, true, e); };
   const sourceClosed = () => { if (!preventClose) shutdown(() => closeWithPropagation(writer)); else shutdown(null); };
-  const watch = (state, p, f, g) => { then(p, f, g); };
+  const watch = (state, p, f, g) => { quietly(then(p, f, g)); };
   if (s.state === 'errored') sourceErrored(s.error); else watch(s, reader[ST].closed.promise, undefined, sourceErrored);
   if (t.state === 'errored') destErrored(t.error); else watch(t, writer[ST].closed.promise, undefined, destErrored);
   if (s.state === 'closed') sourceClosed(); else watch(s, reader[ST].closed.promise, sourceClosed, undefined);

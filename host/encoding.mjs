@@ -27,16 +27,27 @@ export const decodeAs = (bytes, name) => {
 };
 const bom = b => (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'UTF-8' : b[0] === 0xfe && b[1] === 0xff ? 'UTF-16BE' : b[0] === 0xff && b[1] === 0xfe ? 'UTF-16LE' : null);
 const inHeader = type => { const m = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(type ?? ''); return m ? encodingOf(m[1] ?? m[2] ?? m[3]) : null; };
-// The encoding the first kilobyte of a page declares.
-const inMeta = bytes => {
-  const head = bytes.toString('latin1', 0, 1024).replace(/<!--[^]*?(-->|$)/g, '');
-  for (const [, tag] of head.matchAll(/<meta(?=[\s/])((?:"[^"]*"|'[^']*'|[^>"'])*)/gi)) {
-    const at = {};
-    for (const m of tag.matchAll(/([^\s=/>"']+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g)) at[m[1].toLowerCase()] ??= m[2] ?? m[3] ?? m[4] ?? '';
-    let label = at.charset;
-    if (label === undefined && /^content-type$/i.test(at['http-equiv'] ?? '')) { const m = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i.exec(at.content ?? ''); label = m && (m[1] ?? m[2] ?? m[3]); }
-    const name = label ? encodingOf(label) : null;
-    if (name) return name.startsWith('UTF-16') ? 'UTF-8' : name === 'x-user-defined' ? 'windows-1252' : name;
+// The encoding a page declares: in its first kilobyte, or as long as it has
+// been only what belongs in a head.
+const RAW = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes']);
+const HEAD = new Set(['script', 'noscript', 'style', 'link', 'meta', 'object', 'title', 'base', 'html', 'head']);
+const inMeta = text => {
+  const re = /<!--[^]*?(?:-->|$)|<[!?][^>]*>|<(\/?)([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  let head = true;
+  for (let m; (m = re.exec(text));) {
+    const tag = m[2]?.toLowerCase();
+    if (!tag) { if (!head && m.index >= 1024) break; continue; }
+    if (!m[1] && tag === 'meta') {
+      const at = {};
+      for (const m2 of m[3].matchAll(/([^\s=/>"']+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g)) at[m2[1].toLowerCase()] ??= m2[2] ?? m2[3] ?? m2[4] ?? '';
+      let label = at.charset;
+      if (label === undefined && /^content-type$/i.test(at['http-equiv'] ?? '')) { const c = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i.exec(at.content ?? ''); label = c && (c[1] ?? c[2] ?? c[3]); }
+      const name = label ? encodingOf(label) : null;
+      if (name) return name.startsWith('UTF-16') ? 'UTF-8' : name === 'x-user-defined' ? 'windows-1252' : name;
+    }
+    if (!HEAD.has(tag)) head = false;
+    if (!head && m.index >= 1024) break;
+    if (!m[1] && RAW.has(tag)) { const end = new RegExp(`</${tag}(?=[\\s/>])`, 'gi'); end.lastIndex = re.lastIndex; const e = end.exec(text); if (!e) break; re.lastIndex = e.index; }
   }
   return null;
 };
@@ -48,7 +59,7 @@ export const documentEncoding = (bytes, type, mime, parent = null) => {
   const told = bom(bytes) ?? inHeader(type);
   if (told) return told;
   if (/xml/.test(mime)) return inXML(bytes) ?? 'UTF-8';
-  return (/html/.test(mime) ? inMeta(bytes) : null) ?? parent ?? (/json/.test(mime) || (bytes.some(b => b > 127) && isUTF8(bytes)) ? 'UTF-8' : /html/.test(mime) ? 'windows-1252' : 'UTF-8');
+  return (/html/.test(mime) ? inMeta(bytes.toString('latin1', 0, 65536)) : null) ?? parent ?? (/json/.test(mime) || (bytes.some(b => b > 127) && isUTF8(bytes)) ? 'UTF-8' : /html/.test(mime) ? 'windows-1252' : 'UTF-8');
 };
 // The text of something a document in `fallback` loaded.
 export const textOf = (bytes, { type, kind, label, fallback = 'UTF-8' }) =>
@@ -164,6 +175,7 @@ export const answer = async (network, frame, o) => {
     case 'editing': return { text: readFileSync(join(frame.page.browser.assets, 'editing.js'), 'utf8') };
     case 'domain': return domainToASCII(o.text);
     case 'encoding': return encodingOf(o.label);
+    case 'declared': return inMeta(o.text);
     case 'encode': return encodeAs(o.text, o.encoding);
     case 'decode': {
       const key = `${frame.id} ${o.id}`;

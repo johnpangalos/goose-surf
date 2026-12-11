@@ -807,7 +807,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
-    else if (t === 'link' && (n === 'href' || n === 'rel')) K.link(el);
+    else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled')) K.link(el);
     else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }
     if (n === 'inert' && v !== null) K.inertChanged();
     if (n === 'popover' && $.ns(el) === 0) K.popoverChanged(el, old, v);

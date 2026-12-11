@@ -545,12 +545,12 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
         if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += es.nodes[es.boxes[c].node].sx; y += es.nodes[es.boxes[c].node].sy; }
     }
-    if to >= 0 { let q = es.boxes[to]; x -= q.ax + q.bl; y -= q.ay + q.bt; }
+    if to >= 0 { let q = es.boxes[to]; x -= q.ax + q.bl; y -= q.ay + q.bt - q.leg; }
     return x, y;
 }
 fn clip_with(es: Es&, c: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
     let p = es.clips[c];
-    es.clips.push(Clip { x0: max(p.x0, x0), y0: max(p.y0, y0), x1: min(p.x1, x1), y1: min(p.y1, y1), r: p.r });
+    es.clips.push(Clip { x0: max(p.x0, x0), y0: max(p.y0, y0), x1: min(p.x1, x1), y1: min(p.y1, y1), r: p.r, in_: c, own: Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } });
     return es.clips.len - 1;
 }
 fn rounded(es: const Es&, st: i64) -> bool {
@@ -672,6 +672,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     let back = if clips { scrolls_back(es, b) } else { 0 };
     es.boxes[b].back = back;
     if clips { es.ext_tf = es.cur_tf; }
+    // what is on the border doesn't scroll
+    let legend = if clips { legend_of(es, b) } else { -1 };
     for round in 3 {
         if clips { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
         // first without anything stuck, for the extent of the contents
@@ -686,6 +688,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
             var r = 0.0;
             var d = 0.0;
             if es.boxes[c].out >= 3 { let r1, d1 = place_abs(es, c, bx, by, kcb, kac, clip, al); r = r1; d = d1; }
+            else if c == legend { let _r, _d = place(es, c, ax, ay, clip, kac, kcb, al); }
             else {
                 let r1, d1 = place(es, c, bx, by, kclip, kac, kcb, al);
                 r = r1;
@@ -2135,12 +2138,12 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // all of a table counts
         let whole = x.kind == BX_TABLE;
         let cw = if whole { x.w } else { x.w - x.bl - x.br };
-        let ch = if whole { x.h } else { x.h - x.bt - x.bb };
+        let ch = if whole { x.h } else { x.h - x.bt + x.leg - x.bb };
         var sw = x.sw;
         var sh = x.sh;
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
         else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = visible_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
-        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt)); el_push(es, o, v_num(x.bl));
+        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt - x.leg)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));

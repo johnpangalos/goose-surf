@@ -11,6 +11,7 @@ import ks_container;
 import ks_columns;
 import ks_table;
 import ks_ruby;
+import ks_fieldset;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -258,6 +259,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP { k = BX_GROUP; }
     es.boxes[b].kind = k;
     es.boxes[b].inl = inl;
+    if inl && is_el(es, es.boxes[b].node, A_LEGEND) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) { es.boxes[b].inl = false; if k == BX_INLINE { es.boxes[b].kind = BX_BLOCK; } }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE { es.boxes[b].out = 3; }
     else if pos == W_FIXED { es.boxes[b].out = 4; }
@@ -690,7 +692,8 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     let pb = max(0.0, s_len(es, st, X_PADDING_BOTTOM, cbw)); let pl = max(0.0, s_len(es, st, X_PADDING_LEFT, cbw));
     es.boxes[b].mt = mt; es.boxes[b].mr = mr; es.boxes[b].mb = mb; es.boxes[b].ml = ml;
     es.boxes[b].pt = pt; es.boxes[b].pr = pr; es.boxes[b].pb = pb; es.boxes[b].pl = pl;
-    es.boxes[b].bt = s_px(es, st, X_BORDER_TOP_WIDTH); es.boxes[b].br = s_px(es, st, X_BORDER_RIGHT_WIDTH);
+    let leg = es.boxes[b].leg;
+    es.boxes[b].bt = s_px(es, st, X_BORDER_TOP_WIDTH) + leg; es.boxes[b].br = s_px(es, st, X_BORDER_RIGHT_WIDTH);
     es.boxes[b].bb = s_px(es, st, X_BORDER_BOTTOM_WIDTH); es.boxes[b].bl = s_px(es, st, X_BORDER_LEFT_WIDTH);
     if k == BX_TABLE && s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { table_box_edges(es, b); }
     if is_cell(es, b) { es.boxes[b].mt = 0.0; es.boxes[b].mr = 0.0; es.boxes[b].mb = 0.0; es.boxes[b].ml = 0.0; }
@@ -728,6 +731,14 @@ fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if border_sized(es, b) { return max(h, e); }
     return max(h, 0.0) + e;
 }
+// What b's contents make its width, whatever it's given.
+recursive fn intrinsic_free(es: Es&, b: i64) -> f64, f64 {
+    let was = es.free_box;
+    es.free_box = b;
+    let lo, hi = intrinsic(es, b);
+    es.free_box = was;
+    return lo, hi;
+}
 recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     var w = w0;
     let mx = width_prop(es, b, X_MAX_WIDTH, cbw);
@@ -735,14 +746,14 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     else if !es.boxes[b].anon {
         let k = s_kw(es, es.boxes[b].st, X_MAX_WIDTH);
         if fills_up(k) && cbw >= 0.0 { w = min(w, cbw - es.boxes[b].ml - es.boxes[b].mr); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic(es, b); if k == W_MIN_CONTENT { w = min(w, lo); } else { w = min(w, hi); } }
+        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic_free(es, b); if k == W_MIN_CONTENT { w = min(w, lo); } else { w = min(w, hi); } }
     }
     let mn = width_prop(es, b, X_MIN_WIDTH, cbw);
     if mn >= 0.0 { w = max(w, mn); }
     else if !es.boxes[b].anon {
         let k = s_kw(es, es.boxes[b].st, X_MIN_WIDTH);
         if fills_up(k) && cbw >= 0.0 { w = max(w, cbw - es.boxes[b].ml - es.boxes[b].mr); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic(es, b); if k == W_MIN_CONTENT { w = max(w, lo); } else { w = max(w, hi); } }
+        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic_free(es, b); if k == W_MIN_CONTENT { w = max(w, lo); } else { w = max(w, hi); } }
     }
     return max(w, hedge(es, b));
 }
@@ -816,7 +827,11 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     if w < 0.0 && es.boxes[b].kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 {
+        // a grid repeats what it does by what its least and most width come to
+        let parts = es.boxes[b].kind == BX_GRID && (s_pct(es, es.boxes[b].st, X_MIN_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH));
+        if parts { es.boxes[b].imin = -1.0; es.grid_of = b; es.grid_in = cbw; }
         let lo, hi = intrinsic(es, b);
+        if parts { es.boxes[b].imin = -1.0; es.grid_of = -1; }
         w = min(hi, max(lo, avail));
         if endless_table(es, b) { w = max(lo, avail); }
     }
@@ -1035,14 +1050,16 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
 
 // Min-content and max-content border-box widths.
 recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
-    if es.boxes[b].imin >= 0.0 && es.boxes[b].imh == es.ih && b != es.stretch_box { return es.boxes[b].imin, es.boxes[b].imax; }
+    let free = es.free_box == b;
+    es.free_box = -1;
+    if !free && es.boxes[b].imin >= 0.0 && es.boxes[b].imh == es.ih && b != es.stretch_box { return es.boxes[b].imin, es.boxes[b].imax; }
     let ih = es.ih;
     if es.boxes[b].pl == 0.0 && es.boxes[b].ml == 0.0 { box_edges(es, b, 0.0); }
     var lo = 0.0;
     var hi = 0.0;
     let e = hedge(es, b);
-    var fixed = width_prop(es, b, X_WIDTH, -1.0);
-    if fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
+    var fixed = if free { -1.0 } else { width_prop(es, b, X_WIDTH, -1.0) };
+    if !free && fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
     if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) { lo = e; } }
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
@@ -1078,12 +1095,22 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         let mn = width_prop(es, b, X_MIN_WIDTH, -1.0);
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
     }
+    if free { return lo, max(lo, hi); }
     es.boxes[b].imh = ih;
     es.boxes[b].imin = lo;
     es.boxes[b].imax = max(lo, hi);
     return lo, max(lo, hi);
 }
 recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
+    let legend = legend_of(es, b);
+    if legend >= 0 {
+        let a, z = intrinsic(es, legend);
+        let m = es.boxes[legend].ml + es.boxes[legend].mr;
+        let at = box_unlink(es, b, legend);
+        let lo, hi = intrinsic_inner(es, b);
+        box_relink(es, b, legend, at);
+        return max(lo, a + m), max(hi, z + m);
+    }
     let lo, hi = intrinsic_inner(es, b);
     if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
     return lo, hi;
@@ -1176,7 +1203,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.kind != BX_BLOCK { return true; }
     if x.anon { return false; }
-    if x.out != 0 || x.inl || x.parent < 0 { return true; }
+    if x.out != 0 || x.inl || x.parent < 0 || is_el(es, x.node, A_FIELDSET) || is_legend(es, b) { return true; }
     let pk = es.boxes[x.parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
     let o = s_kw(es, x.st, X_OVERFLOW_Y);
@@ -1255,6 +1282,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.boxes[b].cdy = 0.0;
     es.boxes[b].sl_n = 0;
     es.boxes[b].cr_n = 0;
+    let legend = legend_of(es, b);
+    var legend_at: i64 = -1;
+    if legend >= 0 { lay_legend(es, b, legend, bw); legend_at = box_unlink(es, b, legend); }
+    else if x0.leg > 0.0 { es.boxes[b].bt -= x0.leg; es.boxes[b].leg = 0.0; es.boxes[b].leg_off = 0.0; }
     let ve = vedge(es, b);
     var cw = max(0.0, bw - hedge(es, b));
     if x0.kind == BX_REPL {
@@ -1274,7 +1305,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     var ch = -1.0;
     es.boxes[b].quirk_h = false;
     if h >= 0.0 { ch = max(0.0, h - ve); }
-    else if x0.kind == BX_BLOCK && x0.anon { ch = cbh; }
+    else if x0.kind == BX_BLOCK && (x0.anon || s_kw(es, x0.st, X_DISPLAY) == W_INLINE) { ch = cbh; }
     else if es.quirks && x0.kind == BX_BLOCK && x0.out == 0 && !x0.inl {
         // percentage heights look past auto-height blocks, up to the viewport
         es.boxes[b].quirk_h = true;
@@ -1304,6 +1335,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
+    if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines > 0 && es.clamp_over && es.clamp_box >= 0 { content = clamp_lines(es, b); }
     if sizeless(es, b) & 2 != 0 { content = 0.0; }
     // a marker beside nothing still has its line

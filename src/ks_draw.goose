@@ -375,6 +375,8 @@ fn grad_parse(es: Es&, t: VTok, w: f64, h: f64, st: i64) -> Grad {
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
+    // the first there is of containers may be here
+    if !es.cq_used { for j in mark..end { let d = es.vt[j]; if d.t == VT_DIM && d.s >= U_CQW && d.s <= U_CQMAX { es.cq_used = true; let _m = cq_measure(es); break; } } }
     var e = mark;
     while e < end && !(es.vt[e].t == VT_CHAR && es.vt[e].s == ',') { e += 1; }
     var i = mark;
@@ -1556,14 +1558,20 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     flt_of(es, b, lo, hi);
     let reach = filter_reach(es, st, X_FILTER);
     let more = ceil_f(reach * es.p_s) as! i64;
-    let dx = max(0 - more, floor(dev_x(es, x0 - reach)) as! i64);
-    let dy = max(0 - more, floor(dev_y(es, y0 - reach)) as! i64);
-    let w = min(es.pw + more, ceil_f(dev_x(es, x1 + reach)) as! i64) - dx;
-    let h = min(es.ph + more, ceil_f(dev_y(es, y1 + reach)) as! i64) - dy;
+    var vx0: i64 = 0; var vy0: i64 = 0; var vx1 = es.pw; var vy1 = es.ph;
+    if more > 0 { set_clip(es, q.clip); vx0 = es.cx0; vy0 = es.cy0; vx1 = es.cx1; vy1 = es.cy1; if vx1 <= vx0 || vy1 <= vy0 { return; } }
+    let dx = max(vx0 - more, floor(dev_x(es, x0 - reach)) as! i64);
+    let dy = max(vy0 - more, floor(dev_y(es, y0 - reach)) as! i64);
+    let w = min(vx1 + more, ceil_f(dev_x(es, x1 + reach)) as! i64) - dx;
+    let h = min(vy1 + more, ceil_f(dev_y(es, y1 + reach)) as! i64) - dy;
     if w <= 0 || h <= 0 { return; }
     backdrop(es, b);
     let v = layer_open(es, dx, dy, w, h);
+    let base_was = es.clip_base;
+    if more > 0 { es.clip_base = max(q.clip, 0); }
     paint_range(es, lo, hi);
+    es.clip_base = base_was;
+    es.cm_for = -1;
     flt_of(es, b, lo, hi);
     filter_layer(es, st, X_FILTER, w, h);
     let base = es.cv_cov.len;

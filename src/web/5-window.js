@@ -329,7 +329,12 @@ expose('history', Object.create(History.prototype));
 // -------------------------------------------------------- stylesheets
 K.sheets = 0; // stylesheets scripts wait for
 K.link = (n, parsed) => {
-  if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.attr(n, 'disabled') !== null) return;
+  if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet')) return;
+  if ($.attr(n, 'disabled') !== null) {
+    // what it had is dropped
+    if (n[LINKED]) { hide(n, LINKED, null); hide(n, SHEETED, null); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+    return;
+  }
 
   const h = $.attr(n, 'href');
   if (!h || !$.connected(n) || n[LINKED] === h) return;
@@ -346,14 +351,16 @@ K.link = (n, parsed) => {
     const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
     if (r.error) { end(); return; }
     hide(n, SHEETURL, url);
+    if (n[LINKED] !== h) { end(); return; }
     if (!ok) { giveText(n, ''); end(); return; }
     const kept = hide(n, IMPORTS, new Map());
-    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (inline) setTimeout(end, 0); else end(); }, kept);
+    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
   };
   // What the URL itself holds is there at once.
   if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
   loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
 };
+K.ENABLED = $.symbol('enabled');
 const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');
 // The candidate to load: from <picture> sources, srcset, or src.
 const pickSet = set => {

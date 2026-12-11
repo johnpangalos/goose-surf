@@ -1560,10 +1560,11 @@ fn h_markup(es: Es&) -> bool {
     if q >= end && !es.h.final { return false; }
     if d == '?' {
         // a processing instruction, if it starts like one
-        if q >= end { es.h.pos = end; if end - p > 2 && is_html_ws(es.units[p + 2]) { let t = h_units_str(es, st, q); h_comment(es, t); } return true; }
+        if q >= end { es.h.pos = end; if end - p > 2 && (is_html_ws(es.units[p + 2]) || h_ahead(es, p + 2, "xml") && (p + 5 == end || is_html_ws(es.units[p + 5]))) { let t = h_units_str(es, st, q); h_comment(es, t); } return true; }
         var k = p + 2;
         while k < q && (is_alpha_unit(es.units[k]) || es.units[k] == '_' || (k > p + 2 && (is_digit_unit(es.units[k]) || es.units[k] == '-'))) { k += 1; }
-        if k > p + 2 && (k == q || es.units[k] == '?' || is_html_ws(es.units[k])) {
+        let decl = k == p + 5 && h_ahead(es, p + 2, "xml") || k == p + 16 && h_ahead(es, p + 2, "xml-stylesheet");
+        if !decl && k > p + 2 && (k == q || es.units[k] == '?' || is_html_ws(es.units[k])) {
             es.hp_nb.clear();
             for i in p + 2..k { es.hp_nb.push(es.units[i]); }
             let target = atom_units(es, es.hp_nb[..]);

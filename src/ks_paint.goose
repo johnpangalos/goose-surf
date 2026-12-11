@@ -301,7 +301,20 @@ fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
 }
 fn set_clip(es: Es&, c: i64) {
     es.clip_now = c;
-    let q = es.clips[max(c, 0)];
+    var q = es.clips[max(c, 0)];
+    var rb: i64 = -1;
+    if es.clip_base >= 0 {
+        // what clips the whole picture does so once it has been through its filter
+        rb = es.clips[es.clip_base].r;
+        q.x0 = -1.0e9; q.y0 = -1.0e9; q.x1 = 1.0e9; q.y1 = 1.0e9;
+        var k = max(c, 0);
+        while k >= 0 && k != es.clip_base {
+            let o = es.clips[k].own;
+            q.x0 = max(q.x0, o.x); q.y0 = max(q.y0, o.y); q.x1 = min(q.x1, o.x + o.w); q.y1 = min(q.y1, o.y + o.h);
+            k = es.clips[k].in_;
+        }
+        if q.r == rb { q.r = -1; }
+    }
     es.cx0 = max(0.0, min(dev_x(es, q.x0), es.pw as f64) + 0.5) as! i64;
     es.cy0 = max(0.0, min(dev_y(es, q.y0), es.ph as f64) + 0.5) as! i64;
     es.cx1 = max(0.0, min(dev_x(es, q.x1), es.pw as f64) + 0.5) as! i64;
@@ -314,7 +327,7 @@ fn set_clip(es: Es&, c: i64) {
     es.cmask.clear();
     es.cmask.resize(es.pw * es.ph, 255);
     var r = q.r;
-    while r >= 0 {
+    while r >= 0 && r != rb {
         let o = es.clips[r];
         let x = es.boxes[o.box];
         let s = box_shape(es, o.box, x.ax, x.ay, x.w, x.h);
@@ -557,6 +570,7 @@ fn curvature(es: Es&, st: i64, p: i64) -> f64 {
 fn box_shape(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> Shape {
     let st = es.boxes[b].st;
     var s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, y)), x1: r0(dev_x(es, x + w)), y1: r0(dev_y(es, y + h)) };
+    if es.p_exact { s = Shape { x0: dev_x(es, r0(x)), y0: dev_y(es, r0(y)), x1: dev_x(es, r0(x + w)), y1: dev_y(es, r0(y + h)) }; }
     let a, av = radii(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h);
     let c, cv = radii(es, st, X_BORDER_TOP_RIGHT_RADIUS, w, h);
     let d, dv = radii(es, st, X_BORDER_BOTTOM_RIGHT_RADIUS, w, h);
@@ -650,6 +664,16 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
 }
 // Background, border and shadow of box b drawn at a document rectangle.
 fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool) {
+    let leg = es.boxes[b].leg;
+    let off = es.boxes[b].leg_off;
+    let legend = legend_of(es, b);
+    if legend < 0 { decor(es, b, x, y, w, h, left_open, right_open, -1); return; }
+    es.boxes[b].bt -= leg;
+    decor(es, b, x, y + off, w, h - off, left_open, right_open, legend);
+    es.boxes[b].bt += leg;
+}
+// The same, with a legend on the border.
+fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool, legend: i64) {
     let q = es.boxes[b];
     let st = q.st;
     if w <= 0.0 && h <= 0.0 { return; }
@@ -673,9 +697,43 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     else if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
         var f = Sides { w: [dt, dr, db, dl] };
         for j in 4 { f.k[j] = s_kw(es, st, X_BORDER_TOP_STYLE + j); f.c[j] = s_color(es, st, X_BORDER_TOP_COLOR + j); }
+        let held = gap_keep(es, legend);
         draw_sides(es, f, s);
+        gap_back(es, legend, held);
     }
     draw_outline(es, st, s);
+}
+// What is where a legend goes, to be put back over the border; -1 if nothing.
+fn gap_rect(es: Es&, c: i64) -> i64, i64, i64, i64 {
+    let k = es.boxes[c];
+    let x0 = max(es.cx0, r0(dev_x(es, k.ax)) as! i64); let y0 = max(es.cy0, r0(dev_y(es, k.ay)) as! i64);
+    let x1 = min(es.cx1, r0(dev_x(es, k.ax + k.w)) as! i64); let y1 = min(es.cy1, r0(dev_y(es, k.ay + k.h)) as! i64);
+    return x0, y0, max(x0, x1), max(y0, y1);
+}
+fn gap_keep(es: Es&, c: i64) -> i64 {
+    if c < 0 { return -1; }
+    let at = es.gap_px.len;
+    let x0, y0, x1, y1 = gap_rect(es, c);
+    for y in y0..y1 { for x in x0..x1 {
+        let i = y * es.pw + x;
+        for k in 3 { let v = es.fb[i * 3 + k]; es.gap_px.push(v); }
+        var a: u8 = 255;
+        if es.in_layer { a = es.la[i]; }
+        es.gap_px.push(a);
+    } }
+    return at;
+}
+fn gap_back(es: Es&, c: i64, held: i64) {
+    if held < 0 { return; }
+    let x0, y0, x1, y1 = gap_rect(es, c);
+    var j = held;
+    for y in y0..y1 { for x in x0..x1 {
+        let i = y * es.pw + x;
+        for k in 3 { let v = es.gap_px[j + k]; es.fb[i * 3 + k] = v; }
+        if es.in_layer { let a = es.gap_px[j + 3]; es.la[i] = a; }
+        j += 4;
+    } }
+    es.gap_px.resize(held);
 }
 // Does a control look as the browser makes it, not having been given a border
 // or a background of its own?
@@ -1663,6 +1721,13 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         }
     }
     var k = ps * max(1.0, min(4.0, big));
+    // only made larger: pixel for pixel
+    let larger = flat && t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d && (x1 - x0) * (y1 - y0) * ps * ps * t.a * t.a < 40000000.0;
+    if larger {
+        k = ps * t.a;
+        x0 = (floor((x0 * t.a + t.e - pdx) * ps) / ps + pdx - t.e) / t.a;
+        y0 = (floor((y0 * t.a + t.f - pdy) * ps) / ps + pdy - t.f) / t.a;
+    }
     let room = (x1 - x0) * (y1 - y0) * k * k;
     if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
     let w = ceil_f((x1 - x0) * k) as! i64;
@@ -1677,8 +1742,11 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     es.la.resize(w * h, 0);
     es.in_layer = true;
     es.cm_for = -1;
+    let exact = es.p_exact;
+    es.p_exact = larger;
     es.p_x = x0; es.p_y = y0; es.p_s = k; es.pw = w; es.ph = h;
     paint_range(es, lo, hi);
+    es.p_exact = exact;
     es.lay.clear();
     es.lay.resize(w * h * 4, 0);
     for i in w * h {
