@@ -152,6 +152,7 @@ const N_EMPTY: i64 = 69;
 const N_LABELED: i64 = 70;
 const N_DEBUGGER: i64 = 71;
 const N_STATIC_BLOCK: i64 = 72;
+const N_WITH: i64 = 73;
 
 struct AN {
     k: i64,
@@ -2034,7 +2035,14 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
             return node3(p, N_SWITCH, pos, disc, s, n);
         }
         if str_eq_ascii(es, a, "debugger") { next(p, es); semicolon(p, es); return node(p, N_DEBUGGER, pos); }
-        if str_eq_ascii(es, a, "with") { ps_error(p, "with statement is not supported"); return node(p, N_EMPTY, pos); }
+        if str_eq_ascii(es, a, "with") { 
+            next(p, es);
+            expect(p, es, P_LPAREN);
+            let obj = parse_expression(p, es);
+            expect(p, es, P_RPAREN);
+            let body = parse_statement(p, es);
+            return node2(p, N_WITH, pos, obj, body);
+        }
         if str_eq_ascii(es, a, "import") || str_eq_ascii(es, a, "export") {
             let st = save(p);
             next(p, es);

@@ -1766,7 +1766,7 @@ fn h_close(es: Es&) {
 }
 // Parse the string `src` into `root` in one go. `ctx` is the fragment context
 // element's name in namespace `ns`, or -1 to build a full document.
-fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool) {
+fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool) -> bool {
     let saved = es.h;
     h_begin(es, root);
     let t = h_source(es, src);
@@ -1780,9 +1780,10 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool) {
         loop { if h_run(es) < 0 { break; } }
         h_eof(es);
         es.hp_seen.clear();
+        let q = es.h.quirks;
         h_close(es);
         es.h = saved;
-        return;
+        return q;
     }
     es.h.quirks = quirks;
     es.h.ctx = ctx;
@@ -1812,4 +1813,5 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool) {
     }
     h_close(es);
     es.h = saved;
+    return quirks;
 }

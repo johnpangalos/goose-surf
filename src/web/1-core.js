@@ -9,7 +9,10 @@ const K = {}; // hooks called by the host, and shared internals
 $.hooks(K);
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
+// Publish an interface: its members are enumerable, unlike a class's own.
+const members = p => { for (const k of Object.getOwnPropertyNames(p)) if (k !== 'constructor' && k[0] !== '_') { const d = Object.getOwnPropertyDescriptor(p, k); if (!d.enumerable && d.configurable) { d.enumerable = true; Object.defineProperty(p, k, d); } } };
 const tag = (cls, name) => {
+  members(cls.prototype);
   Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   expose(name, cls);
   return cls;
@@ -21,65 +24,137 @@ const getters = (proto, map) => {
   }
 };
 const hide = (o, k, v) => { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); return v; };
-const str = v => (typeof v === 'string' ? v : String(v));
-const lc = s => str(s).toLowerCase();
+const str = v => (typeof v === 'string' ? v : typeof v === 'symbol' ? `${v}` : String(v));
+const lc = s => str(s).replace(/[A-Z]+/g, x => x.toLowerCase());
+const uc = s => s.replace(/[a-z]+/g, x => x.toUpperCase());
+const illegal = () => { throw new TypeError('Illegal constructor'); };
+// Checks for arguments a caller left out.
+const need = (n, args, what) => { if (args.length < n) throw new TypeError(`Failed to execute ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`); };
+const toLong = v => { v = Number(v); return Number.isFinite(v) ? v | 0 : 0; };
+const toULong = v => { v = Number(v); return Number.isFinite(v) ? v >>> 0 : 0; };
 
-const CODES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, InvalidAccessError: 15, SecurityError: 18, NetworkError: 19, AbortError: 20, QuotaExceededError: 22, TimeoutError: 23, DataCloneError: 25 };
-class DOMException extends Error {
-  constructor(message = '', name = 'Error') { super(message); hide(this, 'name', name); }
-  get code() { return CODES[this.name] || 0; }
-}
+const CODES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
+const DOMEX = Symbol('exception');
+const DOMException = (() => {
+  const D = function DOMException(message = '', name = 'Error') {
+    if (!new.target) throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator");
+    const e = new Error(str(message));
+    delete e.message;
+    Object.setPrototypeOf(e, new.target.prototype);
+    hide(e, DOMEX, { message: str(message), name: str(name) });
+    return e;
+  };
+  D.prototype = Object.create(Error.prototype, { constructor: { value: D, writable: true, configurable: true } });
+  Object.defineProperty(D, 'prototype', { writable: false });
+  Object.defineProperty(D, 'length', { value: 0, configurable: true });
+  const of = t => { if (!t || !t[DOMEX]) throw new TypeError('Illegal invocation'); return t[DOMEX]; };
+  getters(D.prototype, { name() { return of(this).name; }, message() { return of(this).message; }, code() { return CODES[of(this).name] || 0; } });
+  return D;
+})();
 tag(DOMException, 'DOMException');
+for (const [c, n] of 'INDEX_SIZE_ERR DOMSTRING_SIZE_ERR HIERARCHY_REQUEST_ERR WRONG_DOCUMENT_ERR INVALID_CHARACTER_ERR NO_DATA_ALLOWED_ERR NO_MODIFICATION_ALLOWED_ERR NOT_FOUND_ERR NOT_SUPPORTED_ERR INUSE_ATTRIBUTE_ERR INVALID_STATE_ERR SYNTAX_ERR INVALID_MODIFICATION_ERR NAMESPACE_ERR INVALID_ACCESS_ERR VALIDATION_ERR TYPE_MISMATCH_ERR SECURITY_ERR NETWORK_ERR ABORT_ERR URL_MISMATCH_ERR QUOTA_EXCEEDED_ERR TIMEOUT_ERR INVALID_NODE_TYPE_ERR DATA_CLONE_ERR'.split(' ').entries()) for (const o of [DOMException, DOMException.prototype]) Object.defineProperty(o, n, { value: c + 1, enumerable: true });
 const fail = (name, msg) => { throw new DOMException(msg, name); };
 
 // ---------------------------------------------------------------- events
 const LIST = Symbol('listeners'), HAND = Symbol('handlers'), EV = Symbol('event');
+const trustGetter = { get isTrusted() { return this[EV].trusted; } };
+const isTrusted = { get: Object.getOwnPropertyDescriptor(trustGetter, 'isTrusted').get, enumerable: true, configurable: false };
 class Event {
   constructor(type, init) {
     if (arguments.length === 0) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
+    if (init !== undefined && init !== null && typeof init !== 'object' && typeof init !== 'function') throw new TypeError(`Failed to construct 'Event': The provided value is not of type 'EventInit'.`);
     init = init || {};
-    hide(this, EV, { type: str(type), bubbles: !!init.bubbles, cancelable: !!init.cancelable, composed: !!init.composed, target: null, current: null, phase: 0, stop: false, now: false, prevented: false, passive: false, trusted: false, path: [], time: K.now ? K.now() : 0, related: null, dispatching: false });
+    type = str(type);
+    const bubbles = !!init.bubbles, cancelable = !!init.cancelable, composed = !!init.composed;
+    hide(this, EV, { type, bubbles, cancelable, composed, target: null, current: null, phase: 0, stop: false, now: false, prevented: false, passive: false, trusted: false, path: [], time: K.now ? K.now() : 0, related: null, dispatching: false, ready: true });
+    Object.defineProperty(this, 'isTrusted', isTrusted);
   }
   get type() { return this[EV].type; }
-  get bubbles() { return this[EV].bubbles; }
-  get cancelable() { return this[EV].cancelable; }
-  get composed() { return this[EV].composed; }
   get target() { return this[EV].target; }
   get srcElement() { return this[EV].target; }
   get currentTarget() { return this[EV].current; }
+  composedPath() {
+    const e = this[EV], { path, current } = e, out = [];
+    if (!path.length) return out;
+    let hidden = 0, at = 0, level = 0;
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (path[i].closed) level++;
+      if (path[i].at === current) { at = i; break; }
+      if (path[i].slotClosed) level--;
+    }
+    hidden = level;
+    out.push(current);
+    let now = level, max = level;
+    for (let i = at - 1; i >= 0; i--) {
+      if (path[i].closed) now++;
+      if (now <= max) out.unshift(path[i].at);
+      if (path[i].slotClosed) { now--; if (now < max) max = now; }
+    }
+    now = max = hidden;
+    for (let i = at + 1; i < path.length; i++) {
+      if (path[i].slotClosed) now++;
+      if (now <= max) out.push(path[i].at);
+      if (path[i].closed) { now--; if (now < max) max = now; }
+    }
+    return out;
+  }
   get eventPhase() { return this[EV].phase; }
-  get defaultPrevented() { return this[EV].prevented; }
-  get isTrusted() { return this[EV].trusted; }
-  get timeStamp() { return this[EV].time; }
-  get returnValue() { return !this[EV].prevented; }
-  set returnValue(v) { if (!v) this.preventDefault(); }
+  stopPropagation() { this[EV].stop = true; }
   get cancelBubble() { return this[EV].stop; }
   set cancelBubble(v) { if (v) this[EV].stop = true; }
-  composedPath() { return this[EV].path.map(p => p[0]); }
-  stopPropagation() { this[EV].stop = true; }
   stopImmediatePropagation() { this[EV].stop = true; this[EV].now = true; }
+  get bubbles() { return this[EV].bubbles; }
+  get cancelable() { return this[EV].cancelable; }
+  get returnValue() { return !this[EV].prevented; }
+  set returnValue(v) { if (!v) this.preventDefault(); }
   preventDefault() { if (this[EV].cancelable && !this[EV].passive) this[EV].prevented = true; }
-  initEvent(type, bubbles, cancelable) { const e = this[EV]; if (e.dispatching) return; e.type = str(type); e.bubbles = !!bubbles; e.cancelable = !!cancelable; }
+  get defaultPrevented() { return this[EV].prevented; }
+  get composed() { return this[EV].composed; }
+  get timeStamp() { return this[EV].time; }
+  initEvent(type, bubbles = false, cancelable = false) {
+    need(1, arguments, "'initEvent' on 'Event'");
+    initEvent(this, type, bubbles, cancelable);
+  }
 }
+const initEvent = (ev, type, bubbles, cancelable) => {
+  const e = ev[EV];
+  type = str(type);
+  if (e.dispatching) return false;
+  Object.assign(e, { type, bubbles: !!bubbles, cancelable: !!cancelable, ready: true, stop: false, now: false, prevented: false, trusted: false, target: null });
+  return true;
+};
 tag(Event, 'Event');
-for (const [k, v] of [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['BUBBLING_PHASE', 3]]) { Event[k] = v; Event.prototype[k] = v; }
+for (const [k, v] of [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['BUBBLING_PHASE', 3]]) for (const o of [Event, Event.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 
 // Event subclasses: each lists its init members and their defaults.
 const DATA = Symbol('data');
+const eventTarget = (v, what) => { if (v !== null && !(v instanceof EventTarget)) throw new TypeError(`Failed to read '${what}': Failed to convert value to 'EventTarget'.`); return v; };
+const MEMBERS = { view: v => { if (v !== null && v !== G && !(G.Window && v instanceof G.Window)) throw new TypeError("Failed to construct 'UIEvent': member view is not of type Window."); return v; }, relatedTarget: v => eventTarget(v, 'relatedTarget'), source: v => v, code: v => v };
+const INTS = new Set(['detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
+const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
+  const keys = Object.keys(fields).sort();
   const cls = ({ [name]: class extends Base {
     constructor(type, init) {
+      if (arguments.length === 0) throw new TypeError(`Failed to construct '${name}': 1 argument required, but only 0 present.`);
       super(type, init);
       const d = this[DATA] || hide(this, DATA, {});
-      for (const k of Object.keys(fields)) d[k] = init && init[k] !== undefined ? init[k] : fields[k];
+      for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
+      if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
     }
   } })[name];
-  for (const k of Object.keys(fields)) Object.defineProperty(cls.prototype, k, { get() { return this[DATA][k]; }, configurable: true, enumerable: true });
+  for (const k of Object.keys(fields)) Object.defineProperty(cls.prototype, k, { get: k === 'relatedTarget' ? function () { return this[EV].related; } : function () { return this[DATA][k]; }, configurable: true, enumerable: true });
   if (extra) Object.defineProperties(cls.prototype, Object.getOwnPropertyDescriptors(extra));
   return tag(cls, name);
 };
-const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(t, b, c, d) { this.initEvent(t, b, c); this[DATA].detail = d; } });
-const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null });
+// An init*Event method over the fields its arguments set.
+const initMethod = (name, fields) => ({ [name](type, bubbles = false, cancelable = false, ...rest) {
+  if (arguments.length < 1) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
+  if (!initEvent(this, type, bubbles, cancelable)) return;
+  fields.forEach((k, i) => { if (k === 'relatedTarget') this[EV].related = rest[i] === undefined ? null : rest[i]; else this[DATA][k] = member(k, rest[i], typeof this[DATA][k] === 'number' ? 0 : typeof this[DATA][k] === 'boolean' ? false : typeof this[DATA][k] === 'string' ? '' : null); });
+} })[name];
+const CustomEvent = subEvent('CustomEvent', Event, { detail: null }, { initCustomEvent(type, b = false, c = false, d = null) { need(1, arguments, "'initCustomEvent' on 'CustomEvent'"); if (initEvent(this, type, b, c)) this[DATA].detail = d; } });
+const UIEvent = subEvent('UIEvent', Event, { view: null, detail: 0, sourceCapabilities: null }, { initUIEvent: initMethod('initUIEvent', ['view', 'detail']), get which() { return 0; } });
 const MODS = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
 const modState = { getModifierState(k) { return !!({ Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey })[k]; } };
 const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, clientX: 0, clientY: 0, button: 0, buttons: 0, relatedTarget: null, movementX: 0, movementY: 0, ...MODS }, {
@@ -90,46 +165,52 @@ const MouseEvent = subEvent('MouseEvent', UIEvent, { screenX: 0, screenY: 0, cli
   get offsetY() { const t = this.target; return t && t.getBoundingClientRect ? this.clientY - t.getBoundingClientRect().top - (t.clientTop || 0) : this.clientY; },
   get layerX() { return this.pageX; }, get layerY() { return this.pageY; },
   get which() { return this.button + 1; },
+  get fromElement() { const t = /out|leave/.test(this.type) ? this.target : this.relatedTarget; return t; }, get toElement() { return /out|leave/.test(this.type) ? this.relatedTarget : this.target; },
+  initMouseEvent: initMethod('initMouseEvent', ['view', 'detail', 'screenX', 'screenY', 'clientX', 'clientY', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey', 'button', 'relatedTarget']),
 });
-const PointerEvent = subEvent('PointerEvent', MouseEvent, { pointerId: 0, width: 1, height: 1, pressure: 0, tangentialPressure: 0, tiltX: 0, tiltY: 0, twist: 0, pointerType: '', isPrimary: false });
+const PointerEvent = subEvent('PointerEvent', MouseEvent, { pointerId: 0, width: 1, height: 1, pressure: 0, tangentialPressure: 0, tiltX: 0, tiltY: 0, twist: 0, pointerType: '', isPrimary: false }, { getCoalescedEvents() { return []; }, getPredictedEvents() { return []; } });
 const WheelEvent = subEvent('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
+for (const [k, v] of [['DOM_DELTA_PIXEL', 0], ['DOM_DELTA_LINE', 1], ['DOM_DELTA_PAGE', 2]]) for (const o of [WheelEvent, WheelEvent.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 const DragEvent = subEvent('DragEvent', MouseEvent, { dataTransfer: null });
 const KEY_PLACES = { DOM_KEY_LOCATION_STANDARD: 0, DOM_KEY_LOCATION_LEFT: 1, DOM_KEY_LOCATION_RIGHT: 2, DOM_KEY_LOCATION_NUMPAD: 3 };
-const KeyboardEvent = subEvent('KeyboardEvent', UIEvent, { key: '', code: '', location: 0, repeat: false, isComposing: false, keyCode: 0, charCode: 0, which: 0, ...MODS }, modState);
+const KeyboardEvent = subEvent('KeyboardEvent', UIEvent, { key: '', code: '', location: 0, repeat: false, isComposing: false, keyCode: 0, charCode: 0, which: 0, ...MODS }, { ...modState, initKeyboardEvent: initMethod('initKeyboardEvent', ['view', 'key', 'location', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) });
 const InputEvent = subEvent('InputEvent', UIEvent, { data: null, inputType: '', isComposing: false, dataTransfer: null }, { getTargetRanges() { return []; } });
 for (const o of [KeyboardEvent, KeyboardEvent.prototype]) for (const k of Object.keys(KEY_PLACES)) Object.defineProperty(o, k, { value: KEY_PLACES[k], enumerable: true });
 const FocusEvent = subEvent('FocusEvent', UIEvent, { relatedTarget: null });
 const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null });
-subEvent('CompositionEvent', UIEvent, { data: '' });
-subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS });
+const CompositionEvent = subEvent('CompositionEvent', UIEvent, { data: '' }, { initCompositionEvent: initMethod('initCompositionEvent', ['view', 'data']) });
+const TouchEvent = subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS });
 subEvent('ClipboardEvent', Event, { clipboardData: null });
 subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' });
 subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' });
-const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: null });
+const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: undefined });
 const PromiseRejectionEvent = subEvent('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
-const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: [] });
+const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: [] }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
 const ProgressEvent = subEvent('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
-const PopStateEvent = subEvent('PopStateEvent', Event, { state: null });
+const PopStateEvent = subEvent('PopStateEvent', Event, { state: null, hasUAVisualTransition: false });
 const HashChangeEvent = subEvent('HashChangeEvent', Event, { oldURL: '', newURL: '' });
-const StorageEvent = subEvent('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null });
+const StorageEvent = subEvent('StorageEvent', Event, { key: null, oldValue: null, newValue: null, url: '', storageArea: null }, { initStorageEvent: initMethod('initStorageEvent', ['key', 'oldValue', 'newValue', 'url', 'storageArea']) });
 subEvent('PageTransitionEvent', Event, { persisted: false });
-subEvent('BeforeUnloadEvent', Event, {});
+const BeforeUnloadEvent = subEvent('BeforeUnloadEvent', Event, {}, { get returnValue() { return this[EV].returns || ''; }, set returnValue(v) { this[EV].returns = str(v); } });
 subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
-subEvent('ToggleEvent', Event, { oldState: '', newState: '' });
+subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null });
+subEvent('CommandEvent', Event, { command: '', source: null });
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
-subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });
-subEvent('DeviceMotionEvent', Event, { acceleration: null, accelerationIncludingGravity: null, rotationRate: null, interval: 0 });
-const TextEvent = subEvent('TextEvent', UIEvent, { data: '' });
+const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });
+const DeviceMotionEvent = subEvent('DeviceMotionEvent', Event, { acceleration: null, accelerationIncludingGravity: null, rotationRate: null, interval: 0 });
+const TextEvent = subEvent('TextEvent', UIEvent, { data: '' }, { initTextEvent: initMethod('initTextEvent', ['view', 'data']) });
 subEvent('SecurityPolicyViolationEvent', Event, {});
+// document.createEvent's names for them.
+const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
 const report = e => {
   if (K.reporting) return;
   K.reporting = true;
   try {
-    const ev = new ErrorEvent('error', { cancelable: true, message: e && e.message !== undefined ? 'Uncaught ' + (e.name || 'Error') + ': ' + e.message : 'Uncaught ' + String(e), error: e });
+    const ev = new ErrorEvent('error', { cancelable: true, message: e && e.message !== undefined ? 'Uncaught ' + (e.name || 'Error') + ': ' + e.message : 'Uncaught ' + String(e), filename: K.url || '', error: e });
     ev[EV].trusted = true;
-    G.dispatchEvent(ev);
+    dispatch(G, ev);
     if (!ev.defaultPrevented) $.report(e);
   } finally { K.reporting = false; }
 };
@@ -137,11 +218,12 @@ K.report = report;
 K.rejected = (promise, reason) => {
   const ev = new PromiseRejectionEvent('unhandledrejection', { cancelable: true, promise, reason });
   ev[EV].trusted = true;
-  G.dispatchEvent(ev);
+  dispatch(G, ev);
   if (!ev.defaultPrevented) $.report(reason);
 };
 
 // An inline on* attribute compiles on first use.
+const BODY_EVENTS = new Set(['blur', 'error', 'focus', 'load', 'resize', 'scroll', 'afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pageshow', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload']);
 const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const src = $.attr(node, 'on' + type);
@@ -150,49 +232,64 @@ const inlineHandler = (node, type) => {
   const key = '@' + type;
   if (!cache[key] || cache[key].src !== src) {
     let fn = null;
-    try { fn = new Function('event', src); } catch (e) { report(e); }
+    try { fn = inlineFunction(node, type, src); } catch (e) { report(e); }
     cache[key] = { src, fn };
   }
   return cache[key].fn;
 };
+const inlineFunction = (node, type, src) => {
+  const body = type === 'error' && (node === G || /^(body|frameset)$/.test($.name(node)));
+  const f = (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`);
+  const form = node === G ? null : formOf(node);
+  return f(document, form || {}, node === G ? {} : node);
+};
 const handlerOf = (t, type) => {
   const h = t[HAND];
   if (h && type in h) return h[type];
-  if (t === G) { const b = G.document && G.document.body; if (b && ['load', 'resize', 'scroll', 'error', 'hashchange', 'popstate', 'unload', 'beforeunload', 'message'].includes(type)) return inlineHandler(b, type); return null; }
+  if (t === G) { const b = G.document && G.document.body; return b && BODY_EVENTS.has(type) ? inlineHandler(b, type) : null; }
+  if (BODY_EVENTS.has(type) && $.isNode(t) && t === (G.document && G.document.body)) return null;
   return inlineHandler(t, type);
 };
-const invoke = (ev, t, capture, phase) => {
+const LEGACY = { animationend: 'webkitAnimationEnd', animationiteration: 'webkitAnimationIteration', animationstart: 'webkitAnimationStart', transitionend: 'webkitTransitionEnd' };
+const callHandler = (t, ev, fn) => {
   const e = ev[EV];
-  e.current = t;
-  e.phase = phase;
-  const map = t[LIST];
-  const arr = map && map.get(e.type);
-  if (arr) {
-    for (const l of arr.slice()) {
-      if (l.gone || l.capture !== capture) continue;
-      if (l.once) removeListener(t, e.type, l);
-      const prev = G.event;
-      if (t !== G || true) K.currentEvent = ev;
-      e.passive = !!l.passive;
+  try {
+    if (e.type === 'error' && ev instanceof ErrorEvent && (t === G || (G.WorkerGlobalScope && t instanceof G.WorkerGlobalScope))) { if (fn.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) === true) e.prevented = true; return; }
+    const r = fn.call(t, ev);
+    if (e.type === 'beforeunload' && ev instanceof BeforeUnloadEvent) { if (r !== undefined && r !== null) { e.prevented = true; if (!e.returns) e.returns = str(r); } }
+    else if (r === false) ev.preventDefault();
+  } catch (x) { report(x); }
+};
+const runListeners = (ev, t, capture, type, inShadow) => {
+  const e = ev[EV], map = t[LIST], arr = map && map.get(type);
+  let found = false;
+  // an inline handler nothing has looked at yet comes before any listener
+  const late = !capture && !(arr && arr.some(l => l.handler)) ? handlerOf(t, type) : null;
+  const list = arr ? arr.slice() : [];
+  if (late) list.unshift({ handler: true, capture: false });
+  for (const l of list) {
+    if (l.gone || l.capture !== capture) continue;
+    found = true;
+    if (l.once) removeListener(t, type, l);
+    const before = K.currentEvent;
+    if (!inShadow) K.currentEvent = ev;
+    if (l.passive) e.passive = true;
+    if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); else if (fn && typeof fn === 'object' && typeof fn.handleEvent === 'function') try { fn.handleEvent(ev); } catch (x) { report(x); } }
+    else {
       try {
         if (typeof l.cb === 'function') l.cb.call(t, ev);
-        else if (l.cb && typeof l.cb.handleEvent === 'function') l.cb.handleEvent(ev);
-      } catch (x) { report(x); }
-      e.passive = false;
-      K.currentEvent = prev;
-      if (e.now) return;
-    }
-  }
-  if (!capture) {
-    const fn = handlerOf(t, e.type);
-    if (typeof fn === 'function') {
-      try {
-        const r = t === G && e.type === 'error' ? fn.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) : fn.call(t, ev);
-        if (r === false && e.type !== 'error') ev.preventDefault();
-        else if (r === true && e.type === 'error') ev.preventDefault();
+        else {
+          const f = l.cb.handleEvent;
+          if (typeof f !== 'function') throw new TypeError("Failed to execute 'handleEvent' on 'EventListener': The object is not callable.");
+          f.call(l.cb, ev);
+        }
       } catch (x) { report(x); }
     }
+    e.passive = false;
+    K.currentEvent = before;
+    if (e.now) break;
   }
+  return found;
 };
 const removeListener = (t, type, l) => {
   l.gone = true;
@@ -200,163 +297,291 @@ const removeListener = (t, type, l) => {
   const i = arr.indexOf(l);
   if (i >= 0) arr.splice(i, 1);
 };
+const isShadow = n => $.kind(n) === 11 && $.hostOf(n) !== null;
+// A shadow-including root-ward walk: is a an inclusive ancestor of b?
+const encloses = (a, b) => { while (b) { if ($.contains(a, b)) return true; const r = $.root(b); b = isShadow(r) ? $.hostOf(r) : null; } return false; };
+const retarget = (a, b) => {
+  if (!K.shadows) return a;
+  while (a && $.isNode(a)) {
+    const r = $.root(a);
+    if (!isShadow(r) || (b && $.isNode(b) && encloses(r, b))) return a;
+    a = $.hostOf(r);
+  }
+  return a;
+};
+const pathParent = (t, e, origin) => {
+  if (!$.isNode(t)) return t[K.PARENT] || null;
+  const p = $.parent(t);
+  if (p) { if (K.shadows) { const s = slotFor(t, true); if (s) return s; } return p; }
+  const k = $.kind(t);
+  if (k === 11) { const host = $.hostOf(t); return !host || (!e.composed && $.isNode(origin) && $.root(origin) === t) ? null : host; }
+  return k === 9 && t === G.document && e.type !== 'load' ? G : null;
+};
 // Dispatch with capture, target and bubble phases. Returns !defaultPrevented.
-const dispatch = (target, ev) => {
+const dispatch = (target, ev, shown) => {
   const e = ev[EV];
   e.dispatching = true;
+  const origin = e.related;
+  let related = retarget(origin, target);
   const path = [];
-  let t = target, shown = target;
-  while (t) {
-    path.push([t, shown]);
-    if ($.isNode(t)) {
-      const p = $.parent(t);
-      if (p) { t = p; continue; }
-      const k = $.kind(t);
-      if (k === 11) {
-        const host = $.hostOf(t);
-        if (!host || !e.composed) break;
-        shown = host;
-        t = host;
-        continue;
-      }
-      t = k === 9 && t === G.document && e.type !== 'load' ? G : null;
-    } else t = t[K.PARENT] || null;
+  let clear = false;
+  if (target !== related || target === origin) {
+    let t = target, from = target, tgt = shown || target;
+    path.push({ at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false });
+    for (;;) {
+      const p = pathParent(t, e, target);
+      if (!p) break;
+      const slotted = K.shadows && $.isNode(p) && $.isNode(t) && $.parent(t) !== p && $.kind(t) !== 11;
+      const slotClosed = slotted && isClosedRoot($.root(p));
+      const rel = origin ? retarget(origin, p) : null;
+      const inNode = $.isNode(p);
+      if (!inNode || (K.shadows ? $.isNode(from) && encloses($.root(from), p) : true)) path.push({ at: p, target: null, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed });
+      else if (p === rel) break;
+      else { from = p; path.push({ at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }); }
+      t = p;
+    }
+    e.path = path;
+    let last = path.length - 1;
+    while (last > 0 && !path[last].target) last--;
+    const inShadow = n => $.isNode(n) && isShadow($.root(n));
+    clear = K.shadows && (inShadow(path[last].target) || inShadow(path[last].related));
+    const at = (i, phase, capture) => {
+      let j = i;
+      while (!path[j].target) j--;
+      e.target = path[j].target;
+      e.related = path[i].related;
+      if (e.stop) return;
+      const s = path[i];
+      e.current = s.at;
+      e.phase = phase;
+      if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
+    };
+    for (let i = path.length - 1; i >= 0; i--) at(i, path[i].target ? 2 : 1, true);
+    for (let i = 0; i < path.length; i++) {
+      if (path[i].target) at(i, 2, false);
+      else if (e.bubbles) at(i, 3, false);
+    }
+    let j = path.length - 1;
+    while (j > 0 && !path[j].target) j--;
+    e.target = path[j].target;
   }
-  e.path = path;
-  for (let i = path.length - 1; i > 0 && !e.stop; i--) {
-    e.target = path[i][1];
-    invoke(ev, path[i][0], true, path[i][0] === path[i][1] ? 2 : 1);
-  }
-  e.target = target;
-  if (!e.stop) invoke(ev, target, true, 2);
-  if (!e.stop) invoke(ev, target, false, 2);
-  for (let i = 1; i < path.length && !e.stop; i++) {
-    const atHost = path[i][0] === path[i][1];
-    if (!e.bubbles && !atHost) continue;
-    e.target = path[i][1];
-    invoke(ev, path[i][0], false, atHost ? 2 : 3);
-  }
-  e.target = shown;
-  if (path.length) e.target = path[path.length - 1][1] === shown && shown !== target ? shown : target;
   e.phase = 0;
   e.current = null;
-  e.stop = e.now = false;
-  e.dispatching = false;
+  e.path = [];
+  e.dispatching = e.stop = e.now = false;
+  if (clear) { e.target = null; e.related = null; }
   return !e.prevented;
 };
+const isRootShadow = n => !!K.shadows && $.isNode(n) && isShadow($.root(n));
+const isClosedRoot = n => $.isNode(n) && isShadow(n) && n.mode === 'closed';
+const isClosed = n => !!K.shadows && isClosedRoot(n);
 K.PARENT = Symbol('event parent');
 // Dispatch a browser-generated event.
 const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
 
+const listOf = (t, key) => { const map = t[LIST] || hide(t, LIST, new Map()); let arr = map.get(key); if (!arr) map.set(key, arr = []); return arr; };
+const SCROLLS = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel']);
+const addListener = (t, type, l) => {
+  const arr = listOf(t, type);
+  if (arr.some(x => !x.handler && x.cb === l.cb && x.capture === l.capture)) return;
+  // an inline handler was there first
+  if (!arr.some(x => x.handler) && handlerOf(t, type)) arr.push({ handler: true, capture: false });
+  arr.push(l);
+};
 class EventTarget {
   addEventListener(type, cb, opts) {
-    if (cb === null || cb === undefined) return;
-    const t = this || G;
-    const o = typeof opts === 'object' && opts ? opts : { capture: !!opts };
-    if (o.signal && o.signal.aborted) return;
-    const map = t[LIST] || hide(t, LIST, new Map());
-    const key = str(type);
-    let arr = map.get(key);
-    if (!arr) map.set(key, arr = []);
-    const capture = !!o.capture;
-    if (arr.some(l => l.cb === cb && l.capture === capture)) return;
-    const l = { cb, capture, once: !!o.once, passive: !!o.passive, gone: false };
-    arr.push(l);
-    if (o.signal) o.signal.addEventListener('abort', () => { if (!l.gone) removeListener(t, key, l); });
+    need(2, arguments, "'addEventListener' on 'EventTarget'");
+    const t = this || G, key = str(type);
+    if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
+    let capture = false, once = false, passive = null, signal;
+    if (typeof opts === 'object' && opts !== null || typeof opts === 'function') {
+      capture = !!opts.capture; once = !!opts.once; if (opts.passive !== undefined) passive = !!opts.passive; signal = opts.signal;
+      if (signal !== undefined && !(signal instanceof G.AbortSignal)) throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': member signal is not of type 'AbortSignal'.");
+    } else capture = !!opts;
+    if (cb === null || cb === undefined || (signal && signal.aborted)) return;
+    if (passive === null) passive = SCROLLS.has(key) && (t === G || (!!G.document && (t === G.document || t === G.document.body || t === G.document.documentElement)));
+    const l = { cb, capture, once, passive, gone: false };
+    addListener(t, key, l);
+    if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }
   removeEventListener(type, cb, opts) {
-    const t = this || G;
-    const map = t[LIST];
-    const arr = map && map.get(str(type));
-    if (!arr) return;
+    need(2, arguments, "'removeEventListener' on 'EventTarget'");
+    const t = this || G, key = str(type);
+    if (cb !== null && cb !== undefined && typeof cb !== 'function' && typeof cb !== 'object') throw new TypeError("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
     const capture = typeof opts === 'object' && opts ? !!opts.capture : !!opts;
-    const l = arr.find(x => x.cb === cb && x.capture === capture);
-    if (l) removeListener(t, str(type), l);
+    const arr = t[LIST] && t[LIST].get(key);
+    if (!arr) return;
+    const l = arr.find(x => !x.handler && x.cb === cb && x.capture === capture);
+    if (l) removeListener(t, key, l);
   }
   dispatchEvent(ev) {
-    if (!(ev instanceof Event)) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
-    if (ev[EV].dispatching) fail('InvalidStateError', 'The event is already being dispatched.');
-    ev[EV].trusted = false;
+    need(1, arguments, "'dispatchEvent' on 'EventTarget'");
+    if (!(ev instanceof Event) || !ev[EV]) throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+    const e = ev[EV];
+    if (e.dispatching || !e.ready) fail('InvalidStateError', "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.");
+    e.trusted = false;
     const t = this || G;
     // A synthetic click still activates controls.
-    if (ev.type === 'click' && ev instanceof MouseEvent && $.isNode(t) && $.kind(t) === 1) return K.click(t, ev);
+    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t) && $.kind(t) === 1) return K.click(t, ev);
     return dispatch(t, ev);
   }
 }
+const onAbort = (signal, f) => { if (signal._algos) signal._algos.push(f); else hide(signal, '_algos', [f]); };
 tag(EventTarget, 'EventTarget');
-const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'beforeinput', 'blur', 'cancel', 'change', 'click', 'close', 'contextmenu', 'copy', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'error', 'focus', 'focusin', 'focusout', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadend', 'loadstart', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'paste', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerup', 'progress', 'reset', 'resize', 'scroll', 'select', 'submit', 'toggle', 'touchcancel', 'touchend', 'touchmove', 'touchstart', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'wheel'];
+Object.setPrototypeOf(Event.prototype, Object.prototype);
+const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'touchcancel', 'touchend', 'touchmove', 'touchstart', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
 const onHandlers = (proto, names) => {
-  for (const n of names) Object.defineProperty(proto, 'on' + n, {
-    get() { return handlerOf(this, n) || null; },
-    set(v) { const h = this[HAND] || hide(this, HAND, {}); h[n] = typeof v === 'function' || (v && typeof v === 'object') ? v : null; },
-    configurable: true, enumerable: true,
-  });
+  for (const n of names) {
+    const type = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' }[n] || n;
+    // Some of body's handlers are really the window's.
+    const at = t => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
+    Object.defineProperty(proto, 'on' + n, {
+      get() { return handlerOf(at(this || G), type) || null; },
+      set(v) {
+        const t = at(this || G), h = t[HAND] || hide(t, HAND, {});
+        h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
+        const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
+        if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr.push({ handler: true, capture: false });
+      },
+      configurable: true, enumerable: true,
+    });
+  }
 };
 
 // ------------------------------------------------------- mutation records
 let observers = [];
-const pendingObservers = new Set();
+const pendingObservers = new Set(), slotsSignalled = new Set();
+const queueObservers = () => {
+  if (K.moScheduled) return;
+  K.moScheduled = true;
+  queueMicrotask(() => {
+    K.moScheduled = false;
+    const list = [...pendingObservers].sort((a, b) => a._id - b._id), slots = [...slotsSignalled];
+    pendingObservers.clear();
+    slotsSignalled.clear();
+    for (const o of list) {
+      o._regs = o._regs.filter(r => !r.source);
+      const q = o._queue;
+      o._queue = [];
+      if (q.length) try { o._cb.call(o, q, o); } catch (e) { report(e); }
+    }
+    for (const s of slots) fire(s, new Event('slotchange', { bubbles: true }));
+  });
+};
 const notify = rec => {
   for (const o of observers) {
+    let wanted = false, old = false;
     for (const r of o._regs) {
-      if (r.node !== rec.target && !(r.opts.subtree && $.contains(r.node, rec.target))) continue;
       const p = r.opts;
+      if (r.node !== rec.target && !(p.subtree && $.contains(r.node, rec.target))) continue;
       if (rec.type === 'childList' && !p.childList) continue;
-      if (rec.type === 'attributes') {
-        if (!(p.attributes || (p.attributes === undefined && (p.attributeOldValue || p.attributeFilter)))) continue;
-        if (p.attributeFilter && !p.attributeFilter.includes(rec.attributeName)) continue;
-      }
-      if (rec.type === 'characterData' && !(p.characterData || (p.characterData === undefined && p.characterDataOldValue))) continue;
-      const keepOld = rec.type === 'attributes' ? p.attributeOldValue : p.characterDataOldValue;
-      o._queue.push(keepOld ? rec : { ...rec, oldValue: null });
-      pendingObservers.add(o);
-      if (!K.moScheduled) {
-        K.moScheduled = true;
-        queueMicrotask(() => {
-          K.moScheduled = false;
-          const list = [...pendingObservers];
-          pendingObservers.clear();
-          for (const ob of list) {
-            const q = ob.takeRecords();
-            if (q.length) try { ob._cb.call(ob, q, ob); } catch (e) { report(e); }
-          }
-        });
-      }
-      break;
+      if (rec.type === 'attributes' && (!p.attributes || (p.attributeFilter && (rec.attributeNamespace !== null || !p.attributeFilter.includes(rec.attributeName))))) continue;
+      if (rec.type === 'characterData' && !p.characterData) continue;
+      wanted = true;
+      if (rec.type === 'attributes' ? p.attributeOldValue : p.characterDataOldValue) old = true;
     }
+    if (!wanted) continue;
+    o._queue.push(Object.setPrototypeOf(old || rec.oldValue === null ? { ...rec } : { ...rec, oldValue: null }, MutationRecord.prototype));
+    pendingObservers.add(o);
+    queueObservers();
   }
 };
 const record = (type, target, x) => {
   if (observers.length === 0) return;
-  notify({ type, target, addedNodes: x.added || nodeList([]), removedNodes: x.removed || nodeList([]), previousSibling: x.prev || null, nextSibling: x.next || null, attributeName: x.name || null, attributeNamespace: null, oldValue: x.old === undefined ? null : x.old });
+  notify({ type, target, addedNodes: x.added || nodeList([]), removedNodes: x.removed || nodeList([]), previousSibling: x.prev || null, nextSibling: x.next || null, attributeName: x.name || null, attributeNamespace: x.ns === undefined ? null : x.ns, oldValue: x.old === undefined ? null : x.old });
 };
+// A removed subtree is still watched until the observers have been told.
+const watchRemoved = (node, parent) => {
+  for (const o of observers) for (const r of o._regs.slice()) if (r.opts.subtree && $.contains(r.node, parent) && !o._regs.some(x => x.node === node && x.source === (r.source || r))) { o._regs.push({ node, opts: r.opts, source: r.source || r }); pendingObservers.add(o); queueObservers(); }
+};
+let observerSeq = 0;
 class MutationObserver {
-  constructor(cb) { if (typeof cb !== 'function') throw new TypeError('MutationObserver callback is not a function'); hide(this, '_cb', cb); hide(this, '_regs', []); hide(this, '_queue', []); }
+  constructor(cb) { if (typeof cb !== 'function') throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."); hide(this, '_cb', cb); hide(this, '_regs', []); hide(this, '_queue', []); hide(this, '_id', ++observerSeq); }
   observe(node, opts) {
-    opts = opts || {};
-    if (!opts.childList && !opts.attributes && !opts.characterData && !opts.attributeOldValue && !opts.attributeFilter && !opts.characterDataOldValue) throw new TypeError("The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
-    this._regs = this._regs.filter(r => r.node !== node);
-    this._regs.push({ node, opts: { ...opts } });
+    need(1, arguments, "'observe' on 'MutationObserver'");
+    if (!$.isNode(node)) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
+    const o = { ...(opts || {}) };
+    for (const k of ['childList', 'attributes', 'characterData', 'subtree', 'attributeOldValue', 'characterDataOldValue']) if (o[k] !== undefined) o[k] = !!o[k];
+    if ((o.attributeOldValue !== undefined || o.attributeFilter !== undefined) && o.attributes === undefined) o.attributes = true;
+    if (o.characterDataOldValue !== undefined && o.characterData === undefined) o.characterData = true;
+    if (!o.childList && !o.attributes && !o.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+    if ((o.attributeOldValue || o.attributeFilter) && !o.attributes) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.");
+    if (o.characterDataOldValue && !o.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
+    if (o.attributeFilter) o.attributeFilter = [...o.attributeFilter].map(str);
+    const old = this._regs.find(r => r.node === node && !r.source);
+    if (old) { this._regs = this._regs.filter(r => r.source !== old); old.opts = o; } else this._regs.push({ node, opts: o });
     if (!observers.includes(this)) observers.push(this);
   }
   disconnect() { this._regs = []; this._queue = []; observers = observers.filter(o => o !== this); }
   takeRecords() { const q = this._queue; this._queue = []; return q; }
 }
 tag(MutationObserver, 'MutationObserver');
-tag(class MutationRecord {}, 'MutationRecord');
+class MutationRecord { constructor() { illegal(); } }
+tag(MutationRecord, 'MutationRecord');
 
 // ------------------------------------------------------------- node lists
-class NodeList { item(i) { return this[i] || null; } }
-class HTMLCollection { item(i) { return this[i] || null; } namedItem(n) { for (const e of this) if (e.id === n || $.attr(e, 'name') === n) return e; return null; } }
-for (const C of [NodeList, HTMLCollection]) {
-  for (const m of ['entries', 'keys', 'values', 'forEach']) if (C === NodeList || m === 'values') hide(C.prototype, m, Array.prototype[m]);
-  hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
+// A live list is a proxy over a function that computes its items; they hold
+// until the tree changes. names(), if any, finds items by name.
+const ITEMS = Symbol('items'), NAMES = Symbol('names');
+const indexKey = k => { if (typeof k !== 'string' || k === '' || k.length > 10) return -1; const c = k.charCodeAt(0); if (c < 48 || c > 57) return -1; const n = Number(k); return n < 4294967295 && String(n) === k ? n : -1; };
+const liveHandler = {
+  get(t, k, r) {
+    if (k === ITEMS) return t[ITEMS];
+    const i = indexKey(k);
+    if (i >= 0) return t[ITEMS]()[i];
+    if (typeof k === 'string' && t[NAMES] && !(k in t)) return t[NAMES].get(k) || undefined;
+    return Reflect.get(t, k, r);
+  },
+  has(t, k) { const i = indexKey(k); if (i >= 0) return i < t[ITEMS]().length; return k in t || (typeof k === 'string' && !!t[NAMES] && !!t[NAMES].get(k)); },
+  set(t, k, v, r) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return t[NAMES] && t[NAMES].set ? t[NAMES].set(k, v) : false; return Reflect.set(t, k, v); },
+  deleteProperty(t, k) { const i = indexKey(k); if (i >= 0) return i >= t[ITEMS]().length; if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k)) return false; return Reflect.deleteProperty(t, k); },
+  defineProperty(t, k, d) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return false; return Reflect.defineProperty(t, k, d); },
+  ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && !out.includes(k)) out.push(k); return out; },
+  getOwnPropertyDescriptor(t, k) {
+    const i = indexKey(k);
+    if (i >= 0) { const l = t[ITEMS](); return i < l.length ? { value: l[i], writable: !!(t[NAMES] && t[NAMES].set), enumerable: true, configurable: true } : undefined; }
+    if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t)) { const v = t[NAMES].get(k); if (v) return { value: v, writable: false, enumerable: !!t[NAMES].shown, configurable: true }; }
+    if (k === ITEMS || k === NAMES) return undefined;
+    return Reflect.getOwnPropertyDescriptor(t, k);
+  },
+  preventExtensions() { return false; },
+};
+const liveList = (proto, compute, names) => {
+  let seen = -1, items = null;
+  const t = Object.create(proto);
+  hide(t, ITEMS, () => { const v = $.version(); if (v !== seen) { items = compute(); seen = v; } return items; });
+  hide(t, NAMES, names || null);
+  return new Proxy(t, liveHandler);
+};
+const itemsOf = t => { const f = t[ITEMS]; return f ? f() : null; };
+class NodeList {
+  constructor() { illegal(); }
+  get length() { const l = itemsOf(this); return l ? l.length : $.count(this); }
+  item(i) { need(1, arguments, "'item' on 'NodeList'"); i = toULong(i); const l = itemsOf(this); return (l ? l[i] : this[i]) || null; }
 }
+class HTMLCollection {
+  constructor() { illegal(); }
+  get length() { return itemsOf(this).length; }
+  item(i) { need(1, arguments, "'item' on 'HTMLCollection'"); return itemsOf(this)[toULong(i)] || null; }
+  namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
+}
+const ARRAY = own({}, Array.prototype);
+for (const m of ['entries', 'keys', 'values', 'forEach']) Object.defineProperty(NodeList.prototype, m, { value: ARRAY[m] || Array.prototype[m], writable: true, configurable: true, enumerable: true });
+for (const C of [NodeList, HTMLCollection]) hide(C.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
-const nodeList = a => Object.setPrototypeOf(a, NodeList.prototype);
-const collection = a => Object.setPrototypeOf(a, HTMLCollection.prototype);
+// A list that stays as it is.
+const nodeList = a => $.list(a, NodeList.prototype);
+const liveNodes = compute => liveList(NodeList.prototype, compute);
+const byName = (items, k) => { if (k === '') return null; for (const e of items) if ($.attr(e, 'id') === k || ($.ns(e) === 0 && $.attr(e, 'name') === k)) return e; return null; };
+const namesIn = items => { const out = []; for (const e of items) for (const n of [$.attr(e, 'id'), $.ns(e) === 0 ? $.attr(e, 'name') : null]) if (n && !out.includes(n)) out.push(n); return out; };
+const collection = (compute, proto) => {
+  let self;
+  const items = () => itemsOf(self);
+  self = liveList(proto || HTMLCollection.prototype, compute, { get: k => byName(items(), k), all: () => namesIn(items()) });
+  return self;
+};
 const query = (root, sel, all) => {
   const r = $.query(root, str(sel), all);
   if (r === undefined) fail('SyntaxError', `Failed to execute 'querySelector${all ? 'All' : ''}' on '${root.constructor.name}': '${sel}' is not a valid selector.`);

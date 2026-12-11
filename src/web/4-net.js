@@ -103,7 +103,7 @@ class AbortSignal extends EventTarget {
 }
 onHandlers(AbortSignal.prototype, ['abort']);
 tag(AbortSignal, 'AbortSignal');
-class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { const s = this.signal; if (s._a) return; s._a = true; s._r = r === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : r; fireSimple(s, 'abort'); } }
+class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { const s = this.signal; if (s._a) return; s._a = true; s._r = r === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : r; for (const f of s._algos || []) f(); fireSimple(s, 'abort'); } }
 tag(AbortController, 'AbortController');
 class Headers {
   constructor(i) { hide(this, '_m', new Map()); if (i) { if (i instanceof Headers) i.forEach((v, k) => this.append(k, v)); else if (typeof i[Symbol.iterator] === 'function') for (const [k, v] of i) this.append(k, v); else for (const k of Object.keys(i)) this.append(k, i[k]); } }

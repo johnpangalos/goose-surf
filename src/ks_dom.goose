@@ -186,6 +186,42 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     es.attrs.push(DAttr { name: name, val: val });
     if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
 }
+// Attributes by namespace and local name.
+fn attr_is(es: const Es&, a: i64, ns: i64, local: i64) -> bool {
+    if es.attrs[a].ns != ns { return false; }
+    if es.attrs[a].local >= 0 { return es.attrs[a].local == local; }
+    return es.attrs[a].name == local;
+}
+fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
+    dom_touch(es);
+    if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
+    var last: i64 = -1;
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if attr_is(es, a, ns, local) { es.attrs[a].val = val; return; }
+        last = a;
+        a = es.attrs[a].next;
+    }
+    let id = es.attrs.len;
+    var lo: i64 = -1;
+    if local != name { lo = local; }
+    es.attrs.push(DAttr { name: name, val: val, ns: ns, local: lo });
+    if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
+}
+fn attr_drop(es: Es&, n: i64, ns: i64, local: i64) {
+    var last: i64 = -1;
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        let nx = es.attrs[a].next;
+        if attr_is(es, a, ns, local) {
+            if last >= 0 { es.attrs[last].next = nx; } else { es.nodes[n].attr = nx; }
+            dom_touch(es);
+            return;
+        }
+        last = a;
+        a = nx;
+    }
+}
 fn attr_del(es: Es&, n: i64, name: i64) {
     var last: i64 = -1;
     var a = es.nodes[n].attr;
@@ -230,7 +266,7 @@ fn units_ascii(es: Es&, b: const u8[:]) { for c in b { es.units.push(c as u16); 
 
 fn text_content(es: Es&, n: i64) -> i64 {
     let k = es.nodes[n].kind;
-    if k == NK_TEXT || k == NK_COMMENT { return es.nodes[n].data; }
+    if k == NK_TEXT || k == NK_COMMENT || k == 4 || k == 7 { return es.nodes[n].data; }
     // A single text child needs no copy.
     let f = es.nodes[n].first;
     if f < 0 { return A_EMPTY; }
@@ -238,7 +274,7 @@ fn text_content(es: Es&, n: i64) -> i64 {
     let start = es.units.len;
     var c = node_next(es, n, n);
     while c >= 0 {
-        if es.nodes[c].kind == NK_TEXT { units_add(es, es.nodes[c].data); }
+        if es.nodes[c].kind == NK_TEXT || es.nodes[c].kind == 4 { units_add(es, es.nodes[c].data); }
         c = node_next(es, c, n);
     }
     return str_from_tail(es, start);

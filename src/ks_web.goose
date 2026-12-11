@@ -171,6 +171,10 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setNS", 1483);
     web_fn(es, o, "doctype", 1484);
     web_fn(es, o, "quirks", 1485);
+    web_fn(es, o, "list", 1486);
+    web_fn(es, o, "count", 1487);
+    web_fn(es, o, "putAttr", 1488);
+    web_fn(es, o, "dropAttr", 1489);
     web_fn(es, o, "rect", 1450);
     web_fn(es, o, "hit", 1451);
     web_fn(es, o, "style", 1452);
@@ -260,6 +264,33 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1480 { return v_int(es.dom_ver), true; }
     if id == 1485 { if a0.k == VK_BOOL { es.doc_quirks = truthy(es, a0); dom_touch(es); } return v_bool(es.doc_quirks), true; }
+    if id == 1486 { // list(array, prototype): the array's elements in an object that is no array
+        if a0.k != VK_OBJ || a1.k != VK_OBJ { return v_undef(), true; }
+        let o = obj_new(es, a1.r, OC_ARGUMENTS);
+        let k = es.objs[a0.r].el_len;
+        el_reserve(es, o, k);
+        let s = es.objs[o].el_start;
+        let from = es.objs[a0.r].el_start;
+        for i in k { es.els[s + i] = es.els[from + i]; }
+        es.objs[o].el_len = k;
+        return v_obj(o), true;
+    }
+    if id == 1487 { if a0.k == VK_OBJ { return v_int(es.objs[a0.r].el_len), true; } return v_int(0), true; }
+    if id == 1488 || id == 1489 {
+        let n = node_of(es, a0);
+        if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
+        if id == 1488 { // putAttr(n, name, value, namespace, local name)
+            let nm = intern(es, web_str(es, a1));
+            let vl = web_str(es, a2);
+            let nsv = arg(es, ab, argc, 3).n as! i64;
+            let lo = intern(es, web_str(es, arg(es, ab, argc, 4)));
+            attr_put(es, n, nm, vl, nsv, lo);
+            return v_undef(), true;
+        }
+        // dropAttr(n, namespace, local name)
+        attr_drop(es, n, a1.n as! i64, intern(es, web_str(es, a2)));
+        return v_undef(), true;
+    }
     if id >= 1481 && id <= 1484 {
         let n = node_of(es, a0);
         if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
@@ -371,14 +402,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1421 => { return v_int(node_order(es, n, node_of(es, a1))), true; },
         1422 => { return v_str(html_of(es, n, truthy(es, a1))), true; },
         1423 => {
-            // parse(target, contextName | null for a document, html, context namespace)
+            // parse(target, contextName | null for a document, html, context namespace):
+            // whether a document is in quirks mode
             var ctx: i64 = -1;
             if a1.k == VK_STR { ctx = intern(es, a1.r); }
             let ns = arg(es, ab, argc, 3);
             var nsi: i64 = 0;
             if ns.k == VK_NUM { nsi = ns.n as! i64; }
-            html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks);
-            return v_undef(), true;
+            return v_bool(html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks)), true;
         },
         1424 => {
             let l = sel_compile(es, web_str(es, a1));

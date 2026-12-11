@@ -149,7 +149,7 @@ expose('matchMedia', q => new MediaQueryList(str(q)));
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { return v === undefined ? true : !!$.supports(str(p), str(v)); }, highlights: new Map() };
 expose('CSS', CSS);
 expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });
-class DOMParser { parseFromString(s, t) { const d = new Document(); Object.setPrototypeOf(d, HTMLDocument.prototype); $.parse(d, null, str(s)); return d; } }
+class DOMParser { parseFromString(s, t) { return htmlDocument(str(s)); } }
 tag(DOMParser, 'DOMParser');
 class XMLSerializer { serializeToString(n) { return $.html(n, true); } }
 tag(XMLSerializer, 'XMLSerializer');
@@ -459,8 +459,8 @@ const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange
 const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
   if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode)) return;
-  hide(host, SMODE, mode);
-  const s = $.shadow(host, true), content = t.content;
+  const has = a => $.attr(t, a) !== null;
+  const s = makeShadow(host, mode, { declared: true, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
   removeNode(t);
   for (const x of $.query(content, 'template[shadowrootmode]', true)) declareShadow(x);
   insertNode(s, content, null);

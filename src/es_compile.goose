@@ -109,6 +109,8 @@ const OP_AWAIT: i64 = 102;
 const OP_CATCH_PUSH: i64 = 148;
 const OP_AWAIT_PROMISE: i64 = 149;
 const OP_DROP_ENV: i64 = 150;   // pop a block's variables for good
+const OP_WITH_HAS: i64 = 151;   // atom; obj -> whether a with statement over obj finds the name there
+const OP_TO_OBJECT: i64 = 152;
 const OP_YIELD: i64 = 103;
 const OP_GEN_START: i64 = 104;
 const OP_CLASS: i64 = 105;       // ctor_tmpl has_super name_atom: [super] -> ctor proto
@@ -161,6 +163,7 @@ struct Scope {
     fctx: i64,        // owning function context index
     arrow: bool = false,
     script: bool = false,
+    over: bool = false, // the object of a with statement, in slot 0
 }
 struct Target {
     label: i64,       // atom or -1
@@ -203,6 +206,8 @@ root struct Cs {
     src_id: i64 = 0,
     global_code: bool = true,
     fin_stack: i64[>..] = [],
+    withs: i64 = 0,          // with statements around
+    with_jumps: i64[>..] = [],
 }
 
 fn cs_error(c: Cs&, msg: const u8[:]) {
@@ -318,7 +323,7 @@ recursive fn collect_vars(c: Cs&, p: const Ps&, es: Es&, id: i64, s: i64) {
         N_IF => { collect_vars(c, p, es, n.b, s); collect_vars(c, p, es, n.c, s); },
         N_FOR => { collect_vars(c, p, es, n.a, s); collect_vars(c, p, es, n.d, s); },
         N_FOR_IN, N_FOR_OF => { collect_vars(c, p, es, n.a, s); collect_vars(c, p, es, n.c, s); },
-        N_WHILE => { collect_vars(c, p, es, n.b, s); },
+        N_WHILE, N_WITH => { collect_vars(c, p, es, n.b, s); },
         N_DO => { collect_vars(c, p, es, n.a, s); },
         N_BLOCK => {
             for i in n.b {
@@ -427,8 +432,52 @@ recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i
     }
 }
 
+// Inside with statements a name may be a property of their objects: try each.
+// Returns a mark for with_end, once the name itself is dealt with.
+const WITH_LOAD: i64 = 0;
+const WITH_CALL: i64 = 1;
+const WITH_STORE: i64 = 2;
+const WITH_DELETE: i64 = 3;
+fn with_try(c: Cs&, name: i64, what: i64) -> i64 {
+    let mark = c.with_jumps.len;
+    if c.withs == 0 || name == A_THIS_PSEUDO || name == A_NEWTARGET_PSEUDO || name == A_HOME_PSEUDO || name == A_FN_PSEUDO { return mark; }
+    var s = c.cur_scope;
+    var hops = 0;
+    while s >= 0 {
+        if c.scopes[s].over {
+            emit2(c, OP_GET_VAR, hops, 0);
+            emit1(c, OP_WITH_HAS, name);
+            let no = emit_jump(c, OP_JF);
+            emit2(c, OP_GET_VAR, hops, 0);
+            if what == WITH_LOAD { emit1(c, OP_GET_PROP, name); }
+            if what == WITH_CALL { emit1(c, OP_GET_PROP_KEEP, name); emit(c, OP_SWAP); }
+            if what == WITH_STORE { emit(c, OP_SWAP); emit1(c, OP_SET_PROP, name); }
+            if what == WITH_DELETE { emit1(c, OP_DEL_PROP, name); }
+            let j = emit_jump(c, OP_JMP);
+            c.with_jumps.push(j);
+            patch(c, no);
+        } else if scope_find(c, s, name) >= 0 { break; }
+        if c.scopes[s].materialized { hops += 1; }
+        s = c.scopes[s].parent;
+    }
+    return mark;
+}
+fn with_end(c: Cs&, mark: i64) {
+    for i in mark..c.with_jumps.len { patch(c, c.with_jumps[i]); }
+    c.with_jumps.resize(mark, 0);
+}
+
 // Store top of stack into identifier `name` (keeps value).
 fn emit_store_name(c: Cs&, es: Es&, name: i64, init: bool) {
+    if c.withs > 0 && !init {
+        let mark = with_try(c, name, WITH_STORE);
+        store_plain(c, name, init);
+        with_end(c, mark);
+        return;
+    }
+    store_plain(c, name, init);
+}
+fn store_plain(c: Cs&, name: i64, init: bool) {
     let hops, slot, b = resolve(c, name);
     if b < 0 {
         emit2(c, OP_SET_GLOBAL, name, 0);
@@ -441,6 +490,15 @@ fn emit_store_name(c: Cs&, es: Es&, name: i64, init: bool) {
     emit2(c, OP_SET_VAR, hops, slot);
 }
 fn emit_load_name(c: Cs&, es: Es&, name: i64) {
+    if c.withs > 0 {
+        let mark = with_try(c, name, WITH_LOAD);
+        load_plain(c, name);
+        with_end(c, mark);
+        return;
+    }
+    load_plain(c, name);
+}
+fn load_plain(c: Cs&, name: i64) {
     let hops, slot, b = resolve(c, name);
     if b < 0 {
         emit1(c, OP_GET_GLOBAL, name);
@@ -576,6 +634,13 @@ recursive fn compile_callee(c: Cs&, p: const Ps&, es: Es&, callee: i64) {
         emit(c, OP_SWAP);
         return;
     }
+    if n.k == N_IDENT && c.withs > 0 {
+        let mark = with_try(c, n.a, WITH_CALL);
+        load_plain(c, n.a);
+        emit(c, OP_UNDEF);
+        with_end(c, mark);
+        return;
+    }
     compile_expr(c, p, es, callee);
     emit(c, OP_UNDEF);
 }
@@ -669,7 +734,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         },
         N_REGEX => { emit2(c, OP_REGEX, n.a, n.b); },
         N_IDENT => {
-            if n.a == A_UNDEFINED {
+            if n.a == A_UNDEFINED && c.withs == 0 {
                 let hops, slot, b = resolve(c, n.a);
                 if b < 0 { emit(c, OP_UNDEF); return; }
             }
@@ -896,7 +961,17 @@ recursive fn compile_unary(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         let x = unparen(p, n.b);
         if p.nodes[x].k == N_IDENT {
             let hops, slot, b = resolve(c, p.nodes[x].a);
-            if b < 0 { emit1(c, OP_TYPEOF_GLOBAL, p.nodes[x].a); return; }
+            if b < 0 {
+                let mark = with_try(c, p.nodes[x].a, WITH_LOAD);
+                if c.with_jumps.len == mark { emit1(c, OP_TYPEOF_GLOBAL, p.nodes[x].a); return; }
+                // a name of no with object: its type is there already
+                emit1(c, OP_TYPEOF_GLOBAL, p.nodes[x].a);
+                let j = emit_jump(c, OP_JMP);
+                with_end(c, mark);
+                emit(c, OP_TYPEOF);
+                patch(c, j);
+                return;
+            }
         }
         compile_expr(c, p, es, n.b);
         emit(c, OP_TYPEOF);
@@ -918,8 +993,9 @@ recursive fn compile_unary(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         }
         if xn.k == N_IDENT {
             let hops, slot, b = resolve(c, xn.a);
-            if b < 0 { emit1(c, OP_DEL_VAR, xn.a); return; }
-            emit(c, OP_FALSE);
+            let mark = with_try(c, xn.a, WITH_DELETE);
+            if b < 0 { emit1(c, OP_DEL_VAR, xn.a); } else { emit(c, OP_FALSE); }
+            with_end(c, mark);
             return;
         }
         if xn.k == N_CHAIN {
@@ -1354,6 +1430,23 @@ recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         N_THROW => {
             compile_expr(c, p, es, n.a);
             emit(c, OP_THROW);
+        },
+        N_WITH => {
+            compile_expr(c, p, es, n.a);
+            emit(c, OP_TO_OBJECT);
+            let s = push_scope(c, false, true);
+            c.scopes[s].over = true;
+            c.scopes[s].nslots = 1;
+            emit1(c, OP_PUSH_ENV, 1);
+            push_target(c, -1, 4, false);
+            emit2(c, OP_SET_VAR, 0, 0);
+            emit(c, OP_POP);
+            c.withs += 1;
+            compile_stmt(c, p, es, n.b);
+            c.withs -= 1;
+            c.targets.pop();
+            emit(c, OP_POP_ENV);
+            pop_scope(c);
         },
         N_WHILE => { compile_while(c, p, es, id, -1); },
         N_DO => { compile_do(c, p, es, id, -1); },

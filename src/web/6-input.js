@@ -192,8 +192,8 @@ const editControl = (n, s, e, text, inputType, data) => {
 };
 const editRich = (host, act, inputType, data) => {
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return;
-  let r = theSelection._r;
-  if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); theSelection._set(r); }
+  let r = theSelection[SEL].r;
+  if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
   act(r);
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
 };
@@ -203,7 +203,7 @@ const insertRich = (r, text) => {
   if ($.kind(c) !== 3) { const k = $.kids(c, false), prev = k[o - 1]; if (prev && $.kind(prev) === 3) { c = prev; o = $.data(prev).length; } else { const t = document.createTextNode(''); insertNode(c, t, k[o] || null); c = t; o = 0; } }
   c.insertData(o, text);
   const nr = new Range(); nr.setStart(c, o + text.length); nr.setEnd(c, o + text.length);
-  theSelection._set(nr);
+  selected(theSelection, nr);
 };
 K.insertText = text => {
   const n = $.focus();
@@ -229,10 +229,10 @@ const deleteText = (n, back, word) => {
     if (!r.collapsed) { r.deleteContents(); return; }
     let c = r.startContainer, o = r.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
-    if (back && o > 0) { c.deleteData(o - 1, 1); const nr = new Range(); nr.setStart(c, o - 1); nr.setEnd(c, o - 1); theSelection._set(nr); } else if (!back) c.deleteData(o, 1);
+    if (back && o > 0) { c.deleteData(o - 1, 1); const nr = new Range(); nr.setStart(c, o - 1); nr.setEnd(c, o - 1); selected(theSelection, nr); } else if (!back) c.deleteData(o, 1);
   }, back ? 'deleteContentBackward' : 'deleteContentForward', null);
 };
-const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, n.value.length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); const r = new Range(); r.selectNodeContents(h || document.body || document); theSelection._set(r); };
+const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, n.value.length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
 K.execCommand = (c, v) => { const n = $.focus(); switch (c) { case 'inserttext': K.insertText(str(v)); return true; case 'delete': if (n) deleteText(n, true); return true; case 'forwarddelete': if (n) deleteText(n, false); return true; case 'selectall': selectAll(n); return true; case 'copy': K.clip = theSelection.toString(); return true; } return false; };
 
 // --------------------------------------------------------------- keyboard
@@ -382,9 +382,9 @@ K.mouse = p => {
       const lab = !f && $.closest(t, 'label');
       if (!lab) K.focus(f || null);
       if (f && isEditable(f) && mouseInit(p).button === 0) { if (n >= 2) selectAll(f); else caret(f, f.value.length); }
-      else if (f && richHost(f)) { const r = new Range(); r.selectNodeContents(richHost(f)); if (n < 3) r.collapse(false); theSelection._set(r); }
-      else if (n >= 2 && $.kind(t) === 1) { const r = new Range(); r.selectNodeContents(t); theSelection._set(r); }
-      else if (theSelection._r) theSelection._set(null);
+      else if (f && richHost(f)) { const r = new Range(); r.selectNodeContents(richHost(f)); if (n < 3) r.collapse(false); selected(theSelection, r); }
+      else if (n >= 2 && $.kind(t) === 1) { const r = new Range(); r.selectNodeContents(t); selected(theSelection, r); }
+      else if (theSelection[SEL].r) selected(theSelection, null);
     }
     if (p.button === 'right') fire(t, pointer('contextmenu', p));
   } else if (p.type === 'mouseReleased') {
@@ -468,10 +468,11 @@ const xpParse = s => {
   if (i < k.length) bad();
   return r;
 };
+const treeNode = n => $.isNode(n) && $.kind(n) !== 2;
 const xpAxis = (n, axis) => {
   const out = [];
   const down = x => { for (const c of $.kids(x, false)) { out.push(c); down(c); } };
-  if (!$.isNode(n)) { if (axis === 'parent') return [n.ownerElement]; if (axis === 'self') return [n]; return []; }
+  if (!treeNode(n)) { if (axis === 'parent') return [n.ownerElement]; if (axis === 'self') return [n]; return []; }
   switch (axis) {
     case 'child': return $.kids(n, false);
     case 'self': return [n];
@@ -483,11 +484,11 @@ const xpAxis = (n, axis) => {
     case 'preceding-sibling': for (let p = $.prev(n); p; p = $.prev(p)) out.push(p); return out;
     case 'following': for (let a = n; a; a = $.parent(a)) for (let p = $.next(a); p; p = $.next(p)) { out.push(p); down(p); } return out;
     case 'preceding': for (let a = n; a; a = $.parent(a)) for (let p = $.prev(a); p; p = $.prev(p)) { const l = out.length; out.push(p); down(p); out.push(...out.splice(l).reverse()); } return out;
-    case 'attribute': return $.kind(n) === 1 ? $.attrNames(n).map(a => new Attr(n, a)) : [];
+    case 'attribute': return $.kind(n) === 1 ? attrsOf(n).map(x => attrNode(n, x)) : [];
   }
   return out;
 };
-const xpTest = (n, axis, t) => { if (t === 'node()') return true; if (!$.isNode(n)) return t === '*' || n.name === t; const k = $.kind(n); if (t === 'text()') return k === 3; if (t === 'comment()') return k === 8; if (t === '*') return k === 1; return k === 1 && ($.name(n) === (t.includes(':') ? t.split(':')[1] : t) || lc(t) === $.name(n)); };
+const xpTest = (n, axis, t) => { if (t === 'node()') return true; if (!treeNode(n)) return t === '*' || n.name === t; const k = $.kind(n); if (t === 'text()') return k === 3; if (t === 'comment()') return k === 8; if (t === '*') return k === 1; return k === 1 && ($.name(n) === (t.includes(':') ? t.split(':')[1] : t) || lc(t) === $.name(n)); };
 const xpCmp = (op, a, b) => {
   if (Array.isArray(a) && Array.isArray(b)) return a.some(x => b.some(y => xpCmp(op, xpString(x), xpString(y))));
   if (Array.isArray(a) && typeof b !== 'boolean') return a.some(x => xpCmp(op, xpString(x), b));
@@ -501,10 +502,10 @@ const XF = {
   'substring-before': (c, a, b) => { const i = xpStr(a).indexOf(xpStr(b)); return i < 0 ? '' : xpStr(a).slice(0, i); }, 'substring-after': (c, a, b) => { const i = xpStr(a).indexOf(xpStr(b)); return i < 0 ? '' : xpStr(a).slice(i + xpStr(b).length); },
   substring: (c, a, b, l) => { const s = Math.round(xpNum(b)), e = l === undefined ? Infinity : s + Math.round(xpNum(l)); return [...xpStr(a)].filter((x, i) => i + 1 >= s && i + 1 < e).join(''); }, 'string-length': (c, a) => xpStr(a === undefined ? [c.n] : a).length, 'normalize-space': (c, a) => xpStr(a === undefined ? [c.n] : a).replace(/[ \t\r\n]+/g, ' ').trim(),
   translate: (c, a, b, d) => { const f = xpStr(b), t = xpStr(d); return [...xpStr(a)].map(x => { const i = f.indexOf(x); return i < 0 ? x : t[i] || ''; }).join(''); }, boolean: (c, a) => xpBool(a), not: (c, a) => !xpBool(a), true: () => true, false: () => false, number: (c, a) => xpNum(a === undefined ? [c.n] : a), sum: (c, a) => a.reduce((s, n) => s + xpNum([n]), 0), floor: (c, a) => Math.floor(xpNum(a)), ceiling: (c, a) => Math.ceil(xpNum(a)), round: (c, a) => Math.round(xpNum(a)),
-  name: (c, a) => { const n = a === undefined ? c.n : a[0]; return n ? ($.isNode(n) ? ($.kind(n) === 1 ? $.name(n) : '') : n.name) : ''; }, id: (c, a) => xpStr(a).split(/\s+/).map(i => document.getElementById(i)).filter(Boolean),
+  name: (c, a) => { const n = a === undefined ? c.n : a[0]; return n ? (treeNode(n) ? ($.kind(n) === 1 ? $.name(n) : '') : n.name) : ''; }, id: (c, a) => xpStr(a).split(/\s+/).map(i => document.getElementById(i)).filter(Boolean),
 };
 XF['local-name'] = XF.name;
-const xpSort = l => { const u = [...new Set(l)]; return u.length < 2 ? u : u.sort((a, b) => ($.isNode(a) && $.isNode(b) ? $.order(a, b) : 0)); };
+const xpSort = l => { const u = [...new Set(l)]; return u.length < 2 ? u : u.sort((a, b) => (treeNode(a) && treeNode(b) ? $.order(a, b) : 0)); };
 const xpEval = (e, c) => {
   if ('lit' in e) return e.lit;
   if (e.bin) { if (e.bin === 'or') return xpBool(xpEval(e.a, c)) || xpBool(xpEval(e.b, c)); if (e.bin === 'and') return xpBool(xpEval(e.a, c)) && xpBool(xpEval(e.b, c)); const a = xpEval(e.a, c), b = xpEval(e.b, c); switch (e.bin) { case '+': return xpNum(a) + xpNum(b); case '-': return xpNum(a) - xpNum(b); case '*': return xpNum(a) * xpNum(b); case 'div': return xpNum(a) / xpNum(b); case 'mod': return xpNum(a) % xpNum(b); } return xpCmp(e.bin, a, b); }
@@ -513,7 +514,7 @@ const xpEval = (e, c) => {
   if (e.fn) { const f = XF[e.fn]; if (!f) fail('SyntaxError', `'${e.fn}' is not a valid XPath function.`); return f(c, ...e.args.map(a => xpEval(a, c))); }
   const narrow = (l, ps) => { for (const p of ps) { const size = l.length; l = l.filter((n, i) => { const v = xpEval(p, { n, pos: i + 1, size }); return typeof v === 'number' ? v === i + 1 : xpBool(v); }); } return l; };
   if (e.filter) return narrow(xpEval(e.filter, c), e.preds);
-  let cur = e.from ? xpEval(e.from, c) : e.abs ? [$.isNode(c.n) ? $.root(c.n) : document] : [c.n];
+  let cur = e.from ? xpEval(e.from, c) : e.abs ? [treeNode(c.n) ? $.root(c.n) : document] : [c.n];
   for (const s of e.path) { let out = []; for (const n of cur) out = out.concat(narrow(xpAxis(n, s.axis).filter(x => xpTest(x, s.axis, s.test)), s.preds)); cur = cur.length > 1 || /^(ancestor|preceding)/.test(s.axis) ? xpSort(out) : out; }
   return cur;
 };

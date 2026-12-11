@@ -2311,6 +2311,32 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     }
                 }
             },
+            OP_TO_OBJECT => {
+                es.frames[fi].pc = pc;
+                let a = es.stack[es.sp - 1];
+                let o, ok2 = to_object(es, a);
+                if ok2 { es.stack[es.sp - 1] = v_obj(o); } else { ok = false; }
+            },
+            OP_WITH_HAS => {
+                let key = es.code[pc];
+                pc += 1;
+                es.frames[fi].pc = pc;
+                let a = es.stack[es.sp - 1];
+                let r, ok2 = has_property(es, a.r, key);
+                if !ok2 { ok = false; }
+                else {
+                    var found = r;
+                    if r {
+                        let u, ok3 = get(es, a, key_sym(SYM_UNSCOPABLES));
+                        if !ok3 { ok = false; }
+                        else if u.k == VK_OBJ {
+                            let hidden, ok4 = get(es, u, key);
+                            if !ok4 { ok = false; } else if truthy(es, hidden) { found = false; }
+                        }
+                    }
+                    es.stack[es.sp - 1] = v_bool(found);
+                }
+            },
             OP_HAS_PRIVATE => {
                 let key = es.code[pc];
                 pc += 1;
