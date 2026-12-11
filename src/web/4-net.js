@@ -403,7 +403,10 @@ class TextEncoderStream {
 }
 transformMembers(TextEncoderStream);
 tag(TextEncoderStream, 'TextEncoderStream');
-// Compression is the host's work.
+// Reuse the page's image codecs. Only Brotli needs the optional host.
+const codec = (format, bytes, decode, last) => format === 'brotli'
+  ? K.ask(decode ? 'decompress' : 'compress', { format, bytes, last })
+  : $.codec(format, bytes, decode, last);
 const FORMATS = ['deflate', 'deflate-raw', 'gzip', 'brotli'];
 const formatOf = (f, what) => { f = str(f); if (!FORMATS.includes(f)) throw new TypeError(`Failed to construct '${what}': Unsupported compression format: '${f}'`); return f; };
 const chunkBytes = v => { if (v === null || typeof v !== 'object' || (!ArrayBuffer.isView(v) && !isBuffer(v)) || $.bufferInfo(ArrayBuffer.isView(v) ? v.buffer : v, 1)) throw new TypeError('The provided value is not of type \'(ArrayBuffer or ArrayBufferView)\''); return pack(v); };
@@ -412,7 +415,7 @@ class CompressionStream {
     need(1, arguments, "'CompressionStream'");
     format = formatOf(format, 'CompressionStream');
     let all = '';
-    hide(this, TS, makeTransform(chunk => { all += chunkBytes(chunk); }, put => { put(unpack(K.ask('compress', { format, bytes: all }).bytes)); }));
+    hide(this, TS, makeTransform(chunk => { all += chunkBytes(chunk); }, put => { put(unpack(codec(format, all, false, true).bytes)); }));
   }
 }
 transformMembers(CompressionStream);
@@ -423,7 +426,7 @@ class DecompressionStream {
     format = formatOf(format, 'DecompressionStream');
     let all = '', given = 0, ended = false;
     const go = (put, last) => {
-      const r = K.ask('decompress', { format, bytes: all, last });
+      const r = codec(format, all, true, last);
       if (r.bytes && r.bytes.length > given) { const t = r.bytes.slice(given); given = r.bytes.length; put(unpack(t)); }
       if (r.error) throw new TypeError(r.error);
       ended = r.ended;

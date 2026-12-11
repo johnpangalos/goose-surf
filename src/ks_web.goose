@@ -342,6 +342,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "caretAt", 1567);
     web_fn(es, o, "thrownAt", 1569);
     web_fn(es, o, "feedLines", 1570);
+    web_fn(es, o, "codec", 1580);
     web_fn(es, o, "dropTimers", 1571);
     web_fn(es, o, "selection", 1568);
     web_fn(es, o, "style", 1452);
@@ -825,6 +826,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1571 { es.no_timers = true; es.timer_seq = 0; for i in es.timers.len { es.timers[i].live = false; } return v_undef(), true; }
+    if id == 1580 {
+        if a0.k != VK_STR || a1.k != VK_STR { return v_undef(), true; }
+        return stream_codec(es, a0.r, a1.r, a2.r != 0, arg(es, ab, argc, 3).r != 0), true;
+    }
     if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through
     if id == 1566 { let u = web_str(es, a0); return v_int(ns_index(es, u)), true; }
     if id == 1565 { // target(id or null)

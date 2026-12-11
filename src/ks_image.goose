@@ -4,7 +4,7 @@ import es_core;
 import es_math;
 import ks_webp;
 
-struct BitIn { pos: i64, end: i64, acc: i64 = 0, n: i64 = 0, bad: bool = false }
+struct BitIn { pos: i64, end: i64, acc: i64 = 0, n: i64 = 0, bad: bool = false, short: bool = false }
 // A canonical Huffman table takes HUF numbers of es.huf: how many codes there
 // are of each length, then the symbols in order.
 const HUF: i64 = 16 + 288;
@@ -27,7 +27,7 @@ fn huf_build(es: Es&, t: i64) {
 // ----------------------------------------------------------------- inflate
 fn bi_bits(es: const Es&, b: BitIn&, k: i64) -> i64 {
     while b.n < k {
-        if b.pos < b.end { b.acc = b.acc | ((es.isrc[b.pos] as i64) << b.n); } else { b.bad = true; }
+        if b.pos < b.end { b.acc = b.acc | ((es.isrc[b.pos] as i64) << b.n); } else { b.bad = true; b.short = true; }
         b.pos += 1;
         b.n += 8;
     }
@@ -53,6 +53,10 @@ fn bi_code(es: const Es&, b: BitIn&, t: i64) -> i64 {
 }
 // The deflate stream at es.isrc[from..end], appended to es.idat.
 fn inflate(es: Es&, from: i64, end: i64) -> bool {
+    return inflate_end(es, from, end) >= 0;
+}
+// Offset after the final block, -1 for incomplete input, -2 for invalid data.
+fn inflate_end(es: Es&, from: i64, end: i64) -> i64 {
     let len_base: i64[29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
     let len_bits: i64[29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
     let dist_base: i64[30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
@@ -63,14 +67,16 @@ fn inflate(es: Es&, from: i64, end: i64) -> bool {
     loop {
         let last = bi_bits(es, b, 1);
         let kind = bi_bits(es, b, 2);
-        if b.bad || kind == 3 { return false; }
+        if b.short { return -1; }
+        if kind == 3 { return -2; }
         if kind == 0 {
             b.acc = 0;
             b.n = 0;
-            if b.pos + 4 > b.end { return false; }
+            if b.pos + 4 > b.end { return -1; }
             let n = (es.isrc[b.pos] as i64) + (es.isrc[b.pos + 1] as i64) * 256;
+            if n + le16(es, b.pos + 2) != 65535 { return -2; }
             b.pos += 4;
-            if b.pos + n > b.end { return false; }
+            if b.pos + n > b.end { es.idat.append(es.isrc[b.pos..b.end]); return -1; }
             for i in n { es.idat.push(es.isrc[b.pos + i]); }
             b.pos += n;
         } else {
@@ -86,24 +92,29 @@ fn inflate(es: Es&, from: i64, end: i64) -> bool {
                 nl = bi_bits(es, b, 5) + 257;
                 let nd = bi_bits(es, b, 5) + 1;
                 let nc = bi_bits(es, b, 4) + 4;
+                if b.short { return -1; }
+                if nl > 286 || nd > 30 { return -2; }
                 for i in 19 { es.hlen.push(0); }
                 for i in nc { let v = bi_bits(es, b, 3); es.hlen[order[i]] = v; }
+                if b.short { return -1; }
                 huf_build(es, 2);
+                if !valid_lengths(es, 2) { return -2; }
                 es.hlen.clear();
                 while es.hlen.len < nl + nd {
                     let s = bi_code(es, b, 2);
-                    if b.bad { return false; }
+                    if b.bad { if b.short { return -1; } return -2; }
                     if s < 16 { es.hlen.push(s); continue; }
                     var rep: i64 = 0;
                     var v: i64 = 0;
                     if s == 16 {
-                        if es.hlen.len == 0 { return false; }
+                        if es.hlen.len == 0 { return -2; }
                         v = es.hlen[es.hlen.len - 1];
                         rep = 3 + bi_bits(es, b, 2);
                     } else if s == 17 { rep = 3 + bi_bits(es, b, 3); } else { rep = 11 + bi_bits(es, b, 7); }
                     for i in rep { es.hlen.push(v); }
                 }
-                if es.hlen.len > nl + nd { return false; }
+                if b.short { return -1; }
+                if es.hlen[256] == 0 || es.hlen.len > nl + nd { return -2; }
                 let at = es.hlen.len - nd;
                 es.hlen2.clear();
                 for i in nd { es.hlen2.push(es.hlen[at + i]); }
@@ -112,25 +123,41 @@ fn inflate(es: Es&, from: i64, end: i64) -> bool {
                 es.hlen.clear();
                 for v in es.hlen2 { es.hlen.push(v); }
                 huf_build(es, 1);
+                if !valid_lengths(es, 0) || !valid_lengths(es, 1) { return -2; }
             }
             loop {
                 let s = bi_code(es, b, 0);
-                if b.bad { return false; }
+                if b.bad { if b.short { return -1; } return -2; }
                 if s < 256 { es.idat.push(s as! u8); continue; }
                 if s == 256 { break; }
-                if s > 285 { return false; }
+                if s > 285 { return -2; }
                 let n = len_base[s - 257] + bi_bits(es, b, len_bits[s - 257]);
                 let ds = bi_code(es, b, 1);
-                if ds > 29 || b.bad { return false; }
+                if b.short { return -1; }
+                if ds > 29 || b.bad { return -2; }
                 let d = dist_base[ds] + bi_bits(es, b, max(0, ds / 2 - 1));
-                if d > es.idat.len - start { return false; }
+                if b.short { return -1; }
+                if d > es.idat.len - start { return -2; }
                 for i in n { let v = es.idat[es.idat.len - d]; es.idat.push(v); }
-                if es.idat.len > 600000000 { return false; }
+                if es.idat.len > 600000000 { return -2; }
             }
         }
-        if last == 1 { return true; }
+        if last == 1 { return b.pos; }
     }
-    return false;
+    return -2;
+}
+
+
+fn valid_lengths(es: const Es&, t: i64) -> bool {
+    var left: i64 = 1;
+    var count: i64 = 0;
+    for i in 1..16 {
+        let n = es.huf[t * HUF + i];
+        count += n;
+        left = left * 2 - n;
+        if left < 0 { return false; }
+    }
+    return left == 0 || (t == 1 && count == 0) || (t != 2 && count == 1 && es.huf[t * HUF + 1] == 1);
 }
 
 // --------------------------------------------------------------------- PNG

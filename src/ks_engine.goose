@@ -3,6 +3,7 @@
 import ks_page;
 import es_gc;
 import ks_canvas;
+import ks_codec;
 import os;
 
 // Next input line into `line`; lines set aside during a dialog come first.

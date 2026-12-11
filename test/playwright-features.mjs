@@ -2,6 +2,7 @@
 // Chromium's behaviour: run with --chromium to confirm the checks themselves.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
+import { gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { spawn } from 'node:child_process';
@@ -82,6 +83,47 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.compression = async ({ page }) => {
+  const raw = Buffer.from(Array.from({length: 4096}, (_, i) => (i * 13 + (i >> 5)) & 255));
+  for (const [format, pack, unpack] of [
+    ['gzip', gzipSync, gunzipSync], ['deflate', deflateSync, inflateSync],
+    ['deflate-raw', deflateRawSync, inflateRawSync],
+  ]) {
+    const input = pack(raw);
+    const bad = Buffer.from(input);
+    if (format === 'deflate-raw') bad[0] |= 6;
+    else bad[bad.length - 1] ^= 1;
+    const result = await page.evaluate(async ({ format, bytes, stored, bad, data }) => {
+      const transform = async (Ctor, a) => {
+        const stream = new Ctor(format);
+        const chunks = new ReadableStream({start(controller) {
+          for (const part of [a.slice(0, 1), a.slice(1, -2), a.slice(-2)])
+            controller.enqueue(new Uint8Array(part));
+          controller.close();
+        }});
+        const buffer = await new Response(chunks.pipeThrough(stream)).arrayBuffer();
+        return Array.from(new Uint8Array(buffer));
+      };
+      const rejected = async a => {
+        try { await transform(DecompressionStream, a); return false; }
+        catch (e) { return e instanceof TypeError; }
+      };
+      return {
+        packed: await transform(CompressionStream, data),
+        empty: await transform(CompressionStream, []),
+        decoded: await transform(DecompressionStream, bytes),
+        stored: await transform(DecompressionStream, stored),
+        invalid: await rejected(bad), truncated: await rejected(bytes.slice(0, -1)),
+        extra: await rejected([...bytes, 1]),
+      };
+    }, {format, bytes:[...input], stored:[...pack(raw, {level:0})], bad:[...bad], data:[...raw]});
+    assert.deepEqual(unpack(Buffer.from(result.packed)), raw, format);
+    assert.equal(unpack(Buffer.from(result.empty)).length, 0, format);
+    assert.deepEqual(Buffer.from(result.decoded), raw, format);
+    assert.deepEqual(Buffer.from(result.stored), raw, format);
+    assert.ok(result.invalid && result.truncated && result.extra, format);
+  }
+};
 T.navigation = async ({ page }) => {
   const r = await page.goto(base + '/');
   assert.equal(r.status(), 200);

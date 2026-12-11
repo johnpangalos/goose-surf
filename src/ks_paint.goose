@@ -1876,18 +1876,10 @@ fn put_match(es: Es&, b: Bits&, len: i64, dist: i64) {
     if d < 4 { put_bits(es, b, bit_reverse(d, 5), 5); }
     else { let code = de * 2 + (d >> de); put_bits(es, b, bit_reverse(code, 5), 5); put_bits(es, b, d & ((1 << de) - 1), de); }
 }
-// zlib stream of es.zin into es.zout.
-fn zlib(es: Es&) {
-    es.zout.clear();
-    es.zout.push(0x78);
-    es.zout.push(0x01);
-    es.zhash.clear();
-    es.zhash.resize(65536, -1);
-    var b = Bits {};
-    put_bits(es, b, 1, 1);
+fn fixed_block(es: Es&, b: Bits&, start: i64, n: i64, last: i64) {
+    put_bits(es, b, last, 1);
     put_bits(es, b, 1, 2);
-    let n = es.zin.len;
-    var i: i64 = 0;
+    var i = start;
     while i < n {
         if i + 3 < n {
             let h = (((es.zin[i] as i64) * 2654435 + (es.zin[i + 1] as i64) * 40503 + (es.zin[i + 2] as i64) * 2971 + (es.zin[i + 3] as i64) * 131) >> 4) & 65535;
@@ -1910,7 +1902,49 @@ fn zlib(es: Es&) {
         i += 1;
     }
     put_lit(es, b, 256);
+}
+// zlib stream of es.zin into es.zout. For arbitrary binary streams,
+// compare the fixed-code cost against a stored block every 8 KiB. Keep
+// the history across both kinds. PNG uses one block for long pixel runs.
+fn zlib(es: Es&, split: bool) {
+    es.zout.clear();
+    es.zout.push(0x78);
+    es.zout.push(0x01);
+    es.zhash.clear();
+    es.zhash.resize(65536, -1);
+    var b = Bits {};
+    let n = es.zin.len;
+    if !split {
+        fixed_block(es, b, 0, n, 1);
+    } else {
+        var i: i64 = 0;
+        loop {
+            let end = min(i + 8192, n);
+            let len = end - i;
+            var last: i64 = 0;
+            if end == n { last = 1; }
+            let at = es.zout.len;
+            let saved = b;
+            fixed_block(es, b, i, end, last);
+            let stored = (saved.n + 3 + 7) / 8 + 4 + len;
+            if (es.zout.len - at) * 8 + b.n > stored * 8 {
+                es.zout.resize(at);
+                b = saved;
+                put_bits(es, b, last, 3);
+                if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
+                put_bits(es, b, len, 16);
+                put_bits(es, b, 65535 - len, 16);
+                es.zout.append(es.zin[i..end]);
+            }
+            if last == 1 { break; }
+            i = end;
+        }
+    }
     if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
+    put32(es, adler32(es.zin[..]));
+}
+fn adler32(data: const u8[:]) -> i64 {
+    let n = data.len;
     var s1: i64 = 1;
     var s2: i64 = 0;
     var k: i64 = 0;
@@ -1919,23 +1953,23 @@ fn zlib(es: Es&) {
         // Eight Adler-32 steps at once. The first byte contributes eight
         // times to the running sum, the last just once.
         while k + 8 <= e {
-            let a = es.zin[k] as i64;
-            let b0 = es.zin[k + 1] as i64;
-            let c = es.zin[k + 2] as i64;
-            let d = es.zin[k + 3] as i64;
-            let f = es.zin[k + 4] as i64;
-            let g = es.zin[k + 5] as i64;
-            let h = es.zin[k + 6] as i64;
-            let j = es.zin[k + 7] as i64;
+            let a = data[k] as i64;
+            let b0 = data[k + 1] as i64;
+            let c = data[k + 2] as i64;
+            let d = data[k + 3] as i64;
+            let f = data[k + 4] as i64;
+            let g = data[k + 5] as i64;
+            let h = data[k + 6] as i64;
+            let j = data[k + 7] as i64;
             s2 += 8 * (s1 + a) + 7 * b0 + 6 * c + 5 * d + 4 * f + 3 * g + 2 * h + j;
             s1 += a + b0 + c + d + f + g + h + j;
             k += 8;
         }
-        while k < e { s1 += es.zin[k] as i64; s2 += s1; k += 1; }
+        while k < e { s1 += data[k] as i64; s2 += s1; k += 1; }
         s1 = s1 % 65521;
         s2 = s2 % 65521;
     }
-    put32(es, s2 * 65536 + s1);
+    return s2 * 65536 + s1;
 }
 fn put32(es: Es&, v: i64) { for i in 4 { es.zout.push(((v >> (24 - i * 8)) & 255) as! u8); } }
 fn crc_of(b: const u8[:]) -> i64 {
@@ -1965,7 +1999,7 @@ fn png_bytes(es: Es&, out_: u8[>..]&) {
         if es.fa.len == 0 { es.zin.append(es.fb[at..at + es.pw * 3]); continue; }
         for x in es.pw { for k in 3 { es.zin.push(es.fb[at + x * 3 + k]); } es.zin.push(es.fa[y * es.pw + x]); }
     }
-    zlib(es);
+    zlib(es, false);
     let sig: u8[8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     out_.append(sig[..]);
     var head: u8[>..] = [];
