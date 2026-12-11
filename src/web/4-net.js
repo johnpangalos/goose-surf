@@ -207,22 +207,66 @@ tag(XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget');
 class XMLHttpRequest extends XMLHttpRequestEventTarget {
   constructor() { super(); this.readyState = 0; this.status = 0; this.statusText = ''; this.responseText = ''; this.responseURL = ''; this.responseType = ''; this.timeout = 0; this.withCredentials = false; hide(this, '_h', new Headers()); hide(this, 'upload', new XMLHttpRequestEventTarget()); }
   _rs(n) { this.readyState = n; fireSimple(this, 'readystatechange'); }
-  open(m, u) { hide(this, '_m', str(m).toUpperCase()); hide(this, '_u', new URL(str(u), K.baseURL()).href); hide(this, '_h', new Headers()); this._rs(1); }
-  setRequestHeader(k, v) { if (this.readyState !== 1) fail('InvalidStateError', "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED."); this._h.append(k, v); }
+  _resetResponse() {
+    this.status = 0; this.statusText = ''; this.responseText = ''; this.responseURL = '';
+    for (const key of ['_rh', '_b', '_j', '_ab']) hide(this, key, undefined);
+  }
+  open(m, u) {
+    const method = str(m).toUpperCase(), url = new URL(str(u), K.baseURL()).href;
+    if (this._request) inflight.delete(this._request.id);
+    hide(this, '_request', null);
+    this._resetResponse();
+    hide(this, '_m', method); hide(this, '_u', url); hide(this, '_h', new Headers());
+    if (this.readyState !== 1) this._rs(1);
+  }
+  setRequestHeader(k, v) { if (this.readyState !== 1 || this._request) fail('InvalidStateError', "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED."); this._h.append(k, v); }
   send(b) {
+    if (this.readyState !== 1 || this._request) fail('InvalidStateError', "Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.");
     const [d, t] = bodyOf(b);
     if (t && !this._h.has('content-type')) this._h.set('content-type', t);
+    const request = { id: 0 };
+    hide(this, '_request', request);
     fire(this, new ProgressEvent('loadstart'));
-    hide(this, '_id', loadURL({ kind: 'xhr', url: this._u, method: this._m, headers: [...this._h], body: d, credentials: this.withCredentials ? 'include' : 'same-origin' }, x => {
-      if (x.error) { this.readyState = 4; fireSimple(this, 'readystatechange'); fire(this, new ProgressEvent('error')); fire(this, new ProgressEvent('loadend')); return; }
+    if (this._request !== request) return;
+    request.id = loadURL({ kind: 'xhr', url: this._u, method: this._m, headers: [...this._h], body: d, credentials: this.withCredentials ? 'include' : 'same-origin' }, x => {
+      if (this._request !== request) return;
+      if (x.error) {
+        hide(this, '_request', null);
+        this._rs(4);
+        fire(this, new ProgressEvent('error'));
+        fire(this, new ProgressEvent('loadend'));
+        return;
+      }
       hide(this, '_rh', new Headers(x.headers)); this.status = x.status; this.statusText = x.statusText; this.responseURL = x.url;
-      this._rs(2); this._rs(3); hide(this, '_b', x.body || ''); if (this.responseType === '' || this.responseType === 'text') this.responseText = unutf8(this._b); this._rs(4);
+      this._rs(2);
+      if (this._request !== request) return;
+      this._rs(3);
+      if (this._request !== request) return;
+      hide(this, '_b', x.body || ''); if (this.responseType === '' || this.responseType === 'text') this.responseText = unutf8(this._b);
       const n = this._b.length;
+      hide(this, '_request', null);
+      this._rs(4);
       for (const e of ['progress', 'load', 'loadend']) fire(this, new ProgressEvent(e, { loaded: n, total: n }));
-    }));
+    });
   }
   get response() { if (this.responseType === 'json') try { return this._j === undefined ? hide(this, '_j', JSON.parse(unutf8(this._b))) : this._j; } catch { return null; } if (this.responseType !== '' && this.readyState !== 4) return null; if (this.responseType === 'arraybuffer') return this._ab || hide(this, '_ab', unpack(this._b).buffer); if (this.responseType === 'blob') { const b = new Blob([], { type: this.getResponseHeader('content-type') || '' }); hide(b, '_d', this._b); return b; } if (this.responseType === 'document') return new DOMParser().parseFromString(unutf8(this._b), 'text/html'); return this.responseText; }
-  get responseXML() { return null; } abort() { inflight.delete(this._id); this.readyState = 0; fire(this, new ProgressEvent('abort')); } getResponseHeader(k) { return this._rh ? this._rh.get(k) : null; } getAllResponseHeaders() { return this._rh ? [...this._rh].map(([k, v]) => `${k}: ${v}\r\n`).join('') : ''; } overrideMimeType() {}
+  get responseXML() { return null; }
+  abort() {
+    const request = this._request;
+    if (request) {
+      inflight.delete(request.id);
+      hide(this, '_request', null);
+      this._resetResponse();
+      this._rs(4);
+      fire(this, new ProgressEvent('abort'));
+      fire(this, new ProgressEvent('loadend'));
+    }
+    if (this.readyState === 4) {
+      this.readyState = 0;
+      this._resetResponse();
+    }
+  }
+  getResponseHeader(k) { return this._rh ? this._rh.get(k) : null; } getAllResponseHeaders() { return this._rh ? [...this._rh].map(([k, v]) => `${k}: ${v}\r\n`).join('') : ''; } overrideMimeType() {}
 }
 onHandlers(XMLHttpRequest.prototype, ['readystatechange']);
 for (const [k, v] of [['UNSENT', 0], ['OPENED', 1], ['HEADERS_RECEIVED', 2], ['LOADING', 3], ['DONE', 4]]) { XMLHttpRequest[k] = v; XMLHttpRequest.prototype[k] = v; }

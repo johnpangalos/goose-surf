@@ -498,3 +498,11 @@ Fragment navigation and explicit `scrollIntoView` honor CSS
 viewport clamping. The focus-reveal policy is unchanged.
 The added Node CDP network adapter is experimental; its presence does
 not satisfy the isolation or full upstream acceptance gates.
+
+`node test-engine-resource.mjs` verifies XHR completion and abort timing
+against an in-memory fixture response. Aborting before send or after
+completion emits no abort events. An active abort emits readystatechange,
+abort, and loadend, then resets the request. A late host response does
+not revive an aborted request. Canceling inside loadstart prevents a host
+request from being issued. This is page-side cancellation; it does not
+cancel an already-running host transfer or enable live networking.
