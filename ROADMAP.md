@@ -513,3 +513,10 @@ fixture: UTF-8 POST data and DOM updates, cloning buffered responses,
 HTTP error responses versus transport errors, aborts, and an empty 204.
 Cloning copies response metadata and rejects an already consumed body.
 This does not test response streaming, CORS or live browser networking.
+
+Run the pinned Playwright and Chrome paths with
+`node test-engine-parser.mjs <playwright-package> <chrome-headless-shell>`
+to compare HTML fragment and XML trees through the engine's inherited
+pipes. The fixture checks structure, namespaces, attributes and text,
+not the browser-specific shape of XML error diagnostics. No network host
+or external fixtures are involved.

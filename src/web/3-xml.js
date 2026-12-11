@@ -122,7 +122,7 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
     return done(last[0]);
   };
   return () => {
-    if (i === 0 && src.startsWith('<?xml') && isDoc) { const t = until('?>', 'the declaration'); if (!/^<\?xml\s+version\s*=/.test(t)) bad('the XML declaration is malformed'); }
+    if (i === 0 && /^<\?xml[ \t\n]/.test(src) && isDoc) { const t = until('?>', 'the declaration'); if (!/^<\?xml\s+version\s*=/.test(t)) bad('the XML declaration is malformed'); }
     while (i < src.length) {
       if (src[i] !== '<') {
         let j = src.indexOf('<', i);
