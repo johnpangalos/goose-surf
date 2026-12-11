@@ -601,6 +601,19 @@ recursive fn from_property_descriptor(es: Es&, o: i64, key: i64) -> Val, bool {
         return v_obj(d), true;
     }
     if cls == OC_PROXY { return proxy_get_own_descriptor(es, o, key); }
+    if cls == OC_NODE && es.objs[o].b > 0 {
+        let v, has, ok = node_named(es, o, key);
+        if !ok { return v_undef(), false; }
+        if has {
+            let d = plain_obj(es);
+            let at = str_index(es, key) >= 0;
+            add_prop(es, d, A_VALUE, v, PF_DEFAULT);
+            add_prop(es, d, A_WRITABLE, v_bool(at && es.objs[o].b == NODE_SELECT), PF_DEFAULT);
+            add_prop(es, d, A_ENUMERABLE, v_bool(at), PF_DEFAULT);
+            add_prop(es, d, A_CONFIGURABLE, v_bool(true), PF_DEFAULT);
+            return v_obj(d), true;
+        }
+    }
     let p = own(es, o, key);
     if p < 0 { return v_undef(), true; }
     let pr = es.props[p];

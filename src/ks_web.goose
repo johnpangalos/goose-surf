@@ -78,7 +78,13 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
     var key = -(10 + d.kind);
     if d.kind == NK_ELEMENT {
         key = PK_OTHER;
-        if d.ns == 1 { key = PK_SVG; }
+        if d.ns == 1 {
+            es.buf.clear();
+            es.buf.append("svg ");
+            str_utf8(es, d.name, es.buf);
+            key = atom(es, es.buf[..]);
+            if !es.protos.contains(key + proto_base(es, n)) { key = PK_SVG; }
+        }
         if d.ns == 0 {
             key = d.name;
             if !es.protos.contains(key + proto_base(es, n)) { key = PK_HTML_DEFAULT; }
@@ -90,6 +96,11 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
     if hit { proto = hit; }
     let o = obj_new(es, proto, OC_NODE);
     es.objs[o].a = n;
+    if d.kind == NK_DOCUMENT { es.objs[o].b = NODE_DOC; }
+    else if d.kind == NK_ELEMENT && d.ns == 0 {
+        if d.name == A_FORM { es.objs[o].b = NODE_FORM; }
+        else if d.name == A_SELECT { es.objs[o].b = NODE_SELECT; }
+    }
     es.nodes[n].wrap = o;
     return o;
 }
@@ -146,6 +157,8 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "encodeImage", 1537);
     web_fn(es, o, "copyBitmap", 1538);
     web_fn(es, o, "colorName", 1523);
+    web_fn(es, o, "systemColor", 1539);
+    web_fn(es, o, "svgInfo", 1512);
     web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "cascaded", 1525);
     web_fn(es, o, "computed", 1526);
@@ -499,6 +512,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return a0, true;
     }
+    if id == 1539 { // systemColor(name, dark): 0xRRGGBBAA or -1
+        let name = intern(es, web_str(es, a0));
+        let dark = arg(es, ab, argc, 1);
+        return v_int(col_system(es, name, truthy(es, dark))), true;
+    }
     if id == 1523 { // colorName(name): 0xRRGGBBAA or -1
         let hit = es.css_colors.get(intern(es, web_str(es, a0)));
         if hit { return v_int(hit), true; }
@@ -513,6 +531,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1525 {
         let up = truthy(es, arg(es, ab, argc, 2));
         return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3));
+    }
+    if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
+        let x = arg(es, ab, argc, 2);
+        let y = arg(es, ab, argc, 3);
+        return svg_info(es, node_of(es, a0), arg(es, ab, argc, 1).n as! i64, x.n, y.n), true;
     }
     if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
         style_update(es);

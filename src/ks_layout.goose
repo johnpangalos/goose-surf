@@ -47,6 +47,9 @@ fn layout_update(es: Es&) {
     es.bfc_x = 0.0;
     es.bfc_y = 0.0;
     es.root_box = -1;
+    es.cnts.clear();
+    es.cnt_mark = 0;
+    es.quote_at = 0;
     for i in es.nodes.len { es.nodes[i].box = -1; }
     let h = doc_element(es);
     es.quirks = es.doc_quirks;
@@ -137,6 +140,7 @@ recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
 fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     if d == W_NONE { return; }
+    cnt_enter(es, n, st, true);
     let b = box_new(es, pb, n, st, BX_INLINE);
     box_kind(es, b, st, d);
     let text = css_content(es, st, n);
@@ -179,8 +183,22 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
     if is_text(d.kind) { if pb >= 0 { text_box(es, pb, c, pst, d.data); } return; }
     if d.kind != NK_ELEMENT || d.style < 0 { return; }
+    let disp = s_kw(es, d.style, X_DISPLAY);
+    if disp == W_NONE { return; }
+    let mark = es.cnt_mark;
+    cnt_enter(es, c, d.style, false);
+    // what counts inside of no box of its own counts beside it
+    let held = disp != W_CONTENTS;
+    if held { es.cnt_mark = es.cnts.len; }
+    build_box(es, c, pb, pst);
+    if held { es.cnts.resize(es.cnt_mark); }
+    es.cnt_mark = mark;
+}
+recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
+    let d = es.nodes[c];
     let st = d.style;
     let disp = s_kw(es, st, X_DISPLAY);
+    let _p = pst;
     if disp == W_NONE || disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP { return; }
     if disp == W_CONTENTS && pb >= 0 { build_children(es, c, pb, st); return; }
     if d.ns == 0 && d.name == A_BR {
@@ -238,29 +256,27 @@ fn control_kind(es: Es&, n: i64) -> i64 {
     if str_eq_ascii(es, d.name, "embed") { return CT_OTHER; }
     return 0;
 }
+// The mark before list item n: a box of its own when it's inside.
 fn list_marker(es: Es&, n: i64, b: i64, st: i64) {
-    let t = s_kw(es, st, X_LIST_STYLE_TYPE);
-    if t == W_NONE { return; }
-    if t == W_DISC { es.boxes[b].marker = atom(es, "disc"); return; }
-    if t == W_CIRCLE { es.boxes[b].marker = atom(es, "circle"); return; }
-    if t == W_SQUARE { es.boxes[b].marker = atom(es, "square"); return; }
-    // number among the list items before it
-    var k: i64 = 1;
-    let p = es.nodes[n].parent;
-    if p >= 0 && es.nodes[p].kind == NK_ELEMENT { k = attr_int(es, p, A_START_ATTR, 1); }
-    var c = prev_el(es, es.nodes[n].prev);
-    while c >= 0 { if es.nodes[c].name == A_LI { k += 1; } c = prev_el(es, es.nodes[c].prev); }
-    var s: i64 = -1;
-    if str_eq_ascii(es, t, "lower-alpha") || str_eq_ascii(es, t, "lower-latin") { s = alpha_marker(es, k, 97); }
-    else if str_eq_ascii(es, t, "upper-alpha") || str_eq_ascii(es, t, "upper-latin") { s = alpha_marker(es, k, 65); }
-    else { s = num_to_str(es, k as f64); }
-    let dot = str_new(es, ".");
-    es.boxes[b].marker = str_concat(es, s, dot);
-}
-fn alpha_marker(es: Es&, k: i64, base: i64) -> i64 {
-    var b: u8[>..] = [];
-    b.push((base + (k - 1) % 26) as! u8);
-    return str_new(es, b[..]);
+    var ms = es.styles[st].marker;
+    if ms < 0 { ms = st; }
+    var s = cnt_marker(es, st);
+    if ms != st {
+        let c = sv(es, ms, X_CONTENT);
+        if c.k == CV_KW && c.s == W_NONE { return; }
+        if c.k == CV_STR { s = css_content(es, ms, n); es.mark_kind = 0; }
+    }
+    if s < 0 { return; }
+    if s_kw(es, st, X_LIST_STYLE_POSITION) == W_INSIDE {
+        let t = box_new(es, b, -1, ms, BX_TEXT);
+        es.boxes[t].txt = s;
+        es.boxes[t].inl = true;
+        es.boxes[t].anon = true;
+        return;
+    }
+    es.boxes[b].marker = s;
+    es.boxes[b].mkind = es.mark_kind;
+    es.boxes[b].mst = ms;
 }
 
 fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE; }
@@ -286,6 +302,7 @@ recursive fn holds_block(es: const Es&, b: i64) -> bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
+    if k == BX_BLOCK || k == BX_INLINE { wrap_parts(es, b); }
     if k == BX_INLINE {
         if holds_block(es, b) && es.boxes[b].parent >= 0 {
             // a block inside an inline makes the inline a block
@@ -297,8 +314,7 @@ fn box_fixup(es: Es&, b: i64) {
     }
     if k == BX_BLOCK { box_fixup_block(es, b); return; }
     if k == BX_FLEX || k == BX_GRID { wrap_runs(es, b, 1); order_children(es, b); return; }
-    if k == BX_TABLE || k == BX_GROUP { wrap_runs(es, b, 2); return; }
-    if k == BX_ROW { wrap_runs(es, b, 3); }
+    if k == BX_TABLE || k == BX_GROUP || k == BX_ROW { wrap_table(es, b, k); }
 }
 // Put the children of a flex or grid container in the order `order` gives.
 fn order_children(es: Es&, b: i64) {
@@ -333,8 +349,7 @@ fn box_fixup_block(es: Es&, b: i64) {
     wrap_runs(es, b, 0);
 }
 // Rebuild b's child list. mode 0: wrap inline runs of a block container in
-// anonymous blocks; 1: wrap text of a flex/grid container; 2/3: give table
-// containers rows and cells.
+// anonymous blocks; 1: wrap text of a flex/grid container.
 fn wrap_runs(es: Es&, b: i64, mode: i64) {
     var c = es.boxes[b].first;
     es.boxes[b].first = -1;
@@ -346,44 +361,113 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
         let x = es.boxes[c];
         var wrap = false;
         if mode == 0 { wrap = x.out == 0 && x.inl || x.out != 0 && run >= 0; }
-        else if mode == 1 { wrap = x.out == 0 && x.kind == BX_TEXT; }
-        else if mode == 2 { wrap = x.out == 0 && x.kind != BX_ROW && x.kind != BX_GROUP && !is_caption(es, c); }
-        else { wrap = x.out == 0 && !is_cell(es, c); }
+        else { wrap = x.out == 0 && x.kind == BX_TEXT; }
         if !wrap { run = -1; box_append(es, b, c); c = nx; continue; }
         if run < 0 && blank_text(es, c) { c = nx; continue; }
         if run < 0 {
-            var kind = BX_BLOCK;
-            if mode == 2 { kind = BX_ROW; }
-            run = box_new(es, b, -1, es.boxes[b].st, kind);
+            run = box_new(es, b, -1, es.boxes[b].st, BX_BLOCK);
             es.boxes[run].anon = true;
         }
         box_append(es, run, c);
-        if mode == 0 || mode == 1 || mode == 3 { es.boxes[run].ifc = true; }
-        if mode == 3 && !x.inl { es.boxes[run].ifc = false; run = -1; }
+        es.boxes[run].ifc = true;
         c = nx;
     }
-    if mode == 2 {
-        // cells directly inside a new anonymous row
-        c = es.boxes[b].first;
-        while c >= 0 { if es.boxes[c].anon && es.boxes[c].kind == BX_ROW { wrap_cells(es, c); } c = es.boxes[c].next; }
-    }
 }
-fn wrap_cells(es: Es&, row: i64) {
-    var c = es.boxes[row].first;
-    es.boxes[row].first = -1;
-    es.boxes[row].last = -1;
+// What part of a table a box is: 0 none, 1 cell, 2 row, 3 group, 4 caption.
+fn table_part(es: const Es&, b: i64) -> i64 {
+    let x = es.boxes[b];
+    if x.out != 0 || x.anon && x.kind != BX_ROW || x.kind == BX_TEXT { return 0; }
+    if x.kind == BX_ROW { return 2; }
+    if x.kind == BX_GROUP { return 3; }
+    let d = s_kw(es, x.st, X_DISPLAY);
+    if d == W_TABLE_CELL { return 1; }
+    if d == W_TABLE_CAPTION { return 4; }
+    return 0;
+}
+// Is box c where it should be in a container of kind k (a table, group or row)?
+fn table_fits(es: const Es&, c: i64, k: i64) -> bool {
+    let p = table_part(es, c);
+    if k == BX_ROW { return p == 1; }
+    if k == BX_GROUP { return p == 2; }
+    return p >= 2;
+}
+// What's first from c on that isn't white space.
+fn past_blank(es: const Es&, c0: i64) -> i64 {
+    var c = c0;
+    while c >= 0 && blank_text(es, c) { c = es.boxes[c].next; }
+    return c;
+}
+// Give a table or a group rows, or a row cells: runs of children that aren't
+// get one around them.
+recursive fn wrap_table(es: Es&, b: i64, k: i64) {
+    var c = es.boxes[b].first;
+    es.boxes[b].first = -1;
+    es.boxes[b].last = -1;
+    var run: i64 = -1;
     while c >= 0 {
         let nx = es.boxes[c].next;
+        if blank_text(es, c) {
+            let q = past_blank(es, nx);
+            if run < 0 || q < 0 || table_fits(es, q, k) { es.boxes[c].next = -1; c = nx; continue; }
+        }
         es.boxes[c].next = -1;
-        if is_cell(es, c) { box_append(es, row, c); }
+        if table_fits(es, c, k) {
+            if run >= 0 { wrap_end(es, run); }
+            run = -1;
+            box_append(es, b, c);
+        }
+        else if es.boxes[c].out != 0 && run < 0 { box_append(es, b, c); }
         else {
-            let w = box_new(es, row, -1, es.boxes[row].st, BX_BLOCK);
-            es.boxes[w].anon = true;
-            es.boxes[w].ifc = es.boxes[c].inl;
-            box_append(es, w, c);
+            if run < 0 {
+                var kind = BX_ROW;
+                if k == BX_ROW { kind = BX_BLOCK; }
+                run = box_new(es, b, -1, es.boxes[b].st, kind);
+                es.boxes[run].anon = true;
+            }
+            box_append(es, run, c);
         }
         c = nx;
     }
+    if run >= 0 { wrap_end(es, run); }
+}
+recursive fn wrap_end(es: Es&, run: i64) {
+    if es.boxes[run].kind == BX_ROW { wrap_table(es, run, BX_ROW); return; }
+    if es.boxes[run].kind == BX_TABLE { wrap_table(es, run, BX_TABLE); return; }
+    wrap_parts(es, run);
+    box_fixup_block(es, run);
+}
+// Put a table around the parts of one that are in a block or an inline box.
+recursive fn wrap_parts(es: Es&, b: i64) {
+    var any = false;
+    var c = es.boxes[b].first;
+    while c >= 0 { if table_part(es, c) > 0 { any = true; } c = es.boxes[c].next; }
+    if !any { return; }
+    c = es.boxes[b].first;
+    es.boxes[b].first = -1;
+    es.boxes[b].last = -1;
+    var run: i64 = -1;
+    while c >= 0 {
+        let nx = es.boxes[c].next;
+        if run >= 0 && blank_text(es, c) {
+            let q = past_blank(es, nx);
+            if q >= 0 && table_part(es, q) > 0 { c = nx; continue; }
+        }
+        es.boxes[c].next = -1;
+        if table_part(es, c) == 0 {
+            if run >= 0 { wrap_end(es, run); }
+            run = -1;
+            box_append(es, b, c);
+        } else {
+            if run < 0 {
+                run = box_new(es, b, -1, es.boxes[b].st, BX_TABLE);
+                es.boxes[run].anon = true;
+                es.boxes[run].inl = es.boxes[b].kind == BX_INLINE;
+            }
+            box_append(es, run, c);
+        }
+        c = nx;
+    }
+    if run >= 0 { wrap_end(es, run); }
 }
 fn box_append(es: Es&, p: i64, c: i64) {
     es.boxes[c].parent = p;
@@ -877,6 +961,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
+    // a marker beside nothing still has its line
+    if content == 0.0 && x0.marker >= 0 && x0.kind == BX_BLOCK { content = line_height(es, x0.st); }
     if bfc {
         for i in es.fl_mark..es.floats.len { content = max(content, es.floats[i].y1); }
         es.floats.resize(es.fl_mark);

@@ -362,6 +362,9 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
         } else if cls == OC_HOST {
             let hv, handled, ok = host_get(es, o, key, receiver);
             if handled { return hv, ok; }
+        } else if cls == OC_NODE && es.objs[o].b > 0 {
+            let hv, handled, ok = node_named(es, o, key);
+            if handled { return hv, ok; }
         }
         let p = own(es, o, key);
         if p >= 0 {
@@ -486,6 +489,10 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     if cls == OC_PROXY { return proxy_set(es, obj, key, v, receiver); }
     if cls == OC_HOST {
         let handled, ok = host_set(es, obj, key, v, receiver);
+        if handled { return ok; }
+    }
+    if cls == OC_NODE && es.objs[obj].b > 0 {
+        let handled, ok = node_named_set(es, obj, key, v);
         if handled { return ok; }
     }
     // find property along the chain
@@ -618,6 +625,10 @@ recursive fn has_own(es: Es&, o: i64, key: i64) -> bool {
         let h = host_has_own(es, o, key);
         if h { return true; }
     }
+    if cls == OC_NODE && es.objs[o].b > 0 {
+        let _v, h, _ok = node_named(es, o, key);
+        if h { return true; }
+    }
     return own(es, o, key) >= 0;
 }
 
@@ -636,6 +647,10 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
         if key == A_LENGTH && cls == OC_ARRAY { return false; }
     }
     if cls == OC_PROXY { return proxy_delete(es, obj, key); }
+    if cls == OC_NODE && es.objs[obj].b > 0 {
+        let _v, h, _ok = node_named(es, obj, key);
+        if h { return false; }
+    }
     let p = own(es, obj, key);
     if p < 0 { return true; }
     if (es.props[p].flags & PF_CONF) == 0 { return false; }
@@ -671,6 +686,8 @@ recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only
             for i in es.strs[s].len { let k = index_atom(es, i); es.ktmp.push(k); }
         } else if cls == OC_HOST {
             host_own_keys(es, obj);
+        } else if cls == OC_NODE && es.objs[obj].b > 0 {
+            node_names(es, obj, enum_only);
         }
         // integer-like named keys first (ascending), then others
         let ist = es.ktmp.len;
@@ -725,6 +742,7 @@ recursive fn own_enumerable(es: Es&, obj: i64, key: i64) -> bool {
     let cls = es.objs[obj].cls;
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS || cls == OC_STRING) && !key_is_sym(key) && str_index(es, key) >= 0 { return true; }
     if cls == OC_HOST && host_has_own(es, obj, key) { return true; }
+    if cls == OC_NODE && es.objs[obj].b > 0 && !key_is_sym(key) && str_index(es, key) >= 0 { return true; }
     if cls == OC_PROXY {
         let d, ok = proxy_get_own_descriptor(es, obj, key);
         if !ok || d.k != VK_OBJ { return false; }
@@ -1633,15 +1651,23 @@ fn fmod(a: f64, b: f64) -> f64 {
     if b == 0.0 || a != a || b != b || a - a != 0.0 { return 0.0 / 0.0; }
     if b - b != 0.0 { return a; }
     if a == 0.0 { return a; }
-    let q = trunc_f(a / b);
-    var r = a - q * b;
-    // correct precision issues for large quotients
-    if (r < 0.0) != (a < 0.0) && r != 0.0 {
-        if a < 0.0 { r -= abs_f(b); } else { r += abs_f(b); }
+    var x = abs_f(a);
+    let y = abs_f(b);
+    if x < 9007199254740992.0 && y < 9007199254740992.0 && trunc_f(x) == x && trunc_f(y) == y {
+        let r = (x as! i64) % (y as! i64);
+        x = r as f64;
+    } else {
+        // long division: each difference is exact
+        let half = x * 0.5;
+        var t = y;
+        while t <= half { t *= 2.0; }
+        while t >= y {
+            if x >= t { x -= t; }
+            t *= 0.5;
+        }
     }
-    if abs_f(r) >= abs_f(b) { r = 0.0; }
-    if r == 0.0 && a < 0.0 { return -0.0; }
-    return r;
+    if a < 0.0 { return -x; }
+    return x;
 }
 fn abs_f(x: f64) -> f64 { if x < 0.0 { return -x; } return x; }
 

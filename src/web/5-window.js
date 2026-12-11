@@ -180,7 +180,7 @@ tag(XMLSerializer, 'XMLSerializer');
 expose('customElements', new CustomElementRegistry());
 const ctorFor = (name, make) => { const f = function (...a) { return make(...a); }; f.prototype = G[name].prototype; return f; };
 expose('Image', ctorFor('HTMLImageElement', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
-expose('Option', ctorFor('HTMLOptionElement', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; if (s) o.selected = true; return o; }));
+expose('Option', ctorFor('HTMLOptionElement', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
 expose('Audio', ctorFor('HTMLAudioElement', () => document.createElement('audio')));
 
 // --------------------------------------------------- layout observers

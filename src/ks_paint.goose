@@ -527,17 +527,17 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         var inset = false;
         while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
             let t = es.vt[i];
-            if t.t == VT_DIM || t.t == VT_NUM {
-                var d = t.a;
-                if t.t == VT_DIM { d = css_abs_px(es, t.a, t.s, s_fs(es, st)); }
+            if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+                let d = css_calc_tok(es, t, s_fs(es, st), 0.0);
                 if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else if k == 2 { l2 = d; } else { l3 = d; }
                 k += 1;
             }
             else if t.t == VT_IDENT && str_eq_ascii(es, t.s, "inset") { inset = true; }
-            else { let c = css_color(es, t); if c >= 0 { color = c; } }
+            else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
             i += 1;
         }
         i += 1;
+        l2 = max(0.0, l2);
         if k < 2 || inset != within { continue; }
         let z = es.p_s;
         var spread = l3 * z;
@@ -651,7 +651,7 @@ fn darker(c: i64) -> i64 {
 }
 // The colour of side i (0 top, 1 right...) of a border, at a depth of 0 (out)
 // to 1 (in). 0 where there is none.
-fn side_color(es: const Es&, st: i64, i: i64, depth: f64) -> i64 {
+fn side_color(es: Es&, st: i64, i: i64, depth: f64) -> i64 {
     let c = s_color(es, st, X_BORDER_TOP_COLOR + i);
     let k = s_kw(es, st, X_BORDER_TOP_STYLE + i);
     if k == W_SOLID { return c; }
@@ -827,7 +827,8 @@ fn draw_control(es: Es&, b: i64) {
 fn draw_marker(es: Es&, b: i64) {
     let q = es.boxes[b];
     if q.marker < 0 { return; }
-    let st = q.st;
+    var st = q.mst;
+    if st < 0 { st = q.st; }
     let fs = s_fs(es, st);
     let face = style_face(es, st);
     let color = s_color_own(es, st);
@@ -835,22 +836,28 @@ fn draw_marker(es: Es&, b: i64) {
     if base < 0.0 { base = q.bt + q.pt + face_asc(es, face, fs); }
     let y = q.ay + base;
     set_clip(es, q.clip);
-    let dot = str_eq_ascii(es, q.marker, "disc");
-    let ring = str_eq_ascii(es, q.marker, "circle");
-    let sq = str_eq_ascii(es, q.marker, "square");
-    if dot || ring || sq {
-        let r = fs * 0.17 * es.p_s;
-        let cx = dev_x(es, q.ax - fs * 0.68);
-        let cy = dev_y(es, y - fs * 0.32);
-        if sq { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, 1.0); return; }
-        if dot { fill_circle(es, cx, cy, r, color, 1.0); return; }
+    let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
+    if q.mkind > 0 {
+        let asc = face_asc(es, face, fs);
+        let t = floor(asc * 2.0 / 3.0);
+        let w = floor((t + 1.0) / 2.0);
+        var x = q.ax - t - 8.0;
+        if rtl { x = q.ax + q.w + t + 8.0 - w; }
+        let top = y - asc + floor(3.0 * (asc - t) / 2.0);
+        let r = w / 2.0 * es.p_s;
+        let cx = dev_x(es, x) + r;
+        let cy = dev_y(es, top) + r;
+        if q.mkind == 3 { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, 1.0); return; }
+        if q.mkind == 1 { fill_circle(es, cx, cy, r, color, 1.0); return; }
         let o = Shape { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, tl: r, tr: r, br: r, bl: r };
         let i = Shape { x0: cx - r + 1.0, y0: cy - r + 1.0, x1: cx + r - 1.0, y1: cy + r - 1.0, tl: r - 1.0, tr: r - 1.0, br: r - 1.0, bl: r - 1.0 };
         fill_ring(es, o, i, color, 1.0);
         return;
     }
     let w = text_advance(es, st, q.marker);
-    draw_string(es, st, q.marker, q.ax - w - fs * 0.45, y, color, 1.0);
+    var x = q.ax - w;
+    if rtl { x = q.ax + q.w; }
+    draw_string(es, st, q.marker, x, y, color, 1.0);
 }
 // Lines through and under a text fragment, from the decorating ancestors.
 fn draw_lines(es: Es&, f: Frag, x: f64) {

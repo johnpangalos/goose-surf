@@ -175,6 +175,7 @@ fn says_motion(es: const Es&, val: i64) -> bool {
 fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     dom_touch(es);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
+    if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
     var a = es.nodes[n].attr;
     while a >= 0 {
@@ -195,6 +196,7 @@ fn attr_is(es: const Es&, a: i64, ns: i64, local: i64) -> bool {
 fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
     dom_touch(es);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
+    if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
     var a = es.nodes[n].attr;
     while a >= 0 {

@@ -113,9 +113,11 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         let face = style_face(es, q.st);
         if base < 0.0 { base = q.bt + q.pt + face_asc(es, face, fs); }
         var s = q.marker;
-        if str_eq_ascii(es, s, "disc") || str_eq_ascii(es, s, "circle") || str_eq_ascii(es, s, "square") { let u0 = es.units.len; es.units.push(0x2022 as u16); s = str_from_tail(es, u0); }
+        if q.mkind > 0 { let u0 = es.units.len; es.units.push(0x2022 as u16); s = str_from_tail(es, u0); }
         let w = text_advance(es, q.st, s);
-        pdf_string(es, o, g, q.st, s, q.ax - w - fs * 0.45, q.ay + base, s_color_own(es, q.st), q.alpha);
+        var off = 0.0;
+        if q.mkind > 0 { off = fs * 0.45; }
+        pdf_string(es, o, g, q.st, s, q.ax - w - off, q.ay + base, s_color_own(es, q.st), q.alpha);
     }
 }
 fn pdf_obj(o: u8[>..]&, at: i64[>..]&) { at.push(o.len); push_int(o, at.len); o.append(" 0 obj\n"); }

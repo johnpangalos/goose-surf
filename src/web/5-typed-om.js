@@ -329,8 +329,8 @@ const transformFrom = t => {
 class CSSColorValue extends CSSStyleValue {
   static parse(t) {
     need(1, arguments, "'parse' on 'CSSColorValue'");
-    const T = tokenize(str(t)), c = T.length === 1 && !CSSV.WIDE.has(T[0].l) && (T[0].t === 'i' && T[0].l in SYSTEM_COLORS ? null : CSSV.computing({ color: () => null, unit: () => undefined }, () => CSSV.readColor(T[0])));
-    if (c === null && T[0].t === 'i' && T[0].l in SYSTEM_COLORS) return keyword(T[0].l);
+    const T = tokenize(str(t)), c = T.length === 1 && !CSSV.WIDE.has(T[0].l) && (T[0].t === 'i' && $.systemColor(T[0].l, false) >= 0 ? null : CSSV.computing({ color: () => null, unit: () => undefined }, () => CSSV.readColor(T[0])));
+    if (c === null && T[0].t === 'i' && $.systemColor(T[0].l, false) >= 0) return keyword(T[0].l);
     if (!c || !c.c) fail('SyntaxError', "Failed to execute 'parse' on 'CSSColorValue': Invalid color expression");
     const pct = x => unit((x || 0) * 100, 'percent'), num = x => unit(x || 0, 'number'), deg = x => unit(x || 0, 'deg'), a = pct(c.a), r = c.raw || c, [x, y, z] = r.c;
     switch (r.sp) {

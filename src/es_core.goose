@@ -1,6 +1,8 @@
 // ECMAScript runtime core: values, UTF-16 strings, atoms, objects and
 // properties. Everything lives in flat arenas inside one `Es` root struct
 // and is addressed by integer IDs.
+import ks_color;
+import ks_counter;
 import std;
 import os;
 import dictionary;
@@ -289,7 +291,7 @@ struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 struct CssLayerUse { layer: i64, media: i64 }
 struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct CssHint { prop: i64, v: CVal }
-struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1 }
+struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -325,7 +327,7 @@ struct LBox {
     clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
-    marker: i64 = -1,
+    marker: i64 = -1, mkind: i64 = 0, mst: i64 = -1, // the mark of a list item, and its style
     grid: i64 = -1,           // of es.ginfo, for a grid
     garea: i64 = -1,          // of es.gabs, for an absolutely positioned child of a grid
     tf: i64 = -1,             // the innermost transform it sits in
@@ -363,6 +365,10 @@ struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0,
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1 }
 // An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
 // either pixels or the root of an SVG.
+// The components of the colour another is made from.
+struct Chan { on: bool, k: i64, a: f64, b: f64, c: f64, al: f64 }
+// A colour of a mix, and its share.
+struct ColShare { c: Col, w: f64 }
 struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -515,6 +521,7 @@ root struct Es {
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
     shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> declarations of its running animations
@@ -650,8 +657,14 @@ root struct Es {
     cm_on: bool = false, cm_for: i64 = -1,
     any_blend: bool = false,
     cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
+    // colours: what relative ones' letters are, the current colour, is it dark
+    chan: Chan = Chan { on: false, k: 0, a: 0.0, b: 0.0, c: 0.0, al: 0.0 }, col_cur: i64 = 255, col_night: bool = false, col_any: bool = false,
+    col_names: i64[>..] = [], col_light: dictionary<i64, i64> = dictionary<i64, i64> {}, col_dark: dictionary<i64, i64> = dictionary<i64, i64> {},
+    col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
-    svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
+    cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
+    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false,
+    svg_lent: i64[>..] = [], svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images

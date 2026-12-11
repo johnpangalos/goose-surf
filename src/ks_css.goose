@@ -1,4 +1,6 @@
 // CSS: value parsing, style sheets, the cascade and computed values.
+import ks_color;
+import ks_counter;
 import ks_css_tables;
 import ks_html;
 import es_math;
@@ -18,7 +20,8 @@ const U_PX: i64 = 0; const U_PCT: i64 = 1; const U_EM: i64 = 2; const U_REM: i64
 const U_VH: i64 = 5; const U_VMIN: i64 = 6; const U_VMAX: i64 = 7; const U_CH: i64 = 8; const U_EX: i64 = 9;
 const U_PT: i64 = 10; const U_PC: i64 = 11; const U_IN: i64 = 12; const U_CM: i64 = 13; const U_MM: i64 = 14;
 const U_Q: i64 = 15; const U_FR: i64 = 16; const U_DEG: i64 = 17; const U_S: i64 = 18; const U_MS: i64 = 19;
-const U_RAD: i64 = 20; const U_TURN: i64 = 21; const U_LH: i64 = 22;
+const U_RAD: i64 = 20; const U_TURN: i64 = 21; const U_LH: i64 = 22; const U_GRAD: i64 = 23;
+const U_RLH: i64 = 24; const U_CAP: i64 = 25; const U_IC: i64 = 26; const U_RCH: i64 = 27; const U_REX: i64 = 28; const U_RCAP: i64 = 29; const U_RIC: i64 = 30;
 
 // Token kinds.
 const VT_IDENT: i64 = 1;   // s = lowercase atom
@@ -59,7 +62,9 @@ fn ua_css(b: u8[>..]&) {
     b.append("dd{margin-left:40px}\n");
     b.append("ul,ol,menu{padding-left:40px}\n");
     b.append("ol{list-style-type:decimal}\n");
-    b.append("ul ul,ol ul{list-style-type:circle}\n");
+    b.append("ol,ul,menu,dir{counter-reset:list-item}\n");
+    b.append("q::before{content:open-quote}\nq::after{content:close-quote}\n");
+    b.append("ul ul,ol ul{list-style-type:circle}\nol ol ul,ol ul ul,ul ol ul,ul ul ul{list-style-type:square}\n");
     b.append("li{display:list-item}\n");
     b.append("summary{display:block}\n");
     b.append("h1{font-size:2em;margin-block:.67em;font-weight:bold}\n");
@@ -241,7 +246,13 @@ fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
     let n = hi - lo;
     var w: i64 = 0;
     if n == 0 { return -1; }
-    if n > 4 { return -2; }
+    if n > 5 { return -2; }
+    if n == 5 {
+        for i in lo..hi { w = w * 256 + ascii_lower(es.units[i] as i64); }
+        let t = w & 0xFFFFFFFF;
+        if (w >> 32) == 's' || (w >> 32) == 'l' || (w >> 32) == 'd' { if t == 0x766d696e { return U_VMIN; } if t == 0x766d6178 { return U_VMAX; } }
+        return -2;
+    }
     for i in lo..hi { w = w * 256 + ascii_lower(es.units[i] as i64); }
     if n == 1 {
         if w == '%' { return U_PCT; }
@@ -254,6 +265,16 @@ fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
     if w == 0x72656d { return U_REM; }     // rem
     if w == 0x7677 || w == 0x737677 || w == 0x647677 || w == 0x6c7677 { return U_VW; }
     if w == 0x7668 || w == 0x737668 || w == 0x647668 || w == 0x6c7668 { return U_VH; }
+    if w == 0x7669 || w == 0x737669 || w == 0x647669 || w == 0x6c7669 { return U_VW; }
+    if w == 0x7662 || w == 0x737662 || w == 0x647662 || w == 0x6c7662 { return U_VH; }
+    if w == 0x67726164 { return U_GRAD; }
+    if w == 0x726c68 { return U_RLH; }
+    if w == 0x636170 { return U_CAP; }
+    if w == 0x6963 { return U_IC; }
+    if w == 0x726368 { return U_RCH; }
+    if w == 0x726578 { return U_REX; }
+    if w == 0x72636170 { return U_RCAP; }
+    if w == 0x726963 { return U_RIC; }
     if w == 0x766d696e { return U_VMIN; }
     if w == 0x766d6178 { return U_VMAX; }
     if w == 0x6368 { return U_CH; }
@@ -350,22 +371,6 @@ fn css_hue(p: f64, q: f64, t0: f64) -> f64 {
     if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }
     return p;
 }
-fn css_gamma(x: f64) -> f64 {
-    if x <= 0.0031308 { return x * 12.92 * 255.0; }
-    return (1.055 * m_pow(x, 1.0 / 2.4) - 0.055) * 255.0;
-}
-fn css_oklab(l: f64, a: f64, b: f64, al: f64) -> i64 {
-    let l1 = l + 0.3963377774 * a + 0.2158037573 * b;
-    let m1 = l - 0.1055613458 * a - 0.0638541728 * b;
-    let s1 = l - 0.0894841775 * a - 1.2914855480 * b;
-    let l3 = l1 * l1 * l1;
-    let m3 = m1 * m1 * m1;
-    let s3 = s1 * s1 * s1;
-    let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-    let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-    let bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
-    return css_rgba(css_gamma(r), css_gamma(g), css_gamma(bl), al);
-}
 // The colour named by a token, or -1; transparent and currentcolor are handled by the caller.
 fn css_color(es: Es&, t: VTok) -> i64 {
     if t.t == VT_HASH {
@@ -385,9 +390,7 @@ fn css_color(es: Es&, t: VTok) -> i64 {
     if t.t != VT_FUNC { return -1; }
     let rgb = str_eq_ascii(es, t.s, "rgb") || str_eq_ascii(es, t.s, "rgba");
     let hsl = str_eq_ascii(es, t.s, "hsl") || str_eq_ascii(es, t.s, "hsla");
-    let lch = str_eq_ascii(es, t.s, "oklch");
-    let lab = str_eq_ascii(es, t.s, "oklab");
-    if !rgb && !hsl && !lch && !lab { return -1; }
+    if !rgb && !hsl { return -1; }
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     var v0 = 0.0; var v1 = 0.0; var v2 = 0.0; var al = 1.0;
@@ -397,14 +400,13 @@ fn css_color(es: Es&, t: VTok) -> i64 {
         if k.t == VT_CHAR { continue; }
         var x = 0.0;
         if k.t == VT_NUM || k.t == VT_DIM { x = k.a; }
-        else if k.t == VT_IDENT { x = 0.0; }
+        else if k.t == VT_IDENT && str_eq_ascii(es, k.s, "none") { x = 0.0; }
         else { es.vt.resize(mark); return -1; }
         let pct = k.t == VT_DIM && k.s == U_PCT;
         if n == 3 { al = x; if pct { al = x / 100.0; } }
         else {
             if rgb && pct { x = x * 2.55; }
             if hsl && n == 0 && k.t == VT_DIM && k.s == U_TURN { x = x * 360.0; }
-            if (lch || lab) && pct { if n == 0 { x = x / 100.0; } else { x = x * 0.004; } }
             if n == 0 { v0 = x; } else if n == 1 { v1 = x; } else if n == 2 { v2 = x; }
         }
         n += 1;
@@ -412,8 +414,6 @@ fn css_color(es: Es&, t: VTok) -> i64 {
     es.vt.resize(mark);
     if n < 3 { return -1; }
     if rgb { return css_rgba(v0, v1, v2, al); }
-    if lab { return css_oklab(v0, v1, v2, al); }
-    if lch { let h = v2 * 3.141592653589793 / 180.0; return css_oklab(v0, v1 * m_cos(h), v1 * m_sin(h), al); }
     var h = v0 / 360.0;
     h = h - floor(h);
     let sat = min(1.0, max(0.0, v1 / 100.0));
@@ -423,8 +423,21 @@ fn css_color(es: Es&, t: VTok) -> i64 {
     let p = 2.0 * l - q;
     return css_rgba(css_hue(p, q, h + 1.0 / 3.0) * 255.0, css_hue(p, q, h) * 255.0, css_hue(p, q, h - 1.0 / 3.0) * 255.0, al);
 }
-fn css_is_math(es: const Es&, name: i64) -> bool {
-    return str_eq_ascii(es, name, "calc") || str_eq_ascii(es, name, "min") || str_eq_ascii(es, name, "max") || str_eq_ascii(es, name, "clamp") || str_eq_ascii(es, name, "-webkit-calc");
+const CSS_MATH = "calc -webkit-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign";
+fn css_is_math(es: const Es&, name: i64) -> bool { return css_math_at(es, name) >= 0; }
+// Which math function a name is: its place in the list.
+fn css_math_at(es: const Es&, name: i64) -> i64 {
+    let t = CSS_MATH;
+    var i: i64 = 0;
+    var k: i64 = 0;
+    while i < t.len {
+        var e = i;
+        while e < t.len && t[e] != ' ' { e += 1; }
+        if str_eq_ascii(es, name, t[i..e]) { return k; }
+        k += 1;
+        i = e + 1;
+    }
+    return -1;
 }
 
 // One token as a value of the given property type. CV_NONE when it does not fit.
@@ -432,8 +445,20 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
     if ty == 'c' {
         if t.t == VT_IDENT && t.s == W_CURRENTCOLOR { return cv_kw(W_CURRENTCOLOR); }
         let c = css_color(es, t);
-        if c < 0 { return CVal {}; }
-        return CVal { k: CV_COLOR, s: c };
+        if c >= 0 { return CVal { k: CV_COLOR, s: c }; }
+        // kept as it is, when it's one
+        es.col_cur = 255;
+        es.col_night = false;
+        if !col_token(es, t).ok { return CVal {}; }
+        es.col_any = true;
+        if t.t == VT_IDENT { return CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) }; }
+        let nm = es.strs[t.s];
+        let u0 = es.units.len;
+        for i in nm.len { es.units.push(es.units[nm.start + i]); }
+        es.units.push('(');
+        for i in t.lo..t.hi { es.units.push(es.units[i]); }
+        es.units.push(')');
+        return CVal { k: CV_STR, s: str_from_tail(es, u0) };
     }
     if t.t == VT_FUNC && css_is_math(es, t.s) && ty != 'k' {
         // keep the whole function text
@@ -463,7 +488,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         return CVal {};
     }
     // l, f, w, h: lengths
-    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
+    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN || t.s == U_GRAD { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
     if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX }; } return CVal {}; }
     if t.t == VT_IDENT { return cv_kw(t.s); }
     if t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") { return cv_kw(W_FIT_CONTENT); }
@@ -644,6 +669,8 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if id == X_ANIMATION_NAME && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
         if n == 1 && t.t == VT_IDENT {
             // the names of lines keep their case
+            if id == X_LIST_STYLE_TYPE { css_push(es, id, cv_kw(cnt_style_name(es, t)), imp); return; }
+            if id >= X_COUNTER_RESET && id <= X_COUNTER_SET && t.s != W_NONE { let a = cnt_name(es, t); css_push(es, id, cv_kw(a), imp); return; }
             if id >= X_GRID_COLUMN_START && id <= X_GRID_ROW_END && t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); css_push(es, id, cv_kw(a), imp); return; }
             css_push(es, id, cv_kw(t.s), imp);
             return;
@@ -1456,6 +1483,13 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         let body = css_text(es, b + 1, e);
         es.css_frs.push(CssFrames { name: key, body: body, media: media, layer: layer });
         es.css_motion = true;
+    } else if str_eq_ascii(es, name, "counter-style") {
+        var lo = css_skip(es, sp.pos, b);
+        var hi2 = b;
+        while hi2 > lo && is_css_space(es.units[hi2 - 1] as i64) { hi2 -= 1; }
+        let key = atom_units(es, es.units[lo..hi2]);
+        let body = css_text(es, b + 1, e);
+        es.cstyles.insert(key, body);
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "container") { css_block_or_rules(es, b + 1, e, media, layer, parent); }
     }
@@ -1898,6 +1932,13 @@ fn css_abs_px(es: const Es&, v: f64, u: i64, fs: f64) -> f64 {
         U_MM => { return v * 96.0 / 25.4; },
         U_Q => { return v * 96.0 / 101.6; },
         U_LH => { return v * fs * 1.2; },
+        U_RLH => { return v * es.root_fs * 1.2; },
+        U_CAP => { return v * fs * 0.7; },
+        U_IC => { return v * fs; },
+        U_RCH => { return v * es.root_fs * 0.5561523; },
+        U_REX => { return v * es.root_fs * 0.519; },
+        U_RCAP => { return v * es.root_fs * 0.7; },
+        U_RIC => { return v * es.root_fs; },
         _ => { return v; },
     }
 }
@@ -1913,8 +1954,24 @@ fn css_calc(es: Es&, s: i64, fs: f64, base: f64) -> f64 {
 }
 recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t == VT_NUM { return t.a; }
-    if t.t == VT_DIM { if t.s == U_PCT { return t.a * base / 100.0; } return css_abs_px(es, t.a, t.s, fs); }
+    if t.t == VT_DIM {
+        if t.s == U_PCT { return t.a * base / 100.0; }
+        // angles are in degrees
+        if css_angle(t.s) { es.calc_turn = true; return tm_angle(es, t) * 180.0 / 3.141592653589793; }
+        return css_abs_px(es, t.a, t.s, fs);
+    }
+    if t.t == VT_IDENT {
+        if chan_has(es, t.s) { return chan_at(es, t.s); }
+        if str_eq_ascii(es, t.s, "e") { return 2.718281828459045; }
+        if str_eq_ascii(es, t.s, "pi") { return 3.141592653589793; }
+        if str_eq_ascii(es, t.s, "infinity") { return 1.0 / (t.a * 0.0); }
+        if str_eq_ascii(es, t.s, "-infinity") { return 0.0 - 1.0 / (t.a * 0.0); }
+        return 0.0;
+    }
     if t.t != VT_FUNC { return 0.0; }
+    let f = css_math_at(es, t.s);
+    let turn = es.calc_turn;
+    es.calc_turn = false;
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
@@ -1922,19 +1979,63 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     var n: i64 = 0;
     var r = 0.0;
     var lo = 0.0;
+    var by = 1.0;
+    var how: i64 = 0; // of round(): nearest, up, down, to zero
     var i = mark;
-    let is_min = str_eq_ascii(es, t.s, "min");
-    let is_clamp = str_eq_ascii(es, t.s, "clamp");
+    if f == 5 && i < end && es.vt[i].t == VT_IDENT {
+        if str_eq_ascii(es, es.vt[i].s, "up") { how = 1; }
+        if str_eq_ascii(es, es.vt[i].s, "down") { how = 2; }
+        if str_eq_ascii(es, es.vt[i].s, "to-zero") { how = 3; }
+        if !chan_has(es, es.vt[i].s) { i += 2; }
+    }
     while i < end {
+        // an end left open
+        if f == 4 && es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "none") { if n == 0 { lo = -1.0e300; r = lo; } n += 1; i += 2; continue; }
         let v, k = css_calc_sum(es, i, end, fs, base);
-        if n == 0 { r = v; lo = v; }
-        else if is_clamp { if n == 1 { r = max(lo, v); } else { r = max(lo, min(r, v)); } }
-        else if is_min { r = min(r, v); }
-        else { r = max(r, v); }
+        if n == 0 { r = v; lo = v; if f == 17 { r = v * v; } }
+        else if f == 4 { if n == 1 { r = v; } else { r = min(r, v); } }
+        else if f == 2 { r = min(r, v); }
+        else if f == 3 { r = max(r, v); }
+        else if f == 17 { r += v * v; }
+        else { by = v; }
         n += 1;
         i = k + 1;
     }
     es.vt.resize(mark);
+    if f == 4 { r = max(lo, r); }
+    let angle = es.calc_turn;
+    es.calc_turn = turn || (f < 8 && angle) || (f >= 11 && f <= 14);
+    let deg = 180.0 / 3.141592653589793;
+    var rad = r;
+    if angle { rad = r / deg; }
+    match f {
+        5 => {
+            if by == 0.0 { return 0.0; }
+            let s = abs_f(by);
+            let q = r / s;
+            if how == 1 { return ceil_f(q) * s; }
+            if how == 2 { return floor(q) * s; }
+            if how == 3 { if q < 0.0 { return ceil_f(q) * s; } return floor(q) * s; }
+            return floor(q + 0.5) * s;
+        },
+        6 => { if by == 0.0 { return 0.0; } return r - floor(r / by) * by; },
+        7 => { if by == 0.0 { return 0.0; } let q = r / by; if q < 0.0 { return r - ceil_f(q) * by; } return r - floor(q) * by; },
+        8 => { return m_sin(rad); },
+        9 => { return m_cos(rad); },
+        10 => { return m_tan(rad); },
+        11 => { return m_asin(r) * deg; },
+        12 => { return m_acos(r) * deg; },
+        13 => { return m_atan(r) * deg; },
+        14 => { return m_atan2(r, by) * deg; },
+        15 => { return m_pow(r, by); },
+        16 => { return sqrt(r); },
+        17 => { return sqrt(r); },
+        18 => { if n > 1 { return m_log(r) / m_log(by); } return m_log(r); },
+        19 => { return m_exp(r); },
+        20 => { return abs_f(r); },
+        21 => { if r > 0.0 { return 1.0; } if r < 0.0 { return -1.0; } return 0.0; },
+        _ => {},
+    }
     return r;
 }
 recursive fn css_calc_sum(es: Es&, i0: i64, end: i64, fs: f64, base: f64) -> f64, i64 {
@@ -1997,13 +2098,14 @@ fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
 fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[st * NX + p]; return (v.k == CV_LEN && v.b != 0.0) || (v.k == CV_CALC && v.b != 0.0); }
 fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[st * NX + X_FONT_SIZE].a; }
 fn s_num(es: const Es&, st: i64, p: i64, d: f64) -> f64 { let v = es.cvals[st * NX + p]; if v.k == CV_NUM { return v.a; } return d; }
-fn s_color(es: const Es&, st: i64, p: i64) -> i64 {
+fn s_color(es: Es&, st: i64, p: i64) -> i64 {
     let v = es.cvals[st * NX + p];
     if v.k == CV_COLOR { return v.s; }
+    if v.k == CV_STR { let cur = s_color_own(es, st); return col_text(es, v.s, cur, st); }
     if v.k == CV_KW && v.s == W_CURRENTCOLOR && p != X_COLOR { return s_color_own(es, st); }
     return 0;
 }
-fn s_color_own(es: const Es&, st: i64) -> i64 { let v = es.cvals[st * NX + X_COLOR]; if v.k == CV_COLOR { return v.s; } return 255; }
+fn s_color_own(es: Es&, st: i64) -> i64 { let v = es.cvals[st * NX + X_COLOR]; if v.k == CV_COLOR { return v.s; } if v.k == CV_STR { return col_text(es, v.s, 255, st); } return 255; }
 
 // Style parent in the flat tree: shadow children hang off the host.
 fn style_parent(es: const Es&, n: i64) -> i64 {
@@ -2168,6 +2270,10 @@ fn style_element(es: Es&, n: i64) {
     let pn = style_parent(es, n);
     var parent: i64 = -1;
     if pn >= 0 { parent = es.nodes[pn].style; }
+    style_under(es, n, parent);
+}
+// Element n's style, inheriting from style `parent`.
+fn style_under(es: Es&, n: i64, parent: i64) {
     let st = style_new(es, n, parent);
     es.nodes[n].style = st;
     es.mlist.clear();
@@ -2187,6 +2293,7 @@ fn style_element(es: Es&, n: i64) {
         es.styles[st].before = b;
         let a = style_pseudo(es, st, n, W_AFTER);
         es.styles[st].after = a;
+        if es.any_marker && s_kw(es, st, X_DISPLAY) == W_LIST_ITEM { let m = style_pseudo(es, st, n, atom(es, "marker")); es.styles[st].marker = m; }
     }
 }
 // Style of ::before or ::after, or -1 when it generates nothing.
@@ -2199,6 +2306,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64) -> i64 {
     es.hints.clear();
     style_apply(es, ps, 0);
     let c = sv(es, ps, X_CONTENT);
+    if str_eq_ascii(es, pe, "marker") { style_fix(es, ps, n); return ps; }
     if c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) {
         es.styles.resize(ps);
         es.cvals.resize(ps * NX);
@@ -2312,8 +2420,59 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
 }
 // Presentational attributes.
 fn style_hint(es: Es&, p: i64, v: CVal) { es.hints.push(CssHint { prop: p, v: v }); }
+// An attribute's whole number, as HTML reads them; is there one?
+fn attr_whole(es: Es&, n: i64, name: i64) -> i64, bool {
+    let a = attr_get(es, n, name);
+    if a < 0 { return 0, false; }
+    let s = es.strs[a];
+    var i = css_skip(es, s.start, s.start + s.len);
+    let end = s.start + s.len;
+    var neg = false;
+    if i < end && (es.units[i] as i64 == '-' || es.units[i] as i64 == '+') { neg = es.units[i] as i64 == '-'; i += 1; }
+    var k: i64 = 0;
+    var any = false;
+    while i < end && k < 100000000 {
+        let c = es.units[i] as i64;
+        if c < '0' || c > '9' { break; }
+        k = k * 10 + c - '0';
+        any = true;
+        i += 1;
+    }
+    if neg { k = 0 - k; }
+    return k, any;
+}
+fn counter_hint(es: Es&, what: const u8[:], k: i64) -> CVal {
+    let u0 = es.units.len;
+    units_ascii(es, what);
+    units_num(es, k as f64);
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+}
 fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
+    if es.nodes[n].ns == 0 && nm == A_LI { let k, ok = attr_whole(es, n, A_VALUE_ATTR); if ok { style_hint(es, X_COUNTER_SET, counter_hint(es, "list-item ", k)); } }
+    if es.nodes[n].ns == 0 && nm == A_OL {
+        let k, ok = attr_whole(es, n, A_START_ATTR);
+        let rev = attr_get(es, n, atom(es, "reversed")) >= 0;
+        if rev && !ok { let u0 = es.units.len; units_ascii(es, "reversed(list-item)"); style_hint(es, X_COUNTER_RESET, CVal { k: CV_STR, s: str_from_tail(es, u0) }); }
+        else if rev { style_hint(es, X_COUNTER_RESET, counter_hint(es, "reversed(list-item) ", k + 1)); }
+        else if ok { style_hint(es, X_COUNTER_RESET, counter_hint(es, "list-item ", k - 1)); }
+    }
+    if es.nodes[n].ns == 0 && (nm == A_OL || nm == A_LI || nm == A_UL) {
+        let a = attr_get(es, n, A_TYPE);
+        if a >= 0 {
+            let s = es.strs[a];
+            if s.len == 1 {
+                let c = es.units[s.start] as i64;
+                if c == '1' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "decimal"))); }
+                if c == 'a' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "lower-alpha"))); }
+                if c == 'A' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "upper-alpha"))); }
+                if c == 'i' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "lower-roman"))); }
+                if c == 'I' { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(atom(es, "upper-roman"))); }
+            }
+            let w = intern(es, a);
+            if w == W_DISC || w == W_CIRCLE || w == W_SQUARE || w == W_NONE { style_hint(es, X_LIST_STYLE_TYPE, cv_kw(w)); }
+        }
+    }
     if es.nodes[n].ns != 0 {
         if es.nodes[n].ns == 1 { svg_hints(es, n); }
         if nm != A_SVG { return; }
@@ -2355,30 +2514,54 @@ fn style_hints(es: Es&, n: i64) {
 }
 // The attributes of SVG that are properties too.
 const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip-path mask filter letter-spacing overflow pointer-events cursor mask-type";
+// Which of an SVG element's attributes are its geometry.
+fn svg_geometry(es: Es&, n: i64) -> const u8[:] {
+    let nm = es.nodes[n].name;
+    if str_eq_ascii(es, nm, "rect") { return "x y width height rx ry"; }
+    if str_eq_ascii(es, nm, "circle") { return "cx cy r"; }
+    if str_eq_ascii(es, nm, "ellipse") { return "cx cy rx ry"; }
+    if str_eq_ascii(es, nm, "image") || str_eq_ascii(es, nm, "use") || str_eq_ascii(es, nm, "foreignObject") { return "x y width height"; }
+    if str_eq_ascii(es, nm, "svg") && es.nodes[n].parent >= 0 && es.nodes[es.nodes[n].parent].ns == 1 { return "x y width height"; }
+    return "";
+}
+// An attribute that is a property.
+fn svg_hint(es: Es&, n: i64, name: i64) {
+    let a = attr_get(es, n, name);
+    if a < 0 { return; }
+    let m = es.decls.len;
+    let s = es.strs[a];
+    let id = dict_or(es.css_ids, name, -1);
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    let plain = es.vt.len == mark + 1 && es.vt[mark].t == VT_NUM;
+    var num = 0.0;
+    if plain { num = es.vt[mark].a; }
+    es.vt.resize(mark);
+    if plain && id >= 0 && (es.css_types[id] == 'l' || es.css_types[id] == 'f') { style_hint(es, id, cv_px(num)); return; }
+    css_decl(es, name, s.start, s.start + s.len, false);
+    for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } }
+    es.decls.resize(m);
+}
+fn svg_hint_geometry(es: Es&, n: i64) {
+    let t = svg_geometry(es, n);
+    var i: i64 = 0;
+    while i < t.len {
+        let e = css_word_end(t, i);
+        let name = atom(es, t[i..e]);
+        svg_hint(es, n, name);
+        i = e + 1;
+    }
+}
 fn svg_hints(es: Es&, n: i64) {
     if es.nodes[n].attr < 0 { return; }
+    svg_hint_geometry(es, n);
     if es.svg_names.len == 0 {
         let t = SVG_PROPS;
         var i: i64 = 0;
         while i < t.len { let e = css_word_end(t, i); es.svg_names.push(atom(es, t[i..e])); i = e + 1; }
     }
     for i in es.svg_names.len {
-        let name = es.svg_names[i];
-        let a = attr_get(es, n, name);
-        if a < 0 { continue; }
-        let m = es.decls.len;
-        let s = es.strs[a];
-        let id = dict_or(es.css_ids, name, -1);
-        let mark = es.vt.len;
-        css_tokens(es, s.start, s.start + s.len);
-        let plain = es.vt.len == mark + 1 && es.vt[mark].t == VT_NUM;
-        var num = 0.0;
-        if plain { num = es.vt[mark].a; }
-        es.vt.resize(mark);
-        if plain && id >= 0 && (es.css_types[id] == 'l' || es.css_types[id] == 'f') { style_hint(es, id, cv_px(num)); continue; }
-        css_decl(es, name, s.start, s.start + s.len, false);
-        for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } }
-        es.decls.resize(m);
+        svg_hint(es, n, es.svg_names[i]);
     }
     if str_eq_ascii(es, es.nodes[n].name, "image") {
         var a = attr_get(es, n, atom(es, "href"));
@@ -2824,7 +3007,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if v.k == CV_CALC {
         let ty = es.css_types[p];
-        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { es.cvals[at] = CVal { k: CV_NUM, a: css_calc(es, v.s, fs, 0.0) }; return; }
+        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { es.cvals[at] = CVal { k: CV_NUM, a: css_calc(es, v.s, fs, 1.0) }; return; }
         // px + percent when linear; otherwise keep the expression
         if p == X_FONT_SIZE { es.cvals[at] = cv_px(css_calc(es, v.s, fs, fs)); return; }
         let a = css_calc(es, v.s, fs, 0.0);
@@ -2875,6 +3058,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
         if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
     }
+    if es.col_any { style_colors(es, st); }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE || pos == W_FIXED { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); style_blockify(es, st); }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -2899,9 +3083,43 @@ fn style_blockify(es: Es&, st: i64) {
     else if d == W_INLINE_TABLE { to = W_TABLE; }
     if to != d { es.cvals[st * NX + X_DISPLAY] = cv_kw(to); }
 }
+// What open-quote and the like are: -1 for nothing.
+fn css_quote(es: Es&, st: i64, w: i64) -> i64 {
+    let open = str_eq_ascii(es, w, "open-quote");
+    let close = str_eq_ascii(es, w, "close-quote");
+    if str_eq_ascii(es, w, "no-open-quote") { es.quote_at += 1; return -1; }
+    if str_eq_ascii(es, w, "no-close-quote") { es.quote_at = max(0, es.quote_at - 1); return -1; }
+    if !open && !close { return -1; }
+    if close { if es.quote_at == 0 { return -1; } es.quote_at -= 1; }
+    let at = es.quote_at;
+    if open { es.quote_at += 1; }
+    let v = sv(es, st, X_QUOTES);
+    if v.k == CV_KW && v.s == W_NONE { return -1; }
+    if v.k == CV_STR {
+        let s = es.strs[v.s];
+        let m = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        let n = (es.vt.len - m) / 2;
+        var r: i64 = -1;
+        if n > 0 {
+            var k = min(at, n - 1) * 2;
+            if close { k += 1; }
+            if es.vt[m + k].t == VT_STR { r = es.vt[m + k].s; }
+        }
+        es.vt.resize(m);
+        return r;
+    }
+    var c: i64 = 0x201C;
+    if at > 0 { c = 0x2018; }
+    if close { c += 1; }
+    let u0 = es.units.len;
+    es.units.push(c as! u16);
+    return str_from_tail(es, u0);
+}
 // A `content` value as text: strings and attr(), concatenated. -1 for none.
 fn css_content(es: Es&, st: i64, n: i64) -> i64 {
     let v = sv(es, st, X_CONTENT);
+    if v.k == CV_KW { return css_quote(es, st, v.s); }
     if v.k != CV_STR { return -1; }
     let mark = es.vt.len;
     let s = es.strs[v.s];
@@ -2917,6 +3135,9 @@ fn css_content(es: Es&, st: i64, n: i64) -> i64 {
             let a = sp_ident(es, sp, true);
             if a >= 0 { let x = attr_get(es, n, a); if x >= 0 { parts.push(x); } }
         }
+        else if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "counter") || str_eq_ascii(es, t.s, "counters")) { let x = cnt_text(es, t); parts.push(x); }
+        else if t.t == VT_IDENT { let x = css_quote(es, st, t.s); if x >= 0 { parts.push(x); } }
+        else if t.t == VT_CHAR && t.s == '/' { break; }
     }
     es.vt.resize(mark);
     let _u = u0;

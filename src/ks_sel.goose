@@ -499,6 +499,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
                     if func { sp_skip_paren(es, sp); }
+                    if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
                     pe = nm;
                     spec += 1;

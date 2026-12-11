@@ -8,6 +8,20 @@ struct Paint { k: i64, c: i64 = 0, g: Grad = Grad { k: 0, rep: false, x: 0.0, y:
 fn svg_is(es: Es&, n: i64, name: const u8[:]) -> bool { return str_eq_ascii(es, es.nodes[n].name, name); }
 // An attribute that is a length, or `other`.
 fn svg_len(es: Es&, n: i64, name: const u8[:], base: f64, other: f64) -> f64 {
+    let st = es.nodes[n].style;
+    if st >= 0 {
+        let t = svg_geometry(es, n);
+        var i: i64 = 0;
+        while i < t.len {
+            let e = css_word_end(t, i);
+            if t[i..e] == name {
+                let id = dict_or(es.css_ids, atom(es, name), -1);
+                if s_auto(es, st, id) { return other; }
+                return s_len(es, st, id, base);
+            }
+            i = e + 1;
+        }
+    }
     let a = attr_get(es, n, atom(es, name));
     if a < 0 { return other; }
     let s = es.strs[a];
@@ -162,6 +176,19 @@ fn svg_href(es: Es&, n: i64) -> i64 {
 fn svg_outline(es: Es&, n: i64) {
     let w = es.svg_w; let h = es.svg_h;
     if svg_is(es, n, "path") {
+        let st = es.nodes[n].style;
+        if st >= 0 {
+            let v = sv(es, st, X_D);
+            if v.k == CV_STR {
+                // path("...")
+                let s = es.strs[v.s];
+                var lo = s.start;
+                var hi = s.start + s.len;
+                while lo < hi && es.units[lo] as i64 != '"' && es.units[lo] as i64 != '\'' { lo += 1; }
+                while hi > lo && es.units[hi - 1] as i64 != '"' && es.units[hi - 1] as i64 != '\'' { hi -= 1; }
+                if lo + 1 < hi { path_data(es, lo + 1, hi - 1); return; }
+            }
+        }
         let a = attr_get(es, n, atom(es, "d"));
         if a >= 0 { let s = es.strs[a]; path_data(es, s.start, s.start + s.len); }
     }
@@ -402,6 +429,15 @@ fn svg_shape(es: Es&, n: i64, st: i64) {
         if svg_pen(es, st) {
             let dn = es.cv_num.len - q - 10;
             let o = es.cv_num.len;
+            if dn > 0 {
+                // dashes are in the units its length is said in
+                let said = svg_len(es, n, "pathLength", 0.0, 0.0);
+                if said > 0.0 {
+                    cv_flatten(es, from, end - from, false);
+                    let k = segs_length(es) / said;
+                    for i in dn { es.cv_num[q + 10 + i] *= k; }
+                }
+            }
             path_through(es, from, end);
             cv_flatten(es, o, es.cv_num.len - o, false);
             es.cv_num.resize(o);
@@ -585,10 +621,14 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
             let ts = es.nodes[t].style;
             if ts < 0 { return; }
             let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
+            svg_borrow(es, t, st, depth);
             svg_view(es, t, w, h, depth + 1);
+            svg_return(es, t);
             return;
         }
+        svg_borrow(es, t, st, depth);
         svg_el(es, t, depth + 1);
+        svg_return(es, t);
         return;
     }
     if svg_is(es, n, "svg") {
@@ -605,6 +645,29 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
     }
     if svg_is(es, n, "image") { svg_image(es, n); return; }
     svg_kids(es, n, depth + 1);
+}
+// What <use> shows is styled as if it were inside it.
+recursive fn svg_borrow(es: Es&, n: i64, st: i64, depth: i64) {
+    let old = es.nodes[n].style;
+    es.svg_lent.push(n);
+    es.svg_lent.push(old);
+    if depth > 20 { return; }
+    let moving = es.css_motion;
+    es.css_motion = false;
+    style_under(es, n, st);
+    es.css_motion = moving;
+    let mine = es.nodes[n].style;
+    var c = es.nodes[n].first;
+    while c >= 0 { if es.nodes[c].kind == NK_ELEMENT { svg_borrow(es, c, mine, depth); } c = es.nodes[c].next; }
+}
+fn svg_return(es: Es&, n: i64) {
+    while es.svg_lent.len > 0 {
+        let at = es.svg_lent.len - 2;
+        let c = es.svg_lent[at];
+        es.nodes[c].style = es.svg_lent[at + 1];
+        es.svg_lent.resize(at);
+        if c == n { return; }
+    }
 }
 fn svg_image(es: Es&, n: i64) {
     var a = attr_get(es, n, atom(es, "href"));
@@ -882,4 +945,99 @@ fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
     svg_view(es, node, tw / sx, th / sy, 0);
     layer_close(es, v);
+}
+
+// ------------------------------------------------------------ what it is like
+fn segs_length(es: const Es&) -> f64 {
+    var l = 0.0;
+    var i: i64 = 0;
+    while i + 3 < es.segs.len {
+        let dx = es.segs[i + 2] - es.segs[i]; let dy = es.segs[i + 3] - es.segs[i + 1];
+        if es.segs[i] == es.segs[i] { l += sqrt(dx * dx + dy * dy); }
+        i += 4;
+    }
+    return l;
+}
+// How far along the segments: a point, and whether they go on.
+fn segs_along(es: const Es&, d0: f64) -> f64, f64 {
+    var d = max(0.0, d0);
+    var x = 0.0; var y = 0.0;
+    var i: i64 = 0;
+    while i + 3 < es.segs.len {
+        if es.segs[i] == es.segs[i] {
+            let dx = es.segs[i + 2] - es.segs[i]; let dy = es.segs[i + 3] - es.segs[i + 1];
+            let l = sqrt(dx * dx + dy * dy);
+            if l > 0.0 {
+                if d <= l { let t = d / l; return es.segs[i] + dx * t, es.segs[i + 1] + dy * t; }
+                d -= l;
+            }
+            x = es.segs[i + 2]; y = es.segs[i + 3];
+        }
+        i += 4;
+    }
+    return x, y;
+}
+fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
+    if n < 0 { return v_null(); }
+    layout_update(es);
+    es.svg_w = 300.0; es.svg_h = 150.0;
+    var p = es.nodes[n].parent;
+    while p >= 0 {
+        if es.nodes[p].ns == 1 && svg_is(es, p, "svg") {
+            var v: f64[4] = [0.0; 4];
+            if svg_four(es, p, "viewBox", v[..]) == 4 { es.svg_w = v[2]; es.svg_h = v[3]; }
+            else { let w, h, _r = svg_size(es, p); if w > 0.0 { es.svg_w = w; } if h > 0.0 { es.svg_h = h; } }
+            break;
+        }
+        p = es.nodes[p].parent;
+    }
+    es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    if what == 0 {
+        let r = svg_bbox(es, n, 0);
+        let o = array_new(es);
+        el_push(es, o, v_num(r.x)); el_push(es, o, v_num(r.y)); el_push(es, o, v_num(r.w)); el_push(es, o, v_num(r.h));
+        return v_obj(o);
+    }
+    let from = es.cv_num.len;
+    // in finer units, for curves
+    let fine = 16.0;
+    if what < 3 { es.pm = [fine, 0.0, 0.0, fine, 0.0, 0.0]; }
+    svg_outline(es, n);
+    if what < 3 {
+        cv_flatten(es, from, es.cv_num.len - from, false);
+        es.cv_num.resize(from);
+        if what == 1 { return v_num(segs_length(es) / fine); }
+        let x, y = segs_along(es, a * fine);
+        let o = array_new(es);
+        el_push(es, o, v_num(x / fine)); el_push(es, o, v_num(y / fine));
+        return v_obj(o);
+    }
+    let st = es.nodes[n].style;
+    var even = st >= 0 && s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd");
+    if what == 4 && st >= 0 {
+        let q = es.cv_num.len;
+        if svg_pen(es, st) {
+            let dn = es.cv_num.len - q - 10;
+            cv_flatten(es, from, q - from, false);
+            es.cv_out.clear();
+            cv_stroke_path(es, q, -1, q + 10, dn);
+            es.cv_num.resize(q);
+            es.cv_num.append(es.cv_out[..]);
+            cv_flatten(es, q, es.cv_num.len - q, true);
+        }
+        even = false;
+    } else { cv_flatten(es, from, es.cv_num.len - from, true); }
+    es.cv_num.resize(from);
+    var wind: i64 = 0;
+    var i: i64 = 0;
+    while i + 3 < es.segs.len {
+        let x0 = es.segs[i]; let y0 = es.segs[i + 1]; let x1 = es.segs[i + 2]; let y1 = es.segs[i + 3];
+        if (y0 <= b) != (y1 <= b) {
+            let x = x0 + (b - y0) * (x1 - x0) / (y1 - y0);
+            if x > a { if y1 > y0 { wind += 1; } else { wind -= 1; } }
+        }
+        i += 4;
+    }
+    if even { return v_bool(wind % 2 != 0); }
+    return v_bool(wind != 0);
 }

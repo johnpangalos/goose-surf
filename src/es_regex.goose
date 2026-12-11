@@ -40,6 +40,7 @@ const RP_STRIDE: i64 = 6;
 
 root struct RParse {
     lst: i64[>..] = [],
+    vs: i64[>..] = [],   // the ranges of classes being read
     pat: u16[>..] = [],
     pos: i64 = 0,
     ncap: i64 = 1,
@@ -466,8 +467,166 @@ fn rp_class_escape(rp: RParse&, c: i64, r: i64[>..]&) -> bool {
     return false;
 }
 
+// Sets of characters, for classes with the v flag: ranges in order, apart.
+fn vs_tidy(r: i64[>..]&) {
+    var i: i64 = 2;
+    while i < r.len {
+        let lo = r[i];
+        let hi = r[i + 1];
+        var j = i - 2;
+        while j >= 0 && r[j] > lo { r[j + 2] = r[j]; r[j + 3] = r[j + 1]; j -= 2; }
+        r[j + 2] = lo; r[j + 3] = hi;
+        i += 2;
+    }
+    var n: i64 = 0;
+    i = 0;
+    while i < r.len {
+        if n > 0 && r[i] <= r[n - 1] + 1 { if r[i + 1] > r[n - 1] { r[n - 1] = r[i + 1]; } }
+        else { r[n] = r[i]; r[n + 1] = r[i + 1]; n += 2; }
+        i += 2;
+    }
+    r.resize(n, 0);
+}
+fn vs_not(a: i64[>..]&, r: i64[>..]&) {
+    vs_tidy(a);
+    var at: i64 = 0;
+    var i: i64 = 0;
+    while i < a.len {
+        if a[i] > at { r.push(at); r.push(a[i] - 1); }
+        at = a[i + 1] + 1;
+        i += 2;
+    }
+    if at <= 0x10FFFF { r.push(at); r.push(0x10FFFF); }
+}
+fn vs_and(a: i64[>..]&, b: i64[>..]&) {
+    vs_tidy(a); vs_tidy(b);
+    var r: i64[>..] = [];
+    var i: i64 = 0;
+    var j: i64 = 0;
+    while i < a.len && j < b.len {
+        let lo = max(a[i], b[j]);
+        let hi = min(a[i + 1], b[j + 1]);
+        if lo <= hi { r.push(lo); r.push(hi); }
+        if a[i + 1] < b[j + 1] { i += 2; } else { j += 2; }
+    }
+    a.clear();
+    for x in r { a.push(x); }
+}
+// Is c one that stands for nothing by itself in such a class?
+fn vs_syntax(c: i64) -> bool { return c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '/' || c == '-' || c == '|'; }
+fn vs_double(c: i64) -> bool { return c == '&' || c == '!' || c == '#' || c == '$' || c == '%' || c == '*' || c == '+' || c == ',' || c == '.' || c == ':' || c == ';' || c == '<' || c == '=' || c == '>' || c == '?' || c == '@' || c == '^' || c == '`' || c == '~'; }
+fn vs_char(rp: RParse&) -> i64 {
+    let c = rp_peek(rp);
+    if c == 92 {
+        rp.pos += 1;
+        let d = rp_peek(rp);
+        if d == 45 || (vs_double(d) && d != '$' && d != '^') { rp.pos += 1; return d; }
+        return rp_char_escape(rp, true);
+    }
+    if vs_syntax(c) || (vs_double(c) && rp_at(rp, rp.pos + 1) == c) { rp_err(rp, "Invalid character in character class"); return -1; }
+    rp.pos += 1;
+    if c >= 0xD800 && c < 0xDC00 && rp_peek(rp) >= 0xDC00 && rp_peek(rp) < 0xE000 {
+        let lo = rp_peek(rp);
+        rp.pos += 1;
+        return ((c - 0xD800) << 10) + (lo - 0xDC00) + 0x10000;
+    }
+    return c;
+}
+// The set from mark on, without or only with what is in the one from m2 on.
+fn vs_combine(rp: RParse&, mark: i64, m2: i64, without: bool) {
+    var a: i64[>..] = [];
+    var b: i64[>..] = [];
+    for i in mark..m2 { a.push(rp.vs[i]); }
+    for i in m2..rp.vs.len { b.push(rp.vs[i]); }
+    if without { var nb: i64[>..] = []; vs_not(b, nb); vs_and(a, nb); } else { vs_and(a, b); }
+    rp.vs.resize(mark, 0);
+    for x in a { rp.vs.push(x); }
+}
+fn vs_flip(rp: RParse&, mark: i64) {
+    var a: i64[>..] = [];
+    var r: i64[>..] = [];
+    for i in mark..rp.vs.len { a.push(rp.vs[i]); }
+    vs_not(a, r);
+    rp.vs.resize(mark, 0);
+    for x in r { rp.vs.push(x); }
+}
+fn vs_escape(rp: RParse&, d: i64) -> bool {
+    var r: i64[>..] = [];
+    if !rp_class_escape(rp, d, r) { return false; }
+    for x in r { rp.vs.push(x); }
+    return true;
+}
+// One thing in a class: whether it was a single character.
+recursive fn vs_operand(rp: RParse&) -> bool {
+    let c = rp_peek(rp);
+    if c == '[' { rp.pos += 1; vs_set(rp); return false; }
+    if c == 92 {
+        let d = rp_at(rp, rp.pos + 1);
+        if d == 'q' && rp_at(rp, rp.pos + 2) == '{' {
+            rp.pos += 3;
+            while !rp.err && rp_peek(rp) != '}' {
+                if rp_peek(rp) < 0 { rp_err(rp, "Invalid escape"); return false; }
+                if rp_peek(rp) == '|' { rp.pos += 1; continue; }
+                let x = vs_char(rp);
+                if rp_peek(rp) == '}' || rp_peek(rp) == '|' { rp.vs.push(x); rp.vs.push(x); }
+                else { while rp_peek(rp) >= 0 && rp_peek(rp) != '}' && rp_peek(rp) != '|' { let _y = vs_char(rp); if rp.err { return false; } } }
+            }
+            rp.pos += 1;
+            return false;
+        }
+        rp.pos += 1;
+        if vs_escape(rp, d) { return false; }
+        rp.pos -= 1;
+    }
+    let x = vs_char(rp);
+    rp.vs.push(x); rp.vs.push(x);
+    return true;
+}
+// A class, after its opening bracket: its ranges go on rp.vs.
+recursive fn vs_set(rp: RParse&) {
+    var neg = false;
+    if rp_peek(rp) == 94 { neg = true; rp.pos += 1; }
+    let mark = rp.vs.len;
+    var first = true;
+    var op: i64 = 0;   // '&' or '-' once one was seen; 1 for a union
+    while !rp.err {
+        let c = rp_peek(rp);
+        if c < 0 { rp_err(rp, "Unterminated character class"); return; }
+        if c == 93 { rp.pos += 1; break; }
+        if !first && (c == '&' || c == '-') && rp_at(rp, rp.pos + 1) == c {
+            if op != 0 && op != c { rp_err(rp, "Invalid set operation in character class"); return; }
+            op = c;
+            rp.pos += 2;
+            if rp_peek(rp) == '&' { rp_err(rp, "Invalid character in character class"); return; }
+            let m2 = rp.vs.len;
+            let _one = vs_operand(rp);
+            vs_combine(rp, mark, m2, c == '-');
+            continue;
+        }
+        if op == '&' || op == '-' { rp_err(rp, "Invalid set operation in character class"); return; }
+        if !first { op = 1; }
+        let one = vs_operand(rp);
+        if one && rp_peek(rp) == '-' && rp_at(rp, rp.pos + 1) != '-' {
+            rp.pos += 1;
+            let hi = vs_char(rp);
+            let at = rp.vs.len - 1;
+            if hi < rp.vs[at] { rp_err(rp, "Range out of order in character class"); return; }
+            rp.vs[at] = hi;
+            op = 1;
+        }
+        first = false;
+    }
+    if neg { vs_flip(rp, mark); }
+}
+
 fn rp_class(es: Es&, rp: RParse&) -> i64 {
     rp.pos += 1;
+    if (rp.flags & RE_VSETS) != 0 {
+        rp.vs.clear();
+        vs_set(rp);
+        let at = re_list(es, rp.vs[..]);
+        return re_node(es, RN_CLASS, at, rp.vs.len / 2, 0, 0);
+    }
     var neg: i64 = 0;
     if rp_peek(rp) == 94 { neg = 1; rp.pos += 1; }
     var r: i64[>..] = [];

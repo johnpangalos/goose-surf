@@ -23,7 +23,7 @@ const parseColor = (text, own) => {
     const h = t.length < 6 ? [...t.slice(1)].map(c => c + c) : t.slice(1).match(/../g), n = h.map(x => parseInt(x, 16));
     return [n[0], n[1], n[2], n.length > 3 ? n[3] / 255 : 1];
   }
-  if (/^[a-z]+$/.test(t)) { const c = $.colorName(t); return c < 0 ? SYSTEM_COLORS[t] || null : [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, 1]; }
+  if (/^[a-z]+$/.test(t)) { const c = $.colorName(t); return c < 0 ? systemColor(t) : [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, 1]; }
   const m = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(([^()]*)\)$/.exec(t);
   if (!m) return null;
   let name = m[1], body = m[2].trim(), space = '';
@@ -79,7 +79,7 @@ const parseColor = (text, own) => {
   if (round) { const h = hue(v[2]); if (h === null) return null; const c = Math.max(0, a), r = h * Math.PI / 180; a = c * Math.cos(r); b = c * Math.sin(r); } else { if (!plain(v[2])) return null; b = scaled(v[2], full); }
   return ok ? fromOklab(l, a, b, al) : fromLab(l, a, b, al);
 };
-const SYSTEM_COLORS = { accentcolor: [0, 117, 255, 1], accentcolortext: [255, 255, 255, 1], activetext: [255, 0, 0, 1], buttonborder: [0, 0, 0, 1], buttonface: [239, 239, 239, 1], buttontext: [0, 0, 0, 1], canvas: [255, 255, 255, 1], canvastext: [0, 0, 0, 1], field: [255, 255, 255, 1], fieldtext: [0, 0, 0, 1], graytext: [128, 128, 128, 1], highlight: [0, 120, 215, 1], highlighttext: [255, 255, 255, 1], linktext: [0, 0, 238, 1], mark: [255, 255, 0, 1], marktext: [0, 0, 0, 1], selecteditem: [0, 120, 215, 1], selecteditemtext: [255, 255, 255, 1], visitedtext: [85, 26, 139, 1] };
+const systemColor = (name, dark) => { const c = $.systemColor(name, !!dark); return c < 0 ? null : [(c >>> 24) & 255, (c >>> 16) & 255, (c >>> 8) & 255, 1]; };
 const alphaText = a => { const n = Math.round(a * 255), two = Math.round(n * 100 / 255) / 100; return String(Math.round(two * 255) === n ? two : Math.round(n * 1000 / 255) / 1000); };
 // As a canvas serializes it.
 const colorText = ([r, g, b, a]) => {

@@ -193,6 +193,50 @@ fn view_index(es: Es&, key: i64) -> i64 {
     if intern(es, n) == key { return 9007199254740991; }
     return -1;
 }
+// Forms, selects and documents have their parts as properties: what a node's
+// property is when it is one of those, and whether it is.
+const NODE_FORM: i64 = 1;
+const NODE_SELECT: i64 = 2;
+const NODE_DOC: i64 = 3;
+fn node_hook(es: Es&, o: i64, name: const u8[:]) -> Val {
+    let r = node_realm(es, es.objs[o].a);
+    let h = es.realms[r].hooks;
+    if h < 0 { return v_undef(); }
+    let p = own_prop(es, h, atom(es, name));
+    if p < 0 { return v_undef(); }
+    return es.props[p].v;
+}
+fn node_could(es: Es&, o: i64, key: i64) -> bool {
+    if key_is_sym(key) { return false; }
+    if str_index(es, key) >= 0 { return es.objs[o].b != NODE_DOC; }
+    return es.objs[o].b != NODE_SELECT && es.names_used.contains(key);
+}
+recursive fn node_named(es: Es&, o: i64, key: i64) -> Val, bool, bool {
+    if !node_could(es, o, key) { return v_undef(), false, true; }
+    let f = node_hook(es, o, "named");
+    if f.k != VK_OBJ { return v_undef(), false, true; }
+    let v, ok = call2(es, f, v_undef(), v_obj(o), v_str(key));
+    return v, !ok || v.k != VK_UNDEF, ok;
+}
+recursive fn node_named_set(es: Es&, o: i64, key: i64, v: Val) -> bool, bool {
+    if !node_could(es, o, key) { return false, true; }
+    if es.objs[o].b == NODE_SELECT {
+        let f = node_hook(es, o, "namedSet");
+        if f.k != VK_OBJ { return false, true; }
+        let _r, ok = call3(es, f, v_undef(), v_obj(o), v_str(key), v);
+        return true, ok;
+    }
+    let _v, has, ok = node_named(es, o, key);
+    if has { es.set_failed = true; }
+    return has, ok;
+}
+recursive fn node_names(es: Es&, o: i64, enum_only: bool) {
+    let f = node_hook(es, o, "namedKeys");
+    if f.k != VK_OBJ { return; }
+    let l, ok = call2(es, f, v_undef(), v_obj(o), v_bool(enum_only));
+    if !ok || l.k != VK_OBJ { return; }
+    for i in es.objs[l.r].el_len { let k = el_get(es, l.r, i); let a = intern(es, k.r); es.ktmp.push(a); }
+}
 // Property hooks of views: value, handled?, no exception?
 fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key_is_sym(key) { return v_undef(), false, true; }

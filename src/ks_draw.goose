@@ -2,6 +2,7 @@
 // masks, shapes that clip, filters, and whatever is painted as a group.
 import ks_canvas;
 import ks_svg;
+import ks_color;
 
 // A gradient: k 0 linear, 1 radial, 2 conic. A linear one is at
 // (u - x) * dx + (v - y) * dy; a radial one has radii dx and dy, a conic one
@@ -354,12 +355,7 @@ fn str_unit(es: const Es&, t: VTok, u: const u8[:]) -> bool {
     for c, i in u { if ascii_lower(es.units[t.hi - u.len + i] as i64) != c as i64 { return false; } }
     return true;
 }
-fn stop_color(es: Es&, st: i64, t: VTok) -> i64 {
-    if t.t == VT_IDENT && t.s == W_CURRENTCOLOR { return s_color_own(es, st); }
-    if t.t != VT_IDENT && t.t != VT_HASH && t.t != VT_FUNC { return -1; }
-    if t.t == VT_FUNC && css_is_math(es, t.s) { return -1; }
-    return css_color(es, t);
-}
+fn stop_color(es: Es&, st: i64, t: VTok) -> i64 { return s_color_tok(es, st, t); }
 // The gradient of a function token over w x h device pixels; stops in es.gstops.
 fn grad_parse(es: Es&, t: VTok, w: f64, h: f64, st: i64) -> Grad {
     let z = es.p_s;

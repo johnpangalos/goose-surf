@@ -79,6 +79,8 @@ const activationTarget = n => {
   }
   return null;
 };
+const FORWARDED = ['pointerId', 'pointerType', 'isPrimary', 'clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons', 'altKey', 'ctrlKey', 'metaKey', 'shiftKey'];
+const isInteractive = n => { const t = $.name(n); return ['button', 'details', 'embed', 'iframe', 'label', 'select', 'textarea'].includes(t) || (t === 'input' && n.type !== 'hidden') || (t === 'a' && $.attr(n, 'href') !== null) || ((t === 'audio' || t === 'video') && $.attr(n, 'controls') !== null) || ((t === 'img' || t === 'object') && $.attr(n, 'usemap') !== null); };
 const toggleInput = n => { fireSimple(n, 'input', true); fireSimple(n, 'change', true); };
 K.click = (target, ev, trusted) => {
   const send = () => (trusted ? fire(target, ev) : dispatch(target, ev));
@@ -117,10 +119,10 @@ K.click = (target, ev, trusted) => {
     case 'label': {
       const c = a.control;
       if (!c || c === target || $.contains(c, target)) return true;
-      for (let n = target; n && n !== a; n = $.parent(n)) if (['input', 'button', 'select', 'textarea', 'a'].includes($.name(n))) return true;
+      for (let n = target; n && n !== a; n = $.parent(n)) if (isInteractive(n)) return true;
       if ($.disabled(c)) return true;
       if (trusted) K.focus(c);
-      K.click(c, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: ev.detail }), trusted);
+      K.click(c, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: ev.detail, ...FORWARDED.reduce((o, k) => ({ ...o, [k]: ev[k] }), {}) }), trusted);
       return true;
     }
     case 'summary': { const d = $.parent(a); if (d && $.name(d) === 'details' && $.kids(d, true).find(c => $.name(c) === 'summary') === a) { d.open = !d.open; fire(d, new Event('toggle')); } return true; }
@@ -197,7 +199,7 @@ K.requestSubmit = (form, btn) => {
   if (form[SUBMITTING]) return;
   hide(form, SUBMITTING, true);
   try {
-    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null) && !form.checkValidity()) { const bad = form.elements.find ? [...form.elements].find(c => c.willValidate && c.validity && !c.validity.valid) : null; if (bad) K.focus(bad); return; }
+    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = formControls(form).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
     if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn })) && $.connected(form)) K.submitForm(form, btn);
   } finally { hide(form, SUBMITTING, false); }
 };
@@ -205,14 +207,14 @@ const SUBMITTING = $.symbol('submitting');
 const implicitSubmit = n => {
   const f = formOf(n);
   if (!f) return;
-  const all = [...f.elements];
+  const all = formControls(f);
   const b = all.find(c => c.type === 'submit' || c.type === 'image');
   if (b) { if (!$.disabled(b)) K.click(b, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true); return; }
   if (all.filter(c => $.name(c) === 'input' && TYPED.includes(c.type)).length <= 1) K.requestSubmit(f, null);
 };
 
 // ----------------------------------------------------------- text editing
-const editRange = n => { const len = n.value.length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: len, end: len, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
+const editRange = n => { const len = n.value.length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
 const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = $.attr(n, 'contenteditable'); if (v === 'false') break; if (v !== null) h = n; } return h; };
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
 // Replace [s, e) of a control with text, with beforeinput and input events.
@@ -221,7 +223,7 @@ const editControl = (n, s, e, text, inputType, data) => {
   if (!fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (inputType === 'insertText' && !fire(n, new TextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data }))) return false;
   const v = n.value;
-  const mx = parseInt($.attr(n, 'maxlength'));
+  const mx = $.name(n) === 'textarea' || TEXTY.includes(n.type) || n.type === 'email' ? n.maxLength : -1;
   if (text && mx >= 0) text = text.slice(0, Math.max(0, mx - (v.length - (e - s))));
   if ($.name(n) === 'input') text = text.replace(/[\r\n]+/g, '');
   $.setValue(n, v.slice(0, s) + text + v.slice(e));
@@ -331,6 +333,8 @@ const defaultKey = p => {
   const page = { PageDown: G.innerHeight * 0.875, PageUp: -G.innerHeight * 0.875, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k];
   if (page && !(n && (isEditable(n) || richHost(n)))) K.scroll(document, G.scrollX, G.scrollY + page);
 };
+// The element a space went down on.
+let spaced = null;
 K.key = p => {
   const init = keyInit(p);
   if (p.type === 'char') { if (p.text) charKey(p, p.text); return; }
@@ -338,10 +342,12 @@ K.key = p => {
     const t = keyTarget();
     const ok = fire(t, new KeyboardEvent('keyup', init));
     const n = $.focus();
-    if (ok && p.key === ' ' && n && ($.name(n) === 'button' || $.name(n) === 'summary' || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true);
+    if (ok && p.key === ' ' && n && spaced === n && ($.name(n) === 'button' || $.name(n) === 'summary' || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true);
     return;
   }
+  if (p.key === ' ') spaced = null;
   if (!fire(keyTarget(), new KeyboardEvent('keydown', init))) return;
+  if (p.key === ' ') spaced = $.focus();
   if (p.text && !(p.modifiers & 2 && p.text !== '\r')) charKey(p, p.text);
   else defaultKey(p);
   for (const c of p.commands || []) if (lc(c).replace(':', '') === 'selectall') selectAll($.focus());

@@ -71,13 +71,58 @@ const mixColor = (a, b, p) => {
 // The transform list that does nothing but matches t's functions.
 const stillness = t => t.replace(/([a-z0-9]+)\(([^)]*)\)/gi, (m, f, args) => { let i = 0; return f + '(' + args.replace(NUMBER, () => { const k = i++; return /^scale/i.test(f) ? '1' : /^matrix$/i.test(f) ? (k === 0 || k === 3 ? '1' : '0') : '0'; }) + ')'; });
 const lengthParts = t => { const m = /^(-?[\d.]+)(px|%)$/.exec(t); if (m) return m[2] === 'px' ? [+m[1], 0] : [0, +m[1]]; const c = /^calc\((-?[\d.]+)% \+ (-?[\d.]+)px\)$/.exec(t); return c ? [+c[2], +c[1]] : null; };
+// Filter functions pair up; what one list lacks is the other's doing nothing.
+const FILTER_REST = { brightness: '1', contrast: '1', saturate: '1', opacity: '1', grayscale: '0', sepia: '0', invert: '0', 'hue-rotate': '0deg', blur: '0px', 'drop-shadow': 'rgba(0, 0, 0, 0) 0px 0px 0px' };
+const filterList = t => {
+  if (t === 'none') return [];
+  const out = [];
+  for (const m of t.matchAll(/([a-z-]+)\(((?:[^()]|\([^()]*\))*)\)/gi)) {
+    const f = lc(m[1]);
+    if (!(f in FILTER_REST)) return null;
+    let v = m[2].trim() || (/^(?:brightness|contrast|saturate|opacity|grayscale|sepia|invert)$/.test(f) ? '1' : FILTER_REST[f]);
+    const pc = /^(-?[\d.]+)%$/.exec(v);
+    if (pc) v = str(+pc[1] / 100);
+    const ang = /^(-?[\d.e-]+)(deg|rad|turn|grad)$/.exec(v);
+    if (ang) v = str(+ang[1] * { deg: 1, rad: 180 / Math.PI, turn: 360, grad: 0.9 }[ang[2]]) + 'deg';
+    if (f === 'hue-rotate' && v === '0') v = '0deg';
+    if (f === 'drop-shadow') {
+      const c = /rgba?\([^)]*\)/.exec(v), n = v.replace(/rgba?\([^)]*\)/, '').match(NUMBER) || [];
+      v = `${c ? c[0] : 'rgb(0, 0, 0)'} ${n[0] || 0}px ${n[1] || 0}px ${n[2] || 0}px`;
+    }
+    out.push([f, v]);
+  }
+  return out;
+};
+const mixFilter = (a, b, p) => {
+  const x = filterList(a), y = filterList(b);
+  if (!x || !y) return null;
+  const n = Math.max(x.length, y.length), out = [];
+  for (let i = 0; i < n; i++) {
+    const f = (x[i] || y[i])[0];
+    if (x[i] && y[i] && x[i][0] !== y[i][0]) return null;
+    const u = x[i] ? x[i][1] : FILTER_REST[f], v = y[i] ? y[i][1] : FILTER_REST[f];
+    let t;
+    if (f === 'drop-shadow') {
+      const cu = /rgba?\([^)]*\)/.exec(u)[0], cv = /rgba?\([^)]*\)/.exec(v)[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
+      t = mixColor(rgba(cu), rgba(cv), p) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
+    } else {
+      let q = parseFloat(u) + (parseFloat(v) - parseFloat(u)) * p;
+      if (f !== 'hue-rotate') q = Math.max(0, q);
+      if (/^(?:opacity|grayscale|sepia|invert)$/.test(f)) q = Math.min(1, q);
+      t = round(q, 6) + (f === 'hue-rotate' ? 'deg' : f === 'blur' ? 'px' : '');
+    }
+    out.push(`${f}(${t})`);
+  }
+  return out.length ? out.join(' ') : 'none';
+};
 // Text between a and b at p, or null when the two do not mix.
 const mix = (prop, a, b, p) => {
   if (a === b) return a;
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
-  if (prop === 'transform' || prop === 'filter') {
+  if (prop === 'filter' || prop === 'backdrop-filter') return mixFilter(a, b, p);
+  if (prop === 'transform') {
     if (a === 'none') a = stillness(b);
     else if (b === 'none') b = stillness(a);
   }

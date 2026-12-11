@@ -755,7 +755,9 @@ const attrChanged = (el, n, old, v, ns) => {
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (!ns) {
-    if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
+    if (t === 'input' && n === 'type') K.typeChanged(el, old, v);
+    else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
+    else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
@@ -928,7 +930,7 @@ class HTMLElement extends Element {
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; while (p) { if ($.name(p) === 'body' || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
   get offsetTop() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
   get offsetLeft() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
-  click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0 }), true); }
+  click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0 }), false); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }
   showPopover() { this.setAttribute('popover-open', ''); } hidePopover() { this.removeAttribute('popover-open'); }
@@ -961,16 +963,9 @@ for (const p of ['ariaChecked', 'ariaExpanded', 'ariaLabel', 'role']) { const d 
 class SVGElement extends Element {
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  get className() { return cached(this, 'className', () => { const el = this; return { get baseVal() { return $.attr(el, 'class') || ''; }, set baseVal(v) { el.setAttribute('class', v); }, get animVal() { return $.attr(el, 'class') || ''; }, toString() { return this.baseVal; } }; }); }
-  set className(v) {}
-  get ownerSVGElement() { let p = this.parentElement; while (p && $.name(p) !== 'svg') p = p.parentElement; return p; }
-  get tabIndex() { return -1; }
   focus() { K.focus(this); } blur() {}
-  getBBox() { const r = this.getBoundingClientRect(); return new DOMRect(0, 0, r.width, r.height); }
 }
 tag(SVGElement, 'SVGElement');
-tag(class SVGSVGElement extends SVGElement {}, 'SVGSVGElement');
-tag(class SVGGraphicsElement extends SVGElement {}, 'SVGGraphicsElement');
 
 class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
