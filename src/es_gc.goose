@@ -1,10 +1,10 @@
 // The event driver calls this collector only between top-level commands.
 // A native function can hold unregistered object and property indices until
 // it returns. Never collect inside a call, a dialog or a microtask checkpoint.
-import es_core;
+import es_vm;
 
 fn gc_budget(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len;
+    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
     es.gc_next = used + max(16384, used / 4);
 }
 fn gc_init(es: Es&) {
@@ -20,12 +20,23 @@ fn gc_mark(es: Es&, id: i64) {
 fn gc_val(es: Es&, v: Val) {
     if v.k == VK_OBJ { gc_mark(es, v.r); }
 }
+// Environments and closures form a graph. Visiting every lexical value as
+// a root would pin the entire graph even after the last closure dies.
+fn gc_scope(es: Es&, env: i64) {
+    var id = env;
+    while id >= 0 && es.gc_env[id] < 0 {
+        es.gc_env[id] = 0;
+        let e = es.envs[id];
+        for i in e.len { gc_val(es, es.env_vals[e.start + i]); }
+        id = e.parent;
+    }
+}
 fn gc_roots(es: Es&) {
     // Conservatively retain the builtins, native wrappers and specialized
     // records. Side tables can own these independently of JS reachability.
     for i in es.objs.len {
         let cls = es.objs[i].cls;
-        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY) { gc_mark(es, i); }
+        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
     for i in es.realms.len {
@@ -34,13 +45,19 @@ fn gc_roots(es: Es&) {
     }
     gc_mark(es, es.global); gc_mark(es, es.basics);
     gc_val(es, es.exc);
-    for i in es.env_vals.len { gc_val(es, es.env_vals[i]); }
+    for i in es.envs.len {
+        if es.envs[i].global_key >= 0 { gc_scope(es, i); }
+    }
     for i in es.consts.len { gc_val(es, es.consts[i]); }
     for i in es.handles.len { gc_val(es, es.handles[i]); }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
-    for i in es.saved_stack.len { gc_val(es, es.saved_stack[i]); }
     for i in es.susp.len {
         let s = es.susp[i];
+        if s.state == GEN_DONE { continue; }
+        gc_mark(es, s.frame.fobj);
+        gc_scope(es, s.frame.env); gc_scope(es, s.frame.entry_env);
+        for j in s.h_len { gc_scope(es, es.saved_handlers[s.h_start + j].env); }
+        for j in s.stack_len { gc_val(es, es.saved_stack[s.stack_start + j]); }
         gc_val(es, s.frame.thisv); gc_val(es, s.frame.newtarget); gc_val(es, s.ret);
         gc_mark(es, s.frame.gen); gc_mark(es, s.promise); gc_mark(es, s.queue_first);
     }
@@ -68,11 +85,14 @@ fn gc_roots(es: Es&) {
 fn gc_trace(es: Es&) {
     es.gc_live.resize(0);
     es.gc_live.resize(es.objs.len, false);
+    es.gc_env.resize(0);
+    es.gc_env.resize(es.envs.len, -1);
     gc_roots(es);
     while es.gc_work.len > 0 {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
+        if o.cls == OC_FUNC { gc_scope(es, o.b); }
         gc_mark(es, o.proto); gc_val(es, o.pv);
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
@@ -88,6 +108,45 @@ fn gc_trace(es: Es&) {
                 gc_mark(es, pair.getter); gc_mark(es, pair.setter);
             }
             p = item.next;
+        }
+    }
+}
+// Parents precede children, so each parent already has a new index when
+// its child moves. Only live closures and suspended frames need rewriting.
+fn gc_scopes(es: Es&) {
+    var n: i64 = 0;
+    var at: i64 = 0;
+    for i in es.envs.len {
+        if es.gc_env[i] < 0 { continue; }
+        var e = es.envs[i];
+        es.gc_env[i] = n;
+        if e.parent >= 0 { e.parent = es.gc_env[e.parent]; }
+        if e.start != at {
+            for j in e.len { es.env_vals[at+j] = es.env_vals[e.start+j]; }
+            if e.global_key >= 0 { es.global_lex.update(e.global_key, at) { it = at; }; }
+            e.start = at;
+        }
+        es.envs[n] = e;
+        at += e.len;
+        n += 1;
+    }
+    es.envs.resize(n);
+    es.env_vals.resize(at);
+    for i in es.objs.len {
+        let o = es.objs[i];
+        if es.gc_live[i] && o.cls == OC_FUNC && o.b >= 0 && es.gc_env[o.b] != o.b {
+            es.objs[i].b = es.gc_env[o.b];
+        }
+    }
+    for i in es.susp.len {
+        let s = es.susp[i];
+        if s.state == GEN_DONE { continue; }
+        if s.frame.env >= 0 { es.susp[i].frame.env = es.gc_env[s.frame.env]; }
+        if s.frame.entry_env >= 0 { es.susp[i].frame.entry_env = es.gc_env[s.frame.entry_env]; }
+        for j in s.h_len {
+            let at_h = s.h_start + j;
+            let env = es.saved_handlers[at_h].env;
+            if env >= 0 { es.saved_handlers[at_h].env = es.gc_env[env]; }
         }
     }
 }
@@ -152,7 +211,7 @@ fn gc_sweep(es: Es&) {
     es.els.resize(n);
 }
 fn gc_idle(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len;
+    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
     if used < es.gc_next { return; }
     // A single large initial load often accounts for the entire lifetime
     // of a page. Wait for another allocation burst before paying to compact
@@ -165,6 +224,7 @@ fn gc_idle(es: Es&) {
     es.gc_started = true;
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_insts.len > 0 { return; }
     gc_trace(es);
+    gc_scopes(es);
     gc_sweep(es);
     gc_budget(es);
 }

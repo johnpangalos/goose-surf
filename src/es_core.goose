@@ -122,7 +122,7 @@ struct Room { lo0: i64, lo: i64, hi: i64, hi0: i64 }
 
 struct Sym { desc: i64 = -1, registered: bool = false }
 
-struct Env { parent: i64, start: i64, len: i64 }
+struct Env { parent: i64, start: i64, len: i64, global_key: i64 = -1 }
 
 // Bytecode offsets relative to the function, never pointers into an arena.
 struct Reduction {
@@ -494,6 +494,7 @@ root struct Es {
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
     gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
+    gc_env: i64[>..] = [],
     gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],

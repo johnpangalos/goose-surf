@@ -2123,6 +2123,9 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 else if !es.global_lex.contains(lk) {
                     let slot = es.env_vals.len;
                     es.env_vals.push(v);
+                    // Global slots share the lexical arena. Give them a root
+                    // record so compaction can update the global index.
+                    es.envs.push(Env { parent: -1, start: slot, len: 1, global_key: lk });
                     es.global_lex.insert(lk, slot);
                 }
             },

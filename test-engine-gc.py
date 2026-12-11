@@ -9,7 +9,23 @@ import time
 root = Path(__file__).resolve().parent
 engine = sys.argv[1] if len(sys.argv) > 1 else root / 'out/ks-engine'
 setup = """
+let stable = {value: 20};
 (() => {
+  // Put an unreachable environment before every retained scope, forcing
+  // both the frame and the catch handler to move on the next collection.
+  const make = x => () => x;
+  for (let i=0; i<150; i++) make(i);
+  const saved = make({value: 22});
+  window.resume = (function*() {
+    try { yield 'paused'; } catch (e) { yield stable.value + saved().value + e; }
+  })();
+  resume.next();
+  window.after = async () => {
+    const local = {n:12};
+    await new Promise(resolve => window.finish = resolve);
+    window.answer = local.n + saved().value;
+  };
+  after();
   const cyclic = {value: 42, a:1, b:2, c:3, d:4, e:5, f:6, g:7};
   delete cyclic.d;
   cyclic.self = cyclic;
@@ -73,6 +89,28 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         if i % 10 == 9:
             samples.append(rss_kib(page))
     elapsed = time.monotonic() - start
+    scopes = []
+    for i in range(40):
+        result = exchange(page, t='cdp', id=100+i, method='Runtime.evaluate',
+                          params={'expression':'''(() => {
+                            let s=0;
+                            for (let i=0; i<2000; i++) {
+                              const f = (x => () => x)({x:i});
+                              s += f().x;
+                            }
+                            return s;
+                          })()''', 'returnByValue':True})
+        assert result['value'] == 1999000, result
+        if i % 10 == 9:
+            scopes.append(rss_kib(page))
+    exchange(page, t='cdp', id=141, method='Runtime.evaluate',
+             params={'expression':'finish()','returnByValue':True})
+    resumed = exchange(page, t='cdp', id=142, method='Runtime.evaluate',
+                       params={'expression':'[resume.throw(7).value,answer]','returnByValue':True})
+    assert resumed['value'] == [49,34], resumed
+    print('80,000 temporary closures, RSS (KiB) every ten batches', scopes)
+    if len(sys.argv) == 1:
+        assert max(scopes) - min(scopes) < 8 * 1024, 'closure environments kept growing'
     check = exchange(page, t='cdp', id=62, method='Runtime.evaluate',
                      params={'expression':'check()', 'returnByValue':True})
     assert check['value'] == [42, False, 2, 'value,a,b,c,e,f,g,self', 'mapped', 25, 38, 'preserved'], check
