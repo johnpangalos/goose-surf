@@ -178,7 +178,7 @@ class Document extends Node {
   getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Document'"); return byTagNS(this, ns, n); }
   getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Document'"); return byClass(this, n); }
   createElement(n, o) {
-    need(1, arguments, "'createElement' on 'Document'");
+    if (n === undefined) needCount(1, $.argumentCount(), "'createElement' on 'Document'");
     n = str(n);
     if (o === undefined && this === G.document && !K.mainXML && !customs.size) {
       const element = $.tryElement(n);

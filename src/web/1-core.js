@@ -34,11 +34,12 @@ const getters = (proto, map) => {
 };
 const hide = (o, k, v) => { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); return v; };
 const str = v => (typeof v === 'string' ? v : typeof v === 'symbol' ? `${v}` : String(v));
-const lc = s => str(s).replace(/[A-Z]+/g, x => x.toLowerCase());
+const lc = s => $.asciiLower(str(s));
 const uc = s => s.replace(/[a-z]+/g, x => x.toUpperCase());
 const illegal = () => { throw new TypeError('Illegal constructor'); };
 // Checks for arguments a caller left out.
-const need = (n, args, what) => { if (args.length < n) throw new TypeError(`Failed to execute ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`); };
+const needCount = (n, count, what) => { if (count < n) throw new TypeError(`Failed to execute ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${count} present.`); };
+const need = (n, args, what) => { if (args.length < n) needCount(n, args.length, what); };
 const toLong = v => { v = Number(v); return Number.isFinite(v) ? v | 0 : 0; };
 const toULong = v => { v = Number(v); return Number.isFinite(v) ? v >>> 0 : 0; };
 

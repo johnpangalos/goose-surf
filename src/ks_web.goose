@@ -282,6 +282,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setData", 1411);
     web_fn(es, o, "insert", 1412);
     web_fn(es, o, "tryAppend", 1579);
+    web_fn(es, o, "argumentCount", 1584);
+    web_fn(es, o, "asciiLower", 1585);
+    web_fn(es, o, "validAttrName", 1586);
     web_fn(es, o, "tryElement", 1581);
     web_fn(es, o, "tryAppendMany", 1582);
     web_fn(es, o, "tryInitialText", 1583);
@@ -594,6 +597,30 @@ fn ordinary_tag(es: const Es&, name: i64) -> bool {
     }
     return true;
 }
+// DOM name folding is ASCII-only, including on strings with non-ASCII
+// code units. The common already-lowercase case needs no allocation.
+fn web_lower(es: Es&, id: i64) -> i64 {
+    let s = es.strs[id];
+    for i in s.len {
+        let c = es.units[s.start + i];
+        if c < 'A' || c > 'Z' { continue; }
+        let start = es.units.len;
+        for j in s.len {
+            let v = ascii_lower(es.units[s.start + j] as i64);
+            es.units.push(v as! u16);
+        }
+        return str_from_tail(es, start);
+    }
+    return id;
+}
+fn attr_name_valid(es: const Es&, id: i64) -> bool {
+    if es.strs[id].len == 0 { return false; }
+    for c in str_units(es, id) {
+        if c == 0 || c == 9 || c == 10 || c == 12 || c == 13 ||
+            c == ' ' || c == '/' || c == '=' || c == '>' { return false; }
+    }
+    return true;
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_text_size > 0 {
         for i in argc { text_escape(es, es.stack[ab+i]); }
@@ -613,6 +640,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         fonts_changed(es);
         return v_bool(true), true;
     }
+    // Called directly from a prelude method. The method frame already
+    // knows its actual arity, without allocating an arguments object.
+    if id == 1584 { return v_int(if es.fp > 0 { es.frames[es.fp - 1].argc } else { 0 }), true; }
+    if id == 1585 && a0.k == VK_STR { return v_str(web_lower(es, a0.r)), true; }
+    if id == 1586 { return v_bool(a0.k == VK_STR && attr_name_valid(es, a0.r)), true; }
     if id == 1581 {
         if a0.k != VK_STR || !ordinary_tag(es, a0.r) { return v_null(), true; }
         let name = intern(es, a0.r);

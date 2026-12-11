@@ -83,6 +83,37 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.domArguments = async ({ page }) => {
+  const values = await page.evaluate(() => {
+    const el = document.createElement('DiV');
+    const errors = [];
+    for (const f of [() => document.createElement(), () => el.setAttribute('id'),
+                     () => el.appendChild(), () => el.appendChild(undefined),
+                     () => el.setAttribute('a b', 'x')]) {
+      try { f(); } catch (e) { errors.push(e.name); }
+    }
+    el.setAttribute('DATA-Ä', undefined);
+    el.setAttribute('CLASS', 'old');
+    const node = el.getAttributeNode('class');
+    const observer = new MutationObserver(() => {});
+    observer.observe(el, { attributes:true, attributeOldValue:true });
+    el.className = 'new';
+    const calls = [];
+    customElements.define('x-attrs', class extends HTMLElement {
+      static get observedAttributes() { return ['id']; }
+      attributeChangedCallback(name, old, value) { calls.push([name, old, value]); }
+    });
+    const custom = document.createElement('x-attrs');
+    custom.setAttribute('ID', 'one');
+    return [errors, el.localName, document.createElement(undefined).localName,
+            el.getAttribute('data-Ä'), el.getAttribute('data-ä'), node.value,
+            observer.takeRecords().map(r => r.oldValue), calls];
+  });
+  assert.deepEqual(values, [
+    ['TypeError', 'TypeError', 'TypeError', 'TypeError', 'InvalidCharacterError'],
+    'div', 'undefined', 'undefined', null, 'new', ['old'], [['id', null, 'one']]
+  ]);
+};
 T.flowGeometry = async ({ page }) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0 } main { width: 200px; padding: 1px }

@@ -7,7 +7,7 @@ const attrNs = u => (u === null ? 0 : u === NS[0] ? 3 : nsIndex(u));
 const attrNsURI = i => (i === 0 ? null : i === 3 ? NS[0] : NS[i]);
 const nsArg = u => (u === null || u === undefined || u === '' ? null : str(u));
 const badChar = what => fail('InvalidCharacterError', what);
-const okAttrName = n => n !== '' && !/[\t\n\f\r \0\/=>]/.test(n);
+const okAttrName = $.validAttrName;
 const okElementName = n => (/^[A-Za-z]/.test(n) ? !/[\t\n\f\r \0\/>]/.test(n) : /^[:_\u0080-￿][A-Za-z0-9\-.:_\u0080-￿]*$/.test(n));
 const okPrefix = n => n !== '' && !/[\t\n\f\r \0\/>]/.test(n);
 // Validate and extract: [namespace, prefix, local name].
@@ -267,7 +267,7 @@ class Node extends EventTarget {
   lookupNamespaceURI(p) { need(1, arguments, "'lookupNamespaceURI' on 'Node'"); return locateNS(this, p === null || p === undefined || p === '' ? null : str(p)); }
   isDefaultNamespace(ns) { need(1, arguments, "'isDefaultNamespace' on 'Node'"); return locateNS(this, null) === nsArg(ns); }
   insertBefore(n, ref) { need(2, arguments, "'insertBefore' on 'Node'"); return insertNode(this, isNode(n, 'insertBefore'), isNodeOrNull(ref, 'insertBefore', 2)); }
-  appendChild(n) { need(1, arguments, "'appendChild' on 'Node'"); return insertNode(this, isNode(n, 'appendChild'), null); }
+  appendChild(n) { if (n === undefined) needCount(1, $.argumentCount(), "'appendChild' on 'Node'"); return insertNode(this, isNode(n, 'appendChild'), null); }
   replaceChild(n, old) { need(2, arguments, "'replaceChild' on 'Node'"); return replaceNode(this, isNode(n, 'replaceChild'), isNode(old, 'replaceChild', 2)); }
   removeChild(n) { need(1, arguments, "'removeChild' on 'Node'"); if ($.parent(isNode(n, 'removeChild')) !== this) fail('NotFoundError', "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node."); removeNode(n); return n; }
 }
@@ -694,11 +694,17 @@ class Element extends Node {
   getAttribute(n) { need(1, arguments, "'getAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)); }
   getAttributeNS(ns, n) { need(2, arguments, "'getAttributeNS' on 'Element'"); const x = findAttrNS(this, nsArg(ns), str(n)); return x ? x.value : null; }
   setAttribute(n, v) {
-    need(2, arguments, "'setAttribute' on 'Element'");
+    if (v === undefined) needCount(2, $.argumentCount(), "'setAttribute' on 'Element'");
     n = str(n);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
     v = str(v);
+    // These names have no element-specific insertion steps. Preserve
+    // attribute node identity, observer records and upgrade callbacks.
+    if ((n === 'class' || n === 'id') && !observers.length && !this[ATTRS] && !this[UP]) {
+      $.setAttr(this, n, v);
+      return;
+    }
     const old = $.attr(this, n);
     if (this[ATTRS] && old !== null) { const x = findAttr(this, n); if (x.i) { putAttr(this, x, v); return; } }
     $.setAttr(this, n, v);
