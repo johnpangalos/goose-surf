@@ -411,7 +411,7 @@ const finish = (el, p, v, pe) => {
     case 'transform-origin': case 'perspective-origin': {
       const m = CSSP.splitTop(v);
       if (m.length < 2 || !v.includes('%') || pe) return v;
-      const box = $.metrics(el);
+      const box = $.metrics(el).map(x => x / $.zoom(el));
       return m.map((x, i) => { if (i > 1 || !x.includes('%')) return x; const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(x); return CSSV.numText((parseFloat(c ? c[1] : x) * box[i]) / 100 + (c ? (c[2] === '-' ? -c[3] : +c[3]) : 0)) + 'px'; }).join(' ');
     }
   }

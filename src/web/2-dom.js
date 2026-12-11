@@ -765,16 +765,16 @@ class Element extends Node {
   get assignedSlot() { return slotFor(this); }
   getBoundingClientRect() { K.motionCheck(); const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
   getClientRects() { K.motionCheck(); return rectList($.rects(this)); }
-  get clientWidth() { K.motionCheck(); return Math.round($.metrics(this)[0]); }
-  get clientHeight() { K.motionCheck(); return Math.round($.metrics(this)[1]); }
-  get clientTop() { return Math.round($.metrics(this)[2]); }
-  get clientLeft() { return Math.round($.metrics(this)[3]); }
-  get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4]); }
-  get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5]); }
-  get scrollTop() { return $.metrics(this)[6]; }
-  set scrollTop(v) { K.scroll(this, this.scrollLeft, +v || 0); }
-  get scrollLeft() { return $.metrics(this)[7]; }
-  set scrollLeft(v) { K.scroll(this, +v || 0, this.scrollTop); }
+  get clientWidth() { K.motionCheck(); return Math.round($.metrics(this)[0] / $.zoom(this)); }
+  get clientHeight() { K.motionCheck(); return Math.round($.metrics(this)[1] / $.zoom(this)); }
+  get clientTop() { return Math.round($.metrics(this)[2] / $.zoom(this)); }
+  get clientLeft() { return Math.round($.metrics(this)[3] / $.zoom(this)); }
+  get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4] / $.zoom(this)); }
+  get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5] / $.zoom(this)); }
+  get scrollTop() { return $.metrics(this)[6] / $.zoom(this); }
+  set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z); }
+  get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
+  set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z); }
   scrollTo(...a) { return K.scrolls(a, false, this); }
   scroll(...a) { return K.scrolls(a, false, this); }
   scrollBy(...a) { return K.scrolls(a, true, this); }
@@ -783,6 +783,7 @@ class Element extends Node {
   checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
   setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; }
   requestFullscreen() { return Promise.reject(new TypeError('fullscreen is not supported')); }
+  get currentCSSZoom() { return $.zoom(this); }
   computedStyleMap() { return cached(this, 'computed', () => computedMap(this)); }
 }
 tokens(Element, 'classList', 'class');
@@ -924,7 +925,8 @@ K.scrolls = (a, by, n) => {
   const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
   const x = n ? n.scrollLeft : G.scrollX, y = n ? n.scrollTop : G.scrollY;
   const left = o.left === undefined ? x : px(o.left) + (by ? x : 0), top = o.top === undefined ? y : px(o.top) + (by ? y : 0);
-  K.scroll(n || document, left, top);
+  const z = n ? $.zoom(n) : 1;
+  K.scroll(n || document, left * z, top * z);
   return Promise.resolve();
 };
 // Offsets in a body that isn't positioned are the document's.
@@ -975,11 +977,11 @@ class HTMLElement extends Element {
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return $.attr(this, 'draggable') === 'true'; }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true)[8]); }
-  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, true)[9]); }
-  get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; while (p) { if ($.name(p) === 'body' || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
-  get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
-  get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
+  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true)[8] / $.zoom(this)); }
+  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, true)[9] / $.zoom(this)); }
+  get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; const z = $.zoom(this); while (p) { if ($.name(p) === 'body' || $.zoom(p) !== z || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
+  get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
+  get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }

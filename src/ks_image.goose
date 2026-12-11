@@ -2,6 +2,7 @@
 // JPEG and WebP encoders.
 import es_core;
 import es_math;
+import ks_webp;
 
 struct BitIn { pos: i64, end: i64, acc: i64 = 0, n: i64 = 0, bad: bool = false }
 // A canonical Huffman table takes HUF numbers of es.huf: how many codes there
@@ -642,6 +643,7 @@ fn image_decode(es: Es&, reuse: i64) -> i64 {
     if src_is(es, 1, "PNG\r\n") { return png_decode(es, reuse); }
     if src_is(es, 0, "GIF8") { return gif_decode(es, reuse); }
     if es.isrc.len > 4 && es.isrc[0] == 0xFF && es.isrc[1] == 0xD8 { return jpeg_decode(es, reuse); }
+    if src_is(es, 0, "RIFF") { return webp_decode(es, reuse); }
     return -1;
 }
 

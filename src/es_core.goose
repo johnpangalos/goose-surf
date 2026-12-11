@@ -302,7 +302,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -667,7 +667,7 @@ root struct Es {
     root_fs: f64 = 16.0, root_st: i64 = -1,
     // whose fonts, line height and siblings units and functions speak of
     cx_st: i64 = -1, cx_lh: i64 = -1, cx_node: i64 = -1,
-    fs_base: f64 = 16.0,
+    fs_base: f64 = 16.0, cx_zoom: f64 = 1.0, // cx_zoom: how much bigger than they say lengths are to be
     // fonts
     faces: Face[>..] = [],
     fdata: u8[>..] = [],
@@ -681,6 +681,7 @@ root struct Es {
     shown_by: dictionary<i64, i64> = dictionary<i64, i64> {},
     insts: dictionary<i64, i64> = dictionary<i64, i64> {},
     looks: i64[>..] = [],
+    wpix: i64[>..] = [], whuf: i64[>..] = [], wtab: i64[>..] = [], wcache: i64[>..] = [], ypix: u8[>..] = [], vpc: i64[>..] = [], vpp: i64[>..] = [], // reading WebP images
     gv_x: f64[>..] = [], gv_y: f64[>..] = [], gv_t: f64[>..] = [],
     // layout
     layout_ver: i64 = -1,

@@ -149,7 +149,7 @@ fn track_autos(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, gap: f64, room: f
 fn track_prop(es: Es&, st: i64, p: i64, avail: f64, autos: i64) -> i64 {
     let v = sv(es, st, p);
     let g0 = es.gt.len;
-    if v.k == CV_STR { let s = es.strs[v.s]; track_list(es, s.start, s.start + s.len, s_fs(es, st), avail, autos); }
+    if v.k == CV_STR { let s = es.strs[v.s]; track_list(es, s.start, s.start + s.len, fs_for(es, st), avail, autos); }
     else if v.k == CV_KW && v.s != W_NONE && !str_eq_ascii(es, v.s, "subgrid") { var k = GK_AUTO; if v.s == W_MIN_CONTENT { k = GK_MIN; } else if v.s == W_MAX_CONTENT { k = GK_MAX; } es.gt.push(track_new(k, 0.0)); }
     return es.gt.len - g0;
 }
@@ -175,7 +175,7 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64) -> i64 {
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
-    return track_autos(es, s.start, s.start + s.len, s_fs(es, st), size, gap, room, fill);
+    return track_autos(es, s.start, s.start + s.len, fs_for(es, st), size, gap, room, fill);
 }
 // All the tracks of an axis: `before` implicit ones, the template's, and as
 // many after them as it takes to make n.
@@ -1171,7 +1171,7 @@ fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
         if open { es.units.push(']'); }
         if i == n { break; }
         if es.units.len > u0 { es.units.push(32); }
-        units_num(es, es.gsz[at + i]);
+        units_num(es, es.gsz[at + i] / es.styles[st].zoom);
         units_ascii(es, "px");
     }
     es.gn.resize(nm);

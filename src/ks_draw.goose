@@ -359,7 +359,7 @@ fn stop_color(es: Es&, st: i64, t: VTok) -> i64 { return s_color_tok(es, st, t);
 // The gradient of a function token over w x h device pixels; stops in es.gstops.
 fn grad_parse(es: Es&, t: VTok, w: f64, h: f64, st: i64) -> Grad {
     let z = es.p_s;
-    let fs = s_fs(es, st);
+    let fs = fs_for(es, st);
     var gr = Grad { k: 0, rep: has_word(es, t.s, "repeating"), x: w / 2.0, y: h / 2.0, dx: 0.0, dy: 0.0 };
     if has_word(es, t.s, "radial") { gr.k = 1; } else if has_word(es, t.s, "conic") { gr.k = 2; }
     let old = has_word(es, t.s, "-webkit-");
@@ -660,7 +660,7 @@ fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: 
     var base = X_BACKGROUND_IMAGE; var at_ = X_BACKGROUND_POSITION; var size_ = X_BACKGROUND_SIZE; var rep_ = X_BACKGROUND_REPEAT; var org_ = X_BACKGROUND_ORIGIN;
     if mask { base = X_MASK_IMAGE; at_ = X_MASK_POSITION; size_ = X_MASK_SIZE; rep_ = X_MASK_REPEAT; org_ = X_MASK_ORIGIN; }
     let z = es.p_s;
-    let fs = s_fs(es, st);
+    let fs = fs_for(es, st);
     let mark = es.vt.len;
     let lo, hi = list_at(es, st, base, k);
     css_tokens(es, lo, hi);
@@ -675,7 +675,7 @@ fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: 
     let ax = r0(dev_x(es, area.x)); let ay = r0(dev_y(es, area.y));
     let w = r0(dev_x(es, area.x + area.w)) - ax; let h = r0(dev_y(es, area.y + area.h)) - ay;
     // how big a piece is
-    var tw = pic.w * z; var th = pic.h * z;
+    var tw = pic.w * z * es.cx_zoom; var th = pic.h * z * es.cx_zoom;
     let ratio = pic.r;
     var auto_w = true; var auto_h = true;
     let a0, a1 = list_at(es, st, size_, k);
@@ -1255,7 +1255,7 @@ recursive fn clip_cover(es: Es&, b: i64, w: i64, h: i64) -> bool {
     else if f >= 0 {
         let t = es.vt[f];
         let from = path_start(es);
-        let odd = path_basic(es, t, r, s_fs(es, st));
+        let odd = path_basic(es, t, r, fs_for(es, st));
         path_cover(es, from, odd, w, h, false);
         done = true;
     }
@@ -1397,7 +1397,7 @@ fn filter_px(es: Es&, st: i64, t: VTok) -> f64 {
     let mark = es.vt.len;
     css_tokens(es, t.lo, t.hi);
     var r = 0.0;
-    if es.vt.len > mark { let q = es.vt[mark]; r = css_calc_tok(es, q, s_fs(es, st), 0.0); }
+    if es.vt.len > mark { let q = es.vt[mark]; r = css_calc_tok(es, q, fs_for(es, st), 0.0); }
     es.vt.resize(mark);
     return r;
 }
@@ -1411,7 +1411,7 @@ fn shadow_of(es: Es&, st: i64, t: VTok) -> f64, f64, f64, i64 {
         let q = es.vt[i];
         let d = stop_color(es, st, q);
         if d >= 0 { c = d; continue; }
-        if n < 3 { l[n] = css_calc_tok(es, q, s_fs(es, st), 0.0); n += 1; }
+        if n < 3 { l[n] = css_calc_tok(es, q, fs_for(es, st), 0.0); n += 1; }
     }
     es.vt.resize(mark);
     return l[0], l[1], l[2], c;

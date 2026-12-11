@@ -6,7 +6,7 @@ fn positioned(es: const Es&, b: i64) -> bool { let x = es.boxes[b]; return !x.an
 fn transformed(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
-    return sv(es, x.st, X_TRANSFORM).k == CV_STR;
+    return sv(es, x.st, X_TRANSFORM).k == CV_STR || es.styles[x.st].parts;
 }
 // Does a property's text have a word in it?
 fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
@@ -27,7 +27,7 @@ fn holds_fixed(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT { return false; }
     if x.kind == BX_INLINE { return sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR || s_says(es, x.st, X_WILL_CHANGE, "filter"); }
-    if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
+    if sv(es, x.st, X_TRANSFORM).k == CV_STR || es.styles[x.st].parts || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
     if (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
     return (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
 }
@@ -59,12 +59,58 @@ fn name_is(es: const Es&, s: i64, t: const u8[:]) -> bool { return str_eq_ascii(
 fn transform_matrix(es: Es&, b: i64) {
     es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let x = es.boxes[b];
+    if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
+    if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, b); }
+}
+// What the properties that each make part of a transform say, into es.tm, for
+// something w x h big.
+fn transform_parts(es: Es&, st: i64, w: f64, h: f64) {
+    for what in [W_TRANSLATE, W_ROTATE, W_SCALE] {
+        let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [what], false, false);
+        if v < 0 || es.cvars[v].val < 0 { continue; }
+        let s = es.strs[es.cvars[v].val];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        let fs = fs_for(es, st);
+        es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+        var g: f64[4] = [0.0; 4];
+        var k: i64 = 0;
+        var axis: i64 = -1;
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if t.t == VT_IDENT { let a = es.strs[t.s]; if a.len == 1 { axis = es.units[a.start] as i64 | 32; } continue; }
+            if t.t == VT_CHAR || k > 3 { continue; }
+            if what == W_TRANSLATE { g[k] = css_finite(css_calc_tok(es, t, fs, if k == 0 { w } else if k == 1 { h } else { 0.0 })); }
+            else if what == W_ROTATE && (t.t == VT_DIM || t.t == VT_FUNC && k == 0) { g[3] = tm_turn(es, t, fs); }
+            else if t.t == VT_DIM && t.s == U_PCT { g[k] = t.a / 100.0; }
+            else if t.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, t, fs, 1.0)); }
+            else { g[k] = t.a; }
+            k += 1;
+        }
+        es.vt.resize(mark);
+        if k == 0 { continue; }
+        if what == W_TRANSLATE { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); }
+        else if what == W_SCALE { tm_mul(es, g[0], 0.0, 0.0, if k == 1 { g[0] } else { g[1] }, 0.0, 0.0); }
+        else {
+            if k < 4 && axis < 0 || axis == 'z' { g[0] = 0.0; g[1] = 0.0; g[2] = 1.0; }
+            else if axis == 'x' { g[0] = 1.0; g[1] = 0.0; g[2] = 0.0; }
+            else if axis == 'y' { g[0] = 0.0; g[1] = 1.0; g[2] = 0.0; }
+            let long = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+            if long == 0.0 { continue; }
+            let x = g[0] / long; let y = g[1] / long; let z = g[2] / long;
+            let c = m_cos(g[3]); let n = m_sin(g[3]);
+            tm_mul(es, c + x * x * (1.0 - c), y * x * (1.0 - c) + z * n, x * y * (1.0 - c) - z * n, c + y * y * (1.0 - c), 0.0, 0.0);
+        }
+    }
+}
+fn transform_list(es: Es&, b: i64) {
+    let x = es.boxes[b];
     let v = sv(es, x.st, X_TRANSFORM);
     let mark = es.vt.len;
     let s = es.strs[v.s];
     css_tokens(es, s.start, s.start + s.len);
     let end = es.vt.len;
-    let fs = s_fs(es, x.st);
+    let fs = fs_for(es, x.st);
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
@@ -131,7 +177,7 @@ fn transform_origin(es: Es&, b: i64) -> f64, f64 {
     let mark = es.vt.len;
     let s = es.strs[v.s];
     css_tokens(es, s.start, s.start + s.len);
-    let fs = s_fs(es, x.st);
+    let fs = fs_for(es, x.st);
     var k: i64 = 0;
     for i in mark..es.vt.len {
         let t = es.vt[i];
@@ -1325,34 +1371,36 @@ fn px_text(es: Es&, v: f64) -> i64 {
 // Resolved value of a longhand: used lengths where the box knows them.
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
     let b = es.nodes[n].box;
+    let z = es.styles[st].zoom;
     if b >= 0 && !pseudo {
         let x = es.boxes[b];
         if x.kind != BX_INLINE {
             let inner = s_kw(es, st, X_BOX_SIZING) != W_BORDER_BOX;
-            if p == X_WIDTH { if inner { return px_text(es, snap(x.w - hedge(es, b))); } return px_text(es, snap(x.w)); }
-            if p == X_HEIGHT { if inner { return px_text(es, snap(x.h - vedge(es, b))); } return px_text(es, snap(x.h)); }
+            if p == X_WIDTH { if inner { return px_text(es, (snap(x.w - hedge(es, b))) / z); } return px_text(es, (snap(x.w)) / z); }
+            if p == X_HEIGHT { if inner { return px_text(es, (snap(x.h - vedge(es, b))) / z); } return px_text(es, (snap(x.h)) / z); }
         }
-        if p == X_MARGIN_TOP { return px_text(es, x.mt); }
-        if p == X_MARGIN_RIGHT { return px_text(es, x.mr); }
-        if p == X_MARGIN_BOTTOM { return px_text(es, x.mb); }
-        if p == X_MARGIN_LEFT { return px_text(es, x.ml); }
-        if p == X_PADDING_TOP { return px_text(es, snap(x.pt)); }
-        if p == X_PADDING_RIGHT { return px_text(es, snap(x.pr)); }
-        if p == X_PADDING_BOTTOM { return px_text(es, snap(x.pb)); }
-        if p == X_PADDING_LEFT { return px_text(es, snap(x.pl)); }
+        if p == X_MARGIN_TOP { return px_text(es, (x.mt) / z); }
+        if p == X_MARGIN_RIGHT { return px_text(es, (x.mr) / z); }
+        if p == X_MARGIN_BOTTOM { return px_text(es, (x.mb) / z); }
+        if p == X_MARGIN_LEFT { return px_text(es, (x.ml) / z); }
+        if p == X_PADDING_TOP { return px_text(es, (snap(x.pt)) / z); }
+        if p == X_PADDING_RIGHT { return px_text(es, (snap(x.pr)) / z); }
+        if p == X_PADDING_BOTTOM { return px_text(es, (snap(x.pb)) / z); }
+        if p == X_PADDING_LEFT { return px_text(es, (snap(x.pl)) / z); }
         if p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STICKY && s_pct(es, st, p) {
             let col = p == X_TOP || p == X_BOTTOM;
             var span = es.vw;
             var scr = -1;
             if col { span = es.vh; scr = x.osty; } else { scr = x.ostx; }
             if scr >= 0 { if col { span = es.boxes[scr].h - vedge(es, scr); } else { span = es.boxes[scr].w - hedge(es, scr); } }
-            return px_text(es, s_len(es, st, p, span));
+            return px_text(es, s_len(es, st, p, span) / z);
         }
-        if p == X_TRANSFORM && transformed(es, b) {
-            transform_matrix(es, b);
+        if p == X_TRANSFORM && transformed(es, b) && sv(es, st, X_TRANSFORM).k == CV_STR {
+            es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            transform_list(es, b);
             let u0 = es.units.len;
             units_ascii(es, "matrix(");
-            for i in 6 { if i > 0 { units_ascii(es, ", "); } units_num(es, es.tm[i]); }
+            for i in 6 { if i > 0 { units_ascii(es, ", "); } units_num(es, if i > 3 { es.tm[i] / z } else { es.tm[i] }); }
             units_ascii(es, ")");
             return str_from_tail(es, u0);
         }
@@ -1365,7 +1413,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if b >= 0 { up = es.boxes[b].parent; }
         if b >= 0 && (up < 0 || es.boxes[up].kind != BX_FLEX && es.boxes[up].kind != BX_GRID) && sv(es, st, X_ASPECT_RATIO).k != CV_STR { return px_text(es, 0.0); }
     }
-    if v.k == CV_CALC && p >= X_MARGIN_TOP && p <= X_LEFT { return px_text(es, s_len(es, st, p, es.vw)); }
+    if v.k == CV_CALC && p >= X_MARGIN_TOP && p <= X_LEFT { return px_text(es, (s_len(es, st, p, es.vw)) / z); }
     return css_value_text(es, st, p);
 }
 fn join_sides(es: Es&, n: i64, st: i64, p0: i64, p1: i64, p2: i64, p3: i64, ps: bool) -> i64 {
@@ -1479,8 +1527,9 @@ fn native_unit_px(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
         es.cx_lh = st;
         es.cx_node = n;
     }
-    let fs = s_fs(es, st);
-    let r = css_abs_px(es, 1.0, u, fs);
+    let fs = fs_for(es, st);
+    let r = css_abs_px(es, 1.0, u, fs) / es.styles[st].zoom;
+    es.cx_zoom = 1.0;
     es.cx_st = -1;
     es.cx_lh = -1;
     return v_num(r), true;

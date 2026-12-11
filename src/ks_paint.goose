@@ -518,7 +518,7 @@ fn radii(es: Es&, st: i64, p: i64, w: f64, h: f64) -> f64, f64 {
     css_tokens(es, q.start, q.start + q.len);
     var a = 0.0;
     var b = 0.0;
-    if es.vt.len >= mark + 2 { a = css_calc_tok(es, es.vt[mark], s_fs(es, st), w); b = css_calc_tok(es, es.vt[mark + 1], s_fs(es, st), h); }
+    if es.vt.len >= mark + 2 { a = css_calc_tok(es, es.vt[mark], fs_for(es, st), w); b = css_calc_tok(es, es.vt[mark + 1], fs_for(es, st), h); }
     es.vt.resize(mark);
     if a <= 0.0 || b <= 0.0 { return 0.0, 0.0; }
     return a * es.p_s, b * es.p_s;
@@ -600,7 +600,7 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
             let t = es.vt[i];
             if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
-                let d = css_calc_tok(es, t, s_fs(es, st), 0.0);
+                let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
                 if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else if k == 2 { l2 = d; } else { l3 = d; }
                 k += 1;
             }
@@ -719,9 +719,11 @@ fn native_look(es: Es&, b: i64) -> bool {
     if s_kw(es, q.st, X_APPEARANCE) == W_NONE { return false; }
     var wide = 2.0;
     if nm == A_SELECT || q.ctl == CT_COLOR || q.ctl == CT_AREA { wide = 1.0; }
+    let one = wide == 1.0;
+    wide = max(1.0, floor(wide * es.styles[q.st].zoom));
     if q.bt != wide || q.br != wide || q.bb != wide || q.bl != wide { return false; }
     let style = s_kw(es, q.st, X_BORDER_TOP_STYLE);
-    if wide == 1.0 && style != W_SOLID || wide == 2.0 && btn && style != W_OUTSET || wide == 2.0 && !btn && style != W_INSET { return false; }
+    if one && style != W_SOLID || !one && btn && style != W_OUTSET || !one && !btn && style != W_INSET { return false; }
     for i in 4 {
         if s_kw(es, q.st, X_BORDER_TOP_STYLE + i) != style { return false; }
         let c = s_color(es, q.st, X_BORDER_TOP_COLOR + i);
@@ -1475,7 +1477,7 @@ fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
         while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
             let t = es.vt[i];
             if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
-                let d = css_calc_tok(es, t, s_fs(es, st), 0.0);
+                let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
                 if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else { l2 = max(0.0, d); }
                 k += 1;
             }

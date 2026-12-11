@@ -16,8 +16,8 @@ const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
 const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
 const ACCEPT = {
-  document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-  stylesheet: 'text/css,*/*;q=0.1', image: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+  document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+  stylesheet: 'text/css,*/*;q=0.1', image: 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
 };
 // Headers a page may not set.
 const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-.*|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/i;

@@ -12,7 +12,7 @@ const C0SET = /[^\x20-\x7e]/gu, FRAGSET = /[^!#-;=?-_a-~]/gu, QUERYSET = /[^!$-;
 // A query in the document's encoding.
 const pctQuery = (s, u, encoding) => {
   const set = special(u) ? SPECIALQUERYSET : QUERYSET;
-  if (encoding === 'UTF-8' || encoding === undefined || u.scheme === 'ws' || u.scheme === 'wss' || !/[^\0-\x7f]/.test(s)) return pct(s, set);
+  if (encoding === 'UTF-8' || encoding === undefined || u.scheme === 'ws' || u.scheme === 'wss' || !(encoding === 'ISO-2022-JP' ? /[\x0e\x0f\x1b]|[^\0-\x7f]/ : /[^\0-\x7f]/).test(s)) return pct(s, set);
   return inEncoding(s, encoding).map(b => (typeof b === 'number' ? `%26%23${b}%3B` : b.replace(/[^!$-&(-;=?-~]/g, c => hexByte(c.charCodeAt(0))))).join('');
 };
 // Text as the bytes of an encoding, piece by piece; numbers are what it lacks.

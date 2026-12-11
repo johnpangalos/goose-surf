@@ -149,6 +149,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "useFont", 1522);
     web_fn(es, o, "fontGot", 1574);
     web_fn(es, o, "fontWants", 1575);
+    web_fn(es, o, "zoom", 1576);
     web_fn(es, o, "bitmap", 1530);
     web_fn(es, o, "draw", 1531);
     web_fn(es, o, "strokePath", 1532);
@@ -233,10 +234,34 @@ fn utf8_of(es: Es&, t: i64) -> i64 {
     for c in b { es.units.push(c as u16); }
     return str_from_tail(es, start);
 }
+// How many bytes the well formed UTF-8 at `at` takes; less than none for how
+// many are to be taken for a mistake.
+fn utf8_good(es: const Es&, at: i64, n: i64) -> i64 {
+    let c = (es.units[at] & 255) as i64;
+    if c < 0x80 { return 1; }
+    if c < 0xC2 || c > 0xF4 { return -1; }
+    var lo: i64 = 0x80;
+    var hi: i64 = 0xBF;
+    if c == 0xE0 { lo = 0xA0; } else if c == 0xED { hi = 0x9F; } else if c == 0xF0 { lo = 0x90; } else if c == 0xF4 { hi = 0x8F; }
+    let want = if c < 0xE0 { 1 } else if c < 0xF0 { 2 } else { 3 };
+    for i in 1..want + 1 {
+        if i >= n { return -i; }
+        let x = (es.units[at + i] & 255) as i64;
+        if x < lo || x > hi { return -i; }
+        lo = 0x80;
+        hi = 0xBF;
+    }
+    return want + 1;
+}
 fn text_of_utf8(es: Es&, t: i64) -> i64 {
     let s = es.strs[t];
     var b: u8[>..] = [];
-    for i in s.len { b.push((es.units[s.start + i] & 255) as! u8); }
+    var at: i64 = 0;
+    while at < s.len {
+        let n = utf8_good(es, s.start + at, s.len - at);
+        if n > 0 { for i in n { b.push((es.units[s.start + at + i] & 255) as! u8); } at += n; }
+        else { b.push(0xEF); b.push(0xBF); b.push(0xBD); at -= n; }
+    }
     return str_new(es, b[..]);
 }
 fn web_init(es: Es&) {
@@ -499,6 +524,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.web_fonts[a0.n as! i64].face = face;
         fonts_changed(es);
         return v_bool(true), true;
+    }
+    if id == 1576 { // zoom(element): how much bigger than they say its lengths are
+        style_now(es);
+        let n = node_of(es, a0);
+        if n < 0 || es.nodes[n].style < 0 { return v_int(1), true; }
+        return v_num(es.styles[es.nodes[n].style].zoom), true;
     }
     if id == 1575 { // fontWants(whether to lay out first): the numbers of fonts without a file that text goes by
         if truthy(es, a0) { layout_update(es); }

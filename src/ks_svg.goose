@@ -31,7 +31,7 @@ fn svg_len(es: Es&, n: i64, name: const u8[:], base: f64, other: f64) -> f64 {
     if es.vt.len > mark {
         let t = es.vt[mark];
         var fs = 16.0;
-        if es.nodes[n].style >= 0 { fs = s_fs(es, es.nodes[n].style); }
+        if es.nodes[n].style >= 0 { fs = fs_for(es, es.nodes[n].style); }
         if t.t == VT_NUM || t.t == VT_DIM || t.t == VT_FUNC { r = css_calc_tok(es, t, fs, base); }
     }
     es.vt.resize(mark);
@@ -118,6 +118,11 @@ fn pm_list(es: Es&, lo: i64, hi: i64, fs: f64, w: f64, h: f64) {
     es.vt.resize(mark);
 }
 fn svg_transform(es: Es&, n: i64, st: i64) {
+    if es.styles[st].parts {
+        es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        transform_parts(es, st, es.svg_w, es.svg_h);
+        pm_mul(es, es.tm[0], es.tm[1], es.tm[2], es.tm[3], es.tm[4], es.tm[5]);
+    }
     let v = sv(es, st, X_TRANSFORM);
     if v.k == CV_STR {
         let s = es.strs[v.s];
@@ -480,7 +485,7 @@ fn svg_pen(es: Es&, st: i64) -> bool {
     for i in mark..es.vt.len {
         let t = es.vt[i];
         if t.t == VT_CHAR { continue; }
-        let d = css_calc_tok(es, t, s_fs(es, st), sqrt((es.svg_w * es.svg_w + es.svg_h * es.svg_h) / 2.0));
+        let d = css_calc_tok(es, t, fs_for(es, st), sqrt((es.svg_w * es.svg_w + es.svg_h * es.svg_h) / 2.0));
         if d < 0.0 { bad = true; }
         sum += d;
         es.cv_num.push(d);
@@ -502,7 +507,7 @@ fn svg_value(es: Es&, st: i64, p: i64, other: f64) -> f64 {
     let mark = es.vt.len;
     css_tokens(es, s.start, s.start + s.len);
     var r = other;
-    if es.vt.len > mark { let t = es.vt[mark]; r = css_calc_tok(es, t, s_fs(es, st), base); }
+    if es.vt.len > mark { let t = es.vt[mark]; r = css_calc_tok(es, t, fs_for(es, st), base); }
     es.vt.resize(mark);
     return r;
 }
@@ -747,7 +752,14 @@ fn svg_view_in(es: Es&, n: i64, w: f64, h: f64) -> bool {
     var v: f64[4] = [0.0; 4];
     let k = svg_four(es, n, "viewBox", v[..]);
     es.svg_w = w; es.svg_h = h;
-    if k != 4 { return true; }
+    if k != 4 {
+        // it is zoomed as a whole
+        if es.nodes[n].style >= 0 {
+            let z = es.styles[es.nodes[n].style].zoom;
+            if z != 1.0 { es.svg_w = w / z; es.svg_h = h / z; pm_mul(es, z, 0.0, 0.0, z, 0.0, 0.0); }
+        }
+        return true;
+    }
     if v[2] < 0.0 || v[3] < 0.0 { return true; }
     if v[2] == 0.0 || v[3] == 0.0 { return false; }
     let sx, sy, ox, oy = svg_fit(es, n, v[2], v[3], w, h);
@@ -901,7 +913,7 @@ recursive fn svg_clip_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64)
         var r = box;
         if view { r = Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h }; }
         let from = es.cv_num.len;
-        let odd = path_basic(es, t, r, s_fs(es, st));
+        let odd = path_basic(es, t, r, fs_for(es, st));
         path_cover(es, from, odd, w, h, false);
         cover_layer(es, base, w * h);
     }

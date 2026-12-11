@@ -783,6 +783,14 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
 
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
+    let w, h = natural_own(es, b);
+    let z = es.styles[es.boxes[b].st].zoom;
+    let c = es.boxes[b].ctl;
+    // what is measured by its text is as big as that already
+    if z == 1.0 || c == CT_MARK || c == CT_TEXT || c == CT_AREA || c == CT_BUTTON || c == CT_SELECT || c == CT_FILE { return w, h; }
+    return w * z, h * z;
+}
+fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     let n = x.node;
     let fs = s_fs(es, x.st);

@@ -370,9 +370,9 @@ const decoderMembers = C => getters(C.prototype, { encoding() { return lc(this[T
 class TextDecoder {
   constructor(label = 'utf-8', options = {}) { hide(this, TD, newDecoder(label, options, 'TextDecoder')); }
   decode(input = undefined, options = {}) {
-    const o = asObject(options, "Failed to execute 'decode' on 'TextDecoder'");
-    const bytes = input === undefined ? '' : sourceBytes(input);
-    return runDecoder(this[TD], bytes, !!o.stream);
+    if (input !== undefined) sourceBytes(input);
+    const stream = !!asObject(options, "Failed to execute 'decode' on 'TextDecoder'").stream;
+    return runDecoder(this[TD], input === undefined ? '' : sourceBytes(input), stream);
   }
 }
 decoderMembers(TextDecoder);

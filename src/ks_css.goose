@@ -2252,12 +2252,13 @@ fn css_media_len(es: Es&, t: VTok) -> f64 {
         es.cx_st = st;
         es.cx_lh = st;
         es.cx_node = es.mq_node;
-        return css_abs_px(es, t.a, t.s, s_fs(es, st));
+        return css_abs_px(es, t.a, t.s, fs_for(es, st));
     }
     if t.s == U_EM || t.s == U_REM { return t.a * 16.0; }
     es.cx_st = -1;
     es.cx_lh = -1;
     es.cx_node = -1;
+    es.cx_zoom = 1.0;
     return css_abs_px(es, t.a, t.s, 16.0);
 }
 // The number n tokens from m make, with a ratio's two parts divided, and
@@ -2394,7 +2395,12 @@ fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
     return es.faces[f].xh * fs / es.faces[f].upem;
 }
 fn unit_ch(es: Es&, fs: f64) -> f64 { if es.cx_st < 0 { return fs * 0.5561523; } return char_adv(es, style_face(es, es.cx_st), '0') * fs; }
-fn css_abs_px(es: Es&, v: f64, u: i64, fs: f64) -> f64 {
+fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
+    var v = v0;
+    if es.cx_zoom != 1.0 && !(u == U_EM || u == U_CH || u == U_EX || u == U_LH || u == U_CAP || u == U_IC || (u >= U_CQW && u <= U_CQMAX)) {
+        v *= es.cx_zoom;
+        if es.root_st >= 0 && (u == U_REM || u == U_RLH || u == U_RCH || u == U_REX || u == U_RCAP || u == U_RIC) { v = v / es.styles[es.root_st].zoom; }
+    }
     match u {
         U_PX => { return v; },
         U_EM => { return v * fs; },
@@ -2622,10 +2628,12 @@ fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[st * NX + p
 fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     let v = es.cvals[st * NX + p];
     if v.k == CV_LEN { return v.a + v.b * base / 100.0; }
-    if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node; let r = css_calc(es, v.s, v.a, base); return r; }
+    if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = es.styles[st].zoom; es.cx_node = es.styles[st].node; let r = css_calc(es, v.s, v.a, base); return r; }
     return 0.0;
 }
 fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[st * NX + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0); }
+// The font size of a style whose lengths are about to be told.
+fn fs_for(es: Es&, st: i64) -> f64 { es.cx_zoom = es.styles[st].zoom; return es.cvals[st * NX + X_FONT_SIZE].a; }
 fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[st * NX + X_FONT_SIZE].a; }
 fn s_num(es: const Es&, st: i64, p: i64, d: f64) -> f64 { let v = es.cvals[st * NX + p]; if v.k == CV_NUM { return v.a; } return d; }
 fn s_color(es: Es&, st: i64, p: i64) -> i64 {
@@ -2701,6 +2709,7 @@ fn style_update(es: Es&) {
     style_tree(es, es.doc);
     es.cx_st = -1;
     es.cx_lh = -1;
+    es.cx_zoom = 1.0;
 }
 // Styles that may depend on the sizes of containers.
 fn style_now(es: Es&) { if es.cq_used { layout_update(es); } style_update(es); if es.cq_used { layout_update(es); } }
@@ -2763,7 +2772,8 @@ fn reg_value(es: Es&, st: i64, text: i64, syntax: i64) -> i64 {
     var fs = 16.0;
     es.cx_st = st;
     es.cx_lh = st;
-    if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st); }
+    es.cx_zoom = 1.0;
+    if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st) / es.styles[st].zoom; }
     if math { x = css_calc(es, text, fs, 0.0); }
     let u0 = es.units.len;
     if kind == 1 || kind == 2 {
@@ -2893,7 +2903,38 @@ fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
     let at = es.cvals.len;
     es.cvals.resize(at + NX, CVal {});
     style_reset(es, st);
+    if parent >= 0 && es.styles[parent].zoom != 1.0 {
+        let z = es.styles[parent].zoom;
+        if in_drawing(es, node, es.styles[parent].node) { style_scale(es, st, 1.0 / z, true); }
+        else { es.styles[st].zoom = z; style_scale(es, st, z, false); }
+    }
     return st;
+}
+// What a drawing shows is as big as it is whatever the zoom, which the drawing
+// as a whole has.
+fn in_drawing(es: const Es&, n: i64, up: i64) -> bool { return n >= 0 && up >= 0 && es.nodes[n].ns == 1 && es.nodes[up].ns == 1; }
+// Makes the lengths a style has so far, those it inherits or the others, k times as long.
+fn style_scale(es: Es&, st: i64, k: f64, inherited: bool) {
+    for p in NX {
+        if es.css_inh[p] != inherited { continue; }
+        let x = es.cvals[st * NX + p];
+        if x.k == CV_LEN && x.a != 0.0 { es.cvals[st * NX + p].a = x.a * k; }
+    }
+}
+// What its own zoom does to a style.
+fn style_zoom(es: Es&, st: i64) {
+    let own = s_num(es, st, X_ZOOM, 1.0);
+    let up = es.styles[st].parent;
+    if own == 1.0 || own <= 0.0 || (up >= 0 && in_drawing(es, es.styles[st].node, es.styles[up].node)) { return; }
+    es.styles[st].zoom = es.styles[st].zoom * own;
+    style_scale(es, st, own, true);
+    style_scale(es, st, own, false);
+}
+// How much a style's lengths are its parent's.
+fn style_grown(es: const Es&, st: i64) -> f64 {
+    let up = es.styles[st].parent;
+    if up < 0 { return es.styles[st].zoom; }
+    return es.styles[st].zoom / es.styles[up].zoom;
 }
 // Sort the rules in effect by the id, class or tag their last compound asks
 // for, so that an element need only look at those it may match.
@@ -3162,6 +3203,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     for p in NX { let v = es.cvals[src * NX + p]; es.cvals.push(v); }
     es.fs_base = 16.0;
     if from.parent >= 0 { es.fs_base = s_fs(es, from.parent); }
+    es.fs_base *= style_grown(es, st);
     let m = es.decls.len;
     let t = es.strs[text];
     css_decl_list(es, t.start, t.start + t.len);
@@ -3377,7 +3419,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         // 0: custom properties; 1: font-family; 2: font-size; 3: line-height
         // and the font; 4: the rest
         if pass == 1 { css_vars_resolve(es, st); }
-        if pass == 2 { style_font_base(es, st); }
+        if pass == 2 { style_zoom(es, st); style_font_base(es, st); }
         if pass == 3 && es.styles[st].parent < 0 { es.root_fs = s_fs(es, st); es.root_st = st; }
         var hinted = es.hints.len == 0;
         for i in es.mlist.len {
@@ -3490,7 +3532,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
     style_set(es, st, p, cv_kw(W_UNSET));
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
-fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
+fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_ZOOM { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
 // `monospace` text is 13/16 the size.
@@ -3499,6 +3541,7 @@ fn style_font_base(es: Es&, st: i64) {
     var fs = 16.0;
     var pm = false;
     if parent >= 0 { fs = s_fs(es, parent); pm = style_is_mono(es, parent); }
+    fs *= style_grown(es, st);
     let m = style_is_mono(es, st);
     let ab = parent >= 0 && es.styles[parent].fabs;
     es.styles[st].fabs = ab;
@@ -3557,6 +3600,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
 fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     es.cvars.push(CssVar { name: name, val: text, next: es.styles[st].vars, lev: es.cur_key });
     es.styles[st].vars = es.cvars.len - 1;
+    if name == W_TRANSLATE || name == W_ROTATE || name == W_SCALE { es.styles[st].parts = true; }
 }
 // The last of the declarations named in `names` (a list) that were kept for
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or
@@ -4045,12 +4089,15 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     if v.k == CV_KW {
         let w = v.s;
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
-            if parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } else { es.cvals[at] = es.css_init[p]; }
+            var k = style_grown(es, st);
+            if parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } else { es.cvals[at] = es.css_init[p]; k = es.styles[st].zoom; }
+            if es.cvals[at].k == CV_LEN { es.cvals[at].a *= k; }
             return;
         }
-        if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; return; }
+        if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; if es.cvals[at].k == CV_LEN { es.cvals[at].a *= es.styles[st].zoom; } return; }
         if css_reverts(w) { style_revert(es, st, p, w); return; }
-        if p == X_FONT_SIZE { es.cvals[at] = cv_px(style_font_kw(es, w)); return; }
+        if p == X_ZOOM { es.cvals[at] = CVal { k: CV_NUM, a: 1.0 }; return; }
+        if p == X_FONT_SIZE { var x = style_font_kw(es, w); if w != W_LARGER && w != W_SMALLER { x *= es.styles[st].zoom; } es.cvals[at] = cv_px(x); return; }
         if p == X_FONT_WEIGHT {
             var pw = 400.0;
             if parent >= 0 { pw = s_num(es, parent, X_FONT_WEIGHT, 400.0); }
@@ -4062,7 +4109,9 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         es.cvals[at] = v;
         return;
     }
+    if p == X_ZOOM && v.k == CV_NUM && v.a <= 0.0 { if v.a == 0.0 { es.cvals[at] = CVal { k: CV_NUM, a: 1.0 }; } return; }
     var fs = es.fs_base;
+    es.cx_zoom = es.styles[st].zoom;
     es.cx_st = st;
     es.cx_lh = st;
     es.cx_node = es.styles[st].node;
@@ -4095,6 +4144,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         return;
     }
     es.cvals[at] = v;
+    if v.k == CV_LEN { es.cvals[at].a = v.a * es.styles[st].zoom; }
     if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE) { css_want(es, v.s); }
 }
 // Does the text of a calculation have numbers with units?
@@ -4334,10 +4384,13 @@ fn css_units_color(es: Es&, c: i64) {
 }
 // Text of a computed value.
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
-    let v = sv(es, st, p);
+    var v = sv(es, st, p);
     if v.k == CV_STR { return v.s; }
+    let z = es.styles[st].zoom;
+    if v.k == CV_LEN { v.a = v.a / z; }
     if p == X_BORDER_SPACING {
-        let y = sv(es, st, X_BORDER_SPACING_Y);
+        var y = sv(es, st, X_BORDER_SPACING_Y);
+        y.a = y.a / z;
         let u0 = es.units.len;
         units_num(es, v.a); units_ascii(es, "px");
         if y.a != v.a { units_ascii(es, " "); units_num(es, y.a); units_ascii(es, "px"); }
@@ -4364,7 +4417,7 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     let u0 = es.units.len;
     if v.k == CV_COLOR || v.k == CV_KW { css_units_color(es, s_color(es, st, p)); }
     else if v.k == CV_NUM {
-        if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st)); units_ascii(es, "px"); } else { units_num(es, v.a); }
+        if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st) / z); units_ascii(es, "px"); } else { units_num(es, v.a); }
     }
     else if v.k == CV_LEN {
         if v.b == 0.0 && v.s == 1 && v.a == 0.0 { units_ascii(es, "0%"); }
