@@ -283,7 +283,7 @@ struct ActRule { rule: i64, origin: i64, root: i64 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
-struct CssVar { name: i64, val: i64, next: i64, how: i64 = 0, lev: i64 = 0 }
+struct CssVar { name: i64, val: i64, next: i64, how: i64 = 0, lev: i64 = 0, taint: bool = false }
 // A cascade layer inside another (or -1), where it is named, and its place in
 // the order once sheets are collected.
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
@@ -521,6 +521,8 @@ root struct Es {
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
     shadow_sheets: dictionary<i64, i64> = dictionary<i64, i64> {}, // the same, by shadow root
+    hbuf: u16[>..] = [], hint_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_known: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_pool: CssHint[>..] = [],   // see ks_hints
+    sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     css_motion: bool = false,  // some style animates or transitions

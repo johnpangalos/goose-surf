@@ -562,7 +562,11 @@ recursive fn width_keyword(es: Es&, b: i64, avail: f64) -> f64 {
 // resolves auto margins.
 recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let x = es.boxes[b];
-    if x.anon { return cbw; }
+    if x.anon {
+        if x.kind != BX_TABLE { return cbw; }
+        let lo, hi = intrinsic(es, b);
+        return min(hi, max(lo, cbw));
+    }
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, cbw - x.ml - x.mr); }
     if w < 0.0 && x.kind == BX_REPL { w = replaced_width(es, b, cbw); }

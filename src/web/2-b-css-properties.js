@@ -1300,7 +1300,7 @@ const wellFormed = T => T.every(t => {
     if (!p.length || (p[0].t === '{' && !p[0].a.length) || (p.length > 1 && p.some(x => x.t === '{'))) return false;
     if (t.a.some(x => x.t === 'c' && (x.v === '!' || x.v === ';'))) return false;
     if (t.l === 'env' && p[0].t !== 'i' && p[0].t !== 'f' && p[0].t !== '{') return false;
-    if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|') return false;
+    if (t.l === 'attr' && p[0].t !== 'i' && p[0].v !== '|' && !(p[0].t === 'f' && substitutes(p[0]))) return false;
   }
   return !t.a || wellFormed(t.a);
 });

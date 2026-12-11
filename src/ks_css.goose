@@ -1,4 +1,5 @@
 // CSS: value parsing, style sheets, the cascade and computed values.
+import ks_hints;
 import ks_color;
 import ks_counter;
 import ks_css_tables;
@@ -544,6 +545,7 @@ fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
             let p = i;
             while i < hi && is_css_ident(es.units[i] as i64) && es.units[i] as i64 != '\\' { i += 1; }
             if i - p == 3 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'v' && ascii_lower(es.units[p + 1] as i64) == 'a' && ascii_lower(es.units[p + 2] as i64) == 'r' { return p; }
+            if i - p == 4 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'a' && ascii_lower(es.units[p + 1] as i64) == 't' && ascii_lower(es.units[p + 2] as i64) == 't' && ascii_lower(es.units[p + 3] as i64) == 'r' { return p; }
             if i == p { i += 1; }
             continue;
         }
@@ -694,6 +696,14 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let k = m;
     if n > 1 && ty == 'k' && es.css_worded[id] && id != X_TEXT_DECORATION_LINE && id != X_TEXT_TRANSFORM && id != X_FONT_STYLE { return; }
     if n > 1 && ty != 'k' && id != X_BORDER_SPACING { if es.vt[m + 1].t != VT_CHAR { return; } }
+    if id == X_BORDER_SPACING {
+        // across, and down
+        if n > 2 { return; }
+        let v = css_value(es, es.vt[k + n - 1], ty);
+        let x = css_value(es, es.vt[k], ty);
+        if v.k == 0 || x.k == 0 { return; }
+        css_push(es, X_BORDER_SPACING_Y, v, imp);
+    }
     css_push(es, id, css_value(es, es.vt[k], ty), imp);
 }
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
@@ -2394,6 +2404,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     for i in m..es.decls.len {
         let d = es.decls[i];
         if d.prop != -3 { continue; }
+        es.sub_node = n;
         let sb = css_subst(es, d.v.s, from.vars, true);
         if sb < 0 { continue; }
         let ts = es.strs[sb];
@@ -2477,40 +2488,12 @@ fn style_hints(es: Es&, n: i64) {
         if es.nodes[n].ns == 1 { svg_hints(es, n); }
         if nm != A_SVG { return; }
     }
-    if nm == A_IMG || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
+    if nm == A_SVG {
         style_hint_len(es, n, A_WIDTH, X_WIDTH);
         style_hint_len(es, n, A_HEIGHT, X_HEIGHT);
+        return;
     }
-    if nm == A_TABLE || nm == A_TD || nm == A_TH || nm == A_TR || nm == A_BODY {
-        let c = attr_get(es, n, A_BGCOLOR);
-        if c >= 0 {
-            let mark = es.vt.len;
-            let s = es.strs[c];
-            css_tokens(es, s.start, s.start + s.len);
-            if es.vt.len > mark { let v = css_value(es, es.vt[mark], 'c'); if v.k == CV_COLOR { style_hint(es, X_BACKGROUND_COLOR, v); } }
-            es.vt.resize(mark);
-        }
-    }
-    if nm == A_TABLE || nm == A_TD || nm == A_TH {
-        // a table's border attribute draws its cells' borders too
-        var t = n;
-        while t >= 0 && !is_el(es, t, A_TABLE) { t = es.nodes[t].parent; }
-        if t >= 0 && attr_has(es, t, A_BORDER) {
-            for i in 4 {
-                let v = attr_get(es, t, A_BORDER);
-                var w = 1.0;
-                if nm == A_TABLE { let z = es.strs[v]; w = units_to_num(es.units[z.start..z.start + z.len]); if w != w { w = 1.0; } }
-                style_hint(es, X_BORDER_TOP_WIDTH + i, cv_px(w));
-                style_hint(es, X_BORDER_TOP_STYLE + i, cv_kw(W_SOLID));
-                style_hint(es, X_BORDER_TOP_COLOR + i, CVal { k: CV_COLOR, s: 0x808080FF });
-            }
-        }
-    }
-    let al = attr_get(es, n, A_ALIGN);
-    if al >= 0 && nm != A_IMG {
-        let w = intern(es, al);
-        if w == W_CENTER || w == W_RIGHT || w == W_LEFT { style_hint(es, X_TEXT_ALIGN, cv_kw(w)); }
-    }
+    hints_of(es, n);
 }
 // The attributes of SVG that are properties too.
 const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip-path mask filter letter-spacing overflow pointer-events cursor mask-type";
@@ -2690,6 +2673,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
                 if d.imp { continue; }
                 if d.prop == p { v = d.v; found = true; }
                 else if d.prop == -3 {
+                    es.sub_node = es.styles[st].node;
                     let text = css_subst(es, d.v.s, es.styles[st].vars, true);
                     if text < 0 { continue; }
                     let ts = es.strs[text];
@@ -2742,6 +2726,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         }
         if d.prop == -3 {
             // substitute var() and parse now
+            es.sub_node = es.styles[st].node;
             let text = css_subst(es, d.v.s, es.styles[st].vars, true);
             let m = es.decls.len;
             if text >= 0 {
@@ -2861,7 +2846,243 @@ fn css_var_at(es: const Es&, head: i64, name: i64) -> i64 {
     }
     return -1;
 }
-// Replace var() references, whose values are known when `known`. -1 when one
+// Is es.units[at] inside something that is a URL?
+fn in_url(es: const Es&, lo: i64, at: i64) -> bool {
+    var kinds: i64[32] = [0; 32];
+    var depth: i64 = 0;
+    var i = lo;
+    while i < at {
+        let c = es.units[i] as i64;
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < at && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; }
+        }
+        else if c == '(' {
+            var k = i;
+            while k > lo && is_css_ident(es.units[k - 1] as i64) { k -= 1; }
+            var u: i64 = 0;
+            let n = i - k;
+            if n >= 3 {
+                let e = ascii_lower(es.units[i - 1] as i64);
+                let d = ascii_lower(es.units[i - 2] as i64);
+                let b = ascii_lower(es.units[i - 3] as i64);
+                if b == 'u' && d == 'r' && e == 'l' { u = 1; }
+                if b == 's' && d == 'r' && e == 'c' { u = 1; }
+                if n >= 5 && d == 'g' && e == 'e' && ascii_lower(es.units[k] as i64) == 'i' { u = 1; }
+                if n >= 9 && d == 'e' && e == 't' && b == 's' { u = 1; }
+            }
+            if depth < 32 { kinds[depth] = u; }
+            depth += 1;
+        }
+        else if c == ')' && depth > 0 { depth -= 1; }
+        i += 1;
+    }
+    for j in min(depth, 32) { if kinds[j] == 1 { return true; } }
+    return false;
+}
+// The text attr(lo..hi) stands for, without what it falls back on; -1 for none.
+recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -> i64 {
+    if es.sub_node < 0 || es.sub_deep > 24 { return -1; }
+    var src = text;
+    let s0 = es.strs[src];
+    if var_next(es, s0.start, s0.start + s0.len) >= 0 {
+        es.sub_deep += 1;
+        src = css_subst(es, src, vars, known);
+        es.sub_deep -= 1;
+        if src < 0 { return -1; }
+    }
+    let s = es.strs[src];
+    let end = s.start + s.len;
+    var sp = SelP { pos: s.start, end: end };
+    sp_ws(es, sp);
+    let name = sp_ident(es, sp, es.nodes[es.sub_node].ns == 0);
+    if name < 0 { return -1; }
+    let gap = sp.pos;
+    sp_ws(es, sp);
+    let a = attr_get(es, es.sub_node, name);
+    // what kind of thing it is
+    var kind: i64 = 0;   // 0 a string, 1 a number, 2 one with a unit, 3 of some syntax
+    var rest = sp.pos;
+    if sp.pos < end {
+        if sp.pos == gap && es.units[sp.pos] as i64 != '%' { return -1; }
+        if es.units[sp.pos] as i64 == '%' { kind = 2; if css_skip(es, sp.pos + 1, end) < end { return -1; } }
+        else {
+            let w = sp_ident(es, sp, true);
+            if w < 0 { return -1; }
+            if sp.pos < end && es.units[sp.pos] as i64 == '(' {
+                if !str_eq_ascii(es, w, "type") { return -1; }
+                kind = 3;
+                rest = sp.pos + 1;
+                let close = css_scan(es, rest, end, ')', -1, -1);
+                if css_skip(es, close + 1, end) < end { return -1; }
+            } else {
+                if css_skip(es, sp.pos, end) < end { return -1; }
+                if str_eq_ascii(es, w, "raw-string") { kind = 0; }
+                else if str_eq_ascii(es, w, "number") { kind = 1; }
+                else {
+                    let t = es.strs[w];
+                    if css_unit(es, t.start, t.start + t.len) < 0 && !str_eq_ascii(es, w, "hz") && !str_eq_ascii(es, w, "khz") { return -1; }
+                    kind = 2;
+                }
+            }
+        }
+        if a < 0 { return -1; }
+    }
+    if a < 0 && falls { return -1; }
+    if kind == 0 {
+        let u0 = es.units.len;
+        es.units.push('"' as u16);
+        if a >= 0 {
+            let x = es.strs[a];
+            for i in x.len {
+                let c = es.units[x.start + i];
+                if c as i64 == '"' || c as i64 == '\\' { es.units.push('\\' as u16); es.units.push(c); }
+                else if c as i64 == 10 { units_ascii(es, "\\a "); }
+                else { es.units.push(c); }
+            }
+        }
+        es.units.push('"' as u16);
+        return str_from_tail(es, u0);
+    }
+    var val = a;
+    if kind == 3 {
+        let x = es.strs[a];
+        if var_next(es, x.start, x.start + x.len) >= 0 {
+            es.sub_deep += 1;
+            val = css_subst(es, a, vars, known);
+            es.sub_deep -= 1;
+            if val < 0 { return -1; }
+        }
+    }
+    return css_attr_as(es, val, kind, rest, end);
+}
+// The value of an attribute as a number, dimension or of a syntax.
+fn css_attr_as(es: Es&, val: i64, kind: i64, lo: i64, hi: i64) -> i64 {
+    let x = es.strs[val];
+    if kind == 3 {
+        let close = css_scan(es, lo, hi, ')', -1, -1);
+        let from = css_skip(es, lo, close);
+        if from + 1 == css_tail(es, from, close) && es.units[from] as i64 == '*' { return val; }
+        let pick = syntax_take(es, from, close, x.start, x.start + x.len);
+        return pick;
+    }
+    let mark = es.vt.len;
+    css_tokens(es, x.start, x.start + x.len);
+    let one = es.vt.len == mark + 1 && es.vt[mark].t == VT_NUM;
+    es.vt.resize(mark);
+    if !one { return -1; }
+    let u0 = es.units.len;
+    units_add(es, val);
+    if kind == 2 { for i in lo..hi { let c = es.units[i]; if !is_css_space(c as i64) { es.units.push(c); } } }
+    let r = str_from_tail(es, u0);
+    return str_trim(es, r, true, true);
+}
+fn css_tail(es: const Es&, lo: i64, hi: i64) -> i64 {
+    var i = hi;
+    while i > lo && is_css_space(es.units[i - 1] as i64) { i -= 1; }
+    return i;
+}
+// Is a token one of a type a syntax names?
+fn syntax_one(es: Es&, t: VTok, lo: i64, hi: i64) -> bool {
+    var b: u8[>..] = [];
+    for i in lo..hi { b.push(ascii_lower(es.units[i] as i64) as! u8); }
+    let w = b[..];
+    let math = t.t == VT_FUNC && css_is_math(es, t.s);
+    if w == "number" { return t.t == VT_NUM || math; }
+    if w == "integer" { return (t.t == VT_NUM && floor(t.a) == t.a) || math; }
+    if w == "percentage" { return (t.t == VT_DIM && t.s == U_PCT) || math; }
+    if w == "length" || w == "length-percentage" {
+        if t.t == VT_NUM { return t.a == 0.0; }
+        if math { return true; }
+        if t.t != VT_DIM { return false; }
+        if t.s == U_PCT { return w == "length-percentage"; }
+        return !css_angle(t.s) && t.s != U_S && t.s != U_MS;
+    }
+    if w == "angle" { return (t.t == VT_DIM && css_angle(t.s)) || math; }
+    if w == "time" { return (t.t == VT_DIM && (t.s == U_S || t.s == U_MS)) || math; }
+    if w == "string" { return t.t == VT_STR; }
+    if w == "custom-ident" { return t.t == VT_IDENT && t.s != W_INHERIT && t.s != W_INITIAL && t.s != W_UNSET && !css_reverts(t.s) && !str_eq_ascii(es, t.s, "default"); }
+    if w == "color" { let c = col_token(es, t); return c.ok; }
+    if w == "image" || w == "transform-function" || w == "transform-list" { return t.t == VT_FUNC; }
+    return false;
+}
+// What of x0..x1 matches the syntax in es.units[lo..hi]: its text, or -1.
+fn syntax_take(es: Es&, lo: i64, hi: i64, x0: i64, x1: i64) -> i64 {
+    var i = css_skip(es, lo, hi);
+    var ok = true;
+    var hit = false;
+    let mark = es.vt.len;
+    css_tokens(es, x0, x1);
+    let n = es.vt.len - mark;
+    while i < hi && ok {
+        var e = i;
+        var type_ = false;
+        var a = i; var b = i;
+        if es.units[i] as i64 == '<' {
+            type_ = true;
+            a = i + 1;
+            while e < hi && es.units[e] as i64 != '>' { e += 1; }
+            if e >= hi { ok = false; break; }
+            b = e;
+            e += 1;
+        } else {
+            while e < hi && is_css_ident(es.units[e] as i64) { e += 1; }
+            b = e;
+            if e == i { ok = false; break; }
+        }
+        var many: i64 = 0;
+        if e < hi && (es.units[e] as i64 == '+' || es.units[e] as i64 == '#') { many = es.units[e] as i64; e += 1; }
+        if type_ {
+            // only those there are
+            if !syntax_known(es, a, b) { ok = false; break; }
+        }
+        if !hit && n > 0 && (many != 0 || n == 1) {
+            var all = true;
+            for j in n {
+                let t = es.vt[mark + j];
+                if many == '#' && j % 2 == 1 { if t.t != VT_CHAR || t.s != ',' { all = false; } continue; }
+                if type_ { if !syntax_one(es, t, a, b) { all = false; } }
+                else { if t.t != VT_IDENT || !same_units(es, t.s, a, b) { all = false; } }
+                if !all { break; }
+            }
+            if many == '#' && n % 2 == 0 { all = false; }
+            hit = all;
+        }
+        e = css_skip(es, e, hi);
+        if e < hi { if es.units[e] as i64 != '|' { ok = false; break; } e = css_skip(es, e + 1, hi); if e >= hi { ok = false; } }
+        i = e;
+    }
+    var r: i64 = -1;
+    if ok && hit {
+        let u0 = es.units.len;
+        if n == 1 && es.vt[mark].t == VT_DIM { for k in x0..x1 { let c = ascii_lower(es.units[k] as i64); es.units.push(c as! u16); } }
+        else { for k in x0..x1 { let c = es.units[k]; es.units.push(c); } }
+        r = str_trim(es, str_from_tail(es, u0), true, true);
+    }
+    es.vt.resize(mark);
+    return r;
+}
+fn syntax_known(es: const Es&, lo: i64, hi: i64) -> bool {
+    let t: const u8[:] = " number integer percentage length length-percentage angle time resolution string custom-ident color image transform-function transform-list ";
+    let n = hi - lo;
+    var i: i64 = 0;
+    while i + n + 1 < t.len {
+        if t[i] == ' ' && t[i + n + 1] == ' ' {
+            var same = true;
+            for k in n { if ascii_lower(es.units[lo + k] as i64) != t[i + 1 + k] as i64 { same = false; break; } }
+            if same { return true; }
+        }
+        i += 1;
+    }
+    return false;
+}
+fn same_units(es: const Es&, s: i64, lo: i64, hi: i64) -> bool {
+    let x = es.strs[s];
+    if x.len != hi - lo { return false; }
+    for i in x.len { if ascii_lower(es.units[x.start + i] as i64) != ascii_lower(es.units[lo + i] as i64) { return false; } }
+    return true;
+}
+// Replace var() and attr(), whose values are known when `known`. -1 when one
 // has none, nor a fallback.
 recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
     var cur = text;
@@ -2871,20 +3092,33 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         let hi = st.start + st.len;
         let at = var_next(es, st.start + from, hi);
         if at < 0 { return cur; }
-        let close = css_scan(es, at + 4, hi, ')', -1, -1);
-        var sp = SelP { pos: at + 4, end: close };
+        let is_attr = es.units[at + 3] as i64 != '(';
+        var open = at + 4;
+        if is_attr { open = at + 5; }
+        let close = css_scan(es, open, hi, ')', -1, -1);
+        var sp = SelP { pos: open, end: close };
         sp_ws(es, sp);
-        let name = sp_ident(es, sp, false);
+        var name: i64 = -1;
+        if !is_attr { name = sp_ident(es, sp, false); }
         sp_ws(es, sp);
         var val: i64 = -1;
-        if name >= 0 && (sp.pos >= close || es.units[sp.pos] as i64 == ',') {
+        let inside = in_url(es, st.start, at);
+        if is_attr {
+            sp.pos = css_scan(es, open, close, ',', -1, -1);
+            es.sub_taint = true;
+            if inside { return -1; }
+            let args = css_text(es, open, sp.pos);
+            val = css_attr(es, args, vars, known, sp.pos < close);
+        }
+        else if name >= 0 && (sp.pos >= close || es.units[sp.pos] as i64 == ',') {
             let v = css_var_at(es, vars, name);
             if v >= 0 {
                 if !known && es.cvars[v].how < 3 { css_var_resolve(es, v, vars); }
                 if es.cvars[v].how == 0 || es.cvars[v].how == 3 { val = es.cvars[v].val; }
+                if es.cvars[v].taint { es.sub_taint = true; if inside { return -1; } }
             }
         }
-        else { sp.pos = css_scan(es, at + 4, close, ',', -1, -1); }
+        else { sp.pos = css_scan(es, open, close, ',', -1, -1); }
         // strings may have moved nothing: text positions are fixed
         let u0 = es.units.len;
         for k in st.start..at { es.units.push(es.units[k]); }
@@ -2920,12 +3154,16 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     }
     es.cvars[i].how = 1;
     es.cvstack.push(i);
+    let was_taint = es.sub_taint;
+    es.sub_taint = false;
     var val = v.val;
     if val >= 0 {
         let s = es.strs[val];
         if var_next(es, s.start, s.start + s.len) >= 0 { val = css_subst(es, val, vars, false); }
     }
     es.cvstack.resize(es.cvstack.len - 1);
+    if es.sub_taint { es.cvars[i].taint = true; }
+    es.sub_taint = was_taint;
     if val >= 0 {
         let w = intern(es, str_trim(es, val, true, true));
         if w == W_INITIAL { val = -1; }
@@ -2941,6 +3179,7 @@ fn css_vars_resolve(es: Es&, st: i64) {
     var stop: i64 = -1;
     if parent >= 0 { stop = es.styles[parent].vars; }
     let head = es.styles[st].vars;
+    es.sub_node = es.styles[st].node;
     es.cvup = stop;
     var v = head;
     while v >= 0 && v != stop {
@@ -3169,6 +3408,13 @@ fn css_units_color(es: Es&, c: i64) {
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     let v = sv(es, st, p);
     if v.k == CV_STR { return v.s; }
+    if p == X_BORDER_SPACING {
+        let y = sv(es, st, X_BORDER_SPACING_Y);
+        let u0 = es.units.len;
+        units_num(es, v.a); units_ascii(es, "px");
+        if y.a != v.a { units_ascii(es, " "); units_num(es, y.a); units_ascii(es, "px"); }
+        return str_from_tail(es, u0);
+    }
     if v.k == CV_KW && v.a != 0.0 && css_aligns(p) {
         let u0 = es.units.len;
         if v.a == 1.0 { units_ascii(es, "safe "); } else if v.a == 2.0 { units_ascii(es, "unsafe "); } else { units_ascii(es, "legacy "); }

@@ -1136,6 +1136,11 @@ fn table_spacing(es: const Es&, b: i64) -> f64 {
     if s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { return 0.0; }
     return s_px(es, st, X_BORDER_SPACING);
 }
+fn table_rowspacing(es: const Es&, b: i64) -> f64 {
+    let st = es.boxes[b].st;
+    if s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { return 0.0; }
+    return s_px(es, st, X_BORDER_SPACING_Y);
+}
 // Push the table's cells (es.gi) and row boxes (es.gocc); returns the number
 // of columns.
 fn table_setup(es: Es&, b: i64) -> i64 {
@@ -1275,6 +1280,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let rm = es.gocc.len;
     let t0 = es.gt.len;
     let sp = table_spacing(es, b);
+    let vs = table_rowspacing(es, b);
     let px = es.boxes[b].bl + es.boxes[b].pl;
     let py = es.boxes[b].bt + es.boxes[b].pt;
     let st = es.boxes[b].st;
@@ -1342,11 +1348,11 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     for i in gm..ge {
         let g = es.gi[i];
         if g.rs < 2 { continue; }
-        var sum = sp * ((g.rs - 1) as f64);
+        var sum = vs * ((g.rs - 1) as f64);
         for k in g.r..g.r + g.rs { sum += es.gt[rt + k].base; }
         if es.boxes[g.box].h > sum { es.gt[rt + g.r + g.rs - 1].base += es.boxes[g.box].h - sum; }
     }
-    var total = top + sp * ((nr + 1) as f64);
+    var total = top + vs * ((nr + 1) as f64);
     if nr == 0 { total = top; }
     for r in nr { total += es.gt[rt + r].base; }
     if ch > total && nr > 0 {
@@ -1354,8 +1360,8 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         for r in nr { es.gt[rt + r].base += extra; }
         total = ch;
     }
-    var y = top + sp;
-    for r in nr { es.gt[rt + r].pos = y; y += es.gt[rt + r].base + sp; }
+    var y = top + vs;
+    for r in nr { es.gt[rt + r].pos = y; y += es.gt[rt + r].base + vs; }
     // place groups, rows and cells
     var gy = 0.0;
     var grp: i64 = -1;
@@ -1376,7 +1382,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     for i in gm..ge {
         let g = es.gi[i];
-        var h = sp * ((g.rs - 1) as f64);
+        var h = vs * ((g.rs - 1) as f64);
         for k in g.r..g.r + g.rs { h += es.gt[rt + k].base; }
         let q = es.boxes[g.box];
         var shift = 0.0;
