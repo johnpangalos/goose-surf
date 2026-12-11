@@ -534,3 +534,10 @@ against Chromium. The frame handshake is driven directly through pipes.
 The engine still shares some JavaScript built-ins across same-origin
 documents (the fixture observes shared Array constructor identity).
 This is not a test of frame rendering, cross-origin isolation, or networking.
+
+`node test-engine-frame-input.mjs <playwright-package> <chrome-headless-shell>`
+compares a trusted bordered and padded iframe's hit geometry and pointer
+activation with Chromium. It checks the parent pipe's hit and offset
+responses and sends translated coordinates to the child pipe, verifying one
+click, button focus, and hit removal. It does not launch the network host or
+verify compositing, keyboard focus transfer, or cross-origin input.
