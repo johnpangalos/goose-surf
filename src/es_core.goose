@@ -343,6 +343,7 @@ struct LBox {
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
     f0: i64 = 0, fn_: i64 = 0,
     sw: f64 = 0.0, sh: f64 = 0.0,     // scrollable overflow size
+    back: i64 = 0,                    // what it scrolls to is before its start: 1 to the left, 2 above
     sux: f64 = 0.0, suy: f64 = 0.0,   // static position of an out-of-flow box
     cdy: f64 = 0.0,           // vertical shift of the content
     txt: i64 = -1,            // text of a text box
@@ -636,7 +637,8 @@ root struct Es {
     fclip: i64 = 0,
     saw_sticky: bool = false,
     doc_sy: f64 = 0.0,
-    doc_w: f64 = 0.0,
+    doc_w: f64 = 0.0, doc_back: bool = false,
+    ext_l: f64 = 0.0, ext_t: f64 = 0.0, ext_tf: i64 = -1,   // how far left and up what is being placed reaches, in that transform
     doc_h: f64 = 0.0,
     rect_flat: bool = false, // rectangles come as they are before transforms
     rect_out: f64[>..] = [],

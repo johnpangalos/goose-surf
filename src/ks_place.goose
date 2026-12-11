@@ -499,8 +499,10 @@ fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
     if !margin_auto(es, b, X_MARGIN_RIGHT) { c1 -= x.mr; }
     if col { c0 = q.ay + q.bt + q.pt + x.mt; c1 = q.ay + q.h - q.bb - q.pb - x.mb; }
     if c == scr && q.node >= 0 {
-        if col { c0 -= es.nodes[q.node].sy; c1 += q.sh - (q.h - q.bt - q.bb) - es.nodes[q.node].sy; }
-        else { c0 -= es.nodes[q.node].sx; c1 += q.sw - (q.w - q.bl - q.br) - es.nodes[q.node].sx; }
+        let y0, y1 = scroll_span(q.sh - (q.h - q.bt - q.bb), (q.back & 2) != 0);
+        let x0, x1 = scroll_span(q.sw - (q.w - q.bl - q.br), (q.back & 1) != 0);
+        if col { c0 += y0 - es.nodes[q.node].sy; c1 += y1 - es.nodes[q.node].sy; }
+        else { c0 += x0 - es.nodes[q.node].sx; c1 += x1 - es.nodes[q.node].sx; }
     }
     // what moves its ancestors afterwards has no part in it
     var a = x.parent;
@@ -624,6 +626,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     es.boxes[b].alpha = al;
     es.boxes[b].tf = es.cur_tf;
     if es.boxes[b].m3 >= 0 { settle_form(es, b); }
+    if es.cur_tf == es.ext_tf && x.w > 0.0 && x.h > 0.0 { es.ext_l = min(es.ext_l, ax); es.ext_t = min(es.ext_t, ay); }
     if x.kind == BX_TEXT || x.kind == BX_BR { return ax, ay; }
     if x.kind == BX_REPL { let rc = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb); es.boxes[b].iclip = rc; return ax + x.w, ay + x.h; }
     var kcb = cb;
@@ -665,7 +668,12 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var mr = ax + x.w;
     var mb = ay + x.h;
     let saw = es.saw_sticky;
+    let ext_l = es.ext_l; let ext_t = es.ext_t; let ext_tf = es.ext_tf;
+    let back = if clips { scrolls_back(es, b) } else { 0 };
+    es.boxes[b].back = back;
+    if clips { es.ext_tf = es.cur_tf; }
     for round in 3 {
+        if clips { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
         // first without anything stuck, for the extent of the contents
         if clips && round == 0 { es.unstuck += 1; es.saw_sticky = false; }
         let bx = ax - sx;
@@ -687,6 +695,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 if clips && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
                     d = max(d, by + k.y + k.h + max(0.0, k.mb) + x.pb);
                     r = max(r, bx + k.x + k.w + k.mr + x.pr);
+                    es.ext_l = min(es.ext_l, bx + k.x - k.ml - x.pl);
+                    es.ext_t = min(es.ext_t, by + k.y - max(0.0, k.mt) - x.pt);
                 }
             }
             mr = max(mr, r);
@@ -696,19 +706,22 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         for i in x.f0..x.f0 + x.fn_ {
             let f = es.frags[i];
             mr = max(mr, bx + f.x + f.w);
+            if clips { es.ext_l = min(es.ext_l, bx + f.x - x.pl); }
             if f.k == 1 { mb = max(mb, by + f.y + f.h); }
         }
         if !clips { break; }
         let cwid = x.w - x.bl - x.br;
         let chei = x.h - x.bt - x.bb;
-        let sw = max(cwid, mr - bx - x.bl);
-        let sh = max(chei, mb - (ay - sy) - x.bt);
+        let sw = max(cwid, if (back & 1) != 0 { bx + x.bl + cwid - es.ext_l } else { mr - bx - x.bl });
+        let sh = max(chei, if (back & 2) != 0 { ay - sy + x.bt + chei - es.ext_t } else { mb - (ay - sy) - x.bt });
         if round == 0 { es.boxes[b].sw = sw; es.boxes[b].sh = sh; }
         let again = round == 0 && es.unstuck == 1 && es.saw_sticky;
         if round == 0 { es.unstuck -= 1; es.saw_sticky = es.saw_sticky || saw; }
-        if x.node < 0 || (!again && sx <= sw - cwid + 0.01 && sy <= sh - chei + 0.01) { break; }
-        sx = min(sx, sw - cwid);
-        sy = min(sy, sh - chei);
+        let x0, x1 = scroll_span(sw - cwid, (back & 1) != 0);
+        let y0, y1 = scroll_span(sh - chei, (back & 2) != 0);
+        if x.node < 0 || (!again && sx >= x0 - 0.01 && sx <= x1 + 0.01 && sy >= y0 - 0.01 && sy <= y1 + 0.01) { break; }
+        sx = max(x0, min(sx, x1));
+        sy = max(y0, min(sy, y1));
         es.nodes[x.node].sx = sx;
         es.nodes[x.node].sy = sy;
     }
@@ -716,6 +729,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     es.sty = sty;
     es.fcb = fcb;
     es.fclip = fclip;
+    if clips { es.ext_tf = ext_tf; es.ext_l = min(ext_l, ax); es.ext_t = min(ext_t, ay); }
     if clips { return ax + x.w, ay + x.h; }
     return mr, mb;
 }
@@ -1336,6 +1350,31 @@ fn node_edges(es: Es&, n: i64) -> Edges {
     e.ml = x.ml; e.mt = x.mt; e.mr = x.mr; e.mb = x.mb;
     return e;
 }
+// From where to where a scroller with so much to spare goes.
+fn scroll_span(room: f64, back: bool) -> f64, f64 { let r = max(0.0, room); if back { return -r, 0.0; } return 0.0, r; }
+// Does the viewport scroll to the left, as its body, or root element, reads?
+fn doc_runs_left(es: Es&, r: i64) -> bool {
+    var c = es.nodes[doc_element(es)].first;
+    while c >= 0 {
+        if es.nodes[c].name == A_BODY && es.nodes[c].style >= 0 { return s_kw(es, es.nodes[c].style, X_DIRECTION) == W_RTL; }
+        c = es.nodes[c].next;
+    }
+    return is_rtl(es, r);
+}
+// Which ways a scroller's contents overflow before their start: where they
+// run to the left (1), or up (2).
+fn scrolls_back(es: Es&, b: i64) -> i64 {
+    let x = es.boxes[b];
+    let rtl = is_rtl(es, b);
+    if x.kind != BX_FLEX { return if rtl { 1 } else { 0 }; }
+    let row = flex_is_row(es, b);
+    let dir = s_kw(es, x.st, X_FLEX_DIRECTION);
+    let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
+    let flip = s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let across = if row { rev } else { flip };
+    let down = if row { flip } else { rev };
+    return (if across != rtl { 1 } else { 0 }) | (if down { 2 } else { 0 });
+}
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     if !clips_content(es, b) || x.kind == BX_REPL { return 0.0, 0.0; }
@@ -1353,7 +1392,8 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     layout_update(es);
     if n < 0 { return false; }
     if n == es.doc || n == scroll_node(es) {
-        let nx = max(0.0, min(x, es.doc_w - es.vw));
+        let x0, x1 = scroll_span(es.doc_w - es.vw, es.doc_back);
+        let nx = max(x0, min(x, x1));
         let ny = max(0.0, min(y, es.doc_h - es.vh));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
         es.doc_sx = nx;
@@ -1364,8 +1404,11 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     let b = es.nodes[n].box;
     if b < 0 { return false; }
     let rx, ry = scroll_room(es, b);
-    let nx = max(0.0, min(x, rx));
-    let ny = max(0.0, min(y, ry));
+    let back = es.boxes[b].back;
+    let x0, x1 = scroll_span(rx, (back & 1) != 0);
+    let y0, y1 = scroll_span(ry, (back & 2) != 0);
+    let nx = max(x0, min(x, x1));
+    let ny = max(y0, min(y, y1));
     if nx == es.nodes[n].sx && ny == es.nodes[n].sy { return false; }
     es.nodes[n].sx = nx;
     es.nodes[n].sy = ny;
@@ -2078,6 +2121,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         if n == scroll_node(es) && a1.k != VK_BOOL {
             el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
             el_push(es, o, v_num(es.doc_w)); el_push(es, o, v_num(es.doc_h)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.doc_sx));
+            el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
+            el_push(es, o, v_num(if es.doc_back { es.vw - es.doc_w } else { 0.0 })); el_push(es, o, v_int(0));
             return v_obj(o), true;
         }
         es.rect_flat = true;
@@ -2098,6 +2143,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
+        el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));
         return v_obj(o), true;
     }
     if id == 1454 { return v_bool(scroll_set(es, n, a1.n, a2.n)), true; }

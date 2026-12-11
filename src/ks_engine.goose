@@ -1,6 +1,5 @@
 // The engine process: one page. Reads JSON lines on stdin, writes JSON lines
-// on stdout. A "commit" line replaces the document; everything else acts on
-// the current one.
+// on stdout. A "commit" line brings the document; everything else acts on it.
 import ks_page;
 import ks_canvas;
 
@@ -18,7 +17,6 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
     }
     return read_line(line);
 }
-fn is_commit(line: const u8[:]) -> bool { return bytes_start(line, "{\"t\":\"commit\""); }
 
 fn host_clock(es: Es&) { clock_tick(es); }
 fn clock_tick(es: Es&) { es.now_ms = (floor((time_ns() as f64) / 1000000.0) - es.wall_ms) as! i64; }
@@ -145,13 +143,12 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     }
 }
 
-// One document: returns when a commit line for the next one arrives (left in
-// `line`), or false at end of input. It is made before its own line is read.
-fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
+// One document, made before the line that says what is in it is read: what
+// comes up to there is shared by every engine that comes of this process.
+fn run_document(prelude: const u8[:]) {
+    var line: u8[>..] = [];
     var es = Es {};
     es_init(es);
-    es.wall_ms = floor((time_ns() as f64) / 1000000.0);
-    es.random_state = random_seed() | 1;
     es.basics = plain_obj(es);
     copy_props(es, es.global, es.basics);
     dom_init(es);
@@ -170,20 +167,15 @@ fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
         if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
-    if line.len == 0 && !read_line(line) { return false; }
-    clock_tick(es);
-    handle(es, line[..]);
-    settle(es);
+    if !read_line(line) { return; }
+    es.wall_ms = floor((time_ns() as f64) / 1000000.0);
+    es.random_state = random_seed() | 1;
     loop {
-        if !next_line(es, line) { return false; }
-        if is_commit(line[..]) {
-            if es.out_slot != 0 { out(es, "{\"realm\":0}\n"); out_flush(es); }
-            return true;
-        }
+        clock_tick(es);
         handle(es, line[..]);
         settle(es);
+        if !next_line(es, line) { return; }
     }
-    return false;
 }
 
 fn main() {
@@ -195,6 +187,5 @@ fn main() {
     path.append("/web.js");
     if !read_file(path[..], prelude) { write_stderr("cannot read web.js\n"); return; }
     prelude.append("\n})();\n");
-    var line: u8[>..] = [];
-    loop { if !run_document(line, prelude[..]) { break; } }
+    run_document(prelude[..]);
 }

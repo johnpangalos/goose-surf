@@ -1,18 +1,23 @@
 /* Runs before the engine, which executes whatever script a page brings: from
-   here on the process may read its assets and its standard streams, use
-   memory, the clock and random numbers, and nothing else. Linux only; elsewhere it does
-   nothing. */
+   then on the process may read its assets and its standard streams, use
+   memory, the clock and random numbers, and nothing else. Linux only; elsewhere
+   it does nothing. */
 #ifdef __linux__
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -88,11 +93,72 @@ static int only_these_calls(void) {
 }
 #endif
 
-__attribute__((constructor)) static void confine(int argc, char **argv) {
+static void confine(const char *assets) {
 #ifdef ARCH
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) { perror("ks-engine: no_new_privs"); _exit(70); }
-  only_files_under(argc > 1 ? argv[argc - 1] : ".");
+  only_files_under(assets);
   if (only_these_calls()) { perror("ks-engine: seccomp"); _exit(70); }
 #endif
+}
+
+/* `ks-engine --from <socket> <assets>` is the process that engines come of. It
+   gets as far as an engine does before its first line, which takes a while,
+   and from there on every connection to the socket is an engine: a copy of it,
+   confined, with the connection for its standard streams. It has read nothing
+   but the assets by then. It ends with its standard input, and they with it. */
+static char *socket_path;
+static const char *assets_dir;
+static int listener = -1;
+
+static void serve(void) {
+  pid_t self = getpid();
+  signal(SIGCHLD, SIG_IGN);
+  for (;;) {
+    struct pollfd ends[2] = { { 0, POLLIN, 0 }, { listener, POLLIN, 0 } };
+    if (poll(ends, 2, -1) < 0) continue;
+    if (ends[0].revents) { /* and the directory made for it */
+      unlink(socket_path);
+      char *name = strrchr(socket_path, '/');
+      if (name) { *name = 0; rmdir(socket_path); }
+      _exit(0);
+    }
+    int to = accept(listener, 0, 0);
+    if (to < 0) continue;
+    pid_t child = fork();
+    if (!child) {
+      prctl(PR_SET_PDEATHSIG, SIGKILL);
+      if (getppid() != self) _exit(0);
+      signal(SIGCHLD, SIG_DFL);
+      if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
+      close(to);
+      close(listener);
+      dprintf(1, "{\"pid\":%d}\n", getpid());
+      confine(assets_dir);
+      return;
+    }
+    if (child < 0) perror("ks-engine: fork");
+    close(to);
+  }
+}
+static ssize_t read_input(void *waiting, char *to, size_t n) {
+  if (*(int *)waiting) { *(int *)waiting = 0; serve(); }
+  return read(0, to, n);
+}
+static void listen_at(char *path) {
+  static int waiting = 1;
+  struct sockaddr_un at = { .sun_family = AF_UNIX };
+  if (strlen(path) >= sizeof at.sun_path) { fprintf(stderr, "ks-engine: %s is too long\n", path); _exit(70); }
+  strcpy(at.sun_path, path);
+  listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) || listen(listener, 128)) { perror("ks-engine: socket"); _exit(70); }
+  socket_path = path;
+  stdin = fopencookie(&waiting, "r", (cookie_io_functions_t){ .read = read_input });
+  if (write(1, "\n", 1) != 1) _exit(70);
+}
+
+__attribute__((constructor)) static void begin(int argc, char **argv) {
+  assets_dir = argc > 1 ? argv[argc - 1] : ".";
+  if (argc == 4 && !strcmp(argv[1], "--from")) listen_at(argv[2]);
+  else confine(assets_dir);
 }
 #endif

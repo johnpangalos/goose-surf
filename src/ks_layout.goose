@@ -107,12 +107,15 @@ fn layout_pass(es: Es&) {
     es.fclip = 0;
     es.unstuck = 1;
     es.saw_sticky = false;
+    es.ext_l = 0.0; es.ext_t = 0.0; es.ext_tf = -1;
     let mr, mb = place(es, r, b.ml, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
-    es.doc_w = max(es.vw, mr);
+    es.doc_back = doc_runs_left(es, r);
+    es.doc_w = max(es.vw, if es.doc_back { es.vw - es.ext_l } else { mr });
     es.doc_h = max(es.vh, max(mb, mt + b.h + b.mb));
-    if es.doc_sx > es.doc_w - es.vw || es.doc_sy > es.doc_h - es.vh {
-        es.doc_sx = max(0.0, min(es.doc_sx, es.doc_w - es.vw));
+    let x0, x1 = scroll_span(es.doc_w - es.vw, es.doc_back);
+    if es.doc_sx < x0 || es.doc_sx > x1 || es.doc_sy > es.doc_h - es.vh {
+        es.doc_sx = max(x0, min(es.doc_sx, x1));
         es.doc_sy = max(0.0, min(es.doc_sy, es.doc_h - es.vh));
     }
     if es.saw_sticky { let _r, _d = place(es, r, b.ml, mt, 0, 0, -1, 1.0); }

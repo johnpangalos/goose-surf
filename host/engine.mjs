@@ -1,40 +1,16 @@
 // One engine process: the sandboxed program that runs a page. It reads JSON
 // lines and writes JSON lines, each input line answered by some output and
 // then an {"idle": ms} line.
-import { spawn } from 'node:child_process';
+import { Process } from './process.mjs';
 
 // A page that does not answer for this long is stuck.
 const STUCK_MS = 60_000;
 
-// Engines started ahead of the pages that need them: starting one takes longer
-// than most pages do.
-const SPARES = 2;
-const spares = new Map(); // program and assets -> processes
-const launch = (program, assets) => spawn(program, [assets], { stdio: ['pipe', 'pipe', 'inherit'], env: {} });
-const ease = (child, how) => { for (const x of [child, child.stdin, child.stdout]) x[how]?.(); };
-const refill = (program, assets) => {
-  const list = spares.get(program + assets);
-  while (list.length < SPARES) {
-    const child = launch(program, assets);
-    const gone = () => { const i = list.indexOf(child); if (i >= 0) list.splice(i, 1); };
-    child.on('error', gone);
-    child.on('exit', gone);
-    child.stdin.on('error', () => {});
-    ease(child, 'unref');
-    list.push(child);
-  }
-};
-const engineProcess = (program, assets) => {
-  const key = program + assets;
-  if (!spares.has(key)) spares.set(key, []);
-  const child = spares.get(key).shift() ?? launch(program, assets);
-  ease(child, 'ref');
-  setTimeout(() => refill(program, assets), 0).unref();
-  return child;
-};
-
 export class Engine {
   #process;
+  #renew;
+  #used = false; // has the process had a document?
+  #after = null; // what comes after the document that is there now, from its commit on
   #pending = new Map();
   #nextId = 0;
   #owed = 0; // lines sent whose idle line has not come back
@@ -50,20 +26,29 @@ export class Engine {
   onexit = () => {};
 
   constructor(program, assets) {
-    this.#process = engineProcess(program, assets);
-    this.#process.stdout.on('data', chunk => this.#receive(chunk));
-    this.#process.stdin.on('error', () => {});
-    const gone = () => {
-      if (this.#exited) return;
-      this.#exited = true;
-      clearTimeout(this.#timer);
-      clearTimeout(this.#watchdog);
-      for (const { reject } of this.#pending.values()) reject(new Error('Target crashed'));
-      this.#pending.clear();
-      this.onexit();
+    this.#renew = () => {
+      this.#process?.kill();
+      const child = this.#process = new Process(program, assets);
+      this.#used = false;
+      this.#tail = [];
+      this.#owed = this.#about = 0;
+      child.on('data', chunk => { if (child === this.#process) this.#receive(chunk); });
+      child.on('exit', () => { if (child === this.#process) this.#crashed(); });
     };
-    this.#process.on('error', gone);
-    this.#process.on('exit', gone);
+    this.#renew();
+  }
+  #crashed() {
+    if (this.#exited) return;
+    this.#end('Target crashed');
+    this.onexit();
+  }
+  #end(why) {
+    this.#exited = true;
+    clearTimeout(this.#timer);
+    clearTimeout(this.#watchdog);
+    this.#process.kill();
+    for (const { reject } of this.#pending.values()) reject(new Error(why));
+    this.#pending.clear();
   }
 
   // Runs a CDP method in the page.
@@ -79,6 +64,15 @@ export class Engine {
   commit(message) {
     this.#commits.push({ last: this.#nextId, slot: 0 });
     this.#send({ t: 'commit', ...message });
+  }
+  // Every document has a process of its own: the next one gets its when this
+  // one has seen to what it was sent.
+  #turn() {
+    if (!this.#after || this.#owed > 0 || this.#exited) return;
+    const after = this.#after;
+    this.#after = null;
+    this.#renew();
+    for (const message of after) this.#send(message);
   }
   // A document in a frame of the engine's page. `place` in a line says which.
   seat(place) {
@@ -96,18 +90,20 @@ export class Engine {
     this.#dialogOpen = false;
     this.#write(accept ? { t: 'dialog', accept: true, text: text ?? '' } : { t: 'dialog', accept: false });
   }
-  kill() { this.#exited = true; clearTimeout(this.#timer); clearTimeout(this.#watchdog); this.#process.kill('SIGKILL'); for (const { reject } of this.#pending.values()) reject(new Error('Cannot find context with specified id')); this.#pending.clear(); }
+  kill() { this.#end('Cannot find context with specified id'); }
 
   #send(message) {
+    if (this.#after || message.t === 'commit' && this.#used) { (this.#after ??= []).push(message); this.#turn(); return; }
+    this.#used = true;
     this.#owed++;
     clearTimeout(this.#timer);
     this.#write(message);
     this.#guard();
   }
-  #write(message) { if (!this.#exited) this.#process.stdin.write(JSON.stringify(message) + '\n'); }
+  #write(message) { if (!this.#exited) this.#process.write(JSON.stringify(message) + '\n'); }
   #guard() {
     clearTimeout(this.#watchdog);
-    if (this.#owed > 0 && !this.#dialogOpen && !this.#exited) this.#watchdog = setTimeout(() => this.#process.kill('SIGKILL'), STUCK_MS);
+    if (this.#owed > 0 && !this.#dialogOpen && !this.#exited) this.#watchdog = setTimeout(() => this.#crashed(), STUCK_MS);
   }
 
   #receive(chunk) {
@@ -129,6 +125,7 @@ export class Engine {
       this.#owed--;
       this.#guard();
       clearTimeout(this.#timer);
+      if (this.#after) { this.#turn(); return; }
       if (m.idle >= 0 && this.#owed <= 0) this.#timer = setTimeout(() => this.#send({ t: 'tick' }), Math.min(Math.max(m.idle, 1), 2 ** 31 - 1));
       return;
     }

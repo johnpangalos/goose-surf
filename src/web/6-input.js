@@ -632,7 +632,8 @@ const scrollFrom = (t, dx, dy) => {
     const root = n === document.documentElement, m = $.metrics(n);
     if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
     const down = root ? vp()[3] : m[6], right = root ? vp()[2] : m[7], tall = root ? vp()[1] : m[1], wide = root ? vp()[0] : m[0];
-    const y = dy > 0 ? down + tall < m[5] - 1 : dy < 0 && down > 0, x = dx > 0 ? right + wide < m[4] - 1 : dx < 0 && (right > 0 || $.style(n, 'direction') === 'rtl');
+    const x0 = m[10] || 0, y0 = m[11] || 0;
+    const y = dy > 0 ? down - y0 + tall < m[5] - 1 : dy < 0 && down > y0, x = dx > 0 ? right - x0 + wide < m[4] - 1 : dx < 0 && right > x0;
     if (!x && !y && !(root && !K.inFrame)) continue;
     if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(n, m[7] + dx, m[6] + dy);
     return;
