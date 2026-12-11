@@ -482,7 +482,7 @@ The new Goose engine has a separate host-free regression test:
 `python3 test-engine-offline.py` drives the native executable directly
 over stdin/stdout with a synthetic document and no network broker. It
 asserts DOM state after a JavaScript microtask, embedded PNG dimensions,
-standards/quirks/standards geometry on successive commits, and deterministic
+standards/quirks/standards geometry in fresh document processes, and deterministic
 96×64 PNG, baseline JPEG, and lossless WebP screenshot outputs.
 `node test-engine-input.mjs` exercises forward and reverse keyboard focus,
 Unicode editing, and pointer activation through the native CDP pipe. It
@@ -599,3 +599,12 @@ collapsed border conflicts (including hidden and RTL edges). It checks table,
 row and cell rectangles and every viewport RGB pixel at 1×. The fractional
 spacing case allows a 1/64 CSS px difference per edge; other rectangles must
 match exactly. This is not a full CSS table conformance suite.
+
+`node test-engine-filter.mjs <playwright-package> <chrome-headless-shell>`
+compares twelve trusted offline CSS and SVG filter fixtures at 1×. It checks
+SVG offsets and filter-region clipping, SourceAlpha compositing, named
+results and merge order, color matrices, morphology, component transfer and
+zero-deviation blur. It also checks CSS brightness, inversion and chain
+order. Every viewport RGB pixel must match Chromium except in the
+fractional brightness case, which allows one level per 8-bit channel.
+Nonzero blur and general filter conformance are not covered by this suite.

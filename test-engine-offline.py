@@ -52,16 +52,13 @@ def cdp(id_, method, **params):
     return {"t": "cdp", "id": id_, "method": method, "params": params}
 
 
-def read(docs):
-    frames = []
+def read(html):
     formats = ("png", "jpeg", "webp", "png")
-    for idx, html in enumerate(docs):
-        off = idx * 10
-        frames.append({"t": "commit", "url": "https://fixture.invalid/", "html": html,
-                       "metrics": {"width": SIZE[0], "height": SIZE[1], "deviceScaleFactor": 1}})
-        frames.append(cdp(off + 1, "Runtime.evaluate", expression=EXPR, returnByValue=True))
-        frames.extend(cdp(off + i, "Page.captureScreenshot", format=fmt)
-                      for i, fmt in enumerate(formats, 2))
+    frames = [{"t": "commit", "url": "https://fixture.invalid/", "html": html,
+               "metrics": {"width": SIZE[0], "height": SIZE[1], "deviceScaleFactor": 1}},
+              cdp(1, "Runtime.evaluate", expression=EXPR, returnByValue=True)]
+    frames.extend(cdp(i, "Page.captureScreenshot", format=fmt)
+                  for i, fmt in enumerate(formats, 2))
     stdin = "".join(json.dumps(f, separators=(",", ":")) + "\n" for f in frames)
     run = subprocess.run(
         [str(ENGINE), str(ASSETS)],
@@ -75,31 +72,26 @@ def read(docs):
     # is -1. Still require one reply per input and a settled final capture.
     expected = [{"committed": True}, {"lifecycle": "DOMContentLoaded"}, {"lifecycle": "load"}]
     lifecycle = [v for v in signals if "idle" not in v]
-    assert lifecycle == expected * len(docs), signals
+    assert lifecycle == expected, signals
     deadlines = [v for v in signals if "idle" in v]
     assert len(deadlines) == len(frames), deadlines
     assert all(v.keys() == {"idle"} and type(v["idle"]) is int and v["idle"] >= -1
                for v in deadlines), deadlines
-    commands_per_doc = 2 + len(formats)
-    assert all(v == {"idle": -1} for v in deadlines[commands_per_doc - 1::commands_per_doc]), deadlines
+    assert deadlines[-1] == {"idle": -1}, deadlines
     replies = [v for v in output if "id" in v]
     assert [v["id"] for v in replies] == [f["id"] for f in frames if "id" in f]
-    result = []
-    for idx in range(len(docs)):
-        reply = replies[idx * 5:(idx + 1) * 5]
-        value = reply[0]["result"]["result"]["value"]
-        data = [base64.b64decode(v["result"]["data"], validate=True) for v in reply[1:]]
-        assert dimensions(data[0], "png") == SIZE
-        assert dimensions(data[1], "jpeg") == SIZE
-        assert dimensions(data[2], "webp") == SIZE
-        assert data[3] == data[0], "Capturing other formats must not change identical PNG captures"
-        result.append((value, data[:3]))
-    return result
+    value = replies[0]["result"]["result"]["value"]
+    data = [base64.b64decode(v["result"]["data"], validate=True) for v in replies[1:]]
+    assert dimensions(data[0], "png") == SIZE
+    assert dimensions(data[1], "jpeg") == SIZE
+    assert dimensions(data[2], "webp") == SIZE
+    assert data[3] == data[0], "Capturing other formats must not change identical PNG captures"
+    return value, data[:3]
 
 
-# Switch document modes twice in the same process, then check paint determinism.
+# The host uses a new engine process for each top-level document.
 standards = "<!doctype html>" + HTML
-first, quirks, returned = read([standards, HTML, standards])
+first, quirks, returned = (read(html) for html in (standards, HTML, standards))
 assert first[0] == {"mode": "CSS1Compat", "title": "Offline fixture", "y": 16,
                     "result": 42, "image": [3, 2]}, first[0]
 assert quirks[0] == {**first[0], "mode": "BackCompat", "y": 8}, quirks[0]

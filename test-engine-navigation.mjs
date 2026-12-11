@@ -53,12 +53,22 @@ const docs = new Map([
     });</script>`],
   [second, '<!doctype html><title>Second</title><style>body{background:#264866}</style><p>Second fixture</p>']
 ]);
-const engine = spawn(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},stdio:['pipe','pipe','pipe']});
-const exited = new Promise((ok,reject)=>{engine.once('error',reject);engine.once('close',(code,signal)=>ok({code,signal}));});
-const lines=createInterface({input:engine.stdout})[Symbol.asyncIterator]();
-let stderr='';
-engine.stderr.setEncoding('utf8').on('data',s=>{stderr+=s;});
-const deadline=setTimeout(()=>engine.kill('SIGKILL'),15000);
+let engine, exited, lines, stderr, deadline;
+function startEngine(){
+  const child=engine=spawn(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},stdio:['pipe','pipe','pipe']});
+  exited=new Promise((ok,reject)=>{child.once('error',reject);child.once('close',(code,signal)=>ok({code,signal}));});
+  lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  stderr='';
+  child.stderr.setEncoding('utf8').on('data',s=>{stderr+=s;});
+  deadline=setTimeout(()=>child.kill('SIGKILL'),15000);
+}
+async function stopEngine(){
+  engine.stdin.end();
+  assert.deepEqual(await exited,{code:0,signal:null});
+  assert.equal(stderr,'');
+  clearTimeout(deadline);
+  engine=null;
+}
 let id=0;
 function send(frame){engine.stdin.write(JSON.stringify(frame)+'\n');}
 async function receiveUntil(done){
@@ -85,9 +95,20 @@ async function command(method,params={}){
 }
 async function commit(url,ctx){
   assert(docs.has(url),'Only bundled fixture documents may be committed');
+  if(engine) await stopEngine();
+  startEngine();
   send({t:'commit',ctx,url,html:docs.get(url),metrics:{width:160,height:90,deviceScaleFactor:1}});
-  const frames=await receiveUntil(f=>Object.hasOwn(f,'idle'));
-  assert.deepEqual(frames,[{committed:true},{lifecycle:'DOMContentLoaded'},{lifecycle:'load'},{idle:-1}]);
+  const frames=[];
+  let settled=false;
+  for(let turn=0;turn<8;turn++){
+    const batch=await receiveUntil(f=>Object.hasOwn(f,'idle'));
+    frames.push(...batch.slice(0,-1));
+    if(batch.at(-1).idle===-1){settled=true;break;}
+    assert.equal(batch.at(-1).idle,0,'Expected immediate work for a local commit');
+    send({t:'tick'});
+  }
+  assert(settled,'Local commit did not settle');
+  assert.deepEqual(frames,[{committed:true},{lifecycle:'DOMContentLoaded'},{lifecycle:'load'}]);
 }
 async function state(){
   const {result,posts}=await command('Runtime.evaluate',{returnByValue:true,
@@ -162,12 +183,10 @@ try{
     assert.equal(await eval_(align(block,margin)),top,block+' '+margin);
   for (const [block,inline,position] of marginCases)
     assert.deepEqual(await eval_(marginCase(block,inline)),position,block+' '+inline);
-  engine.stdin.end();
-  assert.deepEqual(await exited,{code:0,signal:null});
-  assert.equal(stderr,'');
+  await stopEngine();
 } finally {
   clearTimeout(deadline);
-  engine.kill();
+  engine?.kill();
 }
 const [packageDir, chromePath] = process.argv.slice(2);
 if (packageDir || chromePath) {

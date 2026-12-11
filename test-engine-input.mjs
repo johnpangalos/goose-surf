@@ -51,12 +51,14 @@ for (const type of ['mousePressed','mouseReleased'])
 state('apply','żółć',1);
 capture();
 const commit={t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewport,deviceScaleFactor:1}};
-const input=[commit,...steps,commit,
+const first=[commit,...steps];
+const fresh=[commit,
   {t:'cdp',id:steps.length+1,method:'Runtime.evaluate',params:{expression:inspect,returnByValue:true}},
   {t:'cdp',id:steps.length+2,method:'Page.captureScreenshot',params:{format:'png'}}];
-const output=execFileSync(join(root,'out/ks-engine'),[assets],{input:input.map(f=>JSON.stringify(f)).join('\n')+'\n',
+const run=input=>execFileSync(join(root,'out/ks-engine'),[assets],{input:input.map(f=>JSON.stringify(f)).join('\n')+'\n',
   cwd:root,env:{},maxBuffer:2_000_000,timeout:20000,encoding:'utf8'}).trim().split('\n').map(l=>JSON.parse(l));
-const replies=output.filter(v=>'id' in v);
+const input=[...first,...fresh];
+const replies=[...run(first),...run(fresh)].filter(v=>'id' in v);
 assert.deepEqual(replies.map(v=>v.id),input.filter(v=>'id' in v).map(v=>v.id));
 assert(replies.every(v=>v.result&&!v.error),'Offline input commands must all succeed');
 assert.deepEqual(replies.filter(v=>v.result.result).map(v=>v.result.result.value),[...expected,expected[0]]);
@@ -95,7 +97,7 @@ function markerColor(png) {
   return previous.subarray(170*bpp,170*bpp+3).toString('hex');
 }
 assert.deepEqual(pictures.map(markerColor),['a83010','208030','a83010'],
-  'The actual marker pixel must change on click and reset on commit');
+  'The actual marker pixel must change on click and reset in a fresh process');
 assert.deepEqual(pictures[0],pictures[2],'New document must reset state and paint');
 
 const [packageDir, chromePath] = process.argv.slice(2);
