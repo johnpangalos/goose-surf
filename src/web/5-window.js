@@ -1,6 +1,7 @@
 // -------------------------------------------------------------- window
 K.readyState = 'loading';
 K.url = 'about:blank';
+K.siteURL = () => (/^about:/.test(K.url) && embedder ? embedder.siteURL() : K.url);
 K.origin = Date.now();
 K.now = () => Date.now() - K.origin;
 K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query(G.document, 'base[href]', false); if (b) try { return new URL($.attr(b, 'href'), own).href; } catch {} return own; };
@@ -22,7 +23,7 @@ getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); gette
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
 getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); getter('isSecureContext', () => /^https:|^http:\/\/(localhost|127\.)/.test(K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
+getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
 expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
@@ -78,9 +79,6 @@ const timingObject = new PerformanceTiming();
 const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
 tag(Performance, 'Performance');
 expose('performance', new Performance());
-let cryptoSeed = (Math.random() * 4294967296) >>> 0;
-const crypto = { getRandomValues(a) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 4294967296); return a; }, randomUUID() { const h = n => { let s = ''; for (let i = 0; i < n; i++) s += Math.floor(Math.random() * 16).toString(16); return s; }; return `${h(8)}-${h(4)}-4${h(3)}-${'89ab'[Math.floor(Math.random() * 4)]}${h(3)}-${h(12)}`; }, subtle: undefined };
-expose('crypto', crypto);
 expose('getSelection', () => theSelection);
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -324,7 +322,7 @@ tag(StyleSheet, 'StyleSheet');
 class CSSStyleSheet extends StyleSheet {
   constructor() { super(); this.ownerNode = null; this.disabled = false; hide(this, '_t', ''); }
   _text() { const n = this.ownerNode; return n ? ($.name(n) === 'link' ? $.value(n) || '' : $.text(n)) : this._t; }
-  _set(t) { const n = this.ownerNode; if (n) { if ($.name(n) === 'link') $.setValue(n, t); else { $.setValue(n, t); } } else { hide(this, '_t', t); syncAdopted(); } $.touch(); }
+  _set(t) { const n = this.ownerNode; if (n) { if ($.name(n) === 'link') $.setValue(n, t); else { $.setValue(n, t); } } else { hide(this, '_t', t); syncAdopted(); readFonts(this, t, K.baseURL()); } $.touch(); }
   get cssRules() { return splitRules(this.ownerNode && $.value(this.ownerNode) !== null ? $.value(this.ownerNode) : this._text()).map(t => new CSSRule(t)); } get rules() { return this.cssRules; } get href() { return this.ownerNode && $.name(this.ownerNode) === 'link' ? this.ownerNode.href : null; } get type() { return 'text/css'; } get media() { return []; }
   insertRule(t, i = 0) { const l = splitRules(this._cur()); l.splice(i, 0, t); this._set(l.join('\n')); return i; } deleteRule(i) { const l = splitRules(this._cur()); l.splice(i, 1); this._set(l.join('\n')); }
   _cur() { const n = this.ownerNode; return n && $.value(n) !== null ? $.value(n) : this._text(); }
@@ -350,10 +348,9 @@ K.link = (n, parsed) => {
   if (parsed) K.sheets++;
   loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
     const ok = !r.error && r.status < 400;
-    if (ok) { $.setValue(n, r.body || ''); }
-    fireSimple(n, ok ? 'load' : 'error');
-    if (parsed) { K.sheets--; parse(); }
-    K.settle();
+    const end = () => { fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
+    if (!ok) { end(); return; }
+    withImports(r.body || '', r.url || url, [url], t => { $.setValue(n, t); readFonts(n, t, K.baseURL()); end(); });
   });
 };
 const LINKED = $.symbol('linked');
@@ -409,10 +406,12 @@ K.image = n => {
     if (n[imageInfo] !== info) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
+    info.cors = $.attr(n, 'crossorigin') !== null;
     if (info.ok) {
       const image = decoded(info.url, r.body);
       [info.w, info.h] = image ? image.slice(1) : sizeOfSVG(r.body) || [r.width || 0, r.height || 0];
       $.natural(n, info.w, info.h);
+      info.image = image ? image[0] : -1;
       if (image) $.showImage(n, image[0]);
       if (!info.w && !image) info.ok = false;
     }
@@ -450,7 +449,23 @@ const allowed = (n, kind, url) => {
   }
   return true;
 };
-K.style = n => { if (policies.length && !allowed(n, 'style')) $.setValue(n, ''); };
+K.style = (n, parsed) => {
+  if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
+  if (n[IMPORTED]) { $.setValue(n, null); hide(n, IMPORTED, 0); }
+  const text = $.text(n);
+  if (!/@(import|font-face)/i.test(text)) { if (n[RULED]) readFonts(n, '', ''); return; }
+  if (!/@import/i.test(text)) { readFonts(n, text, K.baseURL()); return; }
+  const turn = hide(n, IMPORTED, ++importSeq);
+  K.pending++;
+  if (parsed) K.sheets++;
+  withImports(text, K.baseURL(), [], t => {
+    if (n[IMPORTED] === turn) { $.setValue(n, t); readFonts(n, t, K.baseURL()); }
+    if (parsed) { K.sheets--; parse(); }
+    K.settle();
+  });
+};
+const IMPORTED = $.symbol('imported');
+let importSeq = 0;
 
 // ------------------------------------------------------------ scripts
 K.pending = 0;
@@ -515,7 +530,7 @@ const settleParsed = () => {
     if (name === 'link') K.link(n, true);
     else if (name === 'img') K.image(n);
     else if (name === 'iframe' || name === 'frame') K.frameChanged(n);
-    else if (name === 'style') K.style(n);
+    else if (name === 'style') K.style(n, true);
     else if (name === 'meta') { if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content'))); }
     else if (name === 'template') declareShadow(n);
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
@@ -670,7 +685,7 @@ K.settle = first => {
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   o = o || {};
-  K.url = url; K.origin = Date.now(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); if (!G.isSecureContext && !o.worker) K.insecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; if (!embedder) for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }

@@ -14,7 +14,7 @@ const BAD_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 
 const MAX_REDIRECTS = 20;
 const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
-const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
+const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
 const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   stylesheet: 'text/css,*/*;q=0.1', image: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -337,7 +337,7 @@ export class PageNetwork {
     const out = { status: r.status, statusText: r.statusText, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
     if (o.kind === 'image') [out.width, out.height] = imageSize(r.bytes, r.mime);
-    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }
   text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }

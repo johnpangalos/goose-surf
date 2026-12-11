@@ -102,6 +102,7 @@ const insertInto = (parent, node, before, quiet) => {
   if (from && from !== docOf(parent)) for (const c of list) for (const e of inclusive(c)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, docOf(parent)));
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'script' && $.connected(parent)) K.script(parent);
+  else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) for (const c of list) inserted(c);
   return node;
 };
@@ -851,6 +852,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
+    else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel')) K.link(el);
     if (K.shadows) { if (n === 'slot') { const p = $.parent(el), sr = p && $.kind(p) === 1 ? $.shadow(p, false) : null; if (sr) assignSlots(sr); } else if (n === 'name' && t === 'slot') assignSlots($.root(el)); }

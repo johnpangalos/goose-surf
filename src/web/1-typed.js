@@ -137,7 +137,7 @@ for (const n of ['at', 'copyWithin', 'entries', 'every', 'find', 'findIndex', 'f
 hide(TypedArray.prototype, Symbol.iterator, Array.prototype.values);
 for (const k of Object.getOwnPropertyNames(TypedArray.prototype)) { const d = Object.getOwnPropertyDescriptor(TypedArray.prototype, k); if (d.enumerable) Object.defineProperty(TypedArray.prototype, k, { ...d, enumerable: false }); }
 
-const KINDS = [['Uint8Array', 1], ['Int8Array', 1], ['Uint16Array', 2], ['Int16Array', 2], ['Uint32Array', 4], ['Int32Array', 4], ['Float32Array', 4], ['Float64Array', 8], ['Uint8ClampedArray', 1], ['BigInt64Array', 8], ['BigUint64Array', 8]];
+const KINDS = [['Uint8Array', 1], ['Int8Array', 1], ['Uint16Array', 2], ['Int16Array', 2], ['Uint32Array', 4], ['Int32Array', 4], ['Float32Array', 4], ['Float64Array', 8], ['Uint8ClampedArray', 1], ['BigInt64Array', 8], ['BigUint64Array', 8], ['Float16Array', 2]];
 KINDS.forEach(([name, size], kind) => {
   const C = class extends TypedArray {
     constructor(a, off, len) {
@@ -194,14 +194,17 @@ class DataView {
   get byteOffset() { const v = viewOf(this); if (viewLength(v) < 0) throw new TypeError('Cannot perform DataView.prototype.byteOffset on a detached ArrayBuffer'); return v[1]; }
   get byteLength() { const n = viewLength(viewOf(this)); if (n < 0) throw new TypeError('Cannot perform DataView.prototype.byteLength on a detached ArrayBuffer'); return n; }
 }
-[['Uint8', 0, 1], ['Int8', 1, 1], ['Uint16', 2, 2], ['Int16', 3, 2], ['Uint32', 4, 4], ['Int32', 5, 4], ['Float32', 6, 4], ['Float64', 7, 8], ['BigInt64', 9, 8], ['BigUint64', 10, 8]].forEach(([n, kind, size]) => {
+[['Uint8', 0, 1], ['Int8', 1, 1], ['Uint16', 2, 2], ['Int16', 3, 2], ['Uint32', 4, 4], ['Int32', 5, 4], ['Float32', 6, 4], ['Float64', 7, 8], ['BigInt64', 9, 8], ['BigUint64', 10, 8], ['Float16', 11, 2]].forEach(([n, kind, size]) => {
   const at = (v, i, n) => { const len = viewLength(v); if (len < 0) throw new TypeError('Cannot perform the operation on a detached ArrayBuffer'); if (i + size > len) throw new RangeError('Offset is outside the bounds of the DataView'); return v[1] + i; };
-  const big = kind >= 9;
+  const big = kind === 9 || kind === 10;
   hide(DataView.prototype, 'get' + n, { ['get' + n](byteOffset) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), little = !!arguments[1]; return $.bytesGet(v[0], at(v, i), kind, little); } }['get' + n]);
   hide(DataView.prototype, 'set' + n, { ['set' + n](byteOffset, value) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), x = big ? value : Number(value), little = !!arguments[2]; $.bytesSet(v[0], at(v, i), kind, x, little); } }['set' + n]);
 });
 builtin(DataView, 'DataView');
 Object.defineProperty(DataView, 'length', { value: 1, configurable: true });
+
+const half = new Float16Array(1);
+hide(G.Math, 'f16round', { f16round(x) { half[0] = x; return half[0]; } }.f16round);
 
 // Bytes as strings of one unit per byte, and back.
 const pack = b => (ArrayBuffer.isView(b) ? $.latin1(b.buffer, b.byteOffset, b.byteLength) : $.latin1(b, 0, $.bufferLength(b)));

@@ -17,6 +17,7 @@ const TK_F64: i64 = 7;
 const TK_U8C: i64 = 8;
 const TK_I64: i64 = 9;
 const TK_U64: i64 = 10;
+const TK_F16: i64 = 11;
 
 const BF_DETACHED: i64 = 1;
 const BF_SHARED: i64 = 2;
@@ -40,7 +41,7 @@ fn typed_lost(es: const Es&, o: i64) -> bool {
     return x.c + x.d * typed_size(x.a) > es.objs[x.b].b;
 }
 fn typed_size(k: i64) -> i64 {
-    if k == TK_U16 || k == TK_I16 { return 2; }
+    if k == TK_U16 || k == TK_I16 || k == TK_F16 { return 2; }
     if k == TK_U32 || k == TK_I32 || k == TK_F32 { return 4; }
     if k == TK_F64 || k == TK_I64 || k == TK_U64 { return 8; }
     return 1;
@@ -55,11 +56,44 @@ fn bytes_load(es: const Es&, at: i64, n: i64, little: bool) -> u64 {
     }
     return v;
 }
+// IEEE half precision, to the nearest and to even.
+fn half_of(x: f64) -> u64 {
+    let bits = f64_bits(x);
+    let sign = (bits >> 48) & 32768;
+    if x != x { return 32256; }
+    var a = x;
+    if a < 0.0 { a = -a; }
+    if a >= 65520.0 { return sign | 31744; }
+    // units in the last place of the result
+    var ulp = 0.000000059604644775390625;
+    var e: u64 = 0;
+    while a >= ulp * 2048.0 { ulp = ulp * 2.0; e += 1; }
+    let q = a / ulp;
+    let f = floor(q);
+    var n = f as! u64;
+    if q - f > 0.5 || (q - f == 0.5 && (n & 1) == 1) { n += 1; }
+    // a significand from 1024 on adds the first exponent bit by itself
+    return sign | ((e << 10) + n);
+}
+fn half_to(u: u64) -> f64 {
+    let e = (u >> 10) & 31;
+    var m = (u & 1023) as f64;
+    if e == 31 { if (u & 1023) != 0 { return 0.0 / 0.0; } m = 1.0 / 0.0; }
+    else {
+        if e != 0 { m += 1024.0; }
+        m = m * 0.000000059604644775390625;
+        var i = e;
+        while i > 1 { m = m * 2.0; i -= 1; }
+    }
+    if (u & 32768) != 0 { return -m; }
+    return m;
+}
 fn bytes_read(es: const Es&, at: i64, k: i64, little: bool) -> f64 {
     let n = typed_size(k);
     let u = bytes_load(es, at, n, little);
     if k == TK_F64 { return f64_from(u); }
     if k == TK_F32 { return binary::f32_of_bits(u as! u32) as f64; }
+    if k == TK_F16 { return half_to(u); }
     if k == TK_U64 { return u as f64; }
     if k == TK_I64 {
         if (u >> 63) != 0 { return -((18446744073709551615 - u + 1) as f64); }
@@ -74,6 +108,7 @@ fn bytes_write(es: Es&, at: i64, k: i64, x: f64, little: bool) {
     var u: u64 = 0;
     if k == TK_F64 { u = f64_bits(x); }
     else if k == TK_F32 { u = binary::bits_of_f32(x as! f32) as u64; }
+    else if k == TK_F16 { u = half_of(x); }
     else if k == TK_U8C {
         var c = x;
         if !(c > 0.0) { c = 0.0; }
@@ -144,19 +179,33 @@ recursive fn to_bigint(es: Es&, v: Val) -> i64, bool {
     if p.k == VK_STR { throw_syntax(es, m[..]); } else { throw_type(es, m[..]); }
     return 0, false;
 }
+// The element a key names: -1 for other names; a number that cannot be an
+// index names an element that is never there.
+fn view_index(es: Es&, key: i64) -> i64 {
+    let i = str_index(es, key);
+    if i >= 0 { return i; }
+    let s = es.strs[key];
+    if s.len == 0 { return -1; }
+    let c = es.units[s.start] as i64;
+    if !((c >= '0' && c <= '9') || c == '-' || c == 'I' || c == 'N') { return -1; }
+    if s.len == 2 && c == '-' && es.units[s.start + 1] as i64 == '0' { return 9007199254740991; }
+    let x = units_to_num(str_units(es, key)); let n = num_to_str(es, x);
+    if intern(es, n) == key { return 9007199254740991; }
+    return -1;
+}
 // Property hooks of views: value, handled?, no exception?
 fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key_is_sym(key) { return v_undef(), false, true; }
     if key == A_LENGTH { return v_int(typed_len(es, o)), true, true; }
-    let i = str_index(es, key);
+    let i = view_index(es, key);
     if i < 0 { return v_undef(), false, true; }
     return typed_get(es, o, i), true, true;
 }
 recursive fn host_set(es: Es&, o: i64, key: i64, v: Val, receiver: Val) -> bool, bool {
     if key_is_sym(key) { return false, true; }
-    let i = str_index(es, key);
+    let i = view_index(es, key);
     if i < 0 { return false, true; }
-    if es.objs[o].a >= TK_I64 {
+    if es.objs[o].a == TK_I64 || es.objs[o].a == TK_U64 {
         let b, ok = to_bigint(es, v);
         if !ok { return true, false; }
         if i < typed_len(es, o) { let u = big_to_u64(es, b); bytes_store(es, typed_at(es, o, i), u, true); }
@@ -228,12 +277,12 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     if id == 1469 { // bytesGet(buffer, at, kind, little)
         let at = es.objs[a0.r].a + (a1.n as! i64);
         let little = truthy(es, a3);
-        if a2.n >= 9.0 { return big_of_u64(es, bytes_load(es, at, 8, little), a2.n == 9.0), true; }
+        if a2.n == 9.0 || a2.n == 10.0 { return big_of_u64(es, bytes_load(es, at, 8, little), a2.n == 9.0), true; }
         return v_num(bytes_read(es, at, a2.n as! i64, little)), true;
     }
     if id == 1470 { // bytesSet(buffer, at, kind, value, little)
         let lit = truthy(es, a4);
-        if a2.n >= 9.0 {
+        if a2.n == 9.0 || a2.n == 10.0 {
             let b, ok = to_bigint(es, a3);
             if !ok { return v_undef(), false; }
             let u = big_to_u64(es, b);

@@ -38,6 +38,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
         return;
     }
     let ends = p;
+    if nc == 0 { return; }
     let np = fu16(es, ends + (nc - 1) * 2) + 1;
     p = ends + nc * 2;
     p += 2 + fu16(es, p);
@@ -45,22 +46,22 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
     es.gl_x.clear();
     es.gl_y.clear();
     while es.gl_flag.len < np {
-        let fl = es.fdata[p] as i64;
+        let fl = fu8(es, p);
         p += 1;
         es.gl_flag.push(fl);
-        if (fl & 8) != 0 { let n = es.fdata[p] as i64; p += 1; for i in n { es.gl_flag.push(fl); } }
+        if (fl & 8) != 0 { let n = fu8(es, p); p += 1; for i in n { es.gl_flag.push(fl); } }
     }
     var v: i64 = 0;
     for i in np {
         let fl = es.gl_flag[i];
-        if (fl & 2) != 0 { let q = es.fdata[p] as i64; p += 1; if (fl & 16) != 0 { v += q; } else { v -= q; } }
+        if (fl & 2) != 0 { let q = fu8(es, p); p += 1; if (fl & 16) != 0 { v += q; } else { v -= q; } }
         else if (fl & 16) == 0 { v += fi16(es, p); p += 2; }
         es.gl_x.push(v as f64);
     }
     v = 0;
     for i in np {
         let fl = es.gl_flag[i];
-        if (fl & 4) != 0 { let q = es.fdata[p] as i64; p += 1; if (fl & 32) != 0 { v += q; } else { v -= q; } }
+        if (fl & 4) != 0 { let q = fu8(es, p); p += 1; if (fl & 32) != 0 { v += q; } else { v -= q; } }
         else if (fl & 32) == 0 { v += fi16(es, p); p += 2; }
         es.gl_y.push(v as f64);
     }
@@ -69,7 +70,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
     for k in nc {
         let end = fu16(es, ends + k * 2);
         let n = end - s + 1;
-        if n >= 2 {
+        if n >= 2 && end < np {
             // start on a point of the curve
             var x0 = es.gl_x[s];
             var y0 = es.gl_y[s];
@@ -101,7 +102,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
         s = end + 1;
     }
 }
-fn fi8(es: const Es&, at: i64) -> i64 { let v = es.fdata[at] as i64; if v >= 128 { return v - 256; } return v; }
+fn fi8(es: const Es&, at: i64) -> i64 { let v = fu8(es, at); if v >= 128 { return v - 256; } return v; }
 fn seg(es: Es&, x0: f64, y0: f64, x1: f64, y1: f64) { es.segs.push(x0); es.segs.push(y0); es.segs.push(x1); es.segs.push(y1); }
 fn seg_quad(es: Es&, x0: f64, y0: f64, cx: f64, cy: f64, x1: f64, y1: f64) {
     let n: i64 = 6;
@@ -432,16 +433,17 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         var c = es.ltext[lo + i] as i64;
         if c >= 0xD800 && c < 0xDC00 && i + 1 < n { c = ((c - 0xD800) << 10) + ((es.ltext[lo + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
         i += 1;
-        let g = face_gid(es, face, c);
+        let shown = face_for(es, face, c);
+        let g = face_gid(es, shown, c);
         if prev >= 0 { pen += (kern_of(es, face, prev, g) as f64) * fs / es.faces[face].upem; }
         prev = g;
         let dx = dev_x(es, pen);
-        pen += char_adv(es, face, c) * fs + sp;
+        pen += char_adv(es, shown, c) * fs + sp;
         if g == 0 || c == 32 || c == 0xA0 { continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
         let sub = (q - ix * 4.0) as! i64;
-        let gi = glyph_image(es, face, g, size, sub);
+        let gi = glyph_image(es, shown, g, size, sub);
         let m = es.gimgs[gi];
         let gx = (ix as! i64) + m.left;
         let gy = by - m.top;

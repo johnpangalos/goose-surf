@@ -1,0 +1,774 @@
+// Canvas: paths, strokes, paints and compositing, onto images (Es.imgs, four
+// bytes a pixel, not multiplied by alpha). The interfaces are in
+// web/9-canvas.js; what they pass is lists of numbers, kept in Es.cv_num while
+// a call runs. A path is its commands one after the other: 0 x y moves, 1 x y
+// draws a line, 2 and 3 curves with one and two control points, 4 closes.
+import ks_paint;
+
+const CV_SOLID: i64 = 0;
+const CV_LINEAR: i64 = 1;
+const CV_RADIAL: i64 = 2;
+const CV_CONIC: i64 = 3;
+const CV_IMAGE: i64 = 4;
+const CV_SMOOTH: f64 = 0.92; // the cosine of the sharpest turn inside a curve
+
+// Reads a list into Es.cv_num: where it starts, and how long it is.
+fn cv_read(es: Es&, v: Val) -> i64, i64 {
+    let from = es.cv_num.len;
+    if v.k != VK_OBJ { return from, 0; }
+    let n = es.objs[v.r].el_len;
+    for i in n { let x = el_get(es, v.r, i); es.cv_num.push(if x.k == VK_NUM { x.n } else { 0.0 }); }
+    return from, n;
+}
+fn cv_seg(es: Es&, x0: f64, y0: f64, x1: f64, y1: f64) { es.segs.push(x0); es.segs.push(y0); es.segs.push(x1); es.segs.push(y1); }
+fn cv_steps(d: f64) -> i64 { return max(6, min(96, ceil_f(sqrt(d) * 1.6) as! i64)); }
+fn cv_nan() -> f64 { let z = 0.0; return z / z; }
+// How many numbers follow a command.
+fn cv_args(op: f64) -> i64 {
+    if op == 2.0 { return 4; }
+    if op == 3.0 { return 6; }
+    if op == 4.0 { return 0; }
+    return 2;
+}
+// The path's edges as segments. (`close`: every subpath, as filling does;
+// otherwise segments of x0 = NaN part the subpaths, with y0 = 1 when closed.)
+fn cv_flatten(es: Es&, from: i64, n: i64, close: bool) {
+    es.segs.clear();
+    var i = from;
+    var x = 0.0; var y = 0.0; var sx = 0.0; var sy = 0.0;
+    var open = false;
+    while i < from + n {
+        let op = es.cv_num[i];
+        let k = cv_args(op);
+        if i + k >= from + n { break; }
+        if op == 0.0 {
+            if open {
+                if close { cv_seg(es, x, y, sx, sy); } else { cv_seg(es, cv_nan(), 0.0, 0.0, 0.0); }
+            }
+            x = es.cv_num[i + 1]; y = es.cv_num[i + 2];
+            sx = x; sy = y;
+            open = true;
+        } else if op == 1.0 {
+            let a = es.cv_num[i + 1]; let b = es.cv_num[i + 2];
+            cv_seg(es, x, y, a, b);
+            x = a; y = b;
+        } else if op == 4.0 {
+            cv_seg(es, x, y, sx, sy);
+            x = sx; y = sy;
+            if !close { cv_seg(es, cv_nan(), 1.0, 0.0, 0.0); }
+            // what follows without a move starts here again
+            open = false;
+            if i + 1 < from + n && es.cv_num[i + 1] != 0.0 { open = true; }
+        } else {
+            let a = es.cv_num[i + 1]; let b = es.cv_num[i + 2]; let c = es.cv_num[i + 3]; let d = es.cv_num[i + 4];
+            var e = c; var f = d;
+            var len = abs_f(a - x) + abs_f(b - y) + abs_f(c - a) + abs_f(d - b);
+            if op == 3.0 { e = es.cv_num[i + 5]; f = es.cv_num[i + 6]; len += abs_f(e - c) + abs_f(f - d); }
+            var m = cv_steps(len);
+            if len == 0.0 { m = 0; }
+            // a stroke starts and ends in the curve's own direction
+            if !close && m > 0 { m += 2; }
+            var px = x; var py = y;
+            for s in 1..m + 1 {
+                var t = (s as f64) / (m as f64);
+                if !close {
+                    t = ((s - 1) as f64) / ((m - 2) as f64);
+                    if s == 1 { t = 0.0005; } else if s == m - 1 { t = 0.9995; } else if s == m { t = 1.0; }
+                }
+                let u = 1.0 - t;
+                var qx = u * u * x + 2.0 * u * t * a + t * t * c;
+                var qy = u * u * y + 2.0 * u * t * b + t * t * d;
+                if op == 3.0 {
+                    qx = u * u * u * x + 3.0 * u * u * t * a + 3.0 * u * t * t * c + t * t * t * e;
+                    qy = u * u * u * y + 3.0 * u * u * t * b + 3.0 * u * t * t * d + t * t * t * f;
+                }
+                cv_seg(es, px, py, qx, qy);
+                px = qx; py = qy;
+            }
+            x = e; y = f;
+        }
+        i += k + 1;
+    }
+    if open { if close { cv_seg(es, x, y, sx, sy); } else { cv_seg(es, cv_nan(), 0.0, 0.0, 0.0); } }
+}
+// How much of each pixel of the w x h region at (x0, y0) the segments' inside
+// covers, pushed onto Es.cv_cov (or multiplied with its last part).
+fn cv_cover(es: Es&, x0: f64, y0: f64, w: i64, h: i64, evenodd: bool, also: bool) {
+    let row = w + 2;
+    es.acc.clear();
+    es.acc.resize(row * h, 0.0);
+    var i: i64 = 0;
+    while i < es.segs.len {
+        acc_line(es, row, h, es.segs[i] - x0, es.segs[i + 1] - y0, es.segs[i + 2] - x0, es.segs[i + 3] - y0);
+        i += 4;
+    }
+    let at = es.cv_cov.len - w * h;
+    for y in h {
+        var sum = 0.0;
+        for x in w {
+            sum += es.acc[y * row + x];
+            var c = abs_f(sum);
+            if evenodd { c = c - 2.0 * floor(c / 2.0); if c > 1.0 { c = 2.0 - c; } }
+            else { c = min(c, 1.0); }
+            if c < 0.0005 { c = 0.0; }
+            if also { es.cv_cov[at + y * w + x] = es.cv_cov[at + y * w + x] * c; } else { es.cv_cov.push(c); }
+        }
+    }
+}
+// The colour at paint position t: red, green, blue and alpha, not multiplied.
+fn cv_stop(es: const Es&, from: i64, n: i64, t: f64) -> f64, f64, f64, f64 {
+    let k = n / 5;
+    if k == 0 { return 0.0, 0.0, 0.0, 0.0; }
+    var i: i64 = 0;
+    while i < k && es.cv_num[from + i * 5] <= t { i += 1; }
+    if i == 0 { return es.cv_num[from + 1], es.cv_num[from + 2], es.cv_num[from + 3], es.cv_num[from + 4]; }
+    let a = from + (i - 1) * 5;
+    if i == k { return es.cv_num[a + 1], es.cv_num[a + 2], es.cv_num[a + 3], es.cv_num[a + 4]; }
+    let b = a + 5;
+    let f = (t - es.cv_num[a]) / (es.cv_num[b] - es.cv_num[a]);
+    let g = 1.0 - f;
+    return es.cv_num[a + 1] * g + es.cv_num[b + 1] * f, es.cv_num[a + 2] * g + es.cv_num[b + 2] * f, es.cv_num[a + 3] * g + es.cv_num[b + 3] * f, es.cv_num[a + 4] * g + es.cv_num[b + 4] * f;
+}
+fn cv_wrap(v: i64, n: i64, again: bool) -> i64 {
+    if v >= 0 && v < n { return v; }
+    if !again { return -1; }
+    let m = v % n;
+    if m < 0 { return m + n; }
+    return m;
+}
+// The paint's colour at the device point (x, y), multiplied by its alpha.
+// q: [kind, alpha, operation, rule, device to paint matrix (6), what the kind needs].
+fn cv_paint(es: const Es&, q: i64, stops: i64, n_stops: i64, dx: f64, dy: f64) -> f64, f64, f64, f64 {
+    let kind = es.cv_num[q] as! i64;
+    let o = q + 10;
+    if kind == CV_SOLID { let a = es.cv_num[o + 3]; return es.cv_num[o] * a, es.cv_num[o + 1] * a, es.cv_num[o + 2] * a, a; }
+    let x = es.cv_num[q + 4] * dx + es.cv_num[q + 6] * dy + es.cv_num[q + 8];
+    let y = es.cv_num[q + 5] * dx + es.cv_num[q + 7] * dy + es.cv_num[q + 9];
+    if kind == CV_IMAGE {
+        // [image, across, down, smooth, part (4), filling]
+        let m = es.imgs[es.cv_num[o] as! i64];
+        let fill = es.cv_num[o + 8] != 0.0;  // stay inside the part, to its edges
+        let rx = es.cv_num[o + 1] != 0.0; let ry = es.cv_num[o + 2] != 0.0;
+        let lx = es.cv_num[o + 4] as! i64; let ly = es.cv_num[o + 5] as! i64;
+        let hx = (es.cv_num[o + 4] + es.cv_num[o + 6]) as! i64; let hy = (es.cv_num[o + 5] + es.cv_num[o + 7]) as! i64;
+        if m.w < 1 || m.h < 1 { return 0.0, 0.0, 0.0, 0.0; }
+        let kx = sqrt(es.cv_num[q + 4] * es.cv_num[q + 4] + es.cv_num[q + 5] * es.cv_num[q + 5]);
+        let ky = sqrt(es.cv_num[q + 6] * es.cv_num[q + 6] + es.cv_num[q + 7] * es.cv_num[q + 7]);
+        let smooth = es.cv_num[o + 3] != 0.0;
+        var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0;
+        var grid: i64 = 1;
+        if smooth && max(kx, ky) > 1.0 { grid = min(8, ceil_f(max(kx, ky)) as! i64); }
+        for j in grid { for i in grid {
+            let ox = ((i as f64) + 0.5) / (grid as f64) - 0.5; let oy = ((j as f64) + 0.5) / (grid as f64) - 0.5;
+            let u = x + ox * es.cv_num[q + 4] + oy * es.cv_num[q + 6];
+            let v = y + ox * es.cv_num[q + 5] + oy * es.cv_num[q + 7];
+            let soft = smooth && grid == 1;
+            var fu = floor(u); var fv = floor(v);
+            if soft { fu = floor(u - 0.5); fv = floor(v - 0.5); }
+            if abs_f(fu) > 1.0e9 || abs_f(fv) > 1.0e9 { continue; }
+            let pts: i64 = if soft { 4 } else { 1 };
+            for c in pts {
+                var w = 1.0;
+                if soft {
+                    let wx = u - 0.5 - fu; let wy = v - 0.5 - fv;
+                    w = (if (c & 1) == 0 { 1.0 - wx } else { wx }) * (if (c >> 1) == 0 { 1.0 - wy } else { wy });
+                    if w < 0.0001 { continue; }
+                }
+                var sx = (fu as! i64) + (c & 1); var sy = (fv as! i64) + (c >> 1);
+                if fill { sx = max(lx, min(hx - 1, sx)); sy = max(ly, min(hy - 1, sy)); if sx < 0 || sy < 0 || sx >= m.w || sy >= m.h { continue; } }
+                else { sx = cv_wrap(sx, m.w, rx); sy = cv_wrap(sy, m.h, ry); if sx < 0 || sy < 0 { continue; } }
+                let at = m.at + (sy * m.w + sx) * 4;
+                let pa = w * (es.ipix[at + 3] as f64) / 255.0;
+                r += pa * (es.ipix[at] as f64) / 255.0; g += pa * (es.ipix[at + 1] as f64) / 255.0; b += pa * (es.ipix[at + 2] as f64) / 255.0; a += pa;
+            }
+        } }
+        let k = 1.0 / ((grid * grid) as f64);
+        return r * k, g * k, b * k, a * k;
+    }
+    var t = 0.0;
+    if kind == CV_LINEAR {
+        let gx = es.cv_num[o + 2] - es.cv_num[o]; let gy = es.cv_num[o + 3] - es.cv_num[o + 1];
+        let l = gx * gx + gy * gy;
+        if l == 0.0 { return 0.0, 0.0, 0.0, 0.0; }
+        t = ((x - es.cv_num[o]) * gx + (y - es.cv_num[o + 1]) * gy) / l;
+    } else if kind == CV_RADIAL {
+        let x0 = es.cv_num[o]; let y0 = es.cv_num[o + 1]; let r0_ = es.cv_num[o + 2];
+        let cx = es.cv_num[o + 3] - x0; let cy = es.cv_num[o + 4] - y0; let dr = es.cv_num[o + 5] - r0_;
+        if cx == 0.0 && cy == 0.0 && dr == 0.0 { return 0.0, 0.0, 0.0, 0.0; }
+        let px = x - x0; let py = y - y0;
+        // the largest t whose circle passes here, with a radius that is not negative
+        let a = cx * cx + cy * cy - dr * dr;
+        let b = px * cx + py * cy + r0_ * dr;
+        let c = px * px + py * py - r0_ * r0_;
+        var ok = false;
+        if abs_f(a) < 0.0000001 {
+            if b != 0.0 { t = c / (2.0 * b); ok = r0_ + t * dr >= 0.0; }
+        } else {
+            let d = b * b - a * c;
+            if d >= 0.0 {
+                let s = sqrt(d);
+                let t1 = max((b + s) / a, (b - s) / a); let t2 = min((b + s) / a, (b - s) / a);
+                if r0_ + t1 * dr >= 0.0 { t = t1; ok = true; } else if r0_ + t2 * dr >= 0.0 { t = t2; ok = true; }
+            }
+        }
+        if !ok { return 0.0, 0.0, 0.0, 0.0; }
+    } else {
+        t = (m_atan2(y - es.cv_num[o + 2], x - es.cv_num[o + 1]) - es.cv_num[o]) / 6.283185307179586;
+        t = t - floor(t);
+    }
+    let r, g, b, a = cv_stop(es, stops, n_stops, t);
+    return r * a, g * a, b * a, a;
+}
+// How a blend mode mixes one channel, below b and above s.
+fn cv_blend(op: i64, b: f64, s: f64) -> f64 {
+    if op == 11 { return b * s; }
+    if op == 12 { return b + s - b * s; }
+    if op == 13 { return cv_blend_hard(s, b); }
+    if op == 14 { return min(b, s); }
+    if op == 15 { return max(b, s); }
+    if op == 16 { if b <= 0.0 { return 0.0; } if s >= 1.0 { return 1.0; } return min(1.0, b / (1.0 - s)); }
+    if op == 17 { if b >= 1.0 { return 1.0; } if s <= 0.0 { return 0.0; } return 1.0 - min(1.0, (1.0 - b) / s); }
+    if op == 18 { return cv_blend_hard(b, s); }
+    if op == 19 {
+        if s <= 0.5 { return b - (1.0 - 2.0 * s) * b * (1.0 - b); }
+        var d = sqrt(b);
+        if b <= 0.25 { d = ((16.0 * b - 12.0) * b + 4.0) * b; }
+        return b + (2.0 * s - 1.0) * (d - b);
+    }
+    if op == 20 { return abs_f(b - s); }
+    return b + s - 2.0 * b * s; // 21
+}
+fn cv_blend_hard(b: f64, s: f64) -> f64 { if s <= 0.5 { return b * 2.0 * s; } let t = 2.0 * s - 1.0; return b + t - b * t; }
+fn cv_lum(r: f64, g: f64, b: f64) -> f64 { return 0.3 * r + 0.59 * g + 0.11 * b; }
+// The colour with another luminosity.
+fn cv_set_lum(r0_: f64, g0: f64, b0: f64, l: f64) -> f64, f64, f64 {
+    let d = l - cv_lum(r0_, g0, b0);
+    var r = r0_ + d; var g = g0 + d; var b = b0 + d;
+    let m = cv_lum(r, g, b);
+    let n = min(r, min(g, b)); let x = max(r, max(g, b));
+    if n < 0.0 { r = m + (r - m) * m / (m - n); g = m + (g - m) * m / (m - n); b = m + (b - m) * m / (m - n); }
+    if x > 1.0 { r = m + (r - m) * (1.0 - m) / (x - m); g = m + (g - m) * (1.0 - m) / (x - m); b = m + (b - m) * (1.0 - m) / (x - m); }
+    return r, g, b;
+}
+fn cv_set_sat(r: f64, g: f64, b: f64, s: f64) -> f64, f64, f64 {
+    let n = min(r, min(g, b)); let x = max(r, max(g, b));
+    if x <= n { return 0.0, 0.0, 0.0; }
+    return (r - n) * s / (x - n), (g - n) * s / (x - n), (b - n) * s / (x - n);
+}
+// Puts a colour (multiplied by its alpha) onto the pixel at es.ipix[at],
+// as far as the clip lets it through.
+fn cv_mix(es: Es&, at: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) {
+    if clip <= 0.0 { return; }
+    let da = (es.ipix[at + 3] as f64) / 255.0;
+    let dr = (es.ipix[at] as f64) / 255.0; let dg = (es.ipix[at + 1] as f64) / 255.0; let db = (es.ipix[at + 2] as f64) / 255.0;
+    var fa = 1.0; var fb = 1.0 - a;
+    var nr = 0.0; var ng = 0.0; var nb = 0.0; var na = 0.0;
+    if op >= 11 {
+        na = a + da * (1.0 - a);
+        var sr = 0.0; var sg = 0.0; var sb = 0.0;
+        if a > 0.0 { sr = min(1.0, r / a); sg = min(1.0, g / a); sb = min(1.0, b / a); }
+        var br = 0.0; var bg = 0.0; var bb = 0.0;
+        if op <= 21 { br = cv_blend(op, dr, sr); bg = cv_blend(op, dg, sg); bb = cv_blend(op, db, sb); }
+        else if op == 22 { // hue
+            let hr, hg, hb = cv_set_sat(sr, sg, sb, max(dr, max(dg, db)) - min(dr, min(dg, db)));
+            let xr, xg, xb = cv_set_lum(hr, hg, hb, cv_lum(dr, dg, db));
+            br = xr; bg = xg; bb = xb;
+        } else if op == 23 { // saturation
+            let hr, hg, hb = cv_set_sat(dr, dg, db, max(sr, max(sg, sb)) - min(sr, min(sg, sb)));
+            let xr, xg, xb = cv_set_lum(hr, hg, hb, cv_lum(dr, dg, db));
+            br = xr; bg = xg; bb = xb;
+        } else if op == 24 { let xr, xg, xb = cv_set_lum(sr, sg, sb, cv_lum(dr, dg, db)); br = xr; bg = xg; bb = xb; }
+        else { let xr, xg, xb = cv_set_lum(dr, dg, db, cv_lum(sr, sg, sb)); br = xr; bg = xg; bb = xb; }
+        nr = r * (1.0 - da) + dr * da * (1.0 - a) + a * da * br;
+        ng = g * (1.0 - da) + dg * da * (1.0 - a) + a * da * bg;
+        nb = b * (1.0 - da) + db * da * (1.0 - a) + a * da * bb;
+    } else {
+        match op {
+            1 => { fa = da; fb = 0.0; },
+            2 => { fa = 1.0 - da; fb = 0.0; },
+            3 => { fa = da; },
+            4 => { fa = 1.0 - da; fb = 1.0; },
+            5 => { fa = 0.0; fb = a; },
+            6 => { fa = 0.0; },
+            7 => { fa = 1.0 - da; fb = a; },
+            8 => { fb = 1.0; },
+            9 => { fb = 0.0; },
+            10 => { fa = 1.0 - da; },
+            _ => {},
+        }
+        na = min(1.0, a * fa + da * fb);
+        nr = min(na, r * fa + dr * da * fb); ng = min(na, g * fa + dg * da * fb); nb = min(na, b * fa + db * da * fb);
+    }
+    if clip < 1.0 {
+        let keep = 1.0 - clip;
+        nr = nr * clip + dr * da * keep; ng = ng * clip + dg * da * keep; nb = nb * clip + db * da * keep; na = na * clip + da * keep;
+    }
+    if na < 0.001 { put_px(es, at, 0, 0, 0, 0); return; }
+    put_px(es, at, clamp8(nr / na * 255.0), clamp8(ng / na * 255.0), clamp8(nb / na * 255.0), clamp8(na * 255.0));
+}
+// Blurs the w x h numbers at the end of Es.cv_cov.
+fn cv_blur(es: Es&, w: i64, h: i64, sigma: f64) {
+    let reach = ceil_f(sigma * 3.0) as! i64;
+    let at = es.cv_cov.len - w * h;
+    es.acc.clear();
+    var total = 0.0;
+    for i in reach * 2 + 1 { let d = (i - reach) as f64; let k = m_exp(-d * d / (2.0 * sigma * sigma)); es.acc.push(k); total += k; }
+    let tmp = es.acc.len;
+    es.acc.resize(tmp + max(w, h), 0.0);
+    for y in h {
+        for x in w { es.acc[tmp + x] = es.cv_cov[at + y * w + x]; }
+        for x in w {
+            var s = 0.0;
+            for k in max(-reach, -x)..min(reach, w - 1 - x) + 1 { s += es.acc[k + reach] * es.acc[tmp + x + k]; }
+            es.cv_cov[at + y * w + x] = s / total;
+        }
+    }
+    for x in w {
+        for y in h { es.acc[tmp + y] = es.cv_cov[at + y * w + x]; }
+        for y in h {
+            var s = 0.0;
+            for k in max(-reach, -y)..min(reach, h - 1 - y) + 1 { s += es.acc[k + reach] * es.acc[tmp + y + k]; }
+            es.cv_cov[at + y * w + x] = s / total;
+        }
+    }
+}
+// draw(image, path, paint, stops, clips, shadow): fills a path. clips: one
+// list for each, [rule, path...]. shadow: [x, y, blur, r, g, b, a] or none.
+fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val, shadow: Val) {
+    es.cv_num.clear();
+    es.cv_cov.clear();
+    let m = es.imgs[img];
+    let pf, pn = cv_read(es, path);
+    let q, qn = cv_read(es, paint);
+    let sf, sn = cv_read(es, stop_list);
+    let hf, hn = cv_read(es, shadow);
+    if qn < 10 || m.w < 1 || m.h < 1 { return; }
+    let alpha = es.cv_num[q + 1];
+    let op = es.cv_num[q + 2] as! i64;
+    let evenodd = es.cv_num[q + 3] != 0.0;
+    cv_flatten(es, pf, pn, true);
+    // the part of the image that can change
+    var x0: i64 = 0; var y0: i64 = 0; var x1 = m.w; var y1 = m.h;
+    let wide = op == 1 || op == 2 || op == 5 || op == 7 || op == 9;
+    if !wide {
+        var ax = 1.0e9; var ay = 1.0e9; var bx = -1.0e9; var by = -1.0e9;
+        var i: i64 = 0;
+        while i < es.segs.len { ax = min(ax, es.segs[i]); bx = max(bx, es.segs[i]); ay = min(ay, es.segs[i + 1]); by = max(by, es.segs[i + 1]); i += 2; }
+        if hn > 0 {
+            let edge = es.cv_num[hf + 2] * 3.0 + 1.0;
+            let ox = es.cv_num[hf]; let oy = es.cv_num[hf + 1];
+            ax = min(ax, ax + ox - edge); bx = max(bx, bx + ox + edge); ay = min(ay, ay + oy - edge); by = max(by, by + oy + edge);
+        }
+        if bx < ax { return; }
+        x0 = max(0, floor(max(ax, -1.0e8)) as! i64); y0 = max(0, floor(max(ay, -1.0e8)) as! i64);
+        x1 = min(m.w, (floor(min(bx, 1.0e8)) as! i64) + 1); y1 = min(m.h, (floor(min(by, 1.0e8)) as! i64) + 1);
+        if x1 <= x0 || y1 <= y0 { return; }
+    }
+    let w = x1 - x0; let h = y1 - y0;
+    let fx = x0 as f64; let fy = y0 as f64;
+    // the shadow's strength at each pixel, then the shape's, then the clip's
+    let sh = es.cv_cov.len;
+    if hn > 0 {
+        let sigma = es.cv_num[hf + 2];
+        let edge = if sigma > 0.0 { ceil_f(sigma * 3.0) as! i64 } else { 0 };
+        let W_ = w + edge * 2; let H_ = h + edge * 2;
+        let ox = fx - es.cv_num[hf] - (edge as f64); let oy = fy - es.cv_num[hf + 1] - (edge as f64);
+        cv_cover(es, ox, oy, W_, H_, evenodd, false);
+        for y in H_ { for x in W_ {
+            let c = es.cv_cov[sh + y * W_ + x];
+            if c > 0.0 {
+                let r, g, b, a = cv_paint(es, q, sf, sn, ox + (x as f64) + 0.5, oy + (y as f64) + 0.5);
+                es.cv_cov[sh + y * W_ + x] = c * a;
+            }
+        } }
+        if sigma > 0.0 { cv_blur(es, W_, H_, sigma); }
+        for y in h { for x in w { let v = es.cv_cov[sh + (y + edge) * W_ + x + edge]; es.cv_cov[sh + y * w + x] = v; } }
+        es.cv_cov.resize(sh + w * h, 0.0);
+    }
+    let body = es.cv_cov.len;
+    cv_cover(es, fx, fy, w, h, evenodd, false);
+    let clip = es.cv_cov.len;
+    var clipped = false;
+    if clips.k == VK_OBJ {
+        for i in es.objs[clips.r].el_len {
+            let one = el_get(es, clips.r, i);
+            let cf, cn = cv_read(es, one);
+            if cn < 1 { continue; }
+            cv_flatten(es, cf + 1, cn - 1, true);
+            cv_cover(es, fx, fy, w, h, es.cv_num[cf] != 0.0, clipped);
+            clipped = true;
+        }
+    }
+    if hn > 0 {
+        let sr = es.cv_num[hf + 3]; let sg = es.cv_num[hf + 4]; let sb = es.cv_num[hf + 5]; let sa = es.cv_num[hf + 6] * alpha;
+        for y in h { for x in w {
+            let a = es.cv_cov[sh + y * w + x] * sa;
+            if a <= 0.0 && !wide { continue; }
+            var c = 1.0;
+            if clipped { c = es.cv_cov[clip + y * w + x]; }
+            cv_mix(es, m.at + ((y0 + y) * m.w + x0 + x) * 4, op, sr * a, sg * a, sb * a, a, c);
+        } }
+    }
+    for y in h { for x in w {
+        let k = es.cv_cov[body + y * w + x] * alpha;
+        if k <= 0.0 && !wide { continue; }
+        var c = 1.0;
+        if clipped { c = es.cv_cov[clip + y * w + x]; if c <= 0.0 { continue; } }
+        var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0;
+        if k > 0.0 { let pr, pg, pb, pa = cv_paint(es, q, sf, sn, fx + (x as f64) + 0.5, fy + (y as f64) + 0.5); r = pr; g = pg; b = pb; a = pa; }
+        cv_mix(es, m.at + ((y0 + y) * m.w + x0 + x) * 4, op, r * k, g * k, b * k, a * k, c);
+    } }
+}
+
+// --------------------------------------------------------------- strokes
+// One piece of a stroke, from the points in Es.cv_pts (in the pen's own
+// space), through the matrix at Es.cv_num[q+4..] and onto the list out_.
+fn cv_piece(es: Es&, q: i64, out_: i64) {
+    let n = es.cv_pts.len / 2;
+    if n < 3 { es.cv_pts.clear(); return; }
+    // all wind the same way, so that where they overlap nothing cancels
+    var area = 0.0;
+    for i in n { let j = (i + 1) % n; area += es.cv_pts[i * 2] * es.cv_pts[j * 2 + 1] - es.cv_pts[j * 2] * es.cv_pts[i * 2 + 1]; }
+    if area == 0.0 { es.cv_pts.clear(); return; }
+    for i in n {
+        var k = i;
+        if area < 0.0 { k = n - 1 - i; }
+        let x = es.cv_pts[k * 2]; let y = es.cv_pts[k * 2 + 1];
+        el_push(es, out_, v_int(if i == 0 { 0 } else { 1 }));
+        el_push(es, out_, v_num(es.cv_num[q + 4] * x + es.cv_num[q + 6] * y + es.cv_num[q + 8]));
+        el_push(es, out_, v_num(es.cv_num[q + 5] * x + es.cv_num[q + 7] * y + es.cv_num[q + 9]));
+    }
+    el_push(es, out_, v_int(4));
+    es.cv_pts.clear();
+}
+fn cv_pt(es: Es&, x: f64, y: f64) { es.cv_pts.push(x); es.cv_pts.push(y); }
+fn cv_disc(es: Es&, q: i64, out_: i64, x: f64, y: f64, r: f64) {
+    let scale = max(sqrt(es.cv_num[q + 4] * es.cv_num[q + 4] + es.cv_num[q + 5] * es.cv_num[q + 5]), sqrt(es.cv_num[q + 6] * es.cv_num[q + 6] + es.cv_num[q + 7] * es.cv_num[q + 7]));
+    let n = max(12, min(96, ceil_f(sqrt(r * scale) * 8.0) as! i64));
+    for i in n { let t = 6.283185307179586 * (i as f64) / (n as f64); cv_pt(es, x + r * m_cos(t), y + r * m_sin(t)); }
+    cv_piece(es, q, out_);
+}
+// A run of points Es.cv_run[lo..hi] (pairs) is stroked. q: [width, cap, join,
+// miter limit, matrix (6)].
+fn cv_stroke_run(es: Es&, q: i64, out_: i64, lo: i64, hi: i64, closed: bool) {
+    let r = es.cv_num[q] / 2.0;
+    let cap = es.cv_num[q + 1]; let join = es.cv_num[q + 2]; let limit = es.cv_num[q + 3];
+    var n = (hi - lo) / 2;
+    if closed && n > 1 && es.cv_run[lo] == es.cv_run[hi - 2] && es.cv_run[lo + 1] == es.cv_run[hi - 1] { n -= 1; }
+    if n < 2 { return; }
+    let last = if closed { n } else { n - 1 };
+    for i in last {
+        let a = lo + i * 2; let b = lo + ((i + 1) % n) * 2;
+        let x0 = es.cv_run[a]; let y0 = es.cv_run[a + 1]; let x1 = es.cv_run[b]; let y1 = es.cv_run[b + 1];
+        let l = sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+        if l == 0.0 { continue; }
+        let ux = (x1 - x0) / l; let uy = (y1 - y0) / l;
+        // sideways from the line at its start, and at its end
+        var sx = -uy * r; var sy = ux * r;
+        var ex = sx; var ey = sy;
+        var ax = x0; var ay = y0; var bx = x1; var by = y1;
+        if !closed && cap == 2.0 {
+            if i == 0 { ax -= ux * r; ay -= uy * r; }
+            if i == last - 1 { bx += ux * r; by += uy * r; }
+        }
+        // where a curve bends, the pieces share an edge
+        if closed || i > 0 {
+            let p = lo + ((i + n - 1) % n) * 2;
+            let m = sqrt((x0 - es.cv_run[p]) * (x0 - es.cv_run[p]) + (y0 - es.cv_run[p + 1]) * (y0 - es.cv_run[p + 1]));
+            if m > 0.0 {
+                let vx = (x0 - es.cv_run[p]) / m; let vy = (y0 - es.cv_run[p + 1]) / m;
+                let dot = ux * vx + uy * vy;
+                if dot > CV_SMOOTH { let tx = ux * m + vx * l; let ty = uy * m + vy * l; let k = r / sqrt(tx * tx + ty * ty); sx = -ty * k; sy = tx * k; }
+            }
+        }
+        let corner = closed || i < last - 1;
+        var m = 0.0;
+        var vx = 0.0; var vy = 0.0;
+        if corner {
+            let c = lo + ((i + 2) % n) * 2;
+            m = sqrt((es.cv_run[c] - x1) * (es.cv_run[c] - x1) + (es.cv_run[c + 1] - y1) * (es.cv_run[c + 1] - y1));
+            if m > 0.0 { vx = (es.cv_run[c] - x1) / m; vy = (es.cv_run[c + 1] - y1) / m; }
+        }
+        let cross = ux * vy - uy * vx; let dot = ux * vx + uy * vy;
+        if m > 0.0 && dot > CV_SMOOTH { let tx = ux * m + vx * l; let ty = uy * m + vy * l; let k = r / sqrt(tx * tx + ty * ty); ex = -ty * k; ey = tx * k; }
+        // when the pen is wider than the bend, its inner sides cross
+        let side = (bx + ex - ax - sx) * ux + (by + ey - ay - sy) * uy;
+        let other = (bx - ex - ax + sx) * ux + (by - ey - ay + sy) * uy;
+        if side >= 0.0 && other >= 0.0 {
+            cv_pt(es, ax + sx, ay + sy); cv_pt(es, bx + ex, by + ey); cv_pt(es, bx - ex, by - ey); cv_pt(es, ax - sx, ay - sy);
+            cv_piece(es, q, out_);
+        } else {
+            // the sideways lines meet at t along both
+            let k = (sx * ey - sy * ex);
+            if k != 0.0 {
+                let t = ((bx - ax) * ey - (by - ay) * ex) / k;
+                let mx = ax + sx * t; let my = ay + sy * t;
+                cv_pt(es, ax + sx, ay + sy); cv_pt(es, bx + ex, by + ey); cv_pt(es, mx, my);
+                cv_piece(es, q, out_);
+                cv_pt(es, ax - sx, ay - sy); cv_pt(es, bx - ex, by - ey); cv_pt(es, mx, my);
+                cv_piece(es, q, out_);
+            }
+        }
+        // the corner with the next segment
+        if !corner || m == 0.0 || dot > CV_SMOOTH { continue; }
+        if abs_f(cross) < 0.0000001 && dot > 0.0 { continue; }
+        if join == 1.0 { cv_disc(es, q, out_, x1, y1, r); continue; }
+        let s = if cross > 0.0 { -r } else { r };
+        cv_pt(es, x1, y1);
+        cv_pt(es, x1 - uy * s, y1 + ux * s);
+        let miter = if 1.0 + dot > 0.0000001 { sqrt(2.0 / (1.0 + dot)) } else { 1.0e9 };
+        if join == 0.0 && miter <= limit {
+            let k = s / (1.0 + dot);
+            cv_pt(es, x1 + (-uy - vy) * k, y1 + (ux + vx) * k);
+        }
+        cv_pt(es, x1 - vy * s, y1 + vx * s);
+        cv_piece(es, q, out_);
+    }
+    if !closed && cap == 1.0 {
+        cv_disc(es, q, out_, es.cv_run[lo], es.cv_run[lo + 1], r);
+        cv_disc(es, q, out_, es.cv_run[lo + (n - 1) * 2], es.cv_run[lo + (n - 1) * 2 + 1], r);
+    }
+}
+// The subpath Es.cv_run (pairs), in dashes if there are any.
+fn cv_stroke_sub(es: Es&, q: i64, out_: i64, dash: i64, nd: i64, closed: bool) {
+    // points on top of each other say nothing
+    var w: i64 = 0;
+    let n = es.cv_run.len / 2;
+    for i in n {
+        let x = es.cv_run[i * 2]; let y = es.cv_run[i * 2 + 1];
+        if w > 0 && x == es.cv_run[w * 2 - 2] && y == es.cv_run[w * 2 - 1] { continue; }
+        es.cv_run[w * 2] = x; es.cv_run[w * 2 + 1] = y;
+        w += 1;
+    }
+    es.cv_run.resize(w * 2, 0.0);
+    if w < 2 { es.cv_run.clear(); return; }
+    if nd < 2 { cv_stroke_run(es, q, out_, 0, es.cv_run.len, closed); es.cv_run.clear(); return; }
+    if closed {
+        let x = es.cv_run[0]; let y = es.cv_run[1];
+        if es.cv_run[w * 2 - 2] != x || es.cv_run[w * 2 - 1] != y { es.cv_run.push(x); es.cv_run.push(y); }
+    }
+    let len = es.cv_run.len;
+    var total = 0.0;
+    for i in nd - 1 { total += es.cv_num[dash + 1 + i]; }
+    if total <= 0.0 { cv_stroke_run(es, q, out_, 0, len, false); es.cv_run.clear(); return; }
+    var at = es.cv_num[dash] - total * floor(es.cv_num[dash] / total);
+    var k: i64 = 0;
+    while at >= es.cv_num[dash + 1 + k] { at -= es.cv_num[dash + 1 + k]; k = (k + 1) % (nd - 1); }
+    var left = es.cv_num[dash + 1 + k] - at;
+    var x = es.cv_run[0]; var y = es.cv_run[1];
+    var pieces: i64 = 0;
+    if k % 2 == 0 { es.cv_run.push(x); es.cv_run.push(y); }
+    var i: i64 = 2;
+    while i < len && pieces < 100000 {
+        let tx = es.cv_run[i]; let ty = es.cv_run[i + 1];
+        let l = sqrt((tx - x) * (tx - x) + (ty - y) * (ty - y));
+        if l <= left {
+            left -= l;
+            x = tx; y = ty;
+            if k % 2 == 0 { es.cv_run.push(x); es.cv_run.push(y); }
+            i += 2;
+            continue;
+        }
+        x += (tx - x) * left / l; y += (ty - y) * left / l;
+        if k % 2 == 0 {
+            es.cv_run.push(x); es.cv_run.push(y);
+            cv_stroke_run(es, q, out_, len, es.cv_run.len, false);
+            es.cv_run.resize(len, 0.0);
+        } else { es.cv_run.push(x); es.cv_run.push(y); }
+        k = (k + 1) % (nd - 1);
+        left = es.cv_num[dash + 1 + k];
+        pieces += 1;
+    }
+    if k % 2 == 0 { cv_stroke_run(es, q, out_, len, es.cv_run.len, false); }
+    es.cv_run.clear();
+}
+// stroke(path, pen, dashes): the outline of a path's stroke, as a path.
+// dashes: none or [offset, lengths...].
+fn cv_stroke(es: Es&, path: Val, pen: Val, dashes: Val) -> i64 {
+    es.cv_num.clear();
+    let out_ = array_new(es);
+    let pf, pn = cv_read(es, path);
+    let q, qn = cv_read(es, pen);
+    let df, dn = cv_read(es, dashes);
+    let a = es.cv_num[q + 4]; let b = es.cv_num[q + 5]; let c = es.cv_num[q + 6]; let d = es.cv_num[q + 7]; let e = es.cv_num[q + 8]; let f = es.cv_num[q + 9];
+    let det = a * d - b * c;
+    if qn < 10 || det == 0.0 || det - det != 0.0 { return out_; }
+    cv_flatten(es, pf, pn, false);
+    es.cv_run.clear();
+    es.cv_pts.clear();
+    var i: i64 = 0;
+    while i < es.segs.len {
+        let x0 = es.segs[i];
+        if x0 != x0 {
+            let closed = es.segs[i + 1] == 1.0;
+            cv_stroke_sub(es, q, out_, df, dn, closed);
+            i += 4;
+            continue;
+        }
+        if es.cv_run.len == 0 {
+            let x = x0 - e; let y = es.segs[i + 1] - f;
+            es.cv_run.push((d * x - c * y) / det); es.cv_run.push((a * y - b * x) / det);
+        }
+        let x = es.segs[i + 2] - e; let y = es.segs[i + 3] - f;
+        es.cv_run.push((d * x - c * y) / det); es.cv_run.push((a * y - b * x) / det);
+        i += 4;
+    }
+    return out_;
+}
+// hit(path, rule, x, y): is the point inside the path?
+fn cv_hit(es: Es&, path: Val, evenodd: bool, x: f64, y: f64) -> bool {
+    es.cv_num.clear();
+    let pf, pn = cv_read(es, path);
+    cv_flatten(es, pf, pn, true);
+    var wind: i64 = 0;
+    var i: i64 = 0;
+    while i < es.segs.len {
+        let x0 = es.segs[i]; let y0 = es.segs[i + 1]; let x1 = es.segs[i + 2]; let y1 = es.segs[i + 3];
+        i += 4;
+        // on the edge counts
+        let cross = (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0);
+        if abs_f(cross) < 0.000001 && x >= min(x0, x1) && x <= max(x0, x1) && y >= min(y0, y1) && y <= max(y0, y1) { return true; }
+        if y0 <= y { if y1 > y && cross > 0.0 { wind += 1; } }
+        else if y1 <= y && cross < 0.0 { wind -= 1; }
+    }
+    if evenodd { return wind % 2 != 0; }
+    return wind != 0;
+}
+// ------------------------------------------------------------------ text
+// text(string, families, font, matrix or none): font is [size, weight,
+// italic, letter spacing, word spacing]. Returns [advance, ascent, descent,
+// left, top, right, bottom, x height], or with a matrix the outline as a path.
+fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
+    es.cv_num.clear();
+    let ff, fn_ = cv_read(es, font);
+    let mf, mn = cv_read(es, matrix);
+    let size = es.cv_num[ff]; let weight = es.cv_num[ff + 1]; let italic = es.cv_num[ff + 2] != 0.0;
+    let sp = es.cv_num[ff + 3]; let wsp = es.cv_num[ff + 4];
+    var kind: i64 = 0;
+    if weight >= 600.0 { kind = 1; }
+    if italic { kind += 2; }
+    let face = face_of_list(es, families, weight, italic, kind);
+    let l = array_new(es);
+    let s = es.strs[text];
+    var pen = 0.0;
+    var prev: i64 = -1;
+    var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
+    var i: i64 = 0;
+    while i < s.len {
+        var c = es.units[s.start + i] as i64;
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < s.len { c = ((c - 0xD800) << 10) + ((es.units[s.start + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
+        i += 1;
+        let shown = face_for(es, face, c);
+        let g = face_gid(es, shown, c);
+        let k = size / es.faces[shown].upem;
+        if prev >= 0 { pen += (kern_of(es, shown, prev, g) as f64) * k; }
+        prev = g;
+        es.segs.clear();
+        if g != 0 && c != 32 {
+            if mn == 6 {
+                let a = es.cv_num[mf]; let b = es.cv_num[mf + 1]; let cc = es.cv_num[mf + 2]; let d = es.cv_num[mf + 3];
+                glyph_outline(es, shown, g, a * k, b * k, -cc * k, -d * k, a * pen + es.cv_num[mf + 4], b * pen + es.cv_num[mf + 5], 0);
+                var lx = 0.0; var ly = 0.0;
+                var j: i64 = 0;
+                while j < es.segs.len {
+                    let sx = es.segs[j]; let sy = es.segs[j + 1];
+                    if j == 0 || sx != lx || sy != ly { el_push(es, l, v_int(0)); el_push(es, l, v_num(sx)); el_push(es, l, v_num(sy)); }
+                    lx = es.segs[j + 2]; ly = es.segs[j + 3];
+                    el_push(es, l, v_int(1)); el_push(es, l, v_num(lx)); el_push(es, l, v_num(ly));
+                    j += 4;
+                }
+            } else {
+                glyph_outline(es, shown, g, k, 0.0, 0.0, -k, pen, 0.0, 0);
+                var j: i64 = 0;
+                while j < es.segs.len { x0 = min(x0, es.segs[j]); x1 = max(x1, es.segs[j]); y0 = min(y0, es.segs[j + 1]); y1 = max(y1, es.segs[j + 1]); j += 2; }
+            }
+        }
+        pen += char_adv(es, shown, c) * size + sp;
+        if c == 32 { pen += wsp; }
+    }
+    if mn == 6 { return l; }
+    if x1 < x0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
+    let f = es.faces[face];
+    let nums: f64[8] = [pen, f.asc * size / f.upem, f.desc * size / f.upem, x0, y0, x1, y1, f.xh * size / f.upem];
+    for v in nums { el_push(es, l, v_num(v)); }
+    return l;
+}
+// ---------------------------------------------------------------- natives
+fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
+    let a0 = arg(es, ab, argc, 0);
+    let a1 = arg(es, ab, argc, 1);
+    let a2 = arg(es, ab, argc, 2);
+    let a3 = arg(es, ab, argc, 3);
+    if id == 1530 { // bitmap(width, height, bitmap to write over): its number
+        var reuse: i64 = -1;
+        if a2.k == VK_NUM { reuse = a2.n as! i64; }
+        return v_int(img_new(es, a0.n as! i64, a1.n as! i64, reuse)), true;
+    }
+    if id == 1531 { // draw(bitmap, path, paint, stops, clips, shadow)
+        cv_draw(es, a0.n as! i64, a1, a2, a3, arg(es, ab, argc, 4), arg(es, ab, argc, 5));
+        return v_undef(), true;
+    }
+    if id == 1532 { // strokePath(path, pen, dashes)
+        return v_obj(cv_stroke(es, a0, a1, a2)), true;
+    }
+    if id == 1533 { // inPath(path, even-odd, x, y)
+        return v_bool(cv_hit(es, a0, truthy(es, a1), a2.n, a3.n)), true;
+    }
+    if id == 1534 { // textPath(string, families, font, matrix)
+        return v_obj(cv_text(es, a0.r, a1.r, a2, a3)), true;
+    }
+    if id == 1535 || id == 1536 { // getPixels or putPixels(bitmap, buffer, width of it, [x, y, from x, from y, width, height])
+        let m = es.imgs[a0.n as! i64];
+        let buf = es.objs[a1.r];
+        let w = a2.n as! i64;
+        es.cv_num.clear();
+        let f, n = cv_read(es, a3);
+        if n < 6 { return v_undef(), true; }
+        let dx = es.cv_num[f] as! i64; let dy = es.cv_num[f + 1] as! i64;
+        let sx = es.cv_num[f + 2] as! i64; let sy = es.cv_num[f + 3] as! i64; let sw = es.cv_num[f + 4] as! i64; let sh = es.cv_num[f + 5] as! i64;
+        for y in sy..sy + sh { for x in sx..sx + sw {
+            let px = dx + x; let py = dy + y;
+            if px < 0 || py < 0 || px >= m.w || py >= m.h { continue; }
+            let at = m.at + (py * m.w + px) * 4;
+            let k = buf.a + (y * w + x) * 4;
+            if k < buf.a || k + 4 > buf.a + buf.b { continue; }
+            for c in 4 { if id == 1535 { let v = es.ipix[at + c]; es.bytes[k + c] = v; } else { let v = es.bytes[k + c]; es.ipix[at + c] = v; } }
+            if id == 1536 && es.ipix[at + 3] == 0 { put_px(es, at, 0, 0, 0, 0); }
+        } }
+        return v_undef(), true;
+    }
+    if id == 1537 { // encodeImage(bitmap, 0 PNG | 1 JPEG | 2 WebP, quality): the file's bytes
+        let m = es.imgs[a0.n as! i64];
+        es.fb.clear(); es.fa.clear();
+        es.pw = m.w; es.ph = m.h;
+        for i in m.w * m.h {
+            let at = m.at + i * 4;
+            let al = es.ipix[at + 3];
+            for c in 3 {
+                let v = es.ipix[at + c];
+                if a1.n == 1.0 { es.fb.push(((v as i64) * (al as i64) / 255) as! u8); } else { es.fb.push(v); }
+            }
+            es.fa.push(al);
+        }
+        let u0 = es.units.len;
+        if a1.n == 0.0 {
+            var bytes: u8[>..] = [];
+            png_bytes(es, bytes);
+            for x in bytes { es.units.push(x as u16); }
+        } else {
+            es.zout.clear();
+            if a1.n == 1.0 { jpeg_encode(es, a2.n as! i64); } else { webp_encode(es, true); }
+            for x in es.zout { es.units.push(x as u16); }
+        }
+        es.fa.clear();
+        return v_str(str_from_tail(es, u0)), true;
+    }
+    if id == 1538 { // copyBitmap(bitmap): another just like it
+        let m = es.imgs[a0.n as! i64];
+        let n = img_new(es, m.w, m.h, -1);
+        let to = es.imgs[n].at;
+        for i in m.w * m.h * 4 { let v = es.ipix[m.at + i]; es.ipix[to + i] = v; }
+        return v_int(n), true;
+    }
+    return v_undef(), true;
+}

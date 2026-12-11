@@ -36,6 +36,7 @@ fn show_realm(es: Es&, r: i64) {
     let o = es.shown;
     if r == o { return; }
     es.shown = r;
+    if es.web_fonts.len > 0 { es.face_of.clear(); }
     es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
     es.realms[o].quirks = es.doc_quirks; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
     es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
@@ -65,6 +66,7 @@ fn show_realm(es: Es&, r: i64) {
     es.layout_ver = -1;
     es.dl_ver = -1;
 }
+fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
     return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495;
@@ -130,6 +132,20 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "symbol", 1509);
     web_fn(es, o, "wipe", 1510);
     web_fn(es, o, "realmGone", 1511);
+    web_fn(es, o, "addFont", 1520);
+    web_fn(es, o, "dropFont", 1521);
+    web_fn(es, o, "useFont", 1522);
+    web_fn(es, o, "bitmap", 1530);
+    web_fn(es, o, "draw", 1531);
+    web_fn(es, o, "strokePath", 1532);
+    web_fn(es, o, "inPath", 1533);
+    web_fn(es, o, "textPath", 1534);
+    web_fn(es, o, "getPixels", 1535);
+    web_fn(es, o, "putPixels", 1536);
+    web_fn(es, o, "encodeImage", 1537);
+    web_fn(es, o, "copyBitmap", 1538);
+    web_fn(es, o, "colorName", 1523);
+    web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "place", 1513);
     web_fn(es, o, "embedder", 1514);
 }
@@ -417,6 +433,46 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
     }
     if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
+    if id == 1520 { // addFont(bytes, family, lowest weight, highest, italic): its number or null
+        let t = web_str(es, a0);
+        let s = es.strs[t];
+        es.isrc.clear();
+        for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
+        let face = font_add(es);
+        es.isrc.clear();
+        if face < 0 { return v_null(), true; }
+        let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
+        let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es) });
+        fonts_changed(es);
+        return v_int(es.web_fonts.len - 1), true;
+    }
+    if id == 1522 { // useFont(number, family, lowest weight, highest, italic): a font again, under another number
+        let face = es.web_fonts[a0.n as! i64].face;
+        let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
+        let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es) });
+        fonts_changed(es);
+        return v_int(es.web_fonts.len - 1), true;
+    }
+    if id == 1524 { // randomBytes(buffer, from, n), from the system's own source
+        let at = es.objs[a0.r].a + (arg(es, ab, argc, 1).n as! i64);
+        let n = arg(es, ab, argc, 2).n as! i64;
+        var got: u64 = 0;
+        for i in n {
+            if i % 8 == 0 { got = random_seed(); }
+            es.bytes[at + i] = (got & 255) as! u8;
+            got = got >> 8;
+        }
+        return a0, true;
+    }
+    if id == 1523 { // colorName(name): 0xRRGGBBAA or -1
+        let hit = es.css_colors.get(intern(es, web_str(es, a0)));
+        if hit { return v_int(hit), true; }
+        return v_int(-1), true;
+    }
+    if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
+    if id >= 1530 { return cv_native(es, id, ab, argc); }
     if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);

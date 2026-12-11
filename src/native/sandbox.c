@@ -1,6 +1,6 @@
 /* Runs before the engine, which executes whatever script a page brings: from
    here on the process may read its assets and its standard streams, use
-   memory and the clock, and nothing else. Linux only; elsewhere it does
+   memory, the clock and random numbers, and nothing else. Linux only; elsewhere it does
    nothing. */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -37,9 +37,10 @@ static void only_files_under(const char *dir) {
   struct landlock_fs all = { LL_ALL };
   int set = (int)syscall(__NR_landlock_create_ruleset, &all, sizeof all, 0);
   if (set < 0) return; /* a kernel without it: the system call filter stands */
-  /* the Goose runtime looks up its own stack in maps as it starts */
-  const char *paths[] = { dir, "/proc/self/maps" };
-  for (int i = 0; i < 2; i++) {
+  /* the Goose runtime looks up its own stack in maps as it starts, and takes
+     the random numbers of crypto.getRandomValues from the kernel */
+  const char *paths[] = { dir, "/proc/self/maps", "/dev/urandom" };
+  for (int i = 0; i < 3; i++) {
     int at = open(paths[i], O_PATH | O_CLOEXEC);
     if (at < 0) continue;
     struct landlock_path rule = { i ? LL_READ_FILE : LL_READ_FILE | LL_READ_DIR, at };

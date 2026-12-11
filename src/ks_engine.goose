@@ -2,6 +2,7 @@
 // on stdout. A "commit" line replaces the document; everything else acts on
 // the current one.
 import ks_page;
+import ks_canvas;
 
 // Next input line into `line`; lines set aside during a dialog come first.
 fn next_line(es: Es&, line: u8[>..]&) -> bool {

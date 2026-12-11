@@ -285,7 +285,10 @@ struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: 
 struct Face {
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0,
+    cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
+// A font of a page: what @font-face rules and FontFace objects declare.
+struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true }
 // One box of the layout tree. x/y are relative to the parent box's border box
 // (inline-level boxes: to the block container of their lines).
 struct LBox {
@@ -536,7 +539,8 @@ root struct Es {
     gids: dictionary<i64, i64> = dictionary<i64, i64> {},
     advs: dictionary<i64, f64> = dictionary<i64, f64> {},
     kerns: dictionary<i64, i64> = dictionary<i64, i64> {},   // face, left, right glyph -> font units
-    family_of: dictionary<i64, i64> = dictionary<i64, i64> {},
+    face_of: dictionary<i64, i64> = dictionary<i64, i64> {}, // of a font-family list, weight and style
+    web_fonts: WebFont[>..] = [],
     // layout
     layout_ver: i64 = -1,
     layout_seq: i64 = 0,        // counts layouts
@@ -564,6 +568,7 @@ root struct Es {
     gl_x: f64[>..] = [],
     gl_y: f64[>..] = [],
     acc: f64[>..] = [],
+    cv_num: f64[>..] = [], cv_cov: f64[>..] = [], cv_run: f64[>..] = [], cv_pts: f64[>..] = [], // canvas
     gcache: dictionary<i64, i64> = dictionary<i64, i64> {},
     gimgs: GImg[>..] = [],
     gcov: u8[>..] = [],

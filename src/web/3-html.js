@@ -48,7 +48,7 @@ el('HTMLAreaElement', 'area', 'alt href:u target');
 el('HTMLObjectElement', 'object', 'data:u type');
 el('HTMLEmbedElement', 'embed', 'src:u type');
 el('HTMLMenuElement', 'menu');
-el('HTMLCanvasElement', 'canvas', 'width:n height:n', { getContext() { return null; }, toDataURL() { return 'data:,'; }, toBlob(cb) { cb(null); } });
+el('HTMLCanvasElement', 'canvas');
 const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', { play() { return Promise.reject(new DOMException('media is not supported', 'NotSupportedError')); }, pause() {}, load() {}, canPlayType() { return ''; }, get paused() { return true; }, get currentTime() { return 0; }, get duration() { return NaN; }, get readyState() { return 0; } });
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', null, HTMLMediaElement);
 el('HTMLAudioElement', 'audio', '', null, HTMLMediaElement);
@@ -455,7 +455,7 @@ class Document extends Node {
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
   get timeline() { return K.timeline || null; }
-  get fonts() { return K.fonts || (K.fonts = Object.assign(new EventTarget(), { ready: Promise.resolve(), status: 'loaded', size: 0, add() {}, delete() {}, check() { return true; }, load() { return Promise.resolve([]); }, forEach() {}, [Symbol.iterator]() { return [][Symbol.iterator](); } })); }
+  get fonts() { return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this); }
   createExpression() { return { evaluate() { return { snapshotLength: 0, snapshotItem() { return null; }, iterateNext() { return null; }, singleNodeValue: null }; } }; }
   evaluate(expr, ctx) { return K.xpath(str(expr), ctx || this); }

@@ -1,6 +1,7 @@
 // The page side of the engine: output lines, prelude hooks, remote objects
 // and the CDP domains that act on a document.
 import ks_web;
+import ks_canvas;
 import ks_layout;
 import ks_paint;
 import ks_pdf;
