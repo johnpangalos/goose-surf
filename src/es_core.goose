@@ -305,7 +305,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct Style { node: i64, parent: i64, full: i64 = -1, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -318,6 +318,7 @@ struct Face {
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
     wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // a font's other weights
+    nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
@@ -330,6 +331,8 @@ struct LBox {
     node: i64 = -1, st: i64 = -1, kind: i64 = 0,
     top: i64 = 0,             // its place in the top layer, from 1
     parent: i64 = -1, first: i64 = -1, last: i64 = -1, next: i64 = -1,
+    t0: i64 = 0, t1: i64 = -1, part: i64 = -1, // the part of its text a box has, and the box of the next part
+    lettered: bool = false,   // has a ::first-letter
     anon: bool = false,       // no style of its own; st supplies inherited values
     inl: bool = false,        // inline-level
     ifc: bool = false,        // children are lines of inline content
@@ -802,7 +805,8 @@ root struct Es {
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
-    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false,
+    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, feats_used: bool = false,
+    feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_lent: i64[>..] = [], svg_probe: i64 = -1, line_blank: bool = false, svg_on: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this

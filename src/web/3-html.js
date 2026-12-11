@@ -615,16 +615,17 @@ class Range extends AbstractRange {
     return f;
   }
   getClientRects() { return rectList(rangeRects(this)); }
-  getBoundingClientRect() { const l = rangeRects(this).map(r => new DOMRect(r[0], r[1], r[2], r[3])); if (!l.length) { const c = this.startContainer; return $.kind(c) === 1 && !this.collapsed ? c.getBoundingClientRect() : new DOMRect(); } let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of l) { x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom); } return new DOMRect(x0, y0, x1 - x0, y1 - y0); }
+  getBoundingClientRect() { const l = rangeRects(this).map(r => new DOMRect(r[0], r[1], r[2], r[3])); if (!l.length) { const c = this.startContainer; return $.kind(c) === 1 && !this.collapsed ? c.getBoundingClientRect() : new DOMRect(); } const full = l.filter(r => r.width > 0 && r.height > 0); if (!full.length) return l[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of full) { x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom); } return new DOMRect(x0, y0, x1 - x0, y1 - y0); }
 }
-const rangeRects = r => { const out = []; for (const [n, s, e] of rangeTexts(r)) out.push(...$.rangeRect(n, s, e)); return out; };
-// The parts of text nodes a range holds.
-const rangeTexts = r => {
+const rangeRects = r => { const out = []; for (const [n, s, e] of rangeTexts(r, true)) out.push(...(e < 0 ? $.rects(n) : $.rangeRect(n, s, e))); return out; };
+// The parts of text nodes a range holds; `whole`: an element all of which it
+// holds for what's in that.
+const rangeTexts = (r, whole) => {
   const p = r[R], out = [], root = r.commonAncestorContainer;
   let n = root;
   if (!isText(root)) { n = p.sc; if (!isText(n)) { n = $.first(p.sc) ? $.kids(p.sc, false)[p.so] || null : null; if (!n) { n = p.sc; while (n && n !== root && !$.next(n)) n = $.parent(n); n = n && n !== root ? $.next(n) : null; } } }
   for (; n; n = following(n, root)) {
-    if (!isText(n)) { if (n === p.ec && p.eo === 0) break; if (cmpPoint(n, 0, p.ec, p.eo) > 0) break; continue; }
+    if (!isText(n)) { if (n === p.ec && p.eo === 0) break; if (cmpPoint(n, 0, p.ec, p.eo) > 0) break; if (whole && n !== root && $.kind(n) === 1 && !$.contains(n, p.ec)) { if (!out.held || !$.contains(out.held, n)) { out.push([n, 0, -1]); out.held = n; } } continue; }
     const len = $.data(n).length, s = n === p.sc ? p.so : 0;
     if (n === p.ec) { out.push([n, s, p.eo]); break; }
     if (cmpPoint(n, 0, p.ec, p.eo) > 0) break;

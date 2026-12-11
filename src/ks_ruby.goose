@@ -148,7 +148,7 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
 recursive fn box_edge(es: const Es&, b: i64, last: bool) -> i64 {
     let x = es.boxes[b];
     if x.kind == BX_TEXT {
-        let z = es.strs[x.txt];
+        let z = box_span(es, b);
         if z.len == 0 { return 0; }
         return es.units[if last { z.start + z.len - 1 } else { z.start }] as i64;
     }

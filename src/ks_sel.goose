@@ -565,6 +565,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
                     }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
+                    if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
                     pe = nm;
                     spec += 1;

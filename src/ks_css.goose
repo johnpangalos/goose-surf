@@ -2710,6 +2710,9 @@ fn style_update(es: Es&) {
         for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
     }
     es.styles.clear();
+    es.feats_used = false;
+    es.feat_of.clear();
+    es.caps_st.clear();
     es.cvals.clear();
     es.cvars.clear();
     es.style_pes.clear();
@@ -3128,7 +3131,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     es.hints.clear();
     style_apply(es, ps, 0);
     let c = sv(es, ps, X_CONTENT);
-    if str_eq_ascii(es, pe, "marker") { style_fix(es, ps, n); return ps; }
+    if str_eq_ascii(es, pe, "marker") || str_eq_ascii(es, pe, "first-letter") { style_fix(es, ps, n); return ps; }
     if c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
         es.styles.resize(ps);
         es.cvals.resize(ps * NX);

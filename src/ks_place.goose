@@ -1440,10 +1440,14 @@ fn rects_array(es: Es&, mark: i64) -> Val {
 // Rects of characters lo..hi of a text node.
 fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
     layout_update(es);
-    let b = es.nodes[n].box;
-    if b < 0 { return; }
+    var b = es.nodes[n].box;
+    while b >= 0 && es.boxes[b].kind == BX_TEXT {
+        box_text_rects(es, b, lo, hi);
+        b = es.boxes[b].part;
+    }
+}
+fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
     let x = es.boxes[b];
-    if x.kind != BX_TEXT { return; }
     let root = ifc_root(es, b);
     if root < 0 { return; }
     let r = es.boxes[root];

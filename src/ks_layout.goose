@@ -11,6 +11,7 @@ import ks_container;
 import ks_columns;
 import ks_table;
 import ks_ruby;
+import ks_letters;
 import ks_fieldset;
 
 const BX_BLOCK: i64 = 1;
@@ -53,6 +54,7 @@ fn layout_update(es: Es&) {
 fn layout_pass(es: Es&) {
     es.layout_ver = es.dom_ver;
     es.layout_seq += 1;
+    feats_look(es);
     es.boxes.clear();
     es.frags.clear();
     es.col_lines.clear();
@@ -164,11 +166,17 @@ fn box_new(es: Es&, parent: i64, node: i64, st: i64, kind: i64) -> i64 {
 }
 fn text_box(es: Es&, parent: i64, node: i64, st: i64, text: i64) {
     if es.strs[text].len == 0 { return; }
+    let caps = caps_of(es, st);
+    if caps > 0 { caps_boxes(es, parent, node, st, text, caps); return; }
+    let b = text_piece(es, parent, node, st, text);
+    if node >= 0 { es.nodes[node].box = b; }
+}
+fn text_piece(es: Es&, parent: i64, node: i64, st: i64, text: i64) -> i64 {
     let b = box_new(es, parent, node, st, BX_TEXT);
     es.boxes[b].txt = text;
     es.boxes[b].inl = true;
     es.boxes[b].anon = true;
-    if node >= 0 { es.nodes[node].box = b; }
+    return b;
 }
 // Children of n in the flat tree.
 recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
@@ -222,24 +230,12 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64) {
     cnt_enter(es, n, st, true);
     let text = css_content(es, st, n);
     if d == W_CONTENTS {
-        if text >= 0 && es.strs[text].len > 0 {
-            let t = box_new(es, pb, -1, st, BX_TEXT);
-            es.boxes[t].txt = text;
-            es.boxes[t].inl = true;
-            es.boxes[t].anon = true;
-        }
+        if text >= 0 { text_box(es, pb, -1, st, text); }
         return;
     }
     let b = box_new(es, pb, n, st, BX_INLINE);
     box_kind(es, b, st, d);
-    if text >= 0 {
-        if es.strs[text].len > 0 {
-            let t = box_new(es, b, -1, st, BX_TEXT);
-            es.boxes[t].txt = text;
-            es.boxes[t].inl = true;
-            es.boxes[t].anon = true;
-        }
-    }
+    if text >= 0 { text_box(es, b, -1, st, text); }
     box_fixup(es, b);
 }
 fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
@@ -466,7 +462,7 @@ fn list_marker(es: Es&, n: i64, b: i64, st: i64) {
 fn ws_collapses(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_WHITE_SPACE); return w == W_NORMAL || w == W_NOWRAP || w == W_PRE_LINE; }
 fn blank_text(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_TEXT || !ws_collapses(es, es.boxes[b].st) { return false; }
-    let s = es.strs[es.boxes[b].txt];
+    let s = box_span(es, b);
     for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
     return true;
 }
@@ -474,7 +470,7 @@ fn blank_text(es: const Es&, b: i64) -> bool {
 fn white_run(es: const Es&, b0: i64) -> bool {
     var b = b0;
     while b >= 0 && es.boxes[b].kind == BX_TEXT {
-        let s = es.strs[es.boxes[b].txt];
+        let s = box_span(es, b);
         for i in s.len { if !is_css_space(es.units[s.start + i] as i64) { return false; } }
         b = es.boxes[b].next;
     }
@@ -497,6 +493,7 @@ recursive fn holds_block(es: const Es&, b: i64) -> bool {
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
     if k == BX_BLOCK || k == BX_INLINE { wrap_parts(es, b); }
+    if es.any_letter && k == BX_BLOCK { first_letter(es, b); }
     if k == BX_INLINE {
         if holds_block(es, b) && es.boxes[b].parent >= 0 {
             // a block inside an inline makes the inline a block
@@ -1641,9 +1638,10 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     let wb = s_kw(es, st, X_WORD_BREAK);
     let ow = s_kw(es, st, X_OVERFLOW_WRAP);
     let any_break = wrap && (wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
-    let s = es.strs[es.boxes[b].txt];
+    var s = es.strs[es.boxes[b].txt];
+    if es.boxes[b].t1 >= 0 { s.len = es.boxes[b].t1; }
     let space = char_adv(es, face, 32) * font_size(fs) + sp + wsp;
-    var i: i64 = 0;
+    var i = es.boxes[b].t0;
     while i < s.len {
         let c = es.units[s.start + i] as i64;
         if c == 10 && keep_nl { es.items.push(LItem { k: IT_BR, box: b, d0: i, dn: 1 }); es.il_ws = true; i += 1; continue; }
@@ -1670,7 +1668,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         // a word: up to a space, after a hyphen, or one CJK character
         let st0 = i;
         let at = es.ltext.len;
-        var cap = tt == W_CAPITALIZE;
+        var cap = tt == W_CAPITALIZE && !(i > 0 && i == es.boxes[b].t0 && !is_css_space(es.units[s.start + i - 1] as i64));
         var brk = false;
         while i < s.len {
             let u = es.units[s.start + i] as i64;
@@ -1718,7 +1716,7 @@ fn kern_items(es: Es&, mark: i64) {
     for j in mark..es.items.len {
         let it = es.items[j];
         if it.k == IT_WORD || it.k == IT_SPACE {
-            if last >= 0 && it.n > 0 && it.lv == es.items[last].lv && it.lv % 2 == 0 {
+            if last >= 0 && es.boxes[es.items[last].box].part != it.box && it.n > 0 && it.lv == es.items[last].lv && it.lv % 2 == 0 {
                 let was = es.items[last];
                 let st = es.boxes[it.box].st;
                 let sw = es.boxes[was.box].st;
@@ -2016,7 +2014,8 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     let y0 = ln.y0;
     if it.k == IT_WORD || it.k == IT_SPACE {
         if it.w <= 0.0 && it.k == IT_SPACE { return; }
-        let ts = es.boxes[it.box].st;
+        var ts = es.boxes[it.box].st;
+        if es.styles[ts].full >= 0 { ts = es.styles[ts].full; }
         let tf = style_face(es, ts);
         let ta = face_asc(es, tf, s_fs(es, ts));
         let td = face_desc(es, tf, s_fs(es, ts));

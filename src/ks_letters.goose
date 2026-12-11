@@ -1,0 +1,364 @@
+// What letters look like past their font and size: the features of a font a
+// style asks for, small capitals, and the first letter of a block.
+import ks_shape;
+import ks_columns;
+import dictionary;
+
+// ------------------------------------------------------------ features of fonts
+const FEAT_PROPS: const u8[:][10] = ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "font"];
+// Does any style ask for a feature of its font?
+fn feats_look(es: Es&) {
+    es.feats_used = false;
+    es.feat_of.clear();
+    es.caps_st.clear();
+    var names: i64[10] = [0; 10];
+    for i in 10 { let a = atom(es, FEAT_PROPS[i]); names[i] = a; }
+    var was: i64 = -1;
+    for i in es.cvars.len {
+        let v = es.cvars[i];
+        var hit: i64 = -1;
+        for k in 10 { if v.name == names[k] { hit = k; } }
+        if hit < 0 || v.val < 0 || v.val == was { continue; }
+        if hit == 9 && !str_holds(es, v.val, "small-caps") { was = v.val; continue; }
+        es.feats_used = true;
+        return;
+    }
+}
+fn str_holds(es: const Es&, id: i64, w: const u8[:]) -> bool {
+    let s = es.strs[id];
+    var i: i64 = 0;
+    while i + w.len <= s.len {
+        var ok = true;
+        for c, k in w { var u = es.units[s.start + i + k] as i64; if u >= 'A' && u <= 'Z' { u += 32; } if u != (c as i64) { ok = false; break; } }
+        if ok { return true; }
+        i += 1;
+    }
+    return false;
+}
+// The small capitals a style asks for: 1 for small letters, 2 for all, 3 for
+// large letters only.
+fn caps_said(es: Es&, st: i64) -> i64 {
+    let v, _w = kept_of(es, st, "font-variant-caps", "font-variant", "font", true);
+    if v < 0 { return 0; }
+    if str_holds(es, v, "all-small-caps") || str_holds(es, v, "all-petite-caps") { return 2; }
+    if str_holds(es, v, "small-caps") || str_holds(es, v, "petite-caps") { return 1; }
+    if str_holds(es, v, "unicase") { return 3; }
+    return 0;
+}
+// Those that have to be made, as the font has none.
+fn caps_of(es: Es&, st: i64) -> i64 {
+    if !es.feats_used { return 0; }
+    let c = caps_said(es, st);
+    if c == 0 { return 0; }
+    if face_has(es, style_face_plain(es, st), if c == 3 { "unic" } else { "smcp" }) { return 0; }
+    return c;
+}
+// Has the font text is mostly in a feature?
+fn face_has(es: Es&, face: i64, tag: const u8[:]) -> bool {
+    var f = es.faces[face];
+    if f.chain >= 0 { for k in f.chain_n { let x = es.links[f.chain + k]; if x.face >= 0 { f = es.faces[x.face]; break; } } }
+    if f.gsub == 0 { return false; }
+    let n = es.looks.len;
+    find_lookups(es, f.gsub, tag, 1, 7);
+    let any = es.looks.len > n;
+    es.looks.resize(n, 0);
+    return any;
+}
+fn feat_put(out: u8[>..]&, tag: const u8[:], on: bool) {
+    // the last said is what counts
+    var i: i64 = 0;
+    while i + 5 <= out.len {
+        var same = true;
+        for k in 4 { if out[i + 1 + k] != tag[k] { same = false; } }
+        if same { out[i] = if on { '+' } else { '-' }; return; }
+        i += 5;
+    }
+    out.push(if on { '+' } else { '-' });
+    for k in 4 { out.push(tag[k]); }
+}
+// The features a style asks for, as a text like `-kern+smcp`; -1 for none.
+fn feat_spec(es: Es&, st: i64, face: i64) -> i64 {
+    let hit = es.feat_of.get(st);
+    if hit { return hit; }
+    var out: u8[>..] = [];
+    var v, w = kept_of(es, st, "font-kerning", "font", "font", true);
+    if v >= 0 && w == 0 && str_holds(es, v, "none") { feat_put(out, "kern", false); }
+    v, w = kept_of(es, st, "font-variant-ligatures", "font-variant", "font", true);
+    if v >= 0 && w < 2 {
+        if str_eq_ascii(es, v, "none") || str_holds(es, v, "no-common") { feat_put(out, "liga", false); feat_put(out, "clig", false); }
+        if str_holds(es, v, "discretionary-") && !str_holds(es, v, "no-discretionary-") { feat_put(out, "dlig", true); }
+        if str_holds(es, v, "historical-lig") && !str_holds(es, v, "no-historical-") { feat_put(out, "hlig", true); }
+    }
+    v, w = kept_of(es, st, "font-variant-numeric", "font-variant", "font", true);
+    if v >= 0 && w < 2 {
+        if str_holds(es, v, "oldstyle-nums") { feat_put(out, "onum", true); }
+        if str_holds(es, v, "lining-nums") { feat_put(out, "lnum", true); }
+        if str_holds(es, v, "proportional-nums") { feat_put(out, "pnum", true); }
+        if str_holds(es, v, "tabular-nums") { feat_put(out, "tnum", true); }
+        if str_holds(es, v, "diagonal-fractions") { feat_put(out, "frac", true); }
+        if str_holds(es, v, "stacked-fractions") { feat_put(out, "afrc", true); }
+        if str_holds(es, v, "ordinal") { feat_put(out, "ordn", true); }
+        if str_holds(es, v, "slashed-zero") { feat_put(out, "zero", true); }
+    }
+    v, w = kept_of(es, st, "font-variant-position", "font-variant", "font", true);
+    if v >= 0 && w < 2 {
+        if str_holds(es, v, "super") { feat_put(out, "sups", true); }
+        else if str_holds(es, v, "sub") { feat_put(out, "subs", true); }
+    }
+    v, w = kept_of(es, st, "font-variant-alternates", "font-variant", "font", true);
+    if v >= 0 && w < 2 && str_holds(es, v, "historical-forms") { feat_put(out, "hist", true); }
+    v, w = kept_of(es, st, "font-variant-east-asian", "font-variant", "font", true);
+    if v >= 0 && w < 2 {
+        if str_holds(es, v, "jis78") { feat_put(out, "jp78", true); }
+        if str_holds(es, v, "jis83") { feat_put(out, "jp83", true); }
+        if str_holds(es, v, "jis90") { feat_put(out, "jp90", true); }
+        if str_holds(es, v, "jis04") { feat_put(out, "jp04", true); }
+        if str_holds(es, v, "simplified") { feat_put(out, "smpl", true); }
+        if str_holds(es, v, "traditional") { feat_put(out, "trad", true); }
+        if str_holds(es, v, "full-width") { feat_put(out, "fwid", true); }
+        if str_holds(es, v, "proportional-width") { feat_put(out, "pwid", true); }
+        if str_holds(es, v, "ruby") { feat_put(out, "ruby", true); }
+    }
+    let t, tw = kept_of(es, st, "font-variant-caps", "font-variant", "font", true);
+    if t >= 0 {
+        let c = caps_said(es, st);
+        let petite = str_holds(es, t, "petite-caps") && face_has(es, face, "pcap");
+        if c == 1 || c == 2 { feat_put(out, if petite { "pcap" } else { "smcp" }, true); }
+        if c == 2 { feat_put(out, if petite { "c2pc" } else { "c2sc" }, true); }
+        if c == 3 { feat_put(out, "unic", true); }
+        if tw < 2 && str_holds(es, t, "titling-caps") { feat_put(out, "titl", true); }
+    }
+    v, w = kept_of(es, st, "font-feature-settings", "-webkit-font-feature-settings", "font", true);
+    if v >= 0 && w < 2 {
+        let s = es.strs[v];
+        var i: i64 = 0;
+        while i + 5 < s.len {
+            let q = es.units[s.start + i];
+            if (q != '"' as u16 && q != '\'' as u16) || es.units[s.start + i + 5] != q { i += 1; continue; }
+            var tag: u8[4] = [0; 4];
+            for k in 4 { tag[k] = ((es.units[s.start + i + 1 + k] as i64) % 128) as! u8; }
+            i += 6;
+            while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+            let c: i64 = if i < s.len { es.units[s.start + i] as i64 } else { 0 };
+            let c2: i64 = if i + 1 < s.len { es.units[s.start + i + 1] as i64 } else { 0 };
+            feat_put(out, tag[..], !(c == '0' || (c | 32) == 'o' && (c2 | 32) == 'f'));
+        }
+    }
+    var r: i64 = -1;
+    if out.len > 0 { r = atom(es, out[..]); }
+    es.feat_of.insert(st, r);
+    return r;
+}
+// A face with the features a text names.
+recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
+    let key = (face << 32) | spec;
+    let hit = es.feat_faces.get(key);
+    if hit { return hit; }
+    face_load(es, face);
+    while es.faces.len < BUILTIN_FACES { es.faces.push(Face {}); }
+    var f = es.faces[face];
+    if f.chain >= 0 {
+        let at = es.links.len;
+        for k in f.chain_n { let x = es.links[f.chain + k]; es.links.push(x); }
+        for k in f.chain_n { let x = es.links[at + k].face; if x >= 0 { let to = face_variant(es, x, spec); es.links[at + k].face = to; } }
+        let back = face_variant(es, f.back, spec);
+        f = es.faces[face];
+        f.chain = at;
+        f.back = back;
+    } else {
+        if f.base < 0 { f.base = face; }
+        let s = es.strs[spec];
+        var ligs: u8[>..] = [];
+        var subs: u8[>..] = [];
+        for t in "ligarligclig" { ligs.push(t); }
+        for i in s.len / 5 {
+            var tag: u8[4] = [0; 4];
+            for k in 4 { tag[k] = (es.units[s.start + i * 5 + 1 + k] as i64) as! u8; }
+            let on = es.units[s.start + i * 5] == '+' as u16;
+            var known = false;
+            for j in ligs.len / 4 {
+                var same = true;
+                for k in 4 { if ligs[j * 4 + k] != tag[k] { same = false; } }
+                if same { known = true; if !on { ligs[j * 4] = 0; } }
+            }
+            if tag[0] == 'k' && tag[1] == 'e' && tag[2] == 'r' && tag[3] == 'n' { f.nokern = !on; known = true; }
+            if on { for k in 4 { subs.push(tag[k]); if !known { ligs.push(tag[k]); } } }
+        }
+        if f.gsub > 0 {
+            f.ligs_at = es.looks.len;
+            find_lookups(es, f.gsub, ligs[..], 4, 7);
+            f.ligs_n = es.looks.len - f.ligs_at;
+            f.subs_at = es.looks.len;
+            if subs.len > 0 { find_lookups(es, f.gsub, subs[..], 1, 7); }
+            f.subs_n = es.looks.len - f.subs_at;
+        }
+    }
+    f.varied = true;
+    es.faces.push(f);
+    es.feat_faces.insert(key, es.faces.len - 1);
+    return es.faces.len - 1;
+}
+// The glyph a face's features put in place of one.
+fn glyph_swap(es: const Es&, face: i64, g0: i64) -> i64 {
+    let f = es.faces[face];
+    var g = g0;
+    for q in f.subs_n {
+        let look = es.looks[f.subs_at + q];
+        for k in fu16(es, look + 4) {
+            let sub = sub_table(es, look, k);
+            let c = coverage(es, sub + fu16(es, sub + 2), g);
+            if c < 0 { continue; }
+            if fu16(es, sub) == 1 { g = (g + fu16(es, sub + 4)) & 0xFFFF; } else { g = fu16(es, sub + 6 + c * 2); }
+            break;
+        }
+    }
+    return g;
+}
+
+// ------------------------------------------------------------ parts of a text
+// What of its text a box has.
+fn box_span(es: const Es&, b: i64) -> Str {
+    let x = es.boxes[b];
+    var s = es.strs[x.txt];
+    if x.t1 >= 0 { s.len = x.t1; }
+    s.start += x.t0;
+    s.len -= x.t0;
+    return s;
+}
+// A style like another but for its letters, which are small capitals.
+fn caps_style(es: Es&, st: i64) -> i64 {
+    let hit = es.caps_st.get(st);
+    if hit { return hit; }
+    let to = es.styles.len;
+    let like = es.styles[st];
+    es.styles.push(like);
+    es.cvals.resize((to + 1) * NX, CVal {});
+    for p in NX { let v = es.cvals[st * NX + p]; es.cvals[to * NX + p] = v; }
+    es.styles[to].full = st;
+    let size = floor(s_fs(es, st) * 0.7 + 0.5);
+    es.cvals[to * NX + X_FONT_SIZE].a = size;
+    es.cvals[to * NX + X_TEXT_TRANSFORM] = CVal { k: CV_KW, s: W_UPPERCASE };
+    es.caps_st.insert(st, to);
+    return to;
+}
+// Is a character small as small capitals have it: not a capital already?
+fn caps_small(es: const Es&, st: i64, u0: i64, starts: bool) -> bool {
+    let tt = s_kw(es, st, X_TEXT_TRANSFORM);
+    var u = u0;
+    if tt == W_UPPERCASE || tt == W_CAPITALIZE && starts { u = upper_unit(u); } else if tt == W_LOWERCASE { u = lower_unit(u); }
+    return upper_unit(u) != u || u == 0xDF;
+}
+// The boxes of a text with small capitals: one for each run of the same size.
+fn caps_boxes(es: Es&, parent: i64, node: i64, st: i64, text: i64, caps: i64) {
+    let s = es.strs[text];
+    let small = caps_style(es, st);
+    var i: i64 = 0;
+    var was: i64 = -1;
+    while i < s.len {
+        let from = i;
+        var kind = false;
+        while i < s.len {
+            let u = es.units[s.start + i] as i64;
+            let starts = i == 0 || is_css_space(es.units[s.start + i - 1] as i64);
+            let k = caps_small(es, st, u, starts);
+            if i == from { kind = k; } else if k != kind { break; }
+            i += 1;
+        }
+        let b = text_piece(es, parent, node, if caps == 2 || kind == (caps == 1) { small } else { st }, text);
+        es.boxes[b].t0 = from;
+        es.boxes[b].t1 = i;
+        if was >= 0 { es.boxes[was].part = b; }
+        else if node >= 0 { es.nodes[node].box = b; }
+        was = b;
+    }
+}
+
+// ------------------------------------------------------------ first letters
+// The box of text a block's first letter is in: -1 if not here, -2 if nowhere.
+recursive fn letter_text(es: const Es&, b: i64) -> i64 {
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out == 0 {
+            if x.kind == BX_TEXT { if !blank_text(es, c) { return c; } }
+            else if x.lettered { return -2; }
+            else if x.kind == BX_INLINE || x.kind == BX_BLOCK && !x.inl {
+                let r = letter_text(es, c);
+                if r != -1 { return r; }
+            }
+            else { return -2; }
+        }
+        c = x.next;
+    }
+    return -1;
+}
+// Is a character punctuation, as goes with a first letter?
+fn letter_mark(u: i64) -> bool {
+    if u < 128 { return u >= 33 && u <= 47 && u != '$' && u != '+' && u != '-' || u == ':' || u == ';' || u == '?' || u == '@' || u >= 91 && u <= 93 || u == '{' || u == '}'; }
+    if u < 0x2000 { return u == 0xA1 || u == 0xA7 || u == 0xAB || u == 0xB6 || u == 0xB7 || u == 0xBB || u == 0xBF || u == 0x37E || u == 0x387 || u == 0x55A || u == 0x589 || u == 0x5BE || u == 0x60C || u == 0x61B || u == 0x61F; }
+    if u < 0x2060 { return u >= 0x2016 && u <= 0x2027 || u >= 0x2030 && u <= 0x205E && u != 0x203F && u != 0x2040 && u != 0x2044 && u != 0x2052 && u != 0x2054; }
+    if u >= 0x3001 && u <= 0x301F { return u <= 0x3003 || u >= 0x3008 && u <= 0x3011 || u >= 0x3014 && u != 0x301C; }
+    return u >= 0x2045 && u <= 0x2046 || u >= 0x2308 && u <= 0x230B || u >= 0x2768 && u <= 0x2775 || u >= 0x2983 && u <= 0x2998 || u >= 0x2E00 && u <= 0x2E2E || u >= 0xFE10 && u <= 0xFE19 || u >= 0xFE45 && u <= 0xFE47 || u >= 0xFF01 && u <= 0xFF0F && u != 0xFF04 && u != 0xFF0B && u != 0xFF0D || u == 0xFF1A || u == 0xFF1B || u == 0xFF1F || u == 0xFF20 || u >= 0xFF3B && u <= 0xFF3D || u >= 0xFF5F && u <= 0xFF65;
+}
+fn is_joined(u: i64) -> bool { return u >= 0x300 && u <= 0x36F || u >= 0x1AB0 && u <= 0x1AFF || u >= 0x1DC0 && u <= 0x1DFF || u >= 0x20D0 && u <= 0x20FF || u >= 0xFE00 && u <= 0xFE0F || u == 0x200D; }
+// Puts the first letter of a block in a box of its own, as ::first-letter says.
+fn first_letter(es: Es&, b: i64) {
+    let y = es.boxes[b];
+    if y.anon || y.node < 0 || y.st < 0 || es.nodes[y.node].style != y.st { return; }
+    let d = s_kw(es, y.st, X_DISPLAY);
+    if d == W_INLINE || d == W_CONTENTS || d == W_RUBY || d == W_RUBY_TEXT { return; }
+    let t = letter_text(es, b);
+    if t < 0 { return; }
+    let p = es.boxes[t].parent;
+    var under = y.st;
+    if es.boxes[p].st >= 0 && es.boxes[p].kind == BX_INLINE && !es.boxes[p].anon { under = es.boxes[p].st; }
+    let st = style_pseudo(es, under, y.node, atom(es, "first-letter"), false);
+    if st < 0 { return; }
+    es.boxes[b].lettered = true;
+    let x = es.boxes[t];
+    let s = es.strs[x.txt];
+    let end = if x.t1 >= 0 { x.t1 } else { s.len };
+    var i = x.t0;
+    while i < end && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+    while i < end && letter_mark(es.units[s.start + i] as i64) { i += 1; }
+    var letter: i64 = 0;
+    if i < end && !is_css_space(es.units[s.start + i] as i64) {
+        letter = es.units[s.start + i] as i64;
+        i += 1;
+        if letter >= 0xD800 && letter < 0xDC00 && i < end { i += 1; }
+        while i < end && is_joined(es.units[s.start + i] as i64) { i += 1; }
+        while i < end && letter_mark(es.units[s.start + i] as i64) { i += 1; }
+    }
+    var own = st;
+    let caps = caps_of(es, st);
+    if caps > 0 {
+        let k = caps == 2 || caps_small(es, st, letter, true);
+        if k != (caps == 3) { own = caps_style(es, st); }
+    }
+    let l = box_new(es, -1, y.node, st, BX_INLINE);
+    es.boxes[l].parent = p;
+    box_kind(es, l, st, if s_kw(es, st, X_FLOAT) == W_NONE { W_INLINE } else { W_BLOCK });
+    if es.boxes[l].out == 0 { es.boxes[l].inl = true; es.boxes[l].kind = BX_INLINE; } else { es.boxes[l].ifc = true; }
+    if es.boxes[l].out >= 3 { es.boxes[l].out = 0; }
+    es.boxes[l].next = t;
+    if es.boxes[p].first == t { es.boxes[p].first = l; }
+    else {
+        var k = es.boxes[p].first;
+        while k >= 0 && es.boxes[k].next != t { k = es.boxes[k].next; }
+        if k >= 0 { es.boxes[k].next = l; }
+    }
+    let n = text_piece(es, l, x.node, own, x.txt);
+    es.boxes[n].t0 = x.t0;
+    es.boxes[n].t1 = i;
+    es.boxes[n].part = t;
+    es.boxes[t].t0 = i;
+    if x.node >= 0 {
+        let first = es.nodes[x.node].box;
+        if first == t { es.nodes[x.node].box = n; }
+        else {
+            var k = first;
+            while k >= 0 && es.boxes[k].part != t { k = es.boxes[k].part; }
+            if k >= 0 { es.boxes[k].part = n; }
+        }
+    }
+}

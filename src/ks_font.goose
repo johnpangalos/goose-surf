@@ -177,6 +177,13 @@ fn web_cost(w: const WebFont&, weight: f64, italic: bool) -> f64 {
     return c;
 }
 fn style_face(es: Es&, st: i64) -> i64 {
+    let f = style_face_plain(es, st);
+    if !es.feats_used { return f; }
+    let spec = feat_spec(es, st, f);
+    if spec < 0 { return f; }
+    return face_variant(es, f, spec);
+}
+fn style_face_plain(es: Es&, st: i64) -> i64 {
     let weight = s_num(es, st, X_FONT_WEIGHT, 400.0);
     let it = s_kw(es, st, X_FONT_STYLE);
     let italic = it == W_ITALIC || it == W_OBLIQUE || sv(es, st, X_FONT_STYLE).k == CV_STR;

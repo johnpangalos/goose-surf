@@ -61,11 +61,13 @@ fn next_glyph(es: Es&, face: i64, at: i64, end: i64, join: bool) -> i64, i64, i6
     if c >= 0xD800 && c < 0xDC00 && at + 1 < end { c = ((c - 0xD800) << 10) + ((es.ltext[at + 1] as i64) - 0xDC00) + 0x10000; used = 2; }
     let shown = face_for(es, face, c);
     var g = face_gid(es, shown, c);
+    var said = c;
+    if es.faces[shown].subs_n > 0 { let to = glyph_swap(es, shown, g); if to != g { g = to; said = -1; } }
     if join && es.faces[shown].ligs_n > 0 {
         let to, n = ligature(es, shown, g, face, at + used, end);
         if n > 0 { return shown, to, used + n, -1; }
     }
-    return shown, g, used, c;
+    return shown, g, used, said;
 }
 // How far a glyph takes the text, in ems; `c` is its character, if it's of one.
 fn glyph_adv(es: Es&, shown: i64, g: i64, c: i64) -> f64 {
@@ -93,6 +95,7 @@ fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
 }
 fn pair_em(es: Es&, face: i64, l: i64, r: i64) -> f64 {
     let f = es.faces[face];
+    if f.nokern { return 0.0; }
     if f.kerns_n == 0 { return (kern_of(es, if f.base >= 0 { f.base } else { face }, l, r) as f64) / f.upem; }
     let key = (face << 32) | (l << 16) | r;
     let hit = es.kerns.get(key);

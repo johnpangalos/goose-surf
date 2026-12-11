@@ -333,7 +333,6 @@ const kept = (el, p, pe, plain) => {
     if (hit[0] === 'all' && WIDEWORD.has(hit[1].trim())) text = hit[1].trim();
   }
   if (p === 'text-combine-upright' && text && /\(/.test(text)) return 'none';
-  if (text === null && p.startsWith('font-variant-')) { const v = $.style(el, 'font-variant', pe); const r = v && CSSP.parse('font-variant', v); if (r) text = r[p]; }
   if (hit && hit[0] === 'all' && /^revert/.test(text)) text = 'unset';
   if (text === 'unset' || text === 'revert' || text === 'revert-layer' || text === 'revert-rule') text = d.inherited ? 'inherit' : 'initial';
   if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
