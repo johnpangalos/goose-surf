@@ -234,6 +234,8 @@ var W_FLEX: i64 = -1;
 var W_INLINE_FLEX: i64 = -1;
 var W_GRID: i64 = -1;
 var W_INLINE_GRID: i64 = -1;
+var W_RUBY: i64 = -1;
+var W_RUBY_TEXT: i64 = -1;
 var W_TABLE: i64 = -1;
 var W_INLINE_TABLE: i64 = -1;
 var W_TABLE_ROW: i64 = -1;
@@ -386,6 +388,8 @@ fn css_keywords(es: Es&) {
     W_INLINE_FLEX = atom(es, "inline-flex");
     W_GRID = atom(es, "grid");
     W_INLINE_GRID = atom(es, "inline-grid");
+    W_RUBY = atom(es, "ruby");
+    W_RUBY_TEXT = atom(es, "ruby-text");
     W_TABLE = atom(es, "table");
     W_INLINE_TABLE = atom(es, "inline-table");
     W_TABLE_ROW = atom(es, "table-row");

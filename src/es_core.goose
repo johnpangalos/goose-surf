@@ -309,6 +309,7 @@ struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, col
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
+    em: f64 = 0.0,                    // how much of an em is above the baseline
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
     avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
@@ -364,6 +365,7 @@ struct LBox {
     tbl: i64 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i64 = -1,                     // its transform, in es.form3
     sub: i64 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
+    ruby: i64 = 0,                    // 1 a base and what's written above it, 2 the base, 3 that text
     cut: bool = false, bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
@@ -388,7 +390,7 @@ struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
 struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64 }
-struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of

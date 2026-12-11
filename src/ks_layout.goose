@@ -10,6 +10,7 @@ import ks_bidi;
 import ks_container;
 import ks_columns;
 import ks_table;
+import ks_ruby;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -243,7 +244,8 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64) {
 fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     var k = BX_BLOCK;
     var inl = false;
-    if d == W_INLINE { k = BX_INLINE; inl = true; }
+    if d == W_INLINE || d == W_RUBY { k = BX_INLINE; inl = true; }
+    else if d == W_RUBY_TEXT { inl = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if d == W_INLINE_BLOCK { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
@@ -500,6 +502,7 @@ fn box_fixup(es: Es&, b: i64) {
             es.boxes[b].inl = false;
             box_fixup_block(es, b);
         }
+        else if ruby_in(es, b) { ruby_fixup(es, b); }
         return;
     }
     if k == BX_BLOCK { box_fixup_block(es, b); return; }
@@ -959,6 +962,7 @@ fn line_height(es: Es&, st: i64) -> f64 {
     if v.k == CV_NUM { return floor(v.a * fs * 64.0 + 0.0001) / 64.0; }
     if v.k == CV_LEN { return floor(v.a * 64.0 + 0.0001) / 64.0; }
     let f = style_face(es, st);
+    if s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT { return face_asc(es, f, fs) + face_desc(es, f, fs); }
     return face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs);
 }
 // What's known of the size of a drawing in an img: -1 if it isn't one.
@@ -1093,6 +1097,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
         let mark = es.items.len;
         es.il_ws = true;
         inl_collect(es, b, -1.0, -1.0, true);
+        join_items(es, b, mark);
         kern_items(es, mark);
         var seg = 0.0;
         var line = 0.0;
@@ -1102,7 +1107,11 @@ recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
             if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line); line = 0.0; } line += it.w; continue; }
             if it.k == IT_ABS { continue; }
             if it.k == IT_SPACE { line += it.w; if it.wrap { lo = max(lo, seg); seg = 0.0; } else { seg += it.w; } continue; }
-            if it.k == IT_ATOM { if it.wrap { lo = max(lo, seg); lo = max(lo, it.m); seg = 0.0; } else { seg += it.m; } line += it.w; continue; }
+            if it.k == IT_ATOM {
+                if it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg); seg = 0.0; }
+                seg += it.m;
+                if it.wrap && it.stuck & 2 == 0 { lo = max(lo, seg); seg = 0.0; }
+                line += it.w; continue; }
             seg += it.w;
             line += it.w;
             if it.brk && it.wrap { lo = max(lo, seg); seg = 0.0; }
@@ -1287,7 +1296,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     var lines: i64 = 0;
     if x0.kind == BX_BLOCK && !x0.anon { lines = line_clamp(es, x0.st); }
     if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
-    if x0.kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
+    if x0.ruby == 1 { content = lay_ruby(es, b, cw); }
+    else if x0.kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if bfc && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
@@ -1706,6 +1716,8 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
 }
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
+    ruby_hangs(es, mark);
+    join_items(es, b, mark);
     let bidi = bidi_items(es, b, mark);
     es.boxes[b].ln_n = 0;
     kern_items(es, mark);
@@ -1729,12 +1741,15 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var y = 0.0;
     var p = mark;
     var first = true;
+    var lined = false;   // has there been a line, and how far down does what's in it reach, from where the next starts
+    var ruled = 0.0;
     while p < end {
         if es.clamp == 0 { es.clamp_over = true; }
         let lf = es.frags.len;
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
         var align = s_kw(es, st, X_TEXT_ALIGN);
+        if align == W_START && ruby_centres(es, b) { align = W_CENTER; }
         if align == W_START { align = W_LEFT; if rtl { align = W_RIGHT; } }
         if align == W_END { align = W_RIGHT; if rtl { align = W_LEFT; } }
         var l, r = float_band(es, y, lh, cw);
@@ -1762,7 +1777,11 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if it.k == IT_ABS { var at = x0 + l + x; if is_rtl(es, b) { at = x0 + r - x; } es.boxes[it.box].sux = at; es.boxes[it.box].suy = y0 + y; i += 1; continue; }
             if it.k == IT_BR { i += 1; forced = true; while i < end && es.items[i].k == IT_CLOSE { i += 1; } break; }
-            if it.k == IT_ATOM && it.wrap && content { bp = i; }
+            if it.k == IT_ATOM && it.wrap && it.stuck & 1 == 0 && content {
+                // what opens right before it goes along
+                bp = i;
+                while bp > p && es.items[bp - 1].k == IT_OPEN { bp -= 1; }
+            }
             if it.tab > 0.0 {
                 // on to the next stop, half a space away at least
                 var w = it.tab - (x - floor(x / it.tab) * it.tab);
@@ -1783,7 +1802,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_WORD || it.k == IT_ATOM { content = true; }
             i += 1;
             if it.k == IT_SPACE && it.wrap { bp = i; }
-            if it.k == IT_ATOM && it.wrap { bp = i; }
+            if it.k == IT_ATOM && it.wrap && it.stuck & 2 == 0 { bp = i; }
             if it.k == IT_WORD && it.brk && it.wrap { bp = i; }
         }
         var e = i;
@@ -1877,6 +1896,12 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         // undo the open-box bookkeeping; positioning repeats it
         restore_opens(es, om, mark, p);
         if tall > a + d { d = tall - a; }
+        // what is written above and under it takes room between it and the lines around
+        let over, under = ruby_room(es, p, e, a);
+        if lined && over < ruled { a += floor(ruled - over + 0.5); }
+        if under >= 0.0 { d = max(d, floor(under - a + 0.5)); }
+        ruled = max(under, a + fs * (1.0 - es.faces[face].em)) - a - d;
+        lined = !blank;
         // -- position
         var lx = l;
         let room = r - l - lw;

@@ -146,7 +146,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
     b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
-    b.append("ruby,rt{display:inline}\n");
+    b.append("ruby{display:ruby}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
 }
 
@@ -973,7 +973,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;
-    return s == W_NONE || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX;
+    return s == W_NONE || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX;
 }
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
@@ -4246,7 +4246,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     if pos == W_ABSOLUTE || pos == W_FIXED {
         es.cvals[at + X_FLOAT] = cv_kw(W_NONE);
         let was = s_kw(es, st, X_DISPLAY);
-        es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
+        es.styles[st].was_inline = was == W_INLINE || was == W_RUBY || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -4295,7 +4295,7 @@ fn line_clamp(es: Es&, st: i64) -> i64 {
 fn style_blockify(es: Es&, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     var to = d;
-    if d == W_INLINE || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION { to = W_BLOCK; }
+    if d == W_INLINE || d == W_RUBY || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION { to = W_BLOCK; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }
     else if d == W_INLINE_GRID { to = W_GRID; }
     else if d == W_INLINE_WEBKIT_BOX { to = W_WEBKIT_BOX; }

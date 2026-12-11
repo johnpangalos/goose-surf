@@ -1,0 +1,186 @@
+// Ruby: text written small above, or under, what it tells the reading of.
+import ks_columns;
+
+// Is a box what ruby is in?
+fn ruby_in(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind == BX_INLINE && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY; }
+fn ruby_text(es: const Es&, c: i64) -> bool { let x = es.boxes[c]; return !x.anon && x.kind != BX_TEXT && x.out == 0 && s_kw(es, x.st, X_DISPLAY) == W_RUBY_TEXT; }
+// Every text over a base, with the base, is a box of its own in the line.
+fn ruby_fixup(es: Es&, b: i64) {
+    var any = false;
+    var c = es.boxes[b].first;
+    while c >= 0 { if ruby_text(es, c) { any = true; } c = es.boxes[c].next; }
+    if !any { return; }
+    let st = es.boxes[b].st;
+    c = es.boxes[b].first;
+    es.boxes[b].first = -1;
+    es.boxes[b].last = -1;
+    while c >= 0 {
+        // a base runs up to its text
+        var t = c;
+        while t >= 0 && !ruby_text(es, t) { t = es.boxes[t].next; }
+        if t < 0 {
+            while c >= 0 { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, b, c); c = n; }
+            return;
+        }
+        let col = box_new(es, b, -1, st, BX_BLOCK);
+        es.boxes[col].anon = true;
+        es.boxes[col].inl = true;
+        es.boxes[col].ruby = 1;
+        let base = box_new(es, col, -1, st, BX_BLOCK);
+        es.boxes[base].anon = true;
+        es.boxes[base].ifc = true;
+        es.boxes[base].ruby = 2;
+        while c != t { let n = es.boxes[c].next; es.boxes[c].next = -1; box_append(es, base, c); c = n; }
+        c = es.boxes[t].next;
+        es.boxes[t].next = -1;
+        es.boxes[t].inl = false;
+        es.boxes[t].ruby = 3;
+        box_append(es, col, t);
+    }
+}
+fn ruby_centres(es: Es&, b: i64) -> bool {
+    if es.boxes[b].ruby != 3 { return false; }
+    let a = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
+    return a < 0 || !str_eq_ascii(es, a, "start");
+}
+// Lays out a base and its text, w wide.
+recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
+    let base = es.boxes[b].first;
+    let t = es.boxes[b].last;
+    let lo, hi = intrinsic(es, base);
+    let bw = min(w, hi);
+    lay(es, base, bw, -1.0, -1.0);
+    var at = 0.0;
+    let al = kept_of(es, es.boxes[b].st, "ruby-align", "", "", true);
+    if al < 0 || !str_eq_ascii(es, al, "start") { at = (w - bw) / 2.0; }
+    else if is_rtl(es, b) { at = w - bw; }
+    es.boxes[base].x = at;
+    es.boxes[base].y = 0.0;
+    box_edges(es, t, w);
+    lay(es, t, max(0.0, w - es.boxes[t].ml - es.boxes[t].mr), -1.0, -1.0);
+    let st = es.boxes[b].st;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let asc = face_asc(es, face, fs);
+    let up = fs * es.faces[face].em;
+    let down = fs - up;
+    let tst = es.boxes[t].st;
+    let tface = style_face(es, tst);
+    let tf = s_fs(es, tst);
+    let tup = tf * es.faces[tface].em;
+    var t0 = es.boxes[t].b0;
+    var t1 = es.boxes[t].b1;
+    if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
+    // the em of one ends where that of the other starts
+    var first = es.boxes[base].b0;
+    var last = es.boxes[base].b1;
+    if first < 0.0 { first = asc; last = asc; }
+    es.boxes[t].x = es.boxes[t].ml;
+    es.boxes[t].y = if ruby_under(es, b) { floor(last + down - t0 + tup + 0.45) } else { floor(first - ceil(up) - t1 - face_desc(es, tface, tf) + 0.5) };
+    es.boxes[b].b0 = first;
+    es.boxes[b].b1 = last;
+    let _l = lo;
+    return es.boxes[base].h;
+}
+fn ruby_under(es: Es&, b: i64) -> bool {
+    let p = kept_of(es, es.boxes[b].st, "ruby-position", "-webkit-ruby-position", "", true);
+    return p >= 0 && (str_eq_ascii(es, p, "under") || str_eq_ascii(es, p, "after"));
+}
+// A text wider than its base hangs over what is beside it, half a letter at most.
+recursive fn ruby_hangs(es: Es&, mark: i64) {
+    for i in mark..es.items.len {
+        let it = es.items[i];
+        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || es.boxes[it.box].ml != 0.0 || es.boxes[it.box].mr != 0.0 { continue; }
+        let b = it.box;
+        let o = kept_of(es, es.boxes[b].st, "ruby-overhang", "", "", true);
+        if o >= 0 && str_eq_ascii(es, o, "none") { continue; }
+        let t = es.boxes[b].last;
+        let _l0, bw = intrinsic(es, es.boxes[b].first);
+        let _l1, tw = intrinsic(es, t);
+        if tw <= bw { continue; }
+        let hang = min((tw - bw) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
+        let left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
+        if left > 0.0 { es.boxes[b].ml = -left; es.items[i].w -= left; }
+        let right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
+        if right > 0.0 { es.boxes[b].mr = -right; es.items[i].w -= right; }
+    }
+}
+// How much text there is next to item i for what's in it to hang over.
+fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
+    var w = 0.0;
+    var of: i64 = -1;
+    var text = false;
+    var j = i + by;
+    while j >= mark && j < es.items.len {
+        let it = es.items[j];
+        j += by;
+        if it.k == IT_OPEN || it.k == IT_CLOSE { if of >= 0 { break; } continue; }
+        if it.k != IT_WORD && it.k != IT_SPACE { break; }
+        if of < 0 && s_fs(es, es.boxes[it.box].st) > s_fs(es, es.boxes[es.items[i].box].st) { return 0.0; }
+        if of >= 0 && it.box != of { break; }
+        if it.k == IT_WORD { text = true; }
+        of = it.box;
+        w += it.w;
+    }
+    // a space with nothing after it goes
+    if !text && by > 0 && j >= es.items.len { return 0.0; }
+    return max(w, 0.0);
+}
+// How far from a line's top, its baseline `a` from there, what is over it
+// and under it reaches: 1e9 and -1 without any.
+fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
+    var over = 1.0e9;
+    var under = -1.0;
+    for i in p..e {
+        let it = es.items[i];
+        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 { continue; }
+        let x = es.boxes[it.box];
+        let t = es.boxes[x.last];
+        // as far as its em
+        let face = style_face(es, t.st);
+        let fs = s_fs(es, t.st);
+        let up = fs * es.faces[face].em;
+        if t.y < x.b0 { over = min(over, a - x.b1 + t.y + max(t.b0, 0.0) - up); } else { under = max(under, a - x.b1 + t.y + max(t.b1, 0.0) + fs - up); }
+    }
+    return over, under;
+}
+// The character at an end of a box's text, or 0.
+recursive fn box_edge(es: const Es&, b: i64, last: bool) -> i64 {
+    let x = es.boxes[b];
+    if x.kind == BX_TEXT {
+        let z = es.strs[x.txt];
+        if z.len == 0 { return 0; }
+        return es.units[if last { z.start + z.len - 1 } else { z.start }] as i64;
+    }
+    if x.ruby == 1 { return box_edge(es, x.first, last); }
+    if !(x.anon || x.kind == BX_INLINE) { return 0; }
+    if last { if x.last < 0 { return 0; } return box_edge(es, x.last, true); }
+    if x.first < 0 { return 0; }
+    return box_edge(es, x.first, false);
+}
+fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
+    if it.k == IT_WORD && it.n > 0 { return es.ltext[if last { it.s + it.n - 1 } else { it.s }] as i64; }
+    if it.k == IT_ATOM && es.boxes[it.box].ruby == 1 { return box_edge(es, it.box, last); }
+    return 0;
+}
+// Tells where a line may break between texts of different elements.
+fn join_items(es: Es&, b: i64, mark: i64) {
+    var was: i64 = -1;
+    for j in mark..es.items.len {
+        let it = es.items[j];
+        if it.k == IT_OPEN || it.k == IT_CLOSE { continue; }
+        if it.k != IT_WORD && it.k != IT_ATOM { was = -1; continue; }
+        let a = was;
+        was = j;
+        if a < 0 { continue; }
+        let pr = es.items[a];
+        if pr.box == it.box { continue; }
+        let p = item_edge(es, pr, true);
+        let q = item_edge(es, it, false);
+        if p == 0 || q == 0 { continue; }
+        var may = p == '-' && pr.brk;
+        if is_cjk(p) || is_cjk(q) { may = may_break(es, b, es.boxes[b].st, p, q); }
+        if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
+        if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }
+    }
+}

@@ -67,11 +67,15 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x47535542 { f.gsub = off; }
         else if tag == 0x4f532f32 {  // OS/2
             f.avg = fi16(es, off + 2) as f64;
+            let up = fi16(es, off + 68) as f64;
+            let down = -(fi16(es, off + 70) as f64);
+            if up > 0.0 && down >= 0.0 { f.em = up / (up + down); }
             if fu16(es, off) >= 2 { f.xh = fi16(es, off + 86) as f64; f.cap = fi16(es, off + 88) as f64; }
             if fu16(es, off) >= 4 && (fu16(es, off + 62) & 0x80) != 0 { typo = off + 68; }
         }
     }
     if typo >= 0 { f.asc = fi16(es, typo) as f64; f.desc = -(fi16(es, typo + 2) as f64); f.gap = fi16(es, typo + 4) as f64; }
+    if f.em == 0.0 { f.em = if f.asc + f.desc > 0.0 { f.asc / (f.asc + f.desc) } else { 0.8 }; }
     if f.xh == 0.0 { f.xh = f.upem * 0.519; }
     if f.cap == 0.0 { f.cap = f.upem * 0.7; }
     f.avg /= max(1.0, f.upem);
