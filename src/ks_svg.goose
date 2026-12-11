@@ -1,0 +1,885 @@
+// SVG: an <svg> element's shapes, or those of an SVG image. Points go through
+// es.pm, from the units an element's attributes are in to device pixels.
+import ks_draw;
+
+// What fills a shape: k 0 nothing, 1 a colour, 2 a gradient (through es.pmi).
+struct Paint { k: i64, c: i64 = 0, g: Grad = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 1.0 }, flip: bool = false }
+
+fn svg_is(es: Es&, n: i64, name: const u8[:]) -> bool { return str_eq_ascii(es, es.nodes[n].name, name); }
+// An attribute that is a length, or `other`.
+fn svg_len(es: Es&, n: i64, name: const u8[:], base: f64, other: f64) -> f64 {
+    let a = attr_get(es, n, atom(es, name));
+    if a < 0 { return other; }
+    let s = es.strs[a];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var r = other;
+    if es.vt.len > mark {
+        let t = es.vt[mark];
+        var fs = 16.0;
+        if es.nodes[n].style >= 0 { fs = s_fs(es, es.nodes[n].style); }
+        if t.t == VT_NUM || t.t == VT_DIM || t.t == VT_FUNC { r = css_calc_tok(es, t, fs, base); }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+// The numbers of a list, at most four. How many?
+fn svg_four(es: Es&, n: i64, name: const u8[:], v: f64[:]) -> i64 {
+    let a = attr_get(es, n, atom(es, name));
+    if a < 0 { return 0; }
+    let s = es.strs[a];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var k: i64 = 0;
+    for i in mark..es.vt.len { let t = es.vt[i]; if t.t == VT_NUM && k < 4 { v[k] = t.a; k += 1; } }
+    es.vt.resize(mark);
+    return k;
+}
+// The width and height an SVG has of its own, and their ratio; 0 for none.
+fn svg_size(es: Es&, n: i64) -> f64, f64, f64 {
+    var v: f64[2] = [0.0; 2];
+    for i in 2 {
+        var a = attr_get(es, n, A_WIDTH);
+        if i == 1 { a = attr_get(es, n, A_HEIGHT); }
+        if a < 0 { continue; }
+        let s = es.strs[a];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_NUM || (t.t == VT_DIM && t.s != U_PCT) { v[i] = css_calc_tok(es, t, 16.0, 0.0); } }
+        es.vt.resize(mark);
+    }
+    var r = 0.0;
+    if v[0] > 0.0 && v[1] > 0.0 { r = v[0] / v[1]; } else { r = svg_ratio(es, n); }
+    return v[0], v[1], r;
+}
+// es.pm then this, as an element's transform does.
+fn pm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
+    let m = es.pm;
+    es.pm[0] = m[0] * a + m[2] * b;
+    es.pm[1] = m[1] * a + m[3] * b;
+    es.pm[2] = m[0] * c + m[2] * d;
+    es.pm[3] = m[1] * c + m[3] * d;
+    es.pm[4] = m[0] * e + m[2] * f + m[4];
+    es.pm[5] = m[1] * e + m[3] * f + m[5];
+}
+// A transform list, of an attribute or a property.
+fn pm_list(es: Es&, lo: i64, hi: i64, fs: f64, w: f64, h: f64) {
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    let end = es.vt.len;
+    for i in mark..end {
+        let t = es.vt[i];
+        if t.t != VT_FUNC { continue; }
+        var g: f64[6] = [0.0; 6];
+        var k: i64 = 0;
+        let turns = str_eq_ascii(es, t.s, "rotate") || str_eq_ascii(es, t.s, "rotatez") || has_word(es, t.s, "skew");
+        let m = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        for j in m..es.vt.len {
+            let q = es.vt[j];
+            if q.t == VT_CHAR || k >= 6 { continue; }
+            if turns && (q.t == VT_DIM || (q.t == VT_NUM && k == 0)) { g[k] = tm_angle(es, q); }
+            else if k == 0 { g[k] = css_calc_tok(es, q, fs, w); }
+            else { g[k] = css_calc_tok(es, q, fs, h); }
+            k += 1;
+        }
+        es.vt.resize(m);
+        if k == 0 { continue; }
+        if str_eq_ascii(es, t.s, "translate") { pm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); }
+        else if str_eq_ascii(es, t.s, "translatex") { pm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], 0.0); }
+        else if str_eq_ascii(es, t.s, "translatey") { pm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0, g[0]); }
+        else if str_eq_ascii(es, t.s, "scale") { var y = g[1]; if k == 1 { y = g[0]; } pm_mul(es, g[0], 0.0, 0.0, y, 0.0, 0.0); }
+        else if str_eq_ascii(es, t.s, "scalex") { pm_mul(es, g[0], 0.0, 0.0, 1.0, 0.0, 0.0); }
+        else if str_eq_ascii(es, t.s, "scaley") { pm_mul(es, 1.0, 0.0, 0.0, g[0], 0.0, 0.0); }
+        else if turns && has_word(es, t.s, "rotate") {
+            let c = m_cos(g[0]); let s = m_sin(g[0]);
+            if k >= 3 { pm_mul(es, 1.0, 0.0, 0.0, 1.0, g[1], g[2]); }
+            pm_mul(es, c, s, 0.0 - s, c, 0.0, 0.0);
+            if k >= 3 { pm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0 - g[1], 0.0 - g[2]); }
+        }
+        else if str_eq_ascii(es, t.s, "skewx") { pm_mul(es, 1.0, 0.0, m_tan(g[0]), 1.0, 0.0, 0.0); }
+        else if str_eq_ascii(es, t.s, "skewy") { pm_mul(es, 1.0, m_tan(g[0]), 0.0, 1.0, 0.0, 0.0); }
+        else if str_eq_ascii(es, t.s, "matrix") { pm_mul(es, g[0], g[1], g[2], g[3], g[4], g[5]); }
+    }
+    es.vt.resize(mark);
+}
+fn svg_transform(es: Es&, n: i64, st: i64) {
+    let v = sv(es, st, X_TRANSFORM);
+    if v.k == CV_STR {
+        let s = es.strs[v.s];
+        // about its origin, when that is somewhere else than usual
+        let o = sv(es, st, X_TRANSFORM_ORIGIN);
+        var ox = 0.0; var oy = 0.0;
+        let fs = s_fs(es, st);
+        if o.k == CV_STR && !s_says(es, st, X_TRANSFORM_ORIGIN, "50% 50%") {
+            let q = es.strs[o.s];
+            let mark = es.vt.len;
+            css_tokens(es, q.start, q.start + q.len);
+            let x, y = place_at(es, mark, min(es.vt.len, mark + 2), fs, es.svg_w, es.svg_h);
+            ox = x; oy = y;
+            es.vt.resize(mark);
+        }
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, ox, oy);
+        pm_list(es, s.start, s.start + s.len, fs, es.svg_w, es.svg_h);
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0 - ox, 0.0 - oy);
+        return;
+    }
+    let a = attr_get(es, n, atom(es, "transform"));
+    if a < 0 { return; }
+    let s = es.strs[a];
+    pm_list(es, s.start, s.start + s.len, 16.0, 0.0, 0.0);
+}
+// The element of n's tree with the id that es.units[lo..hi] has after a '#'.
+fn svg_ref(es: Es&, n: i64, lo0: i64, hi0: i64) -> i64 {
+    var lo = lo0;
+    var hi = hi0;
+    while lo < hi && (is_css_space(es.units[lo] as i64) || es.units[lo] as i64 == '"' || es.units[lo] as i64 == '\'') { lo += 1; }
+    while hi > lo && (is_css_space(es.units[hi - 1] as i64) || es.units[hi - 1] as i64 == '"' || es.units[hi - 1] as i64 == '\'') { hi -= 1; }
+    if lo >= hi || es.units[lo] as i64 != '#' { return -1; }
+    let id = atom_units(es, es.units[lo + 1..hi]);
+    let aid = atom(es, "id");
+    let root = node_root(es, n);
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT {
+            let v = attr_get(es, c, aid);
+            if v >= 0 && str_eq(es, v, id) { return c; }
+        }
+        c = node_next(es, c, root);
+    }
+    return -1;
+}
+fn svg_href(es: Es&, n: i64) -> i64 {
+    var a = attr_get(es, n, atom(es, "href"));
+    if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
+    if a < 0 { return -1; }
+    let s = es.strs[a];
+    return svg_ref(es, n, s.start, s.start + s.len);
+}
+
+// ------------------------------------------------------------------ shapes
+// Adds the outline of a shape element, in its own units.
+fn svg_outline(es: Es&, n: i64) {
+    let w = es.svg_w; let h = es.svg_h;
+    if svg_is(es, n, "path") {
+        let a = attr_get(es, n, atom(es, "d"));
+        if a >= 0 { let s = es.strs[a]; path_data(es, s.start, s.start + s.len); }
+    }
+    else if svg_is(es, n, "rect") {
+        let x = svg_len(es, n, "x", w, 0.0); let y = svg_len(es, n, "y", h, 0.0);
+        let rw = svg_len(es, n, "width", w, 0.0); let rh = svg_len(es, n, "height", h, 0.0);
+        if rw <= 0.0 || rh <= 0.0 { return; }
+        var rx = svg_len(es, n, "rx", w, -1.0); var ry = svg_len(es, n, "ry", h, -1.0);
+        if rx < 0.0 { rx = ry; }
+        if ry < 0.0 { ry = rx; }
+        rx = max(0.0, min(rx, rw / 2.0)); ry = max(0.0, min(ry, rh / 2.0));
+        let s = Shape { x0: x, y0: y, x1: x + rw, y1: y + rh, tl: rx, tr: rx, br: rx, bl: rx, tlv: ry, trv: ry, brv: ry, blv: ry };
+        path_shape(es, s);
+    }
+    else if svg_is(es, n, "circle") {
+        let r = svg_len(es, n, "r", sqrt((w * w + h * h) / 2.0), 0.0);
+        let cx = svg_len(es, n, "cx", w, 0.0); let cy = svg_len(es, n, "cy", h, 0.0);
+        if r > 0.0 { path_ellipse(es, cx, cy, r, r); }
+    }
+    else if svg_is(es, n, "ellipse") {
+        var rx = svg_len(es, n, "rx", w, -1.0); var ry = svg_len(es, n, "ry", h, -1.0);
+        if rx < 0.0 { rx = ry; }
+        if ry < 0.0 { ry = rx; }
+        let cx = svg_len(es, n, "cx", w, 0.0); let cy = svg_len(es, n, "cy", h, 0.0);
+        if rx > 0.0 && ry > 0.0 { path_ellipse(es, cx, cy, rx, ry); }
+    }
+    else if svg_is(es, n, "line") {
+        let x1 = svg_len(es, n, "x1", w, 0.0); let y1 = svg_len(es, n, "y1", h, 0.0); let x2 = svg_len(es, n, "x2", w, 0.0); let y2 = svg_len(es, n, "y2", h, 0.0);
+        path_move(es, x1, y1);
+        path_line(es, x2, y2);
+    }
+    else if svg_is(es, n, "polyline") || svg_is(es, n, "polygon") {
+        let a = attr_get(es, n, atom(es, "points"));
+        if a < 0 { return; }
+        let s = es.strs[a];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        var x = 0.0;
+        var k: i64 = 0;
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if t.t != VT_NUM { continue; }
+            if k % 2 == 0 { x = t.a; } else if k == 1 { path_move(es, x, t.a); } else { path_line(es, x, t.a); }
+            k += 1;
+        }
+        es.vt.resize(mark);
+        if k > 1 && svg_is(es, n, "polygon") { path_close(es); }
+    }
+}
+fn svg_is_shape(es: Es&, n: i64) -> bool {
+    return svg_is(es, n, "path") || svg_is(es, n, "rect") || svg_is(es, n, "circle") || svg_is(es, n, "ellipse") || svg_is(es, n, "line") || svg_is(es, n, "polyline") || svg_is(es, n, "polygon");
+}
+// Where the path since `from` is.
+fn path_bounds(es: Es&, from: i64) -> Rect {
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    return segs_bounds(es);
+}
+fn segs_bounds(es: const Es&) -> Rect {
+    if es.segs.len == 0 { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; }
+    var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
+    var i: i64 = 0;
+    while i < es.segs.len { x0 = min(x0, es.segs[i]); x1 = max(x1, es.segs[i]); y0 = min(y0, es.segs[i + 1]); y1 = max(y1, es.segs[i + 1]); i += 2; }
+    return Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+// A copy of commands from..to through es.pm, at the end of es.cv_num.
+fn path_through(es: Es&, from: i64, to: i64) {
+    var i = from;
+    while i < to {
+        let op = es.cv_num[i];
+        let k = cv_args(op);
+        es.cv_num.push(op);
+        var j: i64 = 0;
+        while j < k { let x = es.cv_num[i + 1 + j]; let y = es.cv_num[i + 2 + j]; path_pt(es, x, y); j += 2; }
+        i += k + 1;
+    }
+}
+// Fills what es.segs go around.
+fn segs_fill(es: Es&, evenodd: bool, p: Paint, alpha: f64) {
+    let r = segs_bounds(es);
+    let x0 = max(es.cx0, floor(r.x) as! i64); let y0 = max(es.cy0, floor(r.y) as! i64);
+    let w = min(es.cx1, ceil_f(r.x + r.w) as! i64) - x0; let h = min(es.cy1, ceil_f(r.y + r.h) as! i64) - y0;
+    if w <= 0 || h <= 0 { return; }
+    let at = es.cv_cov.len;
+    cv_cover(es, x0 as f64, y0 as f64, w, h, evenodd, false);
+    let q = es.pmi;
+    for y in h { for x in w {
+        let cov = es.cv_cov[at + y * w + x];
+        if cov <= 0.0 { continue; }
+        var c = p.c;
+        if p.k == 2 {
+            let px = ((x + x0) as f64) + 0.5; let py = ((y + y0) as f64) + 0.5;
+            let u = q[0] * px + q[2] * py + q[4]; let v = q[1] * px + q[3] * py + q[5];
+            c = grad_spread(es, p, u, v);
+        }
+        blend(es, x + x0, y + y0, c, cov * alpha * ((c & 255) as f64) / 255.0);
+    } }
+    es.cv_cov.resize(at);
+}
+fn grad_spread(es: const Es&, p: Paint, u: f64, v: f64) -> i64 {
+    if !p.flip { return grad_at(es, p.g, u, v); }
+    // there and back again
+    var t = 0.0;
+    if p.g.k == 0 { t = (u - p.g.x) * p.g.dx + (v - p.g.y) * p.g.dy; } else { let x = (u - p.g.x) / p.g.dx; let y = (v - p.g.y) / p.g.dy; t = sqrt(x * x + y * y); }
+    t = abs_f(t - 2.0 * floor(t / 2.0 + 0.5));
+    let g = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 1.0, dy: 0.0 };
+    return grad_at(es, g, t, 0.0);
+}
+// A gradient's attribute, its own or of one it refers to.
+fn grad_attr(es: Es&, n: i64, name: i64) -> i64 {
+    var g = n;
+    for i in 8 {
+        let a = attr_get(es, g, name);
+        if a >= 0 { return a; }
+        g = svg_href(es, g);
+        if g < 0 { return -1; }
+        let _i = i;
+    }
+    return -1;
+}
+fn grad_len(es: Es&, n: i64, name: const u8[:], base: f64, other: f64) -> f64 {
+    let a = grad_attr(es, n, atom(es, name));
+    if a < 0 { return other * base; }
+    let s = es.strs[a];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var r = other * base;
+    if es.vt.len > mark { let t = es.vt[mark]; r = css_calc_tok(es, t, 16.0, base); }
+    es.vt.resize(mark);
+    return r;
+}
+// A gradient element as a paint, for a shape at `box` in its own units.
+fn svg_gradient(es: Es&, n: i64, box: Rect) -> Paint {
+    let radial = svg_is(es, n, "radialGradient");
+    if !radial && !svg_is(es, n, "linearGradient") { return Paint { k: 0 }; }
+    let ua = grad_attr(es, n, atom(es, "gradientUnits"));
+    let user = ua >= 0 && str_eq_ascii(es, ua, "userSpaceOnUse");
+    if !user && (box.w <= 0.0 || box.h <= 0.0) { return Paint { k: 0 }; }
+    var w = 1.0; var h = 1.0; var d = 1.0;
+    if user { w = es.svg_w; h = es.svg_h; d = sqrt((w * w + h * h) / 2.0); }
+    var p = Paint { k: 2 };
+    if radial {
+        let r = grad_len(es, n, "r", d, 0.5);
+        let cx = grad_len(es, n, "cx", w, 0.5); let cy = grad_len(es, n, "cy", h, 0.5);
+        p.g = Grad { k: 1, rep: false, x: cx, y: cy, dx: max(r, 0.000001), dy: max(r, 0.000001) };
+    } else {
+        let x1 = grad_len(es, n, "x1", w, 0.0); let y1 = grad_len(es, n, "y1", h, 0.0); let x2 = grad_len(es, n, "x2", w, 1.0); let y2 = grad_len(es, n, "y2", h, 0.0);
+        let l = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+        if l > 0.0 { p.g = Grad { k: 0, rep: false, x: x1, y: y1, dx: (x2 - x1) / l, dy: (y2 - y1) / l }; }
+        else { p.g = Grad { k: 0, rep: false, x: x1, y: y1, dx: 0.0, dy: 0.0 }; }
+    }
+    let sp = grad_attr(es, n, atom(es, "spreadMethod"));
+    if sp >= 0 && str_eq_ascii(es, sp, "repeat") { p.g.rep = true; }
+    if sp >= 0 && str_eq_ascii(es, sp, "reflect") { p.flip = true; }
+    // from device pixels to the gradient's units
+    let was = es.pm;
+    if !user { pm_mul(es, box.w, 0.0, 0.0, box.h, box.x, box.y); }
+    let t = grad_attr(es, n, atom(es, "gradientTransform"));
+    if t >= 0 { let s = es.strs[t]; pm_list(es, s.start, s.start + s.len, 16.0, 0.0, 0.0); }
+    let m = es.pm;
+    es.pm = was;
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det == 0.0 { return Paint { k: 0 }; }
+    es.pmi = [m[3] / det, 0.0 - m[1] / det, 0.0 - m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
+    // stops
+    es.gstops.clear();
+    var g = n;
+    for i in 8 {
+        var c = es.nodes[g].first;
+        while c >= 0 {
+            if es.nodes[c].kind == NK_ELEMENT && svg_is(es, c, "stop") {
+                let st = es.nodes[c].style;
+                let o = max(0.0, min(1.0, svg_len(es, c, "offset", 1.0, 0.0)));
+                var col: i64 = 255;
+                if st >= 0 { col = with_alpha(s_color(es, st, X_STOP_COLOR), s_num(es, st, X_STOP_OPACITY, 1.0)); }
+                es.gstops.push(GStop { p: o, c: col });
+            }
+            c = es.nodes[c].next;
+        }
+        if es.gstops.len > 0 { break; }
+        g = svg_href(es, g);
+        if g < 0 { break; }
+        let _i = i;
+    }
+    if es.gstops.len == 0 { return Paint { k: 0 }; }
+    if es.gstops.len == 1 || (!radial && p.g.dx == 0.0 && p.g.dy == 0.0) { let l = es.gstops[es.gstops.len - 1]; return Paint { k: 1, c: l.c }; }
+    grad_fix(es);
+    return p;
+}
+fn with_alpha(c: i64, a: f64) -> i64 { return (c & 0xFFFFFF00) | clamp8(((c & 255) as f64) * max(0.0, min(1.0, a))); }
+// What a fill or stroke property says.
+fn svg_paint_of(es: Es&, n: i64, st: i64, prop: i64, box: Rect) -> Paint {
+    let v = sv(es, st, prop);
+    if v.k == CV_KW {
+        if v.s == W_NONE { return Paint { k: 0 }; }
+        if v.s == W_CURRENTCOLOR { return Paint { k: 1, c: s_color_own(es, st) }; }
+    }
+    if v.k != CV_KW && v.k != CV_STR { return Paint { k: 0 }; }
+    let s = es.strs[v.s];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var r = Paint { k: 0 };
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") {
+            let g = svg_ref(es, n, t.lo, t.hi);
+            if g >= 0 { r = svg_gradient(es, g, box); break; }
+            continue;
+        }
+        if t.t == VT_IDENT && t.s == W_NONE { break; }
+        let c = stop_color(es, st, t);
+        if c >= 0 { r = Paint { k: 1, c: c }; break; }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+// Paints a shape element.
+fn svg_shape(es: Es&, n: i64, st: i64) {
+    let v = s_kw(es, st, X_VISIBILITY);
+    if v == W_HIDDEN || v == W_COLLAPSE { return; }
+    let m = es.pm;
+    let from = es.cv_num.len;
+    es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    svg_outline(es, n);
+    es.pm = m;
+    let end = es.cv_num.len;
+    if end == from { return; }
+    let box = path_bounds(es, from);
+    let fill = svg_paint_of(es, n, st, X_FILL, box);
+    if fill.k > 0 && !svg_is(es, n, "line") {
+        path_through(es, from, end);
+        cv_flatten(es, end, es.cv_num.len - end, true);
+        es.cv_num.resize(end);
+        segs_fill(es, s_says(es, st, X_FILL_RULE, "evenodd") || s_kw(es, st, X_FILL_RULE) == atom(es, "evenodd"), fill, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0))));
+    }
+    let pen = svg_paint_of(es, n, st, X_STROKE, box);
+    if pen.k > 0 {
+        let q = es.cv_num.len;
+        if svg_pen(es, st) {
+            let dn = es.cv_num.len - q - 10;
+            let o = es.cv_num.len;
+            path_through(es, from, end);
+            cv_flatten(es, o, es.cv_num.len - o, false);
+            es.cv_num.resize(o);
+            es.cv_out.clear();
+            cv_stroke_path(es, q, -1, q + 10, dn);
+            es.cv_num.append(es.cv_out[..]);
+            cv_flatten(es, o, es.cv_num.len - o, true);
+            segs_fill(es, false, pen, max(0.0, min(1.0, s_num(es, st, X_STROKE_OPACITY, 1.0))));
+        }
+        es.cv_num.resize(q);
+    }
+    es.cv_num.resize(from);
+}
+// A style's pen, with es.pm, and its dashes, at the end of es.cv_num. Does it
+// draw anything?
+fn svg_pen(es: Es&, st: i64) -> bool {
+    let w = svg_value(es, st, X_STROKE_WIDTH, 1.0);
+    if w <= 0.0 { return false; }
+    es.cv_num.push(w);
+    let cap = s_kw(es, st, X_STROKE_LINECAP);
+    var k = 0.0;
+    if cap == atom(es, "round") { k = 1.0; } else if cap == atom(es, "square") { k = 2.0; }
+    es.cv_num.push(k);
+    let join = s_kw(es, st, X_STROKE_LINEJOIN);
+    k = 0.0;
+    if join == atom(es, "round") { k = 1.0; } else if join == atom(es, "bevel") { k = 2.0; }
+    es.cv_num.push(k);
+    es.cv_num.push(s_num(es, st, X_STROKE_MITERLIMIT, 4.0));
+    for i in 6 { let x = es.pm[i]; es.cv_num.push(x); }
+    if es.pm[0] * es.pm[3] - es.pm[1] * es.pm[2] == 0.0 { return false; }
+    let v = sv(es, st, X_STROKE_DASHARRAY);
+    if v.k != CV_STR { return true; }
+    let from = es.cv_num.len;
+    es.cv_num.push(svg_value(es, st, X_STROKE_DASHOFFSET, 0.0));
+    let s = es.strs[v.s];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var sum = 0.0;
+    var bad = false;
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_CHAR { continue; }
+        let d = css_calc_tok(es, t, s_fs(es, st), sqrt((es.svg_w * es.svg_w + es.svg_h * es.svg_h) / 2.0));
+        if d < 0.0 { bad = true; }
+        sum += d;
+        es.cv_num.push(d);
+    }
+    es.vt.resize(mark);
+    if sum <= 0.0 || bad { es.cv_num.resize(from); return true; }
+    let n = es.cv_num.len - from - 1;
+    if n % 2 == 1 { for i in n { let d = es.cv_num[from + 1 + i]; es.cv_num.push(d); } }
+    return true;
+}
+// A property that is a length, with or without a unit.
+fn svg_value(es: Es&, st: i64, p: i64, other: f64) -> f64 {
+    let v = sv(es, st, p);
+    let base = sqrt((es.svg_w * es.svg_w + es.svg_h * es.svg_h) / 2.0);
+    if v.k == CV_LEN || v.k == CV_CALC { return s_len(es, st, p, base); }
+    if v.k == CV_NUM { return v.a; }
+    if v.k != CV_STR { return other; }
+    let s = es.strs[v.s];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var r = other;
+    if es.vt.len > mark { let t = es.vt[mark]; r = css_calc_tok(es, t, s_fs(es, st), base); }
+    es.vt.resize(mark);
+    return r;
+}
+
+// -------------------------------------------------------------------- text
+// Adds the letters in node n as segments of es.segs, through es.pm, with the
+// pen at es.svg_x, es.svg_y. `measure`: only moves the pen.
+fn svg_letters(es: Es&, t: i64, st: i64, measure: bool) {
+    let d = es.nodes[t].data;
+    if d < 0 { return; }
+    let s = es.strs[d];
+    let face = style_face(es, st);
+    let size = s_fs(es, st);
+    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    let m = es.pm;
+    var i: i64 = 0;
+    while i < s.len {
+        var c = es.units[s.start + i] as i64;
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < s.len { c = ((c - 0xD800) << 10) + ((es.units[s.start + i + 1] as i64) - 0xDC00) + 0x10000; i += 1; }
+        i += 1;
+        if c == 9 || c == 10 || c == 13 { c = 32; }
+        if c == 32 { if es.svg_sp { continue; } es.svg_sp = true; } else { es.svg_sp = false; }
+        let shown = face_for(es, face, c);
+        let g = face_gid(es, shown, c);
+        let k = size / es.faces[shown].upem;
+        if !measure && g != 0 && c != 32 {
+            glyph_outline(es, shown, g, m[0] * k, m[1] * k, 0.0 - m[2] * k, 0.0 - m[3] * k, m[0] * es.svg_x + m[2] * es.svg_y + m[4], m[1] * es.svg_x + m[3] * es.svg_y + m[5], 0);
+        }
+        es.svg_x += char_adv(es, shown, c) * size + sp;
+    }
+}
+recursive fn svg_text(es: Es&, n: i64, st: i64, measure: bool) {
+    let x = svg_len(es, n, "x", es.svg_w, UNSET);
+    let y = svg_len(es, n, "y", es.svg_h, UNSET);
+    if x != UNSET { es.svg_x = x; }
+    if y != UNSET { es.svg_y = y; }
+    es.svg_x += svg_len(es, n, "dx", es.svg_w, 0.0);
+    es.svg_y += svg_len(es, n, "dy", es.svg_h, 0.0);
+    if !measure && x != UNSET {
+        // where it starts depends on how long it is
+        let a = s_kw(es, st, X_TEXT_ANCHOR);
+        if a == atom(es, "middle") || a == W_END {
+            let sx = es.svg_x; let sy = es.svg_y; let was = es.svg_sp;
+            var c = es.nodes[n].first;
+            while c >= 0 {
+                if es.nodes[c].kind == NK_TEXT { svg_letters(es, c, st, true); }
+                else if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].style >= 0 { let cs = es.nodes[c].style; svg_text(es, c, cs, true); }
+                c = es.nodes[c].next;
+            }
+            let l = es.svg_x - sx;
+            es.svg_x = sx; es.svg_y = sy; es.svg_sp = was;
+            if a == W_END { es.svg_x -= l; } else { es.svg_x -= l / 2.0; }
+        }
+    }
+    var c = es.nodes[n].first;
+    while c >= 0 {
+        if es.nodes[c].kind == NK_TEXT {
+            es.segs.clear();
+            svg_letters(es, c, st, measure);
+            if !measure && es.segs.len > 0 && s_kw(es, st, X_VISIBILITY) != W_HIDDEN {
+                let p = svg_paint_of(es, n, st, X_FILL, Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h });
+                if p.k > 0 { segs_fill(es, false, p, max(0.0, min(1.0, s_num(es, st, X_FILL_OPACITY, 1.0)))); }
+            }
+        }
+        else if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].style >= 0 && (svg_is(es, c, "tspan") || svg_is(es, c, "a") || svg_is(es, c, "textPath")) { let cs = es.nodes[c].style; svg_text(es, c, cs, measure); }
+        c = es.nodes[c].next;
+    }
+}
+
+// ---------------------------------------------------------------- elements
+recursive fn svg_kids(es: Es&, n: i64, depth: i64) {
+    var c = es.nodes[n].first;
+    while c >= 0 { svg_el(es, c, depth); c = es.nodes[c].next; }
+}
+recursive fn svg_el(es: Es&, n: i64, depth: i64) {
+    if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 1 || depth > 40 { return; }
+    let st = es.nodes[n].style;
+    if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return; }
+    if !svg_drawn(es, n) { return; }
+    let m = es.pm;
+    svg_transform(es, n, st);
+    let op = s_num(es, st, X_OPACITY, 1.0);
+    let whole = op < 1.0 || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL;
+    if !whole { svg_body(es, n, st, depth); es.pm = m; return; }
+    let x0 = es.cx0; let y0 = es.cy0; let w = es.cx1 - x0; let h = es.cy1 - y0;
+    if op <= 0.0 || w <= 0 || h <= 0 { es.pm = m; return; }
+    let v = layer_open(es, x0, y0, w, h);
+    es.pm[4] -= x0 as f64;
+    es.pm[5] -= y0 as f64;
+    let mine = es.pm;
+    svg_body(es, n, st, depth);
+    es.pm = mine;
+    es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
+    filter_layer(es, st, X_FILTER, w, h);
+    let box = svg_bbox(es, n, depth);
+    es.pm = mine;
+    svg_clip_layer(es, n, st, box, w, h);
+    es.pm = mine;
+    svg_mask_layer(es, n, st, box, w, h, depth);
+    layer_close(es, v);
+    es.cx0 = x0; es.cy0 = y0; es.cx1 = x0 + w; es.cy1 = y0 + h;
+    layer_onto(es, x0, y0, w, h, op, blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)));
+    es.pm = m;
+}
+fn svg_drawn(es: Es&, n: i64) -> bool {
+    return svg_is(es, n, "g") || svg_is_shape(es, n) || svg_is(es, n, "use") || svg_is(es, n, "text") || svg_is(es, n, "svg") || svg_is(es, n, "a") || svg_is(es, n, "image") || svg_is(es, n, "switch");
+}
+recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
+    if svg_is_shape(es, n) { svg_shape(es, n, st); return; }
+    if svg_is(es, n, "use") {
+        let t = svg_href(es, n);
+        if t < 0 { return; }
+        let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
+        if svg_is(es, t, "symbol") || svg_is(es, t, "svg") {
+            let ts = es.nodes[t].style;
+            if ts < 0 { return; }
+            let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
+            svg_view(es, t, w, h, depth + 1);
+            return;
+        }
+        svg_el(es, t, depth + 1);
+        return;
+    }
+    if svg_is(es, n, "svg") {
+        let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
+        let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, x, y);
+        svg_view(es, n, w, h, depth + 1);
+        return;
+    }
+    if svg_is(es, n, "text") {
+        es.svg_x = 0.0; es.svg_y = 0.0; es.svg_sp = true;
+        svg_text(es, n, st, false);
+        return;
+    }
+    if svg_is(es, n, "image") { svg_image(es, n); return; }
+    svg_kids(es, n, depth + 1);
+}
+fn svg_image(es: Es&, n: i64) {
+    var a = attr_get(es, n, atom(es, "href"));
+    if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
+    if a < 0 { return; }
+    let s = es.strs[a];
+    let i = css_img(es, s.start, s.start + s.len);
+    let c = es.cssi[i];
+    if c.how != 2 || c.img < 0 { return; }
+    let m = es.imgs[c.img];
+    let x = svg_len(es, n, "x", es.svg_w, 0.0); let y = svg_len(es, n, "y", es.svg_h, 0.0);
+    var w = svg_len(es, n, "width", es.svg_w, 0.0); var h = svg_len(es, n, "height", es.svg_h, 0.0);
+    if w <= 0.0 { w = m.w as f64; if h > 0.0 { w = h * (m.w as f64) / (m.h as f64); } }
+    if h <= 0.0 { h = w * (m.h as f64) / (m.w as f64); }
+    if w <= 0.0 || h <= 0.0 { return; }
+    let sx, sy, ox, oy = svg_fit(es, n, m.w as f64, m.h as f64, w, h);
+    let p = es.pm;
+    pm_mul(es, sx, 0.0, 0.0, sy, x + ox, y + oy);
+    let q = es.pm;
+    let det = q[0] * q[3] - q[1] * q[2];
+    es.pm = p;
+    if det == 0.0 { return; }
+    let from = es.cv_num.len;
+    path_rect(es, x, y, w, h);
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    es.cv_num.resize(from);
+    let r = segs_bounds(es);
+    let k = 1.0 / sqrt(abs_f(det));
+    for py in max(es.cy0, floor(r.y) as! i64)..min(es.cy1, ceil_f(r.y + r.h) as! i64) {
+        for px in max(es.cx0, floor(r.x) as! i64)..min(es.cx1, ceil_f(r.x + r.w) as! i64) {
+            let dx = (px as f64) + 0.5 - q[4]; let dy = (py as f64) + 0.5 - q[5];
+            let u = (q[3] * dx - q[2] * dy) / det; let v = (q[0] * dy - q[1] * dx) / det;
+            if u < 0.0 || v < 0.0 || u >= m.w as f64 || v >= m.h as f64 { continue; }
+            let col, al = img_at(es, m, u, v, k, k, false);
+            blend(es, px, py, col, al);
+        }
+    }
+}
+// How preserveAspectRatio puts a w x h picture in bw x bh: scales and offsets.
+fn svg_fit(es: Es&, n: i64, w: f64, h: f64, bw: f64, bh: f64) -> f64, f64, f64, f64 {
+    var sx = bw / w; var sy = bh / h;
+    var fx = 0.5; var fy = 0.5;
+    let a = attr_get(es, n, atom(es, "preserveAspectRatio"));
+    var slice = false;
+    if a >= 0 {
+        if has_word(es, a, "none") { return sx, sy, 0.0, 0.0; }
+        if has_word(es, a, "xMin") { fx = 0.0; } else if has_word(es, a, "xMax") { fx = 1.0; }
+        if has_word(es, a, "YMin") { fy = 0.0; } else if has_word(es, a, "YMax") { fy = 1.0; }
+        slice = has_word(es, a, "slice");
+    }
+    var s = min(sx, sy);
+    if slice { s = max(sx, sy); }
+    return s, s, (bw - w * s) * fx, (bh - h * s) * fy;
+}
+// Paints the contents of an svg or symbol element in a w x h view.
+recursive fn svg_view(es: Es&, n: i64, w: f64, h: f64, depth: i64) {
+    if w <= 0.0 || h <= 0.0 { return; }
+    let m = es.pm;
+    let ow = es.svg_w; let oh = es.svg_h;
+    let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
+    let st = es.nodes[n].style;
+    if st >= 0 && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { svg_clip_to(es, 0.0, 0.0, w, h); }
+    var v: f64[4] = [0.0; 4];
+    let k = svg_four(es, n, "viewBox", v[..]);
+    es.svg_w = w; es.svg_h = h;
+    if k == 4 {
+        if v[2] <= 0.0 || v[3] <= 0.0 { es.svg_w = ow; es.svg_h = oh; es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1; return; }
+        let sx, sy, ox, oy = svg_fit(es, n, v[2], v[3], w, h);
+        pm_mul(es, sx, 0.0, 0.0, sy, ox - v[0] * sx, oy - v[1] * sy);
+        es.svg_w = v[2]; es.svg_h = v[3];
+    }
+    svg_kids(es, n, depth);
+    es.pm = m;
+    es.svg_w = ow; es.svg_h = oh;
+    es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
+}
+// Paint goes to a rectangle only, from here on (upright ones).
+fn svg_clip_to(es: Es&, x: f64, y: f64, w: f64, h: f64) {
+    let m = es.pm;
+    if m[1] != 0.0 || m[2] != 0.0 { return; }
+    let ax = m[0] * x + m[4]; let bx = m[0] * (x + w) + m[4];
+    let ay = m[3] * y + m[5]; let by = m[3] * (y + h) + m[5];
+    es.cx0 = max(es.cx0, r0(min(ax, bx)) as! i64); es.cx1 = min(es.cx1, r0(max(ax, bx)) as! i64);
+    es.cy0 = max(es.cy0, r0(min(ay, by)) as! i64); es.cy1 = min(es.cy1, r0(max(ay, by)) as! i64);
+}
+// An element's bounding box in its own units.
+recursive fn svg_bbox(es: Es&, n: i64, depth: i64) -> Rect {
+    let m = es.pm;
+    es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let from = es.cv_num.len;
+    svg_bbox_add(es, n, depth, true);
+    es.pm = m;
+    let r = path_bounds(es, from);
+    es.cv_num.resize(from);
+    return r;
+}
+recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool) {
+    if es.nodes[n].kind != NK_ELEMENT || depth > 40 || es.nodes[n].style < 0 { return; }
+    let st = es.nodes[n].style;
+    if s_kw(es, st, X_DISPLAY) == W_NONE || !svg_drawn(es, n) { return; }
+    let m = es.pm;
+    if !top { svg_transform(es, n, st); }
+    if svg_is_shape(es, n) { svg_outline(es, n); }
+    else if svg_is(es, n, "image") { path_rect(es, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0), svg_len(es, n, "width", es.svg_w, 0.0), svg_len(es, n, "height", es.svg_h, 0.0)); }
+    else if svg_is(es, n, "use") {
+        let t = svg_href(es, n);
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0));
+        if t >= 0 { svg_bbox_add(es, t, depth + 1, false); }
+    }
+    else { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false); c = es.nodes[c].next; } }
+    es.pm = m;
+}
+// What a clipPath's shapes cover of w x h pixels, at the end of es.cv_cov.
+// es.pm is of the units of what is clipped, which is at box.
+recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, w: i64, h: i64, depth: i64) {
+    let at = es.cv_cov.len;
+    es.cv_cov.resize(at + w * h, 0.0);
+    let m = es.pm;
+    let cs = es.nodes[cp].style;
+    if cs >= 0 { svg_transform(es, cp, cs); }
+    let u = attr_get(es, cp, atom(es, "clipPathUnits"));
+    if u >= 0 && str_eq_ascii(es, u, "objectBoundingBox") { pm_mul(es, box.w, 0.0, 0.0, box.h, box.x, box.y); }
+    let unit = es.pm;
+    var c = es.nodes[cp].first;
+    while c >= 0 {
+        var t = c;
+        c = es.nodes[c].next;
+        if es.nodes[t].kind != NK_ELEMENT || es.nodes[t].style < 0 { continue; }
+        let st = es.nodes[t].style;
+        if s_kw(es, st, X_DISPLAY) == W_NONE || s_kw(es, st, X_VISIBILITY) == W_HIDDEN { continue; }
+        svg_transform(es, t, st);
+        if svg_is(es, t, "use") {
+            pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, t, "x", es.svg_w, 0.0), svg_len(es, t, "y", es.svg_h, 0.0));
+            t = svg_href(es, t);
+            if t < 0 || es.nodes[t].style < 0 { es.pm = unit; continue; }
+            svg_transform(es, t, es.nodes[t].style);
+        }
+        let from = es.cv_num.len;
+        let cst = es.nodes[t].style;
+        if svg_is_shape(es, t) { svg_outline(es, t); }
+        if svg_is(es, t, "text") { es.segs.clear(); es.svg_x = svg_len(es, t, "x", es.svg_w, 0.0); es.svg_y = svg_len(es, t, "y", es.svg_h, 0.0); es.svg_sp = true; let k = es.nodes[t].first; if k >= 0 && es.nodes[k].kind == NK_TEXT { svg_letters(es, k, cst, false); } }
+        let odd = s_kw(es, cst, X_CLIP_RULE) == atom(es, "evenodd");
+        if es.cv_num.len > from { path_cover(es, from, odd, w, h, false); }
+        else if svg_is(es, t, "text") { cv_cover(es, 0.0, 0.0, w, h, false, false); }
+        else { es.pm = unit; continue; }
+        let top = at + w * h;
+        for i in w * h { let d = es.cv_cov[top + i]; if d > 0.0 { let e = es.cv_cov[at + i]; es.cv_cov[at + i] = e + d * (1.0 - e); } }
+        es.cv_cov.resize(top);
+        es.pm = unit;
+    }
+    es.pm = m;
+    // a clipPath may be clipped itself
+    if cs >= 0 && depth < 8 {
+        let k = svg_url(es, cp, cs, X_CLIP_PATH);
+        if k >= 0 && svg_is(es, k, "clipPath") {
+            svg_clip_cover(es, k, box, w, h, depth + 1);
+            let top = at + w * h;
+            for i in w * h { let d = es.cv_cov[top + i]; let e = es.cv_cov[at + i]; es.cv_cov[at + i] = e * d; }
+            es.cv_cov.resize(top);
+        }
+    }
+}
+// The element a property's url() refers to.
+fn svg_url(es: Es&, n: i64, st: i64, p: i64) -> i64 {
+    let v = sv(es, st, p);
+    if v.k != CV_STR { return -1; }
+    let s = es.strs[v.s];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var r: i64 = -1;
+    if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") { r = svg_ref(es, n, t.lo, t.hi); } }
+    es.vt.resize(mark);
+    return r;
+}
+recursive fn svg_clip_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64) {
+    let v = sv(es, st, X_CLIP_PATH);
+    if v.k != CV_STR { return; }
+    let base = es.cv_cov.len;
+    let c = svg_url(es, n, st, X_CLIP_PATH);
+    if c >= 0 {
+        if !svg_is(es, c, "clipPath") { return; }
+        svg_clip_cover(es, c, box, w, h, 0);
+        cover_layer(es, base, w * h);
+        return;
+    }
+    let mark = es.vt.len;
+    let s = es.strs[v.s];
+    css_tokens(es, s.start, s.start + s.len);
+    var f: i64 = -1;
+    var view = false;
+    for i in mark..es.vt.len { if es.vt[i].t == VT_FUNC { f = i; } else if es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "view-box") { view = true; } }
+    if f >= 0 && !str_eq_ascii(es, es.vt[f].s, "url") {
+        let t = es.vt[f];
+        var r = box;
+        if view { r = Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h }; }
+        let from = es.cv_num.len;
+        let odd = path_basic(es, t, r, s_fs(es, st));
+        path_cover(es, from, odd, w, h, false);
+        cover_layer(es, base, w * h);
+    }
+    es.vt.resize(mark);
+}
+recursive fn svg_mask_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64, depth: i64) {
+    let m = svg_url(es, n, st, X_MASK_IMAGE);
+    if m < 0 || !svg_is(es, m, "mask") || depth > 10 { return; }
+    let base = es.cv_cov.len;
+    svg_mask_cover(es, m, box, w, h, depth);
+    cover_layer(es, base, w * h);
+}
+// What a mask element lets through, at the end of es.cv_cov.
+recursive fn svg_mask_cover(es: Es&, m: i64, box: Rect, w: i64, h: i64, depth: i64) {
+    let v = layer_open(es, 0, 0, w, h);
+    let was = es.pm;
+    let u = attr_get(es, m, atom(es, "maskUnits"));
+    if u >= 0 && str_eq_ascii(es, u, "userSpaceOnUse") {
+        svg_clip_to(es, svg_len(es, m, "x", es.svg_w, 0.0 - es.svg_w / 10.0), svg_len(es, m, "y", es.svg_h, 0.0 - es.svg_h / 10.0), svg_len(es, m, "width", es.svg_w, es.svg_w * 1.2), svg_len(es, m, "height", es.svg_h, es.svg_h * 1.2));
+    } else {
+        svg_clip_to(es, box.x + box.w * svg_len(es, m, "x", 1.0, -0.1), box.y + box.h * svg_len(es, m, "y", 1.0, -0.1), box.w * svg_len(es, m, "width", 1.0, 1.2), box.h * svg_len(es, m, "height", 1.0, 1.2));
+    }
+    let cu = attr_get(es, m, atom(es, "maskContentUnits"));
+    if cu >= 0 && str_eq_ascii(es, cu, "objectBoundingBox") { pm_mul(es, box.w, 0.0, 0.0, box.h, box.x, box.y); }
+    svg_kids(es, m, depth + 1);
+    es.pm = was;
+    layer_close(es, v);
+    es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
+    let st = es.nodes[m].style;
+    let alpha = st >= 0 && s_says(es, st, X_MASK_TYPE, "alpha");
+    for i in w * h {
+        var a = (es.lay[i * 4 + 3] as f64) / 255.0;
+        if !alpha && a > 0.0 { a = a * ((es.lay[i * 4] as f64) * 0.2125 + (es.lay[i * 4 + 1] as f64) * 0.7154 + (es.lay[i * 4 + 2] as f64) * 0.0721) / 255.0; }
+        es.cv_cov.push(a);
+    }
+}
+
+// ---------------------------------------------------------------- pictures
+// Styles for the elements of an SVG image, which the page's sheets don't reach.
+fn svg_style(es: Es&, root: i64) {
+    if es.nodes[root].style >= 0 { return; }
+    let top = node_root(es, root);
+    let n = es.act.len;
+    es.act_held.clear();
+    for i in n { let a = es.act[i]; es.act_held.push(a); }
+    es.act.clear();
+    css_activate(es, es.ua_sheet, 0, -1);
+    css_collect(es, top);
+    let fs = es.root_fs;
+    style_tree(es, top);
+    es.root_fs = fs;
+    es.act.clear();
+    for i in n { let a = es.act_held[i]; es.act.push(a); }
+}
+// Paints an svg element over device pixels, from (x, y); k device pixels make
+// one of its own.
+fn svg_draw(es: Es&, n: i64, x: f64, y: f64, w: f64, h: f64, k: f64) {
+    if w <= 0.0 || h <= 0.0 { return; }
+    svg_style(es, n);
+    es.pm = [k, 0.0, 0.0, k, x, y];
+    svg_view(es, n, w / k, h / k, 0);
+}
+// An svg element in the page.
+fn svg_box_draw(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let x = dev_x(es, q.ax + q.bl + q.pl); let y = dev_y(es, q.ay + q.bt + q.pt);
+    svg_draw(es, q.node, x, y, (q.w - hedge(es, b)) * es.p_s, (q.h - vedge(es, b)) * es.p_s, es.p_s);
+}
+// An SVG image over w x h pixels of their own, into es.lay. (tw, th) is how
+// big it is to be, (ow, oh) its own size, if it has one.
+fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
+    let v = layer_open(es, 0, 0, w, h);
+    let iw, ih, r = svg_size(es, node);
+    let _r = r;
+    svg_style(es, node);
+    var sx = es.p_s; var sy = es.p_s;
+    if svg_ratio(es, node) <= 0.0 { if iw > 0.0 { sx = tw / iw; } if ih > 0.0 { sy = th / ih; } }
+    es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
+    svg_view(es, node, tw / sx, th / sy, 0);
+    layer_close(es, v);
+}

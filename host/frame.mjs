@@ -69,6 +69,10 @@ export class Frame {
     return this.engine.call(method, params);
   }
   // Calls a function the prelude offers the host.
+  // Waits for the images its styles ask for, if not for long.
+  async imagesLoaded() {
+    for (let i = 0; i < 200 && (await this.hook('images').catch(() => 0)) > 0; i++) await new Promise(f => setTimeout(f, 5));
+  }
   async hook(name, argument) { return JSON.parse((await this.call('Host.call', { name, argument })).json ?? 'null'); }
   console(type, text) {
     this.page.emit('Runtime', 'Runtime.consoleAPICalled', { type, args: [{ type: 'string', value: text }], executionContextId: this.base, timestamp: Date.now() });

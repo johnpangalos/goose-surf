@@ -371,6 +371,37 @@ const sizeOfSVG = s => {
   const size = k => Number((new RegExp(`\\s${k}\\s*=\\s*["']?([\\d.]+)`).exec(t) || [])[1]) || 0, box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
   return [size('width') || box[2] || 300, size('height') || box[3] || 150];
 };
+// The root of an SVG image.
+const drawings = new Map();
+const drawingOf = (url, r) => {
+  if (drawings.has(url)) return drawings.get(url);
+  let root = null;
+  if (/<svg\b/.test(r.body || '')) {
+    let text = r.body;
+    try { text = new TextDecoder().decode(Uint8Array.from(text, c => c.charCodeAt(0) & 255)); } catch {}
+    try { const d = new DOMParser().parseFromString(text, 'image/svg+xml'); if ($.name(d.documentElement) === 'svg') root = d.documentElement; } catch {}
+  }
+  drawings.set(url, root);
+  return root;
+};
+// Fetches the images the styles ask for.
+K.cssPending = 0;
+K.cssImages = () => {
+  for (const [i, raw] of $.imageWants()) {
+    const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
+    let url;
+    try { if (u && u[0] !== '#') url = new URL(u, K.baseURL()).href; } catch {}
+    if (!url) { $.imageGot(i, -1); continue; }
+    K.pending++;
+    K.cssPending++;
+    loadImage(url, r => {
+      const image = !r.error && r.status < 400 ? decoded(url, r.body) : null, drawing = image || r.error || r.status >= 400 ? null : drawingOf(url, r);
+      $.imageGot(i, image ? image[0] : -1, drawing);
+      K.cssPending--;
+      K.settle();
+    });
+  }
+};
 K.image = n => {
   const s = imageSource(n);
   if (!s) return;
@@ -390,7 +421,7 @@ K.image = n => {
       [info.w, info.h] = image ? image.slice(1) : sizeOfSVG(r.body) || [r.width || 0, r.height || 0];
       $.natural(n, info.w, info.h);
       info.image = image ? image[0] : -1;
-      if (image) $.showImage(n, image[0]);
+      if (image) $.showImage(n, image[0]); else { const d = drawingOf(url, r); if (d) $.showImage(n, d); }
       if (!info.w && !image) info.ok = false;
     }
     fireSimple(n, info.ok ? 'load' : 'error');
@@ -652,7 +683,9 @@ K.settle = first => {
   if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
     K.loadedSoon = true;
     setTimeout(() => {
+      if (!K.loaded) K.cssImages();
       if (K.pending > 0) { K.loadedSoon = false; return; }
+      K.loaded = true;
       K.times.domComplete = K.now(); setReady('complete');
       K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
       $.lifecycle('load');

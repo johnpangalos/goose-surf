@@ -1,8 +1,15 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
 import ks_place;
 import ks_image;
+import ks_draw;
 
-struct Shape { x0: f64, y0: f64, x1: f64, y1: f64, tl: f64 = 0.0, tr: f64 = 0.0, br: f64 = 0.0, bl: f64 = 0.0 }
+// A rectangle with corners: across radii (tl...), down ones where they differ
+// (tlv...), and curvatures (1 round, 0 bevelled, -1 scooped).
+struct Shape {
+    x0: f64, y0: f64, x1: f64, y1: f64, tl: f64 = 0.0, tr: f64 = 0.0, br: f64 = 0.0, bl: f64 = 0.0,
+    tlv: f64 = -1.0, trv: f64 = -1.0, brv: f64 = -1.0, blv: f64 = -1.0,
+    tlk: f64 = 1.0, trk: f64 = 1.0, brk: f64 = 1.0, blk: f64 = 1.0,
+}
 
 // ------------------------------------------------------------------ glyphs
 // Outline of glyph g as line segments in font units, through the transform
@@ -210,8 +217,14 @@ fn glyph_image(es: Es&, face: i64, g: i64, size: f64, sub: i64) -> i64 {
 // coordinates: device = (doc - origin) * scale.
 fn dev_x(es: const Es&, x: f64) -> f64 { return (x - es.p_x) * es.p_s; }
 fn dev_y(es: const Es&, y: f64) -> f64 { return (y - es.p_y) * es.p_s; }
-fn blend(es: Es&, x: i64, y: i64, color: i64, a: f64) {
-    if a <= 0.0 { return; }
+fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
+    if a0 <= 0.0 { return; }
+    var a = a0;
+    if es.cm_on {
+        let m = es.cmask[y * es.pw + x] as f64;
+        if m == 0.0 { return; }
+        a = a * m / 255.0;
+    }
     let at = (y * es.pw + x) * 3;
     if es.in_layer {
         // over a layer that may be transparent here
@@ -241,6 +254,84 @@ fn set_clip(es: Es&, c: i64) {
     es.cy1 = max(0.0, min(dev_y(es, q.y1), es.ph as f64) + 0.5) as! i64;
     es.cx1 = min(es.cx1, es.pw);
     es.cy1 = min(es.cy1, es.ph);
+    es.cm_on = q.r >= 0;
+    if !es.cm_on || es.cm_for == q.r { return; }
+    es.cm_for = q.r;
+    es.cmask.clear();
+    es.cmask.resize(es.pw * es.ph, 255);
+    var r = q.r;
+    while r >= 0 {
+        let o = es.clips[r];
+        let x = es.boxes[o.box];
+        let s = box_shape(es, o.box, x.ax, x.ay, x.w, x.h);
+        let i = shape_inset(s, s.x1 - s.x0, r0(x.bt * es.p_s), r0(x.br * es.p_s), r0(x.bb * es.p_s), r0(x.bl * es.p_s));
+        for py in es.ph { for px in es.pw {
+            let at = py * es.pw + px;
+            let m = es.cmask[at];
+            if m == 0 { continue; }
+            let c = shape_cov(i, (px as f64) + 0.5, (py as f64) + 0.5);
+            if c >= 1.0 { continue; }
+            es.cmask[at] = ((m as f64) * c + 0.5) as! u8;
+        } }
+        r = o.up;
+    }
+}
+// How much of the pixel at (dx, dy) past the middle of a corner with radii rx
+// and ry is inside it.
+fn corner_cov(dx: f64, dy: f64, rx: f64, ry: f64, k: f64) -> f64 {
+    if k == 1.0 {
+        if rx == ry { return corner(dx, dy, rx); }
+        let u = dx / rx; let v = dy / ry;
+        let gx = 2.0 * u / rx; let gy = 2.0 * v / ry;
+        let g = sqrt(gx * gx + gy * gy);
+        if g <= 0.0 { return 1.0; }
+        return max(0.0, min(1.0, 0.5 - (u * u + v * v - 1.0) / g));
+    }
+    if k >= 8.0 { return 1.0; }
+    var u = dx / rx; var v = dy / ry;
+    if k <= -8.0 { if u > 0.0 && v > 0.0 { return 0.0; } return 1.0; }
+    if k < 0.0 { u = 1.0 - u; v = 1.0 - v; if u <= 0.0 || v <= 0.0 { u = max(u, 0.0); v = max(v, 0.0); } }
+    let n = m_pow(2.0, abs_f(k));
+    let gx = n * m_pow(u, n - 1.0) / rx; let gy = n * m_pow(v, n - 1.0) / ry;
+    let g = sqrt(gx * gx + gy * gy);
+    let f = m_pow(u, n) + m_pow(v, n) - 1.0;
+    if k < 0.0 {
+        if g <= 0.0 { return 0.0; }
+        return max(0.0, min(1.0, 0.5 + f / g));
+    }
+    if g <= 0.0 { return 1.0; }
+    return max(0.0, min(1.0, 0.5 - f / g));
+}
+fn is_round(s: const Shape&) -> bool { return s.tl > 0.0 || s.tr > 0.0 || s.br > 0.0 || s.bl > 0.0; }
+// The vertical radius of a corner with this horizontal and vertical one.
+fn down_of(h: f64, v: f64) -> f64 { if v < 0.0 { return h; } return v; }
+// A shape made smaller by what its sides take.
+fn shape_inset(s: const Shape&, whole: f64, t: f64, r: f64, b: f64, l: f64) -> Shape {
+    let _w = whole;
+    return Shape { x0: s.x0 + l, y0: s.y0 + t, x1: s.x1 - r, y1: s.y1 - b,
+        tl: inset_r(s.tl, down_of(s.tl, s.tlv), l, t), tr: inset_r(s.tr, down_of(s.tr, s.trv), r, t), br: inset_r(s.br, down_of(s.br, s.brv), r, b), bl: inset_r(s.bl, down_of(s.bl, s.blv), l, b),
+        tlv: inset_r(down_of(s.tl, s.tlv), s.tl, t, l), trv: inset_r(down_of(s.tr, s.trv), s.tr, t, r), brv: inset_r(down_of(s.br, s.brv), s.br, b, r), blv: inset_r(down_of(s.bl, s.blv), s.bl, b, l),
+        tlk: s.tlk, trk: s.trk, brk: s.brk, blk: s.blk };
+}
+// A radius less an inset; none when either of the corner's is gone.
+fn inset_r(r: f64, o: f64, d: f64, e: f64) -> f64 { if r <= d || o <= e { return 0.0; } return r - d; }
+// A shape made larger all around, as shadows and outlines are.
+fn shape_outset(s: const Shape&, d: f64) -> Shape {
+    if d == 0.0 { return s; }
+    if d < 0.0 { return shape_inset(s, 0.0, 0.0 - d, 0.0 - d, 0.0 - d, 0.0 - d); }
+    let w = s.x1 - s.x0; let h = s.y1 - s.y0;
+    let c0 = 2.0 * min(s.tl / w, down_of(s.tl, s.tlv) / h); let c1 = 2.0 * min(s.tr / w, down_of(s.tr, s.trv) / h);
+    let c2 = 2.0 * min(s.br / w, down_of(s.br, s.brv) / h); let c3 = 2.0 * min(s.bl / w, down_of(s.bl, s.blv) / h);
+    return Shape { x0: s.x0 - d, y0: s.y0 - d, x1: s.x1 + d, y1: s.y1 + d,
+        tl: outset_r(s.tl, c0, d), tr: outset_r(s.tr, c1, d), br: outset_r(s.br, c2, d), bl: outset_r(s.bl, c3, d),
+        tlv: outset_r(down_of(s.tl, s.tlv), c0, d), trv: outset_r(down_of(s.tr, s.trv), c1, d), brv: outset_r(down_of(s.br, s.brv), c2, d), blv: outset_r(down_of(s.bl, s.blv), c3, d),
+        tlk: s.tlk, trk: s.trk, brk: s.brk, blk: s.blk };
+}
+fn outset_r(r: f64, cover: f64, d: f64) -> f64 {
+    if r <= 0.0 { return 0.0; }
+    if r > d || cover > 1.0 { return r + d; }
+    let q = 1.0 - r / d;
+    return r + d * (1.0 - q * q * q * (1.0 - cover * cover * cover));
 }
 fn corner(dx: f64, dy: f64, r: f64) -> f64 {
     let d = sqrt(dx * dx + dy * dy);
@@ -248,10 +339,11 @@ fn corner(dx: f64, dy: f64, r: f64) -> f64 {
 }
 fn shape_cov(s: const Shape&, x: f64, y: f64) -> f64 {
     if x < s.x0 - 0.5 || y < s.y0 - 0.5 || x > s.x1 + 0.5 || y > s.y1 + 0.5 { return 0.0; }
-    if s.tl > 0.0 && x < s.x0 + s.tl && y < s.y0 + s.tl { return corner(s.x0 + s.tl - x, s.y0 + s.tl - y, s.tl); }
-    if s.tr > 0.0 && x > s.x1 - s.tr && y < s.y0 + s.tr { return corner(x - s.x1 + s.tr, s.y0 + s.tr - y, s.tr); }
-    if s.br > 0.0 && x > s.x1 - s.br && y > s.y1 - s.br { return corner(x - s.x1 + s.br, y - s.y1 + s.br, s.br); }
-    if s.bl > 0.0 && x < s.x0 + s.bl && y > s.y1 - s.bl { return corner(s.x0 + s.bl - x, y - s.y1 + s.bl, s.bl); }
+    let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv); let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
+    if s.tl > 0.0 && x < s.x0 + s.tl && y < s.y0 + lv { return corner_cov(s.x0 + s.tl - x, s.y0 + lv - y, s.tl, lv, s.tlk); }
+    if s.tr > 0.0 && x > s.x1 - s.tr && y < s.y0 + rv { return corner_cov(x - s.x1 + s.tr, s.y0 + rv - y, s.tr, rv, s.trk); }
+    if s.br > 0.0 && x > s.x1 - s.br && y > s.y1 - bv { return corner_cov(x - s.x1 + s.br, y - s.y1 + bv, s.br, bv, s.brk); }
+    if s.bl > 0.0 && x < s.x0 + s.bl && y > s.y1 - kv { return corner_cov(s.x0 + s.bl - x, y - s.y1 + kv, s.bl, kv, s.blk); }
     if x < s.x0 || y < s.y0 || x >= s.x1 || y >= s.y1 { return 0.0; }
     return 1.0;
 }
@@ -262,8 +354,8 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
     let y0 = max(es.cy0, floor(s.y0) as! i64);
     let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
     let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
-    let square = s.tl <= 0.0 && s.tr <= 0.0 && s.br <= 0.0 && s.bl <= 0.0;
-    if square && a >= 1.0 && !es.in_layer {
+    let square = !is_round(s);
+    if square && a >= 1.0 && !es.in_layer && !es.cm_on {
         let r = ((color >> 24) & 255) as! u8;
         let g = ((color >> 16) & 255) as! u8;
         let b = ((color >> 8) & 255) as! u8;
@@ -304,116 +396,6 @@ fn fill_rect(es: Es&, x0: f64, y0: f64, x1: f64, y1: f64, color: i64, alpha: f64
 fn fill_circle(es: Es&, cx: f64, cy: f64, r: f64, color: i64, alpha: f64) {
     let s = Shape { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, tl: r, tr: r, br: r, bl: r };
     fill_shape(es, s, color, alpha);
-}
-
-// ---------------------------------------------------------------- gradients
-// Parse a linear-gradient function token into es.gstops; returns its angle
-// in radians (0 = up).
-fn gradient_parse(es: Es&, t: VTok, w: f64, h: f64) -> f64 {
-    let pi = 3.14159265358979;
-    var ang = pi;
-    es.gstops.clear();
-    let mark = es.vt.len;
-    css_tokens(es, t.lo, t.hi);
-    let end = es.vt.len;
-    var i = mark;
-    if i < end {
-        let f = es.vt[i];
-        if f.t == VT_DIM {
-            if str_unit(es, f, "deg") { ang = f.a * pi / 180.0; } else if str_unit(es, f, "turn") { ang = f.a * 2.0 * pi; } else if str_unit(es, f, "rad") { ang = f.a; }
-        }
-        else if f.t == VT_IDENT && str_eq_ascii(es, f.s, "to") {
-            var dx = 0.0;
-            var dy = 0.0;
-            i += 1;
-            while i < end && es.vt[i].t == VT_IDENT {
-                let k = es.vt[i].s;
-                if k == W_LEFT { dx = -1.0; } else if k == W_RIGHT { dx = 1.0; } else if k == W_TOP { dy = -1.0; } else if k == W_BOTTOM { dy = 1.0; }
-                i += 1;
-            }
-            if dx != 0.0 && dy != 0.0 { ang = m_atan2(dx * h, -dy * w); }
-            else if dx > 0.0 { ang = pi / 2.0; } else if dx < 0.0 { ang = 1.5 * pi; } else if dy < 0.0 { ang = 0.0; }
-        }
-    }
-    let len = abs_f(w * m_sin(ang)) + abs_f(h * m_cos(ang));
-    while i < end {
-        let k = es.vt[i];
-        if k.t == VT_IDENT || k.t == VT_HASH || k.t == VT_FUNC {
-            let c = css_color(es, k);
-            if c >= 0 { es.gstops.push(GStop { p: -1.0, c: c }); }
-        }
-        else if k.t == VT_DIM && es.gstops.len > 0 {
-            var p = 0.0;
-            if k.s == U_PCT { p = k.a / 100.0; } else if len > 0.0 { p = k.a / len; }
-            let l = es.gstops.len - 1;
-            if es.gstops[l].p >= 0.0 { let c = es.gstops[l].c; es.gstops.push(GStop { p: p, c: c }); } else { es.gstops[l].p = p; }
-        }
-        i += 1;
-    }
-    es.vt.resize(mark);
-    let n = es.gstops.len;
-    if n > 0 {
-        if es.gstops[0].p < 0.0 { es.gstops[0].p = 0.0; }
-        if es.gstops[n - 1].p < 0.0 { es.gstops[n - 1].p = 1.0; }
-        var j: i64 = 1;
-        while j < n {
-            if es.gstops[j].p >= 0.0 { j += 1; continue; }
-            var e = j;
-            while es.gstops[e].p < 0.0 { e += 1; }
-            let p0 = es.gstops[j - 1].p;
-            let p1 = es.gstops[e].p;
-            for q in j..e { es.gstops[q].p = p0 + (p1 - p0) * ((q - j + 1) as f64) / ((e - j + 1) as f64); }
-            j = e;
-        }
-    }
-    return ang;
-}
-fn str_unit(es: const Es&, t: VTok, u: const u8[:]) -> bool {
-    if t.hi - t.lo < u.len { return false; }
-    for c, i in u { if es.units[t.hi - u.len + i] != (c as u16) { return false; } }
-    return true;
-}
-fn gradient_at(es: const Es&, t: f64) -> i64 {
-    let n = es.gstops.len;
-    if t <= es.gstops[0].p { return es.gstops[0].c; }
-    for i in 1..n {
-        let b = es.gstops[i];
-        if t < b.p {
-            let a = es.gstops[i - 1];
-            let k = (t - a.p) / (b.p - a.p);
-            var out_: i64 = 0;
-            for s in 4 {
-                let sh = 24 - s * 8;
-                let x = ((a.c >> sh) & 255) as f64;
-                let y = ((b.c >> sh) & 255) as f64;
-                out_ = out_ * 256 + ((x + (y - x) * k + 0.5) as! i64);
-            }
-            return out_;
-        }
-    }
-    return es.gstops[n - 1].c;
-}
-fn fill_gradient(es: Es&, s: const Shape&, ang: f64, radial: bool, alpha: f64) {
-    if es.gstops.len == 0 { return; }
-    let w = s.x1 - s.x0;
-    let h = s.y1 - s.y0;
-    let dx = m_sin(ang);
-    let dy = -m_cos(ang);
-    let len = max(0.001, abs_f(w * dx) + abs_f(h * dy));
-    let cx = (s.x0 + s.x1) / 2.0;
-    let cy = (s.y0 + s.y1) / 2.0;
-    for y in max(es.cy0, floor(s.y0) as! i64)..min(es.cy1, ceil_f(s.y1) as! i64) {
-        for x in max(es.cx0, floor(s.x0) as! i64)..min(es.cx1, ceil_f(s.x1) as! i64) {
-            let px = (x as f64) + 0.5;
-            let py = (y as f64) + 0.5;
-            let cov = shape_cov(s, px, py);
-            if cov <= 0.0 { continue; }
-            var t = ((px - cx) * dx + (py - cy) * dy) / len + 0.5;
-            if radial { let ex = (px - cx) / (w * 0.7071); let ey = (py - cy) / (h * 0.7071); t = sqrt(ex * ex + ey * ey); }
-            let c = gradient_at(es, t);
-            blend(es, x, y, c, cov * alpha * ((c & 255) as f64) / 255.0);
-        }
-    }
 }
 
 // -------------------------------------------------------------------- text
@@ -465,13 +447,72 @@ fn draw_string(es: Es&, st: i64, s: i64, x: f64, y: f64, color: i64, alpha: f64)
 }
 
 // ------------------------------------------------------------------- boxes
-fn radius(es: Es&, st: i64, p: i64, w: f64, h: f64) -> f64 { return max(0.0, min(s_len(es, st, p, w), min(w, h) / 2.0)) * es.p_s; }
+// A corner's radii, across and down.
+fn radii(es: Es&, st: i64, p: i64, w: f64, h: f64) -> f64, f64 {
+    let v = sv(es, st, p);
+    if v.k != CV_STR { return max(0.0, s_len(es, st, p, w)) * es.p_s, max(0.0, s_len(es, st, p, h)) * es.p_s; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    var a = 0.0;
+    var b = 0.0;
+    if es.vt.len >= mark + 2 { a = css_calc_tok(es, es.vt[mark], s_fs(es, st), w); b = css_calc_tok(es, es.vt[mark + 1], s_fs(es, st), h); }
+    es.vt.resize(mark);
+    if a <= 0.0 || b <= 0.0 { return 0.0, 0.0; }
+    return a * es.p_s, b * es.p_s;
+}
+// A corner's curvature.
+fn curvature(es: Es&, st: i64, p: i64) -> f64 {
+    let v = sv(es, st, p);
+    if v.k != CV_STR && v.k != CV_KW { return 1.0; }
+    let s = intern(es, v.s);
+    if str_eq_ascii(es, s, "round") { return 1.0; }
+    if str_eq_ascii(es, s, "bevel") { return 0.0; }
+    if str_eq_ascii(es, s, "scoop") { return -1.0; }
+    if str_eq_ascii(es, s, "notch") { return -20.0; }
+    if str_eq_ascii(es, s, "square") { return 20.0; }
+    if str_eq_ascii(es, s, "squircle") { return 2.0; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    var k = 1.0;
+    if es.vt.len > mark && es.vt[mark].t == VT_FUNC && str_eq_ascii(es, es.vt[mark].s, "superellipse") {
+        let t = es.vt[mark];
+        let m = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        if es.vt.len > m {
+            let x = es.vt[m];
+            if x.t == VT_IDENT { k = 20.0; if es.units[x.lo] as i64 == '-' { k = -20.0; } }
+            else if x.t == VT_CHAR { k = -20.0; }
+            else { k = max(-20.0, min(20.0, css_calc_tok(es, x, 16.0, 0.0))); }
+        }
+    }
+    es.vt.resize(mark);
+    return k;
+}
 fn box_shape(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> Shape {
     let st = es.boxes[b].st;
-    return Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, y)), x1: r0(dev_x(es, x + w)), y1: r0(dev_y(es, y + h)),
-        tl: radius(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h), tr: radius(es, st, X_BORDER_TOP_RIGHT_RADIUS, w, h), br: radius(es, st, X_BORDER_BOTTOM_RIGHT_RADIUS, w, h), bl: radius(es, st, X_BORDER_BOTTOM_LEFT_RADIUS, w, h) };
+    var s = Shape { x0: r0(dev_x(es, x)), y0: r0(dev_y(es, y)), x1: r0(dev_x(es, x + w)), y1: r0(dev_y(es, y + h)) };
+    let a, av = radii(es, st, X_BORDER_TOP_LEFT_RADIUS, w, h);
+    let c, cv = radii(es, st, X_BORDER_TOP_RIGHT_RADIUS, w, h);
+    let d, dv = radii(es, st, X_BORDER_BOTTOM_RIGHT_RADIUS, w, h);
+    let e, ev = radii(es, st, X_BORDER_BOTTOM_LEFT_RADIUS, w, h);
+    if a + c + d + e <= 0.0 { return s; }
+    // all shrink until none overlap
+    let dw = w * es.p_s; let dh = h * es.p_s;
+    var f = 1.0;
+    if a + c > dw { f = min(f, dw / (a + c)); }
+    if d + e > dw { f = min(f, dw / (d + e)); }
+    if av + ev > dh { f = min(f, dh / (av + ev)); }
+    if cv + dv > dh { f = min(f, dh / (cv + dv)); }
+    s.tl = a * f; s.tr = c * f; s.br = d * f; s.bl = e * f;
+    s.tlv = av * f; s.trv = cv * f; s.brv = dv * f; s.blv = ev * f;
+    s.tlk = curvature(es, st, X_CORNER_TOP_LEFT_SHAPE); s.trk = curvature(es, st, X_CORNER_TOP_RIGHT_SHAPE);
+    s.brk = curvature(es, st, X_CORNER_BOTTOM_RIGHT_SHAPE); s.blk = curvature(es, st, X_CORNER_BOTTOM_LEFT_SHAPE);
+    return s;
 }
-fn draw_shadow(es: Es&, st: i64, s: const Shape&, alpha: f64) {
+// A box's shadows: those around it, or those inside its padding edge.
+fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     let v = sv(es, st, X_BOX_SHADOW);
     if v.k != CV_STR { return; }
     let mark = es.vt.len;
@@ -497,29 +538,37 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, alpha: f64) {
             i += 1;
         }
         i += 1;
-        if k < 2 || inset { continue; }
+        if k < 2 || inset != within { continue; }
         let z = es.p_s;
-        let o = Shape { x0: s.x0 + (l0 - l3) * z, y0: s.y0 + (l1 - l3) * z, x1: s.x1 + (l0 + l3) * z, y1: s.y1 + (l1 + l3) * z, tl: s.tl, tr: s.tr, br: s.br, bl: s.bl };
+        var spread = l3 * z;
+        if inset { spread = 0.0 - spread; }
+        var o = shape_outset(s, spread);
+        o.x0 += l0 * z; o.x1 += l0 * z; o.y0 += l1 * z; o.y1 += l1 * z;
         let blur = l2 * z;
-        let r = max(max(s.tl, s.tr), max(s.br, s.bl)) + l3 * z;
+        let r = max(max(max(o.tl, o.tr), max(o.br, o.bl)), max(max(down_of(o.tl, o.tlv), down_of(o.tr, o.trv)), max(down_of(o.br, o.brv), down_of(o.bl, o.blv))));
         let cx = (o.x0 + o.x1) / 2.0;
         let cy = (o.y0 + o.y1) / 2.0;
         let hw = (o.x1 - o.x0) / 2.0;
         let hh = (o.y1 - o.y0) / 2.0;
-        let a = ((color & 255) as f64) / 255.0 * alpha;
-        for y in max(es.cy0, floor(o.y0 - blur) as! i64)..min(es.cy1, ceil_f(o.y1 + blur) as! i64) {
-            for x in max(es.cx0, floor(o.x0 - blur) as! i64)..min(es.cx1, ceil_f(o.x1 + blur) as! i64) {
+        let a = ((color & 255) as f64) / 255.0;
+        if a <= 0.0 { continue; }
+        var rx0 = o.x0 - blur; var ry0 = o.y0 - blur; var rx1 = o.x1 + blur; var ry1 = o.y1 + blur;
+        if inset { rx0 = s.x0; ry0 = s.y0; rx1 = s.x1; ry1 = s.y1; }
+        for y in max(es.cy0, floor(ry0) as! i64)..min(es.cy1, ceil_f(ry1) as! i64) {
+            for x in max(es.cx0, floor(rx0) as! i64)..min(es.cx1, ceil_f(rx1) as! i64) {
                 let px = (x as f64) + 0.5;
                 let py = (y as f64) + 0.5;
-                let under = shape_cov(s, px, py);
+                var under = shape_cov(s, px, py);
+                if inset { under = 1.0 - under; }
                 if under >= 1.0 { continue; }
                 // signed distance to the rounded shadow rectangle
                 let ex = abs_f(px - cx) - hw + r;
                 let ey = abs_f(py - cy) - hh + r;
                 let d = sqrt(max(ex, 0.0) * max(ex, 0.0) + max(ey, 0.0) * max(ey, 0.0)) + min(max(ex, ey), 0.0) - r;
                 var cov = 0.0;
-                if blur <= 0.0 { cov = max(0.0, min(1.0, 0.5 - d)); }
+                if blur <= 0.0 { cov = 0.0; if o.x1 > o.x0 && o.y1 > o.y0 { cov = shape_cov(o, px, py); } }
                 else { let t = max(0.0, min(1.0, 0.5 - d / (blur * 2.0))); cov = t * t * (3.0 - 2.0 * t); }
+                if inset { cov = 1.0 - cov; }
                 blend(es, x, y, color, a * cov * (1.0 - under));
             }
         }
@@ -558,27 +607,9 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     let st = q.st;
     if w <= 0.0 && h <= 0.0 { return; }
     let s = box_shape(es, b, x, y, w, h);
-    draw_shadow(es, st, s, q.alpha);
-    if b != es.canvas_box {
-        fill_shape(es, s, s_color(es, st, X_BACKGROUND_COLOR), q.alpha);
-        let bi = sv(es, st, X_BACKGROUND_IMAGE);
-        if bi.k == CV_STR {
-            let mark = es.vt.len;
-            let z = es.strs[bi.s];
-            css_tokens(es, z.start, z.start + z.len);
-            let end = es.vt.len;
-            var i = end - 1;
-            while i >= mark {
-                let t = es.vt[i];
-                if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "linear-gradient") || str_eq_ascii(es, t.s, "radial-gradient")) {
-                    let ang = gradient_parse(es, t, w, h);
-                    fill_gradient(es, s, ang, str_eq_ascii(es, t.s, "radial-gradient"), q.alpha);
-                }
-                i -= 1;
-            }
-            es.vt.resize(mark);
-        }
-    }
+    draw_shadow(es, st, s, false);
+    if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
+    if sv(es, st, X_BOX_SHADOW).k == CV_STR { let n = shape_inset(s, 0.0, r0(q.bt * es.p_s), r0(q.br * es.p_s), r0(q.bb * es.p_s), r0(q.bl * es.p_s)); draw_shadow(es, st, n, true); }
     // borders
     let bt = q.bt * es.p_s; let br = q.br * es.p_s; let bb = q.bb * es.p_s; let bl = q.bl * es.p_s;
     var dt = bt; var dr = br; var db = bb; var dl = bl;
@@ -589,23 +620,90 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
         let ct = s_color(es, st, X_BORDER_TOP_COLOR); let cr = s_color(es, st, X_BORDER_RIGHT_COLOR);
         let cb = s_color(es, st, X_BORDER_BOTTOM_COLOR); let cl = s_color(es, st, X_BORDER_LEFT_COLOR);
-        let round = s.tl > 0.0 || s.tr > 0.0 || s.br > 0.0 || s.bl > 0.0;
-        if round {
-            let i = Shape { x0: s.x0 + dl, y0: s.y0 + dt, x1: s.x1 - dr, y1: s.y1 - db, tl: max(0.0, s.tl - max(dl, dt)), tr: max(0.0, s.tr - max(dr, dt)), br: max(0.0, s.br - max(dr, db)), bl: max(0.0, s.bl - max(dl, db)) };
-            var c = ct;
-            if dt <= 0.0 { c = cb; if db <= 0.0 { c = cl; if dl <= 0.0 { c = cr; } } }
-            fill_ring(es, s, i, c, q.alpha);
-        } else {
-            if dt > 0.0 { draw_side(es, s.x0, s.y0, s.x1, s.y0 + dt, s_kw(es, st, X_BORDER_TOP_STYLE), ct, q.alpha, true); }
-            if db > 0.0 { draw_side(es, s.x0, s.y1 - db, s.x1, s.y1, s_kw(es, st, X_BORDER_BOTTOM_STYLE), cb, q.alpha, true); }
-            if dl > 0.0 { draw_side(es, s.x0, s.y0 + dt, s.x0 + dl, s.y1 - db, s_kw(es, st, X_BORDER_LEFT_STYLE), cl, q.alpha, false); }
-            if dr > 0.0 { draw_side(es, s.x1 - dr, s.y0 + dt, s.x1, s.y1 - db, s_kw(es, st, X_BORDER_RIGHT_STYLE), cr, q.alpha, false); }
+        let kt = s_kw(es, st, X_BORDER_TOP_STYLE); let kr = s_kw(es, st, X_BORDER_RIGHT_STYLE); let kb = s_kw(es, st, X_BORDER_BOTTOM_STYLE); let kl = s_kw(es, st, X_BORDER_LEFT_STYLE);
+        let gaps = kt == W_DASHED || kt == W_DOTTED || kr == W_DASHED || kr == W_DOTTED || kb == W_DASHED || kb == W_DOTTED || kl == W_DASHED || kl == W_DOTTED;
+        var same = kt == W_SOLID && kr == W_SOLID && kb == W_SOLID && kl == W_SOLID && ct == cr && ct == cb && ct == cl;
+        if dt <= 0.0 || dr <= 0.0 || db <= 0.0 || dl <= 0.0 { same = false; }
+        if is_round(s) || (!gaps && !same) { draw_ring(es, st, s, dt, dr, db, dl); }
+        else {
+            if dt > 0.0 { draw_side(es, s.x0, s.y0, s.x1, s.y0 + dt, kt, ct, 1.0, true); }
+            if db > 0.0 { draw_side(es, s.x0, s.y1 - db, s.x1, s.y1, kb, cb, 1.0, true); }
+            if dl > 0.0 { draw_side(es, s.x0, s.y0 + dt, s.x0 + dl, s.y1 - db, kl, cl, 1.0, false); }
+            if dr > 0.0 { draw_side(es, s.x1 - dr, s.y0 + dt, s.x1, s.y1 - db, kr, cr, 1.0, false); }
         }
     }
     let ow = s_px(es, st, X_OUTLINE_WIDTH) * es.p_s;
     if ow > 0.0 && s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
-        let o = Shape { x0: s.x0 - ow, y0: s.y0 - ow, x1: s.x1 + ow, y1: s.y1 + ow, tl: s.tl, tr: s.tr, br: s.br, bl: s.bl };
-        fill_ring(es, o, s, s_color(es, st, X_OUTLINE_COLOR), q.alpha);
+        let off = s_px(es, st, X_OUTLINE_OFFSET) * es.p_s;
+        let i = shape_outset(s, max(off, 0.0 - min(s.x1 - s.x0, s.y1 - s.y0) / 2.0));
+        let o = shape_outset(i, ow);
+        fill_ring(es, o, i, s_color(es, st, X_OUTLINE_COLOR), 1.0);
+    }
+}
+// A darker colour, for the shaded sides of borders.
+fn darker(c: i64) -> i64 {
+    let r = ((c >> 24) & 255) as f64; let g = ((c >> 16) & 255) as f64; let b = ((c >> 8) & 255) as f64;
+    if r >= 255.0 && g >= 255.0 && b >= 255.0 { return 0xABABAB00 | (c & 255); }
+    let v = max(r, max(g, b)) / 255.0;
+    if v <= 0.0 { return c; }
+    let k = max(0.0, (v - 0.33) / v);
+    return (clamp8(r * k) << 24) | (clamp8(g * k) << 16) | (clamp8(b * k) << 8) | (c & 255);
+}
+// The colour of side i (0 top, 1 right...) of a border, at a depth of 0 (out)
+// to 1 (in). 0 where there is none.
+fn side_color(es: const Es&, st: i64, i: i64, depth: f64) -> i64 {
+    let c = s_color(es, st, X_BORDER_TOP_COLOR + i);
+    let k = s_kw(es, st, X_BORDER_TOP_STYLE + i);
+    if k == W_SOLID { return c; }
+    if k == W_NONE || k == W_HIDDEN { return 0; }
+    if k == W_DOUBLE { if depth > 0.34 && depth < 0.66 { return 0; } return c; }
+    let lit = i == 1 || i == 2;
+    if str_eq_ascii(es, k, "inset") { if lit { return c; } return darker(c); }
+    if str_eq_ascii(es, k, "outset") { if lit { return darker(c); } return c; }
+    if str_eq_ascii(es, k, "groove") { if lit == (depth < 0.5) { return c; } return darker(c); }
+    if str_eq_ascii(es, k, "ridge") { if lit == (depth < 0.5) { return darker(c); } return c; }
+    return c;
+}
+// A border whose sides differ or whose corners aren't square.
+fn draw_ring(es: Es&, st: i64, o: const Shape&, t: f64, r: f64, b: f64, l: f64) {
+    let i = shape_inset(o, 0.0, t, r, b, l);
+    let c0 = s_color(es, st, X_BORDER_TOP_COLOR); let k0 = s_kw(es, st, X_BORDER_TOP_STYLE);
+    var one = k0 == W_SOLID;
+    for j in 1..4 { if s_color(es, st, X_BORDER_TOP_COLOR + j) != c0 || s_kw(es, st, X_BORDER_TOP_STYLE + j) != W_SOLID { one = false; } }
+    if one { fill_ring(es, o, i, c0, 1.0); return; }
+    let empty = i.x1 <= i.x0 || i.y1 <= i.y0;
+    for y in max(es.cy0, floor(o.y0) as! i64)..min(es.cy1, ceil_f(o.y1) as! i64) {
+        for x in max(es.cx0, floor(o.x0) as! i64)..min(es.cx1, ceil_f(o.x1) as! i64) {
+            let px = (x as f64) + 0.5;
+            let py = (y as f64) + 0.5;
+            var cov = shape_cov(o, px, py);
+            if cov > 0.0 && !empty { cov -= shape_cov(i, px, py); }
+            if cov <= 0.0 { continue; }
+            // the two sides it is the nearest to
+            var d0 = 1.0e9; var d1 = 1.0e9; var s0: i64 = -1; var s1: i64 = -1; var w0 = 1.0; var w1 = 1.0;
+            for j in 4 {
+                var w = t; var d = py - o.y0;
+                if j == 1 { w = r; d = o.x1 - px; } else if j == 2 { w = b; d = o.y1 - py; } else if j == 3 { w = l; d = px - o.x0; }
+                if w <= 0.0 { continue; }
+                d = d / w;
+                if d < d0 { d1 = d0; s1 = s0; w1 = w0; d0 = d; s0 = j; w0 = w; }
+                else if d < d1 { d1 = d; s1 = j; w1 = w; }
+            }
+            if s0 < 0 { continue; }
+            let a = side_color(es, st, s0, max(d0, 0.0));
+            var mix = 1.0;
+            if s1 >= 0 && (s0 % 2) != (s1 % 2) { mix = min(1.0, 0.5 + (d1 - d0) / sqrt(1.0 / (w0 * w0) + 1.0 / (w1 * w1))); }
+            if mix >= 1.0 { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
+            let c = side_color(es, st, s1, max(d1, 0.0));
+            if a == c { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
+            let ka = cov * mix * ((a & 255) as f64) / 255.0;
+            let kc = cov * (1.0 - mix) * ((c & 255) as f64) / 255.0;
+            let sum = ka + kc;
+            if sum <= 0.0 { continue; }
+            var q: i64 = 0;
+            for n in 3 { let sh = 24 - n * 8; let va = ((a >> sh) & 255) as f64; let vc = ((c >> sh) & 255) as f64; q = q * 256 + clamp8((va * ka + vc * kc) / sum); }
+            blend(es, x, y, q * 256 + 255, sum);
+        }
     }
 }
 const INK: i64 = 0x000000FF;
@@ -627,20 +725,20 @@ fn draw_control(es: Es&, b: i64) {
         var r = 2.5 * es.p_s;
         if q.ctl == CT_RADIO { r = (s0.x1 - s0.x0) / 2.0; }
         let s = Shape { x0: s0.x0, y0: s0.y0, x1: s0.x1, y1: s0.y1, tl: r, tr: r, br: r, bl: r };
-        if node_disabled(es, n) { fill_shape(es, s, 0xD3D3D3FF, q.alpha); return; }
+        if node_disabled(es, n) { fill_shape(es, s, 0xD3D3D3FF, 1.0); return; }
         if !on {
-            fill_shape(es, s, GREY, q.alpha);
+            fill_shape(es, s, GREY, 1.0);
             let i = Shape { x0: s.x0 + 1.0, y0: s.y0 + 1.0, x1: s.x1 - 1.0, y1: s.y1 - 1.0, tl: max(0.0, r - 1.0), tr: max(0.0, r - 1.0), br: max(0.0, r - 1.0), bl: max(0.0, r - 1.0) };
-            fill_shape(es, i, WHITE, q.alpha);
+            fill_shape(es, i, WHITE, 1.0);
             return;
         }
-        fill_shape(es, s, BLUE, q.alpha);
+        fill_shape(es, s, BLUE, 1.0);
         let d = s.x1 - s.x0;
         if q.ctl == CT_RADIO {
             let cx = (s.x0 + s.x1) / 2.0;
             let cy = (s.y0 + s.y1) / 2.0;
-            fill_circle(es, cx, cy, d / 2.0 - 1.0, WHITE, q.alpha);
-            fill_circle(es, cx, cy, d / 2.0 - 3.0, BLUE, q.alpha);
+            fill_circle(es, cx, cy, d / 2.0 - 1.0, WHITE, 1.0);
+            fill_circle(es, cx, cy, d / 2.0 - 3.0, BLUE, 1.0);
         } else {
             // a tick, as dots along two strokes
             for k in 24 {
@@ -648,7 +746,7 @@ fn draw_control(es: Es&, b: i64) {
                 var px = 0.22 + t * 0.6;
                 var py = 0.52 + (px - 0.22) * 1.0;
                 if px > 0.42 { py = 0.72 - (px - 0.42) * 1.15; }
-                fill_circle(es, s.x0 + px * d, s.y0 + py * d, d * 0.075, WHITE, q.alpha);
+                fill_circle(es, s.x0 + px * d, s.y0 + py * d, d * 0.075, WHITE, 1.0);
             }
         }
         return;
@@ -663,7 +761,7 @@ fn draw_control(es: Es&, b: i64) {
             v = str_from_tail(es, u0);
         }
         set_clip(es, q.iclip);
-        if q.ctl == CT_TEXT { draw_string(es, st, v, x, q.ay + q.b0, c, q.alpha); return; }
+        if q.ctl == CT_TEXT { draw_string(es, st, v, x, q.ay + q.b0, c, 1.0); return; }
         let face = style_face(es, st);
         let fs = s_fs(es, st);
         let lh = line_height(es, st);
@@ -683,7 +781,7 @@ fn draw_control(es: Es&, b: i64) {
             }
             var next = e + 1;
             if e < z.len && es.ltext[lo + e] != 10 { if brk > s { e = brk; } next = e; }
-            draw_text(es, st, lo + s, e - s, x, y, c, q.alpha, 0.0);
+            draw_text(es, st, lo + s, e - s, x, y, c, 1.0, 0.0);
             y += lh;
             if next <= s { break; }
             s = next;
@@ -693,22 +791,22 @@ fn draw_control(es: Es&, b: i64) {
     }
     if q.ctl == CT_SELECT {
         let o = select_shown(es, n);
-        if o >= 0 { let t = option_text(es, o); draw_string(es, st, t, x, q.ay + q.b0, color, q.alpha); }
+        if o >= 0 { let t = option_text(es, o); draw_string(es, st, t, x, q.ay + q.b0, color, 1.0); }
         let cx = dev_x(es, q.ax + q.w - 10.0);
         let cy = dev_y(es, q.ay + q.h / 2.0);
-        for k in 4 { let t = (k as f64) * es.p_s; fill_rect(es, cx - 4.0 * es.p_s + t, cy - 2.0 * es.p_s + t, cx + 4.0 * es.p_s - t, cy - 1.0 * es.p_s + t, color, q.alpha); }
+        for k in 4 { let t = (k as f64) * es.p_s; fill_rect(es, cx - 4.0 * es.p_s + t, cy - 2.0 * es.p_s + t, cx + 4.0 * es.p_s - t, cy - 1.0 * es.p_s + t, color, 1.0); }
         return;
     }
     if q.ctl == CT_BUTTON {
         let t = button_label(es, n);
         let tw = text_advance(es, st, t);
-        draw_string(es, st, t, x + max(0.0, (w - tw) / 2.0), q.ay + q.b0, color, q.alpha);
+        draw_string(es, st, t, x + max(0.0, (w - tw) / 2.0), q.ay + q.b0, color, 1.0);
         return;
     }
-    if q.ctl == CT_FILE { draw_string(es, st, atom(es, "Choose File  No file chosen"), x, q.ay + q.b0, color, q.alpha); return; }
+    if q.ctl == CT_FILE { draw_string(es, st, atom(es, "Choose File  No file chosen"), x, q.ay + q.b0, color, 1.0); return; }
     if q.ctl == CT_PROGRESS {
         let s = box_shape(es, b, q.ax, q.ay, q.w, q.h);
-        fill_rect(es, s.x0, s.y0, s.x1, s.y1, 0xEFEFEFFF, q.alpha);
+        fill_rect(es, s.x0, s.y0, s.x1, s.y1, 0xEFEFEFFF, 1.0);
         let v = attr_get(es, n, A_VALUE_ATTR);
         if v >= 0 {
             let z = es.strs[v];
@@ -716,14 +814,14 @@ fn draw_control(es: Es&, b: i64) {
             let ma = attr_get(es, n, atom(es, "max"));
             if ma >= 0 { let y = es.strs[ma]; mx = units_to_num(es.units[y.start..y.start + y.len]); }
             let f = max(0.0, min(1.0, units_to_num(es.units[z.start..z.start + z.len]) / mx));
-            if f == f { fill_rect(es, s.x0, s.y0, s.x0 + (s.x1 - s.x0) * f, s.y1, BLUE, q.alpha); }
+            if f == f { fill_rect(es, s.x0, s.y0, s.x0 + (s.x1 - s.x0) * f, s.y1, BLUE, 1.0); }
         }
         return;
     }
     if q.ctl == CT_RANGE {
         let cy = q.ay + q.h / 2.0;
-        fill_rect(es, dev_x(es, q.ax), dev_y(es, cy - 2.0), dev_x(es, q.ax + q.w), dev_y(es, cy + 2.0), 0xCFCFCFFF, q.alpha);
-        fill_circle(es, dev_x(es, q.ax + q.w / 2.0), dev_y(es, cy), 8.0 * es.p_s, BLUE, q.alpha);
+        fill_rect(es, dev_x(es, q.ax), dev_y(es, cy - 2.0), dev_x(es, q.ax + q.w), dev_y(es, cy + 2.0), 0xCFCFCFFF, 1.0);
+        fill_circle(es, dev_x(es, q.ax + q.w / 2.0), dev_y(es, cy), 8.0 * es.p_s, BLUE, 1.0);
     }
 }
 fn draw_marker(es: Es&, b: i64) {
@@ -744,15 +842,15 @@ fn draw_marker(es: Es&, b: i64) {
         let r = fs * 0.17 * es.p_s;
         let cx = dev_x(es, q.ax - fs * 0.68);
         let cy = dev_y(es, y - fs * 0.32);
-        if sq { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, q.alpha); return; }
-        if dot { fill_circle(es, cx, cy, r, color, q.alpha); return; }
+        if sq { fill_rect(es, cx - r, cy - r, cx + r, cy + r, color, 1.0); return; }
+        if dot { fill_circle(es, cx, cy, r, color, 1.0); return; }
         let o = Shape { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, tl: r, tr: r, br: r, bl: r };
         let i = Shape { x0: cx - r + 1.0, y0: cy - r + 1.0, x1: cx + r - 1.0, y1: cy + r - 1.0, tl: r - 1.0, tr: r - 1.0, br: r - 1.0, bl: r - 1.0 };
-        fill_ring(es, o, i, color, q.alpha);
+        fill_ring(es, o, i, color, 1.0);
         return;
     }
     let w = text_advance(es, st, q.marker);
-    draw_string(es, st, q.marker, q.ax - w - fs * 0.45, y, color, q.alpha);
+    draw_string(es, st, q.marker, q.ax - w - fs * 0.45, y, color, 1.0);
 }
 // Lines through and under a text fragment, from the decorating ancestors.
 fn draw_lines(es: Es&, f: Frag, x: f64) {
@@ -771,7 +869,7 @@ fn draw_lines(es: Es&, f: Frag, x: f64) {
                 let yd = r0(dev_y(es, y));
                 var c = s_color(es, q.st, X_TEXT_DECORATION_COLOR);
                 if c == 0 { c = s_color_own(es, q.st); }
-                fill_rect(es, dev_x(es, x), yd, dev_x(es, x + f.w), yd + t, c, q.alpha);
+                fill_rect(es, dev_x(es, x), yd, dev_x(es, x + f.w), yd + t, c, 1.0);
             }
         }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
@@ -792,7 +890,7 @@ fn paint_item(es: Es&, d: DItem) {
         if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, false, false); return; }
         if f.n == 0 { return; }
         // justified spaces and letters carry their own widths
-        draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), q.alpha, 0.0);
+        draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);
         draw_lines(es, f, x);
         return;
     }
@@ -803,7 +901,11 @@ fn paint_item(es: Es&, d: DItem) {
     draw_decor(es, d.box, q.ax, q.ay, q.w, q.h, false, false);
     if q.kind == BX_REPL {
         let shown = es.node_img.get(q.node);
-        if shown { draw_image(es, d.box, shown); } else { draw_control(es, d.box); }
+        let drawing = es.node_svg.get(q.node);
+        if shown { draw_image(es, d.box, shown); }
+        else if drawing { draw_drawing(es, d.box, drawing); }
+        else if es.nodes[q.node].ns == 1 { svg_box_draw(es, d.box); }
+        else { draw_control(es, d.box); }
     }
     if q.marker >= 0 { draw_marker(es, d.box); }
 }
@@ -813,7 +915,9 @@ fn draw_image(es: Es&, b: i64, img: i64) {
     let m = es.imgs[img];
     let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
     if cw <= 0.0 || ch <= 0.0 || m.w < 1 || m.h < 1 { return; }
-    let shape = box_shape(es, b, q.ax + q.bl + q.pl, q.ay + q.bt + q.pt, cw, ch);
+    let z = es.p_s;
+    let outer = box_shape(es, b, q.ax, q.ay, q.w, q.h);
+    let shape = shape_inset(outer, 0.0, r0((q.bt + q.pt) * z), r0((q.br + q.pr) * z), r0((q.bb + q.pb) * z), r0((q.bl + q.pl) * z));
     var iw = m.w as f64; var ih = m.h as f64;
     let fit = s_kw(es, q.st, X_OBJECT_FIT);
     if fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN {
@@ -823,7 +927,33 @@ fn draw_image(es: Es&, b: i64, img: i64) {
         iw = iw * k; ih = ih * k;
     } else if fit != W_NONE { iw = cw; ih = ch; }
     let ox = q.ax + q.bl + q.pl + (cw - iw) / 2.0; let oy = q.ay + q.bt + q.pt + (ch - ih) / 2.0;
-    draw_pixels(es, m, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), q.alpha);
+    draw_pixels(es, m, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0);
+}
+// Draw an SVG image in a replaced element's content box.
+fn draw_drawing(es: Es&, b: i64, n: i64) {
+    let q = es.boxes[b];
+    let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
+    if cw <= 0.0 || ch <= 0.0 { return; }
+    let iw, ih, r = svg_size(es, n);
+    var w = iw; var h = ih;
+    if w <= 0.0 { w = 300.0; if r > 0.0 && h > 0.0 { w = h * r; } }
+    if h <= 0.0 { h = 150.0; if r > 0.0 { h = w / r; } }
+    var tw = cw; var th = ch;
+    let fit = s_kw(es, q.st, X_OBJECT_FIT);
+    if fit == W_NONE { tw = w; th = h; }
+    else if r > 0.0 && (fit == W_CONTAIN || fit == W_COVER || fit == W_SCALE_DOWN) {
+        var k = min(cw / w, ch / h);
+        if fit == W_COVER { k = max(cw / w, ch / h); }
+        if fit == W_SCALE_DOWN { k = min(k, 1.0); }
+        tw = w * k; th = h * k;
+    }
+    let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);
+    if pw > 4000 || ph > 4000 { return; }
+    set_clip(es, q.iclip);
+    let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
+    svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s);
+    es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
+    layer_onto(es, r0(dev_x(es, q.ax + q.bl + q.pl + (cw - tw) / 2.0)) as! i64, r0(dev_y(es, q.ay + q.bt + q.pt + (ch - th) / 2.0)) as! i64, pw, ph, 1.0, 0);
 }
 // Draw image m stretched over device pixels (x0, y0)..(x1, y1), inside a shape.
 fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
@@ -831,7 +961,7 @@ fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, 
     let kx = (m.w as f64) / (x1 - x0); let ky = (m.h as f64) / (y1 - y0);
     let px0 = max(es.cx0, floor(max(shape.x0, x0)) as! i64); let py0 = max(es.cy0, floor(max(shape.y0, y0)) as! i64);
     let px1 = min(es.cx1, ceil_f(min(shape.x1, x1)) as! i64); let py1 = min(es.cy1, ceil_f(min(shape.y1, y1)) as! i64);
-    let round = shape.tl > 0.0 || shape.tr > 0.0 || shape.br > 0.0 || shape.bl > 0.0;
+    let round = is_round(shape);
     for y in py0..py1 { for x in px0..px1 {
         // the source pixels under this one: an average when shrinking, the
         // four nearest when growing
@@ -872,23 +1002,20 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
     while i < hi {
         let d = es.dl[i];
         if d.k == 3 { paint_group(es, d.box, i + 1, d.f); i = d.f; continue; }
+        if d.k == 4 { paint_effects(es, d.box, i + 1, d.f); i = d.f; continue; }
         paint_item(es, d);
         i += 1;
     }
 }
-// Paint items lo..hi, the contents of the transformed box b: upright into a
-// layer of their own, which is then drawn through the box's matrix.
-recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
-    let ti = es.boxes[b].tf;
-    if ti < 0 { return; }
-    let t = es.tforms[ti];
-    let det = t.a * t.d - t.b * t.c;
-    if abs_f(det) < 0.000001 { return; }
+// What items lo..hi of the display list cover, in the coordinates of
+// transform ti.
+fn items_bounds(es: Es&, lo: i64, hi: i64, ti: i64) -> f64, f64, f64, f64 {
     // what the items cover, in their own coordinates
     var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
     for i in lo..hi {
         let d = es.dl[i];
         if d.k == 3 { continue; }
+        if d.k == 4 && sv(es, es.boxes[d.box].st, X_FILTER).k != CV_STR { continue; }
         var q = es.boxes[d.box];
         var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
         if d.k == 2 { let f = es.frags[d.f]; q = es.boxes[f.box]; r = Rect { x: q.ax + f.x, y: q.ay + f.y, w: f.w, h: f.h }; }
@@ -903,9 +1030,20 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             k = up;
         }
         var edge = 4.0;
-        if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE { edge = 60.0; }
+        if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR || d.k == 4 { edge = 150.0; }
         x0 = min(x0, r.x - edge); y0 = min(y0, r.y - edge); x1 = max(x1, r.x + r.w + edge); y1 = max(y1, r.y + r.h + edge);
     }
+    return x0, y0, x1, y1;
+}
+// Paint items lo..hi, the contents of the transformed box b: upright into a
+// layer of their own, which is then drawn through the box's matrix.
+recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
+    let ti = es.boxes[b].tf;
+    if ti < 0 { return; }
+    let t = es.tforms[ti];
+    let det = t.a * t.d - t.b * t.c;
+    if abs_f(det) < 0.000001 { return; }
+    var x0, y0, x1, y1 = items_bounds(es, lo, hi, ti);
     // of that, what can be seen: the target's corners brought inside
     set_clip(es, t.clip);
     let kx0 = es.cx0; let ky0 = es.cy0; let kx1 = es.cx1; let ky1 = es.cy1;
@@ -936,6 +1074,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     es.la.clear();
     es.la.resize(w * h, 0);
     es.in_layer = true;
+    es.cm_for = -1;
     es.p_x = x0; es.p_y = y0; es.p_s = k; es.pw = w; es.ph = h;
     paint_range(es, lo, hi);
     es.lay.clear();
@@ -952,8 +1091,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     es.la.append(es.la_held[la_held..]);
     es.la_held.resize(la_held);
     es.in_layer = was;
+    es.cm_for = -1;
+    es.cm_on = false;
     es.p_x = pdx; es.p_y = pdy; es.p_s = ps; es.pw = pw; es.ph = ph;
-    es.cx0 = kx0; es.cy0 = ky0; es.cx1 = kx1; es.cy1 = ky1;
+    set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
     es.tforms[ti].parent = -1;
     let o = tf_bounds(es, ti, x0, y0, x1 - x0, y1 - y0);
@@ -996,12 +1137,13 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.canvas_box = -1;
     if es.root_box >= 0 {
         var c = es.root_box;
-        if (s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR) & 255) == 0 {
+        if (s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR) & 255) == 0 && sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k != CV_STR {
             // the body's background covers the canvas
             var k = es.boxes[c].first;
             while k >= 0 { let n = es.boxes[k].node; if n >= 0 && es.nodes[n].name == A_BODY { c = k; } k = es.boxes[k].next; }
         }
         let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
+        if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
         if (col & 255) > 0 {
             es.canvas_box = c;
             let a = ((col & 255) as f64) / 255.0;
@@ -1014,6 +1156,13 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
     for i in w * h { es.fb.push(r); es.fb.push(g); es.fb.push(b); }
+    es.cm_for = -1;
+    if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
+        set_clip(es, 0);
+        let q = es.boxes[es.root_box];
+        let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
+        draw_layers(es, es.canvas_box, es.root_box, all, Rect { x: q.ax, y: q.ay, w: q.w, h: q.h }, true);
+    }
     paint_range(es, 0, es.dl.len);
 }
 

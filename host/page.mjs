@@ -186,6 +186,7 @@ export class Page {
     await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
       try {
         await this.#drawFrames(c);
+        await c.imagesLoaded();
         const { data } = await c.call('Page.captureScreenshot', { format: 'png' });
         await frame.hook('frameImage', { key: c.key, data });
       } catch {}
@@ -326,6 +327,7 @@ export class Page {
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
       case 'Page.captureScreenshot': {
         await this.#drawFrames(this.main);
+        await this.main.imagesLoaded();
         return this.main.call(method, p);
       }
       case 'Performance.getMetrics': return { metrics: [] };

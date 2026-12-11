@@ -273,7 +273,7 @@ struct Realm {
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
-struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0 }
+struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool }
 struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64 }
 struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0 }
@@ -358,7 +358,12 @@ struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = fal
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
-struct Clip { x0: f64, y0: f64, x1: f64, y1: f64 }
+// r: the innermost rounded clip around here; box and up are a rounded one's
+// box and the rounded one around it.
+struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1 }
+// An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
+// either pixels or the root of an SVG.
+struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img { w: i64, h: i64, at: i64, room: i64 }
@@ -641,6 +646,14 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
+    cmask: u8[>..] = [],      // what the rounded clips let through
+    cm_on: bool = false, cm_for: i64 = -1,
+    any_blend: bool = false,
+    cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
+    pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
+    svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
+    node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
+    pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
     imgs: Img[>..] = [],
     ipix: u8[>..] = [],       // RGBA pixels of all of them

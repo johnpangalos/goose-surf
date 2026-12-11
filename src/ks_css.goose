@@ -39,9 +39,10 @@ const SH_PITEMS: i64 = 25; const SH_PCONTENT: i64 = 26; const SH_PSELF: i64 = 27
 const SH_MBLOCK: i64 = 29; const SH_PINLINE: i64 = 30; const SH_PBLOCK: i64 = 31; const SH_IINLINE: i64 = 32;
 const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 35; const SH_BINLINE: i64 = 36;
 const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_GRID: i64 = 41; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
-const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40";
+const SH_MASK: i64 = 42; const SH_CORNER: i64 = 43; const SH_BIMAGE: i64 = 44;
+const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 border-image 44";
 // Aliases: name and the longhand it stands for.
-const CSS_ALIASES = "word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style";
+const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style";
 
 // The user agent style sheet.
 fn ua_css(b: u8[>..]&) {
@@ -625,7 +626,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             let code = dict_or(es.css_short, name, 0);
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             // what layout knows nothing of is kept for getComputedStyle
-            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL {
+            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_MASK || code == SH_BIMAGE {
                 es.decls.push(CssDecl { prop: -4, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
             }
         }
@@ -638,6 +639,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
     let ty = es.css_types[id];
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
+    if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
     if ty == 's' {
         if id == X_ANIMATION_NAME && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
         if n == 1 && t.t == VT_IDENT {
@@ -780,7 +782,10 @@ fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     else if code == SH_FLEX { p0 = X_FLEX_GROW; n = 3; }
     else if code == SH_GAP { p0 = X_ROW_GAP; n = 2; }
     else if code == SH_FONT { css_push(es, X_FONT_FAMILY, v, imp); css_push(es, X_FONT_SIZE, v, imp); css_push(es, X_FONT_STYLE, v, imp); css_push(es, X_FONT_WEIGHT, v, imp); css_push(es, X_LINE_HEIGHT, v, imp); return; }
-    else if code == SH_BACKGROUND { css_push(es, X_BACKGROUND_COLOR, v, imp); css_push(es, X_BACKGROUND_IMAGE, v, imp); return; }
+    else if code == SH_BACKGROUND { css_push(es, X_BACKGROUND_COLOR, v, imp); for f in 7 { css_push(es, BG_PARTS[f], v, imp); } return; }
+    else if code == SH_MASK { for f in 8 { css_push(es, MASK_PARTS[f], v, imp); } return; }
+    else if code == SH_CORNER { p0 = X_CORNER_TOP_LEFT_SHAPE; n = 4; }
+    else if code == SH_BIMAGE { p0 = X_BORDER_IMAGE_SOURCE; n = 5; }
     else if code == SH_OUTLINE { p0 = X_OUTLINE_WIDTH; n = 3; }
     else if code == SH_LIST { css_push(es, X_LIST_STYLE_TYPE, v, imp); css_push(es, X_LIST_STYLE_POSITION, v, imp); return; }
     else if code == SH_DECO { css_push(es, X_TEXT_DECORATION_LINE, v, imp); return; }
@@ -861,6 +866,146 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
         else { css_push(es, prop, CVal { k: CV_STR, s: s }, imp); }
     }
 }
+// Which of n values of a four-sided property is side i's.
+fn css_side(i: i64, n: i64) -> i64 {
+    if i < n { return i; }
+    if i == 3 && n > 1 { return 1; }
+    return 0;
+}
+fn css_radii(es: Es&, prop: i64, h: i64, v: i64, imp: bool) {
+    let a = css_value(es, es.vt[h], 'l'); let b = css_value(es, es.vt[v], 'l');
+    if a.k == CV_NONE || b.k == CV_NONE || a.k == CV_KW || b.k == CV_KW || (a.k == CV_DIM && a.a < 0.0) || (b.k == CV_DIM && b.a < 0.0) { return; }
+    let u0 = es.units.len;
+    css_tok_text(es, es.vt[h]);
+    es.units.push(' ');
+    css_tok_text(es, es.vt[v]);
+    let s = str_from_tail(es, u0);
+    css_push(es, prop, CVal { k: CV_STR, s: s }, imp);
+}
+fn css_is_image(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_FUNC { return false; }
+    let q = es.strs[t.s];
+    if q.len > 9 && es.units[q.start + q.len - 8] as i64 == 'g' && es.units[q.start + q.len - 1] as i64 == 't' && es.units[q.start + q.len - 2] as i64 == 'n' { return true; }
+    return str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set") || str_eq_ascii(es, t.s, "image") || str_eq_ascii(es, t.s, "cross-fade") || str_eq_ascii(es, t.s, "element") || str_eq_ascii(es, t.s, "paint");
+}
+// What a token of a background or mask is: 0 image, 1 position, 2 size, 3 repeat,
+// 4 a box, 5 a clip, 6 attachment or composite, 7 mode, 8 colour, -1 nothing.
+fn css_layer_part(es: Es&, mask: bool, t: VTok) -> i64 {
+    if t.t == VT_IDENT {
+        let s = t.s;
+        if s == W_NONE { return 0; }
+        if s == W_LEFT || s == W_RIGHT || s == W_TOP || s == W_BOTTOM || s == W_CENTER { return 1; }
+        if str_eq_ascii(es, s, "repeat") || str_eq_ascii(es, s, "repeat-x") || str_eq_ascii(es, s, "repeat-y") || str_eq_ascii(es, s, "no-repeat") || str_eq_ascii(es, s, "space") || str_eq_ascii(es, s, "round") { return 3; }
+        if str_eq_ascii(es, s, "border-box") || str_eq_ascii(es, s, "padding-box") || str_eq_ascii(es, s, "content-box") { return 4; }
+        if mask {
+            if str_eq_ascii(es, s, "fill-box") || str_eq_ascii(es, s, "stroke-box") || str_eq_ascii(es, s, "view-box") { return 4; }
+            if str_eq_ascii(es, s, "no-clip") { return 5; }
+            if str_eq_ascii(es, s, "add") || str_eq_ascii(es, s, "subtract") || str_eq_ascii(es, s, "intersect") || str_eq_ascii(es, s, "exclude") { return 6; }
+            if str_eq_ascii(es, s, "alpha") || str_eq_ascii(es, s, "luminance") || str_eq_ascii(es, s, "match-source") { return 7; }
+            return -1;
+        }
+        if str_eq_ascii(es, s, "text") || str_eq_ascii(es, s, "border-area") { return 5; }
+        if str_eq_ascii(es, s, "scroll") || str_eq_ascii(es, s, "fixed") || str_eq_ascii(es, s, "local") { return 6; }
+    }
+    if css_is_image(es, t) { return 0; }
+    if css_value(es, t, 'l').k == CV_DIM || (t.t == VT_FUNC && css_is_math(es, t.s)) { return 1; }
+    if !mask && css_value(es, t, 'c').k != CV_NONE { return 8; }
+    return -1;
+}
+// The background and mask shorthands.
+const BG_PARTS: i64[7] = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUND_SIZE, X_BACKGROUND_REPEAT, X_BACKGROUND_ORIGIN, X_BACKGROUND_CLIP, X_BACKGROUND_ATTACHMENT];
+const MASK_PARTS: i64[8] = [X_MASK_IMAGE, X_MASK_POSITION, X_MASK_SIZE, X_MASK_REPEAT, X_MASK_ORIGIN, X_MASK_CLIP, X_MASK_COMPOSITE, X_MASK_MODE];
+fn css_layers(es: Es&, mask: bool, m: i64, n: i64, imp: bool) {
+    let end = m + n;
+    var col = CVal { k: CV_COLOR, s: 0 };
+    var got: i64[9] = [0; 9];
+    var last: i64 = -1;
+    var any = false;
+    for i in m..end {
+        let t = es.vt[i];
+        if t.t == VT_CHAR && t.s == ',' {
+            if got[8] > 0 || !any { return; }
+            got = [0; 9];
+            any = false;
+            last = -1;
+            continue;
+        }
+        any = true;
+        if t.t == VT_CHAR && t.s == '/' { if last != 1 || got[2] > 0 { return; } last = 20; continue; }
+        var p = css_layer_part(es, mask, t);
+        if last == 20 || (last == 2 && got[2] == 1) {
+            let size = p == 1 && t.t != VT_IDENT || t.t == VT_IDENT && (t.s == W_AUTO || (last == 20 && (str_eq_ascii(es, t.s, "cover") || str_eq_ascii(es, t.s, "contain"))));
+            if size { p = 2; } else if last == 20 { return; }
+        }
+        if p < 0 { return; }
+        if p == 1 && got[1] > 0 && last != 1 { return; }
+        if p == 3 && got[3] > 0 && last != 3 { return; }
+        if p == 8 { if got[8] > 0 { return; } col = css_value(es, t, 'c'); }
+        if p == 0 && got[0] > 0 { return; }
+        if p == 4 && got[4] > 0 { if got[5] > 0 { return; } p = 5; }
+        got[p] += 1;
+        if (p == 1 && got[1] > 4) || (p == 3 && got[3] > 2) || (p >= 4 && got[p] > 1) { return; }
+        es.vt[i].part = p;
+        last = p;
+    }
+    if !any { return; }
+    var parts: i64 = 7;
+    if mask { parts = 8; }
+    for f in parts {
+        let u0 = es.units.len;
+        var i = m;
+        var plain = true;
+        while i < end {
+            if i > m { units_ascii(es, ", "); }
+            var found = false;
+            var boxed: i64 = -1;
+            while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
+                let t = es.vt[i];
+                if t.part == f { if found { es.units.push(' '); } css_tok_text(es, t); found = true; }
+                if t.part == 4 { boxed = i; }
+                i += 1;
+            }
+            if found { if !(f == 0 && es.units.len - u0 == 4) { plain = false; } }
+            else if f == 0 { units_ascii(es, "none"); }
+            else if f == 1 { units_ascii(es, "0% 0%"); }
+            else if f == 2 { units_ascii(es, "auto"); }
+            else if f == 3 { units_ascii(es, "repeat"); }
+            else if f == 4 { if mask { units_ascii(es, "border-box"); } else { units_ascii(es, "padding-box"); } }
+            else if f == 5 { if boxed >= 0 { css_tok_text(es, es.vt[boxed]); } else { units_ascii(es, "border-box"); } }
+            else if f == 6 { if mask { units_ascii(es, "add"); } else { units_ascii(es, "scroll"); } }
+            else { units_ascii(es, "match-source"); }
+            i += 1;
+        }
+        let s = str_from_tail(es, u0);
+        var prop: i64 = 0;
+        if mask { prop = MASK_PARTS[f]; } else { prop = BG_PARTS[f]; }
+        if f == 0 && plain && es.strs[s].len == 4 { css_push(es, prop, cv_kw(W_NONE), imp); }
+        else { css_push(es, prop, CVal { k: CV_STR, s: s }, imp); }
+    }
+    if !mask { css_push(es, X_BACKGROUND_COLOR, col, imp); }
+}
+// border-image: source || slice [/ width [/ outset]] || repeat.
+fn css_border_image(es: Es&, m: i64, n: i64, imp: bool) {
+    var slash: i64 = 0;
+    for i in m..m + n {
+        let t = es.vt[i];
+        var p: i64 = -1;
+        if t.t == VT_CHAR { if t.s != '/' { return; } slash += 1; continue; }
+        if css_is_image(es, t) || (t.t == VT_IDENT && t.s == W_NONE) { p = 0; }
+        else if t.t == VT_IDENT && (str_eq_ascii(es, t.s, "stretch") || str_eq_ascii(es, t.s, "repeat") || str_eq_ascii(es, t.s, "round") || str_eq_ascii(es, t.s, "space")) { p = 4; }
+        else if t.t == VT_NUM || t.t == VT_DIM || t.t == VT_FUNC || t.t == VT_IDENT { p = 1 + min(slash, 2); }
+        if p < 0 { return; }
+        es.vt[i].part = p;
+    }
+    for f in 5 {
+        let u0 = es.units.len;
+        for i in m..m + n { let t = es.vt[i]; if t.part == f { if es.units.len > u0 { es.units.push(' '); } css_tok_text(es, t); } }
+        if es.units.len == u0 { if f == 0 { units_ascii(es, "none"); } else if f == 1 { units_ascii(es, "100%"); } else if f == 2 { units_ascii(es, "1"); } else if f == 3 { units_ascii(es, "0"); } else { units_ascii(es, "stretch"); } }
+        let s = str_from_tail(es, u0);
+        if f == 0 && es.strs[s].len == 4 { css_push(es, X_BORDER_IMAGE_SOURCE, cv_kw(W_NONE), imp); }
+        else { css_push(es, X_BORDER_IMAGE_SOURCE + f, CVal { k: CV_STR, s: s }, imp); }
+    }
+}
 fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t0 = es.vt[m];
     if n == 1 && css_wide(es, t0) { css_wide_all(es, code, cv_kw(t0.s), imp); return; }
@@ -875,7 +1020,26 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_RADIUS {
         var k: i64 = 0;
         while k < n && !(es.vt[m + k].t == VT_CHAR && es.vt[m + k].s == '/') { k += 1; }
+        if k < n {
+            let hn = k; let vn = n - k - 1;
+            if hn < 1 || vn < 1 || hn > 4 || vn > 4 { return; }
+            for i in m..m + n { if i != m + k { let v = css_value(es, es.vt[i], 'l'); if v.k == CV_NONE || v.k == CV_KW || (v.k == CV_DIM && v.a < 0.0) { return; } } }
+            for i in 4 { css_radii(es, X_BORDER_TOP_LEFT_RADIUS + i, m + css_side(i, hn), m + k + 1 + css_side(i, vn), imp); }
+            return;
+        }
         css_four(es, X_BORDER_TOP_LEFT_RADIUS, X_BORDER_TOP_RIGHT_RADIUS, X_BORDER_BOTTOM_RIGHT_RADIUS, X_BORDER_BOTTOM_LEFT_RADIUS, 'l', m, k, imp);
+        return;
+    }
+    if code == SH_MASK { css_layers(es, true, m, n, imp); return; }
+    if code == SH_BIMAGE { css_border_image(es, m, n, imp); return; }
+    if code == SH_CORNER {
+        if n > 4 { return; }
+        for i in 4 {
+            let u0 = es.units.len;
+            css_tok_text(es, es.vt[m + css_side(i, n)]);
+            let s = str_from_tail(es, u0);
+            css_push(es, X_CORNER_TOP_LEFT_SHAPE + i, CVal { k: CV_STR, s: s }, imp);
+        }
         return;
     }
     if code == SH_MINLINE { css_two(es, X_MARGIN_LEFT, X_MARGIN_RIGHT, 'l', m, n, imp); return; }
@@ -899,28 +1063,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     }
     if code >= SH_BTOP && code <= SH_BLEFT { let i = code - SH_BTOP; css_line(es, X_BORDER_TOP_WIDTH + i, X_BORDER_TOP_STYLE + i, X_BORDER_TOP_COLOR + i, m, n, imp); return; }
     if code == SH_OUTLINE { css_line(es, X_OUTLINE_WIDTH, X_OUTLINE_STYLE, X_OUTLINE_COLOR, m, n, imp); return; }
-    if code == SH_BACKGROUND {
-        var col = CVal { k: CV_COLOR, s: 0 };
-        var img = cv_kw(W_NONE);
-        for i in m..(m + n) {
-            let t = es.vt[i];
-            if t.t == VT_FUNC && !str_starts_rgb(es, t.s) {
-                let nm = es.strs[t.s];
-                let u0 = es.units.len;
-                for k in nm.len { es.units.push(es.units[nm.start + k]); }
-                es.units.push('(');
-                for k in t.lo..t.hi { es.units.push(es.units[k]); }
-                es.units.push(')');
-                img = CVal { k: CV_STR, s: str_from_tail(es, u0) };
-                continue;
-            }
-            let c = css_value(es, t, 'c');
-            if c.k != CV_NONE { col = c; }
-        }
-        css_push(es, X_BACKGROUND_COLOR, col, imp);
-        css_push(es, X_BACKGROUND_IMAGE, img, imp);
-        return;
-    }
+    if code == SH_BACKGROUND { css_layers(es, false, m, n, imp); return; }
     if code == SH_FONT { css_font(es, m, n, hi, imp); return; }
     if code == SH_FLEX {
         if n == 1 && t0.t == VT_IDENT {
@@ -2172,6 +2315,7 @@ fn style_hint(es: Es&, p: i64, v: CVal) { es.hints.push(CssHint { prop: p, v: v 
 fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
     if es.nodes[n].ns != 0 {
+        if es.nodes[n].ns == 1 { svg_hints(es, n); }
         if nm != A_SVG { return; }
     }
     if nm == A_IMG || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
@@ -2207,6 +2351,39 @@ fn style_hints(es: Es&, n: i64) {
     if al >= 0 && nm != A_IMG {
         let w = intern(es, al);
         if w == W_CENTER || w == W_RIGHT || w == W_LEFT { style_hint(es, X_TEXT_ALIGN, cv_kw(w)); }
+    }
+}
+// The attributes of SVG that are properties too.
+const SVG_PROPS = "fill stroke stroke-width fill-opacity stroke-opacity fill-rule clip-rule stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity text-anchor opacity visibility display color font-size font-family font-weight font-style clip-path mask filter letter-spacing overflow pointer-events cursor mask-type";
+fn svg_hints(es: Es&, n: i64) {
+    if es.nodes[n].attr < 0 { return; }
+    if es.svg_names.len == 0 {
+        let t = SVG_PROPS;
+        var i: i64 = 0;
+        while i < t.len { let e = css_word_end(t, i); es.svg_names.push(atom(es, t[i..e])); i = e + 1; }
+    }
+    for i in es.svg_names.len {
+        let name = es.svg_names[i];
+        let a = attr_get(es, n, name);
+        if a < 0 { continue; }
+        let m = es.decls.len;
+        let s = es.strs[a];
+        let id = dict_or(es.css_ids, name, -1);
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        let plain = es.vt.len == mark + 1 && es.vt[mark].t == VT_NUM;
+        var num = 0.0;
+        if plain { num = es.vt[mark].a; }
+        es.vt.resize(mark);
+        if plain && id >= 0 && (es.css_types[id] == 'l' || es.css_types[id] == 'f') { style_hint(es, id, cv_px(num)); continue; }
+        css_decl(es, name, s.start, s.start + s.len, false);
+        for j in m..es.decls.len { let d = es.decls[j]; if d.prop >= 0 { style_hint(es, d.prop, d.v); } }
+        es.decls.resize(m);
+    }
+    if str_eq_ascii(es, es.nodes[n].name, "image") {
+        var a = attr_get(es, n, atom(es, "href"));
+        if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
+        if a >= 0 { let s = es.strs[a]; css_img(es, s.start, s.start + s.len); }
     }
 }
 fn style_hint_len(es: Es&, n: i64, at: i64, prop: i64) {
@@ -2295,7 +2472,7 @@ fn style_outside(es: Es&) {
     es.cur_key = 2 * 0x400000000000000 + 8000 * 0x200000000000;
 }
 fn style_hinted(es: Es&, st: i64, pass: i64) {
-    for i in es.hints.len { let h = es.hints[i]; if style_pass(h.prop) == pass { es.cvals[st * NX + h.prop] = h.v; } }
+    for i in es.hints.len { let h = es.hints[i]; if style_pass(h.prop) == pass { style_set(es, st, h.prop, h.v); } }
 }
 // Property p as the rules weaker than the one being applied have it: those of
 // weaker origins (revert), of weaker layers (revert-layer), or just the one
@@ -2660,6 +2837,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         return;
     }
     es.cvals[at] = v;
+    if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE) { css_want(es, v.s); }
 }
 // Does the text of a calculation have numbers with units?
 fn css_calc_units(es: const Es&, s: i64) -> bool {

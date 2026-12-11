@@ -26,7 +26,7 @@ fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
 fn holds_fixed(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
-    if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR { return true; }
+    if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
     if sv(es, x.st, X_CONTAIN).k == CV_STR && (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
     return sv(es, x.st, X_WILL_CHANGE).k == CV_STR && (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
 }
@@ -319,8 +319,12 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
 }
 fn clip_with(es: Es&, c: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
     let p = es.clips[c];
-    es.clips.push(Clip { x0: max(p.x0, x0), y0: max(p.y0, y0), x1: min(p.x1, x1), y1: min(p.y1, y1) });
+    es.clips.push(Clip { x0: max(p.x0, x0), y0: max(p.y0, y0), x1: min(p.x1, x1), y1: min(p.y1, y1), r: p.r });
     return es.clips.len - 1;
+}
+fn rounded(es: const Es&, st: i64) -> bool {
+    for i in 4 { let v = sv(es, st, X_BORDER_TOP_LEFT_RADIUS + i); if v.k == CV_STR || v.a != 0.0 || v.b != 0.0 { return true; } }
+    return false;
 }
 // Does b clip (and scroll) its contents? The root's and body's overflow
 // belong to the viewport.
@@ -399,6 +403,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     let clips = clips_content(es, b);
     if clips {
         kclip = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb);
+        if rounded(es, x.st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
         es.boxes[b].iclip = kclip;
         if kcb == b { kac = kclip; }
         if x.kind != BX_INLINE {
@@ -675,11 +680,16 @@ fn inline_bounds(es: Es&, b: i64) -> Rect {
 
 // ------------------------------------------------------------ display list
 // es.dl in painting order. k: 1 box decoration, 2 fragment f of block box,
-// 3 a transformed box, whose items follow up to f.
+// 3 a transformed box, 4 a box with effects, whose items follow up to f.
+// Must a box be painted as a whole before it goes onto the page?
+fn has_effects(es: const Es&, st: i64) -> bool {
+    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
+    return s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE;
+}
 fn is_layered(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_BR { return false; }
-    if positioned(es, b) || holds_fixed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0 || s_kw(es, x.st, X_ISOLATION) != W_AUTO || s_kw(es, x.st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
+    if positioned(es, b) || holds_fixed(es, b) || has_effects(es, x.st) { return true; }
     if x.parent >= 0 && (es.boxes[x.parent].kind == BX_FLEX || es.boxes[x.parent].kind == BX_GRID) { return sv(es, x.st, X_Z_INDEX).k == CV_NUM; }
     return false;
 }
@@ -687,7 +697,7 @@ fn is_context(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
     let p = s_kw(es, x.st, X_POSITION);
-    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || s_num(es, x.st, X_OPACITY, 1.0) < 1.0 || s_kw(es, x.st, X_ISOLATION) != W_AUTO || s_kw(es, x.st, X_MIX_BLEND_MODE) != W_NORMAL;
+    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || has_effects(es, x.st);
 }
 recursive fn layer_collect(es: Es&, b: i64) {
     var c = es.boxes[b].first;
@@ -718,6 +728,8 @@ recursive fn paint_context(es: Es&, b: i64, context: bool) {
     var turned = transformed(es, b);
     if turned { transform_matrix(es, b); turned = !only_moves(es); }
     if turned { es.dl.push(DItem { k: 3, box: b }); }
+    var whole: i64 = -1;
+    if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || (es.any_blend && context && is_context(es, b))) { whole = es.dl.len; es.dl.push(DItem { k: 4, box: b }); }
     if es.boxes[b].kind != BX_INLINE { es.dl.push(DItem { k: 1, box: b }); }
     for i in mark..end { let z = es.zl[i]; if z.z < 0.0 { paint_context(es, z.box, z.sc); } }
     if es.boxes[b].kind == BX_INLINE { paint_inline_box(es, b); }
@@ -727,6 +739,7 @@ recursive fn paint_context(es: Es&, b: i64, context: bool) {
         paint_inline(es, b);
     }
     for i in mark..end { let z = es.zl[i]; if z.z >= 0.0 { paint_context(es, z.box, z.sc); } }
+    if whole >= 0 { es.dl[whole].f = es.dl.len; }
     if turned { es.dl[group].f = es.dl.len; }
     es.zl.resize(mark);
 }
@@ -807,6 +820,8 @@ fn display_list(es: Es&) {
     es.dl_ver = es.layout_seq;
     es.dl.clear();
     es.zl.clear();
+    es.any_blend = false;
+    for i in es.boxes.len { let st = es.boxes[i].st; if st >= 0 && s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { es.any_blend = true; } }
     if es.root_box >= 0 { paint_context(es, es.root_box, true); }
 }
 fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
@@ -819,7 +834,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
     while i >= 0 {
         let d = es.dl[i];
         i -= 1;
-        if d.k == 3 { continue; }
+        if d.k >= 3 { continue; }
         var at = es.boxes[d.box].tf;
         if d.k == 2 { at = es.boxes[es.frags[d.f].box].tf; }
         if at != tf {

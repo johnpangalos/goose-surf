@@ -4,6 +4,7 @@
 // a call runs. A path is its commands one after the other: 0 x y moves, 1 x y
 // draws a line, 2 and 3 curves with one and two control points, 4 closes.
 import ks_paint;
+import ks_svg;
 
 const CV_SOLID: i64 = 0;
 const CV_LINEAR: i64 = 1;
@@ -434,13 +435,15 @@ fn cv_piece(es: Es&, q: i64, out_: i64) {
         var k = i;
         if area < 0.0 { k = n - 1 - i; }
         let x = es.cv_pts[k * 2]; let y = es.cv_pts[k * 2 + 1];
-        el_push(es, out_, v_int(if i == 0 { 0 } else { 1 }));
-        el_push(es, out_, v_num(es.cv_num[q + 4] * x + es.cv_num[q + 6] * y + es.cv_num[q + 8]));
-        el_push(es, out_, v_num(es.cv_num[q + 5] * x + es.cv_num[q + 7] * y + es.cv_num[q + 9]));
+        cv_emit(es, out_, if i == 0 { 0.0 } else { 1.0 });
+        cv_emit(es, out_, es.cv_num[q + 4] * x + es.cv_num[q + 6] * y + es.cv_num[q + 8]);
+        cv_emit(es, out_, es.cv_num[q + 5] * x + es.cv_num[q + 7] * y + es.cv_num[q + 9]);
     }
-    el_push(es, out_, v_int(4));
+    cv_emit(es, out_, 4.0);
     es.cv_pts.clear();
 }
+// Adds to a list, or with none to es.cv_out.
+fn cv_emit(es: Es&, out_: i64, v: f64) { if out_ < 0 { es.cv_out.push(v); } else { el_push(es, out_, v_num(v)); } }
 fn cv_pt(es: Es&, x: f64, y: f64) { es.cv_pts.push(x); es.cv_pts.push(y); }
 fn cv_disc(es: Es&, q: i64, out_: i64, x: f64, y: f64, r: f64) {
     let scale = max(sqrt(es.cv_num[q + 4] * es.cv_num[q + 4] + es.cv_num[q + 5] * es.cv_num[q + 5]), sqrt(es.cv_num[q + 6] * es.cv_num[q + 6] + es.cv_num[q + 7] * es.cv_num[q + 7]));
@@ -590,10 +593,18 @@ fn cv_stroke(es: Es&, path: Val, pen: Val, dashes: Val) -> i64 {
     let pf, pn = cv_read(es, path);
     let q, qn = cv_read(es, pen);
     let df, dn = cv_read(es, dashes);
+    if qn < 10 { return out_; }
+    let a = es.cv_num[q + 4]; let b = es.cv_num[q + 5]; let c = es.cv_num[q + 6]; let d = es.cv_num[q + 7];
+    let det = a * d - b * c;
+    if det == 0.0 || det - det != 0.0 { return out_; }
+    cv_flatten(es, pf, pn, false);
+    cv_stroke_path(es, q, out_, df, dn);
+    return out_;
+}
+// Strokes the path es.segs are of (flattened unclosed).
+fn cv_stroke_path(es: Es&, q: i64, out_: i64, df: i64, dn: i64) {
     let a = es.cv_num[q + 4]; let b = es.cv_num[q + 5]; let c = es.cv_num[q + 6]; let d = es.cv_num[q + 7]; let e = es.cv_num[q + 8]; let f = es.cv_num[q + 9];
     let det = a * d - b * c;
-    if qn < 10 || det == 0.0 || det - det != 0.0 { return out_; }
-    cv_flatten(es, pf, pn, false);
     es.cv_run.clear();
     es.cv_pts.clear();
     var i: i64 = 0;
@@ -613,7 +624,6 @@ fn cv_stroke(es: Es&, path: Val, pen: Val, dashes: Val) -> i64 {
         es.cv_run.push((d * x - c * y) / det); es.cv_run.push((a * y - b * x) / det);
         i += 4;
     }
-    return out_;
 }
 // hit(path, rule, x, y): is the point inside the path?
 fn cv_hit(es: Es&, path: Val, evenodd: bool, x: f64, y: f64) -> bool {

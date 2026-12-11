@@ -70,7 +70,7 @@ fn show_realm(es: Es&, r: i64) {
 fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515;
 }
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
@@ -300,6 +300,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "animate", 1477);
     web_fn(es, o, "keyframes", 1478);
     web_fn(es, o, "version", 1528);
+    web_fn(es, o, "imageWants", 1515);
+    web_fn(es, o, "imageGot", 1516);
     web_fn(es, o, "longhands", 1479);
     web_fn(es, o, "innerText", 1458);
     web_fn(es, o, "supports", 1459);
@@ -512,6 +514,29 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let up = truthy(es, arg(es, ab, argc, 2));
         return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3));
     }
+    if id == 1515 { // imageWants(): images the styles newly mention, [number, text]s
+        style_update(es);
+        let l = array_new(es);
+        for i in es.cssi.len {
+            let c = es.cssi[i];
+            if c.how != 0 || c.doc != es.doc { continue; }
+            es.cssi[i].how = 1;
+            let o = array_new(es);
+            el_push(es, o, v_int(i));
+            el_push(es, o, v_str(c.url));
+            el_push(es, l, v_obj(o));
+        }
+        return v_obj(l), true;
+    }
+    if id == 1516 { // imageGot(number, image or -1, root of an svg, width, height)
+        let i = a0.n as! i64;
+        let m = arg(es, ab, argc, 1);
+        let n = node_of(es, arg(es, ab, argc, 2));
+        es.cssi[i].how = 3;
+        if m.k == VK_NUM && m.n >= 0.0 { es.cssi[i].how = 2; es.cssi[i].img = m.n as! i64; }
+        else if n >= 0 { let w = arg(es, ab, argc, 3); let h = arg(es, ab, argc, 4); es.cssi[i].how = 2; es.cssi[i].node = n; es.cssi[i].w = w.n; es.cssi[i].h = h.n; }
+        return v_undef(), true;
+    }
     if id >= 1530 { return cv_native(es, id, ab, argc); }
     if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
@@ -539,7 +564,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1475 { // showImage(element, image)
         let n = node_of(es, a0);
-        if n >= 0 { es.node_img.insert(n, a1.n as! i64); }
+        let g = node_of(es, a1);
+        if n >= 0 && g >= 0 { es.node_svg.insert(n, g); }
+        else if n >= 0 { es.node_img.insert(n, a1.n as! i64); }
         return v_undef(), true;
     }
     if id == 1473 {

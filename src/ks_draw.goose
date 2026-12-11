@@ -1,0 +1,1573 @@
+// What is more than a filled box: images and gradients in backgrounds and
+// masks, shapes that clip, filters, and whatever is painted as a group.
+import ks_canvas;
+import ks_svg;
+
+// A gradient: k 0 linear, 1 radial, 2 conic. A linear one is at
+// (u - x) * dx + (v - y) * dy; a radial one has radii dx and dy, a conic one
+// starts at the angle dx. Its stops are es.gstops.
+struct Grad { k: i64, rep: bool, x: f64, y: f64, dx: f64, dy: f64 }
+// A picture: k 0 nothing, 1 pixels, 2 an SVG, 3 a gradient.
+// Its own size and the ratio of them are 0 where it has none.
+struct Pic { k: i64, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0, r: f64 = 0.0 }
+struct View { x: f64, y: f64, s: f64, w: i64, h: i64, was: bool, fb: i64, la: i64 }
+
+const D_PI: f64 = 3.14159265358979323846;
+const UNSET: f64 = 1.0e300;
+
+// ------------------------------------------------------------------ layers
+// Paint from here on goes to w x h transparent pixels of their own, that start
+// at device pixel (dx, dy).
+fn layer_open(es: Es&, dx: i64, dy: i64, w: i64, h: i64) -> View {
+    let v = View { x: es.p_x, y: es.p_y, s: es.p_s, w: es.pw, h: es.ph, was: es.in_layer, fb: es.fb_held.len, la: es.la_held.len };
+    es.fb_held.append(es.fb[..]);
+    es.la_held.append(es.la[..]);
+    es.fb.clear();
+    es.fb.resize(w * h * 3, 0);
+    es.la.clear();
+    es.la.resize(w * h, 0);
+    es.in_layer = true;
+    es.cm_for = -1;
+    es.cm_on = false;
+    es.p_x += (dx as f64) / es.p_s;
+    es.p_y += (dy as f64) / es.p_s;
+    es.pw = w;
+    es.ph = h;
+    es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
+    return v;
+}
+// Back to what was painted before; the layer is in es.lay.
+fn layer_close(es: Es&, v: View) {
+    let n = es.pw * es.ph;
+    es.lay.clear();
+    es.lay.resize(n * 4, 0);
+    for i in n {
+        for s in 3 { let c = es.fb[i * 3 + s]; es.lay[i * 4 + s] = c; }
+        let a = es.la[i];
+        es.lay[i * 4 + 3] = a;
+    }
+    es.fb.clear();
+    es.fb.append(es.fb_held[v.fb..]);
+    es.fb_held.resize(v.fb);
+    es.la.clear();
+    es.la.append(es.la_held[v.la..]);
+    es.la_held.resize(v.la);
+    es.in_layer = v.was;
+    es.cm_for = -1;
+    es.cm_on = false;
+    es.p_x = v.x; es.p_y = v.y; es.p_s = v.s; es.pw = v.w; es.ph = v.h;
+    es.cx0 = 0; es.cy0 = 0; es.cx1 = v.w; es.cy1 = v.h;
+}
+// Puts es.lay, w x h pixels, down at (dx, dy).
+fn layer_onto(es: Es&, dx: i64, dy: i64, w: i64, h: i64, alpha: f64, mode: i64) {
+    for y in max(es.cy0, dy)..min(es.cy1, dy + h) {
+        for x in max(es.cx0, dx)..min(es.cx1, dx + w) {
+            let at = ((y - dy) * w + x - dx) * 4;
+            let a8 = es.lay[at + 3];
+            if a8 == 0 { continue; }
+            let a = (a8 as f64) / 255.0 * alpha;
+            let r = es.lay[at] as i64; let g = es.lay[at + 1] as i64; let b = es.lay[at + 2] as i64;
+            var c = (r << 24) | (g << 16) | (b << 8) | 255;
+            if mode > 0 { c = blended(es, x, y, c, mode); }
+            blend(es, x, y, c, a);
+        }
+    }
+}
+// A colour as it comes out over the pixel at (x, y) in a blend mode.
+fn blended(es: const Es&, x: i64, y: i64, c: i64, op: i64) -> i64 {
+    let at = y * es.pw + x;
+    var ab = 1.0;
+    if es.in_layer { ab = (es.la[at] as f64) / 255.0; }
+    if ab <= 0.0 { return c; }
+    let sr = ((c >> 24) & 255) as f64 / 255.0; let sg = ((c >> 16) & 255) as f64 / 255.0; let sb = ((c >> 8) & 255) as f64 / 255.0;
+    let dr = (es.fb[at * 3] as f64) / 255.0; let dg = (es.fb[at * 3 + 1] as f64) / 255.0; let db = (es.fb[at * 3 + 2] as f64) / 255.0;
+    var br = 0.0; var bg = 0.0; var bb = 0.0;
+    if op <= 21 { br = cv_blend(op, dr, sr); bg = cv_blend(op, dg, sg); bb = cv_blend(op, db, sb); }
+    else if op == 22 {
+        let hr, hg, hb = cv_set_sat(sr, sg, sb, max(dr, max(dg, db)) - min(dr, min(dg, db)));
+        let xr, xg, xb = cv_set_lum(hr, hg, hb, cv_lum(dr, dg, db));
+        br = xr; bg = xg; bb = xb;
+    } else if op == 23 {
+        let hr, hg, hb = cv_set_sat(dr, dg, db, max(sr, max(sg, sb)) - min(sr, min(sg, sb)));
+        let xr, xg, xb = cv_set_lum(hr, hg, hb, cv_lum(dr, dg, db));
+        br = xr; bg = xg; bb = xb;
+    } else if op == 24 { let xr, xg, xb = cv_set_lum(sr, sg, sb, cv_lum(dr, dg, db)); br = xr; bg = xg; bb = xb; }
+    else if op == 25 { let xr, xg, xb = cv_set_lum(dr, dg, db, cv_lum(sr, sg, sb)); br = xr; bg = xg; bb = xb; }
+    else { br = min(1.0, dr + sr); bg = min(1.0, dg + sg); bb = min(1.0, db + sb); }
+    let k = 1.0 - ab;
+    return (clamp8((sr * k + br * ab) * 255.0) << 24) | (clamp8((sg * k + bg * ab) * 255.0) << 16) | (clamp8((sb * k + bb * ab) * 255.0) << 8) | 255;
+}
+fn blend_mode(es: const Es&, s: i64) -> i64 {
+    if s < 0 || s == W_NORMAL { return 0; }
+    if str_eq_ascii(es, s, "multiply") { return 11; }
+    if str_eq_ascii(es, s, "screen") { return 12; }
+    if str_eq_ascii(es, s, "overlay") { return 13; }
+    if str_eq_ascii(es, s, "darken") { return 14; }
+    if str_eq_ascii(es, s, "lighten") { return 15; }
+    if str_eq_ascii(es, s, "color-dodge") { return 16; }
+    if str_eq_ascii(es, s, "color-burn") { return 17; }
+    if str_eq_ascii(es, s, "hard-light") { return 18; }
+    if str_eq_ascii(es, s, "soft-light") { return 19; }
+    if str_eq_ascii(es, s, "difference") { return 20; }
+    if str_eq_ascii(es, s, "exclusion") { return 21; }
+    if str_eq_ascii(es, s, "hue") { return 22; }
+    if str_eq_ascii(es, s, "saturation") { return 23; }
+    if str_eq_ascii(es, s, "color") { return 24; }
+    if str_eq_ascii(es, s, "luminosity") { return 25; }
+    if str_eq_ascii(es, s, "plus-lighter") { return 26; }
+    return 0;
+}
+
+// ------------------------------------------------------------------ values
+// How many values a list of them has.
+fn list_len(es: const Es&, st: i64, p: i64) -> i64 {
+    let v = sv(es, st, p);
+    if v.k != CV_STR { return 1; }
+    let s = es.strs[v.s];
+    var n: i64 = 1;
+    var depth: i64 = 0;
+    var i = s.start;
+    while i < s.start + s.len {
+        let c = es.units[i] as i64;
+        if c == '"' || c == '\'' { i += 1; while i < s.start + s.len && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; } }
+        else if c == '\\' { i += 1; }
+        else if c == '(' { depth += 1; }
+        else if c == ')' { depth -= 1; }
+        else if c == ',' && depth == 0 { n += 1; }
+        i += 1;
+    }
+    return n;
+}
+// Value k of a list (over and over), as a range of es.units.
+fn list_at(es: const Es&, st: i64, p: i64, k: i64) -> i64, i64 {
+    let v = sv(es, st, p);
+    if v.k != CV_STR && v.k != CV_KW { return 0, 0; }
+    let s = es.strs[v.s];
+    if v.k == CV_KW { return s.start, s.start + s.len; }
+    let want = k % list_len(es, st, p);
+    var n: i64 = 0;
+    var depth: i64 = 0;
+    var from = s.start;
+    var i = s.start;
+    let end = s.start + s.len;
+    while i < end {
+        let c = es.units[i] as i64;
+        if c == '"' || c == '\'' { i += 1; while i < end && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; } }
+        else if c == '\\' { i += 1; }
+        else if c == '(' { depth += 1; }
+        else if c == ')' { depth -= 1; }
+        else if c == ',' && depth == 0 {
+            if n == want { return from, i; }
+            n += 1;
+            from = i + 1;
+        }
+        i += 1;
+    }
+    return from, end;
+}
+fn list_is(es: const Es&, st: i64, p: i64, k: i64, w: const u8[:]) -> bool {
+    let a, b = list_at(es, st, p, k);
+    var lo = a;
+    var hi = b;
+    while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+    while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+    if hi - lo != w.len { return false; }
+    for i in w.len { if ascii_lower(es.units[lo + i] as i64) != w[i] as i64 { return false; } }
+    return true;
+}
+// One of the words of a place in a box.
+fn is_side(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_LEFT || t.s == W_RIGHT || t.s == W_TOP || t.s == W_BOTTOM || t.s == W_CENTER); }
+fn side_part(es: Es&, t: VTok, fs: f64, free: f64) -> f64 {
+    if t.t == VT_IDENT {
+        if t.s == W_CENTER { return free / 2.0; }
+        if t.s == W_RIGHT || t.s == W_BOTTOM { return free; }
+        return 0.0;
+    }
+    return css_calc_tok(es, t, fs, free);
+}
+// The place tokens m..end say, in a space of fw x fh left over.
+fn place_at(es: Es&, m: i64, end: i64, fs: f64, fw: f64, fh: f64) -> f64, f64 {
+    let n = end - m;
+    if n <= 0 { return 0.0, 0.0; }
+    let a = es.vt[m];
+    if n == 1 {
+        if a.t == VT_IDENT && (a.s == W_TOP || a.s == W_BOTTOM) { let y = side_part(es, a, fs, fh); return fw / 2.0, y; }
+        let x = side_part(es, a, fs, fw);
+        return x, fh / 2.0;
+    }
+    if n == 2 {
+        let b = es.vt[m + 1];
+        if (a.t == VT_IDENT && (a.s == W_TOP || a.s == W_BOTTOM)) || (b.t == VT_IDENT && (b.s == W_LEFT || b.s == W_RIGHT)) {
+            let x = side_part(es, b, fs, fw);
+            let y = side_part(es, a, fs, fh);
+            return x, y;
+        }
+        let x = side_part(es, a, fs, fw);
+        let y = side_part(es, b, fs, fh);
+        return x, y;
+    }
+    var x = fw / 2.0;
+    var y = fh / 2.0;
+    var i = m;
+    while i < end {
+        let t = es.vt[i];
+        i += 1;
+        if t.t != VT_IDENT || t.s == W_CENTER { continue; }
+        let down = t.s == W_TOP || t.s == W_BOTTOM;
+        var free = fw;
+        if down { free = fh; }
+        var off = 0.0;
+        if i < end && es.vt[i].t != VT_IDENT { let o = es.vt[i]; off = css_calc_tok(es, o, fs, free); i += 1; }
+        if t.s == W_RIGHT || t.s == W_BOTTOM { off = free - off; }
+        if down { y = off; } else { x = off; }
+    }
+    return x, y;
+}
+
+// ------------------------------------------------------------------ images
+// The image a url() stands for, given what is between its brackets.
+fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
+    let id = atom_units(es, es.units[lo..hi]);
+    let key = (es.doc << 32) | id;
+    let hit = es.css_imgs.get(key);
+    if hit { return hit; }
+    let i = es.cssi.len;
+    es.cssi.push(CssImg { url: id, doc: es.doc });
+    es.css_imgs.insert(key, i);
+    return i;
+}
+// The images a value mentions have to be fetched.
+fn css_want(es: Es&, s: i64) {
+    let key = (es.doc << 32) | s;
+    let hit = es.css_img_seen.get(key);
+    if hit { return; }
+    es.css_img_seen.insert(key, 1);
+    let q = es.strs[s];
+    css_want_in(es, q.start, q.start + q.len, false);
+}
+recursive fn css_want_in(es: Es&, lo: i64, hi: i64, set: bool) {
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    let end = es.vt.len;
+    for i in mark..end {
+        let t = es.vt[i];
+        if t.t == VT_STR && set { css_img(es, t.lo, t.hi); }
+        if t.t != VT_FUNC { continue; }
+        if str_eq_ascii(es, t.s, "url") || str_eq_ascii(es, t.s, "src") { css_img(es, t.lo, t.hi); }
+        else if str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set") { css_want_in(es, t.lo, t.hi, true); }
+    }
+    es.vt.resize(mark);
+}
+fn is_gradient(es: const Es&, s: i64) -> bool {
+    let q = es.strs[s];
+    let w = "-gradient";
+    if q.len < w.len { return false; }
+    for i in w.len { if es.units[q.start + q.len - w.len + i] as i64 != w[i] as i64 { return false; } }
+    return true;
+}
+fn has_word(es: const Es&, s: i64, w: const u8[:]) -> bool {
+    let q = es.strs[s];
+    var i: i64 = 0;
+    while i + w.len <= q.len {
+        var k: i64 = 0;
+        while k < w.len && es.units[q.start + i + k] as i64 == w[k] as i64 { k += 1; }
+        if k == w.len { return true; }
+        i += 1;
+    }
+    return false;
+}
+// The choice of an image-set() for this screen, as a token.
+fn set_choice(es: Es&, t: VTok) -> VTok {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var best = VTok { t: VT_IDENT, s: W_NONE };
+    var at = -1.0;
+    var i = mark;
+    while i < end {
+        let x = es.vt[i];
+        var res = 1.0;
+        var j = i + 1;
+        while j < end && !(es.vt[j].t == VT_CHAR && es.vt[j].s == ',') {
+            let r = es.vt[j];
+            if r.t == VT_DIM || r.t == VT_NUM {
+                res = r.a;
+                if str_unit(es, r, "dpi") { res = r.a / 96.0; } else if str_unit(es, r, "dpcm") { res = r.a * 2.54 / 96.0; }
+            }
+            j += 1;
+        }
+        if at < 0.0 || (at < es.p_s && res > at) || (res >= es.p_s && res < at) { best = x; at = res; }
+        i = j + 1;
+    }
+    es.vt.resize(mark);
+    return best;
+}
+fn pic_of(es: Es&, t0: VTok) -> Pic {
+    var t = t0;
+    if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "image-set") || str_eq_ascii(es, t.s, "-webkit-image-set")) { t = set_choice(es, t); }
+    if t.t == VT_FUNC && is_gradient(es, t.s) { return Pic { k: 3 }; }
+    if t.t != VT_STR && !(t.t == VT_FUNC && str_eq_ascii(es, t.s, "url")) { return Pic { k: 0 }; }
+    let i = css_img(es, t.lo, t.hi);
+    let c = es.cssi[i];
+    if c.how != 2 { return Pic { k: 0 }; }
+    if c.img >= 0 { return Pic { k: 1, img: c.img, w: es.imgs[c.img].w as f64, h: es.imgs[c.img].h as f64, r: (es.imgs[c.img].w as f64) / (es.imgs[c.img].h as f64) }; }
+    if c.node >= 0 { let w, h, r = svg_size(es, c.node); return Pic { k: 2, node: c.node, w: w, h: h, r: r }; }
+    return Pic { k: 0 };
+}
+// The colour of image m around (u, v), a pixel kx x ky of its own across;
+// not multiplied by its alpha (0 to 1).
+fn img_at(es: const Es&, m: Img, u: f64, v: f64, kx: f64, ky: f64, near: bool) -> i64, f64 {
+    if near {
+        let sx = max(0, min(m.w - 1, floor(u) as! i64)); let sy = max(0, min(m.h - 1, floor(v) as! i64));
+        let at = m.at + (sy * m.w + sx) * 4;
+        return ((es.ipix[at] as i64) << 24) | ((es.ipix[at + 1] as i64) << 16) | ((es.ipix[at + 2] as i64) << 8) | 255, (es.ipix[at + 3] as f64) / 255.0;
+    }
+    var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0; var n = 0.0;
+    if kx > 1.0 || ky > 1.0 {
+        let sx0 = max(0, min(m.w - 1, floor(u - kx / 2.0 + 0.001) as! i64)); let sy0 = max(0, min(m.h - 1, floor(v - ky / 2.0 + 0.001) as! i64));
+        let sx1 = max(sx0 + 1, min(m.w, floor(u + kx / 2.0 + 0.001) as! i64)); let sy1 = max(sy0 + 1, min(m.h, floor(v + ky / 2.0 + 0.001) as! i64));
+        for sy in sy0..sy1 { for sx in sx0..sx1 {
+            let at = m.at + (sy * m.w + sx) * 4;
+            let pa = es.ipix[at + 3] as f64;
+            r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += 1.0;
+        } }
+    } else {
+        let fu = floor(u - 0.5); let fv = floor(v - 0.5);
+        for j in 2 { for i in 2 {
+            let sx = max(0, min(m.w - 1, (fu as! i64) + i)); let sy = max(0, min(m.h - 1, (fv as! i64) + j));
+            var wx = u - 0.5 - fu; if i == 0 { wx = 1.0 - wx; }
+            var wy = v - 0.5 - fv; if j == 0 { wy = 1.0 - wy; }
+            let k = wx * wy;
+            if k <= 0.000001 { continue; }
+            let at = m.at + (sy * m.w + sx) * 4;
+            let pa = k * (es.ipix[at + 3] as f64);
+            r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += k;
+        } }
+    }
+    if a <= 0.0 { return 0, 0.0; }
+    return (clamp8(r / a) << 24) | (clamp8(g / a) << 16) | (clamp8(b / a) << 8) | 255, a / (n * 255.0);
+}
+
+// --------------------------------------------------------------- gradients
+fn str_unit(es: const Es&, t: VTok, u: const u8[:]) -> bool {
+    if t.hi - t.lo < u.len { return false; }
+    for c, i in u { if ascii_lower(es.units[t.hi - u.len + i] as i64) != c as i64 { return false; } }
+    return true;
+}
+fn stop_color(es: Es&, st: i64, t: VTok) -> i64 {
+    if t.t == VT_IDENT && t.s == W_CURRENTCOLOR { return s_color_own(es, st); }
+    if t.t != VT_IDENT && t.t != VT_HASH && t.t != VT_FUNC { return -1; }
+    if t.t == VT_FUNC && css_is_math(es, t.s) { return -1; }
+    return css_color(es, t);
+}
+// The gradient of a function token over w x h device pixels; stops in es.gstops.
+fn grad_parse(es: Es&, t: VTok, w: f64, h: f64, st: i64) -> Grad {
+    let z = es.p_s;
+    let fs = s_fs(es, st);
+    var gr = Grad { k: 0, rep: has_word(es, t.s, "repeating"), x: w / 2.0, y: h / 2.0, dx: 0.0, dy: 0.0 };
+    if has_word(es, t.s, "radial") { gr.k = 1; } else if has_word(es, t.s, "conic") { gr.k = 2; }
+    let old = has_word(es, t.s, "-webkit-");
+    es.gstops.clear();
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var e = mark;
+    while e < end && !(es.vt[e].t == VT_CHAR && es.vt[e].s == ',') { e += 1; }
+    var i = mark;
+    let f = es.vt[mark];
+    let coloured = e > mark && stop_color(es, st, f) >= 0;
+    var len = 1.0;
+    if gr.k == 0 {
+        var ang = D_PI;
+        if !coloured {
+            var j = mark;
+            while j < e {
+                let q = es.vt[j];
+                if q.t == VT_DIM && (q.s == U_DEG || q.s == U_RAD || q.s == U_TURN || str_unit(es, q, "grad")) {
+                    ang = tm_angle(es, q);
+                    if old { ang = D_PI / 2.0 - ang; }
+                }
+                if q.t == VT_NUM && q.a == 0.0 { ang = 0.0; }
+                if q.t == VT_FUNC { ang = css_calc_tok(es, q, fs, 0.0) * D_PI / 180.0; }
+                j += 1;
+            }
+            var sx = 0.0;
+            var sy = 0.0;
+            for k in mark..e { let q = es.vt[k]; if q.t != VT_IDENT { continue; } if q.s == W_LEFT { sx = -1.0; } else if q.s == W_RIGHT { sx = 1.0; } else if q.s == W_TOP { sy = -1.0; } else if q.s == W_BOTTOM { sy = 1.0; } }
+            if old { sx = 0.0 - sx; sy = 0.0 - sy; }
+            if sx != 0.0 && sy != 0.0 { ang = m_atan2(sx * h, 0.0 - sy * w); }
+            else if sx > 0.0 { ang = D_PI / 2.0; } else if sx < 0.0 { ang = 1.5 * D_PI; } else if sy < 0.0 { ang = 0.0; } else if sy > 0.0 { ang = D_PI; }
+            i = e + 1;
+        }
+        let dx = m_sin(ang);
+        let dy = 0.0 - m_cos(ang);
+        len = max(0.0001, abs_f(w * dx) + abs_f(h * dy));
+        gr.dx = dx / len;
+        gr.dy = dy / len;
+        gr.x -= dx * len / 2.0;
+        gr.y -= dy * len / 2.0;
+    } else {
+        var at = e;
+        var from = 0.0;
+        if !coloured {
+            for k in mark..e { if es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "at") { at = k; } }
+            var stop = e;
+            for k in at..e { if es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "in") { stop = k; } }
+            if at + 1 < stop { let px, py = place_at(es, at + 1, stop, fs, w / z, h / z); gr.x = px * z; gr.y = py * z; }
+            i = e + 1;
+        } else { at = mark; }
+        if gr.k == 2 {
+            for k in mark..at { let q = es.vt[k]; if q.t == VT_DIM { from = tm_angle(es, q); } else if q.t == VT_FUNC { from = css_calc_tok(es, q, fs, 0.0) * D_PI / 180.0; } }
+            gr.dx = from;
+        } else {
+            let nx = min(abs_f(gr.x), abs_f(w - gr.x)); let ny = min(abs_f(gr.y), abs_f(h - gr.y));
+            let mx = max(abs_f(gr.x), abs_f(w - gr.x)); let my = max(abs_f(gr.y), abs_f(h - gr.y));
+            var circle = false;
+            var size: i64 = 3; // 0 closest side, 1 farthest side, 2 closest corner, 3 farthest corner, 4 lengths
+            var n: i64 = 0;
+            var r0_ = 0.0;
+            var r1_ = 0.0;
+            for k in mark..at {
+                let q = es.vt[k];
+                if q.t == VT_IDENT {
+                    if str_eq_ascii(es, q.s, "circle") { circle = true; }
+                    else if str_eq_ascii(es, q.s, "closest-side") { size = 0; } else if str_eq_ascii(es, q.s, "farthest-side") { size = 1; }
+                    else if str_eq_ascii(es, q.s, "closest-corner") { size = 2; } else if str_eq_ascii(es, q.s, "farthest-corner") { size = 3; }
+                    continue;
+                }
+                var base = w / z;
+                if n > 0 { base = h / z; }
+                let d = css_calc_tok(es, q, fs, base) * z;
+                if n == 0 { r0_ = d; r1_ = d; } else { r1_ = d; }
+                n += 1;
+                size = 4;
+            }
+            if size == 4 { gr.dx = r0_; gr.dy = r1_; }
+            else {
+                var sx = mx; var sy = my;
+                if size == 0 || size == 2 { sx = nx; sy = ny; }
+                if circle {
+                    var r = sqrt(sx * sx + sy * sy);
+                    if size == 0 { r = min(sx, sy); } else if size == 1 { r = max(sx, sy); }
+                    gr.dx = r; gr.dy = r;
+                }
+                else if size < 2 { gr.dx = sx; gr.dy = sy; }
+                else { gr.dx = sx * 1.4142135623731; gr.dy = sy * 1.4142135623731; }
+            }
+            gr.dx = max(gr.dx, 0.0001);
+            gr.dy = max(gr.dy, 0.0001);
+            len = gr.dx;
+        }
+    }
+    // the stops
+    while i < end {
+        var c: i64 = -1;
+        var n: i64 = 0;
+        var p0 = UNSET;
+        var p1 = UNSET;
+        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
+            let q = es.vt[i];
+            i += 1;
+            let d = stop_color(es, st, q);
+            if d >= 0 { c = d; continue; }
+            var p = UNSET;
+            if q.t == VT_DIM && q.s == U_PCT { p = q.a / 100.0; }
+            else if gr.k == 2 {
+                if q.t == VT_DIM { p = tm_angle(es, q) / (2.0 * D_PI); } else if q.t == VT_NUM { p = 0.0; } else if q.t == VT_FUNC { p = css_calc_tok(es, q, fs, 360.0) / 360.0; }
+            }
+            else if q.t == VT_DIM || q.t == VT_NUM || q.t == VT_FUNC { p = css_calc_tok(es, q, fs, len / z) * z / len; }
+            if p == UNSET { continue; }
+            if n == 0 { p0 = p; } else { p1 = p; }
+            n += 1;
+        }
+        i += 1;
+        es.gstops.push(GStop { p: p0, c: c });
+        if n > 1 { es.gstops.push(GStop { p: p1, c: c }); }
+    }
+    es.vt.resize(mark);
+    grad_fix(es);
+    return gr;
+}
+// Gives every stop a place, and turns the middles between stops into stops.
+fn grad_fix(es: Es&) {
+    let n = es.gstops.len;
+    if n == 0 { return; }
+    if es.gstops[0].p == UNSET { es.gstops[0].p = 0.0; }
+    if es.gstops[n - 1].p == UNSET { es.gstops[n - 1].p = 1.0; }
+    var top = es.gstops[0].p;
+    for i in n { let p = es.gstops[i].p; if p == UNSET { continue; } if p < top { es.gstops[i].p = top; } else { top = p; } }
+    var j: i64 = 1;
+    while j < n {
+        if es.gstops[j].p != UNSET { j += 1; continue; }
+        var e = j;
+        while es.gstops[e].p == UNSET { e += 1; }
+        let p0 = es.gstops[j - 1].p;
+        let p1 = es.gstops[e].p;
+        for q in j..e { es.gstops[q].p = p0 + (p1 - p0) * ((q - j + 1) as f64) / ((e - j + 1) as f64); }
+        j = e;
+    }
+    for i in n {
+        let s = es.gstops[i];
+        if s.c >= 0 || i == 0 || i == n - 1 { if s.c >= 0 { es.gstops.push(s); } continue; }
+        let a = es.gstops[i - 1];
+        let b = es.gstops[i + 1];
+        if a.c < 0 || b.c < 0 || b.p <= a.p { continue; }
+        let mid = (s.p - a.p) / (b.p - a.p);
+        if mid <= 0.0 { es.gstops.push(GStop { p: s.p, c: b.c }); continue; }
+        if mid >= 1.0 { es.gstops.push(GStop { p: s.p, c: a.c }); continue; }
+        let pow_ = -0.6931471805599453 / m_log(mid);
+        for k in 1..32 {
+            let t = (k as f64) / 32.0;
+            es.gstops.push(GStop { p: a.p + (b.p - a.p) * t, c: mix_color(a.c, b.c, m_pow(t, pow_)) });
+        }
+    }
+    let m = es.gstops.len - n;
+    for i in m { let s = es.gstops[n + i]; es.gstops[i] = s; }
+    es.gstops.resize(m);
+}
+// Between two colours, multiplied by their alphas.
+fn mix_color(a: i64, b: i64, k: f64) -> i64 {
+    let aa = (a & 255) as f64;
+    let ba = (b & 255) as f64;
+    let o = aa + (ba - aa) * k;
+    if o <= 0.0 { return 0; }
+    var out_: i64 = 0;
+    for s in 3 {
+        let sh = 24 - s * 8;
+        let x = ((a >> sh) & 255) as f64 * aa;
+        let y = ((b >> sh) & 255) as f64 * ba;
+        out_ = out_ * 256 + clamp8((x + (y - x) * k) / o);
+    }
+    return out_ * 256 + clamp8(o);
+}
+fn grad_at(es: const Es&, g: Grad, u: f64, v: f64) -> i64 {
+    let n = es.gstops.len;
+    if n == 0 { return 0; }
+    var t = 0.0;
+    if g.k == 0 { t = (u - g.x) * g.dx + (v - g.y) * g.dy; }
+    else if g.k == 1 { let x = (u - g.x) / g.dx; let y = (v - g.y) / g.dy; t = sqrt(x * x + y * y); }
+    else { t = (m_atan2(u - g.x, g.y - v) - g.dx) / (2.0 * D_PI); t = t - floor(t); }
+    let first = es.gstops[0];
+    let last = es.gstops[n - 1];
+    if g.rep {
+        let d = last.p - first.p;
+        if d <= 0.000001 { return last.c; }
+        let k = (t - first.p) / d;
+        t = first.p + (k - floor(k)) * d;
+    }
+    if t < first.p { return first.c; }
+    if t >= last.p { return last.c; }
+    for i in 1..n {
+        let b = es.gstops[i];
+        if t < b.p {
+            let a = es.gstops[i - 1];
+            if a.c == b.c { return a.c; }
+            return mix_color(a.c, b.c, (t - a.p) / (b.p - a.p));
+        }
+    }
+    return last.c;
+}
+
+// ------------------------------------------------------------ backgrounds
+// A box's rectangle less its borders, or its paddings too.
+fn box_part(es: const Es&, b: i64, r: Rect, how: i64) -> Rect {
+    let q = es.boxes[b];
+    if how == 0 { return r; }
+    var t = q.bt; var rt = q.br; var bt = q.bb; var l = q.bl;
+    if how == 2 { t += q.pt; rt += q.pr; bt += q.pb; l += q.pl; }
+    return Rect { x: r.x + l, y: r.y + t, w: max(0.0, r.w - l - rt), h: max(0.0, r.h - t - bt) };
+}
+// Which box of its own a value names: 0 border, 1 padding, 2 content, 3 none of them.
+fn named_box(es: const Es&, st: i64, p: i64, k: i64) -> i64 {
+    if list_is(es, st, p, k, "padding-box") { return 1; }
+    if list_is(es, st, p, k, "content-box") || list_is(es, st, p, k, "fill-box") { return 2; }
+    if list_is(es, st, p, k, "no-clip") { return 3; }
+    if list_is(es, st, p, k, "text") { return 4; }
+    return 0;
+}
+fn shape_part(es: const Es&, b: i64, s: const Shape&, how: i64) -> Shape {
+    let q = es.boxes[b];
+    let z = es.p_s;
+    if how == 1 { return shape_inset(s, 0.0, r0(q.bt * z), r0(q.br * z), r0(q.bb * z), r0(q.bl * z)); }
+    if how == 2 { return shape_inset(s, 0.0, r0((q.bt + q.pt) * z), r0((q.br + q.pr) * z), r0((q.bb + q.pb) * z), r0((q.bl + q.pl) * z)); }
+    return s;
+}
+// A box's background: its colour and images, in a shape.
+fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
+    let st = es.boxes[b].st;
+    let color = s_color(es, st, X_BACKGROUND_COLOR);
+    let images = sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR;
+    if (color & 255) == 0 && !images { return; }
+    let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
+    let how = named_box(es, st, X_BACKGROUND_CLIP, last);
+    if how == 4 { draw_text_background(es, b, s, r, color); return; }
+    let c = shape_part(es, b, s, how);
+    fill_shape(es, c, color, 1.0);
+    if images { draw_layers(es, b, b, s, r, false); }
+}
+// A background that shows through the letters only.
+fn draw_text_background(es: Es&, b: i64, s: const Shape&, r: Rect, color: i64) {
+    let x0 = max(es.cx0, floor(s.x0) as! i64); let y0 = max(es.cy0, floor(s.y0) as! i64);
+    let w = min(es.cx1, ceil_f(s.x1) as! i64) - x0; let h = min(es.cy1, ceil_f(s.y1) as! i64) - y0;
+    if w <= 0 || h <= 0 { return; }
+    let fx = x0 as f64; let fy = y0 as f64;
+    let v = layer_open(es, x0, y0, w, h);
+    var in_ = s;
+    in_.x0 -= fx; in_.x1 -= fx; in_.y0 -= fy; in_.y1 -= fy;
+    fill_shape(es, in_, color, 1.0);
+    draw_layers(es, b, b, in_, r, false);
+    let v2 = layer_open(es, 0, 0, w, h);
+    for i in es.dl.len {
+        let d = es.dl[i];
+        if d.k != 2 { continue; }
+        let f = es.frags[d.f];
+        if f.k != 1 || f.n == 0 { continue; }
+        var p = f.box;
+        while p >= 0 && p != b { p = es.boxes[p].parent; }
+        if p < 0 { continue; }
+        let q = es.boxes[f.box];
+        es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
+        draw_text(es, q.st, f.s, f.n, q.ax + f.x, q.ay + f.base, 255, 1.0, 0.0);
+    }
+    layer_close(es, v2);
+    for i in w * h { let a = es.la[i] as f64; let k = es.lay[i * 4 + 3] as f64; es.la[i] = (a * k / 255.0 + 0.5) as! u8; }
+    layer_close(es, v);
+    es.cx0 = x0; es.cy0 = y0; es.cx1 = x0 + w; es.cy1 = y0 + h;
+    layer_onto(es, x0, y0, w, h, 1.0, 0);
+}
+// The images of box b's background, the last first. Their places are of box
+// `from`, at the rectangle r.
+fn draw_layers(es: Es&, b: i64, from: i64, s: const Shape&, r: Rect, canvas: bool) {
+    let st = es.boxes[b].st;
+    var k = list_len(es, st, X_BACKGROUND_IMAGE) - 1;
+    while k >= 0 {
+        let how = named_box(es, st, X_BACKGROUND_CLIP, k);
+        var c = s;
+        if !canvas { c = shape_part(es, b, s, how); }
+        let mode = list_mode(es, st, k);
+        draw_layer(es, st, from, false, k, c, r, mode);
+        k -= 1;
+    }
+}
+fn list_mode(es: Es&, st: i64, k: i64) -> i64 {
+    let v = sv(es, st, X_BACKGROUND_BLEND_MODE);
+    if v.k == CV_KW { return blend_mode(es, v.s); }
+    if v.k != CV_STR { return 0; }
+    let lo, hi = list_at(es, st, X_BACKGROUND_BLEND_MODE, k);
+    var a = lo;
+    while a < hi && is_css_space(es.units[a] as i64) { a += 1; }
+    let id = atom_units(es, es.units[a..hi]);
+    return blend_mode(es, id);
+}
+// One image of a background (or a mask), in shape s.
+fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: Rect, mode: i64) {
+    var base = X_BACKGROUND_IMAGE; var at_ = X_BACKGROUND_POSITION; var size_ = X_BACKGROUND_SIZE; var rep_ = X_BACKGROUND_REPEAT; var org_ = X_BACKGROUND_ORIGIN;
+    if mask { base = X_MASK_IMAGE; at_ = X_MASK_POSITION; size_ = X_MASK_SIZE; rep_ = X_MASK_REPEAT; org_ = X_MASK_ORIGIN; }
+    let z = es.p_s;
+    let fs = s_fs(es, st);
+    let mark = es.vt.len;
+    let lo, hi = list_at(es, st, base, k);
+    css_tokens(es, lo, hi);
+    if es.vt.len == mark { return; }
+    let tok = es.vt[mark];
+    es.vt.resize(mark);
+    let pic = pic_of(es, tok);
+    if pic.k == 0 { return; }
+    // where it goes
+    var area = box_part(es, b, r, named_box(es, st, org_, k));
+    if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && es.boxes[b].tf < 0 { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
+    let ax = r0(dev_x(es, area.x)); let ay = r0(dev_y(es, area.y));
+    let w = r0(dev_x(es, area.x + area.w)) - ax; let h = r0(dev_y(es, area.y + area.h)) - ay;
+    // how big a piece is
+    var tw = pic.w * z; var th = pic.h * z;
+    let ratio = pic.r;
+    var auto_w = true; var auto_h = true;
+    let a0, a1 = list_at(es, st, size_, k);
+    css_tokens(es, a0, a1);
+    let n = es.vt.len - mark;
+    let fits = n > 0 && es.vt[mark].t == VT_IDENT && es.vt[mark].s != W_AUTO;
+    if n > 0 && es.vt[mark].t != VT_IDENT { let q = es.vt[mark]; auto_w = false; tw = max(0.0, css_calc_tok(es, q, fs, w / z) * z); }
+    if n > 1 && es.vt[mark + 1].t != VT_IDENT { let q = es.vt[mark + 1]; auto_h = false; th = max(0.0, css_calc_tok(es, q, fs, h / z) * z); }
+    if fits || (auto_w && auto_h && tw <= 0.0 && th <= 0.0) {
+        if ratio <= 0.0 { tw = w; th = h; }
+        else {
+            // the side that fits does so exactly
+            var byw = w / ratio <= h;
+            if fits && es.vt[mark].s == W_COVER { byw = !byw; }
+            if byw { tw = w; th = w / ratio; } else { th = h; tw = h * ratio; }
+        }
+        if fits { auto_w = false; auto_h = false; }
+    }
+    else if auto_w && auto_h {
+        if tw <= 0.0 { if ratio > 0.0 { tw = th * ratio; } else { tw = w; } }
+        if th <= 0.0 { if ratio > 0.0 { th = tw / ratio; } else { th = h; } }
+    }
+    else if auto_h { if ratio > 0.0 { th = tw / ratio; } else if th <= 0.0 { th = h; } }
+    else if auto_w { if ratio > 0.0 { tw = th * ratio; } else if tw <= 0.0 { tw = w; } }
+    let sized = ratio > 0.0;
+    es.vt.resize(mark);
+    if tw <= 0.0 || th <= 0.0 { return; }
+    // how it repeats
+    var rx: i64 = 1; var ry: i64 = 1; // 0 not, 1 over and over, 2 spaced, 3 rounded
+    let b0, b1 = list_at(es, st, rep_, k);
+    css_tokens(es, b0, b1);
+    let rn = es.vt.len - mark;
+    if rn > 0 {
+        let q = es.vt[mark].s;
+        if str_eq_ascii(es, q, "repeat-x") { ry = 0; }
+        else if str_eq_ascii(es, q, "repeat-y") { rx = 0; }
+        else {
+            rx = repeat_of(es, q);
+            ry = rx;
+            if rn > 1 { ry = repeat_of(es, es.vt[mark + 1].s); }
+        }
+    }
+    es.vt.resize(mark);
+    if rx == 3 && w > 0.0 { let c = max(1.0, r0(w / tw)); let nw = w / c; if auto_h && ry != 3 && sized { th = th * nw / tw; } tw = nw; }
+    if ry == 3 && h > 0.0 { let c = max(1.0, r0(h / th)); let nh = h / c; if auto_w && rx != 3 && sized { tw = tw * nh / th; } th = nh; }
+    let c0, c1 = list_at(es, st, at_, k);
+    css_tokens(es, c0, c1);
+    let px, py = place_at(es, mark, es.vt.len, fs, (w - tw) / z, (h - th) / z);
+    es.vt.resize(mark);
+    var ox = ax + px * z; var oy = ay + py * z;
+    var stepx = tw; var stepy = th;
+    if rx == 2 { let c = floor(w / tw + 0.0001); if c >= 2.0 { ox = ax; stepx = tw + (w - c * tw) / (c - 1.0); } else { rx = 0; } }
+    if ry == 2 { let c = floor(h / th + 0.0001); if c >= 2.0 { oy = ay; stepy = th + (h - c * th) / (c - 1.0); } else { ry = 0; } }
+    // whole pixels, where the size allows
+    if abs_f(tw - r0(tw)) < 0.01 || rx == 0 { let e = r0(ox + tw); ox = r0(ox); if rx == 0 { tw = max(1.0, e - ox); stepx = tw; } }
+    if abs_f(th - r0(th)) < 0.01 || ry == 0 { let e = r0(oy + th); oy = r0(oy); if ry == 0 { th = max(1.0, e - oy); stepy = th; } }
+    draw_tiles(es, st, pic, tok, s, ox, oy, tw, th, stepx, stepy, rx != 0, ry != 0, mode);
+}
+fn repeat_of(es: const Es&, s: i64) -> i64 {
+    if str_eq_ascii(es, s, "no-repeat") { return 0; }
+    if str_eq_ascii(es, s, "space") { return 2; }
+    if str_eq_ascii(es, s, "round") { return 3; }
+    return 1;
+}
+// Fills shape s with copies of a picture, tw x th pixels, the first at (ox, oy).
+fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, oy: f64, tw: f64, th: f64, stepx: f64, stepy: f64, rx: bool, ry: bool, mode: i64) {
+    var x0 = max(es.cx0, floor(s.x0) as! i64); var y0 = max(es.cy0, floor(s.y0) as! i64);
+    var x1 = min(es.cx1, ceil_f(s.x1) as! i64); var y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    if !rx { x0 = max(x0, floor(ox) as! i64); x1 = min(x1, ceil_f(ox + tw) as! i64); }
+    if !ry { y0 = max(y0, floor(oy) as! i64); y1 = min(y1, ceil_f(oy + th) as! i64); }
+    if x1 <= x0 || y1 <= y0 { return; }
+    var gr = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 };
+    var m = Img { w: 1, h: 1, at: 0, room: 0 };
+    var kx = 1.0; var ky = 1.0;
+    var lw: i64 = 0; var lh: i64 = 0;
+    if pic.k == 3 { gr = grad_parse(es, tok, tw, th, st); if es.gstops.len == 0 { return; } }
+    else if pic.k == 1 { m = es.imgs[pic.img]; kx = (m.w as f64) / tw; ky = (m.h as f64) / th; }
+    else {
+        lw = min(4000, ceil_f(tw) as! i64);
+        lh = min(4000, ceil_f(th) as! i64);
+        svg_tile(es, pic.node, lw, lh, tw, th);
+    }
+    let near = s_says(es, st, X_IMAGE_RENDERING, "pixelated") || s_says(es, st, X_IMAGE_RENDERING, "crisp-edges");
+    let round = is_round(s);
+    for y in y0..y1 {
+        let fy = (y as f64) + 0.5;
+        let v = fy - oy - floor((fy - oy) / stepy) * stepy;
+        if v >= th { continue; }
+        for x in x0..x1 {
+            let fx = (x as f64) + 0.5;
+            let u = fx - ox - floor((fx - ox) / stepx) * stepx;
+            if u >= tw { continue; }
+            var cov = 1.0;
+            if round { cov = shape_cov(s, fx, fy); if cov <= 0.0 { continue; } }
+            var c: i64 = 0;
+            if pic.k == 3 { c = grad_at(es, gr, u, v); cov = cov * ((c & 255) as f64) / 255.0; }
+            else if pic.k == 1 { let q, a = img_at(es, m, u * kx, v * ky, kx, ky, near && kx <= 1.0 && ky <= 1.0); c = q; cov = cov * a; }
+            else {
+                let at = (min(lh - 1, floor(v) as! i64) * lw + min(lw - 1, floor(u) as! i64)) * 4;
+                c = ((es.lay[at] as i64) << 24) | ((es.lay[at + 1] as i64) << 16) | ((es.lay[at + 2] as i64) << 8) | 255;
+                cov = cov * (es.lay[at + 3] as f64) / 255.0;
+            }
+            if cov <= 0.0 { continue; }
+            if mode > 0 { c = blended(es, x, y, c, mode); }
+            blend(es, x, y, c, cov);
+        }
+    }
+}
+// ------------------------------------------------------------------- paths
+// Paths are lists in es.cv_num, as canvas has them, of device pixels.
+fn path_start(es: Es&) -> i64 {
+    es.pm = [es.p_s, 0.0, 0.0, es.p_s, 0.0 - es.p_x * es.p_s, 0.0 - es.p_y * es.p_s];
+    return es.cv_num.len;
+}
+fn path_pt(es: Es&, x: f64, y: f64) {
+    let a = es.pm[0] * x + es.pm[2] * y + es.pm[4];
+    let b = es.pm[1] * x + es.pm[3] * y + es.pm[5];
+    es.cv_num.push(a);
+    es.cv_num.push(b);
+}
+fn path_move(es: Es&, x: f64, y: f64) { es.cv_num.push(0.0); path_pt(es, x, y); }
+fn path_line(es: Es&, x: f64, y: f64) { es.cv_num.push(1.0); path_pt(es, x, y); }
+fn path_quad(es: Es&, cx: f64, cy: f64, x: f64, y: f64) { es.cv_num.push(2.0); path_pt(es, cx, cy); path_pt(es, x, y); }
+fn path_cube(es: Es&, ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64) { es.cv_num.push(3.0); path_pt(es, ax, ay); path_pt(es, bx, by); path_pt(es, x, y); }
+fn path_close(es: Es&) { es.cv_num.push(4.0); }
+fn path_rect(es: Es&, x: f64, y: f64, w: f64, h: f64) { path_move(es, x, y); path_line(es, x + w, y); path_line(es, x + w, y + h); path_line(es, x, y + h); path_close(es); }
+fn path_ellipse(es: Es&, cx: f64, cy: f64, rx: f64, ry: f64) {
+    let k = 0.5522847498;
+    path_move(es, cx + rx, cy);
+    path_cube(es, cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry);
+    path_cube(es, cx - rx * k, cy + ry, cx - rx, cy + ry * k, cx - rx, cy);
+    path_cube(es, cx - rx, cy - ry * k, cx - rx * k, cy - ry, cx, cy - ry);
+    path_cube(es, cx + rx * k, cy - ry, cx + rx, cy - ry * k, cx + rx, cy);
+    path_close(es);
+}
+// A corner from (x0, y0) to (x1, y1) that turns at (x, y).
+fn path_corner(es: Es&, x0: f64, y0: f64, x: f64, y: f64, x1: f64, y1: f64, k: f64) {
+    path_line(es, x0, y0);
+    if x0 == x1 && y0 == y1 { return; }
+    let c = 0.5522847498;
+    if k == 1.0 { path_cube(es, x0 + (x - x0) * c, y0 + (y - y0) * c, x1 + (x - x1) * c, y1 + (y - y1) * c, x1, y1); return; }
+    if k >= 8.0 { path_line(es, x, y); path_line(es, x1, y1); return; }
+    // the inner corner is at (x0 + x1 - x, y0 + y1 - y)
+    let ix = x0 + x1 - x; let iy = y0 + y1 - y;
+    if k <= -8.0 { path_line(es, ix, iy); path_line(es, x1, y1); return; }
+    if k == 0.0 { path_line(es, x1, y1); return; }
+    let n = 2.0 / m_pow(2.0, abs_f(k));
+    for i in 1..32 {
+        let t = (i as f64) / 32.0 * D_PI / 2.0;
+        var u = m_pow(m_sin(t), n); var v = m_pow(m_cos(t), n);
+        // from (0, 1) to (1, 0), bulging to (1, 1)
+        if k < 0.0 { let w = u; u = 1.0 - v; v = 1.0 - w; }
+        path_line(es, ix + (x1 - ix) * u + (x0 - ix) * v, iy + (y1 - iy) * u + (y0 - iy) * v);
+    }
+    path_line(es, x1, y1);
+}
+// A shape's outline, in the units its numbers are in.
+fn path_shape(es: Es&, s: const Shape&) {
+    if !is_round(s) { path_rect(es, s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0); return; }
+    let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv); let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
+    path_move(es, s.x0 + s.tl, s.y0);
+    path_corner(es, s.x1 - s.tr, s.y0, s.x1, s.y0, s.x1, s.y0 + rv, s.trk);
+    path_corner(es, s.x1, s.y1 - bv, s.x1, s.y1, s.x1 - s.br, s.y1, s.brk);
+    path_corner(es, s.x0 + s.bl, s.y1, s.x0, s.y1, s.x0, s.y1 - kv, s.blk);
+    path_corner(es, s.x0, s.y0 + lv, s.x0, s.y0, s.x0 + s.tl, s.y0, s.tlk);
+    path_close(es);
+}
+// An arc of an ellipse from (x0, y0) to (x, y), as SVG has them.
+fn path_arc(es: Es&, x0: f64, y0: f64, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
+    var rx = abs_f(rx0); var ry = abs_f(ry0);
+    if x0 == x && y0 == y { return; }
+    if rx == 0.0 || ry == 0.0 { path_line(es, x, y); return; }
+    let a = turn * D_PI / 180.0;
+    let ca = m_cos(a); let sa = m_sin(a);
+    let hx = (x0 - x) / 2.0; let hy = (y0 - y) / 2.0;
+    let ux = ca * hx + sa * hy; let uy = ca * hy - sa * hx;
+    let grow = ux * ux / (rx * rx) + uy * uy / (ry * ry);
+    if grow > 1.0 { rx = rx * sqrt(grow); ry = ry * sqrt(grow); }
+    let q = rx * rx * uy * uy + ry * ry * ux * ux;
+    var f = sqrt(max(0.0, (rx * rx * ry * ry - q) / q));
+    if large == sweep { f = 0.0 - f; }
+    let cx1 = f * rx * uy / ry; let cy1 = 0.0 - f * ry * ux / rx;
+    let cx = ca * cx1 - sa * cy1 + (x0 + x) / 2.0; let cy = sa * cx1 + ca * cy1 + (y0 + y) / 2.0;
+    let t0 = m_atan2((uy - cy1) / ry, (ux - cx1) / rx);
+    var dt = m_atan2((0.0 - uy - cy1) / ry, (0.0 - ux - cx1) / rx) - t0;
+    if sweep && dt < 0.0 { dt += 2.0 * D_PI; }
+    if !sweep && dt > 0.0 { dt -= 2.0 * D_PI; }
+    let n = max(1, ceil_f(abs_f(dt) / (D_PI / 2.0) - 0.0001) as! i64);
+    let step = dt / (n as f64);
+    let k = 4.0 / 3.0 * m_tan(step / 4.0);
+    for i in n {
+        let p = t0 + step * (i as f64); let e = p + step;
+        let cp = m_cos(p); let sp = m_sin(p); let ce = m_cos(e); let se = m_sin(e);
+        let ax = rx * (cp - k * sp); let ay = ry * (sp + k * cp);
+        let bx = rx * (ce + k * se); let by = ry * (se - k * ce);
+        var ex = cx + ca * rx * ce - sa * ry * se; var ey = cy + sa * rx * ce + ca * ry * se;
+        if i == n - 1 { ex = x; ey = y; }
+        path_cube(es, cx + ca * ax - sa * ay, cy + sa * ax + ca * ay, cx + ca * bx - sa * by, cy + sa * bx + ca * by, ex, ey);
+    }
+}
+// A path's data, as SVG's d has it, from es.units[lo..hi].
+fn path_data(es: Es&, lo: i64, hi: i64) {
+    var i = lo;
+    var cmd: i64 = 0;
+    var x = 0.0; var y = 0.0; var sx = 0.0; var sy = 0.0;
+    var cx = 0.0; var cy = 0.0; // the last control point
+    var last: i64 = 0;
+    var n: f64[7] = [0.0; 7];
+    loop {
+        while i < hi && (is_css_space(es.units[i] as i64) || es.units[i] as i64 == ',') { i += 1; }
+        if i >= hi { return; }
+        let c = es.units[i] as i64;
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+            if cmd == 0 && c != 'M' && c != 'm' { return; }
+            cmd = c;
+            i += 1;
+            if c == 'Z' || c == 'z' { path_close(es); x = sx; y = sy; last = 'Z'; continue; }
+        }
+        else if cmd == 0 || cmd == 'Z' || cmd == 'z' { return; }
+        let up = cmd & 0xDF;
+        let rel = cmd >= 'a';
+        var want: i64 = 2;
+        if up == 'H' || up == 'V' { want = 1; } else if up == 'C' { want = 6; } else if up == 'S' || up == 'Q' { want = 4; } else if up == 'A' { want = 7; }
+        else if up != 'M' && up != 'L' && up != 'T' { return; }
+        for k in want {
+            while i < hi && (is_css_space(es.units[i] as i64) || es.units[i] as i64 == ',') { i += 1; }
+            if i >= hi { return; }
+            if up == 'A' && (k == 3 || k == 4) {
+                let f = es.units[i] as i64;
+                if f != '0' && f != '1' { return; }
+                n[k] = (f - '0') as f64;
+                i += 1;
+                continue;
+            }
+            let a = i;
+            if es.units[i] as i64 == '-' || es.units[i] as i64 == '+' { i += 1; }
+            var digits: i64 = 0;
+            while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; }
+            if i < hi && es.units[i] as i64 == '.' { i += 1; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; digits += 1; } }
+            if digits == 0 { return; }
+            if i < hi && (es.units[i] as i64 | 32) == 'e' {
+                var e = i + 1;
+                if e < hi && (es.units[e] as i64 == '-' || es.units[e] as i64 == '+') { e += 1; }
+                if e < hi && is_digit_unit(es.units[e] as i64) { i = e; while i < hi && is_digit_unit(es.units[i] as i64) { i += 1; } }
+            }
+            n[k] = units_to_num(es.units[a..i]);
+        }
+        var dx = 0.0; var dy = 0.0;
+        if rel { dx = x; dy = y; }
+        if up == 'M' {
+            x = n[0] + dx; y = n[1] + dy; sx = x; sy = y;
+            path_move(es, x, y);
+            if rel { cmd = 'l'; } else { cmd = 'L'; }
+        }
+        else if up == 'L' { x = n[0] + dx; y = n[1] + dy; path_line(es, x, y); }
+        else if up == 'H' { x = n[0] + dx; path_line(es, x, y); }
+        else if up == 'V' { y = n[0] + dy; path_line(es, x, y); }
+        else if up == 'C' || up == 'S' {
+            var ax = x; var ay = y;
+            var k: i64 = 0;
+            if up == 'C' { ax = n[0] + dx; ay = n[1] + dy; k = 2; }
+            else if last == 'C' { ax = 2.0 * x - cx; ay = 2.0 * y - cy; }
+            let bx = n[k] + dx; let by = n[k + 1] + dy;
+            x = n[k + 2] + dx; y = n[k + 3] + dy;
+            path_cube(es, ax, ay, bx, by, x, y);
+            cx = bx; cy = by;
+            last = 'C';
+            continue;
+        }
+        else if up == 'Q' || up == 'T' {
+            var ax = x; var ay = y;
+            var k: i64 = 0;
+            if up == 'Q' { ax = n[0] + dx; ay = n[1] + dy; k = 2; }
+            else if last == 'Q' { ax = 2.0 * x - cx; ay = 2.0 * y - cy; }
+            x = n[k] + dx; y = n[k + 1] + dy;
+            path_quad(es, ax, ay, x, y);
+            cx = ax; cy = ay;
+            last = 'Q';
+            continue;
+        }
+        else {
+            let ex = n[5] + dx; let ey = n[6] + dy;
+            path_arc(es, x, y, n[0], n[1], n[2], n[3] != 0.0, n[4] != 0.0, ex, ey);
+            x = ex; y = ey;
+        }
+        last = up;
+    }
+}
+// The path since `from` as a coverage of w x h pixels at the end of es.cv_cov
+// (`also`: of what is there already), and no path any more.
+fn path_cover(es: Es&, from: i64, evenodd: bool, w: i64, h: i64, also: bool) {
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    es.cv_num.resize(from);
+    cv_cover(es, 0.0, 0.0, w, h, evenodd, also);
+}
+
+// ------------------------------------------------------------- clip paths
+// The box a shape is of.
+fn ref_box(es: Es&, b: i64, word: i64) -> Rect {
+    let q = es.boxes[b];
+    let r = own_rect(es, b);
+    if word < 0 { return r; }
+    if str_eq_ascii(es, word, "padding-box") { return box_part(es, b, r, 1); }
+    if str_eq_ascii(es, word, "content-box") || str_eq_ascii(es, word, "fill-box") { return box_part(es, b, r, 2); }
+    if str_eq_ascii(es, word, "margin-box") { return Rect { x: r.x - q.ml, y: r.y - q.mt, w: r.w + q.ml + q.mr, h: r.h + q.mt + q.mb }; }
+    return r;
+}
+// A box's own rectangle; around all its pieces when it is inline.
+fn own_rect(es: const Es&, b: i64) -> Rect {
+    let q = es.boxes[b];
+    if q.kind != BX_INLINE { return Rect { x: q.ax, y: q.ay, w: q.w, h: q.h }; }
+    var x0 = 1.0e9; var y0 = 1.0e9; var x1 = -1.0e9; var y1 = -1.0e9;
+    let root = ifc_root(es, b);
+    if root < 0 { return Rect { x: q.ax, y: q.ay, w: 0.0, h: 0.0 }; }
+    let x = es.boxes[root];
+    for i in x.f0..x.f0 + x.fn_ {
+        let f = es.frags[i];
+        if f.k != 2 || f.box != b { continue; }
+        x0 = min(x0, q.ax + f.x); y0 = min(y0, q.ay + f.y); x1 = max(x1, q.ax + f.x + f.w); y1 = max(y1, q.ay + f.y + f.h);
+    }
+    if x1 < x0 { return Rect { x: q.ax, y: q.ay, w: 0.0, h: 0.0 }; }
+    return Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+// How far (x, y) is from a side of r, for circle() and its like.
+fn reach_of(es: const Es&, t: VTok, r: Rect, x: f64, y: f64, axis: i64) -> f64 {
+    let l = abs_f(x); let rt = abs_f(r.w - x); let u = abs_f(y); let d = abs_f(r.h - y);
+    let far = has_word(es, t.s, "farthest");
+    let corner_ = has_word(es, t.s, "corner");
+    var a = min(l, rt); var b = min(u, d);
+    if far { a = max(l, rt); b = max(u, d); }
+    if corner_ { if axis == 0 { return sqrt(a * a + b * b); } if axis == 1 { return a * 1.4142135623731; } return b * 1.4142135623731; }
+    if axis == 0 { if far { return max(a, b); } return min(a, b); }
+    if axis == 1 { return a; }
+    return b;
+}
+// The next token that is a separator or a word.
+fn tok_find(es: const Es&, m: i64, end: i64, w: const u8[:]) -> i64 {
+    for i in m..end { if es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, w) { return i; } }
+    return end;
+}
+fn tok_char(es: const Es&, m: i64, end: i64, c: i64) -> i64 {
+    for i in m..end { if es.vt[i].t == VT_CHAR && es.vt[i].s == c { return i; } }
+    return end;
+}
+// Adds a basic shape function's path. Does it take the even-odd rule?
+fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var odd = false;
+    if str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse") {
+        let at = tok_find(es, mark, end, "at");
+        var x = r.w / 2.0; var y = r.h / 2.0;
+        if at + 1 < end { let px, py = place_at(es, at + 1, end, fs, r.w, r.h); x = px; y = py; }
+        if str_eq_ascii(es, t.s, "circle") {
+            var d = min(min(abs_f(x), abs_f(r.w - x)), min(abs_f(y), abs_f(r.h - y)));
+            if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { d = reach_of(es, q, r, x, y, 0); } else { d = css_calc_tok(es, q, fs, sqrt((r.w * r.w + r.h * r.h) / 2.0)); } }
+            if d > 0.0 { path_ellipse(es, r.x + x, r.y + y, d, d); }
+        } else {
+            var rx = min(abs_f(x), abs_f(r.w - x)); var ry = min(abs_f(y), abs_f(r.h - y));
+            if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { rx = reach_of(es, q, r, x, y, 1); } else { rx = css_calc_tok(es, q, fs, r.w); } ry = rx; }
+            if at > mark + 1 { let q = es.vt[mark + 1]; if q.t == VT_IDENT { ry = reach_of(es, q, r, x, y, 2); } else { ry = css_calc_tok(es, q, fs, r.h); } }
+            else if at > mark { let q = es.vt[mark]; if q.t == VT_IDENT { ry = reach_of(es, q, r, x, y, 2); } }
+            if rx > 0.0 && ry > 0.0 { path_ellipse(es, r.x + x, r.y + y, rx, ry); }
+        }
+    }
+    else if str_eq_ascii(es, t.s, "inset") || str_eq_ascii(es, t.s, "rect") || str_eq_ascii(es, t.s, "xywh") {
+        let at = tok_find(es, mark, end, "round");
+        let n = at - mark;
+        var e: f64[4] = [0.0; 4];
+        let inset = str_eq_ascii(es, t.s, "inset");
+        let xywh = str_eq_ascii(es, t.s, "xywh");
+        if n > 0 {
+            for i in 4 {
+                let q = es.vt[mark + css_side(i, n)];
+                var base = r.h;
+                if (!xywh && i % 2 == 1) || (xywh && i % 2 == 0) { base = r.w; }
+                e[i] = css_calc_tok(es, q, fs, base);
+                if q.t == VT_IDENT { if i == 1 { e[i] = r.w; } else if i == 2 { e[i] = r.h; } else { e[i] = 0.0; } }
+            }
+        }
+        var x0 = r.x; var y0 = r.y; var x1 = r.x + r.w; var y1 = r.y + r.h;
+        if inset {
+            if e[1] + e[3] > r.w && r.w > 0.0 { let k = r.w / (e[1] + e[3]); e[1] = e[1] * k; e[3] = e[3] * k; }
+            if e[0] + e[2] > r.h && r.h > 0.0 { let k = r.h / (e[0] + e[2]); e[0] = e[0] * k; e[2] = e[2] * k; }
+            x0 += e[3]; y0 += e[0]; x1 -= e[1]; y1 -= e[2];
+        }
+        else if xywh { x0 += e[0]; y0 += e[1]; x1 = x0 + max(0.0, e[2]); y1 = y0 + max(0.0, e[3]); }
+        else { x1 = r.x + max(e[1], e[3]); y1 = r.y + max(e[0], e[2]); x0 += e[3]; y0 += e[0]; }
+        var s = Shape { x0: x0, y0: y0, x1: max(x0, x1), y1: max(y0, y1) };
+        if at + 1 < end {
+            let sl = tok_char(es, at + 1, end, '/');
+            let hn = sl - at - 1;
+            var vn = end - sl - 1;
+            var vm = sl + 1;
+            if vn <= 0 { vn = hn; vm = at + 1; }
+            var h: f64[4] = [0.0; 4];
+            var v: f64[4] = [0.0; 4];
+            let w = s.x1 - s.x0; let hh = s.y1 - s.y0;
+            if hn > 0 { for i in 4 { let q = es.vt[at + 1 + css_side(i, hn)]; let o = es.vt[vm + css_side(i, vn)]; h[i] = css_calc_tok(es, q, fs, r.w); v[i] = css_calc_tok(es, o, fs, r.h); } }
+            var f = 1.0;
+            if h[0] + h[1] > w { f = min(f, w / (h[0] + h[1])); }
+            if h[2] + h[3] > w { f = min(f, w / (h[2] + h[3])); }
+            if v[0] + v[3] > hh { f = min(f, hh / (v[0] + v[3])); }
+            if v[1] + v[2] > hh { f = min(f, hh / (v[1] + v[2])); }
+            s.tl = h[0] * f; s.tr = h[1] * f; s.br = h[2] * f; s.bl = h[3] * f;
+            s.tlv = v[0] * f; s.trv = v[1] * f; s.brv = v[2] * f; s.blv = v[3] * f;
+        }
+        path_shape(es, s);
+    }
+    else if str_eq_ascii(es, t.s, "polygon") {
+        var i = mark;
+        var first = true;
+        while i < end {
+            let c = tok_char(es, i, end, ',');
+            let a = es.vt[i];
+            if a.t == VT_IDENT { if str_eq_ascii(es, a.s, "evenodd") { odd = true; } i = c + 1; continue; }
+            if c - i >= 2 {
+                let b = es.vt[i + 1];
+                let x = r.x + css_calc_tok(es, a, fs, r.w);
+                let y = r.y + css_calc_tok(es, b, fs, r.h);
+                if first { path_move(es, x, y); } else { path_line(es, x, y); }
+                first = false;
+            }
+            i = c + 1;
+        }
+        if !first { path_close(es); }
+    }
+    else if str_eq_ascii(es, t.s, "path") {
+        for i in mark..end {
+            let q = es.vt[i];
+            if q.t == VT_IDENT && str_eq_ascii(es, q.s, "evenodd") { odd = true; }
+            if q.t == VT_STR {
+                let was = es.pm;
+                es.pm[4] = was[4] + was[0] * r.x + was[2] * r.y;
+                es.pm[5] = was[5] + was[1] * r.x + was[3] * r.y;
+                let s = es.strs[q.s];
+                path_data(es, s.start, s.start + s.len);
+                es.pm = was;
+            }
+        }
+    }
+    else if str_eq_ascii(es, t.s, "shape") { odd = path_commands(es, mark, end, r, fs); }
+    es.vt.resize(mark);
+    return odd;
+}
+// A coordinate of shape(), a word or a length.
+fn shape_xy(es: Es&, i: i64, base: f64, fs: f64) -> f64 {
+    let t = es.vt[i];
+    if t.t == VT_IDENT {
+        if t.s == W_CENTER { return base / 2.0; }
+        if t.s == W_RIGHT || t.s == W_BOTTOM || str_eq_ascii(es, t.s, "x-end") || str_eq_ascii(es, t.s, "y-end") { return base; }
+        return 0.0;
+    }
+    return css_calc_tok(es, t, fs, base);
+}
+// A point of shape(): its words may come in either order.
+fn shape_pt(es: Es&, i: i64, r: Rect, fs: f64) -> f64, f64 {
+    let a = es.vt[i];
+    let b = es.vt[i + 1];
+    if (a.t == VT_IDENT && (a.s == W_TOP || a.s == W_BOTTOM)) || (b.t == VT_IDENT && (b.s == W_LEFT || b.s == W_RIGHT)) {
+        let x = shape_xy(es, i + 1, r.w, fs);
+        let y = shape_xy(es, i, r.h, fs);
+        return x, y;
+    }
+    let x = shape_xy(es, i, r.w, fs);
+    let y = shape_xy(es, i + 1, r.h, fs);
+    return x, y;
+}
+// The commands of shape(), tokens m..end.
+fn path_commands(es: Es&, m: i64, end: i64, r: Rect, fs: f64) -> bool {
+    var odd = false;
+    var x = 0.0; var y = 0.0; var sx = 0.0; var sy = 0.0;
+    var cx = 0.0; var cy = 0.0;
+    var last: i64 = 0; // 2 after a curve of two control points, 1 of one
+    var i = m;
+    while i < end {
+        let e = tok_char(es, i, end, ',');
+        var k = i;
+        if es.vt[k].t == VT_IDENT && (str_eq_ascii(es, es.vt[k].s, "evenodd") || str_eq_ascii(es, es.vt[k].s, "nonzero")) { if str_eq_ascii(es, es.vt[k].s, "evenodd") { odd = true; } k += 1; }
+        if k + 2 < e && es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "from") {
+            let px, py = shape_pt(es, k + 1, r, fs);
+            x = px; y = py; sx = x; sy = y;
+            path_move(es, r.x + x, r.y + y);
+            last = 0;
+            i = e + 1;
+            continue;
+        }
+        if k < e && es.vt[k].t == VT_IDENT && str_eq_ascii(es, es.vt[k].s, "close") { path_close(es); x = sx; y = sy; last = 0; i = e + 1; continue; }
+        if k + 2 >= e { i = e + 1; continue; }
+        let what = es.vt[k].s;
+        let by = es.vt[k + 1].t == VT_IDENT && str_eq_ascii(es, es.vt[k + 1].s, "by");
+        var dx = 0.0; var dy = 0.0;
+        if by { dx = x; dy = y; }
+        if str_eq_ascii(es, what, "hline") { x = shape_xy(es, k + 2, r.w, fs) + dx; path_line(es, r.x + x, r.y + y); last = 0; i = e + 1; continue; }
+        if str_eq_ascii(es, what, "vline") { y = shape_xy(es, k + 2, r.h, fs) + dy; path_line(es, r.x + x, r.y + y); last = 0; i = e + 1; continue; }
+        if k + 3 >= e { i = e + 1; continue; }
+        let px, py = shape_pt(es, k + 2, r, fs);
+        let ex = px + dx; let ey = py + dy;
+        if str_eq_ascii(es, what, "move") { x = ex; y = ey; sx = x; sy = y; path_move(es, r.x + x, r.y + y); last = 0; }
+        else if str_eq_ascii(es, what, "line") { x = ex; y = ey; path_line(es, r.x + x, r.y + y); last = 0; }
+        else if str_eq_ascii(es, what, "curve") || str_eq_ascii(es, what, "smooth") {
+            let smooth = str_eq_ascii(es, what, "smooth");
+            var ax = x; var ay = y; var bx = x; var by_ = y;
+            var n: i64 = 0;
+            let w = tok_find(es, k, e, "with");
+            if w < e {
+                let sl = tok_char(es, w, e, '/');
+                let p0, p1 = shape_control(es, w + 1, sl, r, fs, x, y, ex, ey, by);
+                ax = p0; ay = p1; bx = p0; by_ = p1;
+                n = 1;
+                if sl < e { let q0, q1 = shape_control(es, sl + 1, e, r, fs, x, y, ex, ey, by); bx = q0; by_ = q1; n = 2; }
+            }
+            if smooth {
+                var mx = x; var my = y;
+                if last == 2 || last == 1 { mx = 2.0 * x - cx; my = 2.0 * y - cy; }
+                if n == 0 { if last != 1 { mx = x; my = y; if last == 1 { mx = 2.0 * x - cx; } } ax = mx; ay = my; bx = mx; by_ = my; n = 1; }
+                else { if last != 2 { mx = x; my = y; } bx = ax; by_ = ay; ax = mx; ay = my; n = 2; }
+            }
+            if n == 1 { path_quad(es, r.x + ax, r.y + ay, r.x + ex, r.y + ey); }
+            else { path_cube(es, r.x + ax, r.y + ay, r.x + bx, r.y + by_, r.x + ex, r.y + ey); }
+            cx = bx; cy = by_;
+            last = n;
+            x = ex; y = ey;
+        }
+        else if str_eq_ascii(es, what, "arc") {
+            var rx = 0.0; var ry = 0.0; var turn = 0.0;
+            let of = tok_find(es, k, e, "of");
+            if of + 1 < e {
+                let q = es.vt[of + 1];
+                let d = sqrt((r.w * r.w + r.h * r.h) / 2.0);
+                rx = css_calc_tok(es, q, fs, d);
+                ry = rx;
+                if of + 2 < e && es.vt[of + 2].t != VT_IDENT { let o = es.vt[of + 2]; rx = css_calc_tok(es, q, fs, r.w); ry = css_calc_tok(es, o, fs, r.h); }
+            }
+            let rot = tok_find(es, k, e, "rotate");
+            if rot + 1 < e { turn = tm_angle(es, es.vt[rot + 1]) * 180.0 / D_PI; }
+            let large = tok_find(es, k, e, "large") < e;
+            let cw = tok_find(es, k, e, "cw") < e;
+            path_arc(es, r.x + x, r.y + y, rx, ry, turn, large, cw, r.x + ex, r.y + ey);
+            x = ex; y = ey;
+            last = 0;
+        }
+        i = e + 1;
+    }
+    return odd;
+}
+fn shape_control(es: Es&, i: i64, e: i64, r: Rect, fs: f64, x: f64, y: f64, ex: f64, ey: f64, by: bool) -> f64, f64 {
+    if i + 1 >= e { return x, y; }
+    let px, py = shape_pt(es, i, r, fs);
+    let w = tok_find(es, i + 2, e, "from");
+    if w + 1 < e {
+        let s = es.vt[w + 1].s;
+        if s == W_START { return px + x, py + y; }
+        if s == W_END { return px + ex, py + ey; }
+        return px, py;
+    }
+    if es.vt[i].t == VT_IDENT { return px, py; }
+    if by { return px + x, py + y; }
+    return px, py;
+}
+// What box b's clip-path lets through, onto the end of es.cv_cov. Is there one?
+recursive fn clip_cover(es: Es&, b: i64, w: i64, h: i64) -> bool {
+    let st = es.boxes[b].st;
+    let v = sv(es, st, X_CLIP_PATH);
+    if v.k != CV_STR && v.k != CV_KW || (v.k == CV_KW && v.s == W_NONE) { return false; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    let end = es.vt.len;
+    var word: i64 = -1;
+    var f: i64 = -1;
+    for i in mark..end { if es.vt[i].t == VT_IDENT { word = es.vt[i].s; } else if es.vt[i].t == VT_FUNC { f = i; } }
+    let r = ref_box(es, b, word);
+    var done = false;
+    if f >= 0 && str_eq_ascii(es, es.vt[f].s, "url") { done = svg_clip(es, b, es.vt[f], r, w, h); }
+    else if f >= 0 {
+        let t = es.vt[f];
+        let from = path_start(es);
+        let odd = path_basic(es, t, r, s_fs(es, st));
+        path_cover(es, from, odd, w, h, false);
+        done = true;
+    }
+    else if word >= 0 {
+        // the box itself, with its corners
+        let o = own_rect(es, b);
+        let s0 = box_shape(es, b, o.x, o.y, o.w, o.h);
+        var s = s0;
+        if str_eq_ascii(es, word, "padding-box") { s = shape_part(es, b, s0, 1); }
+        else if str_eq_ascii(es, word, "content-box") || str_eq_ascii(es, word, "fill-box") { s = shape_part(es, b, s0, 2); }
+        else if str_eq_ascii(es, word, "margin-box") {
+            let x = es.boxes[b];
+            s = Shape { x0: r0(dev_x(es, r.x)), y0: r0(dev_y(es, r.y)), x1: r0(dev_x(es, r.x + r.w)), y1: r0(dev_y(es, r.y + r.h)) };
+            if is_round(s0) { let g = shape_outset(s0, max(0.0, min(min(x.mt, x.mb), min(x.ml, x.mr))) * es.p_s); s.tl = g.tl; s.tr = g.tr; s.br = g.br; s.bl = g.bl; s.tlv = g.tlv; s.trv = g.trv; s.brv = g.brv; s.blv = g.blv; }
+        }
+        let from = path_start(es);
+        es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        path_shape(es, s);
+        path_cover(es, from, false, w, h, false);
+        done = true;
+    }
+    es.vt.resize(mark);
+    return done;
+}
+// A clipPath element over a box of the page.
+fn svg_clip(es: Es&, b: i64, t: VTok, r: Rect, w: i64, h: i64) -> bool {
+    let n = es.boxes[b].node;
+    if n < 0 { return false; }
+    let c = svg_ref(es, n, t.lo, t.hi);
+    if c < 0 || !svg_is(es, c, "clipPath") { return false; }
+    let _f = path_start(es);
+    pm_mul(es, 1.0, 0.0, 0.0, 1.0, r.x, r.y);
+    es.svg_w = r.w; es.svg_h = r.h;
+    svg_clip_cover(es, c, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, w, h, 0);
+    return true;
+}
+
+// ------------------------------------------------------------------- masks
+// Cuts the layer being painted down to what box b's mask lets through.
+recursive fn mask_layer(es: Es&, b: i64, w: i64, h: i64) {
+    let st = es.boxes[b].st;
+    if sv(es, st, X_MASK_IMAGE).k != CV_STR { return; }
+    let n = list_len(es, st, X_MASK_IMAGE);
+    let base = es.cv_cov.len;
+    es.cv_cov.resize(base + w * h, 0.0);
+    let r = own_rect(es, b);
+    let s = box_shape(es, b, r.x, r.y, r.w, r.h);
+    let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
+    var k = n - 1;
+    while k >= 0 {
+        let ref = mask_ref(es, b, k);
+        if ref >= 0 {
+            let _f = path_start(es);
+            pm_mul(es, 1.0, 0.0, 0.0, 1.0, r.x, r.y);
+            es.svg_w = r.w; es.svg_h = r.h;
+            svg_mask_cover(es, ref, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, w, h, 0);
+            let top = es.cv_cov.len - w * h;
+            for i in w * h { let d = es.cv_cov[top + i]; es.lay[i * 4 + 3] = clamp8(d * 255.0) as! u8; }
+            es.cv_cov.resize(top);
+        } else {
+            let v = layer_open(es, 0, 0, w, h);
+            let how = named_box(es, st, X_MASK_CLIP, k);
+            var c = all;
+            if how != 3 { c = shape_part(es, b, s, how); }
+            draw_layer(es, st, b, true, k, c, r, 0);
+            layer_close(es, v);
+        }
+        let lum = ref < 0 && list_is(es, st, X_MASK_MODE, k, "luminance");
+        var op: i64 = 0;
+        if list_is(es, st, X_MASK_COMPOSITE, k, "subtract") { op = 1; } else if list_is(es, st, X_MASK_COMPOSITE, k, "intersect") { op = 2; } else if list_is(es, st, X_MASK_COMPOSITE, k, "exclude") { op = 3; }
+        for i in w * h {
+            var a = (es.lay[i * 4 + 3] as f64) / 255.0;
+            if lum && a > 0.0 { a = a * ((es.lay[i * 4] as f64) * 0.2125 + (es.lay[i * 4 + 1] as f64) * 0.7154 + (es.lay[i * 4 + 2] as f64) * 0.0721) / 255.0; }
+            let d = es.cv_cov[base + i];
+            if k < n - 1 {
+                if op == 0 { a = a + d * (1.0 - a); } else if op == 1 { a = a * (1.0 - d); } else if op == 2 { a = a * d; } else { a = a * (1.0 - d) + d * (1.0 - a); }
+            }
+            es.cv_cov[base + i] = a;
+        }
+        k -= 1;
+    }
+    cover_layer(es, base, w * h);
+}
+// The mask element layer k of box b's mask refers to.
+fn mask_ref(es: Es&, b: i64, k: i64) -> i64 {
+    let lo, hi = list_at(es, es.boxes[b].st, X_MASK_IMAGE, k);
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
+    var r: i64 = -1;
+    if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_FUNC && str_eq_ascii(es, t.s, "url") && es.boxes[b].node >= 0 { r = svg_ref(es, es.boxes[b].node, t.lo, t.hi); } }
+    es.vt.resize(mark);
+    if r >= 0 && !svg_is(es, r, "mask") { return -1; }
+    return r;
+}
+// Multiplies the layer being painted by the coverage at the end of es.cv_cov.
+fn cover_layer(es: Es&, base: i64, n: i64) {
+    for i in n {
+        let a = es.la[i];
+        if a == 0 { continue; }
+        let c = es.cv_cov[base + i];
+        if c >= 1.0 { continue; }
+        es.la[i] = ((a as f64) * max(0.0, c) + 0.5) as! u8;
+    }
+    es.cv_cov.resize(base);
+}
+
+// ----------------------------------------------------------------- filters
+fn filter_amount(es: Es&, t: VTok, other: f64) -> f64 {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var r = other;
+    if es.vt.len > mark {
+        let q = es.vt[mark];
+        if q.t == VT_DIM && q.s == U_PCT { r = q.a / 100.0; }
+        else if q.t == VT_DIM { r = q.a; }
+        else { r = css_calc_tok(es, q, 16.0, 1.0); }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+// How far what a filter paints may be from what it is of, in CSS pixels.
+fn filter_reach(es: Es&, st: i64, prop: i64) -> f64 {
+    let v = sv(es, st, prop);
+    if v.k != CV_STR { return 0.0; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    var r = 0.0;
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t != VT_FUNC { continue; }
+        if str_eq_ascii(es, t.s, "blur") { r += filter_px(es, st, t) * 3.0; }
+        else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, b, c = shadow_of(es, st, t); r += max(abs_f(x), abs_f(y)) + b * 3.0; let _c = c; }
+    }
+    es.vt.resize(mark);
+    return r;
+}
+fn filter_px(es: Es&, st: i64, t: VTok) -> f64 {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var r = 0.0;
+    if es.vt.len > mark { let q = es.vt[mark]; r = css_calc_tok(es, q, s_fs(es, st), 0.0); }
+    es.vt.resize(mark);
+    return r;
+}
+fn shadow_of(es: Es&, st: i64, t: VTok) -> f64, f64, f64, i64 {
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var l: f64[3] = [0.0; 3];
+    var n: i64 = 0;
+    var c = s_color_own(es, st);
+    for i in mark..es.vt.len {
+        let q = es.vt[i];
+        let d = stop_color(es, st, q);
+        if d >= 0 { c = d; continue; }
+        if n < 3 { l[n] = css_calc_tok(es, q, s_fs(es, st), 0.0); n += 1; }
+    }
+    es.vt.resize(mark);
+    return l[0], l[1], l[2], c;
+}
+// Applies a filter property to the w x h pixels being painted.
+fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
+    let v = sv(es, st, prop);
+    if v.k != CV_STR { return; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    let end = es.vt.len;
+    for i in mark..end {
+        let t = es.vt[i];
+        if t.t != VT_FUNC { continue; }
+        if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
+        else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
+        else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[k] as f64; es.la[k] = (o * a + 0.5) as! u8; } }
+        else if str_eq_ascii(es, t.s, "brightness") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 0.0); }
+        else if str_eq_ascii(es, t.s, "contrast") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 127.5 - 127.5 * a); }
+        else if str_eq_ascii(es, t.s, "invert") { let a = min(1.0, filter_amount(es, t, 1.0)); tone_layer(es, w * h, 1.0 - 2.0 * a, 255.0 * a); }
+        else if str_eq_ascii(es, t.s, "grayscale") { let a = 1.0 - min(1.0, filter_amount(es, t, 1.0)); saturate_layer(es, w * h, a); }
+        else if str_eq_ascii(es, t.s, "saturate") { let a = filter_amount(es, t, 1.0); saturate_layer(es, w * h, a); }
+        else if str_eq_ascii(es, t.s, "sepia") {
+            let a = 1.0 - min(1.0, filter_amount(es, t, 1.0));
+            matrix_layer(es, w * h, [0.393 + 0.607 * a, 0.769 - 0.769 * a, 0.189 - 0.189 * a, 0.349 - 0.349 * a, 0.686 + 0.314 * a, 0.168 - 0.168 * a, 0.272 - 0.272 * a, 0.534 - 0.534 * a, 0.131 + 0.869 * a]);
+        }
+        else if str_eq_ascii(es, t.s, "hue-rotate") {
+            let m2 = es.vt.len;
+            css_tokens(es, t.lo, t.hi);
+            var a = 0.0;
+            if es.vt.len > m2 { a = tm_angle(es, es.vt[m2]); }
+            es.vt.resize(m2);
+            let c = m_cos(a); let s = m_sin(a);
+            matrix_layer(es, w * h, [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]);
+        }
+    }
+    es.vt.resize(mark);
+}
+fn tone_layer(es: Es&, n: i64, k: f64, d: f64) { for i in n * 3 { let c = es.fb[i] as f64; es.fb[i] = clamp8(c * k + d) as! u8; } }
+fn saturate_layer(es: Es&, n: i64, s: f64) {
+    matrix_layer(es, n, [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]);
+}
+fn matrix_layer(es: Es&, n: i64, m: f64[9]) {
+    for i in n {
+        if es.la[i] == 0 && es.in_layer { continue; }
+        let r = es.fb[i * 3] as f64; let g = es.fb[i * 3 + 1] as f64; let b = es.fb[i * 3 + 2] as f64;
+        es.fb[i * 3] = clamp8(m[0] * r + m[1] * g + m[2] * b) as! u8;
+        es.fb[i * 3 + 1] = clamp8(m[3] * r + m[4] * g + m[5] * b) as! u8;
+        es.fb[i * 3 + 2] = clamp8(m[6] * r + m[7] * g + m[8] * b) as! u8;
+    }
+}
+fn blur_layer(es: Es&, w: i64, h: i64, sigma: f64) {
+    let n = w * h;
+    let base = es.cv_cov.len;
+    for i in n { es.cv_cov.push((es.la[i] as f64) / 255.0); }
+    cv_blur(es, w, h, sigma);
+    for s in 3 {
+        let at = es.cv_cov.len;
+        for i in n { es.cv_cov.push((es.fb[i * 3 + s] as f64) * (es.la[i] as f64) / 255.0); }
+        cv_blur(es, w, h, sigma);
+        for i in n { let a = es.cv_cov[base + i]; if a > 0.0 { es.fb[i * 3 + s] = clamp8(es.cv_cov[at + i] / a) as! u8; } }
+        es.cv_cov.resize(at);
+    }
+    for i in n { es.la[i] = clamp8(es.cv_cov[base + i] * 255.0) as! u8; }
+    es.cv_cov.resize(base);
+}
+fn drop_layer(es: Es&, w: i64, h: i64, x: f64, y: f64, sigma: f64, c: i64) {
+    let base = es.cv_cov.len;
+    let dx = r0(x) as! i64; let dy = r0(y) as! i64;
+    for py in h { for px in w {
+        let sx = px - dx; let sy = py - dy;
+        var a = 0.0;
+        if sx >= 0 && sy >= 0 && sx < w && sy < h { a = (es.la[sy * w + sx] as f64) / 255.0; }
+        es.cv_cov.push(a);
+    } }
+    if sigma > 0.0 { cv_blur(es, w, h, sigma); }
+    let ca = ((c & 255) as f64) / 255.0;
+    for i in w * h {
+        let sh = es.cv_cov[base + i] * ca;
+        if sh <= 0.0 { continue; }
+        let a = (es.la[i] as f64) / 255.0;
+        let o = a + sh * (1.0 - a);
+        for s in 3 {
+            let d = ((c >> (24 - s * 8)) & 255) as f64;
+            let v = es.fb[i * 3 + s] as f64;
+            es.fb[i * 3 + s] = clamp8((v * a + d * sh * (1.0 - a)) / o) as! u8;
+        }
+        es.la[i] = clamp8(o * 255.0) as! u8;
+    }
+    es.cv_cov.resize(base);
+}
+
+// ------------------------------------------------------------------ groups
+// Paint items lo..hi, all there is of box b, as one picture with its effects.
+recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
+    let q = es.boxes[b];
+    let st = q.st;
+    let opacity = s_num(es, st, X_OPACITY, 1.0);
+    if opacity <= 0.0 { return; }
+    let x0, y0, x1, y1 = items_bounds(es, lo, hi, q.tf);
+    if x1 <= x0 || y1 <= y0 { return; }
+    let reach = filter_reach(es, st, X_FILTER);
+    let more = ceil_f(reach * es.p_s) as! i64;
+    let dx = max(0 - more, floor(dev_x(es, x0 - reach)) as! i64);
+    let dy = max(0 - more, floor(dev_y(es, y0 - reach)) as! i64);
+    let w = min(es.pw + more, ceil_f(dev_x(es, x1 + reach)) as! i64) - dx;
+    let h = min(es.ph + more, ceil_f(dev_y(es, y1 + reach)) as! i64) - dy;
+    if w <= 0 || h <= 0 { return; }
+    backdrop(es, b);
+    let v = layer_open(es, dx, dy, w, h);
+    paint_range(es, lo, hi);
+    filter_layer(es, st, X_FILTER, w, h);
+    let base = es.cv_cov.len;
+    if clip_cover(es, b, w, h) { cover_layer(es, base, w * h); }
+    mask_layer(es, b, w, h);
+    layer_close(es, v);
+    if more > 0 { set_clip(es, q.clip); }
+    layer_onto(es, dx, dy, w, h, opacity, blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)));
+    es.cm_on = false;
+}
+// What is behind box b, through its backdrop-filter.
+fn backdrop(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    if sv(es, q.st, X_BACKDROP_FILTER).k != CV_STR { return; }
+    let s = box_shape(es, b, q.ax, q.ay, q.w, q.h);
+    set_clip(es, q.clip);
+    let x0 = max(es.cx0, floor(s.x0) as! i64); let y0 = max(es.cy0, floor(s.y0) as! i64);
+    let w = min(es.cx1, ceil_f(s.x1) as! i64) - x0; let h = min(es.cy1, ceil_f(s.y1) as! i64) - y0;
+    if w <= 0 || h <= 0 { return; }
+    let pw = es.pw;
+    let solid = !es.in_layer;
+    let was = es.fb_held.len; let was_a = es.la_held.len;
+    let v = layer_open(es, x0, y0, w, h);
+    for y in h { for x in w {
+        let at = (y + y0) * pw + x + x0;
+        for k in 3 { let c = es.fb_held[was + at * 3 + k]; es.fb[(y * w + x) * 3 + k] = c; }
+        var a: u8 = 255;
+        if !solid { a = es.la_held[was_a + at]; }
+        es.la[y * w + x] = a;
+    } }
+    filter_layer(es, q.st, X_BACKDROP_FILTER, w, h);
+    let fx = x0 as f64; let fy = y0 as f64;
+    let fade = s_num(es, q.st, X_OPACITY, 1.0);
+    for y in h { for x in w {
+        let c = shape_cov(s, (x as f64) + 0.5 + fx, (y as f64) + 0.5 + fy) * fade;
+        if c >= 1.0 { continue; }
+        let a = es.la[y * w + x] as f64;
+        es.la[y * w + x] = (a * c + 0.5) as! u8;
+    } }
+    layer_close(es, v);
+    set_clip(es, q.clip);
+    layer_onto(es, x0, y0, w, h, 1.0, 0);
+    es.cm_on = false;
+}
