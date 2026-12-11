@@ -70,7 +70,7 @@ fn show_realm(es: Es&, r: i64) {
 fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527;
 }
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
@@ -147,6 +147,9 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "copyBitmap", 1538);
     web_fn(es, o, "colorName", 1523);
     web_fn(es, o, "randomBytes", 1524);
+    web_fn(es, o, "cascaded", 1525);
+    web_fn(es, o, "computed", 1526);
+    web_fn(es, o, "customs", 1527);
     web_fn(es, o, "wasmModule", 1540);
     web_fn(es, o, "wasmNames", 1541);
     web_fn(es, o, "wasmBytes", 1542);
@@ -499,6 +502,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
     if id >= 1540 { return native_wasm(es, id, ab, argc); }
+    if id == 1526 { return native_computed(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
+    if id == 1527 { return native_customs(es, a0); }
+    if id == 1525 {
+        let up = truthy(es, arg(es, ab, argc, 2));
+        return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3));
+    }
     if id >= 1530 { return cv_native(es, id, ab, argc); }
     if id >= 1507 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);

@@ -83,10 +83,7 @@ expose('getSelection', () => theSelection);
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
   const pe = pseudo ? lc(pseudo).replace(/^:+/, '') : '';
-  const s = Object.create(CSSStyleDeclaration.prototype);
-  hide(s, SD, { map: () => new Map(), text: () => '', set() { fail('NoModificationAllowedError', 'These styles are computed, and therefore read-only.'); }, setText() {} });
-  hide(s, 'getPropertyValue', p => $.style(el, kebab(str(p)), pe));
-  return new Proxy(s, { get: (t, k) => (typeof k === 'symbol' || k === 'getPropertyValue' || (k in CSSStyleDeclaration.prototype) ? t[k] : $.style(el, kebab(k), pe)), has: () => true });
+  return COMPUTED.style(el, pe);
 });
 const raf = new Map();
 let rafSeq = 0;
@@ -159,7 +156,9 @@ class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 
 onHandlers(MediaQueryList.prototype, ['change']);
 tag(MediaQueryList, 'MediaQueryList');
 expose('matchMedia', q => new MediaQueryList(str(q)));
-const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { return v === undefined ? true : !!$.supports(str(p), str(v)); }, highlights: new Map() };
+const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); }, highlights: new Map() };
+Object.assign(CSS, CSSFACTORIES);
+Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
 expose('CSS', CSS);
 expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });
 class DOMParser {
@@ -315,26 +314,6 @@ tag(History, 'History');
 expose('history', Object.create(History.prototype));
 
 // -------------------------------------------------------- stylesheets
-const sheetObjs = new Map();
-const sheetOf = n => { if (!$.connected(n)) return null; if ($.name(n) === 'link' && (lc($.attr(n, 'rel') || '') !== 'stylesheet' || $.value(n) === null)) return null; let s = sheetObjs.get(n); if (!s) { s = new CSSStyleSheet(); s.ownerNode = n; sheetObjs.set(n, s); } return s; };
-class StyleSheet {}
-tag(StyleSheet, 'StyleSheet');
-class CSSStyleSheet extends StyleSheet {
-  constructor() { super(); this.ownerNode = null; this.disabled = false; hide(this, '_t', ''); }
-  _text() { const n = this.ownerNode; return n ? ($.name(n) === 'link' ? $.value(n) || '' : $.text(n)) : this._t; }
-  _set(t) { const n = this.ownerNode; if (n) { if ($.name(n) === 'link') $.setValue(n, t); else { $.setValue(n, t); } } else { hide(this, '_t', t); syncAdopted(); readFonts(this, t, K.baseURL()); } $.touch(); }
-  get cssRules() { return splitRules(this.ownerNode && $.value(this.ownerNode) !== null ? $.value(this.ownerNode) : this._text()).map(t => new CSSRule(t)); } get rules() { return this.cssRules; } get href() { return this.ownerNode && $.name(this.ownerNode) === 'link' ? this.ownerNode.href : null; } get type() { return 'text/css'; } get media() { return []; }
-  insertRule(t, i = 0) { const l = splitRules(this._cur()); l.splice(i, 0, t); this._set(l.join('\n')); return i; } deleteRule(i) { const l = splitRules(this._cur()); l.splice(i, 1); this._set(l.join('\n')); }
-  _cur() { const n = this.ownerNode; return n && $.value(n) !== null ? $.value(n) : this._text(); }
-  replaceSync(t) { this._set(str(t)); } replace(t) { this._set(str(t)); return Promise.resolve(this); }
-}
-tag(CSSStyleSheet, 'CSSStyleSheet');
-class CSSRule { constructor(t) { this.cssText = t.trim(); } get type() { return this.cssText.startsWith('@media') ? 4 : 1; } get selectorText() { return this.cssText.slice(0, this.cssText.indexOf('{')).trim(); } get style() { const b = this.cssText.slice(this.cssText.indexOf('{') + 1, this.cssText.lastIndexOf('}')); return makeStyle({ map: () => parseDecls(b), text: () => b.trim(), set() {}, setText() {} }); } get cssRules() { return splitRules(this.cssText.slice(this.cssText.indexOf('{') + 1, this.cssText.lastIndexOf('}'))).map(t => new CSSRule(t)); } }
-tag(CSSRule, 'CSSRule'); tag(class CSSStyleRule extends CSSRule {}, 'CSSStyleRule'); tag(class CSSMediaRule extends CSSRule {}, 'CSSMediaRule');
-const splitRules = t => { const out = []; let d = 0, s = 0, q = ''; for (let i = 0; i < t.length; i++) { const c = t[i]; if (q) { if (c === '\\') i++; else if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; } else if (c === '{') d++; else if (c === '}') { if (--d <= 0) { out.push(t.slice(s, i + 1).trim()); s = i + 1; d = 0; } } else if (c === ';' && d === 0) { const r = t.slice(s, i + 1).trim(); if (r.startsWith('@')) out.push(r); s = i + 1; } } return out; };
-const styleSheetsOf = root => $.query(root, 'style,link[rel~="stylesheet" i]', true).map(sheetOf).filter(Boolean);
-// Constructed sheets are mirrored into one hidden <style> holder.
-const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => s._t).join('\n'), r); };
 K.sheets = 0; // stylesheets scripts wait for
 K.link = (n, parsed) => {
   if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.attr(n, 'disabled') !== null) return;
@@ -348,9 +327,10 @@ K.link = (n, parsed) => {
   if (parsed) K.sheets++;
   loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
     const ok = !r.error && r.status < 400;
-    const end = () => { fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
+    const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
     if (!ok) { end(); return; }
-    withImports(r.body || '', r.url || url, [url], t => { $.setValue(n, t); readFonts(n, t, K.baseURL()); end(); });
+    const got = hide(n, IMPORTS, new Map());
+    withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); end(); }, got);
   });
 };
 const LINKED = $.symbol('linked');
@@ -453,16 +433,16 @@ K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
   if (n[IMPORTED]) { $.setValue(n, null); hide(n, IMPORTED, 0); }
   const text = $.text(n);
-  if (!/@(import|font-face)/i.test(text)) { if (n[RULED]) readFonts(n, '', ''); return; }
-  if (!/@import/i.test(text)) { readFonts(n, text, K.baseURL()); return; }
+  if (!/@(import|font-face|supports)/i.test(text)) { if (n[RULED]) readFonts(n, '', ''); return; }
+  if (!/@import/i.test(text)) { if (/@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); } readFonts(n, text, K.baseURL()); return; }
   const turn = hide(n, IMPORTED, ++importSeq);
   K.pending++;
   if (parsed) K.sheets++;
   withImports(text, K.baseURL(), [], t => {
-    if (n[IMPORTED] === turn) { $.setValue(n, t); readFonts(n, t, K.baseURL()); }
+    if (n[IMPORTED] === turn) { giveText(n, t, text); readFonts(n, t, K.baseURL()); }
     if (parsed) { K.sheets--; parse(); }
     K.settle();
-  });
+  }, hide(n, IMPORTS, new Map()));
 };
 const IMPORTED = $.symbol('imported');
 let importSeq = 0;

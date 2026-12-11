@@ -1,0 +1,349 @@
+// ---------------------------------------------------------------- style
+// Blocks of declarations (element.style, a rule's style) and computed styles.
+// A block is a Map from longhand to {v: text, imp, from}: `from` is the
+// shorthand declaration {p, text} with var() in it that the longhand waits for.
+const kebab = p => (p === 'cssFloat' ? 'float' : p.startsWith('--') ? p : p.replace(/[A-Z]/g, c => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
+const DECLS = (() => {
+const { PROPS, SHORTS, ALIAS } = CSSP;
+// The name of a property as written in script: its CSS name, or null.
+const names = new Map();
+const propName = k => {
+  let n = names.get(k);
+  if (n !== undefined) return n;
+  n = null;
+  if (/^[a-zA-Z-]+$/.test(k) && !(k.includes('-') && /[A-Z]/.test(k))) { const c = kebab(k); if (CSSP.isProperty(c) || c === 'page-orientation' || c === 'size') n = c; }
+  names.set(k, n);
+  return n;
+};
+// Splits `name: value; …` into [name, value, important]. Blocks in braces (nested
+// rules) are passed to `nested`, in order.
+const split = (text, each, nested) => {
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const s = i;
+    let depth = 0, colon = -1, plain = true;
+    for (; i < n; i++) {
+      const c = text[i];
+      if (c === '\\') { i++; continue; }
+      if (c === '"' || c === "'") { for (i++; i < n && text[i] !== c && text[i] !== '\n'; i++) if (text[i] === '\\') i++; continue; }
+      if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? n : e + 1; continue; }
+      if (c === '(' || c === '[') { depth++; continue; }
+      if (c === ')' || c === ']') { if (depth) depth--; continue; }
+      if (c === ';' && !depth) break;
+      if (c === ':' && colon < 0 && !depth) colon = i;
+      if (c === '{') {
+        const e = blockEnd(text, i);
+        if (depth || (colon >= 0 && text.slice(s, colon).trim().startsWith('--'))) { i = e; continue; }
+        if (nested) nested(text.slice(s, i), text.slice(i + 1, e));
+        plain = false;
+        break;
+      }
+      if (c === '}' && !depth) { plain = plain && colon >= 0; }
+    }
+    if (!plain) { if (text[i] === '{') i = blockEnd(text, i); i++; continue; }
+    if (colon >= 0 && colon < i) {
+      let name = strip(text.slice(s, colon)), v = text.slice(colon + 1, i), imp = false;
+      const m = /!\s*(?:\/\*[^]*?\*\/\s*)?important\s*(?:\/\*[^]*?\*\/\s*)?$/i.exec(v);
+      if (m) { v = v.slice(0, m.index); imp = true; }
+      if (/^-?-?[a-zA-Z_\\\x80-￿][-\w\\\x80-￿]*$/.test(name) || /^--/.test(name)) { if (name.includes('\\')) { const t = CSSV.tokenize(name); if (t.length === 1 && t[0].t === 'i') name = t[0].v; } if (nested || true) each(name.startsWith('--') ? name : lc(name), v.trim(), imp); }
+    } else if (nested && text[s] === '@') nested(text.slice(s, i), null);
+    i++;
+  }
+};
+const strip = s => (s.includes('/*') ? s.replace(/\/\*[^]*?(?:\*\/|$)/g, ' ') : s).trim();
+const blockEnd = (text, i) => {
+  let d = 0;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '"' || c === "'") { for (i++; i < text.length && text[i] !== c && text[i] !== '\n'; i++) if (text[i] === '\\') i++; continue; }
+    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 1; continue; }
+    if (c === '{') d++; else if (c === '}' && --d === 0) return i;
+  }
+  return text.length;
+};
+// Puts a declaration in the block; says whether it meant something.
+const declare = (map, name, text, imp, append) => {
+  const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name), r = CSSP.parse(name, text);
+  if (!r) return false;
+  const put = (l, e) => { if (append) { const o = map.get(l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
+  if (r.raw !== undefined) {
+    const sh = SHORTS.get(p);
+    if (!sh) { put(p, { v: r.raw, imp, from: null }); return true; }
+    const from = { p, text: r.raw };
+    for (const l of sh.longs) put(l, { v: '', imp, from });
+    return true;
+  }
+  for (const l in r) put(l, { v: r[l], imp, from: null });
+  return true;
+};
+const read = (text, map = new Map()) => { split(text, (n, v, imp) => declare(map, n, v, imp, true)); return map; };
+const WIDE = CSSV.WIDE;
+const shortText = (map, sh) => {
+  let first = null, wide = 0;
+  for (const l of sh.longs) {
+    const e = map.get(l);
+    if (!e) return '';
+    if (!first) first = e; else if (e.imp !== first.imp || e.from !== first.from) return '';
+    if (WIDE.has(e.v)) wide++;
+  }
+  if (first.from) return first.from.p === sh.name ? first.from.text : '';
+  if (wide) return wide === sh.longs.length && sh.longs.every(l => map.get(l).v === first.v) ? first.v : '';
+  return sh.text(l => map.get(l).v);
+};
+const get = (map, name) => {
+  if (name.startsWith('--')) { const e = map.get(name); return e ? e.v : ''; }
+  const p = CSSP.resolveName(name), e = map.get(p);
+  if (e) return e.from ? '' : e.v;
+  const sh = SHORTS.get(p);
+  return sh ? shortText(map, sh) : '';
+};
+const priority = (map, name) => {
+  const p = name.startsWith('--') ? name : CSSP.resolveName(name), e = map.get(p), sh = SHORTS.get(p);
+  if (e) return e.imp ? 'important' : '';
+  return sh && sh.longs.every(l => map.get(l) && map.get(l).imp) ? 'important' : '';
+};
+const remove = (map, name) => {
+  const p = name.startsWith('--') ? name : CSSP.resolveName(name), sh = SHORTS.get(p);
+  let did = map.delete(p);
+  if (sh) for (const l of sh.longs) if (map.delete(l)) did = true;
+  return did;
+};
+const none = [];
+const lines = map => {
+  const done = new Set(), out = [];
+  if (map.size > 300) { const v = shortText(map, SHORTS.get('all')); if (v) { out.push(`all: ${v}${map.get('color').imp ? ' !important' : ''};`); for (const l of SHORTS.get('all').longs) done.add(l); } }
+  for (const [l, e] of map) {
+    if (done.has(l)) continue;
+    const d = PROPS.get(l);
+    let hit = false;
+    if (d) for (const s of d.in || none) {
+      const sh = SHORTS.get(s);
+      if (sh.longs.length > map.size || sh.longs.some(x => { const o = map.get(x); return !o || o.imp !== e.imp || done.has(x); })) continue;
+      const v = shortText(map, sh);
+      if (v === '') continue;
+      out.push(`${s}: ${v}${e.imp ? ' !important' : ''};`);
+      for (const x of sh.longs) done.add(x);
+      hit = true;
+      break;
+    }
+    if (hit || e.from) continue;
+    out.push(`${l}: ${e.v}${e.imp ? ' !important' : ''};`);
+  }
+  return out;
+};
+return { propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, shortText };
+})();
+
+const SD = $.symbol('style data');
+const blockText = map => DECLS.lines(map).join(' ');
+class CSSStyleDeclaration {
+  constructor() { illegal(); }
+  getPropertyValue(p) { need(1, arguments, "'getPropertyValue' on 'CSSStyleDeclaration'"); p = str(p); return this[SD].get(p.startsWith('--') ? p : lc(p)); }
+  getPropertyPriority(p) { need(1, arguments, "'getPropertyPriority' on 'CSSStyleDeclaration'"); p = str(p); return this[SD].priority(p.startsWith('--') ? p : lc(p)); }
+  setProperty(p, v, imp) {
+    need(2, arguments, "'setProperty' on 'CSSStyleDeclaration'");
+    p = str(p);
+    if (!p.startsWith('--')) p = lc(p);
+    imp = imp === undefined || imp === null ? '' : lc(imp);
+    if (imp !== '' && imp !== 'important') return;
+    this[SD].set(p, v === null ? '' : str(v), imp !== '');
+  }
+  removeProperty(p) { need(1, arguments, "'removeProperty' on 'CSSStyleDeclaration'"); p = str(p); if (!p.startsWith('--')) p = lc(p); const d = this[SD], old = d.get(p); d.set(p, '', false); return old; }
+  item(i) { need(1, arguments, "'item' on 'CSSStyleDeclaration'"); return this[SD].names()[toULong(i)] || ''; }
+  get length() { return this[SD].names().length; }
+  get cssText() { return this[SD].text(); }
+  set cssText(v) { this[SD].setText(v === null ? '' : str(v)); }
+  get parentRule() { return this[SD].rule || null; }
+}
+hide(CSSStyleDeclaration.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
+tag(CSSStyleDeclaration, 'CSSStyleDeclaration');
+// Every property's name as a style has it: backgroundColor, background-color.
+let propList = null;
+const propNames = () => propList || (propList = [...new Set([...CSSP.PROPS.keys(), ...CSSP.SHORTS.keys(), ...Object.keys(CSSP.ALIAS)].flatMap(p => { const c = p.replace(/^-webkit-/, 'webkit-').replace(/-([a-z])/g, (_, x) => x.toUpperCase()); return p === 'float' ? ['cssFloat', 'float'] : [c, p]; }))]);
+const styleProxy = {
+  get(t, k) {
+    if (typeof k === 'symbol' || k in t) return Reflect.get(t, k, t);
+    const p = t[SD].name(k);
+    if (p) return t[SD].get(p);
+    const i = indexKey(k);
+    return i >= 0 ? t[SD].names()[i] : undefined;
+  },
+  set(t, k, v) {
+    if (typeof k !== 'symbol') { const p = t[SD].name(k); if (p) { t[SD].set(p, v === null ? '' : str(v), false); return true; } }
+    return Reflect.set(t, k, v, t);
+  },
+  has(t, k) { if (typeof k === 'symbol' || k in t || t[SD].name(k)) return true; const i = indexKey(k); return i >= 0 && i < t[SD].names().length; },
+  ownKeys(t) { return [...t[SD].names().keys()].map(String).concat(propNames(), Reflect.ownKeys(t).filter(k => k !== SD)); },
+  getOwnPropertyDescriptor(t, k) {
+    const i = indexKey(k);
+    if (i >= 0) { const l = t[SD].names(); return i < l.length ? { value: l[i], enumerable: true, configurable: true, writable: false } : undefined; }
+    if (k === SD) return undefined;
+    const p = typeof k === 'symbol' ? null : t[SD].name(k);
+    return p ? { value: t[SD].get(p), enumerable: true, configurable: true, writable: true } : Reflect.getOwnPropertyDescriptor(t, k);
+  },
+};
+const makeStyle = (data, C = CSSStyleDeclaration) => { const s = Object.create(C.prototype); hide(s, SD, data); return new Proxy(s, styleProxy); };
+// A block of declarations: `load` gives its Map, `save` keeps what changed.
+const blockData = (load, save, extra) => ({
+  name: DECLS.propName,
+  names: () => [...load().keys()],
+  get: p => DECLS.get(load(), p),
+  priority: p => DECLS.priority(load(), p),
+  text: () => blockText(load()),
+  set(p, v, imp) {
+    const map = load();
+    if (v === '') { if (DECLS.remove(map, p)) save(map); return; }
+    if (DECLS.declare(map, p, v, imp, false)) save(map);
+  },
+  setText(v) { const map = load(); map.clear(); DECLS.read(v, map); save(map); },
+  ...extra,
+});
+const inlineBlock = el => {
+  let src = null, map = new Map();
+  const load = () => { const a = $.attr(el, 'style') || ''; if (a !== src) { src = a; map = DECLS.read(a); } return map; };
+  return [load, m => { const t = blockText(m); src = t; map = m; el.setAttribute('style', t); }];
+};
+const inlineStyle = el => makeStyle(blockData(...inlineBlock(el)));
+
+// -------------------------------------------------------- computed style
+const COMPUTED = (() => {
+const { PROPS, SHORTS } = CSSP;
+const known = new Map(); // does layout know a property?
+const native = p => { let v = known.get(p); if (v === undefined) { v = $.supports(p); known.set(p, v); } return v; };
+// What layout keeps as it was written, computed here.
+const TEXTUAL = new Set('font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant'.split(' '));
+const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
+const contextOf = (el, pe) => {
+  let view = null, fs;
+  const size = () => (fs === undefined ? (fs = px(el, 'font-size', pe)) : fs);
+  const unit = u => {
+    switch (u) {
+      case 'em': return size();
+      case 'rem': return px(document.documentElement, 'font-size', '');
+      case 'ex': case 'ch': return size() * 0.5;
+      case 'rex': case 'rch': return px(document.documentElement, 'font-size', '') * 0.5;
+      case 'cap': return size() * 0.7;
+      case 'ic': return size();
+      case 'lh': { const l = $.style(el, 'line-height', pe); return l === 'normal' ? size() * 1.2 : parseFloat(l); }
+      case 'rlh': { const l = $.style(document.documentElement, 'line-height', ''); return l === 'normal' ? px(document.documentElement, 'font-size', '') * 1.2 : parseFloat(l); }
+    }
+    if (!view) view = $.viewport();
+    const m = /^(?:[sld]?v|cq)(w|h|i|b|min|max)$/.exec(u);
+    if (!m) return undefined;
+    const [w, h] = view;
+    switch (m[1]) { case 'w': case 'i': return w / 100; case 'h': case 'b': return h / 100; case 'min': return Math.min(w, h) / 100; }
+    return Math.max(w, h) / 100;
+  };
+  return {
+    unit,
+    color: () => { const t = CSSV.tokenize($.style(el, 'color', pe)); return (t.length && CSSV.readColor(t[0])) || { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; },
+    system: n => SYSTEM_COLORS[n],
+    dark: () => /^dark$/.test(get(el, 'color-scheme', pe)) || (/dark/.test(get(el, 'color-scheme', pe)) && $.media('(prefers-color-scheme: dark)')),
+    url: u => { try { return u.startsWith('#') ? u : new URL(u, K.baseURL()).href; } catch { return u; } },
+    sibling: n => { const p = $.parent(el); if (!p) return 1; const l = $.kids(p).filter(x => $.kind(x) === 1); return n === 'sibling-count' ? l.length : l.indexOf(el) + 1; },
+  };
+};
+const FLOW = { 'horizontal-tb': ['top', 'bottom', 'left', 'right'], 'vertical-rl': ['right', 'left', 'top', 'bottom'], 'sideways-rl': ['right', 'left', 'top', 'bottom'], 'vertical-lr': ['left', 'right', 'top', 'bottom'], 'sideways-lr': ['left', 'right', 'bottom', 'top'] };
+// The physical property a logical one stands for on this element.
+const LOGICAL = /^(?:(margin|padding|scroll-margin|scroll-padding|border|inset)-(block|inline)-(start|end)(-(?:width|style|color))?|(min-|max-)?(block|inline)-size|contain-intrinsic-(block|inline)-size|(overflow|overscroll-behavior)-(block|inline)|(border|corner)-(start|end)-(start|end)-(radius|shape))$/;
+const physical = (p, el, pe) => {
+  const m = LOGICAL.exec(p);
+  if (!m) return p;
+  const mode = $.style(el, 'writing-mode', pe), f = FLOW[mode] || FLOW['horizontal-tb'], rtl = $.style(el, 'direction', pe) === 'rtl', across = f === FLOW['horizontal-tb'];
+  const side = (ax, e) => f[ax === 'block' ? (e === 'start' ? 0 : 1) : (e === 'start') !== rtl ? 2 : 3];
+  if (m[1]) return (m[1] === 'inset' ? '' : m[1] + '-') + side(m[2], m[3]) + (m[4] || '');
+  if (m[6]) return (m[5] || '') + ((m[6] === 'inline') === across ? 'width' : 'height');
+  if (m[7]) return 'contain-intrinsic-' + ((m[7] === 'inline') === across ? 'width' : 'height');
+  if (m[8]) return m[8] + '-' + ((m[9] === 'inline') === across ? 'x' : 'y');
+  const a = side('block', m[11]), b = side('inline', m[12]), v = a === 'top' || a === 'bottom' ? a : b, h = v === a ? b : a;
+  return `${m[10]}-${v}-${h}-${m[13]}`;
+};
+// Logical names that may set a physical longhand layout doesn't know.
+const logicalNames = p => {
+  let m = /^(scroll-margin|scroll-padding)-(top|right|bottom|left)$/.exec(p);
+  if (m) return ['block-start', 'block-end', 'inline-start', 'inline-end'].map(e => `${m[1]}-${e}`);
+  if (/^contain-intrinsic-(width|height)$/.test(p)) return ['contain-intrinsic-block-size', 'contain-intrinsic-inline-size'];
+  if (/^overscroll-behavior-[xy]$/.test(p)) return ['overscroll-behavior-block', 'overscroll-behavior-inline'];
+  m = /^corner-(top|bottom)-(left|right)-shape$/.exec(p);
+  if (m) return ['start-start', 'start-end', 'end-start', 'end-end'].map(e => `corner-${e}-shape`);
+  return [];
+};
+const compute = (c, p, text) => CSSV.computing(c, () => CSSP.parseLonghand(p, text));
+// The computed value of a longhand that layout doesn't know.
+const kept = (el, p, pe, plain) => {
+  const d = PROPS.get(p), logical = logicalNames(p).filter(l => physical(l, el, pe) === p), wanted = [];
+  for (const l of [p, ...logical]) { wanted.push(l); for (const s of PROPS.get(l).in || []) wanted.push(s); for (const a of aliases(l)) wanted.push(a); }
+  for (const l of [p, ...logical]) for (const s of PROPS.get(l).in || []) for (const a of aliases(s)) wanted.push(a);
+  wanted.push('all');
+  let hit = $.cascaded(el, wanted.slice(0, 16).join(' '), d.inherited, pe);
+  let text = null, from = el;
+  if (hit) {
+    from = hit[2];
+    const r = CSSP.parse(hit[0], hit[1]);
+    if (r) for (const l of [p, ...logical]) if (l in r) text = r[l];
+    if (hit[0] === 'all' && WIDEWORD.has(hit[1].trim())) text = hit[1].trim();
+  }
+  if (text === null && p.startsWith('font-variant-')) { const v = $.style(el, 'font-variant', pe); const r = v && CSSP.parse('font-variant', v); if (r) text = r[p]; }
+  if (text === 'unset' || text === 'revert' || text === 'revert-layer' || text === 'revert-rule') text = d.inherited ? 'inherit' : 'initial';
+  if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
+  if (text === null || text === 'initial') return initial(el, p, pe);
+  if (plain && lc(text) === 'currentcolor') return 'currentcolor';
+  const c = contextOf(from, from === el ? pe : ''), v = compute(c, p, text);
+  return v === null ? initial(el, p, pe) : v;
+};
+const WIDEWORD = CSSV.WIDE;
+const back = new Map();
+const aliases = p => { let l = back.get(p); if (!l) { l = Object.keys(CSSP.ALIAS).filter(a => CSSP.ALIAS[a] === p); back.set(p, l); } return l; };
+const initial = (el, p, pe) => { const t = PROPS.get(p).initial, v = compute(contextOf(el, pe), p, t); return v === null ? t : v; };
+const WIDTHS = { thin: '1px', medium: '3px', thick: '5px', hairline: '1px' };
+const STRETCH = { normal: '100%', 'ultra-condensed': '50%', 'extra-condensed': '62.5%', condensed: '75%', 'semi-condensed': '87.5%', 'semi-expanded': '112.5%', expanded: '125%', 'extra-expanded': '150%', 'ultra-expanded': '200%' };
+const finish = (el, p, v, pe) => {
+  if (v in WIDTHS && /-width$/.test(p) && p !== 'scrollbar-width') return WIDTHS[v];
+  switch (p) {
+    case 'fill-opacity': case 'stroke-opacity': case 'stop-opacity': case 'flood-opacity': case 'shape-image-threshold': return /^-/.test(v) ? '0' : +v > 1 ? '1' : v;
+    case 'font-width': return STRETCH[v] || v;
+    case 'transform-origin': case 'perspective-origin': {
+      const m = /^(\S+) (\S+)( \S+)?$/.exec(v);
+      if (!m || !v.includes('%') || pe) return v;
+      const box = $.metrics(el);
+      return [m[1], m[2]].map((x, i) => (x.endsWith('%') ? CSSV.numText((parseFloat(x) * box[i]) / 100) + 'px' : x)).join(' ') + (m[3] || '');
+    }
+  }
+  return v;
+};
+// Names of the custom properties an element has.
+const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(el, n, '') !== ''); };
+const get = (el, name, pe, plain) => {
+  if (name.startsWith('--')) return $.style(el, name, pe);
+  let p = CSSP.resolveName(name);
+  if (!$.style(el, 'display', pe)) return name === 'content' && /^::?(before|after)$/.test(pe) && $.style(el, 'display', '') ? 'none' : '';
+  p = physical(p, el, pe);
+  const sh = SHORTS.get(p);
+  if (p === 'background-position') return position(el, pe);
+  if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
+  if (p === 'white-space' && native(p)) return $.style(el, p, pe);
+  if (p === 'white-space-collapse' || p === 'text-wrap-mode') { if (!$.cascaded(el, p + ' text-wrap', true, pe)) { const r = CSSP.parse('white-space', $.style(el, 'white-space', pe)); return r ? r[p] : initial(el, p, pe); } return kept(el, p, pe); }
+  if (sh) { if (sh.longs.length > 100) return ''; const v = {}; return sh.text(l => (l in v ? v[l] : (v[l] = get(el, l, pe)))); }
+  if (!PROPS.has(p)) return '';
+  if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
+  if (plain && p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
+  const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  if (plain && raw === 'currentcolor') return raw;
+  if (!(TEXTUAL.has(p) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
+  const v = compute(contextOf(el, pe), p, raw);
+  return finish(el, p, v === null ? raw : v, pe);
+};
+const position = (el, pe) => { const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe); const T = CSSP.splitList(raw).map(t => { const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t))); return r ? CSSV.join(r) : t; }); return T.join(', '); };
+let list = null;
+const longhands = () => list || (list = [...PROPS.keys()].filter(p => p !== 'border-shape').sort((a, b) => (a[0] === '-') - (b[0] === '-') || (a < b ? -1 : 1)));
+const locked = p => { fail('NoModificationAllowedError', `Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore ${p ? `the '${p}' property is` : 'they are'} read-only.`); };
+const style = (el, pe) => makeStyle({
+  name: DECLS.propName,
+  names: () => ($.connected(el) ? longhands() : []),
+  get: p => (p.startsWith('--') || CSSP.isProperty(p) ? get(el, p, pe) : ''),
+  priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
+});
+return { style, get, customs, contextOf, compute, longhands, physical };
+})();

@@ -440,8 +440,18 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
 }
 
 // ------------------------------------------------------------ declarations
+// The least a property may be.
+fn css_least(p: i64) -> f64 {
+    if (p >= X_PADDING_TOP && p <= X_MAX_HEIGHT) || (p >= X_FLEX_GROW && p <= X_OPACITY) || (p >= X_BORDER_TOP_WIDTH && p <= X_BORDER_LEFT_WIDTH) || (p >= X_BORDER_TOP_LEFT_RADIUS && p <= X_BORDER_BOTTOM_LEFT_RADIUS) { return 0.0; }
+    if p == X_FONT_SIZE || p == X_LINE_HEIGHT || p == X_OUTLINE_WIDTH || p == X_TAB_SIZE || p == X_BORDER_SPACING { return 0.0; }
+    if p == X_FONT_WEIGHT || p == X_COLUMN_COUNT { return 1.0; }
+    return -1.0e300;
+}
+fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT; }
 fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
     if v.k == CV_NONE || prop < 0 { return; }
+    if (v.k == CV_DIM || v.k == CV_NUM) && v.a < css_least(prop) && prop != X_OPACITY { return; }
+    if v.k == CV_NUM && css_whole(prop) && floor(v.a) != v.a { return; }
     es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp });
 }
 fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
@@ -449,13 +459,106 @@ fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
     for i in lo..hi { es.units.push(es.units[i]); }
     return str_from_tail(es, u0);
 }
-fn css_has_var(es: const Es&, lo: i64, hi: i64) -> bool {
+fn css_has_var(es: const Es&, lo: i64, hi: i64) -> bool { return var_next(es, lo, hi) >= 0; }
+// Where the next var( is, or -1.
+fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
     var i = lo;
-    while i + 4 < hi {
-        if es.units[i] as i64 == 'v' && es.units[i + 1] as i64 == 'a' && es.units[i + 2] as i64 == 'r' && es.units[i + 3] as i64 == '(' { return true; }
+    while i + 3 < hi {
+        let c = es.units[i] as i64;
+        if c == '\\' { i += 2; continue; }
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < hi && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; }
+            i += 1;
+            continue;
+        }
+        if c == '/' && es.units[i + 1] as i64 == '*' {
+            i += 2;
+            while i + 1 < hi && !(es.units[i] as i64 == '*' && es.units[i + 1] as i64 == '/') { i += 1; }
+            i += 2;
+            continue;
+        }
+        if is_css_ident(c) {
+            let p = i;
+            while i < hi && is_css_ident(es.units[i] as i64) && es.units[i] as i64 != '\\' { i += 1; }
+            if i - p == 3 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'v' && ascii_lower(es.units[p + 1] as i64) == 'a' && ascii_lower(es.units[p + 2] as i64) == 'r' { return p; }
+            if i == p { i += 1; }
+            continue;
+        }
         i += 1;
     }
-    return false;
+    return -1;
+}
+// May es.units[lo..hi] be the value of a custom property, or of another with
+// var() in it? Brackets match, strings end, every var() has a name.
+fn css_value_sound(es: const Es&, lo: i64, hi: i64) -> bool {
+    var want: i64[64] = [0; 64];
+    var depth: i64 = 0;
+    var in_var: i64 = 0; // brackets that are var(): nothing at their top level may be ; or !
+    var i = lo;
+    while i < hi {
+        let c = es.units[i] as i64;
+        if c == '\\' { i += 2; continue; }
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < hi && es.units[i] as i64 != c {
+                if es.units[i] as i64 == 10 || es.units[i] as i64 == 12 || es.units[i] as i64 == 13 { return false; }
+                if es.units[i] as i64 == '\\' { i += 1; }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < hi && es.units[i + 1] as i64 == '*' {
+            i += 2;
+            while i + 1 < hi && !(es.units[i] as i64 == '*' && es.units[i + 1] as i64 == '/') { i += 1; }
+            i += 2;
+            continue;
+        }
+        if c == '(' || c == '[' || c == '{' {
+            if depth >= 64 { return false; }
+            want[depth] = c + 2;
+            if c == '(' {
+                want[depth] = ')';
+                let v = i - lo >= 3 && ascii_lower(es.units[i - 3] as i64) == 'v' && ascii_lower(es.units[i - 2] as i64) == 'a' && ascii_lower(es.units[i - 1] as i64) == 'r' && (i - lo == 3 || !is_css_ident(es.units[i - 4] as i64));
+                if v {
+                    want[depth] = 1000;
+                    let k = css_skip(es, i + 1, hi);
+                    if k >= hi || es.units[k] as i64 == ')' || es.units[k] as i64 == ',' { return false; }
+                }
+                let u = i - lo >= 3 && ascii_lower(es.units[i - 3] as i64) == 'u' && ascii_lower(es.units[i - 2] as i64) == 'r' && ascii_lower(es.units[i - 1] as i64) == 'l' && (i - lo == 3 || !is_css_ident(es.units[i - 4] as i64));
+                if u {
+                    var k = i + 1;
+                    while k < hi && is_css_space(es.units[k] as i64) { k += 1; }
+                    if k < hi && es.units[k] as i64 != '"' && es.units[k] as i64 != '\'' {
+                        while k < hi && es.units[k] as i64 != ')' {
+                            let q = es.units[k] as i64;
+                            if q == '"' || q == '\'' || q == '(' { return false; }
+                            if is_css_space(q) {
+                                while k < hi && is_css_space(es.units[k] as i64) { k += 1; }
+                                if k < hi && es.units[k] as i64 != ')' { return false; }
+                                break;
+                            }
+                            if q == '\\' { k += 1; }
+                            k += 1;
+                        }
+                        i = k + 1;
+                        continue;
+                    }
+                }
+            }
+            depth += 1;
+        }
+        else if c == ')' || c == ']' || c == '}' {
+            if depth == 0 { return false; }
+            depth -= 1;
+            if want[depth] != c && !(want[depth] == 1000 && c == ')') { return false; }
+        }
+        else if c == '<' && i + 3 < hi && es.units[i + 1] as i64 == '!' && es.units[i + 2] as i64 == '-' && es.units[i + 3] as i64 == '-' { i += 3; }
+        else if c == ';' || c == '!' { if depth == 0 || want[depth - 1] == 1000 { return false; } }
+        i += 1;
+    }
+    return true;
 }
 // Parse `name: es.units[lo..hi]` into longhand declarations on es.decls.
 fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
@@ -466,11 +569,13 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     let nm = es.strs[name];
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
     if custom {
+        if !css_value_sound(es, lo, hi0) { return; }
         es.decls.push(CssDecl { prop: -2, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
         return;
     }
     if lo >= hi { return; }
     if css_has_var(es, lo, hi) {
+        if !css_value_sound(es, lo, hi0) { return; }
         es.decls.push(CssDecl { prop: -3, name: name, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) }, imp: imp });
         return;
     }
@@ -483,11 +588,15 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         else {
             let code = dict_or(es.css_short, name, 0);
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
+            // what layout knows nothing of is kept for getComputedStyle
+            if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL {
+                es.decls.push(CssDecl { prop: -4, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
+            }
         }
     }
     es.vt.resize(mark);
 }
-fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || t.s == W_REVERT || t.s == W_REVERT_LAYER); }
+fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || css_reverts(t.s)); }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
     if n == 1 && css_wide(es, t) { css_push(es, id, cv_kw(t.s), imp); return; }
@@ -856,7 +965,7 @@ fn css_scan(es: const Es&, p: i64, hi: i64, s1: i64, s2: i64, s3: i64) -> i64 {
         }
         if depth == 0 && (c == s1 || c == s2 || c == s3) { return i; }
         if c == '(' || c == '[' || c == '{' { depth += 1; }
-        else if c == ')' || c == ']' || c == '}' { depth -= 1; }
+        else if (c == ')' || c == ']' || c == '}') && depth > 0 { depth -= 1; }
         i += 1;
     }
     return hi;
@@ -867,8 +976,10 @@ fn css_sheet(es: Es&, text: i64) -> i64 {
     if hit { return hit; }
     let st = es.strs[text];
     let first = es.rules.len;
+    let uses = es.layer_uses.len;
+    let frames = es.css_frs.len;
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
-    es.sheets.push(CssSheet { first: first, n: es.rules.len - first });
+    es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, frames: frames, nframes: es.css_frs.len - frames });
     let id = es.sheets.len - 1;
     es.sheet_by_str.insert(text, id);
     return id;
@@ -906,7 +1017,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
     if name < 0 { return b + 1; }
     let is_layer = str_eq_ascii(es, name, "layer");
     if b >= hi || es.units[b] as i64 == ';' {
-        if is_layer { css_layer_names(es, sp.pos, b); }
+        if is_layer { css_layer_names(es, sp.pos, b, media, layer); }
         return b + 1;
     }
     let e = css_scan(es, b + 1, hi, '}', -1, -1);
@@ -932,7 +1043,8 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         let q = css_skip(es, sp.pos, b);
         var qe = b;
         while qe > q && is_css_space(es.units[qe - 1] as i64) { qe -= 1; }
-        l = css_layer(es, q, qe);
+        l = css_layer(es, q, qe, layer);
+        es.layer_uses.push(CssLayerUse { layer: l, media: media });
         css_block_or_rules(es, b + 1, e, media, l, parent);
     } else if str_eq_ascii(es, name, "keyframes") || str_eq_ascii(es, name, "-webkit-keyframes") {
         var lo = css_skip(es, sp.pos, b);
@@ -941,7 +1053,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         if hi2 - lo > 1 && (es.units[lo] as i64 == '"' || es.units[lo] as i64 == '\'') { lo += 1; hi2 -= 1; }
         let key = atom_units(es, es.units[lo..hi2]);
         let body = css_text(es, b + 1, e);
-        es.keyframes.insert(key, body);
+        es.css_frs.push(CssFrames { name: key, body: body, media: media, layer: layer });
         es.css_motion = true;
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "container") { css_block_or_rules(es, b + 1, e, media, layer, parent); }
@@ -952,14 +1064,25 @@ recursive fn css_block_or_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i6
     if parent >= 0 { css_style_rule(es, parent, lo, hi, media, layer, -1); }
     else { css_rules(es, lo, hi, media, layer, -1); }
 }
-fn css_layer(es: Es&, lo: i64, hi: i64) -> i64 {
-    var a: i64 = -1;
-    if hi > lo { a = atom_units(es, es.units[lo..hi]); }
-    if a >= 0 { for x, i in es.layers { if x == a { return i; } } }
-    es.layers.push(a);
-    return es.layers.len - 1;
+// The layer "a.b" in es.units[lo..hi] names inside layer `up`; a new one when
+// there is no name.
+fn css_layer(es: Es&, lo: i64, hi: i64, up0: i64) -> i64 {
+    var up = up0;
+    if hi <= lo { es.layers.push(CssLayer { up: up, name: -1 }); return es.layers.len - 1; }
+    var i = lo;
+    while i < hi {
+        var e = i;
+        while e < hi && es.units[e] as i64 != '.' { e += 1; }
+        let a = atom_units(es, es.units[i..e]);
+        var hit: i64 = -1;
+        for x, k in es.layers { if x.up == up && x.name == a { hit = k; } }
+        if hit < 0 { es.layers.push(CssLayer { up: up, name: a }); hit = es.layers.len - 1; }
+        up = hit;
+        i = e + 1;
+    }
+    return up;
 }
-fn css_layer_names(es: Es&, lo: i64, hi: i64) {
+fn css_layer_names(es: Es&, lo: i64, hi: i64, media: i64, up: i64) {
     var i = lo;
     loop {
         i = css_skip(es, i, hi);
@@ -968,10 +1091,30 @@ fn css_layer_names(es: Es&, lo: i64, hi: i64) {
         while e < hi && es.units[e] as i64 != ',' { e += 1; }
         var q = e;
         while q > i && is_css_space(es.units[q - 1] as i64) { q -= 1; }
-        if q > i { css_layer(es, i, q); }
+        if q > i { let l = css_layer(es, i, q, up); es.layer_uses.push(CssLayerUse { layer: l, media: media }); }
         i = e + 1;
     }
 }
+// Give the layers of the collected sheets their order: those inside a layer
+// come before what is in the layer itself. `at` is the last place given out.
+recursive fn css_layer_order(es: Es&, up: i64, at0: i64) -> i64 {
+    var at = at0;
+    var last: i64 = -1;
+    loop {
+        var best: i64 = -1;
+        for x, k in es.layers {
+            if x.up != up || x.seq <= last { continue; }
+            if best < 0 || x.seq < es.layers[best].seq { best = k; }
+        }
+        if best < 0 { break; }
+        last = es.layers[best].seq;
+        at = css_layer_order(es, best, at);
+        if at < 3999 { at += 1; }
+        es.layers[best].at = at;
+    }
+    return at;
+}
+fn css_layer_at(es: const Es&, l: i64) -> i64 { if l < 0 { return 4000; } return es.layers[l].at; }
 // A style rule: declarations first, then nested rules.
 recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, layer: i64, parent: i64) {
     var sel = sel0;
@@ -1027,6 +1170,21 @@ fn css_decl_list(es: Es&, lo: i64, hi: i64) {
         let e = css_scan(es, p, hi, ';', '{', -1);
         if e < hi && es.units[e] as i64 == '{' {
             // a custom property may hold a block; anything else is a nested rule
+            var q = SelP { pos: p, end: e };
+            let cn = css_prop_name(es, q);
+            sp_ws(es, q);
+            var braced = cn >= 0 && sp_unit(es, q, 0) == ':';
+            if braced && !(es.units[p] as i64 == '-' && es.units[p + 1] as i64 == '-') {
+                // or the value of another may be one, with var() in it
+                let k = css_skip(es, q.pos + 1, hi);
+                braced = k == e && var_next(es, e, css_scan(es, e + 1, hi, '}', -1, -1)) >= 0;
+            }
+            if braced {
+                let z = css_scan(es, p, hi, ';', -1, -1);
+                css_decl(es, cn, q.pos + 1, css_no_comment(es, q.pos + 1, z), false);
+                p = z + 1;
+                continue;
+            }
             p = css_scan(es, e + 1, hi, '}', -1, -1) + 1;
             continue;
         }
@@ -1403,17 +1561,50 @@ fn style_update(es: Es&) {
     es.cvals.clear();
     es.cvars.clear();
     es.act.clear();
+    es.css_seq = 0;
+    for i in es.layers.len { es.layers[i].seq = -1; }
+    es.frame_use.clear();
     if es.ua_sheet < 0 { css_init(es); }
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted); css_activate(es, sh, 1, es.doc); }
+    if es.layers.len > 0 { css_layer_order(es, -1, 0); }
+    css_frames(es);
     for i in es.nodes.len { es.nodes[i].style_prev = es.nodes[i].style; es.nodes[i].style = -1; }
     es.css_moving.clear();
     es.root_fs = 16.0;
     style_tree(es, es.doc);
 }
+// The strongest @keyframes rule of each name.
+fn css_frames(es: Es&) {
+    es.keyframes.clear();
+    es.frame_at.clear();
+    for i in es.frame_use.len {
+        let f = es.css_frs[es.frame_use[i]];
+        let l = css_layer_at(es, f.layer);
+        if l < dict_or(es.frame_at, f.name, 0) { continue; }
+        es.frame_at.insert(f.name, l);
+        es.keyframes.insert(f.name, f.body);
+    }
+}
 fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
     let sh = es.sheets[sheet];
+    for i in sh.nuses {
+        let u = es.layer_uses[sh.uses + i];
+        if es.layers[u.layer].seq >= 0 || !css_media(es, u.media) { continue; }
+        // those it is inside come first
+        loop {
+            var l = u.layer;
+            while es.layers[l].up >= 0 && es.layers[es.layers[l].up].seq < 0 { l = es.layers[l].up; }
+            es.layers[l].seq = es.css_seq;
+            es.css_seq += 1;
+            if l == u.layer { break; }
+        }
+    }
+    for i in sh.nframes {
+        let m = es.css_frs[sh.frames + i].media;
+        if css_media(es, m) { es.frame_use.push(sh.frames + i); }
+    }
     for i in sh.n {
         if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: sh.first + i, origin: origin, root: root }); }
     }
@@ -1476,9 +1667,11 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
         if r.pe != pe { continue; }
         if ar.root >= 0 && ar.root == host && !css_host_rule(es, r.sel) { continue; }
         if sel_complex(es, n, r.sel, 0, root) {
-            var layer = r.layer;
-            if layer < 0 { layer = 4000; }
-            let key = ar.origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
+            let layer = css_layer_at(es, r.layer);
+            // what a shadow tree says of its host counts for less
+            var origin = ar.origin * 2;
+            if ar.root >= 0 && ar.root == host { origin -= 1; }
+            let key = origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
             // insertion sort, stable
             es.mlist.push(ar.rule);
             es.mkeys.push(key);
@@ -1510,7 +1703,8 @@ fn style_element(es: Es&, n: i64) {
     es.mlist.clear();
     es.mkeys.clear();
     css_match_rules(es, n, -1);
-    style_hints(es, st, n);
+    es.hints.clear();
+    style_hints(es, n);
     var inl: i64 = 0;
     let sa = attr_get(es, n, A_STYLE);
     if sa >= 0 { inl = css_inline(es, sa); }
@@ -1532,6 +1726,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64) -> i64 {
     css_match_rules(es, n, pe);
     if es.mlist.len == 0 { return -1; }
     let ps = style_new(es, n, st);
+    es.hints.clear();
     style_apply(es, ps, 0);
     let c = sv(es, ps, X_CONTENT);
     if c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) {
@@ -1588,7 +1783,8 @@ fn style_motion(es: Es&, st: i64, n: i64) {
         let t = es.strs[over];
         css_decl_list(es, t.start, t.start + t.len);
         let dn = es.decls.len - m;
-        for pass in 4 { style_decls(es, st, m, dn, pass, false); }
+        style_outside(es);
+        for pass in 4 { if pass == 1 { css_vars_resolve(es, st); } style_decls(es, st, m, dn, pass, false); }
         es.decls.resize(m);
         style_fix(es, st, n);
     }
@@ -1608,11 +1804,18 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     let m = es.decls.len;
     let t = es.strs[text];
     css_decl_list(es, t.start, t.start + t.len);
+    // what "revert" takes it back to
+    es.mlist.clear();
+    es.mkeys.clear();
+    es.hints.clear();
+    css_match_rules(es, n, -1);
+    style_hints(es, n);
+    style_outside(es);
     // var() resolves first
     for i in m..es.decls.len {
         let d = es.decls[i];
         if d.prop != -3 { continue; }
-        let sb = css_subst(es, d.v.s, from.vars);
+        let sb = css_subst(es, d.v.s, from.vars, true);
         if sb < 0 { continue; }
         let ts = es.strs[sb];
         css_decl(es, d.name, ts.start, ts.start + ts.len, false);
@@ -1637,14 +1840,15 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     return k;
 }
 // Presentational attributes.
-fn style_hints(es: Es&, st: i64, n: i64) {
+fn style_hint(es: Es&, p: i64, v: CVal) { es.hints.push(CssHint { prop: p, v: v }); }
+fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
     if es.nodes[n].ns != 0 {
         if nm != A_SVG { return; }
     }
     if nm == A_IMG || nm == A_CANVAS || nm == A_SVG || nm == A_VIDEO || nm == A_IFRAME || nm == A_TABLE || nm == A_TD || nm == A_TH {
-        style_hint_len(es, st, n, A_WIDTH, X_WIDTH);
-        style_hint_len(es, st, n, A_HEIGHT, X_HEIGHT);
+        style_hint_len(es, n, A_WIDTH, X_WIDTH);
+        style_hint_len(es, n, A_HEIGHT, X_HEIGHT);
     }
     if nm == A_TABLE || nm == A_TD || nm == A_TH || nm == A_TR || nm == A_BODY {
         let c = attr_get(es, n, A_BGCOLOR);
@@ -1652,7 +1856,7 @@ fn style_hints(es: Es&, st: i64, n: i64) {
             let mark = es.vt.len;
             let s = es.strs[c];
             css_tokens(es, s.start, s.start + s.len);
-            if es.vt.len > mark { let v = css_value(es, es.vt[mark], 'c'); if v.k == CV_COLOR { es.cvals[st * NX + X_BACKGROUND_COLOR] = v; } }
+            if es.vt.len > mark { let v = css_value(es, es.vt[mark], 'c'); if v.k == CV_COLOR { style_hint(es, X_BACKGROUND_COLOR, v); } }
             es.vt.resize(mark);
         }
     }
@@ -1665,19 +1869,19 @@ fn style_hints(es: Es&, st: i64, n: i64) {
                 let v = attr_get(es, t, A_BORDER);
                 var w = 1.0;
                 if nm == A_TABLE { let z = es.strs[v]; w = units_to_num(es.units[z.start..z.start + z.len]); if w != w { w = 1.0; } }
-                es.cvals[st * NX + X_BORDER_TOP_WIDTH + i] = cv_px(w);
-                es.cvals[st * NX + X_BORDER_TOP_STYLE + i] = cv_kw(W_SOLID);
-                es.cvals[st * NX + X_BORDER_TOP_COLOR + i] = CVal { k: CV_COLOR, s: 0x808080FF };
+                style_hint(es, X_BORDER_TOP_WIDTH + i, cv_px(w));
+                style_hint(es, X_BORDER_TOP_STYLE + i, cv_kw(W_SOLID));
+                style_hint(es, X_BORDER_TOP_COLOR + i, CVal { k: CV_COLOR, s: 0x808080FF });
             }
         }
     }
     let al = attr_get(es, n, A_ALIGN);
     if al >= 0 && nm != A_IMG {
         let w = intern(es, al);
-        if w == W_CENTER || w == W_RIGHT || w == W_LEFT { es.cvals[st * NX + X_TEXT_ALIGN] = cv_kw(w); }
+        if w == W_CENTER || w == W_RIGHT || w == W_LEFT { style_hint(es, X_TEXT_ALIGN, cv_kw(w)); }
     }
 }
-fn style_hint_len(es: Es&, st: i64, n: i64, at: i64, prop: i64) {
+fn style_hint_len(es: Es&, n: i64, at: i64, prop: i64) {
     let a = attr_get(es, n, at);
     if a < 0 { return; }
     let mark = es.vt.len;
@@ -1685,26 +1889,132 @@ fn style_hint_len(es: Es&, st: i64, n: i64, at: i64, prop: i64) {
     css_tokens(es, s.start, s.start + s.len);
     if es.vt.len > mark {
         let t = es.vt[mark];
-        if t.t == VT_NUM { es.cvals[st * NX + prop] = cv_px(t.a); }
-        else if t.t == VT_DIM && t.s == U_PCT { es.cvals[st * NX + prop] = CVal { k: CV_LEN, b: t.a }; }
-        else if t.t == VT_DIM { es.cvals[st * NX + prop] = cv_px(t.a); }
+        if t.t == VT_NUM { style_hint(es, prop, cv_px(t.a)); }
+        else if t.t == VT_DIM && t.s == U_PCT { style_hint(es, prop, CVal { k: CV_LEN, b: t.a }); }
+        else if t.t == VT_DIM { style_hint(es, prop, cv_px(t.a)); }
     }
     es.vt.resize(mark);
 }
 // Apply es.mlist (sorted) and the inline declarations, normal then important.
 fn style_apply(es: Es&, st: i64, inl: i64) {
-    for pass in 4 {
-        // 0: custom properties; 1: font-family; 2: font-size; 3: the rest
-        if pass == 2 { style_font_base(es, st); }
-        for imp in 2 {
-            for i in es.mlist.len {
-                let r = es.rules[es.mlist[i]];
-                style_decls(es, st, r.d0, r.dn, pass, imp == 1);
+    // what is !important goes the other way: the weakest layers win, and the
+    // browser's own rules at last
+    var imps = false;
+    for i in es.mlist.len {
+        let r = es.rules[es.mlist[i]];
+        for k in r.dn { if es.decls[r.d0 + k].imp { imps = true; break; } }
+        if imps { break; }
+    }
+    if imps {
+        es.ilist.clear();
+        es.ikeys.clear();
+        for i in es.mlist.len {
+            let x = es.mkeys[i];
+            let key = (3 - x / 0x400000000000000) * 0x400000000000000 + (8000 - x % 0x400000000000000 / 0x200000000000) * 0x200000000000 + x % 0x200000000000;
+            es.ilist.push(i);
+            es.ikeys.push(key);
+            var k = es.ikeys.len - 1;
+            while k > 0 && es.ikeys[k - 1] > key {
+                let a = es.ikeys[k - 1];
+                let b = es.ilist[k - 1];
+                es.ikeys[k] = a;
+                es.ilist[k] = b;
+                k -= 1;
             }
-            if inl > 0 { style_decls(es, st, inl / 65536, inl % 65536, pass, imp == 1); }
+            es.ikeys[k] = key;
+            es.ilist[k] = i;
         }
     }
+    for pass in 4 {
+        // 0: custom properties; 1: font-family; 2: font-size; 3: the rest
+        if pass == 1 { css_vars_resolve(es, st); }
+        if pass == 2 { style_font_base(es, st); }
+        var hinted = es.hints.len == 0;
+        for i in es.mlist.len {
+            if !hinted && es.mkeys[i] >= 0x400000000000000 { style_hinted(es, st, pass); hinted = true; }
+            es.cur_at = i;
+            es.cur_key = es.mkeys[i];
+            let r = es.rules[es.mlist[i]];
+            style_decls(es, st, r.d0, r.dn, pass, false);
+        }
+        if !hinted { style_hinted(es, st, pass); }
+        if inl > 0 { style_inline(es, st, inl, pass, false); }
+        if imps {
+            var own = false;
+            for j in es.ilist.len {
+                let i = es.ilist[j];
+                if !own && es.mkeys[i] < 0x400000000000000 { if inl > 0 { style_inline(es, st, inl, pass, true); } own = true; }
+                es.cur_at = i;
+                es.cur_key = es.mkeys[i];
+                let r = es.rules[es.mlist[i]];
+                style_decls(es, st, r.d0, r.dn, pass, true);
+            }
+            if !own && inl > 0 { style_inline(es, st, inl, pass, true); }
+        }
+        else if inl > 0 { style_inline(es, st, inl, pass, true); }
+    }
 }
+fn style_inline(es: Es&, st: i64, inl: i64, pass: i64, imp: bool) {
+    style_outside(es);
+    style_decls(es, st, inl / 65536, inl % 65536, pass, imp);
+}
+// Declarations outside of rules, stronger than all of them, come next.
+fn style_outside(es: Es&) {
+    es.cur_at = es.mlist.len;
+    es.cur_key = 2 * 0x400000000000000 + 8000 * 0x200000000000;
+}
+fn style_hinted(es: Es&, st: i64, pass: i64) {
+    for i in es.hints.len { let h = es.hints[i]; if style_pass(h.prop) == pass { es.cvals[st * NX + h.prop] = h.v; } }
+}
+// Property p as the rules weaker than the one being applied have it: those of
+// weaker origins (revert), of weaker layers (revert-layer), or just the one
+// before (revert-rule).
+recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
+    let m = es.decls.len;
+    var how = kw;
+    var at = es.cur_at;
+    var key = es.cur_key;
+    var i = at - 1;
+    while i >= -1 {
+        let was = key;
+        if i < 0 || es.mkeys[i] < 0x400000000000000 {
+            // presentational hints are before the author's own rules
+            if was >= 0x400000000000000 && how != W_REVERT {
+                for j in es.hints.len { let h = es.hints[j]; if h.prop == p { es.cvals[st * NX + p] = h.v; es.decls.resize(m); return; } }
+            }
+            if i < 0 { break; }
+        }
+        let k = es.mkeys[i];
+        var weaker = true;
+        if how == W_REVERT { weaker = (k + 0x400000000000000) / 0x800000000000000 < (key + 0x400000000000000) / 0x800000000000000; }
+        else if how == W_REVERT_LAYER { weaker = k / 0x200000000000 < key / 0x200000000000; }
+        if weaker {
+            let r = es.rules[es.mlist[i]];
+            var v = CVal {};
+            var found = false;
+            for j in r.dn {
+                let d = es.decls[r.d0 + j];
+                if d.imp { continue; }
+                if d.prop == p { v = d.v; found = true; }
+                else if d.prop == -3 {
+                    let text = css_subst(es, d.v.s, es.styles[st].vars, true);
+                    if text < 0 { continue; }
+                    let ts = es.strs[text];
+                    css_decl(es, d.name, ts.start, ts.start + ts.len, false);
+                    for q in m..es.decls.len { if es.decls[q].prop == p { v = es.decls[q].v; found = true; } }
+                    es.decls.resize(m);
+                }
+            }
+            if found {
+                if v.k == CV_KW && css_reverts(v.s) { how = v.s; key = k; }
+                else { style_set(es, st, p, v); return; }
+            }
+        }
+        i -= 1;
+    }
+    style_set(es, st, p, cv_kw(W_UNSET));
+}
+fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
 fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY { return 1; } if p == X_FONT_SIZE { return 2; } return 3; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
@@ -1726,28 +2036,114 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if d.imp != imp { continue; }
         if d.prop == -2 {
             if pass == 0 {
-                es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars });
+                es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars, lev: es.cur_key });
                 es.styles[st].vars = es.cvars.len - 1;
             }
             continue;
         }
         if pass == 0 { continue; }
+        if d.prop == -4 {
+            if pass == 3 { style_keep(es, st, d.name, d.v.s); }
+            continue;
+        }
         if d.prop == -3 {
             // substitute var() and parse now
-            let text = css_subst(es, d.v.s, es.styles[st].vars);
-            if text < 0 { continue; }
+            let text = css_subst(es, d.v.s, es.styles[st].vars, true);
             let m = es.decls.len;
-            let ts = es.strs[text];
-            css_decl(es, d.name, ts.start, ts.start + ts.len, imp);
+            if text >= 0 {
+                let ts = es.strs[text];
+                css_decl(es, d.name, ts.start, ts.start + ts.len, imp);
+            }
+            if es.decls.len == m {
+                // invalid now that it is known: as if unset
+                let u0 = es.units.len;
+                units_ascii(es, "unset");
+                css_decl(es, d.name, u0, u0 + 5, imp);
+                es.units.resize(u0);
+            }
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, e.prop, e.v); }
+                if e.prop == -4 && pass == 3 { style_keep(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
         }
         if style_pass(d.prop) == pass { style_set(es, st, d.prop, d.v); }
     }
+}
+// Keep a declaration that layout doesn't use, beside the custom properties.
+fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
+    es.cvars.push(CssVar { name: name, val: text, next: es.styles[st].vars, lev: es.cur_key });
+    es.styles[st].vars = es.cvars.len - 1;
+}
+// The last of the declarations named in `names` (a list) that were kept for
+// style st, or, if `up`, for what it inherits from: the place in es.cvars, or
+// -1; and the style that has it.
+fn style_kept(es: const Es&, st0: i64, names: const i64[:], up: bool) -> i64, i64 {
+    var st = st0;
+    while st >= 0 {
+        let parent = es.styles[st].parent;
+        var stop: i64 = -1;
+        if parent >= 0 { stop = es.styles[parent].vars; }
+        var v = es.styles[st].vars;
+        while v >= 0 && v != stop {
+            for x in names {
+                if es.cvars[v].name != x { continue; }
+                let w = css_var_back(es, v, stop);
+                if w >= 0 { return w, st; }
+            }
+            v = es.cvars[v].next;
+        }
+        if !up { break; }
+        st = parent;
+    }
+    return -1, -1;
+}
+// Where the property at v of es.cvars says to look for its value when that is
+// a keyword to revert it: itself if not, or -1 if nowhere.
+fn css_var_back(es: const Es&, v0: i64, stop: i64) -> i64 {
+    var v = v0;
+    loop {
+        let c = es.cvars[v];
+        if c.val < 0 { return v; }
+        var sp = es.strs[c.val].start;
+        let end = sp + es.strs[c.val].len;
+        while sp < end && is_css_space(es.units[sp] as i64) { sp += 1; }
+        if sp >= end || (es.units[sp] as i64 != 'r' && es.units[sp] as i64 != 'R') { return v; }
+        let kind = css_revert_word(es, sp, end);
+        if kind == 0 { return v; }
+        var w = c.next;
+        while w >= 0 && w != stop {
+            let d = es.cvars[w];
+            if d.name == c.name {
+                if kind == 3 { break; }
+                if kind == 2 && d.lev / 0x200000000000 < c.lev / 0x200000000000 { break; }
+                if kind == 1 && (d.lev + 0x400000000000000) / 0x800000000000000 < (c.lev + 0x400000000000000) / 0x800000000000000 { break; }
+            }
+            w = d.next;
+        }
+        if w < 0 || w == stop { return -1; }
+        v = w;
+    }
+}
+// 1: revert, 2: revert-layer, 3: revert-rule; 0: something else.
+fn css_revert_word(es: const Es&, lo: i64, hi0: i64) -> i64 {
+    var hi = hi0;
+    while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+    let t: const u8[:] = "revert-layer";
+    let u: const u8[:] = "revert-rule";
+    let n = hi - lo;
+    if n != 6 && n != 11 && n != 12 { return 0; }
+    for i in n {
+        var c = es.units[lo + i] as i64;
+        if c >= 'A' && c <= 'Z' { c += 32; }
+        if n == 11 { if c != u[i] as i64 { return 0; } }
+        else if c != t[i] as i64 { return 0; }
+    }
+    if n == 6 { return 1; }
+    if n == 12 { return 2; }
+    return 3;
 }
 fn css_var_value(es: const Es&, head: i64, name: i64) -> i64 {
     var v = head;
@@ -1757,19 +2153,24 @@ fn css_var_value(es: const Es&, head: i64, name: i64) -> i64 {
     }
     return -1;
 }
-// Replace var() references, innermost first. -1 when one is undefined.
-fn css_subst(es: Es&, text: i64, vars: i64) -> i64 {
+// The place of a custom property in es.cvars, or -1.
+fn css_var_at(es: const Es&, head: i64, name: i64) -> i64 {
+    var v = head;
+    while v >= 0 {
+        if es.cvars[v].name == name { return v; }
+        v = es.cvars[v].next;
+    }
+    return -1;
+}
+// Replace var() references, whose values are known when `known`. -1 when one
+// has none, nor a fallback.
+recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
     var cur = text;
-    for round in 64 {
+    var from: i64 = 0;
+    for round in 512 {
         let st = es.strs[cur];
         let hi = st.start + st.len;
-        // last "var("
-        var at: i64 = -1;
-        var i = st.start;
-        while i + 3 < hi {
-            if es.units[i] as i64 == 'v' && es.units[i + 1] as i64 == 'a' && es.units[i + 2] as i64 == 'r' && es.units[i + 3] as i64 == '(' { at = i; }
-            i += 1;
-        }
+        let at = var_next(es, st.start + from, hi);
         if at < 0 { return cur; }
         let close = css_scan(es, at + 4, hi, ')', -1, -1);
         var sp = SelP { pos: at + 4, end: close };
@@ -1777,20 +2178,99 @@ fn css_subst(es: Es&, text: i64, vars: i64) -> i64 {
         let name = sp_ident(es, sp, false);
         sp_ws(es, sp);
         var val: i64 = -1;
-        if name >= 0 { val = css_var_value(es, vars, name); }
+        if name >= 0 && (sp.pos >= close || es.units[sp.pos] as i64 == ',') {
+            let v = css_var_at(es, vars, name);
+            if v >= 0 {
+                if !known && es.cvars[v].how < 3 { css_var_resolve(es, v, vars); }
+                if es.cvars[v].how == 0 || es.cvars[v].how == 3 { val = es.cvars[v].val; }
+            }
+        }
+        else { sp.pos = css_scan(es, at + 4, close, ',', -1, -1); }
+        // strings may have moved nothing: text positions are fixed
         let u0 = es.units.len;
         for k in st.start..at { es.units.push(es.units[k]); }
-        if val >= 0 { units_add(es, val); }
-        else if sp_unit(es, sp, 0) == ',' { for k in (sp.pos + 1)..close { es.units.push(es.units[k]); } }
-        else { return -1; }
-        for k in (close + 1)..hi { es.units.push(es.units[k]); }
+        // tokens must not run together
+        if at > st.start && is_css_ident(es.units[at - 1] as i64) { units_ascii(es, "/**/"); }
+        let n0 = es.units.len - u0;
+        if val >= 0 { units_add(es, val); from = es.units.len - u0; }
+        else if sp.pos < close && es.units[sp.pos] as i64 == ',' { for k in (sp.pos + 1)..close { es.units.push(es.units[k]); } from = n0; }
+        else { es.units.resize(u0); return -1; }
+        if close + 1 < hi {
+            let c = es.units[close + 1] as i64;
+            if is_css_ident(c) || c == '%' || c == '.' { units_ascii(es, "/**/"); }
+            for k in (close + 1)..hi { es.units.push(es.units[k]); }
+        }
         cur = str_from_tail(es, u0);
-        if es.strs[cur].len > 20000 { return -1; }
+        if es.strs[cur].len > 200000 { return -1; }
     }
     return -1;
 }
+// Work out custom property i of a style whose custom properties are `vars`.
+recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
+    let up = es.cvup;
+    if es.cvars[i].how == 3 { return; }
+    let back = css_var_back(es, i, up);
+    if back >= 0 && back != i { let w = es.cvars[back].val; es.cvars[i].val = w; }
+    let v = es.cvars[i];
+    if v.how != 0 {
+        // a cycle: all in it have no value
+        var k = es.cvstack.len - 1;
+        while k >= 0 { let x = es.cvstack[k]; es.cvars[x].how = 2; if x == i { break; } k -= 1; }
+        return;
+    }
+    es.cvars[i].how = 1;
+    es.cvstack.push(i);
+    var val = v.val;
+    if val >= 0 {
+        let s = es.strs[val];
+        if var_next(es, s.start, s.start + s.len) >= 0 { val = css_subst(es, val, vars, false); }
+    }
+    es.cvstack.resize(es.cvstack.len - 1);
+    if val >= 0 {
+        let w = intern(es, str_trim(es, val, true, true));
+        if w == W_INITIAL { val = -1; }
+        else if w == W_INHERIT || w == W_UNSET || css_reverts(w) { val = css_var_value(es, up, v.name); }
+    }
+    if es.cvars[i].how == 2 { val = -1; }
+    es.cvars[i].val = val;
+    es.cvars[i].how = 3;
+}
+// Work out the custom properties style st has of its own.
+fn css_vars_resolve(es: Es&, st: i64) {
+    let parent = es.styles[st].parent;
+    var stop: i64 = -1;
+    if parent >= 0 { stop = es.styles[parent].vars; }
+    let head = es.styles[st].vars;
+    es.cvup = stop;
+    var v = head;
+    while v >= 0 && v != stop {
+        let name = es.cvars[v].name;
+        if css_var_at(es, head, name) == v { css_var_resolve(es, v, head); }
+        v = es.cvars[v].next;
+    }
+}
 // Compute a specified value into the style.
-fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
+// Calculations may come out beyond what a property allows.
+recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
+    style_put(es, st, p, v);
+    if v.k != CV_CALC && p != X_OPACITY && p != X_FONT_WEIGHT { return; }
+    let at = st * NX + p;
+    var x = es.cvals[at];
+    if x.k == CV_NUM {
+        if css_whole(p) { x.a = floor(x.a + 0.5); }
+        if x.a < css_least(p) { x.a = css_least(p); }
+        if p == X_OPACITY && x.a > 1.0 { x.a = 1.0; }
+        if p == X_FONT_WEIGHT && x.a > 1000.0 { x.a = 1000.0; }
+        es.cvals[at] = x;
+    }
+    if x.k == CV_LEN && (x.b == 0.0 || x.a == 0.0) {
+        let lo = css_least(p);
+        if x.a < lo { x.a = lo; }
+        if x.b < lo { x.b = lo; }
+        es.cvals[at] = x;
+    }
+}
+recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     let at = st * NX + p;
     let parent = es.styles[st].parent;
     if v.k == CV_KW {
@@ -1800,10 +2280,7 @@ fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
             return;
         }
         if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; return; }
-        if w == W_REVERT || w == W_REVERT_LAYER {
-            if es.css_inh[p] && parent >= 0 { es.cvals[at] = es.cvals[parent * NX + p]; } else { es.cvals[at] = es.css_init[p]; }
-            return;
-        }
+        if css_reverts(w) { style_revert(es, st, p, w); return; }
         if p == X_FONT_SIZE { es.cvals[at] = cv_px(style_font_kw(es, w)); return; }
         if p == X_FONT_WEIGHT {
             var pw = 400.0;
@@ -1822,7 +2299,7 @@ fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
         if v.s == U_PCT {
             if p == X_FONT_SIZE { es.cvals[at] = cv_px(v.a * fs / 100.0); return; }
             if p == X_LINE_HEIGHT || p == X_VERTICAL_ALIGN { es.cvals[at] = cv_px(v.a * fs / 100.0); return; }
-            es.cvals[at] = CVal { k: CV_LEN, b: v.a };
+            es.cvals[at] = CVal { k: CV_LEN, b: v.a, s: 1 };
             return;
         }
         es.cvals[at] = cv_px(css_abs_px(es, v.a, v.s, fs));
@@ -1830,19 +2307,35 @@ fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if v.k == CV_CALC {
         let ty = es.css_types[p];
-        if ty == 'n' || ty == 'h' && false { es.cvals[at] = CVal { k: CV_NUM, a: css_calc(es, v.s, fs, 0.0) }; return; }
+        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { es.cvals[at] = CVal { k: CV_NUM, a: css_calc(es, v.s, fs, 0.0) }; return; }
         // px + percent when linear; otherwise keep the expression
         if p == X_FONT_SIZE { es.cvals[at] = cv_px(css_calc(es, v.s, fs, fs)); return; }
         let a = css_calc(es, v.s, fs, 0.0);
         let b = css_calc(es, v.s, fs, 100.0);
         let c = css_calc(es, v.s, fs, 1000.0);
-        if a == b && b == c { es.cvals[at] = cv_px(a); return; }
+        if a == b && b == c { es.cvals[at] = CVal { k: CV_LEN, a: a, s: css_calc_percent(es, v.s) as i64 }; return; }
         let slope = (b - a) / 100.0;
-        if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0 }; return; }
+        if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0, s: 1 }; return; }
         es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s };
         return;
     }
     es.cvals[at] = v;
+}
+// Does the text of a calculation have numbers with units?
+fn css_calc_units(es: const Es&, s: i64) -> bool {
+    let x = es.strs[s];
+    for i in 1..x.len {
+        let c = es.units[x.start + i] as i64;
+        let p = es.units[x.start + i - 1] as i64;
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '%';
+        if letter && ((p >= '0' && p <= '9') || p == '.') { return true; }
+    }
+    return false;
+}
+fn css_calc_percent(es: const Es&, s: i64) -> bool {
+    let x = es.strs[s];
+    for i in x.len { if es.units[x.start + i] as i64 == '%' { return true; } }
+    return false;
 }
 fn style_font_kw(es: const Es&, w: i64) -> f64 {
     if w == W_XX_SMALL { return 9.0; }
@@ -1864,8 +2357,6 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
         if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
     }
-    let os = s_kw(es, st, X_OUTLINE_STYLE);
-    if os == W_NONE { es.cvals[at + X_OUTLINE_WIDTH] = cv_px(0.0); }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE || pos == W_FIXED { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); style_blockify(es, st); }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -1946,7 +2437,8 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
         if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st)); units_ascii(es, "px"); } else { units_num(es, v.a); }
     }
     else if v.k == CV_LEN {
-        if v.b == 0.0 { units_num(es, v.a); units_ascii(es, "px"); }
+        if v.b == 0.0 && v.s == 1 && v.a == 0.0 { units_ascii(es, "0%"); }
+        else if v.b == 0.0 { units_num(es, v.a); units_ascii(es, "px"); }
         else if v.a == 0.0 { units_num(es, v.b); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); units_ascii(es, "% + "); units_num(es, v.a); units_ascii(es, "px)"); }
     }

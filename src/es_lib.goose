@@ -1358,7 +1358,7 @@ recursive fn is_concat_spreadable(es: Es&, v: Val) -> bool, bool {
     let s, ok = get(es, v, key_sym(SYM_IS_CONCAT_SPREADABLE));
     if !ok { return false, false; }
     if s.k != VK_UNDEF { return truthy(es, s), true; }
-    return es.objs[v.r].cls == OC_ARRAY, true;
+    return is_array(es, v) || (es.objs[v.r].cls == OC_PROXY && is_array(es, v_obj(es.objs[v.r].a))), true;
 }
 
 recursive fn flatten_into(es: Es&, target: i64, src: Val, depth: f64, mapper: Val, this_arg: Val) -> bool {

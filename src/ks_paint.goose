@@ -603,7 +603,7 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
         }
     }
     let ow = s_px(es, st, X_OUTLINE_WIDTH) * es.p_s;
-    if ow > 0.0 {
+    if ow > 0.0 && s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
         let o = Shape { x0: s.x0 - ow, y0: s.y0 - ow, x1: s.x1 + ow, y1: s.y1 + ow, tl: s.tl, tr: s.tr, br: s.br, bl: s.bl };
         fill_ring(es, o, s, s_color(es, st, X_OUTLINE_COLOR), q.alpha);
     }

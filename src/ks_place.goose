@@ -960,6 +960,85 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     if str_eq_ascii(es, a, "list-style") { return css_value_text(es, st, X_LIST_STYLE_TYPE); }
     return A_EMPTY;
 }
+// computed(element, property, pseudo-element): what children would inherit,
+// before layout; or undefined.
+fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
+    let n = node_of(es, a0);
+    var pe: i64 = -1;
+    if a2.k == VK_STR { pe = a2.r; }
+    let st = style_of(es, n, pe);
+    if st < 0 { return v_undef(), true; }
+    let s = web_str(es, a1);
+    let id = dict_or(es.css_ids, intern(es, s), -1);
+    if id < 0 { return v_undef(), true; }
+    let v = sv(es, st, id);
+    if v.k == CV_KW { return v_str(v.s), true; }
+    if v.k == CV_NUM && id == X_LINE_HEIGHT {
+        let u0 = es.units.len;
+        units_num(es, v.a);
+        return v_str(str_from_tail(es, u0)), true;
+    }
+    return v_str(css_value_text(es, st, id)), true;
+}
+// customs(element): the names of its custom properties.
+fn native_customs(es: Es&, a0: Val) -> Val, bool {
+    let n = node_of(es, a0);
+    let st = style_of(es, n, -1);
+    let o = array_new(es);
+    if st >= 0 {
+        var v = es.styles[st].vars;
+        while v >= 0 {
+            let s = es.strs[es.cvars[v].name];
+            if s.len > 2 && es.units[s.start] as i64 == '-' && es.units[s.start + 1] as i64 == '-' { let t = v_str(es.cvars[v].name); el_push(es, o, t); }
+            v = es.cvars[v].next;
+        }
+    }
+    return v_obj(o), true;
+}
+// The style of element n or its pseudo-element, or -1.
+fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
+    style_update(es);
+    if n < 0 { return -1; }
+    let st = es.nodes[n].style;
+    if st < 0 { return -1; }
+    if pe >= 0 && es.strs[pe].len > 0 {
+        if has_ascii_end(es, pe, "before") { return es.styles[st].before; }
+        if has_ascii_end(es, pe, "after") { return es.styles[st].after; }
+    }
+    return st;
+}
+// cascaded(element, "name name", whether children inherit it, pseudo-element):
+// [name, text, element it was set on], or null.
+recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val) -> Val, bool {
+    let n = node_of(es, a0);
+    var pe: i64 = -1;
+    if a3.k == VK_STR { pe = a3.r; }
+    let st = style_of(es, n, pe);
+    if st < 0 { return v_null(), true; }
+    let list = web_str(es, a1);
+    var names: i64[16] = [0; 16];
+    var count: i64 = 0;
+    let s = es.strs[list];
+    var i = s.start;
+    let end = s.start + s.len;
+    while i < end && count < 16 {
+        var e = i;
+        while e < end && es.units[e] as i64 != 32 { e += 1; }
+        let at = atom_units(es, es.units[i..e]);
+        names[count] = at;
+        count += 1;
+        i = e + 1;
+    }
+    let v, owner = style_kept(es, st, names[0..count], up);
+    if v < 0 { return v_null(), true; }
+    let c = es.cvars[v];
+    let o = array_new(es);
+    el_push(es, o, v_str(c.name));
+    el_push(es, o, v_str(c.val));
+    let w = v_node(es, es.styles[owner].node);
+    el_push(es, o, w);
+    return v_obj(o), true;
+}
 fn has_ascii_end(es: const Es&, s: i64, t: const u8[:]) -> bool {
     let x = es.strs[s];
     if x.len < t.len { return false; }

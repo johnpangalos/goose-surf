@@ -75,7 +75,7 @@ fn sp_escape(es: const Es&, sp: SelP&, out: u16[>..]&) {
     if n > 0 {
         let c = sp_unit(es, sp, 0);
         if c == 32 || c == 9 || c == 10 { sp.pos += 1; }
-        if v == 0 || v > 0x10FFFF { v = 0xFFFD; }
+        if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { v = 0xFFFD; }
         push_cp(out, v);
         return;
     }

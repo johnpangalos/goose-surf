@@ -276,9 +276,19 @@ struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0 }
 struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool }
 struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64 }
-struct CssSheet { first: i64, n: i64 }
+struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0 }
 struct ActRule { rule: i64, origin: i64, root: i64 }
-struct CssVar { name: i64, val: i64, next: i64 }
+// A custom property (or one only script asks for) of a style, linked to those
+// before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
+// a cycle, 3 known (val is -1 when there is none).
+struct CssVar { name: i64, val: i64, next: i64, how: i64 = 0, lev: i64 = 0 }
+// A cascade layer inside another (or -1), where it is named, and its place in
+// the order once sheets are collected.
+struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
+// A mention of a layer, under a media condition.
+struct CssLayerUse { layer: i64, media: i64 }
+struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
+struct CssHint { prop: i64, v: CVal }
 struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
@@ -522,7 +532,15 @@ root struct Es {
     sheets: CssSheet[>..] = [],
     sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
-    layers: i64[>..] = [],
+    layers: CssLayer[>..] = [],
+    layer_uses: CssLayerUse[>..] = [],
+    css_frs: CssFrames[>..] = [],
+    frame_use: i64[>..] = [],      // the @keyframes rules in effect
+    css_seq: i64 = 0,
+    frame_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of the rule in keyframes
+    hints: CssHint[>..] = [],      // presentational hints of the element being styled
+    cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
+    ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
     ua_sheet: i64 = -1,
     act: ActRule[>..] = [],
     mlist: i64[>..] = [],       // matched rules of the element being styled
@@ -530,6 +548,8 @@ root struct Es {
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
     cvars: CssVar[>..] = [],
+    cvstack: i64[>..] = [],
+    cvup: i64 = -1,
     style_ver: i64 = -1,
     root_fs: f64 = 16.0,
     fs_base: f64 = 16.0,

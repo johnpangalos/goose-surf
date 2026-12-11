@@ -406,8 +406,7 @@ tag(DocumentFragment, 'DocumentFragment');
 const ADOPTED = $.symbol('adopted sheets');
 const adopt = (root, list) => {
   for (const s of list) if (!(s instanceof CSSStyleSheet)) throw new TypeError("Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.");
-  let due = false;
-  const soon = () => { if (!due) { due = true; queueMicrotask(() => { due = false; syncAdopted(); }); } return true; };
+  const soon = () => { syncAdopted(); return true; };
   K.adopters.add(root);
   return hide(root, ADOPTED, new Proxy([...list], { set(t, k, v) { t[k] = v; return soon(); }, deleteProperty(t, k) { delete t[k]; return soon(); } }));
 };
@@ -588,98 +587,6 @@ const tokenList = (el, attr, known) => { const l = liveList(DOMTokenList.prototy
 // A property that is an attribute's token list.
 const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { this.setAttribute(attr, str(v)); }, configurable: true, enumerable: true });
 
-// ---------------------------------------------------------------- style
-const kebab = p => (p === 'cssFloat' ? 'float' : p.startsWith('--') ? p : p.replace(/[A-Z]/g, c => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
-const parseDecls = text => {
-  const map = new Map();
-  let i = 0, depth = 0, q = '', cur = '';
-  const parts = [];
-  for (; i < text.length; i++) {
-    const c = text[i];
-    if (q) { cur += c; if (c === '\\') cur += text[++i] || ''; else if (c === q) q = ''; continue; }
-    if (c === '"' || c === "'") { q = c; cur += c; continue; }
-    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 1; continue; }
-    if (c === '(') depth++; else if (c === ')') depth--;
-    if (c === ';' && depth <= 0) { parts.push(cur); cur = ''; } else cur += c;
-  }
-  parts.push(cur);
-  for (const p of parts) {
-    const k = p.indexOf(':');
-    if (k < 0) continue;
-    let name = p.slice(0, k).trim(), v = p.slice(k + 1).trim(), imp = '';
-    if (!name || !v) continue;
-    if (!name.startsWith('--')) name = name.toLowerCase();
-    const m = /\s*!\s*important$/i.exec(v);
-    if (m) { v = v.slice(0, m.index); imp = 'important'; }
-    map.delete(name);
-    map.set(name, [v, imp]);
-  }
-  return map;
-};
-const SIDES = ['top', 'right', 'bottom', 'left'];
-const expandBox = (m, p, fmt) => {
-  const vals = SIDES.map(s => m.get(fmt(s)));
-  if (vals.some(v => !v)) return '';
-  const [t, r, b, l] = vals.map(v => v[0]);
-  return l !== r ? `${t} ${r} ${b} ${l}` : t !== b ? `${t} ${r} ${b}` : t !== r ? `${t} ${r}` : t;
-};
-class CSSStyleDeclaration {
-  getPropertyValue(p) { return styleGet(this, kebab(str(p))); }
-  getPropertyPriority(p) { const e = this[SD].map().get(kebab(str(p))); return e ? e[1] : ''; }
-  setProperty(p, v, imp) { this[SD].set(kebab(str(p)), v === null ? '' : str(v), imp ? 'important' : ''); }
-  removeProperty(p) { const k = kebab(str(p)); const old = styleGet(this, k); this[SD].set(k, '', ''); return old; }
-  item(i) { return [...this[SD].map().keys()][i] || ''; }
-  get length() { return this[SD].map().size; }
-  get cssText() { return this[SD].text(); }
-  set cssText(v) { this[SD].setText(str(v)); }
-  get parentRule() { return null; }
-}
-const SD = $.symbol('style data');
-tag(CSSStyleDeclaration, 'CSSStyleDeclaration');
-const styleGet = (s, p) => {
-  const m = s[SD].map();
-  const e = m.get(p);
-  if (e) return e[0];
-  if (p === 'margin' || p === 'padding') return expandBox(m, p, x => p + '-' + x);
-  return '';
-};
-const styleProxy = {
-  get(t, k, r) {
-    if (typeof k === 'symbol' || k in t) return Reflect.get(t, k, t);
-    if (/^\d+$/.test(k)) return t.item(+k);
-    return t.getPropertyValue(k);
-  },
-  set(t, k, v) {
-    if (k === 'cssText') { t.cssText = v; return true; }
-    t.setProperty(k, v === null || v === undefined ? '' : v);
-    return true;
-  },
-  has(t, k) { return typeof k === 'symbol' ? k in t : true; },
-  ownKeys(t) { return t[SD].map ? [...t[SD].map().keys()].map((_, i) => String(i)) : []; },
-  getOwnPropertyDescriptor(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? { value: t.item(+k), enumerable: true, configurable: true, writable: true } : undefined; },
-};
-const makeStyle = data => { const s = Object.create(CSSStyleDeclaration.prototype); hide(s, SD, data); return new Proxy(s, styleProxy); };
-const inlineStyle = el => {
-  let src = null, map = new Map();
-  const load = () => { const a = $.attr(el, 'style') || ''; if (a !== src) { src = a; map = parseDecls(a); } return map; };
-  const text = () => [...load()].map(([k, v]) => `${k}: ${v[0]}${v[1] ? ' !important' : ''};`).join(' ');
-  return makeStyle({
-    map: load, text,
-    setText(v) { map = parseDecls(v); src = null; const t = [...map].map(([k, x]) => `${k}: ${x[0]}${x[1] ? ' !important' : ''};`).join(' '); src = t; el.setAttribute('style', t); },
-    set(p, v, imp) {
-      load();
-      if (v === '') { if (!map.has(p)) return; map.delete(p); }
-      else {
-        if (!p.startsWith('--') && !$.supports(p, v)) return;
-        if (map.has(p)) map.set(p, [v.trim(), imp]); else map.set(p, [v.trim(), imp]);
-      }
-      const t = [...map].map(([k, x]) => `${k}: ${x[0]}${x[1] ? ' !important' : ''};`).join(' ');
-      src = t;
-      el.setAttribute('style', t);
-    },
-  });
-};
-
 // --------------------------------------------------------------- Element
 const CACHE = $.symbol('cache');
 const cached = (el, key, make) => { const c = el[CACHE] || hide(el, CACHE, {}); return c[key] || (c[key] = make()); };
@@ -835,7 +742,7 @@ class Element extends Node {
   checkVisibility(o) { if (!$.connected(this)) return false; if (!$.rects(this).length) return false; return !(o && (o.checkVisibilityCSS || o.visibilityProperty)) || $.style(this, 'visibility') === 'visible'; }
   setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; }
   requestFullscreen() { return Promise.reject(new TypeError('fullscreen is not supported')); }
-  computedStyleMap() { const el = this; return { get(p) { return $.style(el, p); } }; }
+  computedStyleMap() { return cached(this, 'computed', () => computedMap(this)); }
 }
 tokens(Element, 'classList', 'class');
 tokens(Element, 'part', 'part');
@@ -969,6 +876,7 @@ class HTMLElement extends Element {
     return Object.setPrototypeOf(el, t.prototype);
   }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   set style(v) { this.style.cssText = v; }
   get dataset() {
     return cached(this, 'dataset', () => {
@@ -1036,6 +944,7 @@ for (const p of ['ariaChecked', 'ariaExpanded', 'ariaLabel', 'role']) { const d 
 
 class SVGElement extends Element {
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
+  get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
   get className() { return cached(this, 'className', () => { const el = this; return { get baseVal() { return $.attr(el, 'class') || ''; }, set baseVal(v) { el.setAttribute('class', v); }, get animVal() { return $.attr(el, 'class') || ''; }, toString() { return this.baseVal; } }; }); }
   set className(v) {}
   get ownerSVGElement() { let p = this.parentElement; while (p && $.name(p) !== 'svg') p = p.parentElement; return p; }

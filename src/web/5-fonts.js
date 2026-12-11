@@ -179,7 +179,8 @@ const readFonts = (owner, text, base) => {
 // Puts together a stylesheet's text and what it imports.
 const IMPORT = /^((?:\s|\/\*[^]*?\*\/|<!--|-->|@charset[^;]*;|@layer[^{;]*;)*)@import\s+(?:url\(\s*("[^"]*"|'[^']*'|[^)\s]*)\s*\)|("[^"]*"|'[^']*'))\s*([^;]*)(?:;|$)/i;
 const absoluteURLs = (text, base) => (base === K.baseURL() ? text : text.replace(/\burl\(\s*("[^"]*"|'[^']*'|[^"')\s][^)\s]*)\s*\)/gi, (all, u) => { u = unquote(u); if (!u || /^(data:|#)/i.test(u)) return all; try { return `url("${new URL(u, base).href}")`; } catch { return all; } }));
-const withImports = (text, base, seen, done) => {
+const IMPORTS = $.symbol('what a sheet imports'); // Map of URL to text
+const withImports = (text, base, seen, done, got) => {
   if (!/@import/i.test(text)) { done(absoluteURLs(text, base)); return; }
   const parts = [];
   let left = 1, m;
@@ -199,7 +200,8 @@ const withImports = (text, base, seen, done) => {
     left++;
     loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
       if (r.error || r.status >= 400) { part(); return; }
-      withImports(r.body || '', r.url || url, [...seen, url], t => { parts[at] = open.map(o => o + ' {\n').join('') + t + '\n' + '}'.repeat(open.length); part(); });
+      if (got) got.set(url, absoluteURLs(r.body || '', r.url || url));
+      withImports(r.body || '', r.url || url, [...seen, url], t => { parts[at] = open.map(o => o + ' {\n').join('') + t + '\n' + '}'.repeat(open.length); part(); }, got);
     });
   }
   parts.push(absoluteURLs(text, base));
