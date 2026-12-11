@@ -442,8 +442,8 @@ class ShadowRoot extends DocumentFragment {
   get serializable() { return !!(this[SROOT] && this[SROOT].serializable); }
   get innerHTML() { return $.html(this, false); }
   set innerHTML(v) { setHTML(this, this, v); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); for (const x of $.query(this, 'template[shadowrootmode]', true)) declareShadow(x); }
-  getHTML() { return $.html(this, false); }
+  setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
+  getHTML(options) { return htmlWith(this, options); }
   get activeElement() { let a = $.focus(); while (a) { const r = $.root(a); if (r === this) return a; a = $.kind(r) === 11 ? $.hostOf(r) : null; } return null; }
   get onslotchange() { return handlerOf(this, 'slotchange') || null; }
 }
@@ -451,6 +451,30 @@ mixin(ShadowRoot, DocumentOrShadow);
 tag(ShadowRoot, 'ShadowRoot');
 const SMODE = $.symbol('shadow mode'), UP = $.symbol('upgraded');
 
+// Whether an element can have a shadow root.
+const canHost = n => { const t = $.name(n); return $.ns(n) === 0 && (t.includes('-') || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(t)); };
+// What is inside a node as HTML, with the shadow roots asked for.
+const htmlWith = (node, options) => {
+  const all = !!options?.serializableShadowRoots, named = options?.shadowRoots === undefined ? [] : Array.from(options.shadowRoots);
+  if (!all && !named.length) return $.html(node, false);
+  const wanted = n => { const s = $.kind(n) === 1 && $.shadow(n, false); return s && ((all && s.serializable) || named.includes(s)) ? s : null; };
+  const inside = n => {
+    let out = '';
+    const s = wanted(n);
+    if (s) {
+      out += `<template shadowrootmode="${s.mode}"`;
+      for (const [k, v] of [['delegatesfocus', s.delegatesFocus], ['serializable', s.serializable], ['clonable', s.clonable]]) if (v) out += ` shadowroot${k}=""`;
+      out += `>${inside(s)}</template>`;
+    }
+    if (!$.query(n, '*', true).some(wanted)) return out + $.html(n, false);
+    for (const c of $.kids(n, false)) {
+      const one = $.html(c.cloneNode($.kind(c) !== 1 || $.name(c) === 'template'), true), end = `</${$.name(c)}>`;
+      out += $.kind(c) === 1 && $.name(c) !== 'template' && one.endsWith(end) ? one.slice(0, -end.length) + inside(c) + end : one;
+    }
+    return out;
+  };
+  return inside(node);
+};
 const setHTML = (target, ctxEl, html) => {
   html = html === null ? '' : str(html);
   const f = html === '' ? null : fragmentFrom(ctxEl, html);
@@ -687,7 +711,7 @@ class Element extends Node {
     if (mode !== 'open' && mode !== 'closed') throw new TypeError(`Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value '${mode}' is not a valid enum value of type ShadowRootMode.`);
     if (slots !== 'named' && slots !== 'manual') throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value is not a valid enum value of type SlotAssignmentMode.");
     const n = $.name(this);
-    if ($.ns(this) !== 0 || !(n.includes('-') || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(n))) fail('NotSupportedError', "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow");
+    if (!canHost(this)) fail('NotSupportedError', "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow");
     const def = customs.get(customName(this));
     if (def && def.noShadow) fail('NotSupportedError', "Failed to execute 'attachShadow' on 'Element': attachShadow() is disabled for this element.");
     const was = $.shadow(this, false);
@@ -728,8 +752,8 @@ class Element extends Node {
     const f = fragmentFrom($.kind(p) === 1 ? p : own2($.create(1, 'body'), docOf(this)), nullStr(v));
     replaceNode(p, f, this);
   }
-  getHTML() { return $.html(this, false); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; for (const x of $.query(t, 'template[shadowrootmode]', true)) declareShadow(x); }
+  getHTML(options) { return htmlWith(this, options); }
+  setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
   get assignedSlot() { return slotFor(this); }
   getBoundingClientRect() { const r = $.rect(this); return new DOMRect(r[0], r[1], r[2], r[3]); }
   getClientRects() { return rectList($.rects(this)); }
@@ -770,6 +794,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
     else if (t === 'img' && (n === 'src' || n === 'srcset')) K.image(el);
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
+    else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
@@ -947,7 +972,7 @@ class HTMLElement extends Element {
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; while (p) { if ($.name(p) === 'body' || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
   get offsetTop() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1]); }
   get offsetLeft() { const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0]); }
-  click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0 }), false); }
+  click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }
   attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }

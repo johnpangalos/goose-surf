@@ -625,7 +625,7 @@ const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media
 class StyleSheet {
   constructor() { illegal(); }
   get type() { return 'text/css'; }
-  get href() { const n = this[SH].owner; return n && $.name(n) === 'link' ? n.href : null; }
+  get href() { const n = this[SH].owner; return n && $.name(n) === 'link' ? n[SHEETURL] || n.href : null; }
   get ownerNode() { return this[SH].owner; }
   get parentStyleSheet() { return null; }
   get title() { const n = this[SH].owner; return (n && n.getAttribute('title')) || null; }

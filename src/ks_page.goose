@@ -177,7 +177,13 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         1496 => {
             let n = node_of(es, a0);
-            if n >= 0 { es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64)); dom_touch(es); }
+            // natural(node, width, height, ratio?, which?)
+            if n >= 0 {
+                es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64));
+                let shape = arg(es, ab, argc, 3);
+                if shape.k == VK_NUM { es.img_shape.insert(n, (shape.n * 1000000.0) as! i64 * 4 + (arg(es, ab, argc, 4).n as! i64)); } else { es.img_shape.remove(n); }
+                dom_touch(es);
+            }
             return v_undef(), true;
         },
         1497, 1498 => {

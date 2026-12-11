@@ -100,6 +100,7 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
       if (names.has(key)) bad(`Namespaced Attribute ${l} in '${ns}' redefined`);
       names.add(key);
       $.putAttr(el, a, v, attrNs(ns), l);
+      if (a === 'checked' || a === 'selected') attrChanged(el, a, null, v, null);
     }
     rawInsert(at, el, null);
     seen(el);

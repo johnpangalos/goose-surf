@@ -214,7 +214,7 @@ const implicitSubmit = n => {
   if (!f) return;
   const all = formControls(f);
   const b = all.find(c => c.type === 'submit' || c.type === 'image');
-  if (b) { if (!$.disabled(b)) K.click(b, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true); return; }
+  if (b) { if (!$.disabled(b)) K.click(b, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true); return; }
   if (all.filter(c => $.name(c) === 'input' && TYPED.includes(c.type)).length <= 1) K.requestSubmit(f, null);
 };
 
@@ -227,7 +227,7 @@ const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }
 const editControl = (n, s, e, text, inputType, data) => {
   if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
   if (!fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
-  if (inputType === 'insertText' && !fire(n, new TextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data }))) return false;
+  if ((inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, new TextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
   const v = n.value;
   const mx = $.name(n) === 'textarea' || TEXTY.includes(n.type) || n.type === 'email' ? n.maxLength : -1;
   if (text && mx >= 0) text = text.slice(0, Math.max(0, mx - (v.length - (e - s))));
@@ -241,6 +241,8 @@ const editControl = (n, s, e, text, inputType, data) => {
 const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data) => {
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return;
+  const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
+  if (typed !== null && !fire(host, new TextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: typed }))) return;
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
   act(r);
@@ -330,18 +332,18 @@ const charKey = (p, text) => {
   const code = text.charCodeAt(0);
   if (!fire(t, new KeyboardEvent('keypress', { ...keyInit(p), keyCode: code, charCode: code, which: code }))) return;
   const n = $.focus();
-  if (!n) return;
+  if (!n) { if (text === ' ') defaultKey(p); return; }
   if (text === '\r' || text === '\n') {
     if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); }
     else if (isEditable(n)) { commitChange(n); implicitSubmit(n); }
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
-      else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true);
+      else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
     } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, r => { if (plainHost(h)) insertRich(r, '\n'); else editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
-  if (text === ' ' && !isEditable(n) && !richHost(n)) return;
+  if (text === ' ' && !isEditable(n) && !richHost(n)) { if (!['button', 'summary', 'select', 'input'].includes($.name(n))) defaultKey(p); return; }
   K.insertText(text);
 };
 const defaultKey = p => {
@@ -381,31 +383,38 @@ const defaultKey = p => {
     $.touch();
     return;
   }
-  const page = { PageDown: G.innerHeight * 0.875, PageUp: -G.innerHeight * 0.875, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k];
-  if (page && !(n && (isEditable(n) || richHost(n)))) K.scroll(document, G.scrollX, G.scrollY + page);
+  if (n && (isEditable(n) || richHost(n))) return;
+  const on = n || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
+  const page = (box ? $.metrics(box)[1] : G.innerHeight) * 0.875;
+  const dy = { PageDown: page, PageUp: -page, ' ': p.modifiers & 8 ? -page : page, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k], dx = { ArrowLeft: -40, ArrowRight: 40 }[k];
+  if (dx || dy) scrollFrom(on, dx || 0, dy || 0);
 };
 // The element a space went down on.
 let spaced = null;
+// Whether the page kept the last key that went down from being typed.
+let held = false;
 K.key = p => {
   const init = keyInit(p);
-  if (p.type === 'char') { if (p.text) charKey(p, p.text); return; }
+  if (p.type === 'char') { if (p.text && !held) charKey(p, p.text); return; }
   if (p.type === 'keyUp') {
     const t = keyTarget();
     const ok = fire(t, new KeyboardEvent('keyup', init));
     const n = $.focus();
-    if (ok && p.key === ' ' && n && spaced === n && ($.name(n) === 'button' || $.name(n) === 'summary' || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }), true);
+    if (ok && p.key === ' ' && n && spaced === n && ($.name(n) === 'button' || $.name(n) === 'summary' || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
     return;
   }
+  const on = $.focus();
   if (p.key === ' ') spaced = null;
-  if (!fire(keyTarget(), new KeyboardEvent('keydown', init))) return;
-  if (p.key === ' ') spaced = $.focus();
+  held = !fire(keyTarget(), new KeyboardEvent('keydown', init));
+  if (held) return;
+  if (p.key === ' ' && $.focus() === on) spaced = on;
   if (p.text && !(p.modifiers & 2 && p.text !== '\r')) charKey(p, p.text);
   else defaultKey(p);
   for (const c of p.commands || []) if (lc(c).replace(':', '') === 'selectall') selectAll($.focus());
 };
 
 // ------------------------------------------------------------------ mouse
-let over = null, downAt = null, dragging = null;
+let over = null, overChain = [], downAt = null, dragging = null;
 K.mx = 0; K.my = 0;
 const chain = n => { const out = []; while (n) { if ($.kind(n) === 1) out.push(n); n = $.kind(n) === 11 ? $.hostOf(n) : $.parent(n); } return out; };
 const mouseInit = (p, o) => ({ bubbles: true, cancelable: true, composed: true, view: G, clientX: p.x, clientY: p.y, screenX: p.x, screenY: p.y, button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
@@ -413,13 +422,13 @@ const pointer = (type, p, o) => new PointerEvent(type, { ...mouseInit(p), pointe
 const hover = (t, p) => {
   if (over === t) return;
   const old = over && $.connected(over) ? over : null;
-  const a = chain(old), b = chain(t);
-  over = t;
+  const a = overChain.filter(n => $.connected(n)), b = chain(t);
+  over = t; overChain = b.slice();
   $.hover(t);
   if (old) { fire(old, pointer('pointerout', p, { relatedTarget: t })); fire(old, new MouseEvent('mouseout', mouseInit(p, { relatedTarget: t }))); }
-  for (const n of a) if (!b.includes(n)) { fire(n, pointer('pointerleave', p, { bubbles: false, cancelable: false, relatedTarget: t })); fire(n, new MouseEvent('mouseleave', mouseInit(p, { bubbles: false, cancelable: false, relatedTarget: t }))); }
+  for (const n of a) if (!b.includes(n)) { fire(n, pointer('pointerleave', p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t })); fire(n, new MouseEvent('mouseleave', mouseInit(p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t }))); }
   if (t) { fire(t, pointer('pointerover', p, { relatedTarget: old })); fire(t, new MouseEvent('mouseover', mouseInit(p, { relatedTarget: old }))); }
-  for (const n of b.reverse()) if (!a.includes(n)) { fire(n, pointer('pointerenter', p, { bubbles: false, cancelable: false, relatedTarget: old })); fire(n, new MouseEvent('mouseenter', mouseInit(p, { bubbles: false, cancelable: false, relatedTarget: old }))); }
+  for (const n of b.reverse()) if (!a.includes(n)) { fire(n, pointer('pointerenter', p, { bubbles: false, cancelable: false, composed: false, relatedTarget: old })); fire(n, new MouseEvent('mouseenter', mouseInit(p, { bubbles: false, cancelable: false, composed: false, relatedTarget: old }))); }
 };
 class DataTransferItem { constructor(kind, type, v) { hide(this, 'kind', kind); hide(this, 'type', type); hide(this, '_v', v); } getAsString(f) { if (this.kind === 'string') setTimeout(() => f(this._v), 0); } getAsFile() { return this.kind === 'file' ? this._v : null; } webkitGetAsEntry() { return null; } }
 tag(DataTransferItem, 'DataTransferItem');
@@ -542,6 +551,20 @@ const dragSelect = (t, p) => {
   const at = selecting.host && !$.contains(selecting.host, e) ? $.caretAt(p.x, p.y, selecting.host) : textAt(e, p.x, p.y, selecting.host);
   if (at && (at[0] !== theSelection.focusNode || at[1] !== theSelection.focusOffset)) theSelection.extend(at[0], at[1]);
 };
+// Scrolls what is around an element that can still go that way: a box, the
+// document, or what is around the frame it is in.
+const scrollFrom = (t, dx, dy) => {
+  for (const n of chain(t)) {
+    const root = n === document.documentElement, m = $.metrics(n);
+    if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
+    const down = root ? vp()[3] : m[6], right = root ? vp()[2] : m[7], tall = root ? vp()[1] : m[1], wide = root ? vp()[0] : m[0];
+    const y = dy > 0 ? down + tall < m[5] - 1 : dy < 0 && down > 0, x = dx > 0 ? right + wide < m[4] - 1 : dx < 0 && (right > 0 || $.style(n, 'direction') === 'rtl');
+    if (!x && !y && !(root && !K.inFrame)) continue;
+    if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(n, m[7] + dx, m[6] + dy);
+    return;
+  }
+  if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
+};
 K.mouse = p => {
   const t = K.hitTest(p.x, p.y) || document.documentElement;
   if (p.type === 'mouseMoved') {
@@ -551,8 +574,10 @@ K.mouse = p => {
       const el = chain(downAt.t).find(n => $.attr(n, 'draggable') === 'true');
       if (el) { dragging = { el, data: new DataTransfer(), over: null, ok: false }; if (fire(el, dragEv('dragstart', p))) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; } dragging = null; }
     }
+    const up = chain(t);
     hover(t, p);
-    fire(t, pointer('pointermove', p)); if (!quiet) fire(t, new MouseEvent('mousemove', mouseInit(p)));
+    const at = up.find(n => $.connected(n)) || document.documentElement;
+    fire(at, pointer('pointermove', p)); if (!quiet) fire(at, new MouseEvent('mousemove', mouseInit(p)));
     if (selecting && (p.buttons & 1)) dragSelect(t, p);
   } else if (p.type === 'mousePressed') {
     hover(t, p);
@@ -575,6 +600,7 @@ K.mouse = p => {
     if (dragging) { dragEnd(p); K.mx = p.x; K.my = p.y; return; }
     const n = p.clickCount === undefined ? 1 : p.clickCount;
     selecting = null;
+    hover(t, p);
     fire(t, pointer('pointerup', p)); lightUp(t, p); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
     quiet = false;
     const d = downAt;
@@ -591,13 +617,7 @@ K.mouse = p => {
   } else if (p.type === 'mouseWheel') {
     if (!fire(t, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
-    for (const n of chain(t)) {
-      const root = n === document.documentElement, m = $.metrics(n);
-      if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
-      if (!root && ((dy > 0 && m[6] + m[1] >= m[5] - 1) || (dy < 0 && m[6] <= 0)) && !dx) continue;
-      if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(n, m[7] + dx, m[6] + dy);
-      break;
-    }
+    scrollFrom(t, dx, dy);
   }
   K.mx = p.x; K.my = p.y;
 };

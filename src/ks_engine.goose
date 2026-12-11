@@ -146,7 +146,7 @@ recursive fn handle(es: Es&, line: const u8[:]) {
 }
 
 // One document: returns when a commit line for the next one arrives (left in
-// `line`), or false at end of input.
+// `line`), or false at end of input. It is made before its own line is read.
 fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
     var es = Es {};
     es_init(es);
@@ -170,6 +170,8 @@ fn run_document(line: u8[>..]&, prelude: const u8[:]) -> bool {
         if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
+    if line.len == 0 && !read_line(line) { return false; }
+    clock_tick(es);
     handle(es, line[..]);
     settle(es);
     loop {
@@ -194,6 +196,5 @@ fn main() {
     if !read_file(path[..], prelude) { write_stderr("cannot read web.js\n"); return; }
     prelude.append("\n})();\n");
     var line: u8[>..] = [];
-    if !read_line(line) { return; }
     loop { if !run_document(line, prelude[..]) { break; } }
 }

@@ -599,7 +599,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
         for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
+        let inside = es.in_jobs;
+        es.in_jobs = false;
         run_microtasks(es);
+        es.in_jobs = inside;
         return v_undef(), true;
     }
     if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null

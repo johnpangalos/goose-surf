@@ -1,5 +1,6 @@
 // Regular expressions: parser, backtracking matcher over UTF-16 units, and RegExp built-ins.
 import es_vm;
+import es_unicode_props;
 
 const RE_GLOBAL: i64 = 1;
 const RE_ICASE: i64 = 2;
@@ -65,7 +66,9 @@ fn re_node(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) -> i64 {
     es.re_code.push(a);
     es.re_code.push(b);
     es.re_code.push(c);
-    es.re_code.push(d);
+    // What matches one place keeps the i, m and s flags it was read under.
+    let leaf = kind == RN_CHAR || kind == RN_ANY || kind == RN_CLASS || kind == RN_BOL || kind == RN_EOL || kind == RN_BACKREF || kind == RN_NAMED_BACKREF;
+    if leaf { es.re_code.push(es.re_mods); } else { es.re_code.push(d); }
     es.re_code.push(-1);
     es.re_code.push(-1);
     return id;
@@ -187,11 +190,28 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
                 rp.pos += 1;
                 atom = re_node(es, RN_GROUP, idx, inner, 0, 0);
             } else {
-                // modifiers (?i:...) etc: treat as non-capturing
                 rp.pos += 1;
-                while rp.pos < rp.pat.len && rp.pat[rp.pos] != 58 && rp.pat[rp.pos] != 41 { rp.pos += 1; }
-                if rp_peek(rp) == 58 { rp.pos += 1; }
+                var on: i64 = 0;
+                var off: i64 = 0;
+                var dash = false;
+                loop {
+                    let f = rp_peek(rp);
+                    if f == 58 { break; }
+                    var bit: i64 = 0;
+                    if f == 105 { bit = RE_ICASE; }
+                    if f == 109 { bit = RE_MULTI; }
+                    if f == 115 { bit = RE_DOTALL; }
+                    let again = ((on | off) & bit) != 0;
+                    if (f == 45 && dash) || (f != 45 && bit == 0) || again { rp_err(rp, "Invalid group"); return -1; }
+                    if f == 45 { dash = true; } else if dash { off = off | bit; } else { on = on | bit; }
+                    rp.pos += 1;
+                }
+                if dash && on == 0 && off == 0 { rp_err(rp, "Invalid group"); return -1; }
+                rp.pos += 1;
+                let mods = es.re_mods;
+                es.re_mods = (mods | on) - ((mods | on) & off);
                 let inner = rp_disjunction(es, rp);
+                es.re_mods = mods;
                 if rp_peek(rp) != 41 { rp_err(rp, "Invalid group"); return -1; }
                 rp.pos += 1;
                 atom = re_node(es, RN_GROUP, -1, inner, 0, 0);
@@ -400,31 +420,46 @@ fn negate_ranges(src: const i64[:], out: i64[>..]&) {
     }
     if next <= 0x10FFFF { out.push(next); out.push(0x10FFFF); }
 }
+fn prop_digit(c: u8) -> i64 {
+    if c >= 'A' && c <= 'Z' { return (c - 'A') as i64; }
+    if c >= 'a' && c <= 'z' { return (c - 'a') as i64 + 26; }
+    if c >= '0' && c <= '9' { return (c - '0') as i64 + 52; }
+    if c == '-' { return 62; }
+    return 63;
+}
+// Adds the code points of a Unicode property; `name` is as in es_unicode_props.
 fn add_property_ranges(name: const u8[:], r: i64[>..]&) -> bool {
-    if name == "L" || name == "Letter" || name == "Alphabetic" || name == "Alpha" {
-        let t: i64[30] = [65, 90, 97, 122, 0xAA, 0xAA, 0xB5, 0xB5, 0xBA, 0xBA, 0xC0, 0xD6, 0xD8, 0xF6, 0xF8, 0x2C1, 0x370, 0x3FF, 0x400, 0x52F, 0x531, 0x587, 0x5D0, 0x5EA, 0x620, 0x64A, 0x1E00, 0x1FFF, 0x3040, 0x30FF];
-        for x in t { r.push(x); }
-        r.push(0x3400); r.push(0x4DBF); r.push(0x4E00); r.push(0x9FFF); r.push(0xAC00); r.push(0xD7A3); r.push(0xF900); r.push(0xFAFF);
-        r.push(0x904); r.push(0x939); r.push(0xE01); r.push(0xE30);
+    let t = UNICODE_PROPS[..];
+    var i: i64 = 0;
+    while i < t.len {
+        var found = false;
+        loop {
+            let st = i;
+            while t[i] != ',' && t[i] != ':' { i += 1; }
+            if t[st..i] == name { found = true; }
+            i += 1;
+            if t[i - 1] == ':' { break; }
+        }
+        if !found { while t[i] != ';' { i += 1; } i += 1; continue; }
+        var at: i64 = 0;
+        var first = true;
+        while t[i] != ';' {
+            var n: i64 = 0;
+            var sh: i64 = 1;
+            loop {
+                let d = prop_digit(t[i]);
+                i += 1;
+                n += (d & 31) * sh;
+                sh = sh * 32;
+                if d < 32 { break; }
+            }
+            at += n;
+            r.push(at);
+            if !first { at += 1; }
+            first = !first;
+        }
         return true;
     }
-    if name == "Lu" || name == "Uppercase_Letter" || name == "Uppercase" { r.push(65); r.push(90); r.push(0xC0); r.push(0xD6); r.push(0xD8); r.push(0xDE); r.push(0x391); r.push(0x3A9); r.push(0x410); r.push(0x42F); return true; }
-    if name == "Ll" || name == "Lowercase_Letter" || name == "Lowercase" { r.push(97); r.push(122); r.push(0xDF); r.push(0xF6); r.push(0xF8); r.push(0xFF); r.push(0x3B1); r.push(0x3C9); r.push(0x430); r.push(0x44F); return true; }
-    if name == "N" || name == "Nd" || name == "Number" || name == "Decimal_Number" || name == "digit" { r.push(48); r.push(57); r.push(0x660); r.push(0x669); r.push(0x6F0); r.push(0x6F9); r.push(0x966); r.push(0x96F); r.push(0xFF10); r.push(0xFF19); return true; }
-    if name == "P" || name == "Punctuation" {
-        let t: i64[24] = [33, 35, 37, 42, 44, 47, 58, 59, 63, 64, 91, 93, 95, 95, 123, 123, 125, 125, 0xA1, 0xA1, 0xA7, 0xA7, 0xAB, 0xAB];
-        for x in t { r.push(x); }
-        r.push(0xB6); r.push(0xB7); r.push(0xBB); r.push(0xBB); r.push(0xBF); r.push(0xBF); r.push(0x2010); r.push(0x2027); r.push(0x2030); r.push(0x205E); r.push(0x3001); r.push(0x3003); r.push(0x3008); r.push(0x3011);
-        return true;
-    }
-    if name == "S" || name == "Symbol" { r.push(36); r.push(36); r.push(43); r.push(43); r.push(60); r.push(62); r.push(94); r.push(94); r.push(96); r.push(96); r.push(124); r.push(124); r.push(126); r.push(126); r.push(0xA2); r.push(0xA6); r.push(0xA8); r.push(0xA9); r.push(0xAC); r.push(0xAC); r.push(0xAE); r.push(0xB1); r.push(0xB4); r.push(0xB4); r.push(0xD7); r.push(0xD7); r.push(0xF7); r.push(0xF7); r.push(0x2190); r.push(0x23FF); r.push(0x2600); r.push(0x27BF); r.push(0x1F300); r.push(0x1FAFF); return true; }
-    if name == "Co" || name == "Private_Use" { r.push(0xE000); r.push(0xF8FF); r.push(0xF0000); r.push(0xFFFFD); r.push(0x100000); r.push(0x10FFFD); return true; }
-    if name == "Z" || name == "Zs" || name == "White_Space" || name == "Separator" || name == "Space_Separator" { add_ranges_s(r); return true; }
-    if name == "Cc" || name == "Control" { r.push(0); r.push(31); r.push(127); r.push(159); return true; }
-    if name == "Emoji" || name == "Extended_Pictographic" || name == "Emoji_Presentation" { r.push(0x1F000); r.push(0x1FAFF); r.push(0x2600); r.push(0x27BF); r.push(0x2300); r.push(0x23FF); r.push(0xA9); r.push(0xA9); r.push(0xAE); r.push(0xAE); return true; }
-    if name == "M" || name == "Mark" || name == "Mn" { r.push(0x300); r.push(0x36F); r.push(0x483); r.push(0x489); r.push(0x591); r.push(0x5BD); r.push(0x20D0); r.push(0x20FF); r.push(0xFE20); r.push(0xFE2F); return true; }
-    if name == "Any" { r.push(0); r.push(0x10FFFF); return true; }
-    if name == "ASCII" { r.push(0); r.push(127); return true; }
     return false;
 }
 
@@ -436,15 +471,15 @@ fn rp_property(rp: RParse&, neg: bool, r: i64[>..]&) {
     while rp_peek(rp) >= 0 && rp_peek(rp) != 125 { name.push(rp_peek(rp) as! u8); rp.pos += 1; }
     if rp_peek(rp) != 125 { rp_err(rp, "Invalid property name"); return; }
     rp.pos += 1;
-    // strip "General_Category=" / "gc=" / "Script=" prefixes
     var st: i64 = 0;
-    for c, i in name { if c == '=' { st = i + 1; } }
+    for c, i in name { if c == '=' { st = i; } }
     var tmp: i64[>..] = [];
-    if !add_property_ranges(name[st..], tmp) {
-        // Unknown scripts etc: approximate with letters.
-        if st > 0 { add_property_ranges("L", tmp); }
-        else { rp_err(rp, "Invalid property name"); return; }
-    }
+    var key: u8[>..] = [];
+    if st == 0 { key.append(name[..]); }
+    else if name[..st] == "General_Category" || name[..st] == "gc" { key.append(name[st + 1..]); }
+    else if name[..st] == "Script" || name[..st] == "sc" { key.append("sc"); key.append(name[st..]); }
+    else if name[..st] == "Script_Extensions" || name[..st] == "scx" { key.append("scx"); key.append(name[st..]); }
+    if (st == 0 && name.contains('=')) || !add_property_ranges(key[..], tmp) { rp_err(rp, "Invalid property name"); return; }
     if neg { negate_ranges(tmp[..], r); } else { for x in tmp { r.push(x); } }
 }
 
@@ -681,6 +716,7 @@ fn rp_class(es: Es&, rp: RParse&) -> i64 {
         }
         r.push(lo); r.push(lo);
     }
+    vs_tidy(r);
     let st = re_list(es, r[..]);
     return re_node(es, RN_CLASS, st, r.len / 2, neg, 0);
 }
@@ -690,6 +726,7 @@ fn rp_atom_escape(es: Es&, rp: RParse&) -> i64 {
     let c = rp_peek(rp);
     var r: i64[>..] = [];
     if rp_class_escape(rp, c, r) {
+        vs_tidy(r);
         let st = re_list(es, r[..]);
         return re_node(es, RN_CLASS, st, r.len / 2, 0, 0);
     }
@@ -728,13 +765,17 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     rp.names.push(-1);
     rp_count_groups(rp);
     let code_mark = es.re_code.len;
+    es.re_mods = flags & (RE_ICASE | RE_MULTI | RE_DOTALL);
     let root = rp_disjunction(es, rp);
     if !rp.err && rp.pos < rp.pat.len { rp_err(rp, "Unmatched ')'"); }
     if rp.err {
+        let flag_text = re_flags_string(es, flags);
         es.buf.clear();
         es.buf.append("Invalid regular expression: /");
         str_utf8(es, src, es.buf);
-        es.buf.append("/: ");
+        es.buf.push('/');
+        str_utf8(es, flag_text, es.buf);
+        es.buf.append(": ");
         es.buf.append(rp.msg[..]);
         es.re_code.resize(code_mark);
         return -1;
@@ -743,8 +784,7 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     // resolve named backrefs: walk nodes created in this compile
     re_fix_named(es, root, rp.names[..]);
     let names_start = re_list(es, rp.names[..]);
-    var first: i64 = -1;
-    if (flags & RE_ICASE) == 0 { first = re_first_char(es, root); }
+    let first = re_first_char(es, root);
     let id = es.re_progs.len / RP_STRIDE;
     es.re_progs.push(root);
     es.re_progs.push(rp.ncap);
@@ -778,6 +818,7 @@ recursive fn re_fix_named(es: Es&, n: i64, names: const i64[:]) {
 }
 recursive fn re_first_char(es: Es&, n: i64) -> i64 {
     let k = es.re_code[n];
+    if k == RN_CHAR && (es.re_code[n + 4] & RE_ICASE) != 0 { return -1; }
     if k == RN_CHAR { let c = es.re_code[n + 1]; if c < 0x10000 { return c; } return -1; }
     if k == RN_SEQ { return re_first_char(es, es.re_code[es.re_code[n + 1]]); }
     if k == RN_GROUP { return re_first_char(es, es.re_code[n + 2]); }
@@ -802,8 +843,13 @@ fn re_is_word(c: i64) -> bool { return (c >= 48 && c <= 57) || (c >= 65 && c <= 
 fn re_is_lt(c: i64) -> bool { return c == 10 || c == 13 || c == 0x2028 || c == 0x2029; }
 
 fn re_in_ranges(es: const Es&, st: i64, n: i64, c: i64) -> bool {
-    for i in n {
-        if c >= es.re_code[st + i * 2] && c <= es.re_code[st + i * 2 + 1] { return true; }
+    var lo: i64 = 0;
+    var hi = n;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if c > es.re_code[st + mid * 2 + 1] { lo = mid + 1; }
+        else if c < es.re_code[st + mid * 2] { hi = mid; }
+        else { return true; }
     }
     return false;
 }
@@ -811,7 +857,7 @@ fn re_class_match(es: const Es&, nd: i64, c: i64) -> bool {
     let st = es.re_code[nd + 1];
     let n = es.re_code[nd + 2];
     var hit = re_in_ranges(es, st, n, c);
-    if !hit && (es.re_flags & RE_ICASE) != 0 {
+    if !hit && (es.re_code[nd + 4] & RE_ICASE) != 0 {
         let l = lower_unit(c);
         let u = upper_unit(c);
         hit = (l != c && re_in_ranges(es, st, n, l)) || (u != c && re_in_ranges(es, st, n, u));
@@ -849,11 +895,11 @@ recursive fn re_single(es: const Es&, nd: i64, pos: i64) -> i64 {
     if k == RN_CHAR {
         let want = es.re_code[nd + 1];
         if c == want { return w; }
-        if (es.re_flags & RE_ICASE) != 0 && re_fold(c) == re_fold(want) { return w; }
+        if (es.re_code[nd + 4] & RE_ICASE) != 0 && re_fold(c) == re_fold(want) { return w; }
         return -1;
     }
     if k == RN_ANY {
-        if (es.re_flags & RE_DOTALL) == 0 && re_is_lt(c) { return -1; }
+        if (es.re_code[nd + 4] & RE_DOTALL) == 0 && re_is_lt(c) { return -1; }
         return w;
     }
     if re_class_match(es, nd, c) { return w; }
@@ -919,12 +965,12 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
     if kind == RN_REPEAT { return re_rep(es, nd, 0, pos, k); }
     if kind == RN_BOL {
         if pos == 0 { return re_k(es, k, pos); }
-        if (es.re_flags & RE_MULTI) != 0 && re_is_lt(re_unit(es, pos - 1)) { return re_k(es, k, pos); }
+        if (es.re_code[nd + 4] & RE_MULTI) != 0 && re_is_lt(re_unit(es, pos - 1)) { return re_k(es, k, pos); }
         return false;
     }
     if kind == RN_EOL {
         if pos == es.re_s_len { return re_k(es, k, pos); }
-        if (es.re_flags & RE_MULTI) != 0 && re_is_lt(re_unit(es, pos)) { return re_k(es, k, pos); }
+        if (es.re_code[nd + 4] & RE_MULTI) != 0 && re_is_lt(re_unit(es, pos)) { return re_k(es, k, pos); }
         return false;
     }
     if kind == RN_WORDB || kind == RN_NWORDB {
@@ -945,7 +991,7 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
             let a = re_unit(es, s + i);
             let b = re_unit(es, pos + i);
             if a != b {
-                if (es.re_flags & RE_ICASE) == 0 || re_fold(a) != re_fold(b) { return false; }
+                if (es.re_code[nd + 4] & RE_ICASE) == 0 || re_fold(a) != re_fold(b) { return false; }
             }
         }
         return re_k(es, k, pos + len);

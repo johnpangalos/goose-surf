@@ -53,7 +53,7 @@ const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metr
 const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
 const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
 K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
-const loadFrame = (n, url, html, o) => {
+const loadFrame = (n, url, html, o, quiet) => {
   let key = K.frameKey(n), first = !key;
   if (first) {
     key = hide(n, FRAME, ++frameSeq);
@@ -67,19 +67,38 @@ const loadFrame = (n, url, html, o) => {
   // the empty document a frame starts with is there at once
   const blank = first && f.place && html === null && /^about:blank([?#]|$)/.test(url);
   if (blank) f.quiet = true;
-  else if (!f.loading) { f.loading = true; K.pending++; }
+  else if (!f.loading && !quiet) { f.loading = true; K.pending++; }
   $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
-  if (blank) fireSimple(n, 'load');
+  if (blank && !quiet) fireSimple(n, 'load');
+};
+// Frames with loading=lazy, which load once they are near what is shown.
+const lazyFrames = new Set();
+let lazyWatch = null;
+K.frameDue = n => {
+  if (!lazyFrames.has(n) || lc($.attr(n, 'loading') || '') === 'lazy') return;
+  frameNow(n);
+};
+const frameNow = n => { lazyFrames.delete(n); lazyWatch.unobserve(n); K.frameChanged(n, true); };
+const frameLater = n => {
+  lazyFrames.add(n);
+  lazyWatch ??= new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting && lazyFrames.has(e.target)) frameNow(e.target); }, { rootMargin: '1250px', scrollMargin: '1250px' });
+  lazyWatch.observe(n);
 };
 // A frame element became connected, or its source changed.
-K.frameChanged = n => {
+K.frameChanged = (n, now) => {
   if (!$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   let url = 'about:blank';
   try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
   const code = html === null && url.startsWith('javascript:') ? url : null;
   if (code) { if (!K.frameKey(n)) loadFrame(n, 'about:blank', null); const f = frameOf(n); if (f && f.place && !f.remote) { fillFrame(f); f.inner.runURL(code); } return; }
-  loadFrame(n, html !== null ? 'about:srcdoc' : url, html);
+  if (!now && (html !== null || url !== 'about:blank') && lc($.attr(n, 'loading') || '') === 'lazy' && K.may('scripts')) {
+    if (!K.frameKey(n)) loadFrame(n, 'about:blank', null, null, true);
+    frameLater(n);
+    return;
+  }
+  if (lazyFrames.delete(n)) lazyWatch.unobserve(n);
+  loadFrame(n, html !== null ? 'about:srcdoc' : url, html, null, now);
 };
 K.framesGone = () => {
   for (const [key, f] of frames) if (!$.connected(f.el)) {
@@ -123,6 +142,7 @@ const forHost = {
   frameBox({ key }) { const n = K.frameElement(key); return n && frameBox(n); },
   frameAt({ x, y }) { const n = K.hitTest(x, y), key = K.frameKey(n); return key ? { key, ...frameBox(n) } : null; },
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
+  frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
 };
 K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? null);
 // This document is in a frame.

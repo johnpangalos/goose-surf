@@ -31,54 +31,6 @@ Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object
 class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
-class PerformanceEntry {
-  constructor(name, entryType, startTime, duration, more) { for (const [k, v] of Object.entries({ name, entryType, startTime, duration, ...more })) Object.defineProperty(this, k, { value: v, enumerable: true, configurable: true }); }
-  toJSON() { return { ...this }; }
-}
-tag(PerformanceEntry, 'PerformanceEntry');
-for (const [n, ...f] of [['PerformanceMark'], ['PerformanceMeasure'], ['PerformanceResourceTiming'], ['PerformanceNavigationTiming']]) tag({ [n]: class extends PerformanceEntry {} }[n], n);
-let entries = [];
-const perfObservers = new Set();
-K.entry = (cls, ...a) => {
-  const e = new G[cls](...a);
-  entries.push(e);
-  for (const o of perfObservers) if (o._types.has(e.entryType)) { o._q.push(e); if (!o._due) { hide(o, '_due', true); setTimeout(() => { hide(o, '_due', false); const l = o.takeRecords(); if (l.length) try { o._cb.call(o, entryList(l), o); } catch (x) { report(x); } }, 0); } }
-  return e;
-};
-const entryList = l => ({ getEntries: () => l.slice(), getEntriesByType: t => l.filter(e => e.entryType === t), getEntriesByName: (n, t) => l.filter(e => e.name === n && (t === undefined || e.entryType === t)) });
-tag(class PerformanceObserver {
-  constructor(cb) { hide(this, '_cb', cb); hide(this, '_q', []); hide(this, '_types', new Set()); hide(this, '_due', false); }
-  static get supportedEntryTypes() { return ['mark', 'measure', 'navigation', 'resource']; }
-  observe(o = {}) { for (const t of o.entryTypes || [o.type]) this._types.add(t); perfObservers.add(this); if (o.buffered) { const l = entries.filter(e => this._types.has(e.entryType)); if (l.length) setTimeout(() => this._cb.call(this, entryList(l), this), 0); } }
-  disconnect() { perfObservers.delete(this); hide(this, '_q', []); } takeRecords() { const q = this._q; hide(this, '_q', []); return q; }
-}, 'PerformanceObserver');
-K.times = {}; // milestones of this document, in milliseconds after its start
-const TIMINGS = ['navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd'];
-class PerformanceTiming { toJSON() { const o = {}; for (const k of TIMINGS) o[k] = this[k]; return o; } }
-for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom|^load/.test(k) ? (k in K.times ? K.origin + K.times[k] : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
-tag(PerformanceTiming, 'PerformanceTiming');
-const navigationEntry = () => new G.PerformanceNavigationTiming(K.url, 'navigation', 0, K.times.loadEventEnd || 0, { initiatorType: 'navigation', type: 'navigate', redirectCount: 0, nextHopProtocol: 'http/1.1', unloadEventStart: 0, unloadEventEnd: 0, fetchStart: 0, requestStart: 0, responseStart: 0, responseEnd: 0, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, ...Object.fromEntries(TIMINGS.filter(k => /^dom[CI]|^load/.test(k)).map(k => [k, K.times[k] || 0])) });
-const allEntries = () => [navigationEntry(), ...entries].sort((a, b) => a.startTime - b.startTime);
-class Performance extends EventTarget {
-  now() { return K.now(); }
-  mark(n, o = {}) { return K.entry('PerformanceMark', str(n), 'mark', o.startTime === undefined ? K.now() : o.startTime, 0, { detail: o.detail === undefined ? null : o.detail }); }
-  measure(n, a, b) {
-    const at = m => { if (typeof m === 'number') return m; const e = entries.filter(x => x.entryType === 'mark' && x.name === str(m)).pop(); if (e) return e.startTime; if (TIMINGS.includes(m)) return K.times[m] || 0; fail('SyntaxError', `Failed to execute 'measure' on 'Performance': The mark '${m}' does not exist.`); };
-    const o = a && typeof a === 'object' ? a : { start: a, end: b };
-    let s = o.start === undefined ? 0 : at(o.start), e = o.end === undefined ? K.now() : at(o.end);
-    if (o.duration !== undefined) { if (o.end === undefined) e = s + o.duration; else s = e - o.duration; }
-    return K.entry('PerformanceMeasure', str(n), 'measure', s, e - s, { detail: o.detail === undefined ? null : o.detail });
-  }
-  clearMarks(n) { entries = entries.filter(e => e.entryType !== 'mark' || (n !== undefined && e.name !== n)); } clearMeasures(n) { entries = entries.filter(e => e.entryType !== 'measure' || (n !== undefined && e.name !== n)); }
-  clearResourceTimings() { entries = entries.filter(e => e.entryType !== 'resource'); } setResourceTimingBufferSize() {}
-  getEntries() { return allEntries(); } getEntriesByType(t) { return allEntries().filter(e => e.entryType === t); } getEntriesByName(n, t) { return allEntries().filter(e => e.name === n && (t === undefined || e.entryType === t)); }
-  toJSON() { return { timeOrigin: this.timeOrigin, timing: this.timing.toJSON(), navigation: this.navigation.toJSON() }; }
-}
-getters(Performance.prototype, { timeOrigin: () => K.origin, timing: () => timingObject, navigation: () => navigationObject });
-const timingObject = new PerformanceTiming();
-const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
-tag(Performance, 'Performance');
-expose('performance', new Performance());
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -292,11 +244,11 @@ const hashTo = (href, replace) => {
   let id = new URL(href).hash.slice(1);
   try { id = decodeURIComponent(id); } catch {}
   K.targetNow();
-  const n = id && document.getElementById(id);
+  const n = id && (document.getElementById(id) || $.query(document, 'a[name]', true).find(a => $.attr(a, 'name') === id));
   if (n) K.reveal(n, { block: 'start' }); else if (!id || id === 'top') K.scroll(document, 0, 0);
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
 };
-class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
+class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
 for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
@@ -362,12 +314,14 @@ K.link = (n, parsed) => {
   try { url = new URL(h, K.baseURL()).href; } catch { return; }
   if (!allowed(n, 'style', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
   K.pending++;
+  if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
   if (parsed) K.sheets++;
   const inline = /^data:text\/css(?:;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url);
   const got = r => {
     const ok = !r.error && r.status < 400;
     const end = () => { if ($.connected(n) && n[LINKED] === h) fireSimple(n, ok ? 'load' : 'error'); if (parsed) { K.sheets--; parse(); } K.settle(); };
     if (r.error) { end(); return; }
+    hide(n, SHEETURL, url);
     if (!ok) { giveText(n, ''); end(); return; }
     const kept = hide(n, IMPORTS, new Map());
     withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (inline) setTimeout(end, 0); else end(); }, kept);
@@ -376,7 +330,7 @@ K.link = (n, parsed) => {
   if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
   loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
 };
-const LINKED = $.symbol('linked');
+const LINKED = $.symbol('linked'), SHEETURL = $.symbol('url of its sheet');
 // The candidate to load: from <picture> sources, srcset, or src.
 const pickSet = set => {
   const scale = G.devicePixelRatio || 1, width = G.innerWidth;
@@ -410,12 +364,19 @@ const loadImage = (url, cb) => {
     for (const f of load.waiting) f(r);
   });
 };
+// A drawing's natural size: how large it's drawn, its ratio, and which of its
+// width (1) and height (2) are its own.
 const sizeOfSVG = s => {
   const t = (/<svg\b[^>]*>/.exec((s || '').slice(0, 4096)) || [])[0];
   if (!t) return null;
-  const size = k => Number((new RegExp(`\\s${k}\\s*=\\s*["']?([\\d.]+)`).exec(t) || [])[1]) || 0, box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
-  const w = size('width'), h = size('height'), r = box[2] / box[3] || 0;
-  return [w || (h && r ? h * r : box[2] || 300), h || (w && r ? w / r : box[3] || 150)];
+  const UNITS = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 4 / 3, pc: 16 };
+  const size = k => { const m = new RegExp(`\\s${k}\\s*=\\s*["']\\s*([\\d.]+(?:e[-+]?\\d+)?)([a-z%]*)\\s*["']`, 'i').exec(t); return m && Object.hasOwn(UNITS, lc(m[2])) ? Number(m[1]) * UNITS[lc(m[2])] || 0 : 0; };
+  const box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
+  let w = size('width'), h = size('height');
+  const r = w && h ? w / h : box[2] / box[3] || 0;
+  if (r && !w) w = h * r;
+  if (r && !h) h = w / r;
+  return { r, has: (w ? 1 : 0) + (h ? 2 : 0), w: w || (r ? Math.min(300, 150 * r) : 300), h: h || (r ? Math.min(150, 300 / r) : 150) };
 };
 // The root of an SVG image.
 const drawings = new Map();
@@ -455,23 +416,27 @@ K.image = n => {
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s }); setTimeout(() => fireSimple(n, 'error'), 0); return; }
   const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
-  K.pending++;
-  loadImage(url, r => {
-    K.settle();
+  const here = imageLoads.get(url)?.result;
+  const show = r => {
     if (n[imageInfo] !== info) return;
     info.done = true;
     info.ok = !r.error && r.status < 400;
     info.cors = $.attr(n, 'crossorigin') !== null;
     if (info.ok) {
       const image = decoded(info.url, r.body);
-      [info.w, info.h] = image ? image.slice(1) : sizeOfSVG(r.body) || [r.width || 0, r.height || 0];
-      $.natural(n, info.w, info.h);
+      const svg = image ? null : sizeOfSVG(r.body);
+      [info.w, info.h] = image ? image.slice(1) : svg ? [Math.round(svg.w), Math.round(svg.h)] : [r.width || 0, r.height || 0];
+      if (svg) $.natural(n, info.w, info.h, svg.r, svg.has); else $.natural(n, info.w, info.h);
       info.image = image ? image[0] : -1;
       if (image) $.showImage(n, image[0]); else { const d = drawingOf(url, r); if (d) $.showImage(n, d); }
       if (!info.w && !image) info.ok = false;
     }
-    fireSimple(n, info.ok ? 'load' : 'error');
-  });
+  };
+  const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
+  // An image the document has is there at once.
+  if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
+  K.pending++;
+  loadImage(url, r => { K.settle(); show(r); told(); });
 };
 
 // ------------------------------------------ Content-Security-Policy
@@ -518,6 +483,7 @@ K.style = (n, parsed) => {
   if (!/@import/i.test(text)) { if (/@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); } readFonts(n, text, K.baseURL()); return; }
   const turn = hide(n, IMPORTED, ++importSeq);
   K.pending++;
+  if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
   if (parsed) K.sheets++;
   withImports(text, K.baseURL(), [], t => {
     if (n[IMPORTED] === turn) { giveText(n, t, text); readFonts(n, t, K.baseURL()); }
@@ -574,13 +540,14 @@ const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange
 // Templates with a shadowrootmode become shadow roots.
 const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
-  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode)) return;
+  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
   const has = a => $.attr(t, a) !== null;
   const s = makeShadow(host, mode, { declared: true, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
   removeNode(t);
-  for (const x of $.query(content, 'template[shadowrootmode]', true)) declareShadow(x);
+  declareShadows(content);
   insertNode(s, content, null);
 };
+const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
 const parser = { on: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
@@ -594,7 +561,7 @@ const settleParsed = () => {
     else if (name === 'iframe' || name === 'frame') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') { if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content'))); }
-    else if (name === 'template') declareShadow(n);
+    else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
   }
 };
@@ -668,6 +635,7 @@ const parse = () => {
         }
         settleParsed();
         if (n) {
+          $.checkpoint();
           runParsed(() => parsedScript(n));
           parser.rest = parser.written + parser.rest;
           parser.written = '';

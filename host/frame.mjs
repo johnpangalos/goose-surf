@@ -183,6 +183,7 @@ export class Frame {
       case 'frameSandbox': { const c = this.children.get(data.key); if (c) c.flags = bothAllow(this.sandbox, data.sandbox); break; }
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'focus': page.focused = this; break;
+      case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'port': page.context.ports.post(data, this.engine); break;
       case 'broadcast': page.browser.broadcast(this, this.engine, data); break;
       case 'worker': this.workers.set(data.id, new Worker(this, data)); break;

@@ -488,6 +488,7 @@ root struct Es {
     re_s_len: i64 = 0,
     re_end: i64 = -1,
     re_flags: i64 = 0,
+    re_mods: i64 = 0,    // the flags in force where a pattern is being read
     re_steps: i64 = 0,
     re_depth: i64 = 0,
     re_ncap: i64 = 0,
@@ -569,6 +570,7 @@ root struct Es {
     quirks: bool = false,     // the document has no doctype
     adopted: i64 = -1,          // text of the adopted style sheets
     img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
+    img_shape: dictionary<i64, i64> = dictionary<i64, i64> {},   // a drawing's ratio, in millionths, times 4; plus 1 and 2 for a width and height of its own
     targets: dictionary<i64, i64> = dictionary<i64, i64> {}, // each realm's :target, by id
     ns_uris: i64[>..] = [], // namespaces from the seventh on, as atoms
     vw: f64 = 1280.0,

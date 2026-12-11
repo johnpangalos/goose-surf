@@ -778,6 +778,13 @@ fn line_height(es: Es&, st: i64) -> f64 {
     let f = style_face(es, st);
     return face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs);
 }
+// What's known of the size of a drawing in an img: -1 if it isn't one.
+fn img_shape(es: Es&, b: i64) -> i64 {
+    if es.boxes[b].ctl != CT_IMG { return -1; }
+    let hit = es.img_shape.get(es.boxes[b].node);
+    if hit { return hit; }
+    return -1;
+}
 fn aspect_of(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
     let v = sv(es, st, X_ASPECT_RATIO);
@@ -796,6 +803,8 @@ fn aspect_of(es: Es&, b: i64) -> f64 {
         let n = es.boxes[b].node;
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 { return svg_ratio(es, n); }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
+        let shape = img_shape(es, b);
+        if shape >= 0 { return (shape / 4) as f64 / 1000000.0; }
         let w, h = natural_size(es, b);
         if w > 0.0 && h > 0.0 { return w / h; }
     }
@@ -809,7 +818,8 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let r = aspect_of(es, b);
     if h >= 0.0 && r > 0.0 { return max(0.0, clamp_h(es, b, h, es.ih) - vedge(es, b)) * r + hedge(es, b); }
     // with a ratio but no size of its own, an svg takes the width there is
-    if r > 0.0 && cbw >= 0.0 && es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 { return max(0.0, cbw - es.boxes[b].ml - es.boxes[b].mr); }
+    let shape = img_shape(es, b);
+    if r > 0.0 && cbw >= 0.0 && ((shape >= 0 && shape % 4 == 0) || (es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1)) { return max(0.0, cbw - es.boxes[b].ml - es.boxes[b].mr); }
     let nw, nh = natural_size(es, b);
     if r > 0.0 && nh > 0.0 && h < 0.0 {
         // limits on its height tell on its width

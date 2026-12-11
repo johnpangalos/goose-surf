@@ -6,6 +6,33 @@ import { spawn } from 'node:child_process';
 // A page that does not answer for this long is stuck.
 const STUCK_MS = 60_000;
 
+// Engines started ahead of the pages that need them: starting one takes longer
+// than most pages do.
+const SPARES = 2;
+const spares = new Map(); // program and assets -> processes
+const launch = (program, assets) => spawn(program, [assets], { stdio: ['pipe', 'pipe', 'inherit'], env: {} });
+const ease = (child, how) => { for (const x of [child, child.stdin, child.stdout]) x[how]?.(); };
+const refill = (program, assets) => {
+  const list = spares.get(program + assets);
+  while (list.length < SPARES) {
+    const child = launch(program, assets);
+    const gone = () => { const i = list.indexOf(child); if (i >= 0) list.splice(i, 1); };
+    child.on('error', gone);
+    child.on('exit', gone);
+    child.stdin.on('error', () => {});
+    ease(child, 'unref');
+    list.push(child);
+  }
+};
+const engineProcess = (program, assets) => {
+  const key = program + assets;
+  if (!spares.has(key)) spares.set(key, []);
+  const child = spares.get(key).shift() ?? launch(program, assets);
+  ease(child, 'ref');
+  setTimeout(() => refill(program, assets), 0).unref();
+  return child;
+};
+
 export class Engine {
   #process;
   #pending = new Map();
@@ -23,7 +50,7 @@ export class Engine {
   onexit = () => {};
 
   constructor(program, assets) {
-    this.#process = spawn(program, [assets], { stdio: ['pipe', 'pipe', 'inherit'], env: {} });
+    this.#process = engineProcess(program, assets);
     this.#process.stdout.on('data', chunk => this.#receive(chunk));
     this.#process.stdin.on('error', () => {});
     const gone = () => {
