@@ -25,7 +25,8 @@ fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
 // Does b hold the fixed boxes in it?
 fn holds_fixed(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
+    if x.anon || x.kind == BX_TEXT { return false; }
+    if x.kind == BX_INLINE { return sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR || s_says(es, x.st, X_WILL_CHANGE, "filter"); }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
     if (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
     return (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
@@ -539,7 +540,7 @@ fn fits_height(es: Es&, st: i64) -> bool {
     let k = s_kw(es, st, X_HEIGHT);
     return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT;
 }
-recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
+recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
     var x0 = 0.0;
     var y0 = 0.0;
     var cw = es.vw;
@@ -564,6 +565,19 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
             if clips_content(es, cb) && p.node >= 0 { x0 -= es.nodes[p.node].sx; y0 -= es.nodes[p.node].sy; }
         }
     }
+    // how far what is between it and what holds it is scrolled says nothing
+    // of where it would be
+    var ox = ox0;
+    var oy = oy0;
+    var held = fixed;
+    var up = es.boxes[c].parent;
+    while up >= 0 && up != kcb {
+        let v = es.boxes[up];
+        if v.node >= 0 && v.kind != BX_INLINE && clips_content(es, up) { ox += es.nodes[v.node].sx; oy += es.nodes[v.node].sy; }
+        if v.out == 4 { held = false; }
+        up = v.parent;
+    }
+    if held { ox += es.doc_sx; oy += es.doc_sy; }
     let own = es.boxes[c];
     var acol = false;
     var arow = false;
@@ -613,7 +627,12 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
         if !la { avail -= l; }
         if !ra { avail -= r; }
         es.ih = ch;
-        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); if static_rtl(es, c) { avail = max(0.0, ox + x.sux - x0 - m); } }
+        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - x.sux - m); if static_rtl(es, c) { avail = max(0.0, ox + x.sux - x0 - m); }
+            let sx, sw, share = static_side(es, c, true);
+            let at = ox + sx + sw * share;
+            if share == 0.5 { avail = max(0.0, 2.0 * min(at - x0, x0 + cw - at) - m); }
+            else if share == 1.0 && sw > 0.0 { avail = max(0.0, at - x0 - m); }
+        }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else { w = fit_width(es, c, cw, avail); }
         es.ih = -1.0;
@@ -750,7 +769,7 @@ recursive fn paint_context(es: Es&, b: i64, context: bool) {
     if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || (es.any_blend && context && is_context(es, b))) { whole = es.dl.len; es.dl.push(DItem { k: 4, box: b }); }
     if es.boxes[b].kind != BX_INLINE { es.dl.push(DItem { k: 1, box: b }); }
     for i in mark..end { let z = es.zl[i]; if z.z < 0.0 { paint_context(es, z.box, z.sc); } }
-    if es.boxes[b].kind == BX_INLINE { paint_inline_box(es, b); }
+    if es.boxes[b].kind == BX_INLINE { paint_floats(es, b); paint_inline_box(es, b); }
     else {
         paint_blocks(es, b);
         paint_floats(es, b);
@@ -907,10 +926,14 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         let q = es.boxes[b];
         if q.anon && q.kind != BX_TEXT { continue; }
-        if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
         var n = q.node;
         var p = q.parent;
         if inert_at(es, b) { continue; }
+        if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
+            let s = svg_hit(es, n, b, x, y);
+            if s >= 0 { return s; }
+        }
+        if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
         while (n < 0 || es.nodes[n].kind != NK_ELEMENT) && p >= 0 {
             if n >= 0 && is_text(es.nodes[n].kind) {
                 // a text node: its flat-tree parent element
@@ -926,14 +949,6 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
 }
 
 // ------------------------------------------------------------------ queries
-fn svg_box(es: const Es&, n: i64) -> i64 {
-    var p = n;
-    while p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 1 {
-        if es.nodes[p].box >= 0 { return es.nodes[p].box; }
-        p = es.nodes[p].parent;
-    }
-    return -1;
-}
 fn node_has_box(es: Es&, n: i64) -> bool {
     layout_update(es);
     if n < 0 { return false; }
@@ -947,9 +962,16 @@ fn node_has_box(es: Es&, n: i64) -> bool {
 fn node_rects(es: Es&, n: i64) {
     layout_update(es);
     if n < 0 { return; }
-    var b = es.nodes[n].box;
-    if b < 0 { b = svg_box(es, n); }
-    if b < 0 { return; }
+    let b = es.nodes[n].box;
+    if b < 0 {
+        if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 1 { return; }
+        let r, in_ = svg_bounds(es, n);
+        if in_ < 0 { return; }
+        let mark = es.rect_out.len;
+        es.rect_out.push(r.x - es.doc_sx); es.rect_out.push(r.y - es.doc_sy); es.rect_out.push(r.w); es.rect_out.push(r.h);
+        rects_out(es, in_, mark);
+        return;
+    }
     let x = es.boxes[b];
     if x.kind == BX_INLINE || x.kind == BX_TEXT || x.kind == BX_BR {
         let root = ifc_root(es, b);
@@ -1520,7 +1542,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
 }
 // cascaded(element, "name name", whether children inherit it, pseudo-element):
 // [name, text, element it was set on], or null.
-recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val) -> Val, bool {
+recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val, mode: i64) -> Val, bool {
     let n = node_of(es, a0);
     var pe: i64 = -1;
     if a3.k == VK_STR { pe = a3.r; }
@@ -1540,13 +1562,26 @@ recursive fn native_cascaded(es: Es&, a0: Val, a1: Val, up: bool, a3: Val) -> Va
         count += 1;
         i = e + 1;
     }
-    let v, owner = style_kept(es, st, names[0..count], up);
+    var v: i64 = -1;
+    var owner: i64 = -1;
+    if mode == 2 {
+        let told = es.nodes[n].style_told;
+        if told < 0 || told >= es.told_styles.len { return v_undef(), true; }
+        let v2, o2 = style_kept(es, es.told_vars[..], es.told_styles[..], told, names[0..count], up, true);
+        v = v2;
+        if v >= 0 { owner = es.told_styles[o2].node; }
+    } else {
+        let v2, o2 = style_kept(es, es.cvars[..], es.styles[..], st, names[0..count], up, mode == 1);
+        v = v2;
+        if v >= 0 { owner = es.styles[o2].node; }
+    }
     if v < 0 { return v_null(), true; }
-    let c = es.cvars[v];
+    var c = CssVar { name: 0, val: 0, next: 0 };
+    if mode == 2 { c = es.told_vars[v]; } else { c = es.cvars[v]; }
     let o = array_new(es);
     el_push(es, o, v_str(c.name));
     el_push(es, o, v_str(c.val));
-    let w = v_node(es, es.styles[owner].node);
+    let w = v_node(es, owner);
     el_push(es, o, w);
     return v_obj(o), true;
 }
@@ -1555,6 +1590,57 @@ fn has_ascii_end(es: const Es&, s: i64, t: const u8[:]) -> bool {
     if x.len < t.len { return false; }
     for c, i in t { if es.units[x.start + x.len - t.len + i] != (c as u16) { return false; } }
     return true;
+}
+
+// The text of the first entry of a name in a chain, or -1.
+fn kept_first(vs: const CssVar[:], v0: i64, x: i64) -> i64 {
+    var v = v0;
+    while v >= 0 {
+        if vs[v].name == x { return vs[v].val; }
+        v = vs[v].next;
+    }
+    return -1;
+}
+// The names in a chain that aren't custom properties go on es.kept_seen.
+fn kept_names(es: Es&, v0: i64, told: bool) {
+    var v = v0;
+    while v >= 0 {
+        var c = CssVar { name: 0, val: 0, next: 0 };
+        if told { c = es.told_vars[v]; } else { c = es.cvars[v]; }
+        v = c.next;
+        if c.name < 0 { continue; }
+        let s = es.strs[c.name];
+        if s.len > 1 && es.units[s.start] as i64 == '-' && es.units[s.start + 1] as i64 == '-' { continue; }
+        var had = false;
+        for x in es.kept_seen { if x == c.name { had = true; } }
+        if !had { es.kept_seen.push(c.name); }
+    }
+}
+
+// The properties kept as text that say something else of n than when motion was
+// last asked, or -1.
+fn kept_moved(es: Es&, n: i64) -> i64 {
+    let st = es.nodes[n].style;
+    let told = es.nodes[n].style_told;
+    if st < 0 || told < 0 || told >= es.told_styles.len { return -1; }
+    var a = es.told_styles[told].plain_vars;
+    if a == -2 { a = es.told_styles[told].vars; }
+    var b = es.styles[st].plain_vars;
+    if b == -2 { b = es.styles[st].vars; }
+    var l: i64 = -1;
+    for now in 2 {
+        es.kept_seen.clear();
+        if now == 0 { kept_names(es, a, true); } else { kept_names(es, b, false); }
+        for i in es.kept_seen.len {
+            let x = es.kept_seen[i];
+            let p = kept_first(es.told_vars[..], a, x);
+            if now == 1 { if p >= 0 { continue; } }
+            else { let q = kept_first(es.cvars[..], b, x); if q >= 0 && (p == q || str_eq(es, p, q)) { continue; } }
+            if l < 0 { l = array_new(es); }
+            el_push(es, l, v_str(x));
+        }
+    }
+    return l;
 }
 
 // ------------------------------------------------------------------ natives
@@ -1600,6 +1686,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // motion(): [elements with animations, changes as element, property, old, new ...]
         if a0.k != VK_BOOL && !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
         style_now(es);
+        es.css_told = true;
         if !es.css_motion { return v_null(), true; }
         let o = array_new(es);
         let els = array_new(es);
@@ -1616,6 +1703,20 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         es.css_moves.clear();
         el_push(es, o, v_obj(els));
         el_push(es, o, v_obj(moves));
+        let easing = array_new(es);
+        for i in es.css_easing.len {
+            let k = es.css_easing[i];
+            let names = kept_moved(es, k);
+            if names < 0 { continue; }
+            let w = v_node(es, k);
+            el_push(es, easing, w);
+            el_push(es, easing, v_obj(names));
+        }
+        el_push(es, o, v_obj(easing));
+        let others = array_new(es);
+        for i in es.anim_new.len { let w = v_node(es, es.anim_new[i]); el_push(es, others, w); }
+        es.anim_new.clear();
+        el_push(es, o, v_obj(others));
         return v_obj(o), true;
     }
     if id == 1478 {
@@ -1628,6 +1729,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     let n = node_of(es, a0);
     if n < 0 { return v_undef(), true; }
+    if id == 1450 && es.nodes[n].ns == 1 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].box < 0 { let r = node_rect(es, n); return rect_array(es, r.x, r.y, r.w, r.h), true; }
     if id == 1450 { let r = node_rect(es, n); let x = snap(r.x); let y = snap(r.y); return rect_array(es, x, y, snap(r.x + r.w) - x, snap(r.y + r.h) - y), true; }
     if id == 1529 {
         if truthy(es, a2) {

@@ -314,7 +314,6 @@ fn web_init(es: Es&) {
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
     web_fn(es, o, "keyframes", 1478);
-    web_fn(es, o, "version", 1528);
     web_fn(es, o, "target", 1565);
     web_fn(es, o, "nsIndex", 1566);
     web_fn(es, o, "imageWants", 1515);
@@ -559,7 +558,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1527 { return native_customs(es, a0); }
     if id == 1525 {
         let up = truthy(es, arg(es, ab, argc, 2));
-        return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3));
+        let mode = arg(es, ab, argc, 4);
+        var m: i64 = 0;
+        if mode.k == VK_NUM { m = mode.n as! i64; }
+        return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3), m);
     }
     if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
         let x = arg(es, ab, argc, 2);

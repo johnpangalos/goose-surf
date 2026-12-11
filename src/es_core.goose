@@ -226,6 +226,7 @@ struct DNode {
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
     style_prev: i64 = -1, // computed style in the last pass
+    style_told: i64 = -1, // and when the page was last told what moves
     style: i64 = -1,     // computed style and principal box in the current pass
     box: i64 = -1,
 }
@@ -301,7 +302,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, fabs: bool = false, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct Style { node: i64, parent: i64, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -559,6 +560,7 @@ root struct Es {
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> declarations of its running animations
     css_moving: i64[>..] = [],              // elements with an animation-name
     css_slot: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> its place in css_base
+    anim_slot: dictionary<i64, i64> = dictionary<i64, i64> {}, anim_base: CVal[>..] = [], anim_new: i64[>..] = [],   // what elements' animations were, and whose are not
     css_base: CVal[>..] = [],               // styles before animations, to see transitions by
     css_prev: CVal[>..] = [],               // every style of the last pass
     css_held: bool[>..] = [],               // whether a place holds a style
@@ -639,6 +641,7 @@ root struct Es {
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
     cvars: CssVar[>..] = [],
+    told_vars: CssVar[>..] = [], told_styles: Style[>..] = [], css_told: bool = true, kept_seen: i64[>..] = [], css_easing: i64[>..] = [],  // the styles when motion() was last asked; elements with transitions
     // styles of pseudo-elements only script asks for, by 65536 * style + name
     style_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     // registered custom properties: those read, the places of those in effect,
@@ -726,7 +729,7 @@ root struct Es {
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false,
-    svg_lent: i64[>..] = [], svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
+    svg_lent: i64[>..] = [], svg_probe: i64 = -1, line_blank: bool = false, svg_on: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, svg_x: f64 = 0.0, svg_y: f64 = 0.0, svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images

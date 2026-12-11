@@ -268,6 +268,36 @@ const logicalNames = p => {
   return [];
 };
 const compute = (c, p, text) => CSSV.computing(c, () => CSSP.parseLonghand(p, text));
+// Which styles are asked: 0 as they show, 1 without what moves, 2 those before.
+let castOf = 0;
+const withCast = (c, f) => { castOf = c; try { return f(); } finally { castOf = 0; } };
+// [before, after] of the kept longhands of a property that has changed since motion was last looked at.
+// [longhand, computed value, ...] of a declaration of something kept, for an animation.
+const keyframed = (el, name, text) => {
+  const out = [], r = CSSP.parse(CSSP.resolveName(name), text);
+  if (r) for (const l of longsOf(name)) {
+    if (!PROPS.has(l) || native(l) || !(l in r)) continue;
+    const p = physical(l, el, ''), t = r[l], up = el.parentElement;
+    let v = WIDEWORD.has(lc(t)) ? t === 'inherit' || t === 'unset' && PROPS.get(p).inherited ? (up ? get(up, p, '') : initial(el, p, '')) : /^revert/.test(t) ? withCast(1, () => get(el, p, '')) : initial(el, p, '') : compute(contextOf(el, ''), p, t);
+    if (v !== null) out.push([p, finish(el, p, v, '')]);
+  }
+  return out;
+};
+const underlying = (el, p) => p.startsWith('--') || native(p) ? $.style(el, p) : withCast(1, () => get(el, p, ''));
+const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
+const turned = (el, moved, list, out) => {
+  const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
+  for (const name of moved) {
+    for (const l of name === 'all' ? list || [] : longsOf(name)) {
+      if (!PROPS.has(l) || native(l)) continue;
+      const p = physical(l, el, '');
+      if (seen.has(p) || native(p) || wanted && !wanted.has(p) && !wanted.has(l)) continue;
+      seen.add(p);
+      const was = withCast(2, () => get(el, p, '')), now = withCast(1, () => get(el, p, ''));
+      if (was !== now) out.push(el, p, was, now);
+    }
+  }
+};
 // The computed value of a longhand that layout doesn't know.
 const kept = (el, p, pe, plain) => {
   if (p === 'overlay' && (!pe || pe === 'backdrop')) return popShows(el) || isModal(el) ? 'auto' : 'none';
@@ -275,7 +305,7 @@ const kept = (el, p, pe, plain) => {
   for (const l of [p, ...logical]) { wanted.push(l); for (const s of PROPS.get(l).in || []) wanted.push(s); for (const a of aliases(l)) wanted.push(a); }
   for (const l of [p, ...logical]) for (const s of PROPS.get(l).in || []) for (const a of aliases(s)) wanted.push(a);
   wanted.splice(1, 0, 'all');
-  let hit = $.cascaded(el, wanted.slice(0, 16).join(' '), d.inherited, pe);
+  let hit = $.cascaded(el, wanted.slice(0, 16).join(' '), d.inherited, pe, castOf);
   let text = null, from = el;
   if (hit) {
     from = hit[2];
@@ -299,10 +329,21 @@ const aliases = p => { let l = back.get(p); if (!l) { l = Object.keys(CSSP.ALIAS
 const initial = (el, p, pe) => { const t = PROPS.get(p).initial, v = compute(contextOf(el, pe), p, t); return v === null ? t : v; };
 const WIDTHS = { thin: '1px', medium: '3px', thick: '5px', hairline: '1px' };
 const STRETCH = { normal: '100%', 'ultra-condensed': '50%', 'extra-condensed': '62.5%', condensed: '75%', 'semi-condensed': '87.5%', 'semi-expanded': '112.5%', expanded: '125%', 'extra-expanded': '150%', 'ultra-expanded': '200%' };
+const linearStops = t => {
+  const l = [];
+  for (const s of t.split(',')) { const w = s.trim().split(/\s+/), at = w.filter(x => x.endsWith('%')).map(parseFloat), v = w.find(x => !x.endsWith('%')); if (at.length) for (const a of at) l.push([v, a]); else l.push([v, null]); }
+  if (l[0][1] === null) l[0][1] = 0;
+  if (l[l.length - 1][1] === null) l[l.length - 1][1] = 100;
+  let top = -Infinity;
+  for (const x of l) if (x[1] !== null) top = x[1] = Math.max(top, x[1]);
+  for (let i = 1; i < l.length; i++) if (l[i][1] === null) { let j = i; while (l[j][1] === null) j++; const a = l[i - 1][1], b = l[j][1]; for (let k = i; k < j; k++) l[k][1] = a + (b - a) * (k - i + 1) / (j - i + 1); }
+  return l.map(x => `${x[0]} ${CSSV.numText(x[1])}%`).join(', ');
+};
 const finish = (el, p, v, pe) => {
   if (v in WIDTHS && /-width$/.test(p) && p !== 'scrollbar-width') return WIDTHS[v];
   if (/^corner-.*-shape$/.test(p)) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
   switch (p) {
+    case 'transition-timing-function': case 'animation-timing-function': return v.includes('linear(') ? v.replace(/linear\(([^)]*)\)/g, (m, t) => `linear(${linearStops(t)})`) : v;
     case 'text-justify': return v === 'distribute' ? 'inter-character' : v;
     case 'text-emphasis-style': return v === 'filled' ? 'circle' : v === 'open' ? 'open circle' : v;
     case 'zoom': return v === 'normal' ? '1' : v.endsWith('%') ? CSSV.numText(parseFloat(v) / 100) : v;
@@ -369,6 +410,7 @@ const get = (el, name, pe, plain) => {
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (!plain && p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
+  if (/^(?:fill|stroke|stop|flood)-opacity$|^stroke-miterlimit$|^r[xy]?$/.test(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
   if (p === 'outline-width') { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
@@ -376,7 +418,7 @@ const get = (el, name, pe, plain) => {
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);
-  return finish(el, p, v === null ? raw : v, pe);
+  return finish(el, p, v === null ? (/^(?:transition|animation)-/.test(p) ? PROPS.get(p).initial : raw) : v, pe);
 };
 // What ::first-letter and ::first-line take.
 const OF_FIRST = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
@@ -390,5 +432,5 @@ const style = (el, pe) => makeStyle({
   get: p => { if (!p.startsWith('--') && !CSSP.isProperty(p)) return ''; K.motionCheck(); return get(el, p, pe); },
   priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
 });
-return { style, get, customs, contextOf, compute, longhands, physical };
+return { style, get, customs, contextOf, compute, longhands, physical, turned, keyframed, underlying, native };
 })();

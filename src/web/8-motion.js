@@ -118,9 +118,18 @@ const mixFilter = (a, b, p) => {
   return out.length ? out.join(' ') : 'none';
 };
 // Text between a and b at p, or null when the two do not mix.
+// A radius is never below zero.
+const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
 const mix = (prop, a, b, p) => {
+  const t = mixed(prop, a, b, p);
+  if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
+  return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
+};
+const mixed = (prop, a, b, p) => {
   if (a === b) return a;
+  if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
+  if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$/.test(prop)) return null;
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
@@ -259,11 +268,12 @@ const tracksOf = s => {
     const l = $.longhands(s.target, text);
     const seen = new Map();
     for (let i = 0; i < l.length; i += 2) if (!/^(?:animation|transition)-/.test(l[i])) seen.set(l[i], l[i].startsWith('--') && /^(?:revert|revert-layer|unset)$/i.test(l[i + 1]) ? $.style(s.target, l[i]) : l[i + 1]);
+    for (const [k, v] of [...seen]) if (!k.startsWith('--') && !COMPUTED.native(k)) { seen.delete(k); for (const [p, t] of COMPUTED.keyframed(s.target, k, v)) seen.set(p, t); }
     for (const [k, v] of seen) { if (!tracks.has(k)) tracks.set(k, []); tracks.get(k).push({ at: f.at, value: v, ease: easing(f.easing) }); }
   }
   for (const [k, l] of tracks) {
-    if (l[0].at > 0) l.unshift({ at: 0, value: $.style(s.target, k), ease: straight });
-    if (l[l.length - 1].at < 1) l.push({ at: 1, value: $.style(s.target, k), ease: straight });
+    if (l[0].at > 0) l.unshift({ at: 0, value: COMPUTED.underlying(s.target, k), ease: s.rest || straight });
+    if (l[l.length - 1].at < 1) l.push({ at: 1, value: COMPUTED.underlying(s.target, k), ease: straight });
   }
   return s.tracks = tracks;
 };
@@ -459,6 +469,7 @@ const startCss = (n, names) => {
     const ease = cyclic(eases, i), raw = readKeyframes(body), count = cyclic(counts, i);
     const frames = raw.map(f => ({ ...f.props, offset: f.at, easing: f.ease && easing(f.ease) ? f.ease : easing(ease) ? ease : 'ease' }));
     const e = new KeyframeEffect(n, frames, { duration: millis(cyclic(durations, i)), delay: millis(cyclic(delays, i)), iterations: count === 'infinite' ? Infinity : parseFloat(count), direction: cyclic(directions, i), fill: cyclic(fills, i) });
+    e[MOTION].rest = easing(ease) || EASINGS.ease;
     const a = new CSSAnimation(e), st = a[MOTION];
     st.kind = 'css'; st.name = name; st.css = paused; st.target = n;
     by.set(name, a);
@@ -475,7 +486,7 @@ const stopCss = a => {
   live.delete(a);
 };
 const startTransition = (n, prop, was, now) => {
-  const props = motionList($.style(n, 'transition-property'));
+  const props = motionList($.style(n, 'transition-property')).map(p => p === 'all' || p === 'none' || p.startsWith('--') ? p : CSSP.resolveName(p));
   if (/^(animation|transition)-|^(will-change|direction|unicode-bidi|writing-mode|text-orientation|display|contain|container-type|container-name)$/.test(prop)) return;
   let i = -1;
   props.forEach((p, k) => { if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(top|right|bottom|left)$/.test(prop))) i = k; });
@@ -579,18 +590,25 @@ K.motion = fresh => {
   try {
     const found = $.motion(fresh);
     if (found) {
-      const on = new Set(found[0]);
-      for (const n of on) startCss(n, motionList($.style(n, 'animation-name')));
+      const on = new Set(found[0]), other = new Set(found[3]);
+      for (const n of on) if (other.has(n) || !cssAnims.has(n)) startCss(n, motionList($.style(n, 'animation-name')));
       for (const [n, by] of cssAnims) {
+        if (on.has(n) && !other.has(n) && n.isConnected) continue;
         const names = on.has(n) && n.isConnected ? motionList($.style(n, 'animation-name')) : [];
         for (const [name, a] of [...by]) if (!names.includes(name)) { by.delete(name); stopCss(a); }
         if (!by.size) cssAnims.delete(n);
       }
-      for (const [n, by] of transitions) if (n.isConnected) {
-        const props = motionList($.style(n, 'transition-property'));
+      const anew = new Set();
+      for (let i = 0; i < found[1].length; i += 4) if (found[1][i + 1] === 'transition-property') anew.add(found[1][i]);
+      for (const [n, by] of transitions) if (n.isConnected && anew.has(n)) {
+        const props = motionList($.style(n, 'transition-property')).map(p => CSSP.resolveName(p));
         for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(?:top|right|bottom|left)$/.test(prop)))) { by.delete(prop); endTransition(a); }
       }
       for (const [n, by] of transitions) if (!n.isConnected) { for (const a of by.values()) endTransition(a); transitions.delete(n); }
+      for (let i = 0; i < found[2].length; i += 2) {
+        const n = found[2][i], props = motionList($.style(n, 'transition-property'))
+        COMPUTED.turned(n, found[2][i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none' && !p.startsWith('--')), found[1]);
+      }
       for (let i = 0; i < found[1].length; i += 4) startTransition(found[1][i], found[1][i + 1], found[1][i + 2], found[1][i + 3]);
     }
     if (live.size || painted.size || fireSoon.length) K.motionNow();

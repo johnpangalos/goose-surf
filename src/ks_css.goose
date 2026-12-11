@@ -901,6 +901,10 @@ fn css_four(es: Es&, p0: i64, p1: i64, p2: i64, p3: i64, ty: u8, m: i64, n: i64,
     if !css_takes(es, p0, a) || !css_takes(es, p1, b) || !css_takes(es, p2, c) || !css_takes(es, p3, d) { return; }
     css_push(es, p0, a, imp); css_push(es, p1, b, imp); css_push(es, p2, c, imp); css_push(es, p3, d, imp);
 }
+fn gap_ok(es: Es&, t: VTok) -> bool {
+    let v = css_value(es, t, 'l');
+    return v.k != CV_NONE && !(v.k == CV_DIM && v.a < 0.0);
+}
 fn css_two(es: Es&, p0: i64, p1: i64, ty: u8, m: i64, n: i64, imp: bool) {
     let a = css_value(es, es.vt[m], ty);
     var b = a;
@@ -1247,7 +1251,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     }
     if code == SH_IINLINE { css_two(es, X_LEFT, X_RIGHT, 'l', m, n, imp); return; }
     if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
-    if code == SH_GAP { if css_value(es, es.vt[m], 'l').k != CV_NONE && (n == 1 || css_value(es, es.vt[m + 1], 'l').k != CV_NONE) { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
+    if code == SH_GAP { if gap_ok(es, es.vt[m]) && (n == 1 || gap_ok(es, es.vt[m + 1])) { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
     if code == SH_OVERFLOW { css_two(es, X_OVERFLOW_X, X_OVERFLOW_Y, 'k', m, n, imp); return; }
     if code == SH_PITEMS { css_place(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, m, n, imp); return; }
     if code == SH_PCONTENT { css_place(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, m, n, imp); return; }
@@ -2492,6 +2496,14 @@ fn style_update(es: Es&) {
             for x in es.css_held { es.css_held_was.push(x); }
         }
     }
+    if es.css_told || !es.css_motion {
+        es.css_told = false;
+        es.told_vars.clear();
+        es.told_vars.append(es.cvars[..]);
+        es.told_styles.clear();
+        es.told_styles.append(es.styles[..]);
+        for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
+    }
     es.styles.clear();
     es.cvals.clear();
     es.cvars.clear();
@@ -2511,6 +2523,7 @@ fn style_update(es: Es&) {
     css_registered(es);
     for i in es.nodes.len { if !es.cq_again { es.nodes[i].style_prev = es.nodes[i].style; } es.nodes[i].style = -1; }
     es.css_moving.clear();
+    es.css_easing.clear();
     es.root_fs = 16.0;
     es.root_st = -1;
     style_tree(es, es.doc);
@@ -2891,7 +2904,19 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
 // Note what moves on element n: its animations, what changed under a
 // transition; then put the values of running animations over its style.
 fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
-    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE { es.css_moving.push(n); }
+    if sv(es, st, X_ANIMATION_NAME).k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE {
+        es.css_moving.push(n);
+        var at = dict_or(es.anim_slot, n, -1);
+        var other = at < 0;
+        if other { at = es.anim_base.len; es.anim_base.resize(at + 8, CVal {}); es.anim_slot.insert(n, at); }
+        for i in 8 {
+            let a = es.anim_base[at + i];
+            let b = sv(es, st, MOTION_PROPS[i]);
+            if !(a.k == b.k && a.a == b.a && (a.s == b.s || a.k == CV_STR && str_eq(es, a.s, b.s))) { other = true; }
+            es.anim_base[at + i] = b;
+        }
+        if other { es.anim_new.push(n); }
+    }
     let d = sv(es, st, X_TRANSITION_DURATION);
     var on = false;
     if d.k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE {
@@ -2900,6 +2925,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
     }
     var slot = dict_or(es.css_slot, n, -1);
     if on {
+        es.css_easing.push(n);
         if slot < 0 {
             slot = es.css_held.len;
             es.css_held.push(false);
@@ -2927,7 +2953,10 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         }
         es.css_held[slot] = true;
         for p in NX { es.css_base[slot * NX + p] = es.cvals[st * NX + p]; }
-    } else if slot >= 0 { es.css_held[slot] = false; }
+    } else if slot >= 0 {
+        if es.css_held[slot] { es.css_moves.push(CssMove { node: n, prop: X_TRANSITION_PROPERTY, was: A_EMPTY, now: A_EMPTY }); }
+        es.css_held[slot] = false;
+    }
     let over = dict_or(es.css_over, n, -1);
     if over >= 0 {
         let m = es.decls.len;
@@ -2937,6 +2966,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         for j in dn { for q in es.imp_props { if decl_prop(es, st, es.decls[m + j]) == q { es.decls[m + j].imp = true; } } }
         // once more from the start: much hangs on fonts and custom properties
         style_reset(es, st);
+        es.styles[st].plain_vars = es.styles[st].vars;
         es.styles[st].vars = -1;
         var vars: i64 = -1;
         if es.styles[st].parent >= 0 { vars = es.styles[es.styles[st].parent].vars; }
@@ -2990,7 +3020,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
         }
     }
     for i in m..es.decls.len {
-        if es.decls[i].prop == -2 {
+        if es.decls[i].prop == -2 || es.decls[i].prop == -4 {
             es.css_moves.push(CssMove { node: n, prop: -1 - es.decls[i].name, was: es.decls[i].v.s, now: -1 });
             k += 1;
         }
@@ -3361,20 +3391,21 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
 // The last of the declarations named in `names` (a list) that were kept for
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or
 // -1; and the style that has it.
-fn style_kept(es: const Es&, st0: i64, names: const i64[:], up: bool) -> i64, i64 {
+fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
     var st = st0;
     while st >= 0 {
-        let parent = es.styles[st].parent;
+        let parent = ss[st].parent;
         var stop: i64 = -1;
-        if parent >= 0 { stop = es.styles[parent].vars; }
-        var v = es.styles[st].vars;
+        if parent >= 0 { stop = ss[parent].vars; }
+        var v = ss[st].vars;
+        if plain && st == st0 && ss[st].plain_vars != -2 { v = ss[st].plain_vars; }
         while v >= 0 && v != stop {
             for x in names {
-                if es.cvars[v].name != x { continue; }
-                let w = css_var_back(es, v, stop, names);
+                if vs[v].name != x { continue; }
+                let w = css_var_back(es, vs, v, stop, names);
                 if w >= 0 { return w, st; }
             }
-            v = es.cvars[v].next;
+            v = vs[v].next;
         }
         if !up { break; }
         st = parent;
@@ -3383,10 +3414,10 @@ fn style_kept(es: const Es&, st0: i64, names: const i64[:], up: bool) -> i64, i6
 }
 // Where the property at v of es.cvars says to look for its value when that is
 // a keyword to revert it: itself if not, or -1 if nowhere.
-fn css_var_back(es: const Es&, v0: i64, stop: i64, names: const i64[:]) -> i64 {
+fn css_var_back(es: const Es&, vs: const CssVar[:], v0: i64, stop: i64, names: const i64[:]) -> i64 {
     var v = v0;
     loop {
-        let c = es.cvars[v];
+        let c = vs[v];
         if c.val < 0 { return v; }
         var sp = es.strs[c.val].start;
         let end = sp + es.strs[c.val].len;
@@ -3396,7 +3427,7 @@ fn css_var_back(es: const Es&, v0: i64, stop: i64, names: const i64[:]) -> i64 {
         if kind == 0 { return v; }
         var w = c.next;
         while w >= 0 && w != stop {
-            let d = es.cvars[w];
+            let d = vs[w];
             var same = false;
             for x in names { if x == d.name { same = true; } }
             if same {
@@ -3752,7 +3783,7 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     var own: i64[1] = [es.cvars[i].name];
     var reg: i64 = -1;
     if es.regs.len > 0 { reg = dict_or(es.reg_at, own[0], -1); }
-    let back = css_var_back(es, i, up, own[0..1]);
+    let back = css_var_back(es, es.cvars[..], i, up, own[0..1]);
     if back >= 0 && back != i { let w = es.cvars[back].val; es.cvars[i].val = w; }
     let v = es.cvars[i];
     if v.how != 0 {
@@ -3949,7 +3980,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         if s_kw(es, st, X_DISPLAY) == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
     } } }
     let pos = s_kw(es, st, X_POSITION);
-    if pos == W_ABSOLUTE || pos == W_FIXED { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); style_blockify(es, st); }
+    if pos == W_ABSOLUTE || pos == W_FIXED {
+        es.cvals[at + X_FLOAT] = cv_kw(W_NONE);
+        let was = s_kw(es, st, X_DISPLAY);
+        es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
+        style_blockify(es, st);
+    }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
     if es.styles[st].parent < 0 { style_blockify(es, st); }
     else {

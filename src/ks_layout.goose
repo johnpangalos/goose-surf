@@ -1611,6 +1611,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if room > 0.0 { if align == W_CENTER { lx = l + room / 2.0; } else if align == W_RIGHT || align == W_JUSTIFY && rtl { lx = l + room; } }
         else if rtl { lx = l + room; }
         let base = y + a;
+        es.line_blank = blank;
         let ln = LineAt { x0: x0, y0: y0, y: y, base: base, a: a, d: d, xh: xh, asc: asc, desc: desc };
         var cx = lx + indent;
         if bidi {
@@ -1651,7 +1652,17 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             es.boxes[b].b1 = y0 + base;
         }
         if ellipsis && lw > r - l + 0.5 { let _c = cut_line(es, lf, es.frags.len, x0 + r, face, fs); }
+        es.line_blank = false;
         y += a + d;
+        // what is as a block goes under the line it comes in the midst of
+        var begun = false;
+        for j in p..e {
+            let it = es.items[j];
+            if it.k == IT_WORD || it.k == IT_ATOM { begun = true; }
+            if it.k != IT_ABS || !begun || es.styles[es.boxes[it.box].st].was_inline { continue; }
+            es.boxes[it.box].suy = y0 + y;
+            if rtl { es.boxes[it.box].sux = x0 + r; } else { es.boxes[it.box].sux = x0 + l; }
+        }
         if es.clamp > 0 && !blank {
             es.clamp -= 1;
             if es.clamp == 0 { es.clamp_box = b; es.clamp_f0 = lf; es.clamp_f1 = es.frags.len; es.clamp_x = x0 + r; es.clamp_y = y0 + y; }
@@ -1797,8 +1808,9 @@ fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: boo
     let x = es.boxes[b];
     let f = style_face(es, x.st);
     let fs = s_fs(es, x.st);
-    let a = face_asc(es, f, fs);
-    let d = face_desc(es, f, fs);
+    var a = face_asc(es, f, fs);
+    var d = face_desc(es, f, fs);
+    if es.line_blank { a = 0.0; d = 0.0; }
     es.frags.push(Frag { k: 2, box: b, x: xa, y: base - a - x.pt - x.bt, w: max(0.0, xb - xa), h: a + d + x.pt + x.pb + x.bt + x.bb, base: base, lo: lo, ro: ro });
 }
 

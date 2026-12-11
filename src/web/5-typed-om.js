@@ -446,7 +446,7 @@ const M = $.symbol('style map');
 class StylePropertyMapReadOnly {
   constructor() { illegal(); }
   get(p) { need(1, arguments, "'get' on 'StylePropertyMapReadOnly'"); return this.getAll(p)[0]; }
-  getAll(p) { need(1, arguments, "'getAll' on 'StylePropertyMapReadOnly'"); const n = propArg(str(p), "'getAll' on 'StylePropertyMapReadOnly'"), q = n.startsWith('--') ? n : CSSP.resolveName(n), t = this[M].get(q); return t === '' ? [] : reify(q, t, this[M].sorted); }
+  getAll(p) { need(1, arguments, "'getAll' on 'StylePropertyMapReadOnly'"); const n = propArg(str(p), "'getAll' on 'StylePropertyMapReadOnly'"), q = n.startsWith('--') ? n : CSSP.resolveName(n), t = this[M].get(q), s = this[M].said && this[M].said.get(q); if (s && s[0] === t) return [s[1]]; return t === '' ? [] : reify(q, t, this[M].sorted); }
   has(p) { need(1, arguments, "'has' on 'StylePropertyMapReadOnly'"); return this.getAll(p).length > 0; }
   get size() { return this[M].names().length; }
   *entries() { const l = this[M].sorted ? sortedNames(this) : this[M].names(); for (const n of l) yield [n, reify(n, this[M].get(n))]; }
@@ -464,6 +464,8 @@ class StylePropertyMap extends StylePropertyMapReadOnly {
     if (!vs.length || (vs.length > 1 && !isList(q))) throw new TypeError(`Failed to execute ${what}: Invalid type for property`);
     if (vs.length > 1 && vs.some(v => v instanceof CSSUnparsedValue || (typeof v === 'string' && hasVar(v)) || (v instanceof CSSKeywordValue && CSSV.WIDE.has(lc(v.value))))) throw new TypeError(`Failed to execute ${what}: Invalid type for property`);
     this[M].set(q, vs.map(v => given(q, v, what)).join(', '), what);
+    // a percentage of opacity is written as a number, but stays what it was
+    if (/opacity$/.test(q) && vs.length === 1 && vs[0] instanceof CSSUnitValue && vs[0].unit === 'percent') this[M].said.set(q, [this[M].get(q), vs[0]]); else this[M].said.delete(q);
   }
   append(p, ...vs) {
     need(1, arguments, "'append' on 'StylePropertyMap'");
@@ -479,7 +481,7 @@ class StylePropertyMap extends StylePropertyMapReadOnly {
   clear() { this[M].clear(); }
 }
 tag(StylePropertyMap, 'StylePropertyMap');
-const declaredMap = (load, save) => { const o = Object.create(StylePropertyMap.prototype); hide(o, M, { get: p => DECLS.get(load(), p), names: () => [...load().keys()], set(p, t, what) { const m = load(); if (!DECLS.declare(m, p, t, false, false)) throw new TypeError(`Failed to execute ${what}: Invalid type for property`); save(m); }, remove(p) { const m = load(); if (DECLS.remove(m, p)) save(m); }, clear() { const m = load(); m.clear(); save(m); } }); return o; };
+const declaredMap = (load, save) => { const o = Object.create(StylePropertyMap.prototype); hide(o, M, { said: new Map(), get: p => DECLS.get(load(), p), names: () => [...load().keys()], set(p, t, what) { const m = load(); if (!DECLS.declare(m, p, t, false, false)) throw new TypeError(`Failed to execute ${what}: Invalid type for property`); save(m); }, remove(p) { const m = load(); if (DECLS.remove(m, p)) save(m); }, clear() { const m = load(); m.clear(); save(m); } }); return o; };
 const computedMap = el => { const o = Object.create(StylePropertyMapReadOnly.prototype); hide(o, M, { sorted: true, get: p => ($.connected(el) ? COMPUTED.get(el, p, '', true) : ''), names: () => ($.connected(el) ? COMPUTED.longhands().concat(COMPUTED.customs(el)) : []) }); return o; };
 const CSSFACTORIES = {};
 for (const u of ['number', 'percent', 'em', 'ex', 'ch', 'ic', 'rem', 'lh', 'rlh', 'cap', 'rcap', 'rch', 'rex', 'ric', 'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax', 'lvw', 'lvh', 'lvi', 'lvb', 'lvmin', 'lvmax', 'dvw', 'dvh', 'dvi', 'dvb', 'dvmin', 'dvmax', 'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'Q', 'in', 'pt', 'pc', 'px', 'deg', 'grad', 'rad', 'turn', 's', 'ms', 'Hz', 'kHz', 'dpi', 'dpcm', 'dppx', 'fr']) CSSFACTORIES[u] = { [u](v) { need(1, arguments, `'${u}' on 'CSS'`); return new CSSUnitValue(v, u); } }[u];

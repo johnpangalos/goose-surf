@@ -1086,7 +1086,7 @@ short('font-variant', ['font-variant-ligatures', 'font-variant-caps', 'font-vari
 }, g => { const longs = SHORTS.get('font-variant').longs, v = longs.map(g).filter(x => x !== 'normal'); if (g('font-variant-ligatures') === 'none') return v.length > 1 ? '' : 'none'; return v.length ? v.join(' ') : 'normal'; });
 const FONT_RESET = ['font-variant-ligatures', 'font-variant-alternates', 'font-variant-numeric', 'font-variant-east-asian', 'font-variant-position', 'font-variant-emoji', 'font-size-adjust', 'font-kerning', 'font-optical-sizing', 'font-feature-settings', 'font-variation-settings', 'font-language-override'];
 short('font', ['font-style', 'font-variant-caps', 'font-weight', 'font-width', 'font-size', 'line-height', 'font-family', ...FONT_RESET], T => {
-  if (T.length === 1 && T[0].t === 'i' && ['caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'].includes(T[0].l)) return { 'font-style': 'normal', 'font-variant-caps': 'normal', 'font-weight': '400', 'font-width': 'normal', 'font-size': '13.333333px', 'line-height': 'normal', 'font-family': 'system-ui', ...Object.fromEntries(FONT_RESET.map(l => [l, initial(l)])) };
+  if (T.length === 1 && T[0].t === 'i' && ['caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'].includes(T[0].l)) return { 'font-style': 'normal', 'font-variant-caps': 'normal', 'font-weight': '400', 'font-width': 'normal', 'font-size': '13.3333px', 'line-height': 'normal', 'font-family': 'system-ui', ...Object.fromEntries(FONT_RESET.map(l => [l, initial(l)])) };
   const o = {}, seen = new Set();
   let i = 0, plain = 0;
   for (; i < 5 && i < T.length; i++) {

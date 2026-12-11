@@ -105,7 +105,7 @@ const heldBack = () => {
   }
   return false;
 };
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = K.now(); K.frame(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = K.now(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } K.frame(); }, 16); } return id; });
 expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
@@ -223,36 +223,6 @@ const ctorFor = (name, as, make) => { const f = function (...a) { if (!new.targe
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));
 expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.createElement('audio'); $.setAttr(a, 'preload', 'auto'); if (s !== undefined) a.setAttribute('src', str(s)); return a; }));
-
-// --------------------------------------------------- layout observers
-const ro = new Set(), io = new Set();
-class ResizeObserver { constructor(cb) { hide(this, '_cb', cb); hide(this, '_t', new Map()); ro.add(this); } observe(e) { this._t.set(e, null); K.frameSoon(); } unobserve(e) { this._t.delete(e); } disconnect() { this._t.clear(); } }
-tag(ResizeObserver, 'ResizeObserver');
-class IntersectionObserver {
-  constructor(cb, o) { hide(this, '_cb', cb); hide(this, '_t', new Map()); hide(this, '_q', []); this.root = (o && o.root) || null; this.rootMargin = (o && o.rootMargin) || '0px'; this.thresholds = [].concat((o && o.threshold) ?? 0); io.add(this); }
-  observe(e) { if (!this._t.has(e)) this._t.set(e, null); K.frameSoon(); } unobserve(e) { this._t.delete(e); } disconnect() { this._t.clear(); } takeRecords() { const q = this._q; hide(this, '_q', []); return q; }
-}
-tag(IntersectionObserver, 'IntersectionObserver');
-tag(class IntersectionObserverEntry {}, 'IntersectionObserverEntry');
-K.frameSoon = () => { if (!K.frameOn) { K.frameOn = true; setTimeout(() => { K.frameOn = false; K.frame(); }, 0); } };
-K.frame = () => {
-  for (const o of ro) {
-    const list = [];
-    for (const [e, old] of o._t) { const r = $.rect(e), key = r[2] + 'x' + r[3]; if (key !== old) { o._t.set(e, key); const m = $.metrics(e); list.push({ target: e, contentRect: new DOMRect(0, 0, m[0], m[1]), borderBoxSize: [{ inlineSize: r[2], blockSize: r[3] }], contentBoxSize: [{ inlineSize: m[0], blockSize: m[1] }] }); } }
-    if (list.length) try { o._cb.call(o, list, o); } catch (e) { report(e); }
-  }
-  for (const o of io) {
-    const list = [];
-    for (const [e, old] of o._t) {
-      const r = new DOMRect(...$.rect(e)), b = o.root && $.kind(o.root) === 1 ? o.root.getBoundingClientRect() : new DOMRect(0, 0, G.innerWidth, G.innerHeight);
-      const w = Math.min(r.right, b.right) - Math.max(r.left, b.left), h = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
-      const on = w >= 0 && h >= 0 && $.rects(e).length > 0, area = r.width * r.height, ratio = on ? (area ? (w * h) / area : 1) : 0;
-      const step = on ? 1 + o.thresholds.filter(t => ratio >= t).length : 0;
-      if (step !== old) { o._t.set(e, step); list.push({ target: e, isIntersecting: on && (ratio > 0 || o.thresholds.includes(0)), intersectionRatio: ratio, boundingClientRect: r, rootBounds: b, intersectionRect: on ? new DOMRect(Math.max(r.left, b.left), Math.max(r.top, b.top), w, h) : new DOMRect(), time: K.now() }); }
-    }
-    if (list.length) try { o._cb.call(o, list, o); } catch (e) { report(e); }
-  }
-};
 
 // ------------------------------------------------- storage and cookies
 const makeStorage = kind => {
