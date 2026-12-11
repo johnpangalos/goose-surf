@@ -106,7 +106,7 @@ export class CookieJar {
 }
 
 // Registrable domain, approximately: the last two labels.
-const site = href => {
+export const site = href => {
   const { protocol, hostname } = new URL(href);
   if (!/^https?:$/.test(protocol)) return href;
   return /^[\d.]+$|:/.test(hostname) ? hostname : hostname.split('.').slice(-2).join('.');

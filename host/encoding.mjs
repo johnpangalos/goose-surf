@@ -1,5 +1,7 @@
 // Character encodings: what a resource's bytes are written in, and text in the
 // encodings a page cannot read or write by itself.
+import { domainToASCII } from 'node:url';
+import zlib from 'node:zlib';
 
 const NAMES = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-16LE', 'utf-16be': 'UTF-16BE', gbk: 'GBK', big5: 'Big5', shift_jis: 'Shift_JIS', ibm866: 'IBM866', replacement: 'replacement' };
 // The name of the encoding a label stands for, or null.
@@ -119,11 +121,31 @@ const fourBytes = c => {
   return gbFour.get(c);
 };
 
+// ------------------------------------------------------------- compression
+const pack = (format, bytes) => ({ deflate: zlib.deflateSync, 'deflate-raw': zlib.deflateRawSync, gzip: zlib.gzipSync, brotli: zlib.brotliCompressSync })[format](bytes).toString('latin1');
+// As much of the data as there is so far.
+const unpack = (format, bytes, last) => {
+  if (!bytes.length) return last ? { error: 'Compressed input was truncated.' } : { bytes: '', ended: false };
+  const f = { deflate: zlib.inflateSync, 'deflate-raw': zlib.inflateRawSync, gzip: zlib.gunzipSync, brotli: zlib.brotliDecompressSync }[format];
+  const flush = format === 'brotli' ? zlib.constants.BROTLI_OPERATION_FLUSH : zlib.constants.Z_SYNC_FLUSH;
+  try {
+    const { buffer, engine } = f(bytes, { info: true });
+    return { bytes: buffer.toString('latin1'), ended: true, extra: engine.bytesWritten < bytes.length };
+  } catch (e) {
+    if (!/unexpected end|BUF_ERROR|ERR__ERROR_FORMAT_PADDING/i.test(`${e.message} ${e.code}`)) return { error: 'The compressed data was not valid: ' + e.message };
+    if (last) return { error: 'Compressed input was truncated.' };
+    try { return { bytes: f(bytes, { finishFlush: flush }).toString('latin1'), ended: false }; } catch { return { bytes: '', ended: false }; }
+  }
+};
+
 // Answers what a page waits for.
 const decoders = new Map();
 export const answer = async (network, frame, o) => {
   switch (o.what) {
     case 'load': return network.loadForPage(frame, o, { control() {} });
+    case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
+    case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
+    case 'domain': return domainToASCII(o.text);
     case 'encoding': return encodingOf(o.label);
     case 'encode': return encodeAs(o.text, o.encoding);
     case 'decode': {

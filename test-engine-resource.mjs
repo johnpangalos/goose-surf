@@ -49,7 +49,7 @@ const out=execFileSync(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},maxB
   input:steps.map(s=>JSON.stringify(s)).join('\n')+'\n'}).trim().split('\n').map(l=>JSON.parse(l));
 assert(!out.some(x=>x.event==='Runtime.exceptionThrown'),JSON.stringify(out));
 assert.deepEqual(out.filter(x=>x.post).map(x=>[x.post,x.data.id,x.data.url,x.data.method]),
-  [['fetch',1,resource,'GET'],['fetch',2,resource,'GET']]);
+  [['fetch',1,resource,'GET'],['cancel',1,undefined,undefined],['fetch',2,resource,'GET']]);
 const replies=out.filter(x=>Object.hasOwn(x,'id'));
 assert.deepEqual(replies.map(x=>x.id),Array.from({length:id},(_,i)=>i+1));
 assert(replies.every(x=>x.result&&!x.error),JSON.stringify(replies));

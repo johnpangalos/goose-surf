@@ -143,6 +143,7 @@ export class Frame {
     const { page } = this;
     switch (type) {
       case 'fetch': this.#fetch(data); break;
+      case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
       case 'navigate': this.#scripted(data.url, data); break;
       case 'reload':
@@ -160,6 +161,8 @@ export class Frame {
       case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'focus': page.focused = this; break;
+      case 'port': page.context.ports.post(data, this.engine); break;
+      case 'broadcast': page.browser.broadcast(this, this.engine, data); break;
       case 'worker': this.workers.set(data.id, new Worker(this, data)); break;
       case 'workerMessage': this.workers.get(data.id)?.message(data.data); break;
       case 'workerGone': this.workers.get(data.id)?.close(); this.workers.delete(data.id); break;
@@ -171,6 +174,11 @@ export class Frame {
     const { engine } = this;
     const r = await answer(this.page.network, this, o);
     if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
+  }
+  async #ask(data) {
+    const { engine } = this;
+    const r = await answer(this.page.network, this, data);
+    if (engine === this.engine) engine?.fetched(data.id, { answer: r });
   }
   async #fetch(data) {
     const { engine } = this, navigation = this.#navigation;
@@ -214,7 +222,7 @@ export class Frame {
     else if (type === 'close') { if (other.page.opener && other.main) this.#soon(() => this.page.browser.closePage(other.page)); }
     else if (type === 'message') other.windowEvent(this, { type, ...data });
   }
-  #frame({ key, url, html, name, width, height }) {
+  #frame({ key, url, html, name, width, height, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
       child = new Frame(this.page, { parent: this, key, name, size: { width, height } });
@@ -223,7 +231,7 @@ export class Frame {
     }
     if (html !== null && html !== undefined) child.load({ url: 'about:srcdoc', html });
     else if (url === 'about:blank') child.load({ url, html: '' });
-    else child.navigate(url, { source: this.site, replace: true }).catch(() => {});
+    else child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
   }
   load({ url, html }) {
     this.#navigation++;

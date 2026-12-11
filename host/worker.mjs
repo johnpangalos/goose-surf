@@ -33,6 +33,7 @@ export class Worker {
     for (const session of page.autoAttach) this.#waiting.add(page.browser.attach(this, true, session));
     this.#load(text, module);
   }
+  get engine() { return this.#engine; }
   get info() { return { targetId: this.id, type: 'worker', title: this.name || this.url, url: this.url, attached: this.sessions.size > 0, canAccessOpener: false, browserContextId: this.context.id }; }
   async #load(text, module) {
     if (typeof text !== 'string') {
@@ -59,8 +60,11 @@ export class Worker {
       this.emit(m.event.split('.')[0], m.event, m.params);
       if (m.event === 'Runtime.exceptionThrown') this.#tell({ type: 'error', message: (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).split('\n')[0] });
     } else if (m.post === 'fetch') this.#fetch(m.data);
+    else if (m.post === 'ask') this.#ask(m.data);
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
+    else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
+    else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this.#frame, this.#engine, m.data);
     else if (m.post === 'close') setImmediate(() => this.close());
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.#engine.answerDialog(false, '');
@@ -68,6 +72,10 @@ export class Worker {
   async #answer(o) {
     const r = await answer(this.#frame.page.network, this.#frame, o);
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
+  }
+  async #ask(data) {
+    const r = await answer(this.#frame.page.network, this.#frame, data);
+    if (!this.#closed) this.#engine.fetched(data.id, { answer: r });
   }
   async #fetch(data) {
     const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };

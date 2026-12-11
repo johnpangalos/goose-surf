@@ -1023,7 +1023,7 @@ const reflect = (C, props) => {
     if (type === 'S') { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, nullStr(v)); }; }
     else if (type === 'b') { get = function () { return $.attr(this, attr) !== null; }; set = function (v) { this.toggleAttribute(attr, !!v); }; }
     else if (type === 'n') { get = function () { const n = parseInt($.attr(this, attr)); return Number.isNaN(n) ? 0 : n; }; set = function (v) { this.setAttribute(attr, Math.trunc(+v) || 0); }; }
-    else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; try { return new URL(v, K.baseURL()).href; } catch { return v; } }; set = function (v) { this.setAttribute(attr, v); }; }
+    else if (type === 'u') { get = function () { const v = $.attr(this, attr); if (v === null) return ''; return resolved(v) ?? v.toWellFormed(); }; set = function (v) { this.setAttribute(attr, usv(v)); }; }
     else { get = function () { return $.attr(this, attr) || ''; }; set = function (v) { this.setAttribute(attr, v); }; }
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }
@@ -1045,16 +1045,6 @@ tag(SVGElement, 'SVGElement');
 tag(class SVGSVGElement extends SVGElement {}, 'SVGSVGElement');
 tag(class SVGGraphicsElement extends SVGElement {}, 'SVGGraphicsElement');
 
-class DOMRectReadOnly {
-  constructor(x = 0, y = 0, w = 0, h = 0) { this.x = x; this.y = y; this.width = w; this.height = h; }
-  get left() { return Math.min(this.x, this.x + this.width); } get right() { return Math.max(this.x, this.x + this.width); }
-  get top() { return Math.min(this.y, this.y + this.height); } get bottom() { return Math.max(this.y, this.y + this.height); }
-  toJSON() { const { x, y, width, height, top, right, bottom, left } = this; return { x, y, width, height, top, right, bottom, left }; }
-  static fromRect(r) { return new this(r.x, r.y, r.width, r.height); }
-}
-tag(DOMRectReadOnly, 'DOMRectReadOnly');
-class DOMRect extends DOMRectReadOnly {}
-tag(DOMRect, 'DOMRect');
 class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 const rectList = l => $.list(l.map(r => new DOMRect(r[0], r[1], r[2], r[3])), DOMRectList.prototype);

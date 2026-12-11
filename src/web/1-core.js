@@ -4,14 +4,17 @@ delete G.__ks;
 // The prelude keeps its own copies of what a page may replace.
 const own = (f, o) => { for (const k of G.Object.getOwnPropertyNames(o)) if (typeof o[k] === 'function' || k === 'prototype') f[k] = o[k]; return f; };
 const Object = own(v => G.Object(v), G.Object), JSON = own({}, G.JSON), Math = own({ PI: G.Math.PI }, G.Math);
-const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number, Array, Error, TypeError, Symbol, setTimeout, clearTimeout, structuredClone, queueMicrotask } = G;
+const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number, Array, Error, TypeError, Symbol, setTimeout, clearTimeout, queueMicrotask } = G;
+for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
 const K = {}; // hooks called by the host, and shared internals
 $.hooks(K);
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
 // Publish an interface: its members are enumerable, unlike a class's own.
 const members = p => { for (const k of Object.getOwnPropertyNames(p)) if (k !== 'constructor' && k[0] !== '_') { const d = Object.getOwnPropertyDescriptor(p, k); if (!d.enumerable && d.configurable) { d.enumerable = true; Object.defineProperty(p, k, d); } } };
+const PLATFORM = new Set(); // the prototypes of the platform's interfaces
 const tag = (cls, name) => {
+  PLATFORM.add(cls.prototype);
   members(cls.prototype);
   Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   expose(name, cls);
@@ -129,7 +132,7 @@ for (const [k, v] of [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['B
 // Event subclasses: each lists its init members and their defaults.
 const DATA = Symbol('data');
 const eventTarget = (v, what) => { if (v !== null && !(v instanceof EventTarget)) throw new TypeError(`Failed to read '${what}': Failed to convert value to 'EventTarget'.`); return v; };
-const MEMBERS = { view: v => { if (v !== null && v !== G && !(G.Window && v instanceof G.Window)) throw new TypeError("Failed to construct 'UIEvent': member view is not of type Window."); return v; }, relatedTarget: v => eventTarget(v, 'relatedTarget'), source: v => v, code: v => v };
+const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null && v !== G && !(G.Window && v instanceof G.Window)) throw new TypeError("Failed to construct 'UIEvent': member view is not of type Window."); return v; }, relatedTarget: v => eventTarget(v, 'relatedTarget'), source: v => v, code: v => v };
 const INTS = new Set(['detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
 const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
@@ -185,7 +188,7 @@ subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoEle
 subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' });
 const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: undefined });
 const PromiseRejectionEvent = subEvent('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
-const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: [] }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
+const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]) }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
 const ProgressEvent = subEvent('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
 const PopStateEvent = subEvent('PopStateEvent', Event, { state: null, hasUAVisualTransition: false });
 const HashChangeEvent = subEvent('HashChangeEvent', Event, { oldURL: '', newURL: '' });
@@ -287,6 +290,7 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     }
     e.passive = false;
     K.currentEvent = before;
+    $.checkpoint();
     if (e.now) break;
   }
   return found;
@@ -427,7 +431,7 @@ class EventTarget {
     return dispatch(t, ev);
   }
 }
-const onAbort = (signal, f) => { if (signal._algos) signal._algos.push(f); else hide(signal, '_algos', [f]); };
+const onAbort = (signal, f) => { signal[ALGOS].add(f); };
 tag(EventTarget, 'EventTarget');
 Object.setPrototypeOf(Event.prototype, Object.prototype);
 const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'touchcancel', 'touchend', 'touchmove', 'touchstart', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];

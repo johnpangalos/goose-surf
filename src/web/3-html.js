@@ -126,11 +126,9 @@ el('HTMLImageElement', 'img', 'alt src:u srcset sizes useMap:s:usemap crossOrigi
 tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
 tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon', 'manifest', 'modulepreload', 'preconnect', 'prefetch', 'preload', 'stylesheet']);
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
-const anchorURL = { get() { try { return new URL($.attr(this, 'href') || '', K.baseURL()); } catch { return null; } } };
 const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
 tokens(A, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
 tokens(G.HTMLAreaElement, 'relList', 'rel', ['noreferrer', 'noopener', 'opener']);
-for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(A.prototype, p, { get() { if ($.attr(this, 'href') === null) return ''; const u = anchorURL.get.call(this); return u ? u[p] : ''; }, set(v) { const u = anchorURL.get.call(this); if (u) { u[p] = v; this.setAttribute('href', u.href); } }, configurable: true });
 
 // -------------------------------------------------------------- controls
 const formOf = n => { const id = $.attr(n, 'form'); if (id !== null) { const f = G.document.getElementById(id); return f && $.name(f) === 'form' ? f : null; } return $.closest(n, 'form'); };

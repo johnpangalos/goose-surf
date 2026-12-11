@@ -5,7 +5,32 @@ import { CookieJar } from './cookies.mjs';
 import { Page, USER_AGENT } from './page.mjs';
 import { newId } from './common.mjs';
 
+// Message ports that left the process they were made in: which engine each is
+// in now, or what is waiting for it while it travels.
+class Ports {
+  #at = new Map();
+  #held = new Map();
+  post(data, engine) {
+    if (data.out) { this.#at.delete(data.out); this.#held.set(data.out, data.queue.map(m => ({ id: data.out, data: m }))); }
+    else if (data.in) {
+      this.#at.set(data.in, engine);
+      for (const m of this.#held.get(data.in) ?? []) engine.fetched(-1, { port: m });
+      this.#held.delete(data.in);
+    } else if (data.to) this.#send({ id: data.to, data: data.data });
+    else if (data.closed) this.#send({ id: data.closed, closed: true });
+    // the other end of a port that left may still be where it was made
+    if (data.out && data.other) this.#at.set(data.other, engine);
+  }
+  #send(m) {
+    const engine = this.#at.get(m.id);
+    if (engine) engine.fetched(-1, { port: m });
+    else if (this.#held.has(m.id)) this.#held.get(m.id).push(m);
+    else this.#held.set(m.id, [m]);
+  }
+}
+
 class Context {
+  ports = new Ports();
   cookies = new CookieJar();
   localStorage = new Map(); // origin -> items
   downloads = null;
@@ -78,6 +103,14 @@ export class Browser {
     for (const q of this.#pages.values()) q.pageClosed(page);
     this.emit('Target.targetDestroyed', { targetId: page.id });
     return true;
+  }
+  // Tells the other documents and workers of an origin.
+  broadcast(frame, from, message) {
+    for (const p of this.#pages.values()) if (p.context === frame.page.context) for (const f of p.main.tree()) {
+      // an opaque origin is the same as no other
+      if (f.origin !== frame.origin || (f.origin === 'null' && f !== frame)) continue;
+      for (const e of [f.engine, ...[...f.workers.values()].map(w => w.engine)]) if (e && e !== from) e.fetched(-1, { broadcast: message });
+    }
   }
   cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
   setCookies(context, cookies) {

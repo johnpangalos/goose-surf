@@ -111,6 +111,9 @@ const OP_AWAIT_PROMISE: i64 = 149;
 const OP_DROP_ENV: i64 = 150;   // pop a block's variables for good
 const OP_WITH_HAS: i64 = 151;   // atom; obj -> whether a with statement over obj finds the name there
 const OP_TO_OBJECT: i64 = 152;
+const OP_LOOP_CATCH: i64 = 153;  // start: handles what a for-of loop's body, from start to here, throws
+const OP_CLOSE_THROW: i64 = 154; // iter next error -> closes the iterator and throws the error
+const OP_ASYNC_CLOSE: i64 = 155; // iter next -> what the iterator's return() gave
 const OP_YIELD: i64 = 103;
 const OP_GEN_START: i64 = 104;
 const OP_CLASS: i64 = 105;       // ctor_tmpl has_super name_atom: [super] -> ctor proto
@@ -1300,12 +1303,21 @@ recursive fn emit_unwind(c: Cs&, p: const Ps&, es: Es&, to: i64, keep_iter: bool
         } else if t.kind == 4 {
             emit(c, OP_POP_ENV);
         } else if t.kind == 5 {
+            emit(c, OP_TRY_POP);
             emit(c, OP_ITER_CLOSE);
+        } else if t.kind == 9 {
+            emit(c, OP_TRY_POP);
+            emit_async_close(c);
         } else if t.kind == 6 || t.kind == 7 {
             emit(c, OP_POP);
         }
         i -= 1;
     }
+}
+fn emit_async_close(c: Cs&) {
+    emit(c, OP_ASYNC_CLOSE);
+    emit(c, OP_AWAIT);
+    emit(c, OP_POP);
 }
 recursive fn compile_finally_inline(c: Cs&, p: const Ps&, es: Es&, fin: i64, at: i64) {
     // Temporarily hide targets at and above `at` while compiling finally.
@@ -1477,7 +1489,7 @@ fn needs_unwind(c: const Cs&) -> bool {
     let fmark = c.fctx[c.fctx.len - 1].targets_mark;
     for i in fmark..c.targets.len {
         let k = c.targets[i].kind;
-        if k == 3 || k == 5 || k == 6 || k == 7 || k == 8 { return true; }
+        if k == 3 || (k >= 5 && k <= 9) { return true; }
     }
     return false;
 }
@@ -1610,7 +1622,9 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         if is_await { emit(c, OP_GET_ASYNC_ITER); } else { emit(c, OP_GET_ITER); }
     } else { emit(c, OP_FOR_IN); }
     var kind = 6;
-    if is_of { kind = 5; }
+    if is_of { kind = if is_await { 9 } else { 5 }; }
+    var jcatch: i64 = -1;
+    if is_of { jcatch = emit_jump(c, OP_TRY_PUSH); }
     push_target(c, -1, kind, false);
     let t = push_target(c, label, 0, true);
     let top = here(c);
@@ -1635,6 +1649,7 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         jdone = emit_jump(c, OP_FOR_IN_NEXT);
     }
     // stack: ... value
+    let body_pc = here(c);
     var pushed = false;
     if lexical {
         let s = push_scope(c, false, true);
@@ -1666,11 +1681,31 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     plist_patch(c, c.targets[t].cont, cont_pc);
     // iteration finished: iterator exhausted, just drop it
     patch(c, jdone);
-    if is_of { emit(c, OP_POP); emit(c, OP_POP); } else { emit(c, OP_POP); }
+    if is_of { emit(c, OP_TRY_POP); emit(c, OP_POP); emit(c, OP_POP); } else { emit(c, OP_POP); }
     let jend = emit_jump(c, OP_JMP);
     // break: close the iterator
     plist_patch(c, c.targets[t].brk, here(c));
-    if is_of { emit(c, OP_ITER_CLOSE); } else { emit(c, OP_POP); }
+    if is_of {
+        emit(c, OP_TRY_POP);
+        if is_await { emit_async_close(c); } else { emit(c, OP_ITER_CLOSE); }
+        let jover = emit_jump(c, OP_JMP);
+        // an error in the body: close the iterator too
+        patch(c, jcatch);
+        emit1(c, OP_LOOP_CATCH, body_pc);
+        if is_await {
+            let jfailed = emit_jump(c, OP_CATCH_PUSH);
+            emit1(c, OP_PICK, 2);
+            emit1(c, OP_PICK, 2);
+            emit_async_close(c);
+            emit(c, OP_TRY_POP);
+            let jthrow = emit_jump(c, OP_JMP);
+            patch(c, jfailed);
+            emit(c, OP_POP);
+            patch(c, jthrow);
+            emit(c, OP_THROW);
+        } else { emit(c, OP_CLOSE_THROW); }
+        patch(c, jover);
+    } else { emit(c, OP_POP); }
     patch(c, jend);
     c.targets.pop();
     c.targets.pop();

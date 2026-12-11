@@ -65,4 +65,3 @@ T(() => delete Object.freeze({ a: 1 }).a);
 T(() => [(function (a, b = 1, ...c) { }).length, (() => 1).name, (function foo() { }).name, ({ m() { } }).m.name, (class Q { }).name]);
 T(() => { function f() { return [this === undefined, arguments.length]; } 'use strict'; return f.call(null, 1, 2)[1]; });
 T(() => { const f = function (a, b) { return [this.x, a, b]; }.bind({ x: 1 }, 2); return [f(3), f.name, f.length]; });
-T(() => structuredClone({ a: [1, { b: new Date(0) }], m: new Map([[1, 2]]) }).m);

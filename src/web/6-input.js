@@ -97,8 +97,8 @@ K.click = (target, ev, trusted) => {
   if (!send()) return false;
   switch ($.name(a)) {
     case 'a': case 'area': {
-      let href;
-      try { href = new URL($.attr(a, 'href'), K.baseURL()).href; } catch { return true; }
+      const href = resolved($.attr(a, 'href'));
+      if (href === null) return true;
       const to = $.attr(a, 'target') || '';
       if ($.attr(a, 'download') !== null) { $.post('download', JSON.stringify({ url: href, name: $.attr(a, 'download') })); return true; }
       if (to === '_top' || to === '_parent') G.open(href, to);
@@ -128,30 +128,69 @@ K.click = (target, ev, trusted) => {
 };
 
 // ------------------------------------------------------------------ forms
-K.formEntries = (form, submitter, list) => {
-  for (const c of form.elements) {
-    const t = $.name(c), type = c.type, name = $.attr(c, 'name') || '';
-    if ($.disabled(c) || t === 'fieldset' || t === 'output' || t === 'object') continue;
-    if ((t === 'button' || type === 'submit' || type === 'reset' || type === 'button' || type === 'image') && c !== submitter) continue;
-    if (!name) continue;
-    if (type === 'checkbox' || type === 'radio') { if (c.checked) list.push([name, c.value]); }
-    else if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) list.push([name, o.value]); }
-    else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) list.push([name, new File([], '')]); for (const f of fs) list.push([name, f]); }
-    else list.push([name, t === 'textarea' ? c.value.replace(/\r?\n/g, '\r\n') : c.value]);
+const isSubmitButton = n => { const t = $.name(n), type = n.type; return $.ns(n) === 0 && ((t === 'input' && (type === 'submit' || type === 'image')) || (t === 'button' && type === 'submit')); };
+const BUILDING = Symbol('building'), CLICKED = Symbol('clicked');
+// The names and values a form sends; null while it is already at it.
+K.formEntries = (form, submitter, encoding = 'UTF-8') => {
+  if (form[BUILDING]) return null;
+  hide(form, BUILDING, true);
+  const list = [], add = (n, v) => list.push([n.toWellFormed(), typeof v === 'string' ? v.toWellFormed() : v]);
+  for (const c of formControls(form)) {
+    const t = $.name(c), type = c.type;
+    if ($.disabled(c) || $.closest(c, 'datalist') || ((t === 'button' || (t === 'input' && /^(submit|image|reset|button)$/.test(type))) && c !== submitter)) continue;
+    if (t === 'input' && (type === 'checkbox' || type === 'radio') && !c.checked) continue;
+    const name = $.attr(c, 'name') || '';
+    if (t === 'input' && type === 'image') { const at = c[CLICKED] || [0, 0], p = name ? name + '.' : ''; add(p + 'x', String(at[0])); add(p + 'y', String(at[1])); continue; }
+    const state = c[FORMVALUE];
+    if (state !== undefined) { if (state instanceof FormData) for (const [k, v] of state._l) add(k, v); else if (state !== null && name) add(name, state); continue; }
+    if (!name || t === 'fieldset' || t === 'output' || t === 'object' || t === 'img' || customs.has(t)) continue;
+    if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) add(name, o.value); }
+    else if (type === 'checkbox' || type === 'radio') add(name, $.attr(c, 'value') ?? 'on');
+    else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) add(name, makeFile('', '', 'application/octet-stream')); for (const f of fs) add(name, f); }
+    else if (type === 'hidden' && lc(name) === '_charset_') add(name, encoding);
+    else add(name, c.value);
+    const dir = $.attr(c, 'dirname');
+    if (dir && (t === 'textarea' || /^(hidden|text|search|tel|url|email|password|submit|reset|button)$/.test(type))) add(dir, $.matches(c, ':dir(rtl)') ? 'rtl' : 'ltr');
   }
+  const data = new FormData();
+  data._l = list;
+  fire(form, new G.FormDataEvent('formdata', { bubbles: true, formData: data }));
+  hide(form, BUILDING, false);
+  return data._l.slice();
+};
+const FORMVALUE = Symbol('form value');
+// Names and values as application/x-www-form-urlencoded, in an encoding.
+const urlencoded = (list, encoding) => {
+  const one = s => (encoding === 'UTF-8' || !/[^\0-\x7f]/.test(s) ? encodeForm(s) : encodedText(s, encoding).replace(/[^*\-.0-9A-Z_a-z ]/g, c => hexByte(c.charCodeAt(0))).replace(/ /g, '+'));
+  return list.map(([k, v]) => one(crlf(k)) + '=' + one(crlf(v instanceof Blob ? v.name : v))).join('&');
 };
 K.submitForm = (form, btn) => {
+  if (!$.connected(form)) return;
   const at = (n, d) => (btn && $.attr(btn, 'form' + n) !== null ? $.attr(btn, 'form' + n) : $.attr(form, n)) ?? d;
-  const method = lc(at('method', 'get')), list = [];
-  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d) d.close(btn ? btn.value : undefined); return; }
-  K.formEntries(form, btn, list);
-  const url = new URL(at('action', '') || K.url, K.baseURL());
-  const flat = list.map(([k, v]) => [k, v instanceof Blob ? v.name || '' : v]);
-  if (method !== 'post') { url.search = new URLSearchParams(flat).toString(); url.hash = ''; navigate(url.href, {}); return; }
+  const method = lc(at('method', 'get'));
+  let encoding = outEncoding();
+  const accept = $.attr(form, 'accept-charset');
+  if (accept !== null) { encoding = 'UTF-8'; for (const l of accept.split(/[\t\n\f\r ]+/)) { const e = l && encodingNamed(l); if (e) { encoding = e.startsWith('UTF-16') || e === 'replacement' ? 'UTF-8' : e; break; } } }
+  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) d.close(btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value') ?? undefined) : undefined); return; }
+  const list = K.formEntries(form, btn, encoding);
+  if (list === null || !$.connected(form)) return;
+  const u = resolveURL(at('action', '') || K.url);
+  if (!u) return;
+  const target = at('target', '') || '', go = o => formTo(target, hrefOf(u), o, form);
+  if (u.scheme === 'javascript') { goTo(hrefOf(u)); return; }
+  if (method !== 'post') { if (u.scheme !== 'mailto' && u.scheme !== 'data') { u.query = urlencoded(list, encoding); } go({}); return; }
   const enc = lc(at('enctype', ''));
-  if (enc === 'multipart/form-data') { const [b, ct] = multipart(list); navigate(url.href, { method: 'POST', body: b, contentType: ct }); }
-  else if (enc === 'text/plain') navigate(url.href, { method: 'POST', body: utf8(flat.map(([k, v]) => `${k}=${v}\r\n`).join('')), contentType: 'text/plain' });
-  else navigate(url.href, { method: 'POST', body: new URLSearchParams(flat).toString(), contentType: 'application/x-www-form-urlencoded' });
+  if (enc === 'multipart/form-data') { const [b, type] = multipart(list, encoding); go({ method: 'POST', body: b, contentType: type }); }
+  else if (enc === 'text/plain') go({ method: 'POST', body: encodedText(list.map(([k, v]) => `${crlf(k)}=${crlf(v instanceof Blob ? v.name : v)}\r\n`).join(''), encoding), contentType: 'text/plain' });
+  else go({ method: 'POST', body: urlencoded(list, encoding), contentType: 'application/x-www-form-urlencoded' });
+};
+// Navigates the window a form or link names.
+const formTo = (target, url, o, n) => {
+  const to = lc(target);
+  if (to === '' || to === '_self') { navigate(url, o); return; }
+  if (to === '_top' || to === '_parent') { if (!K.inFrame) navigate(url, o); else G.open(url, to); return; }
+  if (to !== '_blank' && K.frameNamed(target, url, o)) return;
+  $.post('open', JSON.stringify({ url, link: true, ...o, noopener: /\b(noopener|noreferrer)\b/.test($.attr(n, 'rel') || '') || (to === '_blank' && !/\bopener\b/.test($.attr(n, 'rel') || '')) }));
 };
 K.requestSubmit = (form, btn) => {
   if (form[SUBMITTING]) return;
@@ -422,7 +461,7 @@ K.touch = p => {
   else if (p.type === 'touchMove' && pt && K.touching) { K.touching.moved = true; K.touching.x = pt.x; K.touching.y = pt.y; const c = [mk(K.touching.t, pt)]; fire(K.touching.t, new TouchEvent('touchmove', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
   else if (K.touching) { const q = K.touching; K.touching = null; const c = [mk(q.t, q)]; fire(q.t, pointer('pointerup', q, { pointerType: 'touch' })); const ok = fire(q.t, new TouchEvent(p.type === 'touchCancel' ? 'touchcancel' : 'touchend', { bubbles: true, cancelable: true, composed: true, changedTouches: c })); if (ok && p.type === 'touchEnd' && !q.moved) { const b = { x: q.x, y: q.y, button: 'left', clickCount: 1 }; K.mouse({ ...b, type: 'mouseMoved' }); K.mouse({ ...b, type: 'mousePressed', buttons: 1 }); K.mouse({ ...b, type: 'mouseReleased' }); } }
 };
-K.setFiles = (n, files) => { hide(n, FILES, files.map(f => { const x = new File([], f.name, { type: f.type || '' }); hide(x, '_d', f.bytes); return x; })); toggleInput(n); };
+K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };
 
 // ------------------------------------------------------------------ XPath

@@ -9,14 +9,14 @@ K.frameElement = key => { const f = frames.get(key); return f ? f.el : null; };
 K.frameKey = n => (n && n[FRAME] && frames.has(n[FRAME]) ? n[FRAME] : 0);
 K.frameWindow = n => { const key = K.frameKey(n); return key ? windowFor(`frame:${key}`, n.src) : null; };
 const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom')]; };
-const loadFrame = (n, url, html) => {
+const loadFrame = (n, url, html, o) => {
   let key = K.frameKey(n);
   if (!key) { key = hide(n, FRAME, ++frameSeq); frames.set(key, { el: n, loading: false, size: null }); }
   const f = frames.get(key);
   if (!f.loading) { f.loading = true; K.pending++; }
   const [width, height] = frameSize(n);
   f.size = width + 'x' + height;
-  $.post('frame', JSON.stringify({ key, url, html, name: $.attr(n, 'name') || $.attr(n, 'id') || '', width, height }));
+  $.post('frame', JSON.stringify({ key, url, html, ...o, name: $.attr(n, 'name') || $.attr(n, 'id') || '', width, height }));
 };
 // A frame element became connected, or its source changed.
 K.frameChanged = n => {
@@ -42,9 +42,9 @@ K.frameLoaded = key => {
   K.settle();
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
-K.frameNamed = (name, url) => {
+K.frameNamed = (name, url, o) => {
   const n = K.frameElements().find(x => $.attr(x, 'name') === name);
-  if (n && url !== undefined) loadFrame(n, url, null);
+  if (n && url !== undefined) loadFrame(n, url, null, o);
   return n || null;
 };
 // Nothing more to run for now: tell the host of frames that changed size.
@@ -87,7 +87,7 @@ class Worker extends EventTarget {
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
     $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)._d) : null, name: str(o.name || ''), module: o.type === 'module' }));
   }
-  postMessage(v) { if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data: packValue(v) })); }
+  postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
 }
 onHandlers(Worker.prototype, ['message', 'messageerror', 'error']);
@@ -95,7 +95,7 @@ tag(Worker, 'Worker');
 K.workerEvent = m => {
   const w = workers.get(m.id);
   if (!w) return;
-  if (m.type === 'message') fire(w, new MessageEvent('message', { data: unpackValue(m.data) }));
+  if (m.type === 'message') deliver(w, unwire(m.data));
   else fire(w, new ErrorEvent('error', { message: m.message, cancelable: true }));
 };
 // This global is a worker's.
@@ -115,21 +115,24 @@ K.enterWorker = o => {
   Object.defineProperty(G, 'origin', { value: o.origin, configurable: true });
   if (!/^https?:/.test(url)) K.base = o.origin;
   expose('name', name);
-  expose('postMessage', v => $.post('workerSays', JSON.stringify({ data: packValue(v) })));
-  expose('close', () => $.post('close', '{}'));
+  expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")) })); });
+  expose('close', () => { K.workerClosing = true; $.post('close', '{}'); });
   expose('importScripts', (...list) => {
     const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
       const bad = () => fail('NetworkError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`);
       let r;
-      if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) { const b = blobs.get(url); r = b && { status: 200, body: b._d }; } else r = K.ask('load', { kind: 'worker', url });
+      if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) r = blobResponse(url, 'GET'); else r = K.ask('load', { kind: 'worker', url });
       if (!r || r.error || r.status >= 300) bad();
-      $.run(r.url ? r.body : unutf8(r.body));
+      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body);
     }
   });
 };
-K.workerMessage = data => fire(G, new MessageEvent('message', { data: unpackValue(data) }));
-K.workerRun = ({ text, module }) => {
-  if (!module) { try { $.run(text); } catch (e) { report(e); } return; }
-  (async () => { try { const m = inlineModule(text); await loadGraph(m); await runModule(m); } catch (f) { report(f && f.e ? f.e : f); } })();
+// What arrives before the script has run waits for it.
+let unheard = [];
+K.workerMessage = data => { if (unheard) unheard.push(data); else if (!K.workerClosing) deliver(G, unwire(data)); };
+const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
+K.workerRun = async ({ text, module }) => {
+  try { if (module) { const m = inlineModule(text); await loadGraph(m); await runModule(m); } else $.run(text); } catch (f) { report(f && f.e ? f.e : f); }
+  listening();
 };

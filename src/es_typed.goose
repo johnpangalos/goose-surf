@@ -1,6 +1,7 @@
 // Array buffers and their views. An OC_BUFFER's bytes are a region of
-// es.bytes (a = start, b = length). An OC_HOST object is an integer-indexed
-// view: a = element kind, b = buffer object, c = byte offset, d = length.
+// es.bytes (a = start, b = length, c = the most it may grow to or -1, d = BF_
+// flags). An OC_HOST object is an integer-indexed view: a = element kind, b =
+// buffer object, c = byte offset, d = length, or -1 when it follows its buffer.
 // The classes themselves are in web/1-typed.js.
 import es_vm;
 import binary;
@@ -17,6 +18,27 @@ const TK_U8C: i64 = 8;
 const TK_I64: i64 = 9;
 const TK_U64: i64 = 10;
 
+const BF_DETACHED: i64 = 1;
+const BF_SHARED: i64 = 2;
+const BF_KEEP: i64 = 4;      // may not be detached
+
+fn buffer_flags(es: const Es&, o: i64) -> i64 { return max(0, es.objs[o].d); }
+// Elements a view has now.
+fn typed_len(es: const Es&, o: i64) -> i64 {
+    let x = es.objs[o];
+    let n = es.objs[x.b].b;
+    if (buffer_flags(es, x.b) & BF_DETACHED) != 0 { return 0; }
+    if x.d < 0 { if x.c > n { return 0; } return (n - x.c) / typed_size(x.a); }
+    if x.c + x.d * typed_size(x.a) > n { return 0; }
+    return x.d;
+}
+// Is all of it outside of its buffer?
+fn typed_lost(es: const Es&, o: i64) -> bool {
+    let x = es.objs[o];
+    if (buffer_flags(es, x.b) & BF_DETACHED) != 0 { return true; }
+    if x.d < 0 { return x.c > es.objs[x.b].b; }
+    return x.c + x.d * typed_size(x.a) > es.objs[x.b].b;
+}
 fn typed_size(k: i64) -> i64 {
     if k == TK_U16 || k == TK_I16 { return 2; }
     if k == TK_U32 || k == TK_I32 || k == TK_F32 { return 4; }
@@ -89,14 +111,14 @@ fn typed_at(es: const Es&, o: i64, i: i64) -> i64 {
 }
 // Element i of a view, undefined when out of range.
 fn typed_get(es: Es&, o: i64, i: i64) -> Val {
-    if i < 0 || i >= es.objs[o].d { return v_undef(); }
+    if i < 0 || i >= typed_len(es, o) { return v_undef(); }
     let kd = es.objs[o].a;
     let at = typed_at(es, o, i);
     if kd == TK_I64 || kd == TK_U64 { return big_of_u64(es, bytes_load(es, at, 8, true), kd == TK_I64); }
     return v_num(bytes_read(es, at, kd, true));
 }
 fn typed_put(es: Es&, o: i64, i: i64, x: f64) {
-    if i < 0 || i >= es.objs[o].d { return; }
+    if i < 0 || i >= typed_len(es, o) { return; }
     let at = typed_at(es, o, i);
     let k = es.objs[o].a;
     bytes_write(es, at, k, x, true);
@@ -125,7 +147,7 @@ recursive fn to_bigint(es: Es&, v: Val) -> i64, bool {
 // Property hooks of views: value, handled?, no exception?
 fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key_is_sym(key) { return v_undef(), false, true; }
-    if key == A_LENGTH { return v_int(es.objs[o].d), true, true; }
+    if key == A_LENGTH { return v_int(typed_len(es, o)), true, true; }
     let i = str_index(es, key);
     if i < 0 { return v_undef(), false, true; }
     return typed_get(es, o, i), true, true;
@@ -137,7 +159,7 @@ recursive fn host_set(es: Es&, o: i64, key: i64, v: Val, receiver: Val) -> bool,
     if es.objs[o].a >= TK_I64 {
         let b, ok = to_bigint(es, v);
         if !ok { return true, false; }
-        if i < es.objs[o].d { let u = big_to_u64(es, b); bytes_store(es, typed_at(es, o, i), u, true); }
+        if i < typed_len(es, o) { let u = big_to_u64(es, b); bytes_store(es, typed_at(es, o, i), u, true); }
         return true, true;
     }
     let n, ok = to_number(es, v);
@@ -148,10 +170,10 @@ recursive fn host_set(es: Es&, o: i64, key: i64, v: Val, receiver: Val) -> bool,
 fn host_has_own(es: Es&, o: i64, key: i64) -> bool {
     if key_is_sym(key) { return false; }
     let i = str_index(es, key);
-    return i >= 0 && i < es.objs[o].d;
+    return i >= 0 && i < typed_len(es, o);
 }
 fn host_own_keys(es: Es&, o: i64) {
-    for i in es.objs[o].d { let k = index_atom(es, i); es.ktmp.push(k); }
+    for i in typed_len(es, o) { let k = index_atom(es, i); es.ktmp.push(k); }
 }
 
 fn buffer_new(es: Es&, n: i64, proto: i64) -> i64 {
@@ -165,25 +187,6 @@ fn buffer_copy(es: Es&, from: i64, to: i64, n: i64) {
     if from < to { for i in n { es.bytes[to + n - 1 - i] = es.bytes[from + n - 1 - i]; } }
     else { for i in n { es.bytes[to + i] = es.bytes[from + i]; } }
 }
-// Copies of buffers and views, for structuredClone.
-fn buffer_clone(es: Es&, o: i64) -> i64 {
-    let x = es.objs[o];
-    let c = buffer_new(es, x.b, x.proto);
-    let to = es.objs[c].a;
-    buffer_copy(es, x.a, to, x.b);
-    return c;
-}
-fn typed_clone(es: Es&, o: i64) -> i64 {
-    let x = es.objs[o];
-    let b = buffer_clone(es, x.b);
-    let c = obj_new(es, x.proto, OC_HOST);
-    es.objs[c].a = x.a;
-    es.objs[c].b = b;
-    es.objs[c].c = x.c;
-    es.objs[c].d = x.d;
-    return c;
-}
-
 // Primitives for web/1-typed.js, which checks every argument.
 recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
@@ -212,8 +215,11 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         let x = es.objs[a0.r];
         if a1.n == 0.0 { return v_int(x.a), true; }
         if a1.n == 1.0 { return v_obj(x.b), true; }
-        if a1.n == 2.0 { return v_int(x.c), true; }
-        return v_int(x.d), true;
+        if a1.n == 2.0 { if typed_lost(es, a0.r) { return v_int(0), true; } return v_int(x.c), true; }
+        if a1.n == 4.0 { return v_bool(x.d < 0), true; }
+        if a1.n == 6.0 { return v_bool(x.d < 0), true; }
+        if a1.n == 5.0 { return v_bool(typed_lost(es, a0.r)), true; }
+        return v_int(typed_len(es, a0.r)), true;
     }
     if id == 1468 { // bytesCopy(from, at, to, at, n)
         buffer_copy(es, es.objs[a0.r].a + (a1.n as! i64), es.objs[a2.r].a + (a3.n as! i64), a4.n as! i64);
@@ -244,6 +250,47 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         let u0 = es.units.len;
         for i in (a2.n as! i64) { es.units.push(es.bytes[st + i] as u16); }
         return v_str(str_from_tail(es, u0)), true;
+    }
+    if id == 1500 { // bufferInfo(buffer, 0 detached | 1 shared | 2 the most it may hold, or -1 | 3 kept)
+        let fl = buffer_flags(es, a0.r);
+        if a1.n == 0.0 { return v_bool((fl & BF_DETACHED) != 0), true; }
+        if a1.n == 1.0 { return v_bool((fl & BF_SHARED) != 0), true; }
+        if a1.n == 3.0 { return v_bool((fl & BF_KEEP) != 0), true; }
+        return v_int(es.objs[a0.r].c), true;
+    }
+    if id == 1505 { // classOf(object): what kind of object the engine takes it for
+        if a0.k != VK_OBJ { return v_int(-1), true; }
+        return v_int(es.objs[a0.r].cls), true;
+    }
+    if id == 1501 { // bufferMark(buffer, the most it may hold, flags): the buffer is made that long first
+        es.objs[a0.r].c = a1.n as! i64;
+        es.objs[a0.r].d = a2.n as! i64;
+        return a0, true;
+    }
+    if id == 1502 { // bufferResize(buffer, n)
+        let was = es.objs[a0.r].b;
+        let now = a1.n as! i64;
+        let at = es.objs[a0.r].a;
+        for i in now..was { es.bytes[at + i] = 0; }
+        es.objs[a0.r].b = now;
+        return v_undef(), true;
+    }
+    if id == 1503 { // detach(buffer)
+        let fl = buffer_flags(es, a0.r);
+        es.objs[a0.r].d = fl | BF_DETACHED;
+        es.objs[a0.r].b = 0;
+        return v_undef(), true;
+    }
+    if id == 1504 { // move(buffer, proto): another buffer with its bytes; it loses them
+        let x = es.objs[a0.r];
+        let o = obj_new(es, a1.r, OC_BUFFER);
+        es.objs[o].a = x.a;
+        es.objs[o].b = x.b;
+        es.objs[o].c = x.c;
+        es.objs[o].d = x.d;
+        es.objs[a0.r].d = max(0, x.d) | BF_DETACHED;
+        es.objs[a0.r].b = 0;
+        return v_obj(o), true;
     }
     if id == 1472 { // unlatin1(string, buffer): the string's units into the buffer
         let s = es.strs[a0.r];

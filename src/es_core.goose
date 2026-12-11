@@ -392,7 +392,7 @@ root struct Es {
     // scratch stacks used with marks across re-entrant calls
     ktmp: i64[>..] = [],
     set_failed: bool = false,
-    clone_memo: i64[>..] = [],
+    in_jobs: bool = false,  // a microtask checkpoint is under way
     ba: i64[>..] = [],        // BigInt limbs, see es_bigint
     bb: i64[>..] = [],
     bc: i64[>..] = [],

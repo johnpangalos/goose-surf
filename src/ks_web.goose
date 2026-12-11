@@ -65,6 +65,13 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "bytesSet", 1470);
     web_fn(es, o, "latin1", 1471);
     web_fn(es, o, "unlatin1", 1472);
+    web_fn(es, o, "bufferInfo", 1500);
+    web_fn(es, o, "bufferMark", 1501);
+    web_fn(es, o, "bufferResize", 1502);
+    web_fn(es, o, "detach", 1503);
+    web_fn(es, o, "move", 1504);
+    web_fn(es, o, "classOf", 1505);
+    web_fn(es, o, "checkpoint", 1506);
 }
 fn module_value(es: Es&, t: i64) -> i64 {
     let out = array_new(es);
@@ -205,12 +212,17 @@ recursive fn web_str(es: Es&, v: Val) -> i64 {
 }
 
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
-    if id >= 1490 { return native_page(es, id, f, this, ab, argc); }
+    if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
-    if id >= 1464 && id <= 1472 { return native_bytes(es, id, ab, argc); }
+    if (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
+    if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
+        for i in es.fp { if es.frames[i].tmpl >= es.quiet_tmpls { return v_undef(), true; } }
+        run_microtasks(es);
+        return v_undef(), true;
+    }
     if id == 1474 { // decodeImage(bytes, image to write over): [image, width, height] or null
         let t = web_str(es, a0);
         let s = es.strs[t];

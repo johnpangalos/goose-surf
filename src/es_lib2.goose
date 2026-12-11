@@ -455,6 +455,26 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return v_int(locale_compare(es, s, t)), true;
         },
         438 => { return v_str(s), true; },
+        445 => {
+            var lone = false;
+            let u0 = es.units.len;
+            var i: i64 = 0;
+            while i < len {
+                let c = unit_at(es, s, i);
+                var u = c;
+                if c >= 0xD800 && c < 0xE000 {
+                    if c < 0xDC00 && i + 1 < len && unit_at(es, s, i + 1) >= 0xDC00 && unit_at(es, s, i + 1) < 0xE000 {
+                        es.units.push(c as! u16);
+                        i += 1;
+                        u = unit_at(es, s, i);
+                    } else { u = 0xFFFD; lone = true; }
+                }
+                es.units.push(u as! u16);
+                i += 1;
+            }
+            if !lone { es.units.resize(u0); return v_str(s), true; }
+            return v_str(str_from_tail(es, u0)), true;
+        },
         444 => {
             var i: i64 = 0;
             while i < len {
@@ -1529,7 +1549,6 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             }
             return v_undef(), true;
         },
-        715 => { return structured_clone_top(es, a0); },
         716 => {
             let s, ok = to_string(es, a0);
             if !ok { return v_undef(), false; }
@@ -1595,73 +1614,6 @@ fn utf8_complete(b: const u8[:]) -> bool {
     var need: i64 = 1;
     if c >= 0xF0 { need = 4; } else if c >= 0xE0 { need = 3; } else if c >= 0xC0 { need = 2; }
     return b.len >= need;
-}
-
-// Memo of (source, copy) object pairs lives on es.clone_memo so cycles and
-// shared references survive.
-recursive fn structured_clone_top(es: Es&, v: Val) -> Val, bool {
-    let mark = es.clone_memo.len;
-    let r, ok = structured_clone(es, v, mark, 0);
-    es.clone_memo.resize(mark);
-    return r, ok;
-}
-recursive fn structured_clone(es: Es&, v: Val, mark: i64, depth: i64) -> Val, bool {
-    if v.k != VK_OBJ { return v, true; }
-    if depth > 1000 { throw_range(es, "Maximum call stack size exceeded"); return v_undef(), false; }
-    var m = mark;
-    while m < es.clone_memo.len {
-        if es.clone_memo[m] == v.r { return v_obj(es.clone_memo[m + 1]), true; }
-        m += 2;
-    }
-    let cls = es.objs[v.r].cls;
-    if es.objs[v.r].callable { es.exc = make_error(es, P_ERROR, "function could not be cloned"); return v_undef(), false; }
-    var out: i64 = -1;
-    if cls == OC_ARRAY { out = array_new(es); }
-    else if cls == OC_DATE { out = obj_new(es, P_DATE, OC_DATE); es.objs[out].pv = es.objs[v.r].pv; }
-    else if cls == OC_MAP { out = obj_new(es, P_MAP, OC_MAP); es.objs[out].a = map_new_tab(es); }
-    else if cls == OC_SET { out = obj_new(es, P_SET, OC_SET); es.objs[out].a = map_new_tab(es); }
-    else if cls == OC_BUFFER { out = buffer_clone(es, v.r); }
-    else if cls == OC_HOST { out = typed_clone(es, v.r); }
-    else { out = plain_obj(es); }
-    es.clone_memo.push(v.r);
-    es.clone_memo.push(out);
-    if cls == OC_DATE || cls == OC_BUFFER || cls == OC_HOST { return v_obj(out), true; }
-    if cls == OC_MAP || cls == OC_SET {
-        var e = es.maptabs[es.objs[v.r].a].first;
-        while e >= 0 {
-            if es.mapents[e].live {
-                let ck, ok1 = structured_clone(es, es.mapents[e].key, mark, depth + 1);
-                if !ok1 { return v_undef(), false; }
-                let cv, ok2 = structured_clone(es, es.mapents[e].v, mark, depth + 1);
-                if !ok2 { return v_undef(), false; }
-                map_put(es, es.objs[out].a, ck, cv);
-            }
-            e = es.mapents[e].next;
-        }
-        return v_obj(out), true;
-    }
-    if cls == OC_ARRAY {
-        for i in es.objs[v.r].el_len {
-            let e = el_get(es, v.r, i);
-            let c, ok = structured_clone(es, e, mark, depth + 1);
-            if !ok { return v_undef(), false; }
-            el_push(es, out, c);
-        }
-        return v_obj(out), true;
-    }
-    let kmark = es.ktmp.len;
-    own_keys(es, v.r, true, false, true);
-    let kend = es.ktmp.len;
-    for kix in kmark..kend {
-        let k = es.ktmp[kix];
-        let e, ok = get(es, v, k);
-        if !ok { return v_undef(), false; }
-        let c, ok2 = structured_clone(es, e, mark, depth + 1);
-        if !ok2 { return v_undef(), false; }
-        add_prop(es, out, k, c, PF_DEFAULT);
-    }
-    es.ktmp.resize(kmark);
-    return v_obj(out), true;
 }
 
 // ---------------------------------------------------------------------------

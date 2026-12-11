@@ -7,7 +7,9 @@ K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query
 class Window extends EventTarget {}
 tag(Window, 'Window');
 Object.setPrototypeOf(G, Window.prototype);
-onHandlers(Window.prototype, [...ON, 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pageshow', 'message', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange', 'orientationchange']);
+const WINDOW_EVENTS = ['afterprint', 'beforeprint', 'hashchange', 'popstate', 'beforeunload', 'unload', 'pagehide', 'pageshow', 'message', 'messageerror', 'storage', 'unhandledrejection', 'rejectionhandled', 'online', 'offline', 'languagechange'];
+onHandlers(Window.prototype, [...ON, ...WINDOW_EVENTS, 'orientationchange']);
+onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 const document = $.document();
 expose('document', document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
@@ -25,7 +27,7 @@ expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
 Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object.defineProperty(G.visualViewport, 'height', { get: () => vp()[1] });
-class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { G.fetch(u, { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
+class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return true; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { return 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } get serviceWorker() { return undefined; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
 tag(Navigator, 'Navigator');
 expose('navigator', Object.create(Navigator.prototype)); expose('clientInformation', G.navigator);
 class PerformanceEntry {
@@ -90,12 +92,25 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo) {
 });
 const raf = new Map();
 let rafSeq = 0;
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) try { f(t); } catch (e) { report(e); } }, 16); } return id; });
+expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(() => { K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); const t = K.now(); K.frame(); for (const [, f] of l) { try { f(t); } catch (e) { report(e); } $.checkpoint(); } }, 16); } return id; });
 expose('cancelAnimationFrame', id => { raf.delete(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
 expose('reportError', e => report(e));
-expose('postMessage', (d, o) => { setTimeout(() => fire(G, new MessageEvent('message', { data: structuredClone(d), origin: G.location.origin, source: G })), 0); });
+// What postMessage of a window was asked: [origin, objects to move].
+const postArgs = (args, what) => {
+  need(1, args, "'postMessage' on 'Window'");
+  let target = '/', transfer = [];
+  const [, o, list] = args;
+  if (args.length >= 3 || (o !== undefined && o !== null && typeof o !== 'object' && typeof o !== 'function')) { target = usv(str(o)); transfer = transferList(list); }
+  else if (o !== undefined && o !== null) { if (o.targetOrigin !== undefined) target = usv(str(o.targetOrigin)); transfer = transferList(o.transfer); }
+  if (target !== '*' && target !== '/') { try { target = new URL(target).origin; } catch { fail('SyntaxError', `Failed to execute 'postMessage' on 'Window': Invalid target origin '${target}' in a call to 'postMessage'.`); } }
+  return [target === '/' ? G.location.origin : target, transfer];
+};
+expose('postMessage', function postMessage(message, options) {
+  const [target, transfer] = postArgs(arguments), record = serialize(message, transfer), origin = G.location.origin;
+  setTimeout(() => { if (target === '*' || target === G.location.origin) deliver(G, record, { origin, source: G }); }, 0);
+});
 expose('alert', m => { $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)));
@@ -110,7 +125,7 @@ const otherWindow = (id, url) => {
   Object.defineProperties(w, {
     location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
-    postMessage: { value(data, o) { const target = typeof o === 'string' ? o : (o && o.targetOrigin) || '/'; tell('message', { data: packValue(data), origin: G.location.origin, targetOrigin: target === '/' ? G.location.origin : target }); } },
+    postMessage: { value(message, options) { const [target, transfer] = postArgs(arguments); tell('message', { data: wire(serialize(message, transfer, "'postMessage' on 'Window'")), origin: G.location.origin, targetOrigin: target }); } },
   });
   for (const n of ['window', 'self', 'frames', 'parent', 'top']) Object.defineProperty(w, n, { value: w, configurable: true });
   return w;
@@ -120,7 +135,7 @@ const windows = new Map();
 const windowFor = (id, url) => { if (!windows.has(id)) windows.set(id, otherWindow(id, url)); return windows.get(id); };
 K.windowEvent = m => {
   if (m.type === 'closed') { if (m.from) K.gone.add(m.from); }
-  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === G.location.origin)) fire(G, new MessageEvent('message', { data: unpackValue(m.data), origin: m.origin, source: m.from ? windowFor(m.from, '') : null }));
+  else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === G.location.origin)) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowFor(m.from, '') : null });
 };
 let windowSeq = 0;
 const named = new Map();
@@ -407,7 +422,7 @@ const sourceAllows = (src, u) => {
   const [, scheme, host, port, path] = m;
   if (scheme && u.protocol !== lc(scheme) + ':' && !(scheme === 'http' && u.protocol === 'https:')) return false;
   if (host !== '*' && (host.startsWith('*.') ? !u.hostname.endsWith(lc(host.slice(1))) : u.hostname !== lc(host))) return false;
-  if (port !== '*' && (port || '') !== u.port && !(port && !u.port && SPECIAL[u.protocol] === port)) return false;
+  if (port !== '*' && (port || '') !== u.port && !(port && !u.port && String(SPECIAL[u.protocol.slice(0, -1)]) === port)) return false;
   return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
 };
 // Does every policy let the element load the URL, or with no URL its own text?

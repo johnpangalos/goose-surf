@@ -553,7 +553,7 @@ recursive fn set_index(es: Es&, base: Val, n: f64, v: Val) -> bool {
         if es.objs[o].cls == OC_ARRAY && es.objs[o].extensible && es.objs[o].pv.k != 2 {
             let i = n as! i64;
             if i <= es.objs[o].el_len + 1000000 { el_set(es, o, i, v); return true; }
-        } else if es.objs[o].cls == OC_HOST {
+        } else if es.objs[o].cls == OC_HOST && es.objs[o].a < TK_I64 {
             let x, ok = to_number(es, v);
             if ok { typed_put(es, o, n as! i64, x); }
             return ok;
@@ -1062,12 +1062,12 @@ recursive fn gen_resume(es: Es&, sid: i64, mode: i64, v: Val) -> i64 {
         if mode == 0 { push(es, v); }
         else if mode == 1 {
             es.exc = v;
-            es.frames[fi].pc = -1; // signal throw at resume
+            es.frames[fi].pc = -1 - es.frames[fi].pc; // signal throw at resume
         } else {
             // return: unwind through finally blocks only
             es.susp[sid].ret = v;
             es.exc = Val { k: VK_RETSIG, r: sid, n: 0.0 };
-            es.frames[fi].pc = -1;
+            es.frames[fi].pc = -1 - es.frames[fi].pc;
         }
     }
     var st = run(es, fi);
@@ -1253,12 +1253,15 @@ var A_RESOLVE_KEY: i64 = -1;
 var A_REJECT_KEY: i64 = -1;
 
 recursive fn run_microtasks(es: Es&) {
+    if es.in_jobs { return; }
+    es.in_jobs = true;
     while es.job_head < es.jobs.len {
         let j = es.jobs[es.job_head];
         es.job_head += 1;
         run_job(es, j);
         if es.job_head == es.jobs.len { es.jobs.clear(); es.job_head = 0; }
     }
+    es.in_jobs = false;
 }
 
 // Await: suspend the current async frame (top) on value v.
@@ -1288,7 +1291,7 @@ recursive fn async_resume(es: Es&, sid: i64, v: Val, ok: bool) {
     es.susp[sid].state = GEN_RUNNING;
     let fi = es.fp - 1;
     es.frames[fi].gen = sid;
-    if ok { push(es, v); } else { es.exc = v; es.frames[fi].pc = -1; }
+    if ok { push(es, v); } else { es.exc = v; es.frames[fi].pc = -1 - es.frames[fi].pc; }
     let st = run(es, fi);
     let pr = es.susp[sid].promise;
     if st == 0 {
@@ -1366,7 +1369,7 @@ recursive fn async_gen_resume_await(es: Es&, sid: i64, v: Val, ok: bool) {
     es.susp[sid].state = GEN_RUNNING;
     let fi = es.fp - 1;
     es.frames[fi].gen = sid;
-    if ok { push(es, v); } else { es.exc = v; es.frames[fi].pc = -1; }
+    if ok { push(es, v); } else { es.exc = v; es.frames[fi].pc = -1 - es.frames[fi].pc; }
     var st = run(es, fi);
     st = finish_return(es, sid, st);
     if st != 2 && st != 3 { es.susp[sid].state = GEN_DONE; }
@@ -1847,9 +1850,9 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
     var pc = es.frames[fi].pc;
     var env = es.frames[fi].env;
     var code_base = es.tmpls[es.frames[fi].tmpl].code_start;
-    if pc == -1 {
+    if pc < 0 {
         // resumed with throw
-        pc = code_base;
+        pc = -1 - pc;
         es.frames[fi].pc = pc;
         if !unwind(es, floor) { return 1; }
         fi = es.fp - 1; pc = es.frames[fi].pc; env = es.frames[fi].env; code_base = es.tmpls[es.frames[fi].tmpl].code_start;
@@ -2656,6 +2659,27 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 es.frames[fi].pc = pc;
                 if it.k != VK_UNDEF { ok = iter_close(es, it); }
             },
+            OP_LOOP_CATCH => { pc += 1; },
+            OP_CLOSE_THROW => {
+                let e = pop(es);
+                let nx = pop(es);
+                let it = pop(es);
+                es.frames[fi].pc = pc;
+                let closed = it.k == VK_UNDEF || iter_close(es, it);
+                if closed || e.k != VK_RETSIG { es.exc = e; }
+                ok = false;
+            },
+            OP_ASYNC_CLOSE => {
+                let nx = pop(es);
+                let it = pop(es);
+                es.frames[fi].pc = pc;
+                let m, ok1 = get(es, it, A_RETURN);
+                if !ok1 { ok = false; }
+                else if is_callable(es, m) {
+                    let r, ok2 = call0(es, m, it);
+                    if ok2 { push(es, r); } else { ok = false; }
+                } else { push(es, v_undef()); }
+            },
             OP_FOR_IN => {
                 let v = pop(es);
                 es.frames[fi].pc = pc;
@@ -2901,6 +2925,8 @@ fn unwind(es: Es&, floor: i64) -> bool {
         if h.frame < floor { break; }
         es.hp -= 1;
         if h.is_catch && es.exc.k == VK_RETSIG { continue; }
+        // a loop's handler is for its body, not for its iterator
+        if es.code[h.pc] == OP_LOOP_CATCH && es.frames[h.frame].pc <= es.tmpls[es.frames[h.frame].tmpl].code_start + es.code[h.pc + 1] { continue; }
         es.fp = h.frame + 1;
         es.sp = h.sp;
         es.frames[h.frame].pc = h.pc;

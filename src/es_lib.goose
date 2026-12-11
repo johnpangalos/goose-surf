@@ -298,6 +298,7 @@ fn es_init(es: Es&) {
     def_fn(es, P_STRING, "toLocaleLowerCase", 421, 0);
     def_fn(es, P_STRING, "toLocaleUpperCase", 422, 0);
     def_fn(es, P_STRING, "isWellFormed", 444, 0);
+    def_fn(es, P_STRING, "toWellFormed", 445, 0);
     put_prop(es, P_STRING, atom(es, "trimLeft"), get_from(es, P_STRING, atom(es, "trimStart"), v_undef()), PF_HIDDEN);
     put_prop(es, P_STRING, atom(es, "trimRight"), get_from(es, P_STRING, atom(es, "trimEnd"), v_undef()), PF_HIDDEN);
 
@@ -420,7 +421,6 @@ fn es_init(es: Es&) {
     def_fn(es, g, "clearTimeout", 712, 1);
     def_fn(es, g, "setInterval", 713, 2);
     def_fn(es, g, "clearInterval", 714, 1);
-    def_fn(es, g, "structuredClone", 715, 1);
     def_fn(es, g, "atob", 716, 1);
     def_fn(es, g, "btoa", 717, 1);
     def_fn(es, g, "eval", 718, 1);
@@ -495,7 +495,7 @@ fn error_subclass(es: Es&, name: const u8[:], id: i64, parent: i64) -> i64 {
 
 recursive fn len_of(es: Es&, o: Val) -> i64, bool {
     if o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY { return es.objs[o.r].el_len, true; }
-    if o.k == VK_OBJ && es.objs[o.r].cls == OC_HOST { return es.objs[o.r].d, true; }
+    if o.k == VK_OBJ && es.objs[o.r].cls == OC_HOST { return typed_len(es, o.r), true; }
     let lv, ok = get(es, o, A_LENGTH);
     if !ok { return 0, false; }
     let n, ok2 = to_number(es, lv);
