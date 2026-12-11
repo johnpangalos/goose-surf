@@ -557,3 +557,10 @@ implicit rows, auto-fit versus auto-fill, and item alignment. Nine fixtures
 match exact rectangles; one fractional case matches each edge within
 1/64 CSS pixel because the engines round fractional boundaries differently.
 This is not full Grid conformance and does not start the network host.
+
+`node test-engine-svg.mjs <playwright-package> <chrome-headless-shell>`
+compares SVG viewport rectangles and every RGB screenshot pixel on nine
+local fixtures. Covers intrinsic sizing from `viewBox`, definite dimensions
+from CSS or an attribute, translated origins, meet/stretch/slice behavior,
+and column- and row-derived sizing in Grid. The fixtures are axis-aligned
+rectangles at device scale 1, not general SVG conformance or a network test.
