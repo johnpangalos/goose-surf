@@ -49,6 +49,8 @@ K.reveal = (n, o) => {
     const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
     const dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
     if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
+    // Nearest stops at the first scrollport even if alignment is already satisfied.
+    if (o.container === 'nearest') break;
   }
 };
 

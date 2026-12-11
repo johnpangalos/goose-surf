@@ -72,6 +72,29 @@ const viewportPadding = `(() => {
   return top;
 })()`;
 
+// Two scrollports with ample room in both axes; pin the outside fixture
+// to the viewport so the comparison isolates element scroll offsets.
+const nestedScroll = (container, overflow, near) => `(() => {
+  const box=document.createElement('div');
+  box.style.cssText='position:fixed;left:0;top:0;width:90px;height:60px;overflow:hidden';
+  box.innerHTML='<div style="width:430px;height:410px;padding:110px"><div style="width:110px;height:80px;overflow:${overflow}"><div style="width:220px;height:210px;padding:${near ? 0 : 90}px"><div style="width:15px;height:10px"></div></div></div></div>';
+  document.body.appendChild(box);
+  const inner=box.firstElementChild.firstElementChild, t=inner.firstElementChild.firstElementChild;
+  const opts={block:'start',inline:'start'};
+  if (${JSON.stringify(container)}!==null) opts.container=${JSON.stringify(container)};
+  t.scrollIntoView(opts);
+  const pos=[box.scrollLeft,box.scrollTop,inner.scrollLeft,inner.scrollTop];
+  box.remove();
+  return pos;
+})()`;
+const nestedCases = [
+  ['nearest','hidden',false,[0,0,90,90]],
+  ['all','hidden',false,[110,110,90,90]],
+  [null,'hidden',false,[110,110,90,90]],
+  ['nearest','hidden',true,[0,0,0,0]],
+  ['nearest','clip',false,[200,200,0,0]],
+];
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -219,6 +242,8 @@ try{
   for (const [block,inline,padding,position] of paddingCases)
     assert.deepEqual(await eval_(paddingCase(block,inline,padding)),position,padding+' '+block);
   assert.equal(await eval_(viewportPadding),38,'Viewport scroll padding plus target margin');
+  for (const [container,overflow,near,offsets] of nestedCases)
+    assert.deepEqual(await eval_(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -270,6 +295,8 @@ if (packageDir || chromePath) {
     for (const [block,inline,padding,position] of paddingCases)
       assert.deepEqual(await page.evaluate(paddingCase(block,inline,padding)),position,padding+' '+block);
     assert.equal(await page.evaluate(viewportPadding),38,'Viewport scroll padding plus target margin');
+    for (const [container,overflow,near,offsets] of nestedCases)
+      assert.deepEqual(await page.evaluate(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest scroll and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
