@@ -45,12 +45,13 @@ K.reveal = (n, o) => {
 
 // ------------------------------------------------------------------ focus
 K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden'; if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null; return ['button', 'select', 'textarea', 'iframe', 'summary'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false'); };
-const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && $.attr(n, 'inert') === null && (K.naturallyFocusable(n) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && $.rects(n).length > 0 && $.style(n, 'visibility') === 'visible';
+const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && $.rects(n).length > 0 && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
 K.focus = (n, o) => {
   const old = $.focus();
+  if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
   if (n && !focusable(n)) return;
   if (old === n) return;
   if (old) {
@@ -68,7 +69,7 @@ K.focus = (n, o) => {
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
-const focusOrder = () => { const all = $.query(document, '*', true).filter(n => focusable(n) && !(parseInt($.attr(n, 'tabindex')) < 0)); const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; }; return all.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]); };
+const focusOrder = () => { const all = $.query(document, '*', true).filter(n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0)); const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; }; return all.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]); };
 
 // ------------------------------------------------------- click activation
 const activationTarget = n => {
@@ -111,10 +112,11 @@ K.click = (target, ev, trusted) => {
       return true;
     }
     case 'input': case 'button':
-      if (t === 'submit' || t === 'image') { const f = formOf(a); if (f && $.connected(f)) K.requestSubmit(f, a); }
-      else if (t === 'reset') { const f = formOf(a); if (f) f.reset(); }
-      else if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
-      else if ($.name(a) === 'button' && $.attr(a, 'popovertarget')) { const p = document.getElementById($.attr(a, 'popovertarget')); if (p) { if (p.hasAttribute('popover-open')) p.hidePopover(); else p.showPopover(); } }
+      if ($.name(a) === 'button' && $.attr(a, 'commandfor') !== null && !(formOf(a) && lc($.attr(a, 'type') || '') !== 'button')) { K.buttonWorks(a, target); return true; }
+      if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a); return true; }
+      if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
+      if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
+      if ($.attr(a, 'popovertarget') !== null) K.buttonWorks(a, target);
       return true;
     case 'label': {
       const c = a.control;
@@ -125,7 +127,7 @@ K.click = (target, ev, trusted) => {
       K.click(c, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: ev.detail, ...FORWARDED.reduce((o, k) => ({ ...o, [k]: ev[k] }), {}) }), trusted);
       return true;
     }
-    case 'summary': { const d = $.parent(a); if (d && $.name(d) === 'details' && $.kids(d, true).find(c => $.name(c) === 'summary') === a) { d.open = !d.open; fire(d, new Event('toggle')); } return true; }
+    case 'summary': { const d = $.parent(a); if (d && $.name(d) === 'details' && $.kids(d, true).find(c => $.name(c) === 'summary') === a) { d.open = !d.open; } return true; }
   }
   return true;
 };
@@ -175,7 +177,7 @@ K.submitForm = (form, btn) => {
   let encoding = outEncoding();
   const accept = $.attr(form, 'accept-charset');
   if (accept !== null) { encoding = 'UTF-8'; for (const l of accept.split(/[\t\n\f\r ]+/)) { const e = l && encodingNamed(l); if (e) { encoding = e.startsWith('UTF-16') || e === 'replacement' ? 'UTF-8' : e; break; } } }
-  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) d.close(btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value') ?? undefined) : undefined); return; }
+  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) closeDialog(d, btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value')) : null, null); return; }
   const list = K.formEntries(form, btn, encoding);
   if (list === null || !$.connected(form)) return;
   const u = resolveURL(at('action', '') || K.url);
@@ -349,7 +351,7 @@ const defaultKey = p => {
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
   if (k === 'Tab') { const l = focusOrder(); if (!l.length) return; const i = l.indexOf(n); const next = p.modifiers & 8 ? (i <= 0 ? l.length - 1 : i - 1) : i + 1 >= l.length ? 0 : i + 1; K.focus(l[next]); if (isEditable(l[next])) caret(l[next], 0, l[next].value.length); return; }
   if (n && (k === 'Backspace' || k === 'Delete')) { deleteText(n, k === 'Backspace', !!(p.modifiers & 2)); return; }
-  if (k === 'Escape') { const d = $.query(document, 'dialog[open]', true).pop(); if (d && fireSimple(d, 'cancel', false, true)) d.close(); return; }
+  if (k === 'Escape') { K.escape(); return; }
   if (n && $.name(n) === 'select' && MOVE[k]) {
     const os = $.query(n, 'option', true).filter(o => !$.disabled(o)), cur = os.indexOf(selectedOptions(n)[0]);
     const to = k === 'Home' ? 0 : k === 'End' ? os.length - 1 : k === 'ArrowDown' || k === 'ArrowRight' ? Math.min(os.length - 1, cur + 1) : Math.max(0, cur - 1);
@@ -557,6 +559,7 @@ K.mouse = p => {
     const n = p.clickCount || 1;
     downAt = { t, x: p.x, y: p.y };
     quiet = !fire(t, pointer('pointerdown', p));
+    lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
     if (ok) {
       let f = t;
@@ -572,7 +575,7 @@ K.mouse = p => {
     if (dragging) { dragEnd(p); K.mx = p.x; K.my = p.y; return; }
     const n = p.clickCount === undefined ? 1 : p.clickCount;
     selecting = null;
-    fire(t, pointer('pointerup', p)); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    fire(t, pointer('pointerup', p)); lightUp(t, p); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
     quiet = false;
     const d = downAt;
     downAt = null;
@@ -601,9 +604,9 @@ K.mouse = p => {
 K.touch = p => {
   const pt = p.touchPoints && p.touchPoints[0];
   const mk = (t, q) => ({ identifier: 0, target: t, clientX: q.x, clientY: q.y, pageX: q.x + G.scrollX, pageY: q.y + G.scrollY, screenX: q.x, screenY: q.y, radiusX: 1, radiusY: 1, force: 1 });
-  if (p.type === 'touchStart' && pt) { const t = K.hitTest(pt.x, pt.y) || document.documentElement; K.touching = { t, x: pt.x, y: pt.y, moved: false }; const c = [mk(t, pt)]; fire(t, pointer('pointerdown', { ...pt, buttons: 1 }, { pointerType: 'touch' })); fire(t, new TouchEvent('touchstart', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
+  if (p.type === 'touchStart' && pt) { const t = K.hitTest(pt.x, pt.y) || document.documentElement; K.touching = { t, x: pt.x, y: pt.y, moved: false }; const c = [mk(t, pt)]; fire(t, pointer('pointerdown', { ...pt, buttons: 1 }, { pointerType: 'touch' })); lightDown(t, pt); fire(t, new TouchEvent('touchstart', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
   else if (p.type === 'touchMove' && pt && K.touching) { K.touching.moved = true; K.touching.x = pt.x; K.touching.y = pt.y; const c = [mk(K.touching.t, pt)]; fire(K.touching.t, new TouchEvent('touchmove', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
-  else if (K.touching) { const q = K.touching; K.touching = null; const c = [mk(q.t, q)]; fire(q.t, pointer('pointerup', q, { pointerType: 'touch' })); const ok = fire(q.t, new TouchEvent(p.type === 'touchCancel' ? 'touchcancel' : 'touchend', { bubbles: true, cancelable: true, composed: true, changedTouches: c })); if (ok && p.type === 'touchEnd' && !q.moved) { const b = { x: q.x, y: q.y, button: 'left', clickCount: 1 }; K.mouse({ ...b, type: 'mouseMoved' }); K.mouse({ ...b, type: 'mousePressed', buttons: 1 }); K.mouse({ ...b, type: 'mouseReleased' }); } }
+  else if (K.touching) { const q = K.touching; K.touching = null; const c = [mk(q.t, q)]; fire(q.t, pointer('pointerup', q, { pointerType: 'touch' })); lightUp(q.t, q); const ok = fire(q.t, new TouchEvent(p.type === 'touchCancel' ? 'touchcancel' : 'touchend', { bubbles: true, cancelable: true, composed: true, changedTouches: c })); if (ok && p.type === 'touchEnd' && !q.moved) { const b = { x: q.x, y: q.y, button: 'left', clickCount: 1 }; K.mouse({ ...b, type: 'mouseMoved' }); K.mouse({ ...b, type: 'mousePressed', buttons: 1 }); K.mouse({ ...b, type: 'mouseReleased' }); } }
 };
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };

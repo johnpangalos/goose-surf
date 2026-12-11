@@ -534,6 +534,11 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if flip && (al == W_FLEX_END || al == W_FLEX_START || al == W_STRETCH) { return at, size, align_share(al, !back, own); }
     return at, size, align_share(al, back, own);
 }
+// Is a style's height that of what is inside, however tall the place is?
+fn fits_height(es: Es&, st: i64) -> bool {
+    let k = s_kw(es, st, X_HEIGHT);
+    return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT;
+}
 recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
     var x0 = 0.0;
     var y0 = 0.0;
@@ -596,7 +601,7 @@ recursive fn place_abs(es: Es&, c: i64, ox: f64, oy: f64, cb0: i64, aclip: i64, 
     var h = height_prop(es, c, X_HEIGHT, ch);
     let auto_h = h < 0.0;
     if !auto_h { h = clamp_h(es, c, h, ch); }
-    else if !ta && !ba && x.kind != BX_REPL && x.kind != BX_TABLE && a_fills && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
+    else if !ta && !ba && x.kind != BX_REPL && x.kind != BX_TABLE && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - x.mt - x.mb, ch); }
     if auto_w && !la && !ra && x.kind != BX_REPL && x.kind != BX_TABLE && j_fills { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
         let k = aspect_of(es, c);
@@ -699,13 +704,14 @@ fn has_effects(es: const Es&, st: i64) -> bool {
 fn is_layered(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_BR { return false; }
+    if x.top > 0 { return true; }
     if positioned(es, b) || holds_fixed(es, b) || has_effects(es, x.st) { return true; }
     if x.parent >= 0 && (es.boxes[x.parent].kind == BX_FLEX || es.boxes[x.parent].kind == BX_GRID) { return sv(es, x.st, X_Z_INDEX).k == CV_NUM; }
     return false;
 }
 fn is_context(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
-    if sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
+    if x.top > 0 || sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
     let p = s_kw(es, x.st, X_POSITION);
     return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || has_effects(es, x.st);
 }
@@ -714,7 +720,9 @@ recursive fn layer_collect(es: Es&, b: i64) {
     while c >= 0 {
         if is_layered(es, c) {
             let sc = is_context(es, c);
-            es.zl.push(ZEnt { z: s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0), box: c, sc: sc });
+            var z = s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0);
+            if es.boxes[c].top > 0 { z = 1.0e15 + es.boxes[c].top as! f64; }
+            es.zl.push(ZEnt { z: z, box: c, sc: sc });
             if !sc { layer_collect(es, c); }
         } else { layer_collect(es, c); }
         c = es.boxes[c].next;
@@ -834,6 +842,30 @@ fn display_list(es: Es&) {
     for i in es.boxes.len { let st = es.boxes[i].st; if st >= 0 && s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { es.any_blend = true; } }
     if es.root_box >= 0 { paint_context(es, es.root_box, true); }
 }
+// Is box b of something inert, or outside of the dialog that is modal?
+fn inert_at(es: Es&, b: i64) -> bool {
+    let name = atom(es, "inert");
+    var modal: i64 = -1;
+    for t in es.tops { if (es.nodes[t].state & 512) != 0 { modal = t; } }
+    var i = b;
+    while i >= 0 {
+        let n = es.boxes[i].node;
+        if n >= 0 && n == modal { return false; }
+        if n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 && attr_has(es, n, name) { return true; }
+        // what is in the top layer has its box elsewhere
+        if es.boxes[i].top > 0 && n >= 0 {
+            var c = es.nodes[n].parent;
+            while c >= 0 {
+                if c == modal { return false; }
+                if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && attr_has(es, c, name) { return true; }
+                if es.nodes[c].kind == NK_ELEMENT || es.nodes[c].parent >= 0 { c = es.nodes[c].parent; } else { c = es.nodes[c].host; }
+            }
+            break;
+        }
+        i = es.boxes[i].parent;
+    }
+    return modal >= 0 && es.nodes[modal].box >= 0;
+}
 fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
     display_list(es);
     var x = vx + es.doc_sx;
@@ -878,6 +910,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
         if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
         var n = q.node;
         var p = q.parent;
+        if inert_at(es, b) { continue; }
         while (n < 0 || es.nodes[n].kind != NK_ELEMENT) && p >= 0 {
             if n >= 0 && is_text(es.nodes[n].kind) {
                 // a text node: its flat-tree parent element
@@ -1189,7 +1222,15 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
         let s = es.strs[d.data];
         var start = true;
-        for i in s.len {
+        var from: i64 = 0;
+        var till = s.len;
+        if es.inner_sel {
+            let at = dict_or(es.sel_at, n, -1);
+            if at < 0 { return; }
+            from = max(0, es.sel_lo[at]);
+            till = min(till, es.sel_hi[at]);
+        }
+        for i in from..till {
             let c = es.units[s.start + i] as i64;
             if !keep && is_css_space(c) {
                 start = true;
@@ -1216,6 +1257,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         let disp = s_kw(es, kst, X_DISPLAY);
         if disp == W_NONE { return; }
         if d.ns == 0 {
+            if d.name == A_BR && es.inner_sel { t.nl += 1; t.space = false; return; }
             if d.name == A_BR { inner_flush(es, t); es.units.push(10); t.space = false; t.any = true; return; }
             if d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS { return; }
             if d.name == A_P { brk = 2; }
@@ -1647,6 +1689,15 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_obj(o), true;
     }
     if id == 1454 { return v_bool(scroll_set(es, n, a1.n, a2.n)), true; }
+    if id == 1573 { // selectedText(): what of this is selected, as it reads
+        style_now(es);
+        let u0 = es.units.len;
+        var t = InnerT {};
+        es.inner_sel = true;
+        inner_walk(es, n, -1, t);
+        es.inner_sel = false;
+        return v_str(str_from_tail(es, u0)), true;
+    }
     if id == 1458 { return v_str(inner_text(es, n)), true; }
     if id == 1461 {
         let mark = es.rect_out.len;

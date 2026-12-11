@@ -2,7 +2,7 @@
 import ks_css;
 
 // Which elements have any, and how they're read.
-const HINT_TAGS = "img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 frameset:20";
+const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 frameset:20";
 
 fn hint_kind(es: Es&, nm: i64) -> i64 {
     if es.hint_tags.count == 0 {
@@ -189,15 +189,18 @@ fn hint_img_border(es: Es&, n: i64) {
 }
 fn hints_of(es: Es&, n: i64) {
     let k = hint_kind(es, es.nodes[n].name);
-    if k == 0 || (es.nodes[n].attr < 0 && k != 11 && k != 13 && k != 14 && k != 12) { return; }
+    if k == 0 || (es.nodes[n].attr < 0 && !es.doc_quirks && k != 11 && k != 13 && k != 14 && k != 12) { return; }
     es.hbuf.clear();
     if k == 1 { hint_replaced(es, n); hint_img_border(es, n); }
     else if k == 2 {
         hint_replaced(es, n);
         if at(es, n, "frameborder") >= 0 && (says(es, at(es, n, "frameborder"), "0") || says(es, at(es, n, "frameborder"), "no")) { say(es, "border-width:0;"); }
     }
-    else if k == 3 { if says(es, at(es, n, "type"), "image") { hint_replaced(es, n); hint_img_border(es, n); } }
+    else if k == 91 { if es.doc_quirks { say(es, "margin-block-end:1em;"); } }
+    else if k == 92 { if es.doc_quirks { say(es, "box-sizing:border-box;"); } }
+    else if k == 3 { if es.doc_quirks { say(es, "box-sizing:border-box;"); } if says(es, at(es, n, "type"), "image") { hint_replaced(es, n); hint_img_border(es, n); } }
     else if k == 10 {
+        if es.doc_quirks { say(es, "white-space:initial;line-height:initial;font-size:initial;font-weight:initial;font-style:initial;font-variant:initial;text-align:start;"); }
         hint_size(es, n, "width", "width", true);
         hint_size(es, n, "height", "height", true);
         hint_size(es, n, "cellspacing", "border-spacing", false);

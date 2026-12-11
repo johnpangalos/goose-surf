@@ -267,6 +267,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setValue", 1432);
     web_fn(es, o, "state", 1433);
     web_fn(es, o, "setState", 1434);
+    web_fn(es, o, "top", 1572);
+    web_fn(es, o, "selectedText", 1573);
     web_fn(es, o, "focus", 1435);
     web_fn(es, o, "hover", 1436);
     web_fn(es, o, "document", 1437);
@@ -664,6 +666,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if es.srcs[k].url >= 0 { el_push(es, l, v_str(es.srcs[k].url)); } else { el_push(es, l, v_str(A_EMPTY)); }
         el_push(es, l, v_int(line)); el_push(es, l, v_int(col));
         return v_obj(l), true;
+    }
+    if id == 1572 { // top(node, on): puts an element on top of the top layer, or takes it out
+        let n = node_of(es, a0);
+        var w: i64 = 0;
+        for i in es.tops.len { let t = es.tops[i]; if t != n { es.tops[w] = t; w += 1; } }
+        es.tops.resize(w);
+        if truthy(es, a1) { es.tops.push(n); }
+        dom_touch(es);
+        return v_undef(), true;
     }
     if id == 1571 { es.no_timers = true; for i in es.timers.len { es.timers[i].live = false; } return v_undef(), true; }
     if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through

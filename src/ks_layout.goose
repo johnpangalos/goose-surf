@@ -71,9 +71,11 @@ fn layout_pass(es: Es&) {
     es.doc_w = es.vw;
     es.doc_h = es.vh;
     if h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
+    es.tops_shown.clear();
     build_node(es, h, -1, es.nodes[h].style);
     let r = es.nodes[h].box;
     if r < 0 { return; }
+    if es.tops.len > 0 { build_tops(es, r); }
     es.root_box = r;
     box_edges(es, r, es.vw);
     let bw = block_width(es, r, es.vw);
@@ -99,6 +101,34 @@ fn layout_pass(es: Es&) {
 }
 
 // ---------------------------------------------------------------- box tree
+// The top layer's elements, each above a backdrop of its own, under the root.
+fn build_tops(es: Es&, r: i64) {
+    var again = true;
+    while again {
+        again = false;
+        for i in es.tops.len {
+            let n = es.tops[i];
+            let st = dict_or(es.tops_shown, n, -1);
+            if st < 0 { continue; }
+            es.tops_shown.insert(n, -1);
+            again = true;
+            let s = es.nodes[n].style;
+            let bs = style_pseudo(es, s, n, atom(es, "backdrop"), true);
+            if s_kw(es, bs, X_DISPLAY) != W_NONE {
+                let b = box_new(es, r, n, bs, BX_BLOCK);
+                box_kind(es, b, bs, s_kw(es, bs, X_DISPLAY));
+                es.boxes[b].top = i * 2 + 1;
+                if es.boxes[b].out < 3 { es.boxes[b].out = 4; }
+            }
+            build_box(es, n, r, st);
+            let b = es.nodes[n].box;
+            if b >= 0 && es.boxes[b].node == n {
+                es.boxes[b].top = i * 2 + 2;
+                if es.boxes[b].out < 3 { es.boxes[b].out = 3; }
+            }
+        }
+    }
+}
 fn box_new(es: Es&, parent: i64, node: i64, st: i64, kind: i64) -> i64 {
     let id = es.boxes.len;
     es.boxes.push(LBox { node: node, st: st, kind: kind, parent: parent });
@@ -176,6 +206,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_INLINE_BLOCK { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
+    else if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { if line_clamp(es, st) == 0 { k = BX_FLEX; } inl = d == W_INLINE_WEBKIT_BOX; }
     else if d == W_GRID { k = BX_GRID; }
     else if d == W_INLINE_GRID { k = BX_GRID; inl = true; }
     else if d == W_TABLE { k = BX_TABLE; }
@@ -200,6 +231,7 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     if d.kind != NK_ELEMENT || d.style < 0 { return; }
     let disp = s_kw(es, d.style, X_DISPLAY);
     if disp == W_NONE { return; }
+    for t in es.tops { if t == c { es.tops_shown.insert(c, pst); return; } }
     let mark = es.cnt_mark;
     cnt_enter(es, c, d.style, false);
     // what counts inside of no box of its own counts beside it
@@ -338,6 +370,10 @@ fn box_fixup(es: Es&, b: i64) {
         return;
     }
     if k == BX_BLOCK { box_fixup_block(es, b); return; }
+    if k == BX_FLEX && !es.boxes[b].anon {
+        let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
+        if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { wrap_parts(es, b); wrap_runs(es, b, 0); return; }
+    }
     if k == BX_FLEX || k == BX_GRID { wrap_runs(es, b, 1); order_children(es, b); return; }
     if k == BX_TABLE || k == BX_GROUP || k == BX_ROW { wrap_table(es, b, k); }
 }
@@ -904,7 +940,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let o = s_kw(es, x.st, X_OVERFLOW_Y);
     if o != W_VISIBLE && o != W_CLIP || s_kw(es, x.st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, x.st, X_DISPLAY);
-    if d == W_FLOW_ROOT || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, x.st) != 0 { return true; }
+    if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, x.st) != 0 { return true; }
     let v = sv(es, x.st, X_CONTAIN);
     return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "content"));
 }
@@ -957,7 +993,10 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let x0 = es.boxes[b];
     if bfc && x0.lw == bw && x0.lh == bh && x0.lc == cbh { if x0.pct { es.pct_miss += 1; } return; }
     let misses = es.pct_miss;
+    let cl = es.clamp;
+    if bfc { es.clamp = -1; }
     lay_new(es, b, bw, bh, cbh, bfc);
+    if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
 }
 recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
@@ -1007,12 +1046,16 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let ih = es.ih;
     es.ih = ch;
     var content = 0.0;
+    var lines: i64 = 0;
+    if x0.kind == BX_BLOCK && !x0.anon { lines = line_clamp(es, x0.st); }
+    if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
     if x0.kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
+    if lines > 0 && es.clamp_over && es.clamp_box >= 0 { content = clamp_lines(es, b); }
     if sizeless(es, b) & 2 != 0 { content = 0.0; }
     // a marker beside nothing still has its line
     if content == 0.0 && x0.marker >= 0 && x0.kind == BX_BLOCK { content = line_height(es, x0.st); }
@@ -1406,6 +1449,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var p = mark;
     var first = true;
     while p < end {
+        if es.clamp == 0 { es.clamp_over = true; }
+        let lf = es.frags.len;
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
         var align = s_kw(es, st, X_TEXT_ALIGN);
@@ -1554,8 +1599,12 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = y0 + base; }
             es.boxes[b].b1 = y0 + base;
         }
-        if ellipsis && lw > r - l + 0.5 { cut_line(es, b, x0 + r, face, fs); }
+        if ellipsis && lw > r - l + 0.5 { let _c = cut_line(es, lf, es.frags.len, x0 + r, face, fs); }
         y += a + d;
+        if es.clamp > 0 && !blank {
+            es.clamp -= 1;
+            if es.clamp == 0 { es.clamp_box = b; es.clamp_f0 = lf; es.clamp_f1 = es.frags.len; es.clamp_x = x0 + r; es.clamp_y = y0 + y; }
+        }
         first = false;
         p = e;
     }
@@ -1587,11 +1636,11 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     }
 }
 // Drop what overflows `edge` on the current line and end it with an ellipsis.
-fn cut_line(es: Es&, b: i64, edge: f64, face: i64, fs: f64) {
+fn cut_line(es: Es&, f0: i64, f1: i64, edge: f64, face: i64, fs: f64) -> bool {
     let ew = char_adv(es, face, 0x2026) * fs;
-    var i = es.boxes[b].f0;
+    var i = f0;
     var done = false;
-    while i < es.frags.len {
+    while i < f1 {
         let f = es.frags[i];
         if f.k == 1 && f.x + f.w > edge - ew {
             if done { es.frags[i].n = 0; i += 1; continue; }
@@ -1607,6 +1656,30 @@ fn cut_line(es: Es&, b: i64, edge: f64, face: i64, fs: f64) {
         }
         i += 1;
     }
+    return done;
+}
+// Ends box b's last line that may be with an ellipsis; the height down to there.
+fn clamp_lines(es: Es&, b: i64) -> f64 {
+    let c = es.clamp_box;
+    let st = es.boxes[c].st;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    if !cut_line(es, es.clamp_f0, es.clamp_f1, es.clamp_x, face, fs) {
+        var last: i64 = -1;
+        for i in es.clamp_f0..es.clamp_f1 { if es.frags[i].k == 1 && es.frags[i].n > 0 { last = i; } }
+        if last >= 0 {
+            let f = es.frags[last];
+            let at = es.ltext.len;
+            for k in f.n { let u = es.ltext[f.s + k]; es.ltext.push(u); }
+            es.ltext.push(0x2026 as u16);
+            es.frags[last].s = at;
+            es.frags[last].n = f.n + 1;
+        }
+    }
+    var y = es.clamp_y;
+    var p = c;
+    while p >= 0 && p != b { y += es.boxes[p].y; p = es.boxes[p].parent; }
+    return max(0.0, y - es.boxes[b].bt - es.boxes[b].pt);
 }
 fn next_float_edge(es: const Es&, y: f64) -> f64 {
     var ny = y;
@@ -1810,6 +1883,8 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
     if !x.anon {
         grow = s_num(es, st, X_FLEX_GROW, 0.0);
         shrink = s_num(es, st, X_FLEX_SHRINK, 1.0);
+        let bd = s_kw(es, es.boxes[b].st, X_DISPLAY);
+        if bd == W_WEBKIT_BOX || bd == W_INLINE_WEBKIT_BOX { grow = max(0.0, s_num(es, st, X_BOX_FLEX, 0.0)); shrink = grow; }
         order = s_num(es, st, X_ORDER, 0.0);
         basis_auto = s_auto(es, st, X_FLEX_BASIS);
     }

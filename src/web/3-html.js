@@ -114,7 +114,7 @@ el('HTMLSlotElement', 'slot', 'name', {
 });
 const INSLOT = $.symbol('manual slot');
 el('HTMLDetailsElement', 'details', 'open:b name');
-el('HTMLDialogElement', 'dialog', 'open:b', { returnValue: '', show() { this.open = true; }, showModal() { this.open = true; }, close(v) { if (!this.open) return; this.open = false; if (v !== undefined) this.returnValue = v; queueMicrotask(() => fireSimple(this, 'close')); } });
+el('HTMLDialogElement', 'dialog', 'open:b');
 el('HTMLIFrameElement', 'iframe', 'src:u srcdoc name width height allow loading', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { return false; }, set disabled(v) {} });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { this.toggleAttribute('disabled', !!v); } });
@@ -715,6 +715,7 @@ const showSelection = () => {
       visit(document.documentElement);
     }
   }
+  if (r && list.length) list = list.filter(([x]) => $.kind(x) !== 3 || !(blocked(x) || unselectable($.parent(x))));
   if (!list.length && !shown) return;
   shown = list.length > 0;
   $.selection(null);
@@ -892,7 +893,7 @@ class Selection {
   }
   deleteFromDocument() { const r = selRange0(isSelection(this)); if (r) r.deleteContents(); }
   containsNode(n, part = false) { isSelection(this); need(1, arguments, "'containsNode' on 'Selection'"); rangeNode(n, 'containsNode'); const r = selRange0(this); if (!r || !ours(n)) return false; const q = $.parent(n); if (!q) return n === r.commonAncestorContainer && part; const i = indexOf(n), p = r[R]; const s = cmpPoint(p.sc, p.so, q, i), e = cmpPoint(p.ec, p.eo, q, i + 1); if (part) return cmpPoint(q, i, p.ec, p.eo) < 0 && cmpPoint(q, i + 1, p.sc, p.so) > 0; return s <= 0 && e >= 0; }
-  toString() { const a = $.focus(), r = selRange0(isSelection(this)); if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return a.value.slice(a[SELR].start, a[SELR].end); return r ? r.toString() : ''; }
+  toString() { const a = $.focus(), r = selRange0(isSelection(this)); if (a && a.value !== undefined && a[SELR] && (!r || r.collapsed)) return a.value.slice(a[SELR].start, a[SELR].end); if (!r || r.collapsed) return ''; if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString(); showSelection(); return $.selectedText(document.documentElement); }
 }
 tag(Selection, 'Selection');
 const theSelection = Object.create(Selection.prototype);

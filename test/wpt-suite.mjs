@@ -18,7 +18,7 @@ const flag = name => process.argv.includes(name);
 const sample = +(process.env.SAMPLE ?? 1), lanes = +(process.env.WORKERS ?? 10);
 const expectations = json(join(upstream, 'tests/wpt-expectations.json'));
 const theirs = t => expectations[t]?.expected ?? 'PASS';
-const tests = json(join(upstream, 'tests/wpt-tests.json'))
+const tests = json(process.env.TESTS ?? join(upstream, 'tests/wpt-tests.json'))
   .filter(t => !words.length || words.some(w => (w.startsWith('/') ? t.startsWith(w) : t.includes(w))))
   .filter(t => !flag('--passing') || theirs(t) === 'PASS')
   .filter((t, i) => i % sample === 0);

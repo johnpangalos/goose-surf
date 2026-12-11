@@ -118,7 +118,7 @@ const removeNode = (node, quiet) => {
   const slot = K.shadows ? slotOf(node) : null;
   $.remove(node);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
-  if (wasConnected) K.framesGone();
+  if (wasConnected) { K.framesGone(); K.topGone(); }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
   if (wasConnected && customs.size) {
@@ -774,6 +774,9 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel')) K.link(el);
+    else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }
+    if (n === 'inert' && v !== null) K.inertChanged();
+    if (n === 'popover' && $.ns(el) === 0) K.popoverChanged(el, old, v);
     if (K.shadows) { if (n === 'slot') { const p = $.parent(el), sr = p && $.kind(p) === 1 ? $.shadow(p, false) : null; if (sr) assignSlots(sr); } else if (n === 'name' && t === 'slot') assignSlots($.root(el)); }
     // setting an inline handler's attribute replaces the handler
     if (n[0] === 'o' && n[1] === 'n' && `on${n.slice(2)}` in el) {
@@ -947,7 +950,6 @@ class HTMLElement extends Element {
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0 }), false); }
   focus(opts) { K.focus(this, opts); }
   blur() { if ($.focus() === this) K.focus(null); }
-  showPopover() { this.setAttribute('popover-open', ''); } hidePopover() { this.removeAttribute('popover-open'); }
   attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }
 }
 tag(HTMLElement, 'HTMLElement');
@@ -969,7 +971,7 @@ const reflect = (C, props) => {
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }
 };
-reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint popover autocapitalize');
+reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint autocapitalize');
 for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
   const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
   Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });

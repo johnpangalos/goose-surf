@@ -32,7 +32,7 @@ const PS_ACTIVE: i64 = 9; const PS_LINK: i64 = 10; const PS_NEVER: i64 = 11; con
 const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: i64 = 15; const PS_PLACEHOLDER: i64 = 16;
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
-const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29;
+const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30;
 
 // mode: 1 inside :has(), 2 a single compound, 4 without pseudo-elements.
 struct SelP { pos: i64, end: i64, err: bool = false, mode: i64 = 0 }
@@ -249,7 +249,8 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "indeterminate") { return PS_INDETERMINATE; }
     if str_eq_ascii(es, n, "defined") { return PS_DEFINED; }
     if str_eq_ascii(es, n, "popover-open") { return PS_POPOVER; }
-    if str_eq_ascii(es, n, "open") || str_eq_ascii(es, n, "modal") { return PS_OPEN; }
+    if str_eq_ascii(es, n, "open") { return PS_OPEN; }
+    if str_eq_ascii(es, n, "modal") { return PS_MODAL; }
     if str_eq_ascii(es, n, "default") { return PS_DEFAULT; }
     if str_eq_ascii(es, n, "in-range") { return PS_IN_RANGE; }
     if str_eq_ascii(es, n, "out-of-range") { return PS_OUT_RANGE; }
@@ -823,7 +824,8 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
         PS_TARGET => { let t = dict_or(es.targets, node_realm(es, n), -1); let v = attr_get(es, n, A_ID); return t >= 0 && v >= 0 && str_eq(es, v, t); },
         PS_DEFINED => { return es.nodes[n].ns != 0 || !has_dash(es, nm) || es.protos.contains(nm); },
-        PS_POPOVER => { return attr_has(es, n, atom(es, "popover-open")); },
+        PS_POPOVER => { return (es.nodes[n].state & 256) != 0; },
+        PS_MODAL => { return (es.nodes[n].state & 512) != 0; },
         PS_DEFAULT => { return sel_default(es, n); },
         PS_IN_RANGE => { return sel_range(es, n) == 1; },
         PS_OUT_RANGE => { return sel_range(es, n) == 2; },

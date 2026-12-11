@@ -142,7 +142,7 @@ const MEMBERS = { ports: v => Object.freeze([...v]), view: v => { if (v !== null
 const INTS = new Set(['detail', 'button', 'buttons', 'lineno', 'colno', 'location', 'keyCode', 'charCode', 'which', 'deltaMode', 'loaded', 'total', 'pointerId', 'tiltX', 'tiltY', 'twist']);
 const member = (k, v, was) => (v === undefined ? was : MEMBERS[k] && typeof was !== 'number' ? (k === 'code' ? str(v) : MEMBERS[k](v)) : typeof was === 'boolean' ? !!v : typeof was === 'string' ? str(v) : typeof was === 'number' ? (INTS.has(k) ? (k === 'button' ? (toLong(v) << 16) >> 16 : k === 'buttons' ? toULong(v) & 0xffff : k === 'loaded' || k === 'total' ? Math.trunc(Number(v)) || 0 : toLong(v)) : Number(v)) : v);
 const subEvent = (name, Base, fields, extra) => {
-  const keys = Object.keys(fields).sort();
+  const keys = Object.keys(fields).sort(), aimed = name === 'ToggleEvent' || name === 'CommandEvent';
   const cls = ({ [name]: class extends Base {
     constructor(type, init) {
       if (arguments.length === 0) throw new TypeError(`Failed to construct '${name}': 1 argument required, but only 0 present.`);
@@ -150,6 +150,7 @@ const subEvent = (name, Base, fields, extra) => {
       if (name === 'PromiseRejectionEvent' && (!init || init.promise === undefined)) throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
       const d = this[DATA] || hide(this, DATA, {});
       for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
+      if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
     }
   } })[name];
@@ -204,8 +205,10 @@ const StorageEvent = subEvent('StorageEvent', Event, { key: null, oldValue: null
 subEvent('PageTransitionEvent', Event, { persisted: false });
 const BeforeUnloadEvent = subEvent('BeforeUnloadEvent', Event, {}, { get returnValue() { return this[EV].returns || ''; }, set returnValue(v) { this[EV].returns = str(v); } });
 subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
-subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null });
-subEvent('CommandEvent', Event, { command: '', source: null });
+// The button an event came from, as far in as what hears of it may know.
+const fromButton = { get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } };
+subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton);
+subEvent('CommandEvent', Event, { command: '', source: null }, fromButton);
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
 const DeviceOrientationEvent = subEvent('DeviceOrientationEvent', Event, { alpha: null, beta: null, gamma: null, absolute: false });

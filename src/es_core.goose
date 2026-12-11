@@ -314,6 +314,7 @@ struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: 
 // (inline-level boxes: to the block container of their lines).
 struct LBox {
     node: i64 = -1, st: i64 = -1, kind: i64 = 0,
+    top: i64 = 0,             // its place in the top layer, from 1
     parent: i64 = -1, first: i64 = -1, last: i64 = -1, next: i64 = -1,
     anon: bool = false,       // no style of its own; st supplies inherited values
     inl: bool = false,        // inline-level
@@ -663,6 +664,11 @@ root struct Es {
     dl_ver: i64 = -1,
     // What's selected, to be painted as that: which of a text's or a text
     // control's units, by node.
+    // what is in the top layer, the lowest first; those of it that would show
+    tops: i64[>..] = [], tops_shown: dictionary<i64, i64> = dictionary<i64, i64> {},
+    inner_sel: bool = false,
+    // the lines left before a box is cut short, and the last of those
+    clamp: i64 = -1, clamp_box: i64 = -1, clamp_over: bool = false, clamp_f0: i64 = 0, clamp_f1: i64 = 0, clamp_x: f64 = 0.0, clamp_y: f64 = 0.0,
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],

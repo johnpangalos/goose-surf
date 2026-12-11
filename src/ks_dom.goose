@@ -289,7 +289,7 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
     es.nodes[id].ns = src.ns;
     es.nodes[id].data = src.data;
     es.nodes[id].value = src.value;
-    es.nodes[id].state = src.state;
+    es.nodes[id].state = src.state & 255;
     var a = src.attr;
     while a >= 0 {
         attr_set(es, id, es.attrs[a].name, es.attrs[a].val);

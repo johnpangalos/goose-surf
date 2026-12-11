@@ -270,6 +270,7 @@ const logicalNames = p => {
 const compute = (c, p, text) => CSSV.computing(c, () => CSSP.parseLonghand(p, text));
 // The computed value of a longhand that layout doesn't know.
 const kept = (el, p, pe, plain) => {
+  if (p === 'overlay' && (!pe || pe === 'backdrop')) return popShows(el) || isModal(el) ? 'auto' : 'none';
   const d = PROPS.get(p), logical = logicalNames(p).filter(l => physical(l, el, pe) === p), wanted = [];
   for (const l of [p, ...logical]) { wanted.push(l); for (const s of PROPS.get(l).in || []) wanted.push(s); for (const a of aliases(l)) wanted.push(a); }
   for (const l of [p, ...logical]) for (const s of PROPS.get(l).in || []) for (const a of aliases(s)) wanted.push(a);
@@ -355,6 +356,7 @@ const get = (el, name, pe, plain) => {
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
   if (plain && p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;
   if (!(TEXTUAL.has(p) || (raw.includes('%') && MATHY.test(raw)) || (/^grid-template-[cr]/.test(p) && /\(|\d(?!px)[a-z]/.test(raw)) || (COLOURED.test(p) && raw.includes('(') && !/^rgba?\([\d., ]*\)$/.test(raw)) || (plain && p.startsWith('grid-'))) || raw === '') return raw;
   const v = compute(contextOf(el, pe), p, raw);

@@ -130,9 +130,14 @@ fn ua_css(b: u8[>..]&) {
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove silver;padding:.35em .75em .625em;min-width:min-content}\n");
     b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
-    b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:white;color:black}\n");
+    b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]){display:none}\n");
-    b.append("[popover]:not([popover-open]){display:none}\n");
+    b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
+    b.append("::backdrop{display:block;position:fixed;inset:0}\n");
+    b.append("dialog::backdrop{background-color:rgba(0,0,0,.1)}\n");
+    b.append("[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:.25em;overflow:auto;color:canvastext;background-color:canvas}\n");
+    b.append("[popover]:not(:popover-open):not(dialog[open]){display:none}\n");
+    b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
     b.append("option,optgroup{font-weight:normal;display:block}\n");
     b.append("slot{display:contents}\n");
     b.append("ruby,rt{display:inline}\n");
@@ -781,6 +786,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         return;
     }
     if id == X_DISPLAY {
+        if n == 2 || n == 3 {
+            let d = css_display_pair(es, m, n);
+            if d >= 0 { css_push(es, id, cv_kw(d), imp); }
+            return;
+        }
+        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-flex") { css_push(es, id, cv_kw(W_FLEX), imp); return; }
+        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-inline-flex") { css_push(es, id, cv_kw(W_INLINE_FLEX), imp); return; }
         if n > 1 || !css_display_ok(es, t) { return; }
         css_push(es, id, cv_kw(t.s), imp);
         return;
@@ -813,10 +825,35 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     }
     css_push(es, id, css_value(es, es.vt[k], ty), imp);
 }
+// A display of several words: one for the outside, the inside, and list-item.
+fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
+    var out: i64 = -1;
+    var ins: i64 = -1;
+    var item = false;
+    for i in m..m + n {
+        let t = es.vt[i];
+        if t.t != VT_IDENT { return -1; }
+        if (t.s == W_BLOCK || t.s == W_INLINE) && out < 0 { out = t.s; }
+        else if t.s == W_LIST_ITEM && !item { item = true; }
+        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_TABLE || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow")) && ins < 0 { ins = t.s; }
+        else { return -1; }
+    }
+    let flow = ins < 0 || ins == W_FLOW_ROOT || ins != W_FLEX && ins != W_GRID && ins != W_TABLE;
+    if item { if flow && out != W_INLINE { return W_LIST_ITEM; } return -1; }
+    if out == W_INLINE {
+        if ins == W_FLEX { return W_INLINE_FLEX; }
+        if ins == W_GRID { return W_INLINE_GRID; }
+        if ins == W_TABLE { return W_INLINE_TABLE; }
+        if ins == W_FLOW_ROOT { return W_INLINE_BLOCK; }
+        return W_INLINE;
+    }
+    if ins == W_FLEX || ins == W_GRID || ins == W_TABLE || ins == W_FLOW_ROOT { return ins; }
+    return W_BLOCK;
+}
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;
-    return s == W_NONE || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT;
+    return s == W_NONE || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX;
 }
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
@@ -3890,6 +3927,11 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); }
     }
     if es.col_any { style_colors(es, st); }
+    if es.nodes[n].style == st { for t in es.tops { if t == n {
+        let p = s_kw(es, st, X_POSITION);
+        if p != W_ABSOLUTE && p != W_FIXED { es.cvals[at + X_POSITION] = cv_kw(W_ABSOLUTE); }
+        if s_kw(es, st, X_DISPLAY) == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
+    } } }
     let pos = s_kw(es, st, X_POSITION);
     if pos == W_ABSOLUTE || pos == W_FIXED { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); style_blockify(es, st); }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -3898,6 +3940,24 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         let pd = s_kw(es, es.styles[st].parent, X_DISPLAY);
         if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID { style_blockify(es, st); }
     }
+    // the flexible boxes of old, as those of today
+    let disp = s_kw(es, st, X_DISPLAY);
+    if disp == W_WEBKIT_BOX || disp == W_INLINE_WEBKIT_BOX {
+        let bdir = s_kw(es, st, X_BOX_DIRECTION);
+        let back = bdir >= 0 && str_eq_ascii(es, bdir, "reverse");
+        var dir = W_ROW;
+        if box_vertical(es, st) { dir = W_COLUMN; if back { dir = W_COLUMN_REVERSE; } } else if back { dir = W_ROW_REVERSE; }
+        es.cvals[at + X_FLEX_DIRECTION] = cv_kw(dir);
+        es.cvals[at + X_FLEX_WRAP] = cv_kw(W_NOWRAP);
+        let pk = s_kw(es, st, X_BOX_PACK);
+        var how = W_FLEX_START;
+        if pk == W_END { how = W_FLEX_END; } else if pk == W_CENTER { how = W_CENTER; } else if pk == W_JUSTIFY { how = W_SPACE_BETWEEN; }
+        es.cvals[at + X_JUSTIFY_CONTENT] = cv_kw(how);
+        let al = s_kw(es, st, X_BOX_ALIGN);
+        how = W_STRETCH;
+        if al == W_START { how = W_FLEX_START; } else if al == W_END { how = W_FLEX_END; } else if al == W_CENTER || al == W_BASELINE { how = al; }
+        es.cvals[at + X_ALIGN_ITEMS] = cv_kw(how);
+    }
     // visible next to a scrolling axis computes to auto
     let ox = s_kw(es, st, X_OVERFLOW_X);
     let oy = s_kw(es, st, X_OVERFLOW_Y);
@@ -3905,12 +3965,20 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     if oy == W_VISIBLE && ox != W_VISIBLE && ox != W_CLIP { es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_AUTO); }
     let _n = n;
 }
+fn box_vertical(es: const Es&, st: i64) -> bool { let o = s_kw(es, st, X_BOX_ORIENT); return o >= 0 && (str_eq_ascii(es, o, "vertical") || str_eq_ascii(es, o, "block-axis")); }
+// How many lines a box is cut to, or none.
+fn line_clamp(es: Es&, st: i64) -> i64 {
+    let d = s_kw(es, st, X_DISPLAY);
+    if d != W_WEBKIT_BOX && d != W_INLINE_WEBKIT_BOX || !box_vertical(es, st) { return 0; }
+    return s_num(es, st, X_LINE_CLAMP, 0.0) as! i64;
+}
 fn style_blockify(es: Es&, st: i64) {
     let d = s_kw(es, st, X_DISPLAY);
     var to = d;
     if d == W_INLINE || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION { to = W_BLOCK; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }
     else if d == W_INLINE_GRID { to = W_GRID; }
+    else if d == W_INLINE_WEBKIT_BOX { to = W_WEBKIT_BOX; }
     else if d == W_INLINE_TABLE { to = W_TABLE; }
     if to != d { es.cvals[st * NX + X_DISPLAY] = cv_kw(to); }
 }
