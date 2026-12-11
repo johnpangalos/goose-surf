@@ -408,7 +408,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                     else { es.units.push(upper_unit(c) as! u16); }
                 }
             }
-            return v_str(str_from_tail(es, st)), true;
+            return v_str(js_text(es, str_from_tail(es, st))), true;
         },
         423 => { return v_str(str_trim(es, s, true, true)), true; },
         424 => { return v_str(str_trim(es, s, true, false)), true; },
@@ -427,7 +427,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if id == 433 { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
             for k in need { es.units.push(es.units[es.strs[fill].start + (k % fl)]); }
             if id == 432 { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
-            return v_str(str_from_tail(es, st)), true;
+            return v_str(js_text(es, str_from_tail(es, st))), true;
         },
         434 => {
             let n, ok2 = to_number(es, a0);
@@ -437,7 +437,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if cnt * len > 200000000 { throw_range(es, "Invalid string length"); return v_undef(), false; }
             let st = es.units.len;
             for k in cnt { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
-            return v_str(str_from_tail(es, st)), true;
+            return v_str(js_text(es, str_from_tail(es, st))), true;
         },
         435 => {
             let mark = es.ktmp.len;
@@ -1075,7 +1075,12 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
     var out: u16[>..] = [];
     while p.pos < p.len {
         let c = unit_at(es, p.s, p.pos);
-        if c == 34 { p.pos += 1; return str_new_units(es, out[..]), true; }
+        if c == 34 {
+            p.pos += 1;
+            let id = str_new_units(es, out[..]);
+            if es.gc_host { js_text(es, id); }
+            return id, true;
+        }
         if c < 32 { json_err(es, p); return A_EMPTY, false; }
         if c == 92 {
             p.pos += 1;
@@ -1316,7 +1321,7 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Va
     if ok && wrote {
         let st = es.units.len;
         for i in jo..es.jout.len { es.units.push(es.jout[i]); }
-        res = v_str(str_from_tail(es, st));
+        res = v_str(js_text(es, str_from_tail(es, st)));
     }
     es.jout.resize(jo);
     es.jind.resize(ji);

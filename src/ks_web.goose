@@ -559,6 +559,9 @@ fn try_append(es: Es&, parent: i64, child: i64) -> bool {
     return true;
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    if es.gc_text_size > 0 {
+        for i in argc { text_escape(es, es.stack[ab+i]); }
+    }
     let a0 = arg(es, ab, argc, 0);
     if es.realms.len > 1 && about_document(id) {
         // the document of the node asked about, if it is in one

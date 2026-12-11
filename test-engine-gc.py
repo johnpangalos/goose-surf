@@ -121,3 +121,33 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print(f'240,000 cyclic objects in {elapsed*1000:.1f} ms, RSS (KiB) every ten batches: {samples}')
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'heap continued growing after warmup'
+    # Slices alias backing storage. Preserve both ends of a string that
+    # spans discarded blocks as well as native DOM and iterator references.
+    exchange(page, t='cdp', id=150, method='Runtime.evaluate', params={'expression':"""
+      (() => {
+        const node = document.createElement('span');
+        node.textContent = '反'.repeat(3072);
+        const data = 'αβ'.repeat(10000);
+        const keep = [data.slice(17, 66), data.slice(-48)];
+        const it = 'Ω'.repeat(10000)[Symbol.iterator]();
+        window.kept = () => [node.textContent.length, node.textContent[512],
+                             keep[0], keep[1], it.next().value];
+      })()
+    """})
+    text_rss = []
+    for i in range(40):
+        result = exchange(page, t='cdp', id=i+151, method='Runtime.evaluate',
+                          params={'expression':'''(() => {
+                            let n=0;
+                            for (let j=0; j<32; j++) n += String(j).repeat(10000).length;
+                            return n;
+                          })()''', 'returnByValue':True})
+        assert result['value'] == 540000, result
+        if i % 10 == 9:
+            text_rss.append(rss_kib(page))
+    kept = exchange(page, t='cdp', id=200, method='Runtime.evaluate',
+                    params={'expression':'kept()', 'returnByValue':True})
+    assert kept['value'] == [3072, '反', 'βα'*24+'β', 'αβ'*24, 'Ω'], kept
+    print('21.6 million temporary UTF-16 units, RSS (KiB) every ten batches', text_rss)
+    if len(sys.argv) == 1:
+        assert max(text_rss) - min(text_rss) < 8 * 1024, 'temporary text kept growing'

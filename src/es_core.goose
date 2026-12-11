@@ -112,6 +112,7 @@ struct Str {
     len: i64,
     hash: u64 = 0,
     hashed: bool = false,
+    managed: bool = false,
     atom: i64 = -1,     // interned twin, -1 unknown
     index: i64 = -2,    // array index value, -1 none, -2 unknown
     chain: i64 = -1,    // next atom with the same hash bucket
@@ -494,6 +495,8 @@ root struct Es {
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
     gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
+    gc_strings: bool[>..] = [], gc_text_floor: i64 = 0, gc_text_size: i64 = 0,
+    gc_host: bool = false,
     gc_env: i64[>..] = [],
     gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
@@ -1141,6 +1144,25 @@ fn str_hash(es: Es&, id: i64) -> u64 {
     return h;
 }
 
+// Only opt in freshly allocated JS results. Native records can store raw
+// string IDs outside the VM graph, so native strings stay unmanaged.
+fn js_text(es: Es&, id: i64) -> i64 {
+    let len = es.strs[id].len;
+    if len >= 512 && !es.strs[id].managed {
+        es.strs[id].managed = true;
+        es.gc_text_size += len;
+    }
+    return id;
+}
+fn text_escape(es: Es&, v: Val) {
+    if es.gc_text_size == 0 { return; }
+    if v.k == VK_STR { es.strs[v.r].managed = false; }
+    else if v.k == VK_OBJ {
+        // A composite argument can expose any earlier string to the DOM.
+        es.gc_text_floor = es.strs.len;
+        es.gc_text_size = 0;
+    }
+}
 // New string from UTF-16 units already appended at es.units[start..].
 fn str_from_tail(es: Es&, start: i64) -> i64 {
     let id = es.strs.len;

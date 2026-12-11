@@ -100,6 +100,7 @@ recursive fn hook2(es: Es&, name: const u8[:], a: Val, b: Val) -> Val, bool { re
 recursive fn hook_call(es: Es&, f: Val, a: Val, b: Val) -> Val, bool {
     if !is_callable(es, f) { return v_undef(), true; }
     let r, ok = call2(es, f, v_undef(), a, b);
+    text_escape(es, r);
     if !ok { let e = es.exc; page_error(es, e); return v_undef(), false; }
     return r, true;
 }

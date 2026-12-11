@@ -9,6 +9,8 @@ fn gc_budget(es: Es&) {
 }
 fn gc_init(es: Es&) {
     es.gc_floor = es.objs.len;
+    es.gc_text_floor = es.strs.len;
+    es.gc_text_size = 0;
     gc_budget(es);
 }
 fn gc_mark(es: Es&, id: i64) {
@@ -17,8 +19,70 @@ fn gc_mark(es: Es&, id: i64) {
         es.gc_work.push(id);
     }
 }
+// Character ranges can overlap (substring, concatenation). Mark backing
+// blocks, not individual string lengths. Only discard whole blocks entirely
+// covered by a managed string. Keep metadata IDs and all untracked ranges.
+const TEXT_BLOCK: i64 = 128;
+fn gc_keep_text(es: Es&, id: i64) {
+    if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
+}
+fn gc_text(es: Es&) {
+    if es.gc_text_size == 0 { return; }
+    for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
+    for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
+    for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
+    for i in es.nodes.len {
+        let node = es.nodes[i];
+        gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
+    }
+    for i in es.attrs.len { gc_keep_text(es, es.attrs[i].val); }
+    es.gc_index.resize(0);
+    es.gc_index.resize(es.units.len / TEXT_BLOCK + 1, 0);
+    for id in es.gc_text_floor..es.strs.len {
+        if !es.gc_strings[id] { continue; }
+        let s = es.strs[id];
+        for b in ((s.start + TEXT_BLOCK - 1) / TEXT_BLOCK)..((s.start + s.len) / TEXT_BLOCK) {
+            es.gc_index[b] = -1;
+        }
+    }
+    // A surviving slice may share a block with many discarded strings.
+    for id in es.strs.len {
+        let s = es.strs[id];
+        if es.gc_strings[id] || s.len == 0 { continue; }
+        for b in (s.start / TEXT_BLOCK)..((s.start + s.len - 1) / TEXT_BLOCK + 1) {
+            es.gc_index[b] = 0;
+        }
+    }
+    var n: i64 = 0;
+    for b in es.gc_index.len {
+        if es.gc_index[b] < 0 { continue; }
+        es.gc_index[b] = n;
+        let start = b * TEXT_BLOCK;
+        let len = min(TEXT_BLOCK, es.units.len - start);
+        if n != start { for i in len { es.units[n+i] = es.units[start+i]; } }
+        n += len;
+    }
+    if n < es.units.len {
+        for id in es.strs.len {
+            let s = es.strs[id];
+            if es.gc_strings[id] { es.strs[id] = Str { start: 0, len: 0 }; }
+            else {
+                var start: i64 = 0;
+                if s.len > 0 { start = es.gc_index[s.start / TEXT_BLOCK] + s.start % TEXT_BLOCK; }
+                if start != s.start { es.strs[id].start = start; }
+                if s.room >= 0 { es.strs[id].room = -1; }
+            }
+        }
+        es.rooms.resize(0);
+        es.units.resize(n);
+    }
+    // Surviving strings may later cross a native boundary. Promote them.
+    es.gc_text_floor = es.strs.len;
+    es.gc_text_size = 0;
+}
 fn gc_val(es: Es&, v: Val) {
     if v.k == VK_OBJ { gc_mark(es, v.r); }
+    if v.k == VK_STR { gc_keep_text(es, v.r); }
 }
 // Environments and closures form a graph. Visiting every lexical value as
 // a root would pin the entire graph even after the last closure dies.
@@ -87,12 +151,25 @@ fn gc_trace(es: Es&) {
     es.gc_live.resize(es.objs.len, false);
     es.gc_env.resize(0);
     es.gc_env.resize(es.envs.len, -1);
+    es.gc_strings.resize(0);
+    if es.gc_text_size > 0 {
+        es.gc_strings.resize(es.strs.len, false);
+        for id in es.gc_text_floor..es.strs.len {
+            let s = es.strs[id];
+            es.gc_strings[id] = s.managed && s.atom != id;
+        }
+    }
     gc_roots(es);
     while es.gc_work.len > 0 {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
         if o.cls == OC_FUNC { gc_scope(es, o.b); }
+        // Only these untagged fields hold string IDs. Other classes
+        // use the same words for unrelated object or template indices.
+        if o.cls == OC_REGEXP { gc_keep_text(es, o.a); }
+        if o.cls == OC_ITER && o.a == ITK_STRING { gc_keep_text(es, o.b); }
+        if o.cls == OC_ITER && o.a == ITK_REGEXP { gc_keep_text(es, o.c); }
         gc_mark(es, o.proto); gc_val(es, o.pv);
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
@@ -102,7 +179,7 @@ fn gc_trace(es: Es&) {
         var p = o.first;
         while p >= 0 {
             let item = es.props[p];
-            gc_val(es, item.v);
+            gc_val(es, item.v); gc_keep_text(es, item.key);
             if item.access > 0 {
                 let pair = es.accessors[item.access];
                 gc_mark(es, pair.getter); gc_mark(es, pair.setter);
@@ -212,7 +289,7 @@ fn gc_sweep(es: Es&) {
 }
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
-    if used < es.gc_next { return; }
+    if used < es.gc_next && es.gc_text_size < 1048576 { return; }
     // A single large initial load often accounts for the entire lifetime
     // of a page. Wait for another allocation burst before paying to compact
     // that working set. Never defer twice, even on a very busy page.
@@ -224,6 +301,7 @@ fn gc_idle(es: Es&) {
     es.gc_started = true;
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_insts.len > 0 { return; }
     gc_trace(es);
+    gc_text(es);
     gc_scopes(es);
     gc_sweep(es);
     gc_budget(es);
