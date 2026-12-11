@@ -19,13 +19,6 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
 }
 fn is_commit(line: const u8[:]) -> bool { return bytes_start(line, "{\"t\":\"commit\""); }
 
-recursive fn parse_line(es: Es&, line: const u8[:]) -> Val {
-    let s = str_new(es, line);
-    var p = JsonP { s: s, pos: 0, len: es.strs[s].len };
-    let v, ok = json_value(es, p, 0);
-    if !ok { return v_undef(); }
-    return v;
-}
 fn host_clock(es: Es&) { clock_tick(es); }
 fn clock_tick(es: Es&) { es.now_ms = (floor((time_ns() as f64) / 1000000.0) - es.wall_ms) as! i64; }
 

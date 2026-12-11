@@ -149,9 +149,23 @@ expose('matchMedia', q => new MediaQueryList(str(q)));
 const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { return v === undefined ? true : !!$.supports(str(p), str(v)); }, highlights: new Map() };
 expose('CSS', CSS);
 expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });
-class DOMParser { parseFromString(s, t) { return htmlDocument(str(s)); } }
+class DOMParser {
+  parseFromString(s, t) {
+    need(2, arguments, "'parseFromString' on 'DOMParser'");
+    s = str(s); t = str(t);
+    if (t === 'text/html') return htmlDocument(s);
+    if (!/^(text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(t)) throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${t}' is not a valid enum value of type SupportedType.`);
+    return xmlDocument(s, t);
+  }
+}
 tag(DOMParser, 'DOMParser');
-class XMLSerializer { serializeToString(n) { return $.html(n, true); } }
+class XMLSerializer {
+  serializeToString(n) {
+    need(1, arguments, "'serializeToString' on 'XMLSerializer'");
+    if (!$.isNode(n)) throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
+    return xmlOf(n);
+  }
+}
 tag(XMLSerializer, 'XMLSerializer');
 expose('customElements', new CustomElementRegistry());
 const ctorFor = (name, make) => { const f = function (...a) { return make(...a); }; f.prototype = G[name].prototype; return f; };
@@ -443,7 +457,7 @@ const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), 
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   const st = $.state(n);
-  if (st & 16 || !$.connected(n)) return;
+  if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
   if (isImportMap(n)) { $.setState(n, st | 16); K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = $.attr(n, 'src');
@@ -467,10 +481,10 @@ const declareShadow = t => {
 };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [] };
+const parser = { on: false, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
 // What the parser's new elements need done.
 const settleParsed = () => {
-  for (const n of $.seen()) {
+  for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
     if (!$.connected(n)) continue;
     const name = $.name(n);
     if (name === 'link') K.link(n, true);
@@ -541,8 +555,13 @@ const parse = () => {
         continue;
       }
       if (parser.on) {
-        const n = $.feed(parser.rest, parser.closed);
-        parser.rest = n || !parser.closed ? $.rest() : '';
+        let n = null;
+        if (parser.xml) {
+          try { n = parser.xml(); } catch (e) { if (!e.xml) throw e; parser.xml = () => null; xmlFailed(document, e.message); }
+        } else {
+          n = $.feed(parser.rest, parser.closed);
+          parser.rest = n || !parser.closed ? $.rest() : '';
+        }
         settleParsed();
         if (n) {
           runParsed(() => parsedScript(n));
@@ -552,7 +571,7 @@ const parse = () => {
         }
         if (!parser.closed) return;
         parser.on = false;
-        $.parseEnd();
+        if (!parser.xml) $.parseEnd();
         settleParsed();
         K.times.domInteractive = K.now();
         setReady('interactive');
@@ -631,6 +650,18 @@ K.start = (url, html, o) => {
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
   parser.on = true;
+  K.contentType = o.type || 'text/html';
+  K.charset = o.charset || 'UTF-8';
+  if (XML_TYPES.test(K.contentType)) {
+    K.xmlDocs = K.mainXML = true;
+    Object.setPrototypeOf(document, XMLDocument.prototype);
+    parser.rest = '';
+    $.quirks(false);
+    parser.xml = xmlReader(html, document, { seen: n => parser.seen.push(n) });
+    return;
+  }
   parser.rest = html;
   $.parseOpen(document);
 };
+// Asks the host for something and waits for the answer.
+K.ask = (what, o) => JSON.parse($.dialog('sync', JSON.stringify({ what, ...o }), '') || '{"error":"net::ERR_FAILED"}');

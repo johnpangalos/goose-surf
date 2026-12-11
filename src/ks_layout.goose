@@ -112,7 +112,7 @@ recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
     var c = es.nodes[host].first;
     while c >= 0 {
         var take = false;
-        if es.nodes[c].kind == NK_TEXT { take = name < 0 || es.strs[name].len == 0; }
+        if is_text(es.nodes[c].kind) { take = name < 0 || es.strs[name].len == 0; }
         else if es.nodes[c].kind == NK_ELEMENT {
             let s = attr_get(es, c, A_SLOT);
             if s < 0 || es.strs[s].len == 0 { take = name < 0 || es.strs[name].len == 0; }
@@ -166,7 +166,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
-    if d.kind == NK_TEXT { if pb >= 0 { text_box(es, pb, c, pst, d.data); } return; }
+    if is_text(d.kind) { if pb >= 0 { text_box(es, pb, c, pst, d.data); } return; }
     if d.kind != NK_ELEMENT || d.style < 0 { return; }
     let st = d.style;
     let disp = s_kw(es, st, X_DISPLAY);

@@ -3,10 +3,12 @@
 import { Engine } from './engine.mjs';
 import { displayable } from './network.mjs';
 import { Worker } from './worker.mjs';
+import { answer, decodeAs, documentEncoding } from './encoding.mjs';
 import { basename } from 'node:path';
 import { newId, now, safeDecode } from './common.mjs';
 
 const CONTEXT_STEP = 1000;
+const isXML = mime => /^(text|application)\/xml$|\+xml$/.test(mime);
 const escapeHTML = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 export class Frame {
@@ -16,6 +18,7 @@ export class Frame {
   mime = 'text/html';
   title = '';
   referrerPolicy = '';
+  charset = 'UTF-8'; // of the document
   navigationSource = null; // the document that started the navigation under way
   children = new Map(); // iframe element's key -> frame
   workers = new Map(); // the document's worker number -> worker
@@ -97,6 +100,7 @@ export class Frame {
     else if (m.lifecycle) this.#reached(m.lifecycle);
     else if (m.post) this.#post(m.post, m.data);
     else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how);
+    else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.page.openDialog(this, m);
   }
   #reached(name) {
@@ -163,6 +167,11 @@ export class Frame {
   }
   // Runs after the answer to the call that asked for it has been sent.
   #soon(f) { const { engine } = this; setImmediate(() => { if (!this.#closed && engine === this.engine) f(); }); }
+  async #answer(o) {
+    const { engine } = this;
+    const r = await answer(this.page.network, this, o);
+    if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
+  }
   async #fetch(data) {
     const { engine } = this, navigation = this.#navigation;
     const tell = r => { if (engine === this.engine && navigation === this.#navigation) engine?.fetched(data.id, r); };
@@ -265,7 +274,7 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let html = '', mime = 'text/html', final = url, csp = [], policy = '';
+    let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '';
     const u = new URL(url);
     if (u.protocol === 'about:') html = '';
     else if (u.protocol === 'data:') {
@@ -273,7 +282,9 @@ export class Frame {
       if (!m) return stop('net::ERR_INVALID_URL');
       mime = m[1].split(';')[0] || 'text/plain';
       const raw = decodeURIComponent(m[3].replace(/%(?![\da-f]{2})/gi, '%25'));
-      html = m[2] ? Buffer.from(raw, 'base64').toString() : raw;
+      const bytes = Buffer.from(m[2] ? raw : unescape(m[3]), m[2] ? 'base64' : 'latin1');
+      charset = documentEncoding(bytes, m[1], mime, this.parent?.charset);
+      html = decodeAs(bytes, charset);
     } else {
       this.navigationSource = source;
       const headers = contentType ? [['content-type', contentType]] : [];
@@ -292,22 +303,25 @@ export class Frame {
       csp = header('content-security-policy');
       policy = header('referrer-policy').join().split(',').pop().trim();
       mime = r.mime || 'text/html';
-      html = mime.startsWith('image/') ? '' : page.network.text(r);
+      if (!mime.startsWith('image/') || isXML(mime)) {
+        charset = documentEncoding(r.bytes, r.type, mime, this.parent?.origin === new URL(r.url).origin ? this.parent.charset : null);
+        html = decodeAs(r.bytes, charset);
+      }
     }
-    if (mime.startsWith('image/')) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
-    else if (!/html/.test(mime) && mime !== 'application/xml' && mime !== 'text/xml') html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
+    if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
+    else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
     committed(loaderId);
-    this.commit({ url: final, html, mime, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
+    this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
     return { loaderId };
   }
   // Replaces the document.
-  commit({ url, html, mime, loaderId, replace = false, history = null, referrer = null, csp = [], policy = '' }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '' }) {
     const { page } = this;
     if (!this.engine) this.#start();
     page.dropDialog(this);
     this.#leave('navigated');
     if (!this.main && this.base) page.dropContexts(this);
-    Object.assign(this, { url, mime, loaderId, referrerPolicy: policy, title: '' });
+    Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
     this.#lifecycle = [];
     this.#doc++;
     if (history !== null) this.at = history;
@@ -323,6 +337,7 @@ export class Frame {
     this.engine.commit({
       url, html, ctx: this.base,
       opts: {
+        type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
         histLen: page.main.history.length, cookies: page.context.cookies.forScript(this.site),
         localStorage: page.context.localStorage.get(this.origin) ?? [], sessionStorage: page.sessionStorage.get(this.origin) ?? [],

@@ -356,6 +356,7 @@ const makeElement = (d, n, o) => {
   return d === G.document ? e : own2(e, d);
 };
 const IS = Symbol('is');
+const XMLNAME = /^[:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}][\-.0-9\xb7\u0300-\u036f\u203f-\u2040:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}]*$/u;
 class Document extends Node {
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
   get implementation() { return cached(this, 'implementation', () => { const i = Object.create(DOMImplementation.prototype); hide(i, DOC, this); return i; }); }
@@ -391,7 +392,7 @@ class Document extends Node {
   createTextNode(d) { need(1, arguments, "'createTextNode' on 'Document'"); return textIn(this, str(d)); }
   createCDATASection(d) { need(1, arguments, "'createCDATASection' on 'Document'"); if (!isXML(this)) fail('NotSupportedError', "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."); d = str(d); if (d.includes(']]>')) badChar("Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."); const t = own2($.create(4, '#cdata-section'), this); $.setData(t, d); return t; }
   createComment(d) { need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
-  createProcessingInstruction(t, d) { need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!/^[:A-Z_a-zÀ-￿][:A-Z_a-zÀ-￿\-.0-9·̀-ͯ]*$/.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
+  createProcessingInstruction(t, d) { need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
   importNode(n, deep = false) { need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
   adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); if ($.kind(n) === 11 && n[THOST]) return n; const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); if (from !== this) { hide(n, OWNER, this); if (customs.size) for (const e of inclusive(n)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, this)); } return n; }
   createAttribute(n) { need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
@@ -500,14 +501,14 @@ class DOMImplementation {
     need(2, arguments, "'createDocument' on 'DOMImplementation'");
     ns = nsArg(ns); qn = qn === null ? '' : str(qn);
     if (type !== null && type !== undefined && !(type instanceof DocumentType)) throw new TypeError("Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
-    const d = newDocument(XMLDocument.prototype, { xml: true, type: ns === NS[0] ? 'application/xhtml+xml' : ns === NS[1] ? 'image/svg+xml' : 'application/xml', url: this[DOC].URL });
+    const d = newDocument(XMLDocument.prototype, { xml: true, type: ns === NS[0] ? 'application/xhtml+xml' : ns === NS[1] ? 'image/svg+xml' : 'application/xml', url: 'about:blank' });
     const e = qn === '' ? null : d.createElementNS(ns, qn);
     if (type) insertNode(d, type, null);
     if (e) insertNode(d, e, null);
     return d;
   }
   createHTMLDocument(title) {
-    const d = htmlDocument(null, this[DOC].URL);
+    const d = htmlDocument(null, 'about:blank');
     const t = own2($.create(10, 'html'), d), add = (p, n) => { const e = $.create(1, n); rawInsert(p, e, null); return e; };
     rawInsert(d, t, null);
     const h = add(d, 'html'), head = add(h, 'head');
@@ -854,6 +855,8 @@ for (const [k, v] of [['START_TO_START', 0], ['START_TO_END', 1], ['END_TO_END',
 tag(class StaticRange extends AbstractRange {
   constructor(i) {
     need(1, arguments, "'StaticRange'");
+    if (i === null || (typeof i !== 'object' && typeof i !== 'function')) throw new TypeError("Failed to construct 'StaticRange': parameter 1 is not of type 'StaticRangeInit'.");
+    for (const k of ['endContainer', 'endOffset', 'startContainer', 'startOffset']) if (i[k] === undefined) throw new TypeError(`Failed to construct 'StaticRange': required member ${k} is undefined.`);
     for (const k of ['startContainer', 'endContainer']) { if (!$.isNode(i[k])) throw new TypeError(`Failed to construct 'StaticRange': member ${k} is not of type 'Node'.`); if ($.kind(i[k]) === 10 || $.kind(i[k]) === 2) fail('InvalidNodeTypeError', 'Neither startContainer nor endContainer can be a DocumentType or Attr node.'); }
     const r = Object.create(new.target.prototype);
     hide(r, R, { sc: i.startContainer, so: toULong(i.startOffset), ec: i.endContainer, eo: toULong(i.endOffset) });

@@ -264,17 +264,18 @@ fn units_add(es: Es&, id: i64) {
 }
 fn units_ascii(es: Es&, b: const u8[:]) { for c in b { es.units.push(c as u16); } }
 
+fn is_text(k: i64) -> bool { return k == NK_TEXT || k == 4; }
 fn text_content(es: Es&, n: i64) -> i64 {
     let k = es.nodes[n].kind;
     if k == NK_TEXT || k == NK_COMMENT || k == 4 || k == 7 { return es.nodes[n].data; }
     // A single text child needs no copy.
     let f = es.nodes[n].first;
     if f < 0 { return A_EMPTY; }
-    if es.nodes[f].next < 0 && es.nodes[f].kind == NK_TEXT { return es.nodes[f].data; }
+    if es.nodes[f].next < 0 && is_text(es.nodes[f].kind) { return es.nodes[f].data; }
     let start = es.units.len;
     var c = node_next(es, n, n);
     while c >= 0 {
-        if es.nodes[c].kind == NK_TEXT || es.nodes[c].kind == 4 { units_add(es, es.nodes[c].data); }
+        if is_text(es.nodes[c].kind) { units_add(es, es.nodes[c].data); }
         c = node_next(es, c, n);
     }
     return str_from_tail(es, start);
@@ -286,7 +287,7 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
     es.nodes[id].ns = src.ns;
     es.nodes[id].data = src.data;
     es.nodes[id].value = src.value;
-    es.nodes[id].state = src.state & ~NS_SCRIPT_DONE;
+    es.nodes[id].state = src.state;
     var a = src.attr;
     while a >= 0 {
         attr_set(es, id, es.attrs[a].name, es.attrs[a].val);
@@ -338,7 +339,7 @@ fn units_escaped(es: Es&, id: i64, attr: bool) {
 // Append the HTML of node n to the unit arena.
 recursive fn serialize_node(es: Es&, n: i64) {
     let d = es.nodes[n];
-    if d.kind == NK_TEXT {
+    if is_text(d.kind) {
         if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && is_raw_tag(es, es.nodes[d.parent].name) { units_add(es, d.data); }
         else { units_escaped(es, d.data, false); }
         return;

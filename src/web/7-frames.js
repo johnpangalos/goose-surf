@@ -117,7 +117,16 @@ K.enterWorker = o => {
   expose('name', name);
   expose('postMessage', v => $.post('workerSays', JSON.stringify({ data: packValue(v) })));
   expose('close', () => $.post('close', '{}'));
-  expose('importScripts', () => fail('NetworkError', 'importScripts is not available.'));
+  expose('importScripts', (...list) => {
+    const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
+    for (const url of urls) {
+      const bad = () => fail('NetworkError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`);
+      let r;
+      if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) { const b = blobs.get(url); r = b && { status: 200, body: b._d }; } else r = K.ask('load', { kind: 'worker', url });
+      if (!r || r.error || r.status >= 300) bad();
+      $.run(r.url ? r.body : unutf8(r.body));
+    }
+  });
 };
 K.workerMessage = data => fire(G, new MessageEvent('message', { data: unpackValue(data) }));
 K.workerRun = ({ text, module }) => {

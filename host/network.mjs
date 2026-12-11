@@ -1,6 +1,7 @@
 // Page-initiated HTTP: redirects, cookies, interception, CDP Network events.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
+import { textOf } from './encoding.mjs';
 
 // How many body bytes a fetch received, before decompression.
 const fetching = new AsyncLocalStorage(), counters = new WeakMap();
@@ -82,10 +83,6 @@ export const imageSize = (bytes, type) => {
     return [size('width') || box?.[2] || 300, size('height') || box?.[3] || 150];
   }
   return [0, 0];
-};
-const decode = (bytes, type) => {
-  const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(type)?.[1] ?? (/html/.test(type) ? /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(bytes.toString('latin1', 0, 1024))?.[1] : null);
-  try { return new TextDecoder(charset ?? 'utf-8').decode(bytes); } catch { return new TextDecoder().decode(bytes); }
 };
 
 export class PageNetwork {
@@ -275,10 +272,10 @@ export class PageNetwork {
     const out = { status: r.status, statusText: r.statusText, headers: r.headers, url: r.url, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
     if (o.kind === 'image') [out.width, out.height] = imageSize(r.bytes, r.mime);
-    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' ? r.bytes.toString('latin1') : decode(r.bytes, r.type);
+    out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });
     return out;
   }
-  text(r) { return decode(r.bytes, r.type); }
+  text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }
 
   body(requestId) {
     const b = this.#bodies.get(requestId);

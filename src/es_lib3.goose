@@ -757,6 +757,7 @@ recursive fn proxy_set(es: Es&, p: i64, key: i64, v: Val, receiver: Val) -> bool
     push(es, t); push(es, v_obj(es.objs[p].b));
     push(es, v_obj(target)); push(es, key_to_val(es, key)); push(es, v); push(es, receiver);
     let r, ok2 = call_at(es, base + 2, 4);
+    es.set_failed = ok2 && !truthy(es, r);
     return ok2;
 }
 recursive fn proxy_has(es: Es&, p: i64, key: i64) -> bool, bool {
@@ -786,6 +787,14 @@ recursive fn proxy_own_keys(es: Es&, p: i64, strings: bool, symbols: bool, enum_
     let len, ok3 = len_of(es, r);
     for i in len {
         let v, ok4 = get_index(es, r, i as f64);
+        if enum_only {
+            let key, ok5 = to_key(es, v);
+            let d, ok6 = proxy_get_own_descriptor(es, p, key);
+            if !ok6 { return; }
+            if d.k != VK_OBJ { continue; }
+            let e, ok7 = get(es, d, A_ENUMERABLE);
+            if !ok7 || !truthy(es, e) { continue; }
+        }
         if v.k == VK_STR && strings { let k = intern(es, v.r); es.ktmp.push(k); }
         if v.k == VK_SYM && symbols { es.ktmp.push(key_sym(v.r)); }
     }
@@ -832,6 +841,7 @@ recursive fn proxy_define(es: Es&, p: i64, key: i64, desc: Val) -> bool {
     let target = es.objs[p].a;
     if t.k == VK_UNDEF { return define_from_descriptor(es, target, key, desc); }
     let r, ok2 = call3(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key), desc);
+    if ok2 && !truthy(es, r) { return throw_type(es, "'defineProperty' on proxy: trap returned falsish"); }
     return ok2;
 }
 recursive fn proxy_get_proto(es: Es&, p: i64) -> Val, bool {

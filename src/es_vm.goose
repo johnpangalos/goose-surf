@@ -697,6 +697,12 @@ recursive fn own_enumerable(es: Es&, obj: i64, key: i64) -> bool {
     let cls = es.objs[obj].cls;
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS || cls == OC_STRING) && !key_is_sym(key) && str_index(es, key) >= 0 { return true; }
     if cls == OC_HOST && host_has_own(es, obj, key) { return true; }
+    if cls == OC_PROXY {
+        let d, ok = proxy_get_own_descriptor(es, obj, key);
+        if !ok || d.k != VK_OBJ { return false; }
+        let e, ok2 = get(es, d, A_ENUMERABLE);
+        return ok2 && truthy(es, e);
+    }
     let p = own(es, obj, key);
     if p < 0 { return false; }
     return (es.props[p].flags & PF_ENUM) != 0;
@@ -1822,7 +1828,11 @@ recursive fn for_in_keys(es: Es&, v: Val) -> i64 {
             if dup { continue; }
             if own_enumerable(es, o, k) { el_push(es, a, v_str(k)); }
         }
-        o = es.objs[o].proto;
+        if es.objs[o].cls == OC_PROXY {
+            let pv, ok2 = proxy_get_proto(es, o);
+            o = -1;
+            if ok2 && pv.k == VK_OBJ { o = pv.r; }
+        } else { o = es.objs[o].proto; }
     }
     es.ktmp.resize(mark);
     return a;

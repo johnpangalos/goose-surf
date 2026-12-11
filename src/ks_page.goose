@@ -205,17 +205,31 @@ recursive fn page_dialog(es: Es&, kind: i64, msg: i64, def: i64) -> Val, bool {
     loop {
         let line = read_dialog_line(es);
         if line == 0 { break; }
-        if line == 1 { answer = v_str(es.dialog_text); break; }
+        if line == 1 {
+            let m = parse_text(es, es.dialog_text);
+            answer = param(es, m, "text");
+            break;
+        }
         if line == 2 { break; }
     }
     return answer, true;
+}
+recursive fn parse_line(es: Es&, line: const u8[:]) -> Val {
+    let s = str_new(es, line);
+    return parse_text(es, s);
+}
+recursive fn parse_text(es: Es&, s: i64) -> Val {
+    var p = JsonP { s: s, pos: 0, len: es.strs[s].len };
+    let v, ok = json_value(es, p, 0);
+    if !ok { return v_undef(); }
+    return v;
 }
 // 0 end of input, 1 accepted (text in es.dialog_text), 2 dismissed, 3 something else.
 fn read_dialog_line(es: Es&) -> i64 {
     var line: u8[>..] = [];
     if !read_line(line) { return 0; }
-    if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true,\"text\":\"") {
-        let text = str_new(es, line[36..max(36, line.len - 2)]);
+    if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true") {
+        let text = str_new(es, line[..]);
         es.dialog_text = text;
         return 1;
     }

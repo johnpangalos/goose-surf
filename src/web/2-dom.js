@@ -38,7 +38,7 @@ const docOf = n => {
     n = h;
   }
 };
-const isXML = d => !!K.xmlDocs && !!d[DOC] && d[DOC].xml;
+const isXML = d => !!K.xmlDocs && (d[DOC] ? d[DOC].xml : d === G.document && !!K.mainXML);
 const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
 const newDocument = (proto, info) => { K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); return d; };
 // Does an element go by HTML's rules for names?
@@ -163,6 +163,10 @@ const replaceNode = (parent, node, child) => {
 const isNode = (n, m, i) => { if (!$.isNode(n)) throw new TypeError(`Failed to execute '${m}' on 'Node': parameter ${i || 1} is not of type 'Node'.`); return n; };
 const isNodeOrNull = (n, m, i) => (n === null || n === undefined ? null : isNode(n, m, i));
 
+// Disconnected trees are in the order they were first compared in.
+let treeSeq = 0;
+const TREE = Symbol('tree');
+const apart = (a, b) => { const t = n => { const r = $.kind(n) === 2 ? n : $.root(n); return r[TREE] || hide(r, TREE, ++treeSeq); }; return t(a) < t(b) ? 37 : 35; };
 class Node extends EventTarget {
   constructor() { illegal(); }
   get nodeType() { return $.kind(this); }
@@ -224,10 +228,10 @@ class Node extends EventTarget {
     if (aa) a = this[AOWNER];
     if (ba) b = o[AOWNER];
     if (aa && ba && a && a === b) { for (const x of a.attributes) { if (x === o) return 34; if (x === this) return 36; } }
-    if (!a || !b) return 35;
+    if (!a || !b) return apart(this, o);
     if (a === b) return aa ? 10 : 20;
     const r = $.order(a, b);
-    if (r === 2) return 35;
+    if (r === 2) return apart(a, b);
     if (!aa && $.contains(a, b)) return 20;
     if (!ba && $.contains(b, a)) return 10;
     return r < 0 ? 4 : 2;

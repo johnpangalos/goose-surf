@@ -583,7 +583,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
         var n = q.node;
         var p = q.parent;
         while (n < 0 || es.nodes[n].kind != NK_ELEMENT) && p >= 0 {
-            if n >= 0 && es.nodes[n].kind == NK_TEXT {
+            if n >= 0 && is_text(es.nodes[n].kind) {
                 // a text node: its flat-tree parent element
                 let e = style_parent(es, n);
                 if e >= 0 && es.nodes[e].shadow < 0 { n = e; break; }
@@ -781,7 +781,7 @@ fn inner_flush(es: Es&, t: InnerT&) {
 }
 recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
     let d = es.nodes[n];
-    if d.kind == NK_TEXT {
+    if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
         let keep = !ws_collapses(es, st);
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);

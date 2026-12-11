@@ -619,6 +619,14 @@ recursive fn from_property_descriptor(es: Es&, o: i64, key: i64) -> Val, bool {
     return v_obj(d), true;
 }
 
+recursive fn owns(es: Es&, o: i64, key: i64) -> Val, bool {
+    if es.objs[o].cls == OC_PROXY {
+        let d, ok = proxy_get_own_descriptor(es, o, key);
+        return v_bool(d.k == VK_OBJ), ok;
+    }
+    return v_bool(has_own(es, o, key)), true;
+}
+
 recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> bool {
     if desc.k != VK_OBJ { return throw_type(es, "Property description must be an object"); }
     let has_get, ok1 = has_property(es, desc.r, A_GET);
@@ -1028,14 +1036,14 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if !ok { return v_undef(), false; }
             let key, ok2 = to_key(es, arg(es, ab, argc, 1));
             if !ok2 { return v_undef(), false; }
-            return v_bool(has_own(es, o, key)), true;
+            return owns(es, o, key);
         },
         130 => {
             let key, ok2 = to_key(es, a0);
             if !ok2 { return v_undef(), false; }
             let o, ok = to_object(es, this);
             if !ok { return v_undef(), false; }
-            return v_bool(has_own(es, o, key)), true;
+            return owns(es, o, key);
         },
         131 => {
             if a0.k != VK_OBJ || this.k != VK_OBJ { return v_bool(false), true; }
@@ -1051,6 +1059,13 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if !ok2 { return v_undef(), false; }
             let o, ok = to_object(es, this);
             if !ok { return v_undef(), false; }
+            if es.objs[o].cls == OC_PROXY {
+                let d, ok3 = proxy_get_own_descriptor(es, o, key);
+                if !ok3 { return v_undef(), false; }
+                if d.k != VK_OBJ { return v_bool(false), true; }
+                let e, ok4 = get(es, d, A_ENUMERABLE);
+                return v_bool(ok4 && truthy(es, e)), ok4;
+            }
             if !has_own(es, o, key) { return v_bool(false), true; }
             return v_bool(own_enumerable(es, o, key)), true;
         },

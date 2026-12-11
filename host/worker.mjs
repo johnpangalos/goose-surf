@@ -2,6 +2,7 @@
 // its own for the clients of its page.
 import { Engine } from './engine.mjs';
 import { newId } from './common.mjs';
+import { answer } from './encoding.mjs';
 
 const CONTEXT = 1;
 
@@ -37,7 +38,7 @@ export class Worker {
     if (typeof text !== 'string') {
       const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
       if (r.error || r.status >= 400) { this.#tell({ type: 'error', message: '' }); return; }
-      text = this.#frame.page.network.text(r);
+      text = this.#frame.page.network.text(this.#frame, r, 'worker');
     }
     this.#script = { text, module };
     this.#run();
@@ -61,7 +62,12 @@ export class Worker {
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
     else if (m.post === 'close') setImmediate(() => this.close());
+    else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.#engine.answerDialog(false, '');
+  }
+  async #answer(o) {
+    const r = await answer(this.#frame.page.network, this.#frame, o);
+    if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #fetch(data) {
     const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };
