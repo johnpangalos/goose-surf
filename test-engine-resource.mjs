@@ -45,8 +45,7 @@ evaluate("req.open('GET','../payload')");
 evaluate(abortOnStart);
 evaluate(state);
 
-const out=execFileSync(join(root,'out/ks-engine'),['--allow-files',assets,
-  '--output-limit','2000000','--',assets],{cwd:root,env:{},timeout:15000,encoding:'utf8',
+const out=execFileSync(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},maxBuffer:2_000_000,timeout:15000,encoding:'utf8',
   input:steps.map(s=>JSON.stringify(s)).join('\n')+'\n'}).trim().split('\n').map(l=>JSON.parse(l));
 assert(!out.some(x=>x.event==='Runtime.exceptionThrown'),JSON.stringify(out));
 assert.deepEqual(out.filter(x=>x.post).map(x=>[x.post,x.data.id,x.data.url,x.data.method]),

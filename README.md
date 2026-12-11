@@ -30,10 +30,11 @@ const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/brow
 
 `src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
 layout, fonts and painting, and `src/web/` the web APIs on top of them in
-JavaScript. Frames and workers run in separate engine processes. Before it
-runs anything, each limits itself to reading its assets, its standard streams,
-memory and the clock (`src/native/sandbox.c`: seccomp and Landlock); that is
-not an end-to-end sandbox claim. `host/` is
+JavaScript. Frames and workers run in separate engine processes. On supported
+Linux builds, the engine applies a seccomp filter and attempts to restrict
+file reads with Landlock (`src/native/sandbox.c`). If Landlock is unavailable
+or fails to install, do not assume file reads are confined to the asset
+directory. This is not a verified boundary for untrusted pages. `host/` is
 the Node side: the WebSocket, targets, navigation, cookies and network access.
 
 ```sh

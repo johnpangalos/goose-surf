@@ -493,9 +493,10 @@ engine preserves each same-document entry’s scroll position and respects
 manual restoration. The test verifies byte-identical restored screenshots
 and optionally compares the behavior with pinned Chrome using only fixture
 responses.
-Fragment navigation and explicit `scrollIntoView` honor CSS
-`scroll-margin-top`; tests cover start, center, end, signed margins and
-viewport clamping. The focus-reveal policy is unchanged.
+Fragment navigation and explicit `scrollIntoView` honor the physical
+CSS `scroll-margin-*` longhands. Tests cover start, center, end, signed top
+margins, viewport clamping, and two-axis alignment inside a scroll box.
+The focus-reveal policy is unchanged.
 The added Node CDP network adapter is experimental; its presence does
 not satisfy the isolation or full upstream acceptance gates.
 

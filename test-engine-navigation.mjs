@@ -23,6 +23,22 @@ const align = (block, margin) => `(() => {
   return target.getBoundingClientRect().top;
 })()`;
 
+// A real overflow box with space before and after the target, so none
+// of these requested alignments is limited by the scroll range.
+const marginCase = (block, inline) => `(() => {
+  const box=document.createElement('div');
+  box.style.cssText='width:120px;height:80px;overflow:hidden';
+  box.innerHTML='<div style="width:500px;height:500px;padding:140px"><div style="width:30px;height:20px;scroll-margin-top:12px;scroll-margin-right:18px;scroll-margin-bottom:16px;scroll-margin-left:10px">x</div></div>';
+  document.body.appendChild(box);
+  const target=box.firstElementChild.firstElementChild;
+  target.scrollIntoView({block:${JSON.stringify(block)},inline:${JSON.stringify(inline)}});
+  const a=target.getBoundingClientRect(), b=box.getBoundingClientRect();
+  const pos=[a.left-b.left,a.top-b.top];
+  box.remove();
+  return pos;
+})()`;
+const marginCases = [['start','start',[10,12]], ['end','end',[72,44]], ['center','center',[41,28]]];
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -37,8 +53,7 @@ const docs = new Map([
     });</script>`],
   [second, '<!doctype html><title>Second</title><style>body{background:#264866}</style><p>Second fixture</p>']
 ]);
-const engine = spawn(join(root,'out/ks-engine'),['--allow-files',assets,
-  '--output-limit','2000000','--',assets],{cwd:root,env:{},stdio:['pipe','pipe','pipe']});
+const engine = spawn(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},stdio:['pipe','pipe','pipe']});
 const exited = new Promise((ok,reject)=>{engine.once('error',reject);engine.once('close',(code,signal)=>ok({code,signal}));});
 const lines=createInterface({input:engine.stdout})[Symbol.asyncIterator]();
 let stderr='';
@@ -145,6 +160,8 @@ try{
   assert.deepEqual(await screenshot(),firstPixels);
   for (const [block,margin,top] of alignments)
     assert.equal(await eval_(align(block,margin)),top,block+' '+margin);
+  for (const [block,inline,position] of marginCases)
+    assert.deepEqual(await eval_(marginCase(block,inline)),position,block+' '+inline);
   engine.stdin.end();
   assert.deepEqual(await exited,{code:0,signal:null});
   assert.equal(stderr,'');
@@ -193,6 +210,8 @@ if (packageDir || chromePath) {
     assert.equal(await page.evaluate(()=>scrollY),hashScroll);
     for (const [block,margin,top] of alignments)
       assert.equal(await page.evaluate(align(block,margin)),top,block+' '+margin);
+    for (const [block,inline,position] of marginCases)
+      assert.deepEqual(await page.evaluate(marginCase(block,inline)),position,block+' '+inline);
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS top scroll margins and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin longhands and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));

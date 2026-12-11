@@ -72,8 +72,7 @@ send('fetched',{id:3,r:{error:'fixture transport failed'}});
 reply(4,200,'OK','late but canceled','/slow');
 reply(5,204,'No Content','','/empty',[]);
 const settled=evaluate('({results,text:document.getElementById("result").textContent})');
-const out=execFileSync(join(root,'out/ks-engine'),['--allow-files',assets,
-  '--output-limit','2000000','--',assets],{cwd:root,env:{},timeout:15000,encoding:'utf8',
+const out=execFileSync(join(root,'out/ks-engine'),[assets],{cwd:root,env:{},maxBuffer:2_000_000,timeout:15000,encoding:'utf8',
   input:steps.map(s=>JSON.stringify(s)).join('\n')+'\n'}).trim().split('\n').map(l=>JSON.parse(l));
 assert(!out.some(x=>x.event==='Runtime.exceptionThrown'),JSON.stringify(out));
 const posts=out.filter(x=>x.post);

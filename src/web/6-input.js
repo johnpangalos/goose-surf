@@ -24,7 +24,8 @@ K.reveal = (n, o) => {
   const block = o.block || (o.ifNeeded ? 'nearest' : 'start'), inline = o.inline || 'nearest';
   // The target's scroll margin expands its alignment bounds, not its layout.
   // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.
-  const marginTop = o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-top')) || 0;
+  const margin = side => o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
+  const mt = margin('top'), mr = margin('right'), mb = margin('bottom'), ml = margin('left');
   let p = $.parent(n);
   for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
     const isRoot = p === document.documentElement;
@@ -35,7 +36,8 @@ K.reveal = (n, o) => {
     if (isRoot) { vx = 0; vy = 0; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = isRoot ? G.innerWidth : m[0], h = isRoot ? G.innerHeight : m[1];
     if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) continue;
-    const dx = alignTo(inline, r[0], r[0] + r[2], vx, vx + w), dy = alignTo(block, r[1] - marginTop, r[1] + r[3], vy, vy + h);
+    const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx, vx + w);
+    const dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy, vy + h);
     if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
   }
 };

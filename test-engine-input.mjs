@@ -54,9 +54,8 @@ const commit={t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewpor
 const input=[commit,...steps,commit,
   {t:'cdp',id:steps.length+1,method:'Runtime.evaluate',params:{expression:inspect,returnByValue:true}},
   {t:'cdp',id:steps.length+2,method:'Page.captureScreenshot',params:{format:'png'}}];
-const output=execFileSync(join(root,'out/ks-engine'),['--allow-files',assets,
-  '--output-limit','2000000','--',assets],{input:input.map(f=>JSON.stringify(f)).join('\n')+'\n',
-  cwd:root,env:{},timeout:20000,encoding:'utf8'}).trim().split('\n').map(l=>JSON.parse(l));
+const output=execFileSync(join(root,'out/ks-engine'),[assets],{input:input.map(f=>JSON.stringify(f)).join('\n')+'\n',
+  cwd:root,env:{},maxBuffer:2_000_000,timeout:20000,encoding:'utf8'}).trim().split('\n').map(l=>JSON.parse(l));
 const replies=output.filter(v=>'id' in v);
 assert.deepEqual(replies.map(v=>v.id),input.filter(v=>'id' in v).map(v=>v.id));
 assert(replies.every(v=>v.result&&!v.error),'Offline input commands must all succeed');
