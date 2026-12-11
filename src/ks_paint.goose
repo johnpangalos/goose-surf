@@ -697,23 +697,23 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     else if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
         var f = Sides { w: [dt, dr, db, dl] };
         for j in 4 { f.k[j] = s_kw(es, st, X_BORDER_TOP_STYLE + j); f.c[j] = s_color(es, st, X_BORDER_TOP_COLOR + j); }
-        let held = gap_keep(es, legend);
+        let held = if legend >= 0 && dt > 0.0 { gap_keep(es, legend, s.y0, s.y0 + dt) } else { -1 };
         draw_sides(es, f, s);
-        gap_back(es, legend, held);
+        if held >= 0 { gap_back(es, legend, held, s.y0, s.y0 + dt); }
     }
     draw_outline(es, st, s);
 }
-// What is where a legend goes, to be put back over the border; -1 if nothing.
-fn gap_rect(es: Es&, c: i64) -> i64, i64, i64, i64 {
+// Cut the full height of the top border over the legend’s horizontal span.
+// The legend can be shorter than a thick border.
+fn gap_rect(es: Es&, c: i64, top: f64, bottom: f64) -> i64, i64, i64, i64 {
     let k = es.boxes[c];
-    let x0 = max(es.cx0, r0(dev_x(es, k.ax)) as! i64); let y0 = max(es.cy0, r0(dev_y(es, k.ay)) as! i64);
-    let x1 = min(es.cx1, r0(dev_x(es, k.ax + k.w)) as! i64); let y1 = min(es.cy1, r0(dev_y(es, k.ay + k.h)) as! i64);
+    let x0 = max(es.cx0, r0(dev_x(es, k.ax)) as! i64); let y0 = max(es.cy0, r0(top) as! i64);
+    let x1 = min(es.cx1, r0(dev_x(es, k.ax + k.w)) as! i64); let y1 = min(es.cy1, r0(bottom) as! i64);
     return x0, y0, max(x0, x1), max(y0, y1);
 }
-fn gap_keep(es: Es&, c: i64) -> i64 {
-    if c < 0 { return -1; }
+fn gap_keep(es: Es&, c: i64, top: f64, bottom: f64) -> i64 {
     let at = es.gap_px.len;
-    let x0, y0, x1, y1 = gap_rect(es, c);
+    let x0, y0, x1, y1 = gap_rect(es, c, top, bottom);
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;
         for k in 3 { let v = es.fb[i * 3 + k]; es.gap_px.push(v); }
@@ -723,9 +723,8 @@ fn gap_keep(es: Es&, c: i64) -> i64 {
     } }
     return at;
 }
-fn gap_back(es: Es&, c: i64, held: i64) {
-    if held < 0 { return; }
-    let x0, y0, x1, y1 = gap_rect(es, c);
+fn gap_back(es: Es&, c: i64, held: i64, top: f64, bottom: f64) {
+    let x0, y0, x1, y1 = gap_rect(es, c, top, bottom);
     var j = held;
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;

@@ -430,6 +430,7 @@ struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0,
 struct Form3 { up: i64, base: i64, clip: i64, box: i64, tf: i64 = -1, m: f64[16] = [0.0; 16] }
 // r: the innermost rounded clip around here; box and up are a rounded one's
 // box and the rounded one around it.
+struct Rect { x: f64, y: f64, w: f64, h: f64 }
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1, in_: i64 = -1, own: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 } }
 // A colour in its space. `none` has a bit for each component given as that,
 // 8 for the alpha.

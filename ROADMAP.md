@@ -608,3 +608,9 @@ zero-deviation blur. It also checks CSS brightness, inversion and chain
 order. Every viewport RGB pixel must match Chromium except in the
 fractional brightness case, which allows one level per 8-bit channel.
 Nonzero blur and general filter conformance are not covered by this suite.
+
+`node test-engine-fieldset.mjs <playwright-package> <chrome-headless-shell>`
+compares seven local fieldset fixtures against Chromium. It checks fieldset,
+legend and content geometry and every viewport RGB pixel at 1×, including
+centered and RTL legends, legend selection and ordering, and a legend
+shorter than the top border. It does not cover border images or legend text.
