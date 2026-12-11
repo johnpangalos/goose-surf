@@ -276,7 +276,7 @@ const kept = (el, p, pe, plain) => {
   const d = PROPS.get(p), logical = logicalNames(p).filter(l => physical(l, el, pe) === p), wanted = [];
   for (const l of [p, ...logical]) { wanted.push(l); for (const s of PROPS.get(l).in || []) wanted.push(s); for (const a of aliases(l)) wanted.push(a); }
   for (const l of [p, ...logical]) for (const s of PROPS.get(l).in || []) for (const a of aliases(s)) wanted.push(a);
-  wanted.push('all');
+  wanted.splice(1, 0, 'all');
   let hit = $.cascaded(el, wanted.slice(0, 16).join(' '), d.inherited, pe);
   let text = null, from = el;
   if (hit) {
@@ -286,6 +286,7 @@ const kept = (el, p, pe, plain) => {
     if (hit[0] === 'all' && WIDEWORD.has(hit[1].trim())) text = hit[1].trim();
   }
   if (text === null && p.startsWith('font-variant-')) { const v = $.style(el, 'font-variant', pe); const r = v && CSSP.parse('font-variant', v); if (r) text = r[p]; }
+  if (hit && hit[0] === 'all' && /^revert/.test(text)) text = 'unset';
   if (text === 'unset' || text === 'revert' || text === 'revert-layer' || text === 'revert-rule') text = d.inherited ? 'inherit' : 'initial';
   if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
   if (text === null || text === 'initial') return initial(el, p, pe);
@@ -342,7 +343,7 @@ const locked = p => { fail('NoModificationAllowedError', `Failed to execute 'set
 const style = (el, pe) => makeStyle({
   name: DECLS.propName,
   names: () => ($.connected(el) ? longhands() : []),
-  get: p => (p.startsWith('--') || CSSP.isProperty(p) ? get(el, p, pe) : ''),
+  get: p => { if (!p.startsWith('--') && !CSSP.isProperty(p)) return ''; K.motionCheck(); return get(el, p, pe); },
   priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
 });
 return { style, get, customs, contextOf, compute, longhands, physical };

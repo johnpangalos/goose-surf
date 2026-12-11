@@ -1067,7 +1067,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1476 {
         // motion(): [elements with animations, changes as element, property, old, new ...]
-        if !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
+        if a0.k != VK_BOOL && !es.css_motion && es.style_ver >= 0 { return v_null(), true; }
         style_update(es);
         if !es.css_motion { return v_null(), true; }
         let o = array_new(es);

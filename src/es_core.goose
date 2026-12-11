@@ -539,6 +539,10 @@ root struct Es {
     css_seq: i64 = 0,
     frame_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of the rule in keyframes
     hints: CssHint[>..] = [],      // presentational hints of the element being styled
+    sel_ns: i64[>..] = [],      // the prefixes declared in the sheet being read, and their namespaces
+    sel_ns_any: i64 = -1, sel_ns_open: bool = false,
+    imp_props: i64[>..] = [],      // properties an !important declaration sets on it
+    cur_imp: bool = false,
     cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
     ua_sheet: i64 = -1,

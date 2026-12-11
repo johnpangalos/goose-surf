@@ -104,7 +104,7 @@ K.frameNamed = (name, url, o) => {
 };
 // Nothing more to run for now: tell the host of frames that changed size.
 K.settled = () => {
-  K.motion();
+  K.motion(true);
   for (const [key, f] of frames) {
     const [width, height] = frameSize(f.el), size = width + 'x' + height;
     if (size === f.size) continue;

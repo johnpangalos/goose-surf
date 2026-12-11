@@ -298,6 +298,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
     web_fn(es, o, "keyframes", 1478);
+    web_fn(es, o, "version", 1528);
     web_fn(es, o, "longhands", 1479);
     web_fn(es, o, "innerText", 1458);
     web_fn(es, o, "supports", 1459);
@@ -503,6 +504,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1521 { es.web_fonts[a0.n as! i64].live = false; fonts_changed(es); return v_undef(), true; }
     if id >= 1540 { return native_wasm(es, id, ab, argc); }
     if id == 1526 { return native_computed(es, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
+    if id == 1528 { return v_num(es.dom_ver as f64), true; }
     if id == 1527 { return native_customs(es, a0); }
     if id == 1525 {
         let up = truthy(es, arg(es, ab, argc, 2));

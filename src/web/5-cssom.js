@@ -213,7 +213,7 @@ const indexed = (o, items) => new Proxy(o, {
 });
 const mediaList = (text, changed) => { let l = mediaQueries(text); const o = Object.create(MediaList.prototype); hide(o, ML, { get: () => l, set(v) { l = v; if (changed) changed(); } }); return indexed(o, () => l); };
 // CSS.supports(condition)
-const supportsText = text => {
+const supportsText = (text, rule) => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
   const src = T => text.slice(T[0].s, T[T.length - 1].e);
   const decl = T => T.length >= 2 && T[0].t === 'i' && T[1].t === 'c' && T[1].v === ':' ? T.length === 2 ? /^--./.test(T[0].v) : CSSP.parse(T[0].v.startsWith('--') ? T[0].v : T[0].l, src(T.slice(2)).replace(/!\s*important\s*$/i, '')) !== null : null;
@@ -221,7 +221,7 @@ const supportsText = text => {
     if (!t) return null;
     if (t.t === '(') { if (!t.a.length) return null; const d = decl(t.a); return d === null ? (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not') ? cond(t.a) : false) : d; }
     if (t.t !== 'f') return null;
-    if (t.l === 'selector') return t.a.length ? SELECT.text(src(t.a)) !== null && !src(t.a).includes(',') : false;
+    if (t.l === 'selector') return t.a.length ? SELECT.text(src(t.a).replace(/:(is|where)\(/gi, ":not(")) !== null && !t.a.some(x => x.t === 'c' && x.v === ',' ) : false;
     if (t.l === 'font-tech') return t.a.length === 1 && /^(features-opentype|color-colrv0|variations|color-svg|features-aat)$/.test(t.a[0].l);
     if (t.l === 'font-format') return t.a.length === 1 && /^(opentype|truetype|woff)$/.test(t.a[0].l);
     if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property)$/.test(t.a[0].l);
@@ -241,7 +241,7 @@ const supportsText = text => {
   };
   const T = CSSV.tokenize(text);
   if (!T.length) return false;
-  const d = decl(T);
+  const d = rule ? null : decl(T);
   return d !== null ? d : cond(T) === true;
 };
 
@@ -557,7 +557,7 @@ const lowered = text => {
     let i = m.index + 9, d = 0;
     for (; i < text.length; i++) { const c = text[i]; if (c === '"' || c === "'") { const e = text.indexOf(c, i + 1); if (e < 0) break; i = e; } else if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; else if (c === ';' && d <= 0) break; else if (c === '{' && d <= 0) break; }
     if (text[i] !== '{') continue;
-    out += text.slice(at, m.index) + (supportsText(DECLS.strip(text.slice(m.index + 9, i))) ? '@media all{' : '@media not all{');
+    out += text.slice(at, m.index) + (supportsText(DECLS.strip(text.slice(m.index + 9, i)), true) ? '@media all{' : '@media not all{');
     at = re.lastIndex = i + 1;
   }
   return out + text.slice(at);

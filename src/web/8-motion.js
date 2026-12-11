@@ -428,6 +428,7 @@ const stopCss = a => {
 };
 const startTransition = (n, prop, was, now) => {
   const props = motionList($.style(n, 'transition-property'));
+  if (/^(animation|transition)-|^(will-change|direction|unicode-bidi|writing-mode|text-orientation|display|contain|container-type|container-name)$/.test(prop)) return;
   let i = -1;
   props.forEach((p, k) => { if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(top|right|bottom|left)$/.test(prop))) i = k; });
   let by = transitions.get(n);
@@ -516,12 +517,19 @@ K.motionSoon = () => {
   motionDue = at;
   if (due < 2 ** 31) motionTimer = setTimeout(() => { motionDue = Infinity; K.motion(); }, Math.max(0, Math.ceil(due)));
 };
+// Start what the styles have come to say since last time.
+let checked = -1;
+K.motionCheck = () => {
+  if (moving || $.version() === checked) return;
+  K.motion(true);
+  checked = $.version();
+};
 // Take up what the style sheets now say, then bring everything up to now.
-K.motion = () => {
+K.motion = fresh => {
   if (moving || !G.document) return;
   moving = true;
   try {
-    const found = $.motion();
+    const found = $.motion(fresh);
     if (found) {
       const on = new Set(found[0]);
       for (const n of on) startCss(n, motionList($.style(n, 'animation-name')));

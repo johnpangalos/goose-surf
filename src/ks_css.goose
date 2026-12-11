@@ -717,11 +717,14 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
         while i < m + n {
             if i > m { units_ascii(es, ", "); }
             var times: i64 = 0;
+            var used: i64 = 0;
             var found = false;
             while i < m + n && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
                 let t = es.vt[i];
-                let part = css_motion_part(es, anim, t, times, found);
+                var part = css_motion_part(es, anim, t, times, found);
                 if t.t == VT_DIM { times += 1; }
+                // a keyword whose part is taken is the name
+                if anim && t.t == VT_IDENT && part > 0 { if used / (1 << part) % 2 == 1 { part = 0; } else { used += 1 << part; } }
                 if part == f && !found {
                     found = true;
                     if t.t == VT_STR || t.t == VT_FUNC { units_add(es, t.s); }
@@ -978,7 +981,12 @@ fn css_sheet(es: Es&, text: i64) -> i64 {
     let first = es.rules.len;
     let uses = es.layer_uses.len;
     let frames = es.css_frs.len;
+    es.sel_ns.clear();
+    es.sel_ns_any = -1;
+    es.sel_ns_open = true;
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
+    es.sel_ns.clear();
+    es.sel_ns_any = -1;
     es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, frames: frames, nframes: es.css_frs.len - frames });
     let id = es.sheets.len - 1;
     es.sheet_by_str.insert(text, id);
@@ -1006,9 +1014,47 @@ recursive fn css_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent
         if es.units[b] as i64 == ';' { p = b + 1; continue; }
         let e = css_scan(es, b + 1, hi, '}', -1, -1);
         let sel = css_text(es, p, b);
+        es.sel_ns_open = false;
         css_style_rule(es, sel, b + 1, e, media, layer, parent);
         p = e + 1;
     }
+}
+// `[prefix] url(...)` or a string.
+fn css_namespace(es: Es&, lo: i64, hi: i64) {
+    var sp = SelP { pos: lo, end: hi };
+    sp_ws(es, sp);
+    var prefix: i64 = -1;
+    let save = sp.pos;
+    if sp_unit(es, sp, 0) != '"' && sp_unit(es, sp, 0) != '\'' {
+        prefix = sp_ident(es, sp, false);
+        if sp_unit(es, sp, 0) == '(' { prefix = -1; sp.pos = save; }
+    }
+    sp_ws(es, sp);
+    let m = es.vt.len;
+    css_tokens(es, sp.pos, hi);
+    var uri: i64 = -1;
+    if sp_unit(es, sp, 0) == '"' || sp_unit(es, sp, 0) == '\'' { uri = sp_string(es, sp); }
+    else {
+        let f = sp_ident(es, sp, true);
+        if f >= 0 && str_eq_ascii(es, f, "url") && sp_unit(es, sp, 0) == '(' {
+            sp.pos += 1;
+            sp_ws(es, sp);
+            if sp_unit(es, sp, 0) == '"' || sp_unit(es, sp, 0) == '\'' { uri = sp_string(es, sp); }
+            else {
+                let e = css_scan(es, sp.pos, hi, ')', -1, -1);
+                uri = css_text(es, sp.pos, e);
+            }
+        }
+    }
+    es.vt.resize(m);
+    if uri < 0 { return; }
+    var ns: i64 = 99;
+    if str_eq_ascii(es, uri, "http://www.w3.org/1999/xhtml") { ns = 0; }
+    else if str_eq_ascii(es, uri, "http://www.w3.org/2000/svg") { ns = 1; }
+    else if str_eq_ascii(es, uri, "http://www.w3.org/1998/Math/MathML") { ns = 2; }
+    else if es.strs[uri].len == 0 { ns = 3; }
+    if prefix < 0 { es.sel_ns_any = ns; }
+    else { es.sel_ns.push(prefix); es.sel_ns.push(ns); }
 }
 recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, parent: i64) -> i64 {
     var sp = SelP { pos: p0 + 1, end: hi };
@@ -1018,9 +1064,11 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
     let is_layer = str_eq_ascii(es, name, "layer");
     if b >= hi || es.units[b] as i64 == ';' {
         if is_layer { css_layer_names(es, sp.pos, b, media, layer); }
+        else if es.sel_ns_open && str_eq_ascii(es, name, "namespace") { css_namespace(es, sp.pos, b); }
         return b + 1;
     }
     let e = css_scan(es, b + 1, hi, '}', -1, -1);
+    es.sel_ns_open = false;
     if str_eq_ascii(es, name, "media") {
         let q0 = css_skip(es, sp.pos, b);
         var q = css_text(es, q0, b);
@@ -1266,154 +1314,216 @@ fn css_media_list(es: Es&, lo: i64, hi: i64) -> bool {
     }
     return any || n == 0;
 }
+// What a media condition says: 0 no, 1 yes, 2 unknown.
 fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
     var sp = SelP { pos: lo, end: hi };
-    var neg = false;
-    var ok = true;
-    var next_or = false;
-    var not_next = false;
+    sp_ws(es, sp);
+    let c = sp_unit(es, sp, 0);
+    if c != '(' {
+        let save = sp.pos;
+        var w = sp_ident(es, sp, true);
+        if w < 0 { return false; }
+        sp_ws(es, sp);
+        var neg = false;
+        if sp_unit(es, sp, 0) == '(' { sp.pos = save; return css_media_cond(es, sp) == 1; }
+        if str_eq_ascii(es, w, "not") || str_eq_ascii(es, w, "only") {
+            neg = str_eq_ascii(es, w, "not");
+            w = sp_ident(es, sp, true);
+            if w < 0 { return false; }
+        }
+        var ok: i64 = 0;
+        if str_eq_ascii(es, w, "all") { ok = 1; }
+        else if str_eq_ascii(es, w, "screen") { ok = css_yes(!es.print); }
+        else if str_eq_ascii(es, w, "print") { ok = css_yes(es.print); }
+        else if str_eq_ascii(es, w, "and") || str_eq_ascii(es, w, "or") || str_eq_ascii(es, w, "not") || str_eq_ascii(es, w, "only") || str_eq_ascii(es, w, "layer") { return false; }
+        sp_ws(es, sp);
+        if sp_unit(es, sp, 0) >= 0 {
+            let x = sp_ident(es, sp, true);
+            if x < 0 || !str_eq_ascii(es, x, "and") { return false; }
+            sp_ws(es, sp);
+            let y = css_media_cond(es, sp);
+            if y < 0 { return false; }
+            if ok == 1 { ok = y; }
+        }
+        if ok == 2 { return false; }
+        return (ok == 1) != neg;
+    }
+    return css_media_cond(es, sp) == 1;
+}
+// -1 when it is malformed.
+recursive fn css_media_cond(es: Es&, sp: SelP&) -> i64 {
+    sp_ws(es, sp);
+    let save = sp.pos;
+    let w = sp_ident(es, sp, true);
+    if w >= 0 && str_eq_ascii(es, w, "not") && sp_unit(es, sp, 0) != '(' {
+        let x = css_media_one(es, sp);
+        sp_ws(es, sp);
+        if x < 0 || sp_unit(es, sp, 0) >= 0 { return -1; }
+        if x == 2 { return 2; }
+        return 1 - x;
+    }
+    sp.pos = save;
+    var r = css_media_one(es, sp);
+    if r < 0 { return -1; }
+    var join: i64 = -1;
     loop {
         sp_ws(es, sp);
-        let c = sp_unit(es, sp, 0);
-        if c < 0 { break; }
-        if c == '(' {
-            sp.pos += 1;
-            let inner = sp.pos;
-            sp_skip_paren(es, sp);
-            var end = sp.pos;
-            if end > inner && es.units[end - 1] as i64 == ')' { end -= 1; }
-            var r = css_media_feature(es, inner, end);
-            if not_next { r = !r; not_next = false; }
-            if next_or { ok = ok || r; } else { ok = ok && r; }
-            continue;
-        }
-        let w = sp_ident(es, sp, true);
-        if w < 0 { sp.pos += 1; continue; }
-        if str_eq_ascii(es, w, "and") { next_or = false; continue; }
-        if str_eq_ascii(es, w, "or") { next_or = true; continue; }
-        if str_eq_ascii(es, w, "only") { continue; }
-        if str_eq_ascii(es, w, "not") {
-            sp_ws(es, sp);
-            if sp_unit(es, sp, 0) == '(' { not_next = true; } else { neg = true; }
-            continue;
-        }
-        if str_eq_ascii(es, w, "all") { continue; }
-        if str_eq_ascii(es, w, "screen") { ok = ok && !es.print; continue; }
-        if str_eq_ascii(es, w, "print") { ok = ok && es.print; continue; }
-        ok = false;
+        if sp_unit(es, sp, 0) < 0 { return r; }
+        let j = sp_ident(es, sp, true);
+        if j < 0 || (join >= 0 && j != join) { return -1; }
+        join = j;
+        let x = css_media_one(es, sp);
+        if x < 0 { return -1; }
+        if str_eq_ascii(es, j, "and") { if r == 0 || x == 0 { r = 0; } else if r == 2 || x == 2 { r = 2; } }
+        else if str_eq_ascii(es, j, "or") { if r == 1 || x == 1 { r = 1; } else if r == 2 || x == 2 { r = 2; } }
+        else { return -1; }
     }
-    if neg { return !ok; }
-    return ok;
+    return -1;
+}
+recursive fn css_media_one(es: Es&, sp: SelP&) -> i64 {
+    sp_ws(es, sp);
+    var func = false;
+    if sp_unit(es, sp, 0) != '(' { func = sp_ident(es, sp, true) >= 0; }
+    if sp_unit(es, sp, 0) != '(' { return -1; }
+    let close = css_scan(es, sp.pos + 1, sp.end, ')', -1, -1);
+    var inner = SelP { pos: sp.pos + 1, end: close };
+    sp.pos = min(close + 1, sp.end);
+    if func { return 2; }
+    sp_ws(es, inner);
+    let start = inner.pos;
+    if sp_unit(es, inner, 0) != '(' {
+        let w = sp_ident(es, inner, true);
+        let after = sp_unit(es, inner, 0);
+        sp_ws(es, inner);
+        let group = after == '(' || w >= 0 && str_eq_ascii(es, w, "not") && sp_unit(es, inner, 0) == '(';
+        if !group { return css_media_feature(es, start, close); }
+    }
+    inner.pos = start;
+    let r = css_media_cond(es, inner);
+    if r < 0 { return 2; }
+    return r;
 }
 fn css_media_len(es: const Es&, t: VTok) -> f64 {
     if t.t == VT_NUM { return t.a; }
     if t.t != VT_DIM { return 0.0; }
+    if t.s == U_EM || t.s == U_REM { return t.a * 16.0; }
     return css_abs_px(es, t.a, t.s, 16.0);
 }
-fn css_media_feature(es: Es&, lo: i64, hi: i64) -> bool {
-    // a nested group: (not (...)) or ((a) and (b))
-    let s0 = css_skip(es, lo, hi);
-    if s0 < hi && es.units[s0] as i64 == '(' { return css_media_range(es, lo, hi); }
+// The number n tokens from m make, with a ratio's two parts divided, and
+// whether they make one.
+fn css_media_num(es: Es&, m: i64, n: i64) -> f64, bool {
+    let t = es.vt[m];
+    if n == 1 && (t.t == VT_NUM || t.t == VT_DIM) { let x = css_media_len(es, t); return x, true; }
+    if n == 1 && t.t == VT_FUNC { let v = css_value(es, t, 'l'); if v.k == CV_CALC { let x = css_calc(es, v.s, 16.0, 0.0); return x, true; } if v.k == CV_NUM || v.k == CV_LEN { return v.a, true; } if v.k == CV_DIM { let x = css_abs_px(es, v.a, v.s, 16.0); return x, true; } return 0.0, false; }
+    if n == 3 && t.t == VT_NUM && es.vt[m + 1].t == VT_CHAR && es.vt[m + 1].s == '/' && es.vt[m + 2].t == VT_NUM { return t.a / es.vt[m + 2].a, true; }
+    return 0.0, false;
+}
+// What the window has of a feature that is a range, or whether it is one.
+fn css_media_has(es: const Es&, name: const u16[:]) -> f64, bool {
+    if css_is(name, "width") || css_is(name, "device-width") { return es.vw, true; }
+    if css_is(name, "height") || css_is(name, "device-height") { return es.vh, true; }
+    if css_is(name, "aspect-ratio") || css_is(name, "device-aspect-ratio") { return es.vw / es.vh, true; }
+    if css_is(name, "resolution") || css_is(name, "device-pixel-ratio") { return es.dpr, true; }
+    if css_is(name, "color") { return 8.0, true; }
+    if css_is(name, "color-index") || css_is(name, "monochrome") { return 0.0, true; }
+    return 0.0, false;
+}
+fn css_is(a: const u16[:], b: const u8[:]) -> bool {
+    if a.len != b.len { return false; }
+    for x, i in a { if x as i64 != b[i] as i64 { return false; } }
+    return true;
+}
+fn css_yes(b: bool) -> i64 { if b { return 1; } return 0; }
+fn css_media_feature(es: Es&, lo: i64, hi: i64) -> i64 {
     let mark = es.vt.len;
     css_tokens(es, lo, hi);
-    let n = es.vt.len - mark;
-    if n == 0 { es.vt.resize(mark); return false; }
-    var r = false;
-    let t = es.vt[mark];
-    if t.t == VT_IDENT && n >= 3 && es.vt[mark + 1].t == VT_CHAR && es.vt[mark + 1].s == ':' {
-        let v = es.vt[mark + 2];
-        let x = css_media_len(es, v);
-        if str_eq_ascii(es, t.s, "min-width") { r = es.vw >= x; }
-        else if str_eq_ascii(es, t.s, "max-width") { r = es.vw <= x; }
-        else if str_eq_ascii(es, t.s, "width") { r = es.vw == x; }
-        else if str_eq_ascii(es, t.s, "min-height") { r = es.vh >= x; }
-        else if str_eq_ascii(es, t.s, "max-height") { r = es.vh <= x; }
-        else if str_eq_ascii(es, t.s, "prefers-color-scheme") { r = str_eq_ascii(es, v.s, "dark") == es.dark; }
-        else if str_eq_ascii(es, t.s, "prefers-reduced-motion") { r = str_eq_ascii(es, v.s, "reduce") == es.reduced; }
-        else if str_eq_ascii(es, t.s, "orientation") { r = str_eq_ascii(es, v.s, "landscape") == (es.vw > es.vh); }
-        else if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") { r = str_eq_ascii(es, v.s, "hover") != es.mobile; }
-        else if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") { if es.mobile { r = str_eq_ascii(es, v.s, "coarse"); } else { r = str_eq_ascii(es, v.s, "fine"); } }
-        else if str_eq_ascii(es, t.s, "min-resolution") || str_eq_ascii(es, t.s, "-webkit-min-device-pixel-ratio") { r = es.dpr >= v.a; }
-        else if str_eq_ascii(es, t.s, "prefers-contrast") || str_eq_ascii(es, t.s, "forced-colors") { r = str_eq_ascii(es, v.s, "no-preference") || v.s == W_NONE; }
-        else if str_eq_ascii(es, t.s, "scripting") { r = str_eq_ascii(es, v.s, "enabled"); }
-    } else if n == 1 {
-        r = str_eq_ascii(es, t.s, "color") || str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "width");
-    } else {
-        // [x <=] width [<= y]
-        var k: i64 = 0;
-        r = true;
-        var at: i64 = -1;
-        for i in n { if es.vt[mark + i].t == VT_IDENT { at = i; } }
-        if at < 0 { r = false; }
-        else {
-            let w = str_eq_ascii(es, es.vt[mark + at].s, "width");
-            var cur = es.vh;
-            if w { cur = es.vw; }
-            while k < n {
-                let q = es.vt[mark + k];
-                if q.t == VT_NUM || q.t == VT_DIM {
-                    let x = css_media_len(es, q);
-                    var op: i64 = 0;
-                    var eq = false;
-                    if k < at { op = es.vt[mark + k + 1].s; eq = es.vt[mark + k + 2].t == VT_CHAR; if op == '<' { op = '>'; } else if op == '>' { op = '<'; } }
-                    else { op = es.vt[mark + at + 1].s; eq = es.vt[mark + at + 2].t == VT_CHAR; }
-                    if op == '<' { r = r && (cur < x || (eq && cur == x)); }
-                    else if op == '>' { r = r && (cur > x || (eq && cur == x)); }
-                    else { r = r && cur == x; }
-                }
-                k += 1;
-            }
-        }
-    }
+    let r = css_media_tokens(es, mark, es.vt.len - mark);
     es.vt.resize(mark);
     return r;
 }
-fn css_media_range(es: Es&, lo: i64, hi: i64) -> bool {
-    // ((a) and (b)): evaluate the pieces left to right
-    var sp = SelP { pos: lo, end: hi };
-    var ok = true;
-    var or = false;
-    loop {
-        sp_ws(es, sp);
-        let c = sp_unit(es, sp, 0);
-        if c < 0 { return ok; }
-        if c == '(' {
-            sp.pos += 1;
-            let inner = sp.pos;
-            sp_skip_paren(es, sp);
-            var end = sp.pos;
-            if end > inner && es.units[end - 1] as i64 == ')' { end -= 1; }
-            let mark = es.vt.len;
-            css_tokens(es, inner, end);
-            es.vt.resize(mark);
-            let r = css_media_simple(es, inner, end);
-            if or { ok = ok || r; } else { ok = ok && r; }
-            continue;
+fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
+    if n == 0 { return 2; }
+    let t = es.vt[m];
+    if t.t == VT_IDENT && (n == 1 || es.vt[m + 1].t == VT_CHAR && es.vt[m + 1].s == ':') {
+        let s = es.strs[t.s];
+        var name = es.units[s.start..s.start + s.len];
+        if name.len > 8 && css_is(name[0..8], "-webkit-") { name = name[8..]; }
+        var how: i64 = 0;
+        if name.len > 4 && css_is(name[0..4], "min-") { how = 1; name = name[4..]; }
+        else if name.len > 4 && css_is(name[0..4], "max-") { how = 2; name = name[4..]; }
+        let has, range = css_media_has(es, name);
+        if range {
+            if n == 1 { if how != 0 { return 2; } return css_yes(has != 0.0); }
+            let x, ok = css_media_num(es, m + 2, n - 2);
+            if !ok { return 2; }
+            if how == 1 { return css_yes(has >= x); }
+            if how == 2 { return css_yes(has <= x); }
+            return css_yes(has == x);
         }
-        let w = sp_ident(es, sp, true);
-        if w < 0 { sp.pos += 1; continue; }
-        or = str_eq_ascii(es, w, "or");
+        if how != 0 || (n != 1 && n != 3) { return 2; }
+        var v: i64 = -1;
+        if n == 3 {
+            if es.vt[m + 2].t == VT_NUM && str_eq_ascii(es, t.s, "grid") { return css_yes(es.vt[m + 2].a == 0.0); }
+            if es.vt[m + 2].t != VT_IDENT { return 2; }
+            v = es.vt[m + 2].s;
+        }
+        if v >= 0 && str_eq_ascii(es, v, "none") && !str_eq_ascii(es, t.s, "hover") && !str_eq_ascii(es, t.s, "any-hover") && !str_eq_ascii(es, t.s, "pointer") && !str_eq_ascii(es, t.s, "any-pointer") && !str_eq_ascii(es, t.s, "forced-colors") && !str_eq_ascii(es, t.s, "inverted-colors") && !str_eq_ascii(es, t.s, "scripting") && !str_eq_ascii(es, t.s, "update") && !str_eq_ascii(es, t.s, "overflow-block") && !str_eq_ascii(es, t.s, "overflow-inline") { return 2; }
+        if str_eq_ascii(es, t.s, "prefers-color-scheme") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "dark") && es.dark) || (str_eq_ascii(es, v, "light") && !es.dark)); }
+        if str_eq_ascii(es, t.s, "prefers-reduced-motion") { if v < 0 { return css_yes(es.reduced); } return css_yes((str_eq_ascii(es, v, "reduce") && es.reduced) || (str_eq_ascii(es, v, "no-preference") && !es.reduced)); }
+        if str_eq_ascii(es, t.s, "orientation") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "landscape") && es.vw > es.vh) || (str_eq_ascii(es, v, "portrait") && es.vw <= es.vh)); }
+        if str_eq_ascii(es, t.s, "hover") || str_eq_ascii(es, t.s, "any-hover") { if v < 0 { return css_yes(!es.mobile); } return css_yes((str_eq_ascii(es, v, "hover") && !es.mobile) || (str_eq_ascii(es, v, "none") && es.mobile)); }
+        if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "fine") && !es.mobile) || (str_eq_ascii(es, v, "coarse") && es.mobile)); }
+        if str_eq_ascii(es, t.s, "prefers-contrast") || str_eq_ascii(es, t.s, "prefers-reduced-transparency") || str_eq_ascii(es, t.s, "prefers-reduced-data") { return css_yes(v >= 0 && str_eq_ascii(es, v, "no-preference")); }
+        if str_eq_ascii(es, t.s, "forced-colors") || str_eq_ascii(es, t.s, "inverted-colors") { return css_yes(v >= 0 && str_eq_ascii(es, v, "none")); }
+        if str_eq_ascii(es, t.s, "scripting") { return css_yes(v < 0 || str_eq_ascii(es, v, "enabled")); }
+        if str_eq_ascii(es, t.s, "update") { return css_yes(v < 0 || str_eq_ascii(es, v, "fast")); }
+        if str_eq_ascii(es, t.s, "overflow-block") || str_eq_ascii(es, t.s, "overflow-inline") { return css_yes(v < 0 || str_eq_ascii(es, v, "scroll")); }
+        if str_eq_ascii(es, t.s, "display-mode") { return css_yes(v < 0 || str_eq_ascii(es, v, "browser")); }
+        if str_eq_ascii(es, t.s, "color-gamut") { return css_yes(v < 0 || str_eq_ascii(es, v, "srgb")); }
+        if str_eq_ascii(es, t.s, "dynamic-range") || str_eq_ascii(es, t.s, "video-dynamic-range") { return css_yes(v < 0 || str_eq_ascii(es, v, "standard")); }
+        if str_eq_ascii(es, t.s, "grid") { return 0; }
+        return 2;
     }
-    return ok;
-}
-fn css_media_simple(es: Es&, lo: i64, hi: i64) -> bool {
-    let s0 = css_skip(es, lo, hi);
-    if s0 < hi && es.units[s0] as i64 == '(' { return true; }
-    return css_media_feature_flat(es, lo, hi);
-}
-fn css_media_feature_flat(es: Es&, lo: i64, hi: i64) -> bool {
-    let mark = es.vt.len;
-    css_tokens(es, lo, hi);
-    let n = es.vt.len - mark;
-    var r = false;
-    if n >= 3 && es.vt[mark].t == VT_IDENT {
-        let t = es.vt[mark];
-        let x = css_media_len(es, es.vt[mark + 2]);
-        if str_eq_ascii(es, t.s, "min-width") { r = es.vw >= x; }
-        else if str_eq_ascii(es, t.s, "max-width") { r = es.vw <= x; }
+    // [x <=] width [<= y]
+    var at: i64 = -1;
+    var has = 0.0;
+    for i in n {
+        let q = es.vt[m + i];
+        if q.t != VT_IDENT { continue; }
+        let s = es.strs[q.s];
+        let h, range = css_media_has(es, es.units[s.start..s.start + s.len]);
+        if !range || at >= 0 { return 2; }
+        at = i;
+        has = h;
     }
-    es.vt.resize(mark);
-    return r;
+    if at < 0 { return 2; }
+    var res: i64 = 1;
+    var sides: i64 = 0;
+    for side in 2 {
+        // the operator and the number on this side of the name
+        var lo = m; var hi = m + at;
+        if side == 1 { lo = m + at + 1; hi = m + n; }
+        if lo >= hi { continue; }
+        sides += 1;
+        var k = lo;
+        if side == 0 { k = hi - 1; if k > lo && es.vt[k].t == VT_CHAR && es.vt[k].s == '=' && es.vt[k - 1].t == VT_CHAR { k -= 1; } }
+        let op = es.vt[k];
+        if op.t != VT_CHAR { return 2; }
+        let eq = k + 1 < hi && es.vt[k + 1].t == VT_CHAR && es.vt[k + 1].s == '=';
+        var o = op.s;
+        if side == 0 { if o == '<' { o = '>'; } else if o == '>' { o = '<'; } hi = k; }
+        else { lo = k + 1; if eq { lo += 1; } }
+        if hi <= lo { return 2; }
+        let x, ok = css_media_num(es, lo, hi - lo);
+        if !ok { return 2; }
+        var yes = has == x;
+        if o == '<' { yes = has < x || (eq && has == x); }
+        else if o == '>' { yes = has > x || (eq && has == x); }
+        else if o != '=' { return 2; }
+        if !yes { res = 0; }
+    }
+    if sides == 0 { return 2; }
+    return res;
 }
 
 // ------------------------------------------------------------ lengths
@@ -1660,17 +1770,24 @@ fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
 fn css_match_rules(es: Es&, n: i64, pe: i64) {
     let root = node_root(es, n);
     let host = es.nodes[n].shadow;
+    let slot = slot_of(es, n);
     for i in es.act.len {
         let ar = es.act[i];
-        if ar.root >= 0 && ar.root != root && ar.root != host { continue; }
         let r = es.rules[ar.rule];
+        let slotted = es.sel[r.sel + 3] == 's';
+        if slotted && ar.root >= 0 {
+            var at = slot;
+            while at >= 0 && node_root(es, at) != ar.root { at = slot_of(es, at); }
+            if at < 0 { continue; }
+        }
+        else if ar.root >= 0 && ar.root != root && ar.root != host { continue; }
         if r.pe != pe { continue; }
-        if ar.root >= 0 && ar.root == host && !css_host_rule(es, r.sel) { continue; }
+        if !slotted && ar.root >= 0 && ar.root == host && !css_host_rule(es, r.sel) { continue; }
         if sel_complex(es, n, r.sel, 0, root) {
             let layer = css_layer_at(es, r.layer);
             // what a shadow tree says of its host counts for less
             var origin = ar.origin * 2;
-            if ar.root >= 0 && ar.root == host { origin -= 1; }
+            if ar.root >= 0 && ar.root != root { origin -= 1; }
             let key = origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
             // insertion sort, stable
             es.mlist.push(ar.rule);
@@ -1783,6 +1900,7 @@ fn style_motion(es: Es&, st: i64, n: i64) {
         let t = es.strs[over];
         css_decl_list(es, t.start, t.start + t.len);
         let dn = es.decls.len - m;
+        for j in dn { for q in es.imp_props { if es.decls[m + j].prop == q { es.decls[m + j].imp = true; } } }
         style_outside(es);
         for pass in 4 { if pass == 1 { css_vars_resolve(es, st); } style_decls(es, st, m, dn, pass, false); }
         es.decls.resize(m);
@@ -1900,6 +2018,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
     // what is !important goes the other way: the weakest layers win, and the
     // browser's own rules at last
     var imps = false;
+    es.imp_props.clear();
     for i in es.mlist.len {
         let r = es.rules[es.mlist[i]];
         for k in r.dn { if es.decls[r.d0 + k].imp { imps = true; break; } }
@@ -1947,7 +2066,9 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
                 es.cur_at = i;
                 es.cur_key = es.mkeys[i];
                 let r = es.rules[es.mlist[i]];
+                es.cur_imp = true;
                 style_decls(es, st, r.d0, r.dn, pass, true);
+                es.cur_imp = false;
             }
             if !own && inl > 0 { style_inline(es, st, inl, pass, true); }
         }
@@ -1974,6 +2095,8 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
     var how = kw;
     var at = es.cur_at;
     var key = es.cur_key;
+    // all the normal rules are weaker than an important one
+    if how == W_REVERT_RULE && es.cur_imp { at = es.mlist.len; }
     var i = at - 1;
     while i >= -1 {
         let was = key;
@@ -2012,6 +2135,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
         }
         i -= 1;
     }
+    if p == X_FONT_SIZE { es.cvals[st * NX + p] = cv_px(es.fs_base); return; }
     style_set(es, st, p, cv_kw(W_UNSET));
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
@@ -2069,7 +2193,10 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             es.decls.resize(m);
             continue;
         }
-        if style_pass(d.prop) == pass { style_set(es, st, d.prop, d.v); }
+        if style_pass(d.prop) == pass {
+            if imp && es.css_motion { es.imp_props.push(d.prop); }
+            style_set(es, st, d.prop, d.v);
+        }
     }
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
@@ -2090,7 +2217,7 @@ fn style_kept(es: const Es&, st0: i64, names: const i64[:], up: bool) -> i64, i6
         while v >= 0 && v != stop {
             for x in names {
                 if es.cvars[v].name != x { continue; }
-                let w = css_var_back(es, v, stop);
+                let w = css_var_back(es, v, stop, names);
                 if w >= 0 { return w, st; }
             }
             v = es.cvars[v].next;
@@ -2102,7 +2229,7 @@ fn style_kept(es: const Es&, st0: i64, names: const i64[:], up: bool) -> i64, i6
 }
 // Where the property at v of es.cvars says to look for its value when that is
 // a keyword to revert it: itself if not, or -1 if nowhere.
-fn css_var_back(es: const Es&, v0: i64, stop: i64) -> i64 {
+fn css_var_back(es: const Es&, v0: i64, stop: i64, names: const i64[:]) -> i64 {
     var v = v0;
     loop {
         let c = es.cvars[v];
@@ -2116,7 +2243,9 @@ fn css_var_back(es: const Es&, v0: i64, stop: i64) -> i64 {
         var w = c.next;
         while w >= 0 && w != stop {
             let d = es.cvars[w];
-            if d.name == c.name {
+            var same = false;
+            for x in names { if x == d.name { same = true; } }
+            if same {
                 if kind == 3 { break; }
                 if kind == 2 && d.lev / 0x200000000000 < c.lev / 0x200000000000 { break; }
                 if kind == 1 && (d.lev + 0x400000000000000) / 0x800000000000000 < (c.lev + 0x400000000000000) / 0x800000000000000 { break; }
@@ -2209,7 +2338,8 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
 recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     let up = es.cvup;
     if es.cvars[i].how == 3 { return; }
-    let back = css_var_back(es, i, up);
+    var own: i64[1] = [es.cvars[i].name];
+    let back = css_var_back(es, i, up, own[0..1]);
     if back >= 0 && back != i { let w = es.cvars[back].val; es.cvars[i].val = w; }
     let v = es.cvars[i];
     if v.how != 0 {
