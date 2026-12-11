@@ -324,15 +324,7 @@ export class Frame {
     let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '';
     const u = new URL(url);
     if (u.protocol === 'about:') html = '';
-    else if (u.protocol === 'data:') {
-      const m = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(url);
-      if (!m) return stop('net::ERR_INVALID_URL');
-      mime = m[1].split(';')[0] || 'text/plain';
-      const raw = decodeURIComponent(m[3].replace(/%(?![\da-f]{2})/gi, '%25'));
-      const bytes = Buffer.from(m[2] ? raw : unescape(m[3]), m[2] ? 'base64' : 'latin1');
-      charset = documentEncoding(bytes, m[1], mime, this.parent?.charset);
-      html = decodeAs(bytes, charset);
-    } else {
+    else {
       this.navigationSource = source;
       const headers = contentType ? [['content-type', contentType]] : [];
       const r = await page.network.load(this, { kind: 'document', url, method, headers, body: body && Buffer.from(body, 'latin1'), referer, loaderId, requestId: loaderId });
@@ -351,7 +343,7 @@ export class Frame {
       policy = header('referrer-policy').join().split(',').pop().trim();
       mime = r.mime || 'text/html';
       if (!mime.startsWith('image/') || isXML(mime)) {
-        charset = documentEncoding(r.bytes, r.type, mime, this.parent?.origin === new URL(r.url).origin ? this.parent.charset : null);
+        charset = documentEncoding(r.bytes, r.type, mime, u.protocol === 'data:' || this.parent?.origin === new URL(r.url).origin ? this.parent?.charset : null);
         html = decodeAs(r.bytes, charset);
       }
     }

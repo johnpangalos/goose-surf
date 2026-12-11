@@ -63,9 +63,27 @@ const blockEnd = (text, i) => {
   }
   return text.length;
 };
+// Numbers, and lengths in pixels, are what scripts set over and over: those
+// that a property takes whatever they are need no parsing.
+const anyNumber = new Map(), anyLength = new Map();
+const plain = (p, text) => {
+  const n = parseFloat(text);
+  if (!(n >= 0 && n < 1e6)) return false;
+  const unit = text === n + 'px' ? 'px' : text === '' + n ? '' : null;
+  if (unit === null) return false;
+  const known = unit ? anyLength : anyNumber;
+  let any = known.get(p);
+  if (any === undefined) {
+    any = PROPS.has(p) && ['0', '0.5', '1', '7', '1234.25'].every(x => { const r = CSSP.parse(p, x + unit); return r && r.raw === undefined && Object.keys(r).length === 1 && r[p] === x + unit; });
+    known.set(p, any);
+  }
+  return any;
+};
 // Puts a declaration in the block; says whether it meant something.
 const declare = (map, name, text, imp, append) => {
-  const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name), r = CSSP.parse(name, text);
+  const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
+  if (!append && !custom && plain(p, text)) { map.set(p, { v: text, imp, from: null }); return true; }
+  const r = CSSP.parse(name, text);
   if (!r) return false;
   const put = (l, e) => { if (append) { const o = map.get(l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
   if (r.raw !== undefined) {

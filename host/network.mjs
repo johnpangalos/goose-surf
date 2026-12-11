@@ -125,6 +125,14 @@ export const imageSize = (bytes, type) => {
   return [0, 0];
 };
 
+// The response that a data: URL is.
+const fromData = url => {
+  const m = /^data:([^,]*?)(;base64)?,([^#]*)/s.exec(url);
+  if (!m) return null;
+  const bytes = m[2] ? Buffer.from(decodeURIComponent(m[3].replace(/%(?![\da-f]{2})/gi, '%25')), 'base64') : Buffer.from(unescape(m[3]), 'latin1');
+  return { status: 200, statusText: 'OK', headers: [['content-type', m[1] || 'text/plain;charset=US-ASCII']], bytes };
+};
+
 export class PageNetwork {
   #page;
   #nextId = 0;
@@ -203,10 +211,13 @@ export class PageNetwork {
           initiator: { type: kind === 'document' ? 'other' : kind === 'fetch' || kind === 'xhr' ? 'script' : 'parser' }, redirectHasExtraInfo: false,
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
-        if (this.offline) return fail('net::ERR_INTERNET_DISCONNECTED');
+        if (this.offline && target.protocol !== 'data:') return fail('net::ERR_INTERNET_DISCONNECTED');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
         let response = null, wire = null;
-        if (this.patterns?.some(p => (!p.requestStage || p.requestStage === 'Request') && (!p.resourceType || p.resourceType === type) && globToRegExp(p.urlPattern ?? '*').test(hop))) {
+        if (kind === 'document' && target.protocol === 'data:') {
+          response = fromData(hop);
+          if (!response) return fail('net::ERR_INVALID_URL');
+        } else if (this.patterns?.some(p => (!p.requestStage || p.requestStage === 'Request') && (!p.resourceType || p.resourceType === type) && globToRegExp(p.urlPattern ?? '*').test(hop))) {
           const verdict = await this.#pause(id, request, type, control.signal, frame);
           if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
           if (verdict.action === 'fulfill') response = verdict.response;
