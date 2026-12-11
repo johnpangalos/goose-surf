@@ -28,6 +28,8 @@ const usedScrollPadding = (style, side, size) => {
 K.reveal = (n, o) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
+  // A real zero-size box can scroll into view; an element without a box cannot.
+  if (!o.ifNeeded && (!$.connected(n) || !$.rects(n).length)) return;
   const block = o.block || (o.ifNeeded ? 'nearest' : 'start'), inline = o.inline || 'nearest';
   // The target's scroll margin expands its alignment bounds, not its layout.
   // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.

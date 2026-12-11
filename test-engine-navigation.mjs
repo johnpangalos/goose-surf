@@ -95,6 +95,26 @@ const nestedCases = [
   ['nearest','clip',false,[200,200,0,0]],
 ];
 
+const boxlessScroll = (display, detach) => `(() => {
+  const box=document.createElement('div');
+  box.style.cssText='position:fixed;left:25px;top:30px;width:90px;height:60px;overflow:hidden';
+  box.innerHTML='<div style="width:430px;height:410px;padding:110px"><div style="display:${display};width:0;height:0"><span>child</span></div></div>';
+  document.body.appendChild(box);
+  const target=box.firstElementChild.firstElementChild;
+  box.scrollTo(40,50);
+  if (${detach}) target.remove();
+  target.scrollIntoView({block:'start',inline:'start'});
+  const pos=[box.scrollLeft,box.scrollTop];
+  box.remove();
+  return pos;
+})()`;
+const boxlessCases = [
+  ['none',false,[40,50]],
+  ['contents',false,[40,50]],
+  ['block',true,[40,50]],
+  ['block',false,[110,110]],
+];
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -244,6 +264,8 @@ try{
   assert.equal(await eval_(viewportPadding),38,'Viewport scroll padding plus target margin');
   for (const [container,overflow,near,offsets] of nestedCases)
     assert.deepEqual(await eval_(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
+  for (const [display,detach,offsets] of boxlessCases)
+    assert.deepEqual(await eval_(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -297,6 +319,8 @@ if (packageDir || chromePath) {
     assert.equal(await page.evaluate(viewportPadding),38,'Viewport scroll padding plus target margin');
     for (const [container,overflow,near,offsets] of nestedCases)
       assert.deepEqual(await page.evaluate(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
+    for (const [display,detach,offsets] of boxlessCases)
+      assert.deepEqual(await page.evaluate(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest scroll and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));

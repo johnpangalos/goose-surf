@@ -38,6 +38,8 @@ usable and publish only tested changes.
   The nearest container option stops at the first scrollport, even when
   already aligned. Compared nested default, explicit all and nearest
   behavior with Chromium, including a non-scrollable overflow: clip box.
+  Elements without a layout box do not move a scrollport; a genuine
+  zero-sized box still aligns normally.
 
 
 ## First upstream browser acceptance test
