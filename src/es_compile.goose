@@ -108,6 +108,7 @@ const OP_REST_ARGS: i64 = 101;   // i
 const OP_AWAIT: i64 = 102;
 const OP_CATCH_PUSH: i64 = 148;
 const OP_AWAIT_PROMISE: i64 = 149;
+const OP_DROP_ENV: i64 = 150;   // pop a block's variables for good
 const OP_YIELD: i64 = 103;
 const OP_GEN_START: i64 = 104;
 const OP_CLASS: i64 = 105;       // ctor_tmpl has_super name_atom: [super] -> ctor proto
@@ -179,6 +180,7 @@ struct FnCtx {
     tmpl: i64,
     flags: i64,
     class_fields: bool = false,
+    inner: i64 = 0,       // functions compiled before this one
 }
 
 root struct Cs {
@@ -191,6 +193,7 @@ root struct Cs {
     patches: i64[>..] = [],  // linked patch lists: value = code pos, chain stored in buffer
     code: i64[>..] = [],
     fctx: FnCtx[>..] = [],
+    nfns: i64 = 0,           // functions compiled so far
     cur_scope: i64 = -1,
     chain_lists: i64[>..] = [],
     names: i64[>..] = [],
@@ -1282,6 +1285,7 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     let at = c.code.len - 1;
     push_target(c, -1, 4, false);
     // patch env size after (scope may grow)
+    c.names.push(c.nfns);
     c.names.push(at);
     c.names.push(s);
     hoist_functions(c, p, es, start, count);
@@ -1289,11 +1293,12 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
 }
 fn leave_block(c: Cs&, pushed: bool) {
     if pushed {
-        emit(c, OP_POP_ENV);
         c.targets.pop();
         // patch PUSH_ENV size
         let s = c.names.pop();
         let at = c.names.pop();
+        // without functions in the block nothing can hold on to its variables
+        if c.names.pop() == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.code[at] = c.scopes[s].nslots;
     }
     pop_scope(c);
@@ -1449,6 +1454,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var pushed = false;
     let init = n.a;
     var lexical = false;
+    let fns = c.nfns;
     if init >= 0 && p.nodes[init].k == N_VAR && p.nodes[init].a != 0 {
         lexical = true;
         let s = push_scope(c, false, true);
@@ -1475,17 +1481,20 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     }
     compile_stmt(c, p, es, n.d);
     plist_patch(c, c.targets[t].cont, here(c));
+    let copy = c.code.len;
     if lexical { emit(c, OP_COPY_ENV); }
     if n.c >= 0 {
         compile_expr(c, p, es, n.c);
         emit(c, OP_POP);
     }
+    // each turn needs variables of its own only if a function may keep them
+    if lexical && fns == c.nfns { c.code[copy] = OP_NOP; }
     emit1(c, OP_JMP, top);
     if jf >= 0 { patch(c, jf); }
     plist_patch(c, c.targets[t].brk, here(c));
     c.targets.pop();
     if pushed {
-        emit(c, OP_POP_ENV);
+        if fns == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.targets.pop();
         pop_scope(c);
     }
@@ -1845,7 +1854,8 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let parent_strict = c.fctx.len > 0 && (es.tmpls[c.fctx[c.fctx.len - 1].tmpl].flags & TF_STRICT) != 0;
     if (fr.flags & FN_STRICT) != 0 || parent_strict || (fr.flags & (FN_METHOD | FN_CTOR)) != 0 { tf = tf | TF_STRICT; }
     let mark = c.code.len;
-    c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags });
+    c.nfns += 1;
+    c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags, inner: c.nfns });
     es.tmpls[t].flags = tf;
     let arrow = (fr.flags & FN_ARROW) != 0;
     let s = push_scope(c, true, true);
@@ -1913,6 +1923,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let start = es.code.len;
     for i in mark..c.code.len { es.code.push(c.code[i]); }
     c.code.resize(mark, 0);
+    if c.fctx[c.fctx.len - 1].inner == c.nfns && (tf & (TF_ASYNC | TF_GEN)) == 0 { es.tmpls[t].flags = es.tmpls[t].flags | TF_CLOSED; }
     c.fctx.pop();
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
@@ -1946,6 +1957,7 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
         ctor_t = compile_function(c, p, es, p.nodes[p.nodes[ctor_m].b].a);
     } else {
         ctor_t = default_ctor(c, es, n.b >= 0, has_fields);
+        c.nfns += 1;
     }
     var nm = name;
     if n.a >= 0 { nm = n.a; }

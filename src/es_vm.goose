@@ -2015,6 +2015,11 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 pc += 1;
             },
             OP_POP_ENV => { env = es.envs[env].parent; },
+            OP_DROP_ENV => {
+                let e = es.envs[env];
+                if env == es.envs.len - 1 { es.env_vals.resize(e.start); es.envs.resize(env); }
+                env = e.parent;
+            },
             OP_COPY_ENV => { env = env_copy(es, env); },
             OP_THIS_GLOBAL => { push(es, v_obj(es.global)); },
             OP_GET_PROP => {
@@ -2500,6 +2505,17 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     }
                 }
                 if ok {
+                    if (es.tmpls[fr.tmpl].flags & TF_CLOSED) != 0 && fr.gen < 0 {
+                        // its variables die with it, when nothing came after
+                        var e = env;
+                        while e == es.envs.len - 1 {
+                            let x = es.envs[e];
+                            es.env_vals.resize(x.start);
+                            es.envs.resize(e);
+                            if e == fr.entry_env { break; }
+                            e = x.parent;
+                        }
+                    }
                     es.hp = fr.hbase;
                     es.sp = fr.args - 2;
                     es.fp -= 1;

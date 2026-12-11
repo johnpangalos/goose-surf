@@ -2,8 +2,9 @@
 
 An independent, local-first effort to port the functional shape of
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf) to Goose. The
-engine code in this repository is Goose, built by GooseW to WebAssembly
-and by Wtime AOT to native Linux x86-64 executables. Node also hosts
+engine code in this repository is Goose. GooseW compiles the browser
+engine through C to a native executable, and the first renderer to
+WebAssembly, which Wtime AOT makes native. Node also hosts
 the experimental CDP and network adapter. No Chromium or other browser
 engine runs inside the Goose executable.
 
@@ -13,7 +14,8 @@ For trusted local fixtures only. Do not bind the CDP host beyond loopback
 or use it to browse the public web or untrusted pages. The network host and
 process limits have not passed the isolation gates in the roadmap.
 
-On Linux x86-64 with AVX2/BMI2, Bash, curl, tar, sha256sum and Node:
+On Linux x86-64 with AVX2/BMI2, Bash, curl, tar, sha256sum, Clang (or
+`CC=gcc`) and Node:
 
 ```sh
 bash build.sh
@@ -28,8 +30,10 @@ const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/brow
 
 `src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
 layout, fonts and painting, and `src/web/` the web APIs on top of them in
-JavaScript. Frames and workers run in separate engine processes with an
-asset-directory grant; that is not an end-to-end sandbox claim. `host/` is
+JavaScript. Frames and workers run in separate engine processes. Before it
+runs anything, each limits itself to reading its assets, its standard streams,
+memory and the clock (`src/native/sandbox.c`: seccomp and Landlock); that is
+not an end-to-end sandbox claim. `host/` is
 the Node side: the WebSocket, targets, navigation, cookies and network access.
 
 ```sh

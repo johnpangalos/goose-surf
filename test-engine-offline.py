@@ -64,7 +64,7 @@ def read(docs):
                       for i, fmt in enumerate(formats, 2))
     stdin = "".join(json.dumps(f, separators=(",", ":")) + "\n" for f in frames)
     run = subprocess.run(
-        [str(ENGINE), "--allow-files", str(ASSETS), "--output-limit", "2000000", "--", str(ASSETS)],
+        [str(ENGINE), str(ASSETS)],
         input=stdin, env={}, cwd=ROOT, capture_output=True, timeout=20, text=True, check=True,
     )
     assert run.stderr == "", run.stderr

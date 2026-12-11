@@ -21,7 +21,7 @@ export class Engine {
   onexit = () => {};
 
   constructor(program, assets) {
-    this.#process = spawn(program, ['--allow-files', assets, '--output-limit', '1000000000000', '--', assets], { stdio: ['pipe', 'pipe', 'inherit'] });
+    this.#process = spawn(program, [assets], { stdio: ['pipe', 'pipe', 'inherit'], env: {} });
     this.#process.stdout.on('data', chunk => this.#receive(chunk));
     this.#process.stdin.on('error', () => {});
     const gone = () => {

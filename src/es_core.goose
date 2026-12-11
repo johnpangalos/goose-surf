@@ -143,6 +143,7 @@ const TF_DERIVED: i64 = 32;   // derived class constructor
 const TF_METHOD: i64 = 64;    // method (not constructible)
 const TF_SIMPLE_PARAMS: i64 = 128;
 const TF_HAS_FIELDS: i64 = 256;
+const TF_CLOSED: i64 = 512;   // makes no closures: nothing outlives its environments
 
 struct Source { start: i64, len: i64, name: i64 }
 
