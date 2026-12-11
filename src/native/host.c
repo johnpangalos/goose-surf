@@ -202,6 +202,9 @@ static int start(void) {
     clients = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
     pages = g_hash_table_new_full(NULL, NULL, NULL, drop_page);
     server = soup_server_new(NULL, NULL);
+    // CDP stays on loopback. Avoid recompressing PNG and other encoded
+    // payloads. Outbound page WebSockets still negotiate independently.
+    soup_server_remove_websocket_extension(server, SOUP_TYPE_WEBSOCKET_EXTENSION_DEFLATE);
     soup_server_add_early_handler(server, NULL, route, NULL, NULL);
     soup_server_add_websocket_handler(server, "/devtools/browser", NULL, NULL, connected, NULL, NULL);
     if (!soup_server_listen_local(server, port, SOUP_SERVER_LISTEN_IPV4_ONLY, &err)) goto failed;
