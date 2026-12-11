@@ -106,7 +106,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     return base + es.code[base + plan.exit];
 }
 
-// Compile frequently called straight-line leaves to native expression
+// Compile frequently called leaves to native expression
 // templates. No frame or environment is needed unless a guard fails.
 // An operand is a parameter, numeric literal or own field of a parameter
 // or receiver. Reject captured slots (including lexical 'this' in arrows).
@@ -148,8 +148,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
     if p < end && es.code[p] != OP_RETURN {
         let b, bp = leaf_operand(es, t, p, end);
         if bp < 0 || bp >= end { return -1; }
-        if !leaf_op(es.code[bp]) && (leaf.store || es.code[bp] < OP_LT || es.code[bp] > OP_GE ||
-            bp + 1 >= end || es.code[bp + 1] != OP_RETURN) { return -1; }
+        if !leaf_op(es.code[bp]) && (leaf.store || es.code[bp] < OP_LT || es.code[bp] > OP_GE) { return -1; }
         leaf.b = b;
         leaf.first = es.code[bp];
         p = bp + 1;
@@ -159,6 +158,25 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
         let result, rp = leaf_operand(es, t, p + 3, end);
         if rp < 0 || result.arg != a.arg || result.key != leaf.a.key { return -1; }
         p = rp;
+    } else if leaf.first >= OP_LT {
+        // Recognize a ternary or an early return. Both paths must join
+        // at a return without skipping any other bytecode.
+        if p + 2 < end && es.code[p] == OP_JF {
+            let other = tm.code_start + es.code[p + 1];
+            if other <= p + 2 || other >= end { return -1; }
+            let c, cp = leaf_operand(es, t, p + 2, other);
+            let d, dp = leaf_operand(es, t, other, end);
+            if cp < 0 || cp >= other || dp < 0 || dp >= end { return -1; }
+            if es.code[cp] == OP_RETURN {
+                if cp + 1 != other { return -1; }
+            } else if es.code[cp] != OP_JMP || cp + 2 != other || tm.code_start + es.code[cp + 1] != dp {
+                return -1;
+            }
+            leaf.choose = true;
+            leaf.c = c;
+            leaf.d = d;
+            p = dp;
+        }
     } else if p < end && es.code[p] != OP_RETURN {
         let c, cp = leaf_operand(es, t, p, end);
         if cp < 0 || cp >= end { return -1; }
@@ -223,7 +241,18 @@ fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
         let b, _bp = leaf_value(es, leaf.b, base, argc);
         if a.k != VK_NUM || b.k != VK_NUM { return false; }
         if leaf.first >= OP_LT {
-            es.stack[base - 2] = v_bool(number_compare(leaf.first, a.n, b.n));
+            let yes = number_compare(leaf.first, a.n, b.n);
+            result = v_bool(yes);
+            if leaf.choose {
+                // A failed guard restarts in the VM. No getter, proxy or
+                // coercion has been invoked on either path yet.
+                var arm = leaf.d;
+                if yes { arm = leaf.c; }
+                let v, slot = leaf_value(es, arm, base, argc);
+                if slot == -2 { return false; }
+                result = v;
+            }
+            es.stack[base - 2] = result;
             es.sp = base - 1;
             return true;
         }

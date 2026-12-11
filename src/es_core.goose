@@ -134,7 +134,7 @@ struct Reduction {
 struct Operand { arg: i64 = -1, constant: i64 = -1, key: i64 = -1, site: i64 = 0 }
 struct Leaf {
     a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
-    first: i64 = 0, second: i64 = 0, combine: i64 = 0, store: bool = false,
+    first: i64 = 0, second: i64 = 0, combine: i64 = 0, store: bool = false, choose: bool = false,
 }
 const HOT_CALLS: i64 = 16;
 

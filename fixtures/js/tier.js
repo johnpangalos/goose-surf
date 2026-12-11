@@ -102,3 +102,17 @@ T(() => {
   return [scale(a, 1.25), scale(a, {valueOf(){ hits++; return 4; }}), alias(a), hits,
           below({price:NaN}, 3), below({get price(){return '20'}}, '3')];
 });
+T(() => {
+  function pick(a, b) { return a.x < b.x ? a.label : b.label; }
+  function cap(x, max) { if (x > max) return max; return x; }
+  const a = {x: 2, label: 'a'}, b = {x: 4, label: 'b'};
+  for (let i = 0; i < 80; ++i) { pick(a, b); cap(i, 30); }
+  const seen = [];
+  Object.defineProperty(b, 'label', {get() { seen.push('label'); return 9; }});
+  const first = pick(a, b);
+  a.x = NaN;
+  const second = pick(a, b);
+  const proxy = new Proxy(a, {get(t, k) { seen.push(k); return t[k]; }});
+  return [first, second, pick(proxy, b), cap(-0, 0), cap(4), cap('30', '4'),
+          cap({valueOf() { seen.push('coerce'); return 9; }}, 3), seen];
+});

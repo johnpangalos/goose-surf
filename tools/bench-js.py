@@ -7,6 +7,18 @@ import subprocess
 from pathlib import Path
 
 CASES = {
+    "choose": """
+        function cheaper(a, b) { return a.price < b.price ? a : b; }
+        function cap(x, max) { if (x > max) return max; return x; }
+        function run(rows) {
+            let sum = 0;
+            for (let j = 0; j < 300; j++)
+                for (let i = 0; i < rows.length; i++)
+                    sum += cap(cheaper(rows[i], rows[j]).price, 200);
+            return sum;
+        }
+        console.log(run(Array.from({length:1000}, (_, price) => ({price}))));
+    """,
     "weighted": """
         function cost(a, rate) {
             let s = 0;
