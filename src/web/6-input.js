@@ -18,6 +18,13 @@ const alignTo = (mode, lo, hi, vlo, vhi) => {
   if (lo < vlo && hi > vhi) return 0;
   return (lo < vlo) === (size <= view) ? lo - vlo : hi - vhi;
 };
+// Scroll-padding percentages resolve against the scrollport, not the content.
+const usedScrollPadding = (style, side, size) => {
+  const v = style.getPropertyValue('scroll-padding-' + side);
+  const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(v);
+  if (c) return Math.max(0, +c[1] * size / 100 + (c[2] === '-' ? -c[3] : +c[3]));
+  return Math.max(0, (parseFloat(v) || 0) * (v.endsWith('%') ? size / 100 : 1));
+};
 K.reveal = (n, o) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
@@ -37,8 +44,10 @@ K.reveal = (n, o) => {
     if (isRoot) { vx = 0; vy = 0; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = isRoot ? G.innerWidth : m[0], h = isRoot ? G.innerHeight : m[1];
     if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) continue;
-    const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx, vx + w);
-    const dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy, vy + h);
+    const css = o.ifNeeded ? null : getComputedStyle(p);
+    const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;
+    const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
+    const dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
     if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
   }
 };

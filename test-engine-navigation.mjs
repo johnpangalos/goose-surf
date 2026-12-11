@@ -39,6 +39,39 @@ const marginCase = (block, inline) => `(() => {
 })()`;
 const marginCases = [['start','start',[10,12]], ['end','end',[72,44]], ['center','center',[41,28]]];
 
+// Scroll-padding insets the scrollport; scroll-margin expands the target.
+const paddingCase = (block, inline, padding) => `(() => {
+  const box=document.createElement('div');
+  box.style.cssText='width:120px;height:80px;overflow:hidden;border:3px solid black;'+${JSON.stringify(padding)};
+  box.innerHTML='<div style="width:500px;height:500px;padding:140px"><div style="width:30px;height:20px;scroll-margin-top:12px;scroll-margin-right:18px;scroll-margin-bottom:16px;scroll-margin-left:10px"></div></div>';
+  document.body.appendChild(box);
+  const target=box.firstElementChild.firstElementChild;
+  target.scrollIntoView({block:${JSON.stringify(block)},inline:${JSON.stringify(inline)}});
+  const a=target.getBoundingClientRect(), b=box.getBoundingClientRect();
+  const pos=[a.left-b.left-box.clientLeft,a.top-b.top-box.clientTop];
+  box.remove();
+  return pos;
+})()`;
+const paddingCases = [
+  ['start','start','scroll-padding:8px 20px 16px 15px',[25,20]],
+  ['end','end','scroll-padding:8px 20px 16px 15px',[52,28]],
+  ['center','center','scroll-padding:8px 20px 16px 14px',[38,24]],
+  ['start','start','scroll-padding:10% 20% 20% 25%',[40,20]],
+  ['start','start','scroll-padding:calc(10% + 4px) 0 0 calc(25% - 3px)',[37,24]],
+  ['start','start','scroll-padding:0;scroll-padding-block-start:5px;scroll-padding-inline-start:13px',[23,17]],
+  ['start','start','scroll-padding:auto',[10,12]],
+];
+const viewportPadding = `(() => {
+  const root=document.documentElement;
+  root.style.scrollPaddingTop='20%';
+  const t=document.getElementById('target');
+  t.style.scrollMarginTop='2em';
+  t.scrollIntoView();
+  const top=t.getBoundingClientRect().top;
+  root.style.scrollPaddingTop='';
+  return top;
+})()`;
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -183,6 +216,9 @@ try{
     assert.equal(await eval_(align(block,margin)),top,block+' '+margin);
   for (const [block,inline,position] of marginCases)
     assert.deepEqual(await eval_(marginCase(block,inline)),position,block+' '+inline);
+  for (const [block,inline,padding,position] of paddingCases)
+    assert.deepEqual(await eval_(paddingCase(block,inline,padding)),position,padding+' '+block);
+  assert.equal(await eval_(viewportPadding),38,'Viewport scroll padding plus target margin');
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -231,6 +267,9 @@ if (packageDir || chromePath) {
       assert.equal(await page.evaluate(align(block,margin)),top,block+' '+margin);
     for (const [block,inline,position] of marginCases)
       assert.deepEqual(await page.evaluate(marginCase(block,inline)),position,block+' '+inline);
+    for (const [block,inline,padding,position] of paddingCases)
+      assert.deepEqual(await page.evaluate(paddingCase(block,inline,padding)),position,padding+' '+block);
+    assert.equal(await page.evaluate(viewportPadding),38,'Viewport scroll padding plus target margin');
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin longhands and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));

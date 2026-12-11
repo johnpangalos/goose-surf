@@ -30,6 +30,12 @@ The first renderer uses GooseW → Wasm → Wtime AOT. The newer browser
 engine uses GooseW → C → native on Linux. Keep both trusted local paths
 usable and publish only tested changes.
 
+- **Scroll alignment:** the trusted local engine combines target scroll margins
+  with scrollport padding when aligning `scrollIntoView()` and fragment targets.
+  Reference tests cover both axes, start/end/center, logical declarations,
+  percentages and mixed `calc()`, the root viewport, and the `auto` fallback.
+  Focus's existing visibility heuristic is unchanged.
+
 
 ## First upstream browser acceptance test
 
