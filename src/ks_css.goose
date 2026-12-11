@@ -153,6 +153,7 @@ fn ua_css(b: u8[>..]&) {
 fn css_init(es: Es&) {
     css_keywords(es);
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    for w in [atom(es, "perspective"), atom(es, "transform-style"), atom(es, "backface-visibility"), atom(es, "-webkit-perspective"), atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     for w in [atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
@@ -3604,7 +3605,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
-        if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else { es.styles[st].broken = true; }
+        if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }
 }
 // The last of the declarations named in `names` (a list) that were kept for

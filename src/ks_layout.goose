@@ -71,6 +71,7 @@ fn layout_pass(es: Es&) {
     es.floats.clear();
     es.clips.clear();
     es.tforms.clear();
+    es.form3.clear();
     es.ginfo.clear();
     es.gsz.clear();
     es.gabs.clear();
@@ -1717,8 +1718,9 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let xh = es.faces[face].xh * fs / es.faces[face].upem;
     let strut_a = asc + floor((lh - asc - desc) / 2.0);
     let strut_d = lh - strut_a;
-    var ellipsis = s_kw(es, st, X_TEXT_OVERFLOW) == W_ELLIPSIS && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE;
-    if es.boxes[b].anon { ellipsis = false; }
+    var ellipsis = !es.boxes[b].anon && s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE;
+    var dots: i64 = -1; // what an overfull line ends with
+    if ellipsis { dots = overflow_mark(es, st); ellipsis = dots >= 0; }
     es.boxes[b].f0 = es.frags.len;
     let om = es.opens.len;
     var y = 0.0;
@@ -1918,7 +1920,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = y0 + base; }
             es.boxes[b].b1 = y0 + base;
         }
-        if ellipsis && lw > r - l + 0.5 { let _c = cut_line(es, lf, es.frags.len, x0 + r, face, fs); }
+        if ellipsis && lw > r - l + 0.02 { let f1 = es.frags.len; cut_line(es, b, lf, f1, if rtl { x0 + l } else { x0 + r }, dots, p, e, rtl); }
         es.line_blank = false;
         if es.col_deep > 0 {
             let a0 = es.col_atoms.len;
@@ -1964,6 +1966,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
         if full > 0.0 { ty = ln.y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = ln.y + ln.a + ln.d - full; } }
+        es.boxes[it.box].cut = false;
         es.boxes[it.box].x = up64(x0 + cx + es.boxes[it.box].ml);
         es.boxes[it.box].y = y0 + ty + es.boxes[it.box].mt;
     }
@@ -1971,36 +1974,124 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         es.frags.push(Frag { k: 3, box: it.box, x: x0 + cx, y: y0 + ln.base - ln.asc, w: 0.0, h: ln.asc + ln.desc, base: y0 + ln.base });
     }
 }
-// Drop what overflows `edge` on the current line and end it with an ellipsis.
-fn cut_line(es: Es&, f0: i64, f1: i64, edge: f64, face: i64, fs: f64) -> bool {
-    let ew = char_adv(es, face, 0x2026) * fs;
-    var i = f0;
-    var done = false;
-    while i < f1 {
+// The string that text-overflow puts where a line is cut: 0 an ellipsis, -1 nothing.
+fn overflow_mark(es: Es&, st: i64) -> i64 {
+    let s, _w = kept_of(es, st, "text-overflow", "-o-text-overflow", "text-overflow", false);
+    if s < 0 { return -1; }
+    let mark = es.vt.len;
+    css_tokens(es, es.strs[s].start, es.strs[s].start + es.strs[s].len);
+    var out_: i64 = -1;
+    if es.vt.len > mark {
+        let t = es.vt[es.vt.len - 1];
+        if t.t == VT_STR { out_ = if t.s <= 0 || es.strs[t.s].len == 0 { NO_MARK } else { t.s }; }
+        else if t.t == VT_IDENT && t.s == W_ELLIPSIS { out_ = 0; }
+    }
+    es.vt.resize(mark);
+    return out_;
+}
+const NO_MARK: i64 = 1000000000000;
+// Puts it at the end of es.ltext.
+fn mark_push(es: Es&, dots: i64) {
+    if dots == NO_MARK { return; }
+    if dots <= 0 { es.ltext.push(0x2026 as u16); return; }
+    let s = es.strs[dots];
+    for k in s.len { let u = es.units[s.start + k]; es.ltext.push(u); }
+}
+fn mark_width(es: Es&, dots: i64, face: i64, fs: f64) -> f64 {
+    let at = es.ltext.len;
+    mark_push(es, dots);
+    let n = es.ltext.len - at;
+    let w = text_width(es, face, fs, 0.0, at, n);
+    es.ltext.resize(at);
+    return w;
+}
+// Drop what is past `edge` on the line of items p0..p1 (on the right, or on
+// the left) and put a mark there, in b's own style.
+fn cut_line(es: Es&, b: i64, f0: i64, f1: i64, edge: f64, dots: i64, p0: i64, p1: i64, left: bool) {
+    let bst = es.boxes[b].st;
+    let bface = style_face(es, bst);
+    let bfs = s_fs(es, bst);
+    let ew = mark_width(es, dots, bface, bfs);
+    let way = if left { -1.0 } else { 1.0 };
+    let lim = way * edge - ew;
+    var at = -1.0e9;     // where what still shows ends
+    var shown = false;
+    var base = 0.0;
+    var first: i64 = -1; // of the text: what is the nearest to the start
+    for i in f0..f1 { let f = es.frags[i]; if f.k != 1 || f.n == 0 { continue; } if first < 0 || way * f.x < way * es.frags[first].x { first = i; } }
+    for j in p0..p1 {
+        let it = es.items[j];
+        if it.k != IT_ATOM { continue; }
+        let x = es.boxes[it.box];
+        let end = if left { x.ml - x.x } else { x.x + x.w + x.mr };
+        if end <= lim + 0.02 { at = max(at, end); shown = true; }
+        else if shown || first >= 0 && way * es.frags[first].x < way * x.x { es.boxes[it.box].cut = true; }
+        else { at = max(at, end); shown = true; }
+    }
+    for i in f0..f1 {
         let f = es.frags[i];
-        if f.k == 1 && f.x + f.w > edge - ew {
-            if done { es.frags[i].n = 0; i += 1; continue; }
-            var n: i64 = 0;
-            var w = 0.0;
-            while n < f.n { let cw = text_width(es, face, fs, 0.0, f.s + n, 1); if f.x + w + cw > edge - ew { break; } w += cw; n += 1; }
-            let at = es.ltext.len;
-            for k in n { es.ltext.push(es.ltext[f.s + k]); }
-            es.ltext.push(0x2026 as u16);
-            es.frags[i].s = at;
-            es.frags[i].n = n + 1;
-            done = true;
+        if f.k != 1 { continue; }
+        base = f.base;
+        if f.n == 0 { continue; }
+        let begin = if left { 0.0 - f.x - f.w } else { f.x };
+        let end = begin + f.w;
+        if end <= lim + 0.02 { at = max(at, end); shown = true; continue; }
+        if begin >= lim && (i != first || shown) { es.frags[i].n = 0; continue; }
+        let ts = es.boxes[f.box].st;
+        let face = style_face(es, ts);
+        let fs = s_fs(es, ts);
+        let gap = s_px(es, ts, X_LETTER_SPACING);
+        var n: i64 = 0;
+        var w = 0.0;
+        while n < f.n {
+            let k = if left { f.s + f.n - 1 - n } else { f.s + n };
+            let cw = text_width(es, face, fs, gap, k, 1);
+            // something always shows
+            if begin + w + cw > lim && !(n == 0 && i == first && !shown) { break; }
+            w += cw;
+            n += 1;
         }
-        i += 1;
+        if left { es.frags[i].s = f.s + f.n - n; es.frags[i].x = f.x + f.w - w; }
+        es.frags[i].n = n;
+        es.frags[i].w = w;
+        if n > 0 { at = max(at, begin + w); shown = true; }
+    }
+    if at < -0.9e9 { return; }
+    let s = es.ltext.len;
+    mark_push(es, dots);
+    let n = es.ltext.len - s;
+    if n == 0 { return; }
+    let ta = face_asc(es, bface, bfs);
+    es.frags.push(Frag { k: 1, box: b, x: if left { 0.0 - at - ew } else { at }, y: base - ta, w: ew, h: ta + face_desc(es, bface, bfs), base: base, s: s, n: n });
+}
+// Drop what overflows `edge` on a line that's done and end it with an ellipsis.
+fn clamp_line(es: Es&, f0: i64, f1: i64, edge: f64) -> bool {
+    var done = false;
+    for i in f0..f1 {
+        let f = es.frags[i];
+        if f.k != 1 || f.n == 0 { continue; }
+        if done { es.frags[i].n = 0; continue; }
+        let ts = es.boxes[f.box].st;
+        let face = style_face(es, ts);
+        let fs = s_fs(es, ts);
+        let ew = mark_width(es, 0, face, fs);
+        if f.x + f.w <= edge - ew { continue; }
+        var n: i64 = 0;
+        var w = 0.0;
+        while n < f.n { let cw = text_width(es, face, fs, 0.0, f.s + n, 1); if f.x + w + cw > edge - ew { break; } w += cw; n += 1; }
+        let at = es.ltext.len;
+        for k in n { let u = es.ltext[f.s + k]; es.ltext.push(u); }
+        mark_push(es, 0);
+        es.frags[i].s = at;
+        es.frags[i].n = n + 1;
+        done = true;
     }
     return done;
 }
 // Ends box b's last line that may be with an ellipsis; the height down to there.
 fn clamp_lines(es: Es&, b: i64) -> f64 {
     let c = es.clamp_box;
-    let st = es.boxes[c].st;
-    let face = style_face(es, st);
-    let fs = s_fs(es, st);
-    if !cut_line(es, es.clamp_f0, es.clamp_f1, es.clamp_x, face, fs) {
+    if !clamp_line(es, es.clamp_f0, es.clamp_f1, es.clamp_x) {
         var last: i64 = -1;
         for i in es.clamp_f0..es.clamp_f1 { if es.frags[i].k == 1 && es.frags[i].n > 0 { last = i; } }
         if last >= 0 {

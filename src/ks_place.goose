@@ -39,7 +39,37 @@ fn tm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     es.tm[3] = mb * c + md * d;
     es.tm[4] = ma * e + mc * f + me;
     es.tm[5] = mb * e + md * f + mf;
+    tm3_mul(es, [a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]);
 }
+fn mat_times(a: f64[16], b: f64[16]) -> f64[16] {
+    var m: f64[16] = [0.0; 16];
+    for c in 4 { for r in 4 { m[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; } }
+    return m;
+}
+fn mat_one() -> f64[16] { return [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]; }
+fn mat_move(x: f64, y: f64, z: f64) -> f64[16] { var m = mat_one(); m[12] = x; m[13] = y; m[14] = z; return m; }
+fn tm3_mul(es: Es&, b: f64[16]) { es.tm3 = mat_times(es.tm3, b); }
+// A transform of depth: what of it shows flat goes into es.tm.
+fn tm3_deep(es: Es&, b: f64[16]) {
+    tm3_mul(es, b);
+    let m = es.tm3;
+    es.tm = [m[0], m[1], m[4], m[5], m[12], m[13]];
+}
+fn tm_reset(es: Es&) { es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; es.tm3 = mat_one(); }
+// Turned by r about the axis (x, y, z).
+fn mat_turn(x0: f64, y0: f64, z0: f64, r: f64) -> f64[16] {
+    var m = mat_one();
+    let long = sqrt(x0 * x0 + y0 * y0 + z0 * z0);
+    if long == 0.0 { return m; }
+    let x = x0 / long; let y = y0 / long; let z = z0 / long;
+    let c = m_cos(r); let s = m_sin(r); let k = 1.0 - c;
+    m[0] = c + x * x * k; m[1] = y * x * k + z * s; m[2] = z * x * k - y * s;
+    m[4] = x * y * k - z * s; m[5] = c + y * y * k; m[6] = z * y * k + x * s;
+    m[8] = x * z * k + y * s; m[9] = y * z * k - x * s; m[10] = c + z * z * k;
+    return m;
+}
+// Seen from d in front; not at all where it's none.
+fn mat_view(d: f64) -> f64[16] { var m = mat_one(); if d >= 0.0 { m[11] = 0.0 - 1.0 / max(d, 1.0); } return m; }
 fn tm_angle(es: const Es&, t: VTok) -> f64 {
     let pi = 3.14159265358979323846;
     if t.t == VT_DIM {
@@ -57,7 +87,7 @@ fn tm_turn(es: Es&, t: VTok, fs: f64) -> f64 {
 fn name_is(es: const Es&, s: i64, t: const u8[:]) -> bool { return str_eq_ascii(es, s, t); }
 // The matrix of b's transform, about its top left corner, into es.tm.
 fn transform_matrix(es: Es&, b: i64) {
-    es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    tm_reset(es);
     let x = es.boxes[b];
     if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, b); }
@@ -89,17 +119,17 @@ fn transform_parts(es: Es&, st: i64, w: f64, h: f64) {
         }
         es.vt.resize(mark);
         if k == 0 { continue; }
-        if what == W_TRANSLATE { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); }
-        else if what == W_SCALE { tm_mul(es, g[0], 0.0, 0.0, if k == 1 { g[0] } else { g[1] }, 0.0, 0.0); }
+        if what == W_TRANSLATE { if g[2] != 0.0 { tm3_deep(es, mat_move(g[0], g[1], g[2])); } else { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); } }
+        else if what == W_SCALE {
+            tm_mul(es, g[0], 0.0, 0.0, if k == 1 { g[0] } else { g[1] }, 0.0, 0.0);
+            if k == 3 { var m = mat_one(); m[10] = g[2]; tm3_deep(es, m); }
+        }
         else {
             if k < 4 && axis < 0 || axis == 'z' { g[0] = 0.0; g[1] = 0.0; g[2] = 1.0; }
             else if axis == 'x' { g[0] = 1.0; g[1] = 0.0; g[2] = 0.0; }
             else if axis == 'y' { g[0] = 0.0; g[1] = 1.0; g[2] = 0.0; }
-            let long = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
-            if long == 0.0 { continue; }
-            let x = g[0] / long; let y = g[1] / long; let z = g[2] / long;
-            let c = m_cos(g[3]); let n = m_sin(g[3]);
-            tm_mul(es, c + x * x * (1.0 - c), y * x * (1.0 - c) + z * n, x * y * (1.0 - c) - z * n, c + y * y * (1.0 - c), 0.0, 0.0);
+            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let r = if g[2] < 0.0 { 0.0 - g[3] } else { g[3] }; tm_mul(es, m_cos(r), m_sin(r), 0.0 - m_sin(r), m_cos(r), 0.0, 0.0); } }
+            else { tm3_deep(es, mat_turn(g[0], g[1], g[2], g[3])); }
         }
     }
 }
@@ -116,7 +146,7 @@ fn transform_list(es: Es&, b: i64) {
         if t.t != VT_FUNC { continue; }
         let m2 = es.vt.len;
         css_tokens(es, t.lo, t.hi);
-        let is_len = name_is(es, t.s, "translate") || name_is(es, t.s, "translatex") || name_is(es, t.s, "translatey") || name_is(es, t.s, "translate3d");
+        let is_len = name_is(es, t.s, "translate") || name_is(es, t.s, "translatex") || name_is(es, t.s, "translatey") || name_is(es, t.s, "translate3d") || name_is(es, t.s, "translatez") || name_is(es, t.s, "perspective");
         let only_y = name_is(es, t.s, "translatey") || name_is(es, t.s, "scaley") || name_is(es, t.s, "skewy");
         let turn = name_is(es, t.s, "rotate") || name_is(es, t.s, "rotatez") || name_is(es, t.s, "rotatex") || name_is(es, t.s, "rotatey") || name_is(es, t.s, "skew") || name_is(es, t.s, "skewx") || name_is(es, t.s, "skewy");
         var g: f64[16] = [0.0; 16];
@@ -128,6 +158,8 @@ fn transform_list(es: Es&, b: i64) {
             if is_len {
                 var base = x.w;
                 if k == 1 || only_y { base = x.h; }
+                if k == 2 || a.t == VT_IDENT { base = 0.0; }
+                if a.t == VT_IDENT { g[k] = -1.0; k += 1; continue; }
                 if a.t == VT_FUNC { g[k] = css_finite(css_calc_tok(es, a, fs, base)); }
                 else { let _k, n = track_breadth(es, a, fs, base); g[k] = n; }
             }
@@ -141,13 +173,16 @@ fn transform_list(es: Es&, b: i64) {
         if k == 0 { continue; }
         if name_is(es, t.s, "translatex") { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], 0.0); }
         else if name_is(es, t.s, "translatey") { tm_mul(es, 1.0, 0.0, 0.0, 1.0, 0.0, g[0]); }
-        else if is_len { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); }
-        else if name_is(es, t.s, "scale") || name_is(es, t.s, "scale3d") { var sy = g[1]; if k == 1 { sy = g[0]; } tm_mul(es, g[0], 0.0, 0.0, sy, 0.0, 0.0); }
+        else if name_is(es, t.s, "translatez") { tm3_deep(es, mat_move(0.0, 0.0, g[0])); }
+        else if name_is(es, t.s, "perspective") { tm3_deep(es, mat_view(g[0])); }
+        else if is_len { if k == 3 && g[2] != 0.0 { tm3_deep(es, mat_move(g[0], g[1], g[2])); } else { tm_mul(es, 1.0, 0.0, 0.0, 1.0, g[0], g[1]); } }
+        else if name_is(es, t.s, "scale") || name_is(es, t.s, "scale3d") { var sy = g[1]; if k == 1 { sy = g[0]; } tm_mul(es, g[0], 0.0, 0.0, sy, 0.0, 0.0); if k == 3 { var m = mat_one(); m[10] = g[2]; tm3_deep(es, m); } }
+        else if name_is(es, t.s, "scalez") { var m = mat_one(); m[10] = g[0]; tm3_deep(es, m); }
         else if name_is(es, t.s, "scalex") { tm_mul(es, g[0], 0.0, 0.0, 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "scaley") { tm_mul(es, 1.0, 0.0, 0.0, g[0], 0.0, 0.0); }
         else if name_is(es, t.s, "rotate") || name_is(es, t.s, "rotatez") { let cc = m_cos(g[0]); let ss = m_sin(g[0]); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); }
-        else if name_is(es, t.s, "rotatex") { tm_mul(es, 1.0, 0.0, 0.0, m_cos(g[0]), 0.0, 0.0); }
-        else if name_is(es, t.s, "rotatey") { tm_mul(es, m_cos(g[0]), 0.0, 0.0, 1.0, 0.0, 0.0); }
+        else if name_is(es, t.s, "rotatex") { tm3_deep(es, mat_turn(1.0, 0.0, 0.0, g[0])); }
+        else if name_is(es, t.s, "rotatey") { tm3_deep(es, mat_turn(0.0, 1.0, 0.0, g[0])); }
         else if name_is(es, t.s, "rotate3d") {
             var last = es.vt[end - 1];
             let m3 = es.vt.len;
@@ -155,15 +190,14 @@ fn transform_list(es: Es&, b: i64) {
             last = es.vt[es.vt.len - 1];
             es.vt.resize(m3);
             let r = tm_turn(es, last, fs);
-            if g[2] != 0.0 { let cc = m_cos(r); let ss = m_sin(r); tm_mul(es, cc, ss, 0.0 - ss, cc, 0.0, 0.0); }
-            else if g[0] != 0.0 { tm_mul(es, 1.0, 0.0, 0.0, m_cos(r), 0.0, 0.0); }
-            else { tm_mul(es, m_cos(r), 0.0, 0.0, 1.0, 0.0, 0.0); }
+            if g[0] == 0.0 && g[1] == 0.0 { if g[2] != 0.0 { let q = if g[2] < 0.0 { 0.0 - r } else { r }; tm_mul(es, m_cos(q), m_sin(q), 0.0 - m_sin(q), m_cos(q), 0.0, 0.0); } }
+            else { tm3_deep(es, mat_turn(g[0], g[1], g[2], r)); }
         }
         else if name_is(es, t.s, "skew") { tm_mul(es, 1.0, m_tan(g[1]), m_tan(g[0]), 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "skewx") { tm_mul(es, 1.0, 0.0, m_tan(g[0]), 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "skewy") { tm_mul(es, 1.0, m_tan(g[0]), 0.0, 1.0, 0.0, 0.0); }
         else if name_is(es, t.s, "matrix") { tm_mul(es, g[0], g[1], g[2], g[3], g[4], g[5]); }
-        else if name_is(es, t.s, "matrix3d") { tm_mul(es, g[0], g[1], g[4], g[5], g[12], g[13]); }
+        else if name_is(es, t.s, "matrix3d") { tm3_deep(es, g); }
     }
     es.vt.resize(mark);
     for i in 6 { if abs_f(es.tm[i]) < 0.0000001 { es.tm[i] = 0.0; } }
@@ -174,6 +208,7 @@ fn transform_origin(es: Es&, b: i64) -> f64, f64 {
     let v = sv(es, x.st, X_TRANSFORM_ORIGIN);
     var ox = x.w / 2.0;
     var oy = x.h / 2.0;
+    es.org_z = 0.0;
     let mark = es.vt.len;
     let s = es.strs[v.s];
     css_tokens(es, s.start, s.start + s.len);
@@ -186,14 +221,147 @@ fn transform_origin(es: Es&, b: i64) -> f64, f64 {
             else if t.s == W_TOP { oy = 0.0; if k == 0 { k = -1; } } else if t.s == W_BOTTOM { oy = x.h; if k == 0 { k = -1; } }
         } else if k <= 0 && i == mark { ox = css_finite(css_calc_tok(es, t, fs, x.w)); }
         else if k == 1 { oy = css_finite(css_calc_tok(es, t, fs, x.h)); }
+        else if k == 2 { es.org_z = css_finite(css_calc_tok(es, t, fs, 0.0)); }
         k += 1;
     }
     es.vt.resize(mark);
     return ox, oy;
 }
 // A transform that only moves the box is part of its position.
-fn only_moves(es: const Es&) -> bool { return es.tm[0] == 1.0 && es.tm[1] == 0.0 && es.tm[2] == 0.0 && es.tm[3] == 1.0; }
-fn tf_map(t: const TForm&, x: f64, y: f64) -> f64, f64 { return t.a * x + t.c * y + t.e, t.b * x + t.d * y + t.f; }
+fn only_moves(es: Es&, b: i64) -> bool {
+    if es.tm[0] != 1.0 || es.tm[1] != 0.0 || es.tm[2] != 0.0 || es.tm[3] != 1.0 { return false; }
+    let m = es.tm3;
+    if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 { return false; }
+    if m[14] == 0.0 && m[2] == 0.0 && m[6] == 0.0 { return true; }
+    // how deep it is shows where there's depth
+    return !in_depth(es, b);
+}
+// The box that b's element is in.
+fn box_up(es: const Es&, b: i64) -> i64 {
+    var p = es.boxes[b].parent;
+    while p >= 0 && es.boxes[p].anon { p = es.boxes[p].parent; }
+    return p;
+}
+fn in_depth(es: Es&, b: i64) -> bool {
+    let p = box_up(es, b);
+    if p < 0 || !es.styles[es.boxes[p].st].deep { return false; }
+    return keeps_depth(es, p) || view_of(es, p) >= 0.0;
+}
+// Is what's in b in the same space as b is?
+fn keeps_depth(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep { return false; }
+    let s, _w = kept_of(es, x.st, "transform-style", "-webkit-transform-style", "transform-style", false);
+    return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
+}
+// From how far what's in b is seen; less than 0 if not from anywhere.
+fn view_of(es: Es&, b: i64) -> f64 {
+    let x = es.boxes[b];
+    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep { return -1.0; }
+    let s, _w = kept_of(es, x.st, "perspective", "-webkit-perspective", "perspective", false);
+    if s < 0 || str_eq_ascii(es, s, "none") { return -1.0; }
+    let mark = es.vt.len;
+    css_tokens(es, es.strs[s].start, es.strs[s].start + es.strs[s].len);
+    var d = -1.0;
+    let fs = fs_for(es, x.st);
+    if es.vt.len > mark && es.vt[mark].t != VT_IDENT { let t = es.vt[mark]; d = css_calc_tok(es, t, fs, 0.0); }
+    es.vt.resize(mark);
+    return d;
+}
+fn hides_back(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.kind == BX_TEXT || !es.styles[x.st].deep { return false; }
+    let s, _w = kept_of(es, x.st, "backface-visibility", "-webkit-backface-visibility", "backface-visibility", false);
+    return s >= 0 && str_eq_ascii(es, s, "hidden");
+}
+// Works out b's transform, its place being known.
+fn settle_form(es: Es&, b: i64) {
+    let i = es.boxes[b].m3;
+    let f = es.form3[i];
+    let x = es.boxes[b];
+    var m = mat_one();
+    if f.up >= 0 { m = es.form3[f.up].m; }
+    let p = box_up(es, b);
+    if p >= 0 {
+        let d = view_of(es, p);
+        if d >= 0.0 {
+            let q = es.boxes[p];
+            var ox = q.w / 2.0;
+            var oy = q.h / 2.0;
+            let s, _w = kept_of(es, q.st, "perspective-origin", "-webkit-perspective-origin", "perspective-origin", false);
+            if s >= 0 {
+                let mark = es.vt.len;
+                css_tokens(es, es.strs[s].start, es.strs[s].start + es.strs[s].len);
+                let fs = fs_for(es, q.st);
+                let gx, gy = place_at(es, mark, es.vt.len, fs, q.w, q.h);
+                ox = gx;
+                oy = gy;
+                es.vt.resize(mark);
+            }
+            ox += q.ax;
+            oy += q.ay;
+            m = mat_times(mat_times(mat_times(m, mat_move(ox, oy, 0.0)), mat_view(d)), mat_move(0.0 - ox, 0.0 - oy, 0.0));
+        }
+    }
+    if f.tf >= 0 {
+        transform_matrix(es, b);
+        let own = es.tm3;
+        let px, py = transform_origin(es, b);
+        let gx = x.ax + px; let gy = x.ay + py; let gz = es.org_z;
+        m = mat_times(mat_times(mat_times(m, mat_move(gx, gy, gz)), own), mat_move(0.0 - gx, 0.0 - gy, 0.0 - gz));
+        es.tforms[f.tf].a = m[0]; es.tforms[f.tf].b = m[1]; es.tforms[f.tf].g = m[3];
+        es.tforms[f.tf].c = m[4]; es.tforms[f.tf].d = m[5]; es.tforms[f.tf].h = m[7];
+        es.tforms[f.tf].e = m[12]; es.tforms[f.tf].f = m[13]; es.tforms[f.tf].w = m[15];
+    }
+    es.form3[i].m = m;
+}
+fn det3(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64) -> f64 { return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g); }
+// Is it the back of b that is seen?
+fn turned_away(es: const Es&, b: i64) -> bool {
+    let i = es.boxes[b].m3;
+    if i < 0 { return false; }
+    let m = es.form3[i].m;
+    let co = det3(m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]);
+    var all = 0.0;
+    // along the first column
+    all += m[0] * det3(m[5], m[6], m[7], m[9], m[10], m[11], m[13], m[14], m[15]);
+    all -= m[4] * det3(m[1], m[2], m[3], m[9], m[10], m[11], m[13], m[14], m[15]);
+    all += m[8] * det3(m[1], m[2], m[3], m[5], m[6], m[7], m[13], m[14], m[15]);
+    all -= m[12] * det3(m[1], m[2], m[3], m[5], m[6], m[7], m[9], m[10], m[11]);
+    return abs_f(all) > 0.000000001 && co * all < 0.0;
+}
+// How near the middle of b is.
+fn nearness(es: const Es&, b: i64) -> f64 {
+    let x = es.boxes[b];
+    if x.m3 < 0 { return 0.0; }
+    let m = es.form3[x.m3].m;
+    let cx = x.ax + x.w / 2.0; let cy = x.ay + x.h / 2.0;
+    let w = m[3] * cx + m[7] * cy + m[15];
+    return (m[2] * cx + m[6] * cy + m[14]) / (if abs_f(w) < 0.000001 { 0.000001 } else { w });
+}
+fn tf_map(t: const TForm&, x: f64, y: f64) -> f64, f64 {
+    let px = t.a * x + t.c * y + t.e; let py = t.b * x + t.d * y + t.f;
+    if t.g == 0.0 && t.h == 0.0 && t.w == 1.0 { return px, py; }
+    let w = max(0.0001, t.g * x + t.h * y + t.w);
+    return px / w, py / w;
+}
+// The way back; false when there is none.
+fn tf_back(t: const TForm&, x: f64, y: f64) -> f64, f64, bool {
+    if t.g == 0.0 && t.h == 0.0 && t.w == 1.0 {
+        let det = t.a * t.d - t.b * t.c;
+        if det == 0.0 { return 0.0, 0.0, false; }
+        let dx = x - t.e; let dy = y - t.f;
+        return (t.d * dx - t.c * dy) / det, (t.a * dy - t.b * dx) / det, true;
+    }
+    // a x + c y + e = X (g x + h y + w), and so on
+    let a = t.a - x * t.g; let c = t.c - x * t.h; let e = x * t.w - t.e;
+    let b = t.b - y * t.g; let d = t.d - y * t.h; let f = y * t.w - t.f;
+    let det = a * d - b * c;
+    if abs_f(det) < 0.000000000001 { return 0.0, 0.0, false; }
+    let u = (e * d - c * f) / det;
+    let v = (a * f - b * e) / det;
+    return u, v, t.g * u + t.h * v + t.w > 0.0;
+}
 // A point in page coordinates of transform i (and those around it) to the page's.
 fn tf_out(es: const Es&, i: i64, x0: f64, y0: f64) -> f64, f64 {
     var x = x0;
@@ -208,11 +376,9 @@ recursive fn tf_in(es: const Es&, i: i64, x0: f64, y0: f64) -> f64, f64, bool {
     let t = es.tforms[i];
     let x, y, ok = tf_in(es, t.parent, x0, y0);
     let c = es.clips[max(t.clip, 0)];
-    let det = t.a * t.d - t.b * t.c;
-    if !ok || det == 0.0 || x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { return 0.0, 0.0, false; }
-    let dx = x - t.e;
-    let dy = y - t.f;
-    return (t.d * dx - t.c * dy) / det, (t.a * dy - t.b * dx) / det, true;
+    if !ok || x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { return 0.0, 0.0, false; }
+    let u, v, back = tf_back(t, x, y);
+    return u, v, back;
 }
 // The bounds of a rectangle seen through transform i.
 fn tf_bounds(es: const Es&, i: i64, x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -244,27 +410,36 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var turned = false;
-    if transformed(es, b) { transform_matrix(es, b); turned = !only_moves(es); }
-    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
-    let m = es.tm;
+    if transformed(es, b) { transform_matrix(es, b); turned = !only_moves(es, b); }
+    es.boxes[b].m3 = -1;
     let was = es.cur_tf;
+    var base = was;
+    var bclip = clip;
+    var deep = turned;
+    var up: i64 = -1;
+    if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT {
+        let p = box_up(es, b);
+        if p >= 0 && es.boxes[p].m3 >= 0 && keeps_depth(es, p) { up = es.boxes[p].m3; base = es.form3[up].base; bclip = es.form3[up].clip; }
+        if es.styles[es.boxes[b].st].deep && !deep { deep = keeps_depth(es, b) || up >= 0 && hides_back(es, b); }
+    }
+    if deep {
+        es.boxes[b].m3 = es.form3.len;
+        es.form3.push(Form3 { up: up, base: base, clip: bclip, box: b, m: mat_one() });
+    }
+    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
     let i = es.tforms.len;
-    es.tforms.push(TForm { parent: was, clip: clip });
+    es.tforms.push(TForm { parent: base, clip: bclip });
+    es.form3[es.boxes[b].m3].tf = i;
     es.cur_tf = i;
     es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
     let open = es.clips.len - 1;
     let r, d = place_in(es, b, ox, oy, open, open, cb, alpha);
     es.cur_tf = was;
+    if up >= 0 { return r, d; }
     let x = es.boxes[b];
-    let px, py = transform_origin(es, b);
-    let gx = x.ax + px;
-    let gy = x.ay + py;
-    es.tforms[i].a = m[0]; es.tforms[i].b = m[1]; es.tforms[i].c = m[2]; es.tforms[i].d = m[3];
-    es.tforms[i].e = gx + m[4] - m[0] * gx - m[2] * gy;
-    es.tforms[i].f = gy + m[5] - m[1] * gx - m[3] * gy;
     es.tforms[i].parent = -1;
     let o = tf_bounds(es, i, x.ax, x.ay, r - x.ax, d - x.ay);
-    es.tforms[i].parent = was;
+    es.tforms[i].parent = base;
     return o.x + o.w, o.y + o.h;
 }
 // The containing block of a box in the flow, from its parent.
@@ -331,7 +506,7 @@ fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
     var a = x.parent;
     var t = 0.0;
     while a >= 0 && a != scr {
-        if transformed(es, a) { transform_matrix(es, a); if only_moves(es) { if col { t += es.tm[5]; } else { t += es.tm[4]; } } }
+        if transformed(es, a) { transform_matrix(es, a); if only_moves(es, a) { if col { t += es.tm[5]; } else { t += es.tm[4]; } } }
         a = es.boxes[a].parent;
     }
     b0 -= t;
@@ -362,7 +537,7 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     var c = b;
     while c >= 0 && c != to {
         let q = es.boxes[c];
-        if transformed(es, c) { transform_matrix(es, c); if only_moves(es) { x -= es.tm[4]; y -= es.tm[5]; } }
+        if transformed(es, c) { transform_matrix(es, c); if only_moves(es, c) { x -= es.tm[4]; y -= es.tm[5]; } }
         if q.out == 4 { x -= es.doc_sx; y -= es.doc_sy; break; }
         c = q.parent;
         if q.out == 3 { while c >= 0 && !positioned(es, c) && !holds_fixed(es, c) { c = es.boxes[c].parent; } }
@@ -437,7 +612,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 es.boxes[b].sdy = dy;
             }
         }
-        if transformed(es, b) { transform_matrix(es, b); if only_moves(es) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if transformed(es, b) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         al = alpha * s_num(es, x.st, X_OPACITY, 1.0);
     }
     es.boxes[b].ax = ax;
@@ -448,6 +623,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     es.boxes[b].iclip = clip;
     es.boxes[b].alpha = al;
     es.boxes[b].tf = es.cur_tf;
+    if es.boxes[b].m3 >= 0 { settle_form(es, b); }
     if x.kind == BX_TEXT || x.kind == BX_BR { return ax, ay; }
     if x.kind == BX_REPL { let rc = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb); es.boxes[b].iclip = rc; return ax + x.w, ay + x.h; }
     var kcb = cb;
@@ -773,7 +949,7 @@ fn is_layered(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_BR { return false; }
     if x.top > 0 { return true; }
-    if positioned(es, b) || holds_fixed(es, b) || has_effects(es, x.st) { return true; }
+    if positioned(es, b) || holds_fixed(es, b) || has_effects(es, x.st) || x.m3 >= 0 { return true; }
     if x.parent >= 0 && (es.boxes[x.parent].kind == BX_FLEX || es.boxes[x.parent].kind == BX_GRID) { return sv(es, x.st, X_Z_INDEX).k == CV_NUM; }
     return false;
 }
@@ -781,7 +957,7 @@ fn is_context(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.top > 0 || sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
     let p = s_kw(es, x.st, X_POSITION);
-    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || has_effects(es, x.st);
+    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || has_effects(es, x.st) || x.m3 >= 0;
 }
 recursive fn layer_collect(es: Es&, b: i64) {
     var c = es.boxes[b].first;
@@ -797,6 +973,73 @@ recursive fn layer_collect(es: Es&, b: i64) {
     }
 }
 recursive fn paint_context(es: Es&, b: i64, context: bool) {
+    let m3 = es.boxes[b].m3;
+    if m3 >= 0 {
+        if turned_away(es, b) && hides_back(es, b) { return; }
+        if es.form3[m3].up >= 0 && es.scene >= 0 && es.scene_now != b {
+            // it is in a space with others: which are painted from the back
+            es.planes.push(b);
+            return;
+        }
+        if es.form3[m3].up < 0 && keeps_depth(es, b) { paint_scene(es, b, context); return; }
+    }
+    paint_flat(es, b, context);
+}
+// What shares a space with b, the farthest first.
+recursive fn paint_scene(es: Es&, b: i64, context: bool) {
+    let was = es.scene;
+    let now = es.scene_now;
+    let mark = es.planes.len;
+    let at = es.plane_at.len;
+    let from = es.dl.len;
+    es.scene = b;
+    es.scene_now = b;
+    let zm = es.plane_z.len;
+    es.plane_at.push(from);
+    let z0 = nearness(es, b);
+    es.plane_z.push(z0);
+    paint_flat(es, b, context);
+    var i = mark;
+    while i < es.planes.len {
+        let p = es.planes[i];
+        es.scene_now = p;
+        es.plane_at.push(es.dl.len);
+        let z = nearness(es, p);
+        es.plane_z.push(z);
+        paint_flat(es, p, true);
+        i += 1;
+    }
+    es.plane_at.push(es.dl.len);
+    let n = es.planes.len - mark + 1;
+    es.planes.resize(mark);
+    es.scene = was;
+    es.scene_now = now;
+    // sort them
+    es.dl2.clear();
+    for i in from..es.dl.len { let d = es.dl[i]; es.dl2.push(d); }
+    for i in n { es.planes.push(i); }
+    for i in 1..n {
+        let v = es.planes[mark + i];
+        var j = i - 1;
+        while j >= 0 && es.plane_z[zm + es.planes[mark + j]] > es.plane_z[zm + v] + 0.0001 { es.planes[mark + j + 1] = es.planes[mark + j]; j -= 1; }
+        es.planes[mark + j + 1] = v;
+    }
+    es.dl.resize(from);
+    for i in n {
+        let k = es.planes[mark + i];
+        let a = es.plane_at[at + k];
+        let by = es.dl.len - a;
+        for q in a..es.plane_at[at + k + 1] {
+            var d = es.dl2[q - from];
+            if d.k == 3 || d.k == 4 { d.f += by; }
+            es.dl.push(d);
+        }
+    }
+    es.planes.resize(mark);
+    es.plane_z.resize(zm);
+    es.plane_at.resize(at);
+}
+recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     let mark = es.zl.len;
     if context {
         layer_collect(es, b);
@@ -811,8 +1054,9 @@ recursive fn paint_context(es: Es&, b: i64, context: bool) {
     }
     let end = es.zl.len;
     let group = es.dl.len;
-    var turned = transformed(es, b);
-    if turned { transform_matrix(es, b); turned = !only_moves(es); }
+    let m3 = es.boxes[b].m3;
+    var turned = false;
+    if m3 >= 0 { turned = es.boxes[b].tf != es.form3[m3].base; }
     if turned { es.dl.push(DItem { k: 3, box: b }); }
     var whole: i64 = -1;
     if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || (es.any_blend && context && is_context(es, b))) { whole = es.dl.len; es.dl.push(DItem { k: 4, box: b }); }
@@ -884,7 +1128,7 @@ recursive fn paint_atoms(es: Es&, b: i64) {
     var c = es.boxes[b].first;
     while c >= 0 {
         let x = es.boxes[c];
-        if x.out == 0 && !is_layered(es, c) {
+        if x.out == 0 && !x.cut && !is_layered(es, c) {
             if x.kind == BX_INLINE { paint_atoms(es, c); }
             else if x.kind != BX_TEXT && x.kind != BX_BR { paint_context(es, c, false); }
         }
@@ -1402,7 +1646,7 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
             return px_text(es, s_len(es, st, p, span) / z);
         }
         if p == X_TRANSFORM && transformed(es, b) && sv(es, st, X_TRANSFORM).k == CV_STR {
-            es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            tm_reset(es);
             transform_list(es, b);
             let u0 = es.units.len;
             units_ascii(es, "matrix(");

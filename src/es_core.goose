@@ -302,7 +302,7 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
 // fabs: its font size came from a length, not from a keyword
-struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct Style { node: i64, parent: i64, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -358,8 +358,9 @@ struct LBox {
     sl: i64 = 0, sl_n: i64 = 0,       // what it's cut into, on es.slices
     cr: i64 = 0, cr_n: i64 = 0,       // its columns, on es.col_runs
     tbl: i64 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
+    m3: i64 = -1,                     // its transform, in es.form3
     sub: i64 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
-    bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
+    cut: bool = false, bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
     stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
@@ -402,7 +403,11 @@ struct GInfo { at: i64, rat: i64, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, 
 struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = false, box: i64 = -1 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
-struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
+struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, w: f64 = 1.0 }
+// A box's whole transform in three dimensions (by columns), from the outermost
+// box that it's in one space with (up: its parent's, or -1). That is in what's
+// seen through transform base and clip.
+struct Form3 { up: i64, base: i64, clip: i64, box: i64, tf: i64 = -1, m: f64[16] = [0.0; 16] }
 // r: the innermost rounded clip around here; box and up are a rounded one's
 // box and the rounded one around it.
 struct Clip { x0: f64, y0: f64, x1: f64, y1: f64, r: i64 = -1, box: i64 = -1, up: i64 = -1 }
@@ -630,6 +635,8 @@ root struct Es {
     rect_out: f64[>..] = [],
     tforms: TForm[>..] = [],
     cur_tf: i64 = -1,
+    form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0,
+    scene: i64 = -1, scene_now: i64 = -1, planes: i64[>..] = [], plane_z: f64[>..] = [], plane_at: i64[>..] = [], dl2: DItem[>..] = [],
     tm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],   // the matrix last worked out
     // style
     css_ids: dictionary<i64, i64> = dictionary<i64, i64> {},     // property atom -> id

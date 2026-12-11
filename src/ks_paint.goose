@@ -1429,7 +1429,7 @@ fn paint_item(es: Es&, d: DItem) {
         let f = es.frags[d.f];
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
-        set_clip(es, q.clip);
+        set_clip(es, if q.kind == BX_BLOCK && f.k == 1 { q.iclip } else { q.clip });
         let x = q.ax + f.x;
         let y = q.ay + f.y;
         if dev_y(es, y) > es.ph as f64 || dev_y(es, y + f.h) < 0.0 { return; }
@@ -1622,8 +1622,9 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ti = es.boxes[b].tf;
     if ti < 0 { return; }
     let t = es.tforms[ti];
+    let flat = t.g == 0.0 && t.h == 0.0 && t.w == 1.0;
     let det = t.a * t.d - t.b * t.c;
-    if abs_f(det) < 0.000001 { return; }
+    if flat && abs_f(det) < 0.000001 { return; }
     var x0, y0, x1, y1 = items_bounds(es, lo, hi, ti);
     // of that, what can be seen: the target's corners brought inside
     set_clip(es, t.clip);
@@ -1634,14 +1635,24 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         var dx = kx0 as f64; var dy = ky0 as f64;
         if c == 1 || c == 3 { dx = kx1 as f64; }
         if c >= 2 { dy = ky1 as f64; }
-        let px = dx / es.p_s + es.p_x - t.e; let py = dy / es.p_s + es.p_y - t.f;
-        let ux = (t.d * px - t.c * py) / det; let uy = (t.a * py - t.b * px) / det;
+        let ux, uy, ok = tf_back(t, dx / es.p_s + es.p_x, dy / es.p_s + es.p_y);
+        if !ok { ux0 = -1.0e9; uy0 = -1.0e9; ux1 = 1.0e9; uy1 = 1.0e9; continue; }
         ux0 = min(ux0, ux); uy0 = min(uy0, uy); ux1 = max(ux1, ux); uy1 = max(uy1, uy);
     }
     x0 = floor(max(x0, ux0 - 2.0)); y0 = floor(max(y0, uy0 - 2.0)); x1 = ceil_f(min(x1, ux1 + 2.0)); y1 = ceil_f(min(y1, uy1 + 2.0));
     if x1 <= x0 || y1 <= y0 { return; }
     let ps = es.p_s; let pdx = es.p_x; let pdy = es.p_y; let pw = es.pw; let ph = es.ph; let was = es.in_layer;
-    var k = ps * max(1.0, min(4.0, max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d))));
+    var big = max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d));
+    if !flat {
+        // as large as the nearest of it
+        big = 1.0;
+        for c in 4 {
+            let cx = if c % 2 == 0 { x0 } else { x1 - 1.0 }; let cy = if c < 2 { y0 } else { y1 - 1.0 };
+            let ax, ay = tf_map(t, cx, cy); let bx, by = tf_map(t, cx + 1.0, cy); let gx, gy = tf_map(t, cx, cy + 1.0);
+            big = max(big, max(sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)), sqrt((gx - ax) * (gx - ax) + (gy - ay) * (gy - ay))));
+        }
+    }
+    var k = ps * max(1.0, min(4.0, big));
     let room = (x1 - x0) * (y1 - y0) * k * k;
     if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
     let w = ceil_f((x1 - x0) * k) as! i64;
@@ -1683,9 +1694,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ox0 = max(kx0, floor(dev_x(es, o.x)) as! i64); let oy0 = max(ky0, floor(dev_y(es, o.y)) as! i64);
     let ox1 = min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64); let oy1 = min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64);
     for y in oy0..oy1 { for x in ox0..ox1 {
-        let px = ((x as f64) + 0.5) / ps + pdx - t.e; let py = ((y as f64) + 0.5) / ps + pdy - t.f;
-        let u = ((t.d * px - t.c * py) / det - x0) * k - 0.5;
-        let v = ((t.a * py - t.b * px) / det - y0) * k - 0.5;
+        let mx, my, seen = tf_back(t, ((x as f64) + 0.5) / ps + pdx, ((y as f64) + 0.5) / ps + pdy);
+        if !seen { continue; }
+        let u = (mx - x0) * k - 0.5;
+        let v = (my - y0) * k - 0.5;
         if u < -1.0 || v < -1.0 || u > w as f64 || v > h as f64 { continue; }
         let iu = floor(u) as! i64; let iv = floor(v) as! i64;
         let fu = u - floor(u); let fv = v - floor(v);

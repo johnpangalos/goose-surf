@@ -80,7 +80,9 @@ const rotation = (x, y, z, degrees) => {
     const [co, si] = Number.isInteger(turns) ? [[1, 0], [0, z], [-1, 0], [0, -z]][((turns % 4) + 4) % 4] : [Math.cos(t), Math.sin(t)];
     return [co, si, 0, 0, -si, co, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   }
-  const h = degrees * Math.PI / 360, sc = Math.sin(h) * Math.cos(h), sq = Math.sin(h) ** 2;
+  const h = degrees * Math.PI / 360, q = degrees / 90, at = ((q % 4) + 4) % 4;
+  // right angles are exact
+  const sc = Number.isInteger(q) ? [0, 0.5, 0, -0.5][at] : Math.sin(h) * Math.cos(h), sq = Number.isInteger(q) ? [0, 0.5, 1, 0.5][at] : Math.sin(h) ** 2;
   return [1 - 2 * (y * y + z * z) * sq, 2 * (x * y * sq + z * sc), 2 * (x * z * sq - y * sc), 0, 2 * (x * y * sq - z * sc), 1 - 2 * (x * x + z * z) * sq, 2 * (y * z * sq + x * sc), 0, 2 * (x * z * sq + y * sc), 2 * (y * z * sq - x * sc), 1 - 2 * (x * x + y * y) * sq, 0, 0, 0, 0, 1];
 };
 const skewing = (x, y) => { const m = IDENTITY.slice(); m[4] = Math.tan(x * Math.PI / 180); m[1] = Math.tan(y * Math.PI / 180); return m; };
