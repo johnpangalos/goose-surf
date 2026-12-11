@@ -506,3 +506,9 @@ abort, and loadend, then resets the request. A late host response does
 not revive an aborted request. Canceling inside loadstart prevents a host
 request from being issued. This is page-side cancellation; it does not
 cancel an already-running host transfer or enable live networking.
+
+`node test-engine-fetch.mjs` checks page-owned Fetch on a fixed offline
+fixture: UTF-8 POST data and DOM updates, cloning buffered responses,
+HTTP error responses versus transport errors, aborts, and an empty 204.
+Cloning copies response metadata and rejects an already consumed body.
+This does not test response streaming, CORS or live browser networking.

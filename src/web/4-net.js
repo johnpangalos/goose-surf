@@ -166,7 +166,13 @@ tag(Request, 'Request');
 const RAW = Symbol('raw body');
 class Response extends Body {
   constructor(b, o) { super(); o = o || {}; const [t, ct] = b && b[RAW] !== undefined ? [b[RAW], null] : bodyOf(b); hide(this, '_b', t); hide(this, 'status', o.status === undefined ? 200 : o.status); hide(this, 'statusText', o.statusText || ''); hide(this, 'headers', new Headers(o.headers)); if (ct && !this.headers.has('content-type')) this.headers.set('content-type', ct); hide(this, 'url', ''); hide(this, 'redirected', false); hide(this, 'type', 'default'); }
-  get ok() { return this.status >= 200 && this.status < 300; } clone() { const r = new Response(this._b === null ? null : { [RAW]: this._b }, { status: this.status, statusText: this.statusText, headers: this.headers }); hide(r, 'url', this.url); return r; }
+  get ok() { return this.status >= 200 && this.status < 300; }
+  clone() {
+    if (this.bodyUsed) throw new TypeError('body stream already read');
+    const r = new Response(this._b === null ? null : { [RAW]: this._b }, { status: this.status, statusText: this.statusText, headers: this.headers });
+    for (const key of ['url', 'type', 'redirected']) hide(r, key, this[key]);
+    return r;
+  }
   static json(d, o) { const r = new Response(JSON.stringify(d), o); r.headers.set('content-type', 'application/json'); return r; } static error() { const r = new Response(null, { status: 0 }); hide(r, 'type', 'error'); return r; } static redirect(u, s = 302) { return new Response(null, { status: s, headers: { location: u } }); }
 }
 tag(Response, 'Response');
