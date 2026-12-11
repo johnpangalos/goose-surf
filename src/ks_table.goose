@@ -1,0 +1,633 @@
+// Tables: their columns and rows, and the borders their cells share.
+import ks_layout;
+import ks_grid;
+
+fn table_collapsed(es: const Es&, b: i64) -> bool { return s_kw(es, es.boxes[b].st, X_BORDER_COLLAPSE) == W_COLLAPSE; }
+fn table_spacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { return 0.0; } return s_px(es, es.boxes[b].st, X_BORDER_SPACING); }
+fn table_rowspacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { return 0.0; } return s_px(es, es.boxes[b].st, X_BORDER_SPACING_Y); }
+// What a table has in it: es.tinfo's entry for b.
+fn table_info(es: Es&, b: i64) -> i64 {
+    if es.boxes[b].tbl >= 0 { return es.boxes[b].tbl; }
+    let id = es.tinfo.len;
+    es.boxes[b].tbl = id;
+    var t = TInfo { cells: es.tcells.len, rows: es.trows.len };
+    for pass in 3 {
+        var c = es.boxes[b].first;
+        while c >= 0 {
+            let x = es.boxes[c];
+            var grp: i64 = 1;
+            if x.kind == BX_GROUP && !x.anon { let d = s_kw(es, x.st, X_DISPLAY); if d == W_TABLE_HEADER_GROUP { grp = 0; } else if d == W_TABLE_FOOTER_GROUP { grp = 2; } }
+            if grp == pass && x.out < 3 {
+                if x.kind == BX_ROW { es.trows.push(c); }
+                else if x.kind == BX_GROUP {
+                    var r = x.first;
+                    while r >= 0 { if es.boxes[r].kind == BX_ROW { es.trows.push(r); } r = es.boxes[r].next; }
+                }
+            }
+            c = x.next;
+        }
+    }
+    t.nr = es.trows.len - t.rows;
+    let gm = es.gi.len;
+    for r in t.nr {
+        let row = es.trows[t.rows + r];
+        // a cell goes no further down than its group
+        var last = r + 1;
+        while last < t.nr && es.boxes[es.trows[t.rows + last]].parent == es.boxes[row].parent { last += 1; }
+        var at: i64 = 0;
+        var c = es.boxes[row].first;
+        while c >= 0 {
+            let x = es.boxes[c];
+            if x.out < 3 {
+                var rs = last - r;
+                if x.rspan > 0 { rs = min(x.rspan, rs); }
+                while !grid_free(es, gm, at, r, x.cspan, rs) { at += 1; }
+                es.gi.push(GItem { box: c, c: at, r: r, cs: x.cspan, rs: rs });
+                at += x.cspan;
+                t.nc = max(t.nc, at);
+            }
+            c = x.next;
+        }
+    }
+    for i in gm..es.gi.len { let g = es.gi[i]; es.tcells.push(g); }
+    es.gi.resize(gm);
+    t.cells_n = es.tcells.len - t.cells;
+    // the columns there are elements for
+    t.cols = es.tcols.len;
+    var n: i64 = 0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.kind == BX_COL {
+            var any = false;
+            var k = x.first;
+            while k >= 0 { any = true; for i in es.boxes[k].cspan { es.tcols.push(k); es.tcols.push(c); n += 1; } k = es.boxes[k].next; }
+            if !any {
+                let d = s_kw(es, x.st, X_DISPLAY);
+                for i in x.cspan { if d == W_TABLE_COLUMN { es.tcols.push(c); es.tcols.push(-1); } else { es.tcols.push(-1); es.tcols.push(c); } n += 1; }
+            }
+        }
+        c = x.next;
+    }
+    t.nc = max(t.nc, n);
+    for i in n..t.nc { es.tcols.push(-1); es.tcols.push(-1); }
+    es.tinfo.push(t);
+    if table_collapsed(es, b) { table_edges(es, b, id); }
+    return id;
+}
+
+// ------------------------------------------------------------ shared borders
+fn edge_rank(es: const Es&, k: i64) -> i64 {
+    if k == W_DOUBLE { return 8; }
+    if k == W_SOLID { return 7; }
+    if k == W_DASHED { return 6; }
+    if k == W_DOTTED { return 5; }
+    if k == W_OUTSET { return 3; }
+    if k == W_INSET { return 1; }
+    if str_eq_ascii(es, k, "ridge") { return 4; }
+    return 2;
+}
+// What style st has on a side vies for the border at `at`.
+fn edge_put(es: Es&, at: i64, st: i64, side: i64) {
+    let e = es.tedge[at];
+    if e.shut || e.kind == W_HIDDEN { return; }
+    let k = s_kw(es, st, X_BORDER_TOP_STYLE + side);
+    if k == W_NONE { return; }
+    if k == W_HIDDEN { es.tedge[at].kind = k; es.tedge[at].w = 0.0; return; }
+    let w = s_px(es, st, X_BORDER_TOP_WIDTH + side);
+    let rank = edge_rank(es, k);
+    if w < e.w || w == e.w && rank <= e.rank { return; }
+    let color = s_color(es, st, X_BORDER_TOP_COLOR + side);
+    es.tedge[at] = TEdge { w: w, kind: k, color: color, rank: rank };
+}
+// A rectangle of a table vies for the borders around it.
+fn edge_box(es: Es&, t: const TInfo&, st: i64, c0: i64, c1: i64, r0_: i64, r1: i64, rtl: bool) {
+    let start = if rtl { 1 } else { 3 };
+    for r in r0_..r1 {
+        edge_put(es, t.ev + r * (t.nc + 1) + c0, st, start);
+        edge_put(es, t.ev + r * (t.nc + 1) + c1, st, 4 - start);
+    }
+    for c in c0..c1 {
+        edge_put(es, t.eh + r0_ * t.nc + c, st, 0);
+        edge_put(es, t.eh + r1 * t.nc + c, st, 2);
+    }
+}
+fn table_edges(es: Es&, b: i64, id: i64) {
+    var t = es.tinfo[id];
+    t.ev = es.tedge.len;
+    for i in t.nr * (t.nc + 1) { es.tedge.push(TEdge {}); }
+    t.eh = es.tedge.len;
+    for i in (t.nr + 1) * t.nc { es.tedge.push(TEdge {}); }
+    es.tinfo[id] = t;
+    if t.nr == 0 || t.nc == 0 { return; }
+    let rtl = is_rtl(es, b);
+    for i in t.cells..t.cells + t.cells_n {
+        let g = es.tcells[i];
+        for r in g.r..g.r + g.rs { for c in g.c + 1..g.c + g.cs { es.tedge[t.ev + r * (t.nc + 1) + c].shut = true; } }
+        for r in g.r + 1..g.r + g.rs { for c in g.c..g.c + g.cs { es.tedge[t.eh + r * t.nc + c].shut = true; } }
+    }
+    for i in t.cells..t.cells + t.cells_n { let g = es.tcells[i]; if !es.boxes[g.box].anon { edge_box(es, t, es.boxes[g.box].st, g.c, g.c + g.cs, g.r, g.r + g.rs, rtl); } }
+    for r in t.nr { let row = es.trows[t.rows + r]; if !es.boxes[row].anon { edge_box(es, t, es.boxes[row].st, 0, t.nc, r, r + 1, rtl); } }
+    var r: i64 = 0;
+    while r < t.nr {
+        let up = es.boxes[es.trows[t.rows + r]].parent;
+        var e = r + 1;
+        while e < t.nr && es.boxes[es.trows[t.rows + e]].parent == up { e += 1; }
+        if up != b && !es.boxes[up].anon { edge_box(es, t, es.boxes[up].st, 0, t.nc, r, e, rtl); }
+        r = e;
+    }
+    for k in 2 {
+        var c: i64 = 0;
+        while c < t.nc {
+            let x = es.tcols[t.cols + c * 2 + k];
+            var e = c + 1;
+            if k == 1 { while e < t.nc && x >= 0 && es.tcols[t.cols + e * 2 + 1] == x { e += 1; } }
+            if x >= 0 { edge_box(es, t, es.boxes[x].st, c, e, 0, t.nr, rtl); }
+            c = e;
+        }
+    }
+    if !es.boxes[b].anon { edge_box(es, t, es.boxes[b].st, 0, t.nc, 0, t.nr, rtl); }
+    var w: f64[4] = [0.0; 4];
+    for c in t.nc { w[0] = max(w[0], es.tedge[t.eh + c].w); w[2] = max(w[2], es.tedge[t.eh + t.nr * t.nc + c].w); }
+    for i in t.nr { w[3] = max(w[3], es.tedge[t.ev + i * (t.nc + 1)].w); w[1] = max(w[1], es.tedge[t.ev + i * (t.nc + 1) + t.nc].w); }
+    t.bt = w[0] / 2.0; t.bb = w[2] / 2.0;
+    t.bl = w[3] / 2.0; t.br = w[1] / 2.0;
+    if rtl { let x = t.bl; t.bl = t.br; t.br = x; }
+    es.tinfo[id] = t;
+}
+// The borders a table with shared ones has of its own.
+fn table_box_edges(es: Es&, b: i64) {
+    let id = table_info(es, b);
+    let t = es.tinfo[id];
+    es.boxes[b].bt = t.bt; es.boxes[b].br = t.br; es.boxes[b].bb = t.bb; es.boxes[b].bl = t.bl;
+    es.boxes[b].pt = 0.0; es.boxes[b].pr = 0.0; es.boxes[b].pb = 0.0; es.boxes[b].pl = 0.0;
+    es.boxes[b].bare = true;
+}
+fn cell_edges(es: Es&, b: i64, t: const TInfo&, g: const GItem&, cw: f64) {
+    box_edges(es, g.box, cw);
+    if !table_collapsed(es, b) { return; }
+    es.boxes[g.box].bare = true;
+    var w: f64[4] = [0.0; 4];
+    for c in g.c..g.c + g.cs { w[0] = max(w[0], es.tedge[t.eh + g.r * t.nc + c].w); w[2] = max(w[2], es.tedge[t.eh + (g.r + g.rs) * t.nc + c].w); }
+    for r in g.r..g.r + g.rs { w[3] = max(w[3], es.tedge[t.ev + r * (t.nc + 1) + g.c].w); w[1] = max(w[1], es.tedge[t.ev + r * (t.nc + 1) + g.c + g.cs].w); }
+    if is_rtl(es, b) { let x = w[3]; w[3] = w[1]; w[1] = x; }
+    es.boxes[g.box].bt = w[0] / 2.0; es.boxes[g.box].br = w[1] / 2.0; es.boxes[g.box].bb = w[2] / 2.0; es.boxes[g.box].bl = w[3] / 2.0;
+}
+
+// ------------------------------------------------------------------ columns
+// Shares what is asked for among columns es.tc[m..e], into their w.
+fn share_widths(es: Es&, m: i64, e: i64, target: f64) {
+    var all_lo = 0.0; var all_pct = 0.0; var all_fixed = 0.0; var all_hi = 0.0;
+    var pct = 0.0; var open = 0.0; var open_n: i64 = 0; var empty_n: i64 = 0; var fixed = 0.0;
+    for i in m..e {
+        let c = es.tc[i];
+        let p = if c.pct > 0.0 { max(c.lo, c.pct * target / 100.0 + c.over) } else { c.lo };
+        all_lo += c.lo;
+        all_pct += p;
+        all_fixed += if c.pct > 0.0 { p } else if c.fixed { c.hi } else { c.lo };
+        all_hi += if c.pct > 0.0 { p } else { c.hi };
+        if c.pct > 0.0 { pct += c.pct; } else if c.fixed { fixed += c.hi; } else if c.hi > 0.0 { open += c.hi; open_n += 1; } else { empty_n += 1; }
+    }
+    for i in m..e {
+        let c = es.tc[i];
+        let p = if c.pct > 0.0 { max(c.lo, c.pct * target / 100.0 + c.over) } else { c.lo };
+        var w = c.lo;
+        if target <= all_lo {}
+        else if target < all_pct { if c.pct > 0.0 && all_pct > all_lo { w += (p - c.lo) * (target - all_lo) / (all_pct - all_lo); } }
+        else if target < all_fixed { w = p; if c.pct <= 0.0 && c.fixed && all_fixed > all_pct { w += (c.hi - c.lo) * (target - all_pct) / (all_fixed - all_pct); } }
+        else if target < all_hi { w = p; if c.pct <= 0.0 { if c.fixed { w = c.hi; } else if all_hi > all_fixed { w += (c.hi - c.lo) * (target - all_fixed) / (all_hi - all_fixed); } } }
+        else {
+            let more = target - all_hi;
+            w = if c.pct > 0.0 { p } else { c.hi };
+            if open_n > 0 { if c.pct <= 0.0 && !c.fixed && c.hi > 0.0 { w += more * c.hi / open; } }
+            else if empty_n > 0 { if c.pct <= 0.0 && !c.fixed { w += more / (empty_n as f64); } }
+            else if fixed > 0.0 { if c.pct <= 0.0 && c.fixed { w += more * c.hi / fixed; } }
+            else if pct > 0.0 { if c.pct > 0.0 { w += more * c.pct / pct; } }
+            else { w += more / ((e - m) as f64); }
+        }
+        es.tc[i].w = w;
+    }
+}
+// The least and the most column widths of b's columns, onto es.tc.
+recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
+    let t = es.tinfo[id];
+    let m = es.tc.len;
+    for i in t.nc {
+        var c = TCol {};
+        for k in 2 {
+            let x = es.tcols[t.cols + i * 2 + 1 - k];
+            if x < 0 { continue; }
+            let st = es.boxes[x].st;
+            let least = width_prop(es, x, X_MIN_WIDTH, -1.0);
+            if least > 0.0 { c.lo = max(c.lo, least); c.hi = max(c.hi, least); }
+            if s_pct(es, st, X_WIDTH) { c.pct = max(0.0, sv(es, st, X_WIDTH).b); }
+            else { let w = width_prop(es, x, X_WIDTH, -1.0); if w >= 0.0 { c.hi = max(c.lo, w); c.lo = if w > 0.0 && false { w } else { c.lo }; c.fixed = true; } }
+        }
+        es.tc.push(c);
+    }
+    // a cell at a time, those of fewer columns first
+    var span: i64 = 1;
+    loop {
+        var next: i64 = 100000;
+        for i in t.cells..t.cells + t.cells_n {
+            let g = es.tcells[i];
+            if g.cs != span { if g.cs > span { next = min(next, g.cs); } continue; }
+            cell_edges(es, b, t, g, 0.0);
+            let anon = es.boxes[g.box].anon;
+            let st = es.boxes[g.box].st;
+            let e = hedge(es, g.box);
+            let a, z = intrinsic_content(es, g.box);
+            var lo = ceil(a * 64.0 - 0.001) / 64.0 + e;
+            var hi = ceil(z * 64.0 - 0.001) / 64.0 + e;
+            var fixed = false;
+            var pct = 0.0;
+            if !anon {
+                if s_pct(es, st, X_WIDTH) { pct = max(0.0, sv(es, st, X_WIDTH).b); }
+                else {
+                    let w = width_prop(es, g.box, X_WIDTH, -1.0);
+                    if w >= 0.0 { hi = w; fixed = true; if es.quirks && attr_has(es, es.boxes[g.box].node, atom(es, "nowrap")) { lo = max(lo, w); } }
+                }
+                let least = width_prop(es, g.box, X_MIN_WIDTH, -1.0);
+                let most = width_prop(es, g.box, X_MAX_WIDTH, -1.0);
+                if most >= 0.0 { hi = min(hi, most); }
+                if least >= 0.0 { lo = max(lo, least); }
+            }
+            hi = max(lo, hi);
+            if span == 1 {
+                let k = m + g.c;
+                es.tc[k].lo = max(es.tc[k].lo, lo);
+                es.tc[k].hi = max(es.tc[k].hi, hi);
+                if fixed { es.tc[k].fixed = true; }
+                es.tc[k].pct = max(es.tc[k].pct, pct);
+                continue;
+            }
+            let c0 = m + g.c;
+            let c1 = c0 + g.cs;
+            let gaps = sp * ((g.cs - 1) as f64);
+            if pct > 0.0 {
+                var had = 0.0; var rest = 0.0; var n: i64 = 0;
+                for k in c0..c1 { if es.tc[k].pct > 0.0 { had += es.tc[k].pct; } else { rest += es.tc[k].hi; n += 1; } }
+                if pct > had && n > 0 { for k in c0..c1 { if es.tc[k].pct <= 0.0 { es.tc[k].pct = if rest > 0.0 { (pct - had) * es.tc[k].hi / rest } else { (pct - had) / (n as f64) }; } } }
+            }
+            share_widths(es, c0, c1, max(0.0, lo - gaps));
+            for k in c0..c1 { let w = es.tc[k].w; es.tc[k].lo = max(es.tc[k].lo, w); es.tc[k].hi = max(es.tc[k].hi, w); }
+            // columns all of given widths aren't widened for a cell of none
+            var loose = fixed;
+            for k in c0..c1 { if !es.tc[k].fixed { loose = true; } }
+            if !loose { continue; }
+            share_widths(es, c0, c1, max(0.0, hi - gaps));
+            for k in c0..c1 { let w = es.tc[k].w; es.tc[k].hi = max(es.tc[k].hi, w); }
+        }
+        if next > 99999 { break; }
+        span = next;
+    }
+    var total = 0.0;
+    for k in m..es.tc.len {
+        es.tc[k].hi = max(es.tc[k].hi, es.tc[k].lo);
+        // no more than there is in all
+        es.tc[k].pct = min(es.tc[k].pct, 100.0 - total);
+        total += es.tc[k].pct;
+    }
+}
+// The least and the most a table is wide inside of its own borders.
+recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
+    let id = table_info(es, b);
+    let t = es.tinfo[id];
+    let sp = table_spacing(es, b);
+    let m = es.tc.len;
+    var lo = 0.0;
+    var hi = 0.0;
+    let e = hedge(es, b);
+    if t.nc > 0 {
+        table_columns(es, b, id, sp);
+        var part = 0.0;  // what those with a percentage ask of the whole
+        var rest = 0.0;
+        var pct = 0.0;
+        var endless = false;
+        for i in m..es.tc.len {
+            let c = es.tc[i];
+            lo += c.lo;
+            hi += c.hi;
+            if c.pct > 0.0 { part = max(part, c.hi * 100.0 / c.pct); pct += c.pct; } else { rest += c.hi; }
+        }
+        if pct > 0.0 { hi = max(hi, part); if rest > 0.0 { if pct < 99.99 { hi = max(hi, rest * 100.0 / (100.0 - pct)); } else { endless = true; } } }
+        let gaps = sp * ((t.nc + 1) as f64);
+        lo += gaps;
+        hi += gaps;
+        es.tinfo[id].endless = endless;
+        es.tc.resize(m);
+    }
+    var c = es.boxes[b].first;
+    while c >= 0 { if is_caption(es, c) { box_edges(es, c, 0.0); let a, _z = intrinsic(es, c); let w = a + es.boxes[c].ml + es.boxes[c].mr - e; lo = max(lo, w); hi = max(hi, w); } c = es.boxes[c].next; }
+    return lo, max(lo, hi);
+}
+// How little a table's border box may be.
+fn table_least(es: Es&, b: i64) -> f64 {
+    let lo, _hi = table_intrinsic(es, b);
+    return lo + hedge(es, b);
+}
+
+// --------------------------------------------------------------------- rows
+// Makes rows es.gt[m..e] taller by `more` in all.
+fn rows_grow(es: Es&, m: i64, e: i64, more: f64, span: bool) {
+    var open = 0.0; var fixed = 0.0; var empty_n: i64 = 0; var empty: i64 = -1;
+    for i in m..e {
+        let r = es.gt[i];
+        if r.mink == 2 { continue; }
+        if r.base <= 0.0 && r.mink == 0 { empty_n += 1; empty = i; }
+        else if r.mink == 0 { open += r.base; }
+        else { fixed += r.base; }
+    }
+    if open > 0.0 { for i in m..e { if es.gt[i].mink == 0 { es.gt[i].base += more * es.gt[i].base / open; } } return; }
+    if empty_n > 0 && (span || fixed <= 0.0) {
+        if span { es.gt[empty].base += more; return; }
+        for i in m..e { if es.gt[i].mink == 0 && es.gt[i].base <= 0.0 { es.gt[i].base += more / (empty_n as f64); } }
+        return;
+    }
+    if empty_n > 0 { for i in m..e { if es.gt[i].mink == 0 && es.gt[i].base <= 0.0 { es.gt[i].base += more / (empty_n as f64); } } return; }
+    if fixed > 0.0 { for i in m..e { if es.gt[i].mink == 1 { es.gt[i].base += more * es.gt[i].base / fixed; } } }
+}
+fn lay_captions(es: Es&, b: i64, y0: f64, bottom: bool) -> f64 {
+    let bw = es.boxes[b].w;
+    var y = y0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        if is_caption(es, c) && (s_kw(es, es.boxes[c].st, X_CAPTION_SIDE) == W_BOTTOM) == bottom {
+            box_edges(es, c, bw);
+            let w = block_width(es, c, bw);
+            lay(es, c, w, -1.0, -1.0);
+            es.boxes[c].x = es.boxes[c].ml;
+            es.boxes[c].y = y + es.boxes[c].mt;
+            y += es.boxes[c].h + es.boxes[c].mt + es.boxes[c].mb;
+        }
+        c = es.boxes[c].next;
+    }
+    return y - y0;
+}
+// Lays out a table cw wide and ch high inside (less than 0 if that's not
+// known). Returns the height of what is in it, captions and all.
+recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
+    let id = table_info(es, b);
+    var t = es.tinfo[id];
+    let m = es.tc.len;
+    let sp = table_spacing(es, b);
+    let vs = table_rowspacing(es, b);
+    let px = es.boxes[b].bl + es.boxes[b].pl;
+    let st = es.boxes[b].st;
+    let rtl = is_rtl(es, b);
+    let cap_t = lay_captions(es, b, 0.0, false);
+    es.boxes[b].cap_t = cap_t;
+    let py = cap_t + es.boxes[b].bt + es.boxes[b].pt;
+    var ch = ch0;
+    // a height it is made to have has room for them too
+    if ch >= 0.0 && es.boxes[b].lh >= 0.0 { ch = max(0.0, ch - cap_t); }
+    if !es.boxes[b].anon { let least = height_prop(es, b, X_MIN_HEIGHT, -1.0); if least > 0.0 { ch = max(ch, least - vedge(es, b)); } }
+    let inner = max(0.0, cw - sp * ((t.nc + 1) as f64));
+    if s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !es.boxes[b].anon && !s_auto(es, st, X_WIDTH) {
+        for i in t.nc {
+            var c = TCol {};
+            for k in 2 {
+                let x = es.tcols[t.cols + i * 2 + 1 - k];
+                if x < 0 { continue; }
+                if s_pct(es, es.boxes[x].st, X_WIDTH) { c.pct = max(0.0, sv(es, es.boxes[x].st, X_WIDTH).b); c.fixed = false; }
+                else { let w = width_prop(es, x, X_WIDTH, -1.0); if w >= 0.0 { c.lo = w; c.hi = w; c.fixed = true; } }
+            }
+            es.tc.push(c);
+        }
+        for i in t.cells..t.cells + t.cells_n {
+            let g = es.tcells[i];
+            if g.r != 0 || es.boxes[g.box].anon { continue; }
+            cell_edges(es, b, t, g, cw);
+            let gst = es.boxes[g.box].st;
+            for k in m + g.c..m + g.c + g.cs {
+                if es.tc[k].fixed || es.tc[k].pct > 0.0 { continue; }
+                if s_pct(es, gst, X_WIDTH) { es.tc[k].pct = sv(es, gst, X_WIDTH).b / (g.cs as f64); if g.cs == 1 && s_kw(es, gst, X_BOX_SIZING) != W_BORDER_BOX { es.tc[k].over = hedge(es, g.box); } }
+                else { let w = width_prop(es, g.box, X_WIDTH, -1.0); if w >= 0.0 { let one = max(0.0, w - sp * ((g.cs - 1) as f64)) / (g.cs as f64); es.tc[k].lo = one; es.tc[k].hi = one; es.tc[k].fixed = true; } }
+            }
+        }
+        share_widths(es, m, es.tc.len, inner);
+    } else {
+        table_columns(es, b, id, sp);
+        share_widths(es, m, es.tc.len, inner);
+    }
+    var x = sp;
+    for i in m..m + t.nc { es.tc[i].pos = x; x += es.tc[i].w + sp; }
+    // row heights, on es.gt; mink: 1 one that is given, 2 a row that is not there
+    let rt = es.gt.len;
+    for r in t.nr {
+        var h = 0.0;
+        var given: i64 = 0;
+        let row = es.trows[t.rows + r];
+        var pct = 0.0;
+        if !es.boxes[row].anon {
+            let st2 = es.boxes[row].st;
+            if s_kw(es, st2, X_VISIBILITY) == W_COLLAPSE { given = 2; }
+            else if s_pct(es, st2, X_HEIGHT) { pct = sv(es, st2, X_HEIGHT).b; }
+            else if !s_auto(es, st2, X_HEIGHT) { h = s_len(es, st2, X_HEIGHT, 0.0); given = 1; }
+        }
+        es.gt.push(GTrack { mink: given, minv: 0.0, maxk: 0, maxv: 0.0, base: h, limit: pct });
+    }
+    for i in t.cells..t.cells + t.cells_n {
+        let g = es.tcells[i];
+        cell_edges(es, b, t, g, cw);
+        var w = sp * ((g.cs - 1) as f64);
+        for k in m + g.c..m + g.c + g.cs { w += es.tc[k].w; }
+        es.boxes[g.box].lw = -1.0;
+        lay(es, g.box, w, -1.0, -1.0);
+        es.boxes[g.box].lw = -1.0;
+        let q = es.boxes[g.box];
+        let k = rt + g.r;
+        if g.rs == 1 && es.gt[k].mink != 2 {
+            var h = q.h;
+            if !q.anon {
+                if s_pct(es, q.st, X_HEIGHT) { es.gt[k].limit = max(es.gt[k].limit, sv(es, q.st, X_HEIGHT).b); }
+                else if !s_auto(es, q.st, X_HEIGHT) { es.gt[k].mink = 1; }
+                let tall = q.cont + vedge(es, g.box);
+                if s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE && q.b0 >= 0.0 { es.gt[k].minv = max(es.gt[k].minv, q.b0); es.gt[k].maxv = max(es.gt[k].maxv, tall - q.b0); }
+            }
+            es.gt[k].base = max(es.gt[k].base, h);
+        }
+    }
+    for k in rt..rt + t.nr { if es.gt[k].mink != 2 { es.gt[k].base = max(es.gt[k].base, es.gt[k].minv + es.gt[k].maxv); } }
+    for i in t.cells..t.cells + t.cells_n {
+        let g = es.tcells[i];
+        if g.rs < 2 { continue; }
+        var sum = -vs;
+        for k in rt + g.r..rt + g.r + g.rs { if es.gt[k].mink != 2 { sum += es.gt[k].base + vs; } }
+        if es.boxes[g.box].h > sum + 0.001 { rows_grow(es, rt + g.r, rt + g.r + g.rs, es.boxes[g.box].h - sum, true); }
+    }
+    var total = vs;
+    var shown: i64 = 0;
+    for k in rt..rt + t.nr { if es.gt[k].mink != 2 { total += es.gt[k].base + vs; shown += 1; } }
+    if t.nr == 0 { total = 0.0; }
+    if ch > total && shown > 0 {
+        // to the rows that ask for a part of it, then to those of no given height
+        let room = ch - vs * ((shown + 1) as f64);
+        var had = 0.0;
+        for k in rt..rt + t.nr { had += es.gt[k].base; }
+        for k in rt..rt + t.nr {
+            if es.gt[k].limit <= 0.0 || es.gt[k].mink == 2 { continue; }
+            let want = min(es.gt[k].limit * room / 100.0, es.gt[k].base + room - had);
+            if want > es.gt[k].base { had += want - es.gt[k].base; es.gt[k].base = want; }
+            if room - had > 0.001 { es.gt[k].mink = 1; }
+        }
+        if room - had > 0.001 { rows_grow(es, rt, rt + t.nr, room - had, false); }
+    }
+    var y = vs;
+    for k in rt..rt + t.nr { es.gt[k].pos = y; if es.gt[k].mink != 2 { y += es.gt[k].base + vs; } }
+    if t.nr == 0 { y = 0.0; }
+    total = max(y, ch);
+    // place groups, rows and cells
+    let rw = max(0.0, cw - 2.0 * sp);
+    var gy = 0.0;
+    var grp: i64 = -1;
+    for r in t.nr {
+        let row = es.trows[t.rows + r];
+        let par = es.boxes[row].parent;
+        let ry = es.gt[rt + r].pos;
+        es.boxes[row].w = rw;
+        es.boxes[row].h = es.gt[rt + r].base;
+        if par == b { es.boxes[row].x = px + sp; es.boxes[row].y = py + ry; }
+        else {
+            if par != grp { grp = par; gy = ry; es.boxes[par].x = px + sp; es.boxes[par].y = py + ry; es.boxes[par].w = rw; es.boxes[par].h = 0.0; }
+            es.boxes[row].x = 0.0;
+            es.boxes[row].y = ry - gy;
+            if es.gt[rt + r].mink != 2 { es.boxes[par].h = ry - gy + es.gt[rt + r].base; }
+        }
+    }
+    let known = ch0 >= 0.0;
+    for i in t.cells..t.cells + t.cells_n {
+        let g = es.tcells[i];
+        var h = -vs;
+        for k in rt + g.r..rt + g.r + g.rs { if es.gt[k].mink != 2 { h += es.gt[k].base + vs; } }
+        h = max(h, 0.0);
+        let k = rt + g.r;
+        let q0 = es.boxes[g.box];
+        let row = es.trows[t.rows + g.r];
+        if q0.pct && (known || !q0.anon && !s_auto(es, q0.st, X_HEIGHT) && !s_pct(es, q0.st, X_HEIGHT) || !es.boxes[row].anon && !s_auto(es, es.boxes[row].st, X_HEIGHT) && !s_pct(es, es.boxes[row].st, X_HEIGHT)) {
+            // what is in it may say how much of it to be, now
+            let w = es.boxes[g.box].w;
+            lay(es, g.box, w, h, -1.0);
+            es.boxes[g.box].lw = -1.0;
+        }
+        let q = es.boxes[g.box];
+        let tall = q.cont + vedge(es, g.box);
+        var shift = 0.0;
+        if !q.anon {
+            let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
+            if va == W_MIDDLE { shift = (h - tall) / 2.0; }
+            else if va == W_BOTTOM { shift = h - tall; }
+            else if va == W_BASELINE && q.b0 >= 0.0 { shift = es.gt[k].minv - q.b0; }
+        }
+        shift = max(0.0, shift);
+        es.boxes[g.box].cdy = shift;
+        if q.b0 >= 0.0 {
+            es.boxes[g.box].b0 = q.b0 + shift;
+            if es.boxes[b].b0 < 0.0 && g.r == 0 { es.boxes[b].b0 = py + es.gt[rt].pos + es.boxes[g.box].b0; es.boxes[b].b1 = es.boxes[b].b0; }
+        }
+        es.boxes[g.box].h = h;
+        es.boxes[g.box].x = es.tc[m + g.c].pos - sp;
+        if rtl { es.boxes[g.box].x = rw - (es.tc[m + g.c].pos - sp) - es.boxes[g.box].w; }
+        es.boxes[g.box].y = 0.0;
+        es.boxes[g.box].hid = false;
+        if vs + sp > 0.0 || !table_collapsed(es, b) {
+            let s, _w = kept_of(es, q.st, "empty-cells", "empty-cells", "empty-cells", true);
+            if s >= 0 && str_eq_ascii(es, s, "hide") && q.cont <= 0.0 && q.fn_ == 0 { es.boxes[g.box].hid = true; }
+        }
+    }
+    // and its columns
+    let deep = max(0.0, total - 2.0 * vs);
+    for k in 2 {
+        var c: i64 = 0;
+        while c < t.nc {
+            let x = es.tcols[t.cols + c * 2 + 1 - k];
+            var e = c + 1;
+            while e < t.nc && x >= 0 && es.tcols[t.cols + e * 2 + 1 - k] == x { e += 1; }
+            if x >= 0 {
+                let a = es.tc[m + c].pos;
+                let w = es.tc[m + e - 1].pos + es.tc[m + e - 1].w - a;
+                var left = px + a;
+                if rtl { left = px + cw - a - w; }
+                let up = es.boxes[x].parent;
+                es.boxes[x].x = left; es.boxes[x].y = py + vs; es.boxes[x].w = w; es.boxes[x].h = deep;
+                if up != b { es.boxes[x].x -= es.boxes[up].x; es.boxes[x].y -= es.boxes[up].y; }
+            }
+            c = e;
+        }
+    }
+    if table_collapsed(es, b) {
+        t.lines = es.tlines.len;
+        for c in t.nc + 1 {
+            var at = 0.0;
+            if c < t.nc { at = es.tc[m + c].pos; } else if t.nc > 0 { at = es.tc[m + c - 1].pos + es.tc[m + c - 1].w; }
+            es.tlines.push(if rtl { px + cw - at } else { px + at });
+        }
+        for r in t.nr + 1 { es.tlines.push(py + (if r < t.nr { es.gt[rt + r].pos } else { y })); }
+        es.tinfo[id] = t;
+    }
+    es.gt.resize(rt);
+    es.tc.resize(m);
+    let end = py + total + es.boxes[b].pb + es.boxes[b].bb;
+    let cap_b = lay_captions(es, b, end, true);
+    es.boxes[b].cap_b = cap_b;
+    return cap_t + total + cap_b;
+}
+
+// ----------------------------------------------------------------- painting
+// The borders the cells of table b share.
+fn draw_shared(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    if q.tbl < 0 { return; }
+    let t = es.tinfo[q.tbl];
+    if t.nr == 0 || t.nc == 0 || t.lines < 0 { return; }
+    set_clip(es, q.clip);
+    let ky = t.lines + t.nc + 1;
+    let wide = t.nc + 1;
+    for turn in 2 {
+        for r in t.nr + 1 - turn {
+            for c in t.nc + turn {
+                let at = if turn == 0 { t.eh + r * t.nc + c } else { t.ev + r * wide + c };
+                let e = es.tedge[at];
+                if e.w <= 0.0 || e.kind == W_HIDDEN || e.shut { continue; }
+                // how wide what it meets at either end is
+                var meets: f64[2] = [0.0; 2];
+                for k in 2 {
+                    var w = 0.0;
+                    if turn == 0 {
+                        let line = c + k;
+                        if r > 0 { w = max(w, es.tedge[t.ev + (r - 1) * wide + line].w); }
+                        if r < t.nr { w = max(w, es.tedge[t.ev + r * wide + line].w); }
+                    } else {
+                        let line = r + k;
+                        if c > 0 { w = max(w, es.tedge[t.eh + line * t.nc + c - 1].w); }
+                        if c < t.nc { w = max(w, es.tedge[t.eh + line * t.nc + c].w); }
+                    }
+                    meets[k] = if e.w > w || turn == 0 && e.w == w { w / 2.0 } else { 0.0 - w / 2.0 };
+                }
+                var x0 = q.ax + es.tlines[t.lines + c];
+                var y0 = q.ay + es.tlines[ky + r];
+                var x1 = x0;
+                var y1 = y0;
+                if turn == 0 {
+                    x1 = q.ax + es.tlines[t.lines + c + 1];
+                    if x1 < x0 { let z = x0; x0 = x1; x1 = z; let y = meets[0]; meets[0] = meets[1]; meets[1] = y; }
+                    x0 -= meets[0]; x1 += meets[1];
+                    y0 -= e.w / 2.0; y1 += e.w / 2.0;
+                } else {
+                    y1 = q.ay + es.tlines[ky + r + 1];
+                    if y1 - y0 < 0.001 { continue; }
+                    y0 -= meets[0]; y1 += meets[1];
+                    x0 -= e.w / 2.0; x1 += e.w / 2.0;
+                }
+                let ax = r0(dev_x(es, x0)); let ay = r0(dev_y(es, y0));
+                var bx = r0(dev_x(es, x1)); var by = r0(dev_y(es, y1));
+                let fat = max(1.0, floor(e.w * es.p_s));
+                if turn == 0 { by = ay + fat; } else { bx = ax + fat; }
+                // sunken sides make a ridge, raised ones a groove
+                var kind = e.kind;
+                if kind == W_INSET { kind = atom(es, "ridge"); } else if kind == W_OUTSET { kind = atom(es, "groove"); }
+                draw_side(es, ax, ay, bx, by, kind, e.color, 1.0, turn == 0);
+            }
+        }
+    }
+}

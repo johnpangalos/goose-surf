@@ -2,6 +2,7 @@
 import ks_place;
 import ks_image;
 import ks_draw;
+import ks_border;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
 // (tlv...), and curvatures (1 round, 0 bevelled, -1 scooped).
@@ -299,6 +300,7 @@ fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
     es.fb[at + 2] = (b + (((color >> 8) & 255) as f64 - b) * a + 0.5) as! u8;
 }
 fn set_clip(es: Es&, c: i64) {
+    es.clip_now = c;
     let q = es.clips[max(c, 0)];
     es.cx0 = max(0.0, min(dev_x(es, q.x0), es.pw as f64) + 0.5) as! i64;
     es.cy0 = max(0.0, min(dev_y(es, q.y0), es.ph as f64) + 0.5) as! i64;
@@ -646,32 +648,6 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     }
     es.vt.resize(mark);
 }
-fn draw_side(es: Es&, x0: f64, y0: f64, x1: f64, y1: f64, style: i64, color: i64, alpha: f64, horiz: bool) {
-    if (style == W_DASHED || style == W_DOTTED) && (x1 > x0) && (y1 > y0) {
-        var t = y1 - y0;
-        if !horiz { t = x1 - x0; }
-        var on = t;
-        if style == W_DASHED { on = max(3.0, t * 2.0); }
-        var p = x0;
-        var e = x1;
-        if !horiz { p = y0; e = y1; }
-        while p < e {
-            let q = min(p + on, e);
-            if style == W_DOTTED && t >= 3.0 {
-                if horiz { fill_circle(es, p + t / 2.0, (y0 + y1) / 2.0, t / 2.0, color, alpha); } else { fill_circle(es, (x0 + x1) / 2.0, p + t / 2.0, t / 2.0, color, alpha); }
-            }
-            else if horiz { fill_rect(es, p, y0, q, y1, color, alpha); } else { fill_rect(es, x0, p, x1, q, color, alpha); }
-            p += on * 2.0;
-        }
-        return;
-    }
-    if style == W_DOUBLE {
-        if horiz { let t = r0((y1 - y0) / 3.0); fill_rect(es, x0, y0, x1, y0 + t, color, alpha); fill_rect(es, x0, y1 - t, x1, y1, color, alpha); }
-        else { let t = r0((x1 - x0) / 3.0); fill_rect(es, x0, y0, x0 + t, y1, color, alpha); fill_rect(es, x1 - t, y0, x1, y1, color, alpha); }
-        return;
-    }
-    fill_rect(es, x0, y0, x1, y1, color, alpha);
-}
 // Background, border and shadow of box b drawn at a document rectangle.
 fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool) {
     let q = es.boxes[b];
@@ -685,26 +661,19 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
     if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
     if sv(es, st, X_BOX_SHADOW).k == CV_STR { let n = shape_inset(s, 0.0, r0(q.bt * es.p_s), r0(q.br * es.p_s), r0(q.bb * es.p_s), r0(q.bl * es.p_s)); draw_shadow(es, st, n, true); }
     // borders
+    if q.bare || q.kind == BX_COL { return; }
     let bt = q.bt * es.p_s; let br = q.br * es.p_s; let bb = q.bb * es.p_s; let bl = q.bl * es.p_s;
     var dt = bt; var dr = br; var db = bb; var dl = bl;
     if dt > 0.0 { dt = max(1.0, floor(dt)); } if dr > 0.0 { dr = max(1.0, floor(dr)); }
     if db > 0.0 { db = max(1.0, floor(db)); } if dl > 0.0 { dl = max(1.0, floor(dl)); }
     if left_open { dl = 0.0; }
     if right_open { dr = 0.0; }
-    if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
-        let ct = s_color(es, st, X_BORDER_TOP_COLOR); let cr = s_color(es, st, X_BORDER_RIGHT_COLOR);
-        let cb = s_color(es, st, X_BORDER_BOTTOM_COLOR); let cl = s_color(es, st, X_BORDER_LEFT_COLOR);
-        let kt = s_kw(es, st, X_BORDER_TOP_STYLE); let kr = s_kw(es, st, X_BORDER_RIGHT_STYLE); let kb = s_kw(es, st, X_BORDER_BOTTOM_STYLE); let kl = s_kw(es, st, X_BORDER_LEFT_STYLE);
-        let gaps = kt == W_DASHED || kt == W_DOTTED || kr == W_DASHED || kr == W_DOTTED || kb == W_DASHED || kb == W_DOTTED || kl == W_DASHED || kl == W_DOTTED;
-        var same = kt == W_SOLID && kr == W_SOLID && kb == W_SOLID && kl == W_SOLID && ct == cr && ct == cb && ct == cl;
-        if dt <= 0.0 || dr <= 0.0 || db <= 0.0 || dl <= 0.0 { same = false; }
-        if is_round(s) || (!gaps && !same) { draw_ring(es, st, s, dt, dr, db, dl); }
-        else {
-            if dt > 0.0 { draw_side(es, s.x0, s.y0, s.x1, s.y0 + dt, kt, ct, 1.0, true); }
-            if db > 0.0 { draw_side(es, s.x0, s.y1 - db, s.x1, s.y1, kb, cb, 1.0, true); }
-            if dl > 0.0 { draw_side(es, s.x0, s.y0 + dt, s.x0 + dl, s.y1 - db, kl, cl, 1.0, false); }
-            if dr > 0.0 { draw_side(es, s.x1 - dr, s.y0 + dt, s.x1, s.y1 - db, kr, cr, 1.0, false); }
-        }
+    let ws: f64[4] = [dt, dr, db, dl];
+    if draw_border_image(es, st, s, ws[..]) {}
+    else if dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0 {
+        var f = Sides { w: [dt, dr, db, dl] };
+        for j in 4 { f.k[j] = s_kw(es, st, X_BORDER_TOP_STYLE + j); f.c[j] = s_color(es, st, X_BORDER_TOP_COLOR + j); }
+        draw_sides(es, f, s);
     }
     draw_outline(es, st, s);
 }
@@ -780,81 +749,6 @@ fn draw_track(es: Es&, s: const Shape&, part: f64, face: i64, full: i64) {
     let k = max(0.0, r - z);
     let i = Shape { x0: s.x0 + z, y0: s.y0 + z, x1: s.x1 - z, y1: s.y1 - z, tl: k, tr: k, br: k, bl: k };
     fill_ring(es, o, i, 0x76767680, 1.0);
-}
-fn draw_outline(es: Es&, st: i64, s: const Shape&) {
-    let ow = s_px(es, st, X_OUTLINE_WIDTH) * es.p_s;
-    if ow > 0.0 && s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
-        let off = s_px(es, st, X_OUTLINE_OFFSET) * es.p_s;
-        let i = shape_outset(s, max(off, 0.0 - min(s.x1 - s.x0, s.y1 - s.y0) / 2.0));
-        let o = shape_outset(i, ow);
-        fill_ring(es, o, i, s_color(es, st, X_OUTLINE_COLOR), 1.0);
-    }
-}
-// A darker colour, for the shaded sides of borders.
-fn darker(c: i64) -> i64 {
-    let r = ((c >> 24) & 255) as f64; let g = ((c >> 16) & 255) as f64; let b = ((c >> 8) & 255) as f64;
-    if r >= 255.0 && g >= 255.0 && b >= 255.0 { return 0xABABAB00 | (c & 255); }
-    let v = max(r, max(g, b)) / 255.0;
-    if v <= 0.0 { return c; }
-    let k = max(0.0, (v - 0.33) / v);
-    return (clamp8(r * k) << 24) | (clamp8(g * k) << 16) | (clamp8(b * k) << 8) | (c & 255);
-}
-// The colour of side i (0 top, 1 right...) of a border, at a depth of 0 (out)
-// to 1 (in). 0 where there is none.
-fn side_color(es: Es&, st: i64, i: i64, depth: f64) -> i64 {
-    let c = s_color(es, st, X_BORDER_TOP_COLOR + i);
-    let k = s_kw(es, st, X_BORDER_TOP_STYLE + i);
-    if k == W_SOLID { return c; }
-    if k == W_NONE || k == W_HIDDEN { return 0; }
-    if k == W_DOUBLE { if depth > 0.34 && depth < 0.66 { return 0; } return c; }
-    let lit = i == 1 || i == 2;
-    if str_eq_ascii(es, k, "inset") { if lit { return c; } return darker(c); }
-    if str_eq_ascii(es, k, "outset") { if lit { return darker(c); } return c; }
-    if str_eq_ascii(es, k, "groove") { if lit == (depth < 0.5) { return c; } return darker(c); }
-    if str_eq_ascii(es, k, "ridge") { if lit == (depth < 0.5) { return darker(c); } return c; }
-    return c;
-}
-// A border whose sides differ or whose corners aren't square.
-fn draw_ring(es: Es&, st: i64, o: const Shape&, t: f64, r: f64, b: f64, l: f64) {
-    let i = shape_inset(o, 0.0, t, r, b, l);
-    let c0 = s_color(es, st, X_BORDER_TOP_COLOR); let k0 = s_kw(es, st, X_BORDER_TOP_STYLE);
-    var one = k0 == W_SOLID;
-    for j in 1..4 { if s_color(es, st, X_BORDER_TOP_COLOR + j) != c0 || s_kw(es, st, X_BORDER_TOP_STYLE + j) != W_SOLID { one = false; } }
-    if one { fill_ring(es, o, i, c0, 1.0); return; }
-    let empty = i.x1 <= i.x0 || i.y1 <= i.y0;
-    for y in max(es.cy0, floor(o.y0) as! i64)..min(es.cy1, ceil_f(o.y1) as! i64) {
-        for x in max(es.cx0, floor(o.x0) as! i64)..min(es.cx1, ceil_f(o.x1) as! i64) {
-            let px = (x as f64) + 0.5;
-            let py = (y as f64) + 0.5;
-            var cov = shape_cov(o, px, py);
-            if cov > 0.0 && !empty { cov -= shape_cov(i, px, py); }
-            if cov <= 0.0 { continue; }
-            // the two sides it is the nearest to
-            var d0 = 1.0e9; var d1 = 1.0e9; var s0: i64 = -1; var s1: i64 = -1; var w0 = 1.0; var w1 = 1.0;
-            for j in 4 {
-                var w = t; var d = py - o.y0;
-                if j == 1 { w = r; d = o.x1 - px; } else if j == 2 { w = b; d = o.y1 - py; } else if j == 3 { w = l; d = px - o.x0; }
-                if w <= 0.0 { continue; }
-                d = d / w;
-                if d < d0 { d1 = d0; s1 = s0; w1 = w0; d0 = d; s0 = j; w0 = w; }
-                else if d < d1 { d1 = d; s1 = j; w1 = w; }
-            }
-            if s0 < 0 { continue; }
-            let a = side_color(es, st, s0, max(d0, 0.0));
-            var mix = 1.0;
-            if s1 >= 0 && (s0 % 2) != (s1 % 2) { mix = min(1.0, 0.5 + (d1 - d0) / sqrt(1.0 / (w0 * w0) + 1.0 / (w1 * w1))); }
-            if mix >= 1.0 { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
-            let c = side_color(es, st, s1, max(d1, 0.0));
-            if a == c { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
-            let ka = cov * mix * ((a & 255) as f64) / 255.0;
-            let kc = cov * (1.0 - mix) * ((c & 255) as f64) / 255.0;
-            let sum = ka + kc;
-            if sum <= 0.0 { continue; }
-            var q: i64 = 0;
-            for n in 3 { let sh = 24 - n * 8; let va = ((a >> sh) & 255) as f64; let vc = ((c >> sh) & 255) as f64; q = q * 256 + clamp8((va * ka + vc * kc) / sum); }
-            blend(es, x, y, q * 256 + 255, sum);
-        }
-    }
 }
 const INK: i64 = 0x000000FF;
 const GREY: i64 = 0x767676FF;
@@ -1568,7 +1462,8 @@ fn paint_item(es: Es&, d: DItem) {
         draw_mark(es, q.st, q.mkind, x, q.ay + q.h, rtl);
         return;
     }
-    if q.anon || is_hidden(es, q.st) { return; }
+    if d.k == 5 { if !is_hidden(es, q.st) { draw_shared(es, d.box); } return; }
+    if q.anon || q.hid || is_hidden(es, q.st) { return; }
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);
     if q.sl_n > 0 {
@@ -1583,7 +1478,7 @@ fn paint_item(es: Es&, d: DItem) {
         }
         set_clip(es, q.clip);
     }
-    else { draw_decor(es, d.box, q.ax, q.ay, q.w, q.h, false, false); }
+    else { draw_decor(es, d.box, q.ax, q.ay + q.cap_t, q.w, q.h - q.cap_t - q.cap_b, false, false); }
     if q.cr_n > 0 { draw_rules(es, d.box); }
     if q.kind == BX_REPL {
         let shown = es.node_img.get(q.node);

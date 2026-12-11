@@ -11,7 +11,7 @@ struct Grad { k: i64, rep: bool, x: f64, y: f64, dx: f64, dy: f64 }
 // A picture: k 0 nothing, 1 pixels, 2 an SVG, 3 a gradient.
 // Its own size and the ratio of them are 0 where it has none.
 struct Pic { k: i64, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0, r: f64 = 0.0 }
-struct View { x: f64, y: f64, s: f64, w: i64, h: i64, was: bool, fb: i64, la: i64 }
+struct View { x: f64, y: f64, s: f64, w: i64, h: i64, was: bool, fb: i64, la: i64, x0: i64, y0: i64, x1: i64, y1: i64, clip: i64, round: bool }
 
 const D_PI: f64 = 3.14159265358979323846;
 const UNSET: f64 = 1.0e300;
@@ -20,7 +20,7 @@ const UNSET: f64 = 1.0e300;
 // Paint from here on goes to w x h transparent pixels of their own, that start
 // at device pixel (dx, dy).
 fn layer_open(es: Es&, dx: i64, dy: i64, w: i64, h: i64) -> View {
-    let v = View { x: es.p_x, y: es.p_y, s: es.p_s, w: es.pw, h: es.ph, was: es.in_layer, fb: es.fb_held.len, la: es.la_held.len };
+    let v = View { x: es.p_x, y: es.p_y, s: es.p_s, w: es.pw, h: es.ph, was: es.in_layer, fb: es.fb_held.len, la: es.la_held.len, x0: es.cx0, y0: es.cy0, x1: es.cx1, y1: es.cy1, clip: es.clip_now, round: es.cm_on };
     es.fb_held.append(es.fb[..]);
     es.la_held.append(es.la[..]);
     es.fb.clear();
@@ -58,6 +58,13 @@ fn layer_close(es: Es&, v: View) {
     es.cm_on = false;
     es.p_x = v.x; es.p_y = v.y; es.p_s = v.s; es.pw = v.w; es.ph = v.h;
     es.cx0 = 0; es.cy0 = 0; es.cx1 = v.w; es.cy1 = v.h;
+}
+// The same, with what it was being clipped to then.
+fn layer_back(es: Es&, v: View) {
+    layer_close(es, v);
+    if v.round { set_clip(es, v.clip); }
+    es.clip_now = v.clip;
+    es.cx0 = v.x0; es.cy0 = v.y0; es.cx1 = v.x1; es.cy1 = v.y1;
 }
 // Puts es.lay, w x h pixels, down at (dx, dy).
 fn layer_onto(es: Es&, dx: i64, dy: i64, w: i64, h: i64, alpha: f64, mode: i64) {
@@ -751,7 +758,18 @@ fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, o
     var m = Img { w: 1, h: 1, at: 0, room: 0 };
     var kx = 1.0; var ky = 1.0;
     var lw: i64 = 0; var lh: i64 = 0;
-    if pic.k == 3 { gr = grad_parse(es, tok, tw, th, st); if es.gstops.len == 0 { return; } }
+    let cut = es.tile_cut;
+    if cut.on && pic.k == 3 { gr = grad_parse(es, tok, cut.iw * es.p_s, cut.ih * es.p_s, st); if es.gstops.len == 0 { return; } kx = cut.w * es.p_s / tw; ky = cut.h * es.p_s / th; }
+    else if cut.on && pic.k == 1 { m = es.imgs[pic.img]; kx = cut.w / tw; ky = cut.h / th; }
+    else if cut.on {
+        // as large as makes the part as large as it's drawn
+        kx = max(cut.iw * tw / cut.w / 3000.0, 1.0); ky = max(cut.ih * th / cut.h / 3000.0, 1.0);
+        let gw = cut.iw * tw / cut.w / kx; let gh = cut.ih * th / cut.h / ky;
+        lw = max(1, ceil_f(gw) as! i64);
+        lh = max(1, ceil_f(gh) as! i64);
+        svg_tile(es, pic.node, lw, lh, gw, gh);
+    }
+    else if pic.k == 3 { gr = grad_parse(es, tok, tw, th, st); if es.gstops.len == 0 { return; } }
     else if pic.k == 1 { m = es.imgs[pic.img]; kx = (m.w as f64) / tw; ky = (m.h as f64) / th; }
     else {
         lw = min(4000, ceil_f(tw) as! i64);
@@ -771,7 +789,22 @@ fn draw_tiles(es: Es&, st: i64, pic: Pic, tok: VTok, s: const Shape&, ox: f64, o
             var cov = 1.0;
             if round { cov = shape_cov(s, fx, fy); if cov <= 0.0 { continue; } }
             var c: i64 = 0;
-            if pic.k == 3 { c = grad_at(es, gr, u, v); cov = cov * ((c & 255) as f64) / 255.0; }
+            if cut.on && pic.k == 3 { c = grad_at(es, gr, cut.x * es.p_s + u * kx, cut.y * es.p_s + v * ky); cov = cov * ((c & 255) as f64) / 255.0; }
+            else if cut.on && pic.k == 1 {
+                // nothing from beyond the slice
+                var su = cut.x + u * kx; var sv_ = cut.y + v * ky;
+                su = max(min(su, cut.x + cut.w - min(0.5, cut.w / 2.0)), cut.x + min(0.5, cut.w / 2.0)); sv_ = max(min(sv_, cut.y + cut.h - min(0.5, cut.h / 2.0)), cut.y + min(0.5, cut.h / 2.0));
+                let q, a = img_at(es, m, su, sv_, kx, ky, near && kx <= 1.0 && ky <= 1.0);
+                c = q; cov = cov * a;
+            }
+            else if cut.on {
+                let cx = cut.x * tw / cut.w / kx; let cy = cut.y * th / cut.h / ky;
+                let px = max(floor(cx + u / kx), floor(cx + 0.5)) as! i64; let py = max(floor(cy + v / ky), floor(cy + 0.5)) as! i64;
+                let at = (max(0, min(min(lh - 1, (floor(cy + th / ky + 0.5) as! i64) - 1), py)) * lw + max(0, min(min(lw - 1, (floor(cx + tw / kx + 0.5) as! i64) - 1), px))) * 4;
+                c = ((es.lay[at] as i64) << 24) | ((es.lay[at + 1] as i64) << 16) | ((es.lay[at + 2] as i64) << 8) | 255;
+                cov = cov * (es.lay[at + 3] as f64) / 255.0;
+            }
+            else if pic.k == 3 { c = grad_at(es, gr, u, v); cov = cov * ((c & 255) as f64) / 255.0; }
             else if pic.k == 1 { let q, a = img_at(es, m, u * kx, v * ky, kx, ky, near && kx <= 1.0 && ky <= 1.0); c = q; cov = cov * a; }
             else {
                 let at = (min(lh - 1, floor(v) as! i64) * lw + min(lw - 1, floor(u) as! i64)) * 4;

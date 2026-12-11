@@ -213,7 +213,7 @@ fn hints_of(es: Es&, n: i64) {
         else if says(es, a, "right") { say(es, "float:right;"); }
         else if says(es, a, "center") { say(es, "margin-inline:auto;"); }
         let w = hint_border(es, n);
-        if w > 0.0 { say(es, "border:outset gray "); say_num(es, w); say(es, "px;"); }
+        if w > 0.0 { say(es, "border:outset "); say_num(es, w); say(es, "px;"); }
         let rules = at(es, n, "rules");
         if says(es, rules, "none") || says(es, rules, "groups") || says(es, rules, "rows") || says(es, rules, "cols") || says(es, rules, "all") {
             say(es, "border-collapse:collapse;");
@@ -228,6 +228,7 @@ fn hints_of(es: Es&, n: i64) {
         else if says(es, f, "lhs") { hint_sides(es, false, false, false, true, "outset"); }
         else if says(es, f, "rhs") { hint_sides(es, false, true, false, false, "outset"); }
         else if says(es, f, "box") || says(es, f, "border") { hint_sides(es, true, true, true, true, "outset"); }
+        if hint_border(es, n) > 0.0 && at(es, n, "bordercolor") >= 0 { say(es, "border-style:solid;"); }
         hint_paint(es, n, "bordercolor", "border-color");
     }
     else if k == 11 {
@@ -244,8 +245,8 @@ fn hints_of(es: Es&, n: i64) {
             let rules = at(es, t, "rules");
             if says(es, rules, "all") { say(es, "border:1px solid;"); }
             else if says(es, rules, "cols") { say(es, "border-inline:1px solid;"); }
-            else if hint_border(es, t) > 0.0 && rules < 0 { say(es, "border:1px inset gray;"); }
-            hint_paint(es, t, "bordercolor", "border-color");
+            else if hint_border(es, t) > 0.0 && rules < 0 { say(es, "border:1px inset;border-color:inherit;"); }
+            if hint_border(es, t) > 0.0 && rules < 0 && at(es, t, "bordercolor") >= 0 { say(es, "border:1px solid;border-color:inherit;"); }
         }
     }
     else if k == 12 || k == 13 {

@@ -842,6 +842,7 @@ recursive fn paint_blocks(es: Es&, b: i64) {
         }
         c = x.next;
     }
+    if es.boxes[b].kind == BX_TABLE && es.boxes[b].bare { es.dl.push(DItem { k: 5, box: b }); }
 }
 recursive fn paint_floats(es: Es&, b: i64) {
     if paints_items(es, b) { return; }
@@ -944,7 +945,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
     while i >= 0 {
         let d = es.dl[i];
         i -= 1;
-        if d.k >= 3 { continue; }
+        if d.k >= 3 || d.k == 1 && es.boxes[d.box].kind == BX_COL { continue; }
         var at = es.boxes[d.box].tf;
         if d.k == 2 { at = es.boxes[es.frags[d.f].box].tf; }
         if at != tf {
@@ -1842,8 +1843,10 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let fh = snap(flat.y + flat.h) - snap(flat.y);
         if b < 0 || es.boxes[b].kind == BX_INLINE { for i in 8 { el_push(es, o, v_int(0)); } el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh)); return v_obj(o), true; }
         let x = es.boxes[b];
-        let cw = x.w - x.bl - x.br;
-        let ch = x.h - x.bt - x.bb;
+        // all of a table counts
+        let whole = x.kind == BX_TABLE;
+        let cw = if whole { x.w } else { x.w - x.bl - x.br };
+        let ch = if whole { x.h } else { x.h - x.bt - x.bb };
         var sw = x.sw;
         var sh = x.sh;
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }

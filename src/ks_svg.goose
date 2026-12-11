@@ -997,7 +997,7 @@ fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
     if svg_ratio(es, node) <= 0.0 { if iw > 0.0 { sx = tw / iw; } if ih > 0.0 { sy = th / ih; } }
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
     svg_view(es, node, tw / sx, th / sy, 0);
-    layer_close(es, v);
+    layer_back(es, v);
 }
 
 // ------------------------------------------------------------ what it is like

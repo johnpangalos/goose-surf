@@ -357,6 +357,9 @@ struct LBox {
     ln: i64 = 0, ln_n: i64 = 0,       // its lines on es.col_lines, in columns
     sl: i64 = 0, sl_n: i64 = 0,       // what it's cut into, on es.slices
     cr: i64 = 0, cr_n: i64 = 0,       // its columns, on es.col_runs
+    tbl: i64 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
+    sub: i64 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
+    bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
     sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
     ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
     stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
@@ -365,6 +368,13 @@ struct LBox {
 struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
+struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
+// A border between cells; shut: it is inside of one.
+struct TEdge { w: f64 = 0.0, kind: i64 = -1, color: i64 = 0, rank: i64 = 0, shut: bool = false }
+// A column: the least and the most it may be, its part of the whole and whether it's of a given width.
+struct TCol { lo: f64 = 0.0, hi: f64 = 0.0, pct: f64 = 0.0, fixed: bool = false, w: f64 = 0.0, pos: f64 = 0.0, over: f64 = 0.0 }
+// The part of a picture that tiles are of.
+struct Cut { on: bool = false, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, iw: f64 = 0.0, ih: f64 = 0.0 }
 struct ColUnit { y0: f64, y1: f64, forced: bool, soft: bool }
 struct ColRun { x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
@@ -379,7 +389,10 @@ struct GTrack {
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0 }
+struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+// A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
+// start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
+struct SubGrid { cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1 }
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
@@ -706,6 +719,9 @@ root struct Es {
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],
+    tile_cut: Cut = Cut {},
+    subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
+    tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: f64[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -757,7 +773,7 @@ root struct Es {
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
     cmask: u8[>..] = [],      // what the rounded clips let through
-    cm_on: bool = false, cm_for: i64 = -1,
+    cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     any_blend: bool = false,
     cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
     // colours: what relative ones' letters are, the current colour, is it dark

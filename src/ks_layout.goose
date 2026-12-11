@@ -9,6 +9,7 @@ import ks_place;
 import ks_bidi;
 import ks_container;
 import ks_columns;
+import ks_table;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -20,6 +21,7 @@ const BX_INLINE: i64 = 7;
 const BX_TEXT: i64 = 8;
 const BX_BR: i64 = 9;
 const BX_REPL: i64 = 10;    // replaced element or form control
+const BX_COL: i64 = 11;     // table column or group of them
 
 const CT_IMG: i64 = 1; const CT_TEXT: i64 = 2; const CT_CHECK: i64 = 3; const CT_RADIO: i64 = 4;
 const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; const CT_PROGRESS: i64 = 8;
@@ -52,6 +54,15 @@ fn layout_pass(es: Es&) {
     es.boxes.clear();
     es.frags.clear();
     es.col_lines.clear();
+    es.tinfo.clear();
+    es.subs.clear();
+    es.sub_at.clear();
+    es.tcells.clear();
+    es.trows.clear();
+    es.tcols.clear();
+    es.tedge.clear();
+    es.tlines.clear();
+    es.tc.clear();
     es.col_atoms.clear();
     es.col_runs.clear();
     es.slices.clear();
@@ -272,7 +283,18 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let st = d.style;
     let disp = s_kw(es, st, X_DISPLAY);
     let _p = pst;
-    if disp == W_NONE || disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP { return; }
+    if disp == W_NONE { return; }
+    if disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP {
+        if pb < 0 || es.boxes[pb].kind != BX_TABLE && !(es.boxes[pb].kind == BX_COL && disp == W_TABLE_COLUMN) { return; }
+        let b = box_new(es, pb, c, st, BX_COL);
+        es.nodes[c].box = b;
+        es.boxes[b].cspan = attr_int(es, c, atom(es, "span"), 1);
+        if disp == W_TABLE_COLUMN_GROUP {
+            var k = d.first;
+            while k >= 0 { if es.nodes[k].kind == NK_ELEMENT && es.nodes[k].style >= 0 && s_kw(es, es.nodes[k].style, X_DISPLAY) == W_TABLE_COLUMN { build_box(es, k, b, st); } k = es.nodes[k].next; }
+        }
+        return;
+    }
     if disp == W_CONTENTS && pb >= 0 {
         // nothing is left of what isn't made of boxes
         if d.ns == 0 && (d.name == A_BR || d.name == A_IMG || control_kind(es, c) > 0) { return; }
@@ -297,6 +319,8 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     if disp == W_TABLE_CELL {
         es.boxes[b].cspan = attr_int(es, c, A_COLSPAN, 1);
         es.boxes[b].rspan = attr_int(es, c, A_ROWSPAN, 1);
+        let rs = attr_get(es, c, A_ROWSPAN);
+        if rs >= 0 && str_eq_ascii(es, rs, "0") { es.boxes[b].rspan = 0; }
     }
     if disp == W_LIST_ITEM { list_marker(es, c, b, st); }
     if d.ns == 0 && (d.name == A_OPTION || d.name == A_OPTGROUP) && in_select(es, c) {
@@ -539,12 +563,13 @@ fn wrap_runs(es: Es&, b: i64, mode: i64) {
         c = nx;
     }
 }
-// What part of a table a box is: 0 none, 1 cell, 2 row, 3 group, 4 caption.
+// What part of a table a box is: 0 none, 1 cell, 2 row, 3 group, 4 caption, 5 columns.
 fn table_part(es: const Es&, b: i64) -> i64 {
     let x = es.boxes[b];
     if x.out != 0 || x.anon && x.kind != BX_ROW || x.kind == BX_TEXT { return 0; }
     if x.kind == BX_ROW { return 2; }
     if x.kind == BX_GROUP { return 3; }
+    if x.kind == BX_COL { return 5; }
     let d = s_kw(es, x.st, X_DISPLAY);
     if d == W_TABLE_CELL { return 1; }
     if d == W_TABLE_CAPTION { return 4; }
@@ -651,7 +676,7 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     if es.boxes[b].anon || es.boxes[b].st < 0 { return; }
     let st = es.boxes[b].st;
     let k = es.boxes[b].kind;
-    if k == BX_ROW || k == BX_GROUP { return; }
+    if k == BX_ROW || k == BX_GROUP || k == BX_COL { return; }
     let mt = s_len(es, st, X_MARGIN_TOP, cbw); let mr = s_len(es, st, X_MARGIN_RIGHT, cbw);
     let mb = s_len(es, st, X_MARGIN_BOTTOM, cbw); let ml = s_len(es, st, X_MARGIN_LEFT, cbw);
     let pt = max(0.0, s_len(es, st, X_PADDING_TOP, cbw)); let pr = max(0.0, s_len(es, st, X_PADDING_RIGHT, cbw));
@@ -660,10 +685,7 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     es.boxes[b].pt = pt; es.boxes[b].pr = pr; es.boxes[b].pb = pb; es.boxes[b].pl = pl;
     es.boxes[b].bt = s_px(es, st, X_BORDER_TOP_WIDTH); es.boxes[b].br = s_px(es, st, X_BORDER_RIGHT_WIDTH);
     es.boxes[b].bb = s_px(es, st, X_BORDER_BOTTOM_WIDTH); es.boxes[b].bl = s_px(es, st, X_BORDER_LEFT_WIDTH);
-    if k == BX_TABLE && s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE {
-        es.boxes[b].bt /= 2.0; es.boxes[b].br /= 2.0; es.boxes[b].bb /= 2.0; es.boxes[b].bl /= 2.0;
-        es.boxes[b].pt = 0.0; es.boxes[b].pr = 0.0; es.boxes[b].pb = 0.0; es.boxes[b].pl = 0.0;
-    }
+    if k == BX_TABLE && s_kw(es, st, X_BORDER_COLLAPSE) == W_COLLAPSE { table_box_edges(es, b); }
     if is_cell(es, b) { es.boxes[b].mt = 0.0; es.boxes[b].mr = 0.0; es.boxes[b].mb = 0.0; es.boxes[b].ml = 0.0; }
 }
 fn hedge(es: const Es&, b: i64) -> f64 { let x = es.boxes[b]; return x.pl + x.pr + x.bl + x.br; }
@@ -738,21 +760,25 @@ recursive fn width_keyword(es: Es&, b: i64, avail: f64) -> f64 {
 }
 // Border-box width of an in-flow block in a containing block cbw wide;
 // resolves auto margins.
+// A table with more than all of itself to share out is as wide as it can be.
+fn endless_table(es: const Es&, b: i64) -> bool { let x = es.boxes[b]; return x.kind == BX_TABLE && x.tbl >= 0 && es.tinfo[x.tbl].endless; }
 recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let x = es.boxes[b];
     if x.anon {
         if x.kind != BX_TABLE { return cbw; }
         let lo, hi = intrinsic(es, b);
+        if endless_table(es, b) { return max(lo, cbw); }
         return min(hi, max(lo, cbw));
     }
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, cbw - x.ml - x.mr); }
     if w < 0.0 && x.kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
-    if w < 0.0 && x.kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - x.ml - x.mr)); }
+    if w < 0.0 && x.kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - x.ml - x.mr)); if endless_table(es, b) { w = max(lo, cbw - x.ml - x.mr); } }
     let auto_w = w < 0.0;
     if auto_w { w = cbw - x.ml - x.mr; }
     w = clamp_w(es, b, w, cbw);
+    if x.kind == BX_TABLE { w = max(w, table_least(es, b)); }
     if auto_w && w >= cbw - x.ml - x.mr - 0.001 { return w; }
     let la = s_kw(es, x.st, X_MARGIN_LEFT) == W_AUTO;
     let ra = s_kw(es, x.st, X_MARGIN_RIGHT) == W_AUTO;
@@ -782,8 +808,14 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     if w < 0.0 { w = width_keyword(es, b, avail); }
     if w < 0.0 && es.boxes[b].kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
-    if w < 0.0 { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, avail)); }
-    return clamp_w(es, b, w, cbw);
+    if w < 0.0 {
+        let lo, hi = intrinsic(es, b);
+        w = min(hi, max(lo, avail));
+        if endless_table(es, b) { w = max(lo, avail); }
+    }
+    w = clamp_w(es, b, w, cbw);
+    if es.boxes[b].kind == BX_TABLE { w = max(w, table_least(es, b)); }
+    return w;
 }
 
 // Natural size of a replaced element or control (content box).
@@ -1270,6 +1302,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.bfc_x = ox;
         es.bfc_y = oy;
     }
+    es.boxes[b].cont = content;
     if h < 0.0 {
         h = clamp_h(es, b, content + ve, cbh);
         if es.quirks && x0.node >= 0 && !x0.anon && x0.out == 0 {
@@ -1283,7 +1316,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
             }
         }
     }
+    else if x0.kind == BX_TABLE { h = content + ve; }
     // but no less than the content takes
+    else if !x0.anon && x0.kind == BX_BLOCK && is_cell(es, b) { h = max(h, content + ve); }
     else if by_ratio && content + ve > h + 0.001 && s_kw(es, x0.st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, x0.st, X_OVERFLOW_Y) == W_VISIBLE { h = clamp_h(es, b, content + ve, cbh); }
     es.boxes[b].h = h;
     // a button centres its content
