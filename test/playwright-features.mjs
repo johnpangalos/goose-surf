@@ -83,6 +83,37 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.flowGeometry = async ({ page }) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 } main { width: 200px; padding: 1px }
+    section { height: 20px; margin: 3px 0; background: green }
+    section.big { height: 40px } main.narrow { width: 100px }
+  </style><main><section>first</section><section>second</section><section>last</section></main>`);
+  const result = await page.evaluate(() => {
+    const list = document.querySelector('main');
+    const [a, b, c] = list.children;
+    const sizes = [list.offsetHeight];
+    for (let i = 0; i < 7; ++i) {
+      a.className = i % 2 ? '' : 'big';
+      sizes.push(list.offsetHeight);
+    }
+    const hit = document.elementFromPoint(10, 78) === c;
+    const y = c.getBoundingClientRect().top;
+    a.style.height = '24.5px';
+    const fractional = [list.offsetHeight, b.getBoundingClientRect().top];
+    list.className = 'narrow';
+    const width = c.offsetWidth;
+    a.style.height = '25px';
+    list.style.cssText = 'height:30px;overflow:auto';
+    list.scrollTop = 90;
+    const before = list.scrollTop;
+    a.style.height = '10px';
+    const height = a.offsetHeight;
+    return [sizes, hit, y, fractional, width, before, height, list.scrollTop, list.scrollHeight];
+  });
+  assert.deepEqual(result, [[74,94,74,94,74,94,74,94], true, 70, [79,31.5],
+                            100, 47, 10, 32, 64]);
+};
 T.domConstruction = async ({ page }) => {
   const result = await page.evaluate(() => {
     const parent = document.createElement('section');

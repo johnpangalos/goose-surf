@@ -36,10 +36,14 @@ const IT_CLOSE: i64 = 5; const IT_BR: i64 = 6; const IT_FLOAT: i64 = 7; const IT
 
 struct Edges { bl: f64, bt: f64, br: f64, bb: f64, pl: f64, pt: f64, pr: f64, pb: f64, ml: f64, mt: f64, mr: f64, mb: f64 }
 
-fn layout_update(es: Es&) {
+fn layout_update(es: Es&) { layout_ensure(es, false); }
+fn layout_ensure(es: Es&, size_only: bool) {
     style_update(es);
-    if es.layout_ver == es.dom_ver { return; }
-    layout_pass(es);
+    if es.layout_ver == es.dom_ver {
+        if es.placement_pending && !size_only { layout_place(es); }
+        return;
+    }
+    layout_pass(es, size_only);
     if !es.cq_used { return; }
     // containers' sizes bear on styles, and those on sizes
     for _k in 8 {
@@ -48,7 +52,7 @@ fn layout_update(es: Es&) {
         es.cq_again = true;
         style_update(es);
         es.cq_again = false;
-        layout_pass(es);
+        layout_pass(es, false);
     }
 }
 // Retain the box tree for a single change of block dimensions. Inherited
@@ -125,8 +129,13 @@ recursive fn flow_clear(es: Es&, b: i64) {
     var c = es.boxes[b].first;
     while c >= 0 { flow_clear(es, c); c = es.boxes[c].next; }
 }
-fn layout_pass(es: Es&) {
+fn layout_pass(es: Es&, size_only: bool) {
     es.flow_reuse = flow_prepare(es);
+    // A compatible flow change cannot add a transform or scroll container.
+    // Always place scrollers immediately so layout still clamps their offsets.
+    let defer_place = size_only && es.flow_reuse && es.doc_sx == 0.0 && es.doc_sy == 0.0 &&
+        (es.placement_pending || (es.clips.len == 1 && es.tforms.len == 0));
+    es.placement_pending = false;
     es.layout_ver = es.dom_ver;
     es.layout_seq += 1;
     feats_look(es);
@@ -182,6 +191,12 @@ fn layout_pass(es: Es&) {
     lay(es, r, bw, -1.0, es.vh);
     if !es.flow_reuse { es.flow_frags = es.frags.len; es.flow_text = es.ltext.len; }
     es.flow_reuse = false;
+    if defer_place { es.placement_pending = true; return; }
+    layout_place(es);
+}
+fn layout_place(es: Es&) {
+    es.placement_pending = false;
+    let r = es.root_box;
     let b = es.boxes[r];
     let mt = collapsed_top(es, r, es.vw);
     es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
@@ -1492,6 +1507,11 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     var pm = 0.0;          // pending bottom margin
     let rtl = is_rtl(es, b);
     var at_top = top_collapses(es, b);
+    // Unchanged siblings with inline contents cannot collapse a child's
+    // top margin. At the same available size only their vertical position
+    // and the parent's baselines need updating.
+    let reuse_lines = es.flow_reuse && es.boxes[b].flow_cw == cw && es.boxes[b].node != es.flow_node;
+    es.boxes[b].flow_cw = cw;
     var any = false;
     var c = es.boxes[b].first;
     while c >= 0 {
@@ -1501,6 +1521,22 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             if is_rtl(es, b) { es.boxes[c].sux = px + cw; }
             es.boxes[c].suy = py + y + max(pm, 0.0);
             c = es.boxes[c].next;
+            continue;
+        }
+        if reuse_lines && !at_top && es.boxes[c].ifc && es.boxes[c].lw >= 0.0 &&
+            es.boxes[c].lc == ch && es.boxes[c].lh == -1.0 && es.boxes[c].h > 0.0 {
+            let child = es.boxes[c];
+            let cy = y + margin_join(pm, child.mt);
+            es.boxes[c].y = py + cy;
+            if child.b0 >= 0.0 {
+                if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = es.boxes[c].y + child.b0; }
+                es.boxes[b].b1 = es.boxes[c].y + child.b1;
+            }
+            if child.pct { es.pct_miss += 1; }
+            y = cy + child.h;
+            pm = child.mbo;
+            any = true;
+            c = child.next;
             continue;
         }
         box_edges(es, c, cw);

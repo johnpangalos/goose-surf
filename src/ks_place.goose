@@ -2124,7 +2124,16 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_str(computed(es, n, name, pe)), true;
     }
     if id == 1453 {
-        layout_update(es);
+        layout_ensure(es, a1.k == VK_BOOL);
+        if es.placement_pending {
+            let b = es.nodes[n].box;
+            if b >= 0 && es.boxes[b].kind == BX_BLOCK && es.boxes[b].sl_n == 0 {
+                let size = if truthy(es, a1) { es.boxes[b].w } else { es.boxes[b].h };
+                // On the layout grid, snapping both edges cancels the origin.
+                if snap(size) == size { return v_num(size), true; }
+            }
+            layout_place(es);
+        }
         // An offset dimension needs just the untransformed border box.
         // Computing the scroll extent can walk the whole subtree.
         if a1.k == VK_BOOL {

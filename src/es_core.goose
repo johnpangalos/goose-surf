@@ -394,6 +394,7 @@ struct LBox {
     txt: i64 = -1,            // text of a text box
     ctl: i64 = 0,             // form control or replaced element kind
     clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
+    flow_cw: f64 = -1.0, // content width last used for block children
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
     quirk_h: bool = false, // its height for percentages is of something further out
@@ -815,6 +816,7 @@ root struct Es {
     layout_ver: i64 = -1,
     flow_ver: i64 = -1, flow_node: i64 = -1, // candidate for retaining the box tree
     flow_reuse: bool = false, flow_checked: bool = false,
+    placement_pending: bool = false,
     flow_frags: i64 = 0, flow_text: i64 = 0,
     layout_seq: i64 = 0,        // counts layouts
     dl_ver: i64 = -1,
