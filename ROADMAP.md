@@ -578,3 +578,9 @@ formatted HTML and input-event order for Unicode insertion, canceled
 beforeinput, Backspace, Delete and Tab. The test answers only the synchronous
 request for the bundled editing asset; it does not start the network host,
 exercise the system clipboard or establish general editing conformance.
+
+`node test-engine-resize-observer.mjs <playwright-package> <chrome-headless-shell>`
+compares initial and changed content/border-box measurements, padding-only
+changes, unchanged sizes, hide/show, unobserve and disconnect in a trusted
+local fixture. Delivery is driven by the engine's own idle deadlines, not
+an extra CDP command. No network host or observer conformance claim.

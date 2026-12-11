@@ -5,9 +5,10 @@ const WATCH = $.symbol('watch');
 const sizeWatchers = new Set(), sightWatchers = new Set();
 let frameSeen = -1, frameTimer = false;
 K.frameSoon = () => { if (!frameTimer) { frameTimer = true; setTimeout(() => { frameTimer = false; K.frame(); }, 0); } };
-const wokeMotion = K.wake;
-K.wake = () => {
-  wokeMotion();
+// A command can change layout after wake, with no further host input.
+const settledFrames = K.settled;
+K.settled = () => {
+  settledFrames();
   if ((sizeWatchers.size || sightWatchers.size) && G.document && $.version() !== frameSeen) { frameSeen = $.version(); K.frameSoon(); }
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
