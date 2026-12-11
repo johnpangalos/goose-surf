@@ -265,8 +265,11 @@ fn r0(x: f64) -> f64 { return floor(x + 0.5); }
 fn face_asc(es: const Es&, face: i64, size: f64) -> f64 { return r0(es.faces[face].asc * size / es.faces[face].upem); }
 fn face_desc(es: const Es&, face: i64, size: f64) -> f64 { return r0(es.faces[face].desc * size / es.faces[face].upem); }
 fn face_gap(es: const Es&, face: i64, size: f64) -> f64 { return r0(es.faces[face].gap * size / es.faces[face].upem); }
+// The size a font is scaled to, in 64ths of a pixel.
+fn font_size(size: f64) -> f64 { return floor(size * 64.0 + 0.001) / 64.0; }
 // Width of es.ltext[lo..lo+n].
-fn text_width(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, n: i64) -> f64 {
+fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> f64 {
+    let size = font_size(size0);
     var w = 0.0;
     var k: i64 = 0;
     var prev: i64 = -1;
@@ -285,6 +288,14 @@ fn text_width(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, n: i64) -> f
     }
     if k != 0 { w += (k as f64) * size / es.faces[face].upem; }
     return w;
+}
+// How far into its n characters the k-th of a text begins.
+fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i64) -> f64 {
+    let w = text_width(es, face, size, spacing, lo, k);
+    if k <= 0 || k >= n { return w; }
+    let p = face_gid(es, face, es.ltext[lo + k - 1] as i64);
+    let q = face_gid(es, face, es.ltext[lo + k] as i64);
+    return w + (kern_of(es, face, p, q) as f64) * font_size(size) / es.faces[face].upem;
 }
 fn kern_of(es: const Es&, face: i64, l: i64, r: i64) -> i64 {
     let v = es.kerns.get((face << 32) | (l << 16) | r);

@@ -300,7 +300,8 @@ struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal }
-struct Style { node: i64, parent: i64, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+// fabs: its font size came from a length, not from a keyword
+struct Style { node: i64, parent: i64, fabs: bool = false, vars: i64 = -1, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -349,7 +350,7 @@ struct LBox {
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
-struct LItem { k: i64, box: i64, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, wrap: bool = true, lv: i64 = 0, pl: i64 = 0, rev: bool = false }
 struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
 struct FlexI { box: i64, base: f64, main: f64, cross: f64, lo: f64, hi: f64, grow: f64, shrink: f64, frozen: bool, mm: f64, line: i64, order: f64 }
 // A grid track: its sizing functions, size and place. fit: the argument of

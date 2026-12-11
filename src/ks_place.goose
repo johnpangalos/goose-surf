@@ -1091,8 +1091,8 @@ fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
         let a = max(0, min(f.n, lo - f.d0));
         let z = max(a, min(f.n, hi - f.d0));
-        var xa = text_width(es, face, fs, sp, f.s, a);
-        var xz = text_width(es, face, fs, sp, f.s, z);
+        var xa = text_upto(es, face, fs, sp, f.s, a, f.n);
+        var xz = text_upto(es, face, fs, sp, f.s, z, f.n);
         if f.rev { xa = f.w - text_width(es, face, fs, sp, f.s + f.n - a, a); xz = f.w - text_width(es, face, fs, sp, f.s + f.n - z, z); }
         if z == f.n && f.dn >= f.n { xz = f.w; if f.rev { xz = 0.0; } }
         if xz < xa { let t = xa; xa = xz; xz = t; }
@@ -1112,7 +1112,7 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
     var was = 0.0;
     for i in n {
-        let now = text_width(es, face, fs, sp, lo, i + 1);
+        let now = text_upto(es, face, fs, sp, lo, i + 1, n);
         if x < (was + now) / 2.0 { return i; }
         was = now;
     }

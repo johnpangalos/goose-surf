@@ -549,8 +549,8 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
     if k == BX_ROW || k == BX_GROUP { return; }
     let mt = s_len(es, st, X_MARGIN_TOP, cbw); let mr = s_len(es, st, X_MARGIN_RIGHT, cbw);
     let mb = s_len(es, st, X_MARGIN_BOTTOM, cbw); let ml = s_len(es, st, X_MARGIN_LEFT, cbw);
-    let pt = s_len(es, st, X_PADDING_TOP, cbw); let pr = s_len(es, st, X_PADDING_RIGHT, cbw);
-    let pb = s_len(es, st, X_PADDING_BOTTOM, cbw); let pl = s_len(es, st, X_PADDING_LEFT, cbw);
+    let pt = max(0.0, s_len(es, st, X_PADDING_TOP, cbw)); let pr = max(0.0, s_len(es, st, X_PADDING_RIGHT, cbw));
+    let pb = max(0.0, s_len(es, st, X_PADDING_BOTTOM, cbw)); let pl = max(0.0, s_len(es, st, X_PADDING_LEFT, cbw));
     es.boxes[b].mt = mt; es.boxes[b].mr = mr; es.boxes[b].mb = mb; es.boxes[b].ml = ml;
     es.boxes[b].pt = pt; es.boxes[b].pr = pr; es.boxes[b].pb = pb; es.boxes[b].pl = pl;
     es.boxes[b].bt = s_px(es, st, X_BORDER_TOP_WIDTH); es.boxes[b].br = s_px(es, st, X_BORDER_RIGHT_WIDTH);
@@ -773,8 +773,8 @@ fn text_advance(es: Es&, st: i64, s: i64) -> f64 {
 fn line_height(es: Es&, st: i64) -> f64 {
     let v = sv(es, st, X_LINE_HEIGHT);
     let fs = s_fs(es, st);
-    if v.k == CV_NUM { return v.a * fs; }
-    if v.k == CV_LEN { return v.a; }
+    if v.k == CV_NUM { return floor(v.a * fs * 64.0 + 0.0001) / 64.0; }
+    if v.k == CV_LEN { return floor(v.a * 64.0 + 0.0001) / 64.0; }
     let f = style_face(es, st);
     return face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs);
 }
@@ -851,7 +851,13 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         }
         var a = 0.0;
         var z = 0.0;
-        if sizeless(es, b) & 1 == 0 { let a1, z1 = intrinsic_content(es, b); a = a1; z = z1; }
+        if sizeless(es, b) & 1 == 0 {
+            let a1, z1 = intrinsic_content(es, b);
+            a = a1;
+            z = z1;
+            // text takes whole 64ths of a pixel
+            if es.boxes[b].ifc { a = ceil(a * 64.0 - 0.001) / 64.0; z = ceil(z * 64.0 - 0.001) / 64.0; }
+        }
         es.ih = ih;
         lo = a + e;
         hi = z + e;
@@ -881,6 +887,7 @@ recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
         let mark = es.items.len;
         es.il_ws = true;
         inl_collect(es, b, -1.0, -1.0, true);
+        kern_items(es, mark);
         var seg = 0.0;
         var line = 0.0;
         for i in mark..es.items.len {
@@ -1333,6 +1340,13 @@ recursive fn inl_collect(es: Es&, b: i64, cw: f64, ch: f64, measure: bool) {
     }
 }
 fn inl_wraps(es: const Es&, b: i64) -> bool { let w = s_kw(es, es.boxes[b].st, X_WHITE_SPACE); return w != W_NOWRAP && w != W_PRE; }
+// How far apart tab stops are.
+fn tab_width(es: Es&, st: i64, space: f64) -> f64 {
+    let v = sv(es, st, X_TAB_SIZE);
+    var w = space * 8.0;
+    if v.k == CV_NUM { w = v.a * space; } else if v.k == CV_LEN { w = v.a; }
+    return w;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64) {
     let st = es.boxes[b].st;
@@ -1349,7 +1363,7 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     let ow = s_kw(es, st, X_OVERFLOW_WRAP);
     let any_break = wrap && (wb == W_BREAK_ALL || wb == W_BREAK_WORD || ow == W_ANYWHERE || ow == W_BREAK_WORD);
     let s = es.strs[es.boxes[b].txt];
-    let space = char_adv(es, face, 32) * fs + sp + wsp;
+    let space = char_adv(es, face, 32) * font_size(fs) + sp + wsp;
     var i: i64 = 0;
     while i < s.len {
         let c = es.units[s.start + i] as i64;
@@ -1366,10 +1380,11 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
             } else {
                 i += 1;
                 var w = space;
-                if c == 9 { w = space * 8.0; }
+                var tab = 0.0;
+                if c == 9 { tab = tab_width(es, st, space); w = tab; }
                 let at = es.ltext.len;
                 es.ltext.push(32);
-                es.items.push(LItem { k: IT_WORD, box: b, s: at, n: 1, d0: st0, dn: 1, w: w, brk: wrap, wrap: wrap });
+                es.items.push(LItem { k: IT_WORD, box: b, tab: tab, s: at, n: 1, d0: st0, dn: 1, w: w, brk: wrap, wrap: wrap });
             }
             continue;
         }
@@ -1418,6 +1433,34 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
     return 0.0;
 }
+// Moves what follows a piece of text as the pair of characters there asks.
+fn kern_items(es: Es&, mark: i64) {
+    var last: i64 = -1;
+    for j in mark..es.items.len {
+        let it = es.items[j];
+        if it.k == IT_WORD || it.k == IT_SPACE {
+            if last >= 0 && it.n > 0 && it.lv == es.items[last].lv && it.lv % 2 == 0 {
+                let was = es.items[last];
+                let st = es.boxes[it.box].st;
+                let sw = es.boxes[was.box].st;
+                let face = style_face(es, st);
+                if st == sw || face == style_face(es, sw) && s_fs(es, st) == s_fs(es, sw) {
+                    let l = face_gid(es, face, es.ltext[was.s + was.n - 1] as i64);
+                    let r = face_gid(es, face, es.ltext[it.s] as i64);
+                    let k = kern_of(es, face, l, r);
+                    // with a space the space takes it, which goes at the end of a line
+                    var to = last;
+                    if it.k == IT_SPACE { to = j; }
+                    if k != 0 { es.items[to].w += (k as f64) * font_size(s_fs(es, st)) / es.faces[face].upem; }
+                }
+            }
+            last = -1;
+            if it.n > 0 && it.tab == 0.0 { last = j; }
+        }
+        else if (it.k == IT_OPEN || it.k == IT_CLOSE) && it.w == 0.0 { continue; }
+        else { last = -1; }
+    }
+}
 recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let mark = es.items.len;
     es.il_ws = true;
@@ -1429,6 +1472,7 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let bidi = bidi_items(es, b, mark);
+    kern_items(es, mark);
     let end = es.items.len;
     let st = es.boxes[b].st;
     let x0 = es.boxes[b].bl + es.boxes[b].pl;
@@ -1465,7 +1509,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var content = false;     // something visible on the line
         var forced = false;
         while i < end {
-            let it = es.items[i];
+            var it = es.items[i];
             if it.k == IT_SPACE && !content { es.items[i].w = 0.0; i += 1; continue; }
             if it.k == IT_FLOAT {
                 let fw = es.boxes[it.box].w + es.boxes[it.box].ml + es.boxes[it.box].mr;
@@ -1482,6 +1526,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_ABS { var at = x0 + l + x; if is_rtl(es, b) { at = x0 + r - x; } es.boxes[it.box].sux = at; es.boxes[it.box].suy = y0 + y; i += 1; continue; }
             if it.k == IT_BR { i += 1; forced = true; break; }
             if it.k == IT_ATOM && it.wrap && content { bp = i; }
+            if it.tab > 0.0 {
+                // on to the next stop, half a space away at least
+                var w = it.tab - (x - floor(x / it.tab) * it.tab);
+                if w < it.tab / 16.0 { w += it.tab; }
+                es.items[i].w = w;
+                it.w = w;
+            }
             var over = x + it.w > r - l + 0.02;
             if it.k == IT_SPACE { over = false; }
             if it.k == IT_CLOSE || it.k == IT_OPEN { over = false; }
@@ -1628,7 +1679,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
         if full > 0.0 { ty = ln.y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = ln.y + ln.a + ln.d - full; } }
-        es.boxes[it.box].x = x0 + cx + es.boxes[it.box].ml;
+        es.boxes[it.box].x = up64(x0 + cx + es.boxes[it.box].ml);
         es.boxes[it.box].y = y0 + ty + es.boxes[it.box].mt;
     }
     else if it.k == IT_BR && es.boxes[it.box].kind == BX_BR {
@@ -1738,7 +1789,11 @@ fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64,
     }
     return up, full - up, 0.0;
 }
-fn inline_frag(es: Es&, b: i64, xa: f64, xb: f64, base: f64, lo: bool, ro: bool) {
+// Text takes whole 64ths of a pixel.
+fn up64(x: f64) -> f64 { return ceil(x * 64.0 - 0.001) / 64.0; }
+fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: bool) {
+    let xa = up64(xa0);
+    let xb = up64(xb0);
     let x = es.boxes[b];
     let f = style_face(es, x.st);
     let fs = s_fs(es, x.st);

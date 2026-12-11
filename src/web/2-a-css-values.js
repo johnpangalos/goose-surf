@@ -117,7 +117,7 @@ const numText = n => {
   if (n === -Infinity) return '-infinity';
   if (n !== n) return 'NaN';
   if (Number.isInteger(n)) return Math.abs(n) < 1e21 ? String(n === 0 ? 0 : n) : BigInt(n).toString();
-  const r = Math.abs(n) >= 1e6 ? Number(n.toPrecision(12)) : Math.round(n * 1e6) / 1e6;
+  const r = Math.abs(n) >= 1e6 ? Number(n.toPrecision(12)) : Math.round(Number(n.toPrecision(6)) * 1e6) / 1e6;
   const s = String(r === 0 ? 0 : r);
   return s.includes('e') ? r.toFixed(6).replace(/\.?0+$/, '') : s;
 };

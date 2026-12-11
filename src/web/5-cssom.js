@@ -29,7 +29,7 @@ const nth = T => {
 };
 // Reads a compound from T[i]: [text, next, whether a pseudo-element ended it].
 const compound = (T, i, o) => {
-  let s = '', n = 0, pe = false, star = '';
+  let s = '', n = 0, pe = '', star = '';
   const first = i;
   const glue = t => t && (i === first || !t.w);
   for (;;) {
@@ -57,14 +57,14 @@ const compound = (T, i, o) => {
       if (!c || c.w || (c.t !== 'i' && c.t !== 'f')) return null;
       const p = el || (c.t === 'i' && OLD.has(c.l)) ? pseudoElement(c, o) : pseudoClass(c, o, pe);
       if (p === null) return null;
-      if (el || (c.t === 'i' && OLD.has(c.l))) { if (o.noPseudo) return null; if (pe && !/^::(marker|before|after|first-letter|first-line|placeholder)$/.test(p)) return null; pe = true; }
+      if (el || (c.t === 'i' && OLD.has(c.l))) { if (o.noPseudo) return null; if (pe && (pe === '::column' ? p !== '::scroll-marker' : pe.startsWith('::view-transition') || !/^::(marker|before|after|first-letter|first-line|placeholder)$/.test(p))) return null; pe = p; }
       s += p; n++; i = at;
       continue;
     }
     break;
   }
   if (!n) return null;
-  return [s === '' ? star : star && s[0] === ':' && s[1] !== ':' && false ? s : s, i, pe];
+  return [s === '' ? star : s, i, !!pe];
 };
 const attribute = (T, o) => {
   let i = 0, ns = '';
@@ -85,14 +85,14 @@ const attribute = (T, o) => {
 const words = (T, min) => (T.length >= min && T.every(t => t.t === 'i') ? T.map(t => idText(t.v)).join(' ') : null);
 const pseudoElement = (c, o) => {
   if (c.t === 'i') return ELEMENTS.has(c.l) || c.l.startsWith('-webkit-') || (c.l === 'slotted' && false) ? '::' + c.l : null;
-  const one = () => { const r = compound(c.a, 0, { ...o, noPseudo: true }); return r && r[1] === c.a.length ? r[0] : null; };
+  const one = () => { const r = compound(c.a, 0, { ...o, noPseudo: true, simple: true }); return r && r[1] === c.a.length ? r[0] : null; };
   let a = null;
   switch (c.l) {
     case 'slotted': case 'cue': a = one(); break;
     case 'part': a = words(c.a, 1); break;
     case 'highlight': a = c.a.length === 1 ? words(c.a, 1) : null; break;
     case 'picker': a = c.a.length === 1 && c.a[0].l === 'select' ? 'select' : null; break;
-    case 'scroll-button': a = c.a.length === 1 ? (c.a[0].t === 'i' ? c.a[0].l : isC(c.a[0], '*') ? '*' : null) : null; break;
+    case 'scroll-button': a = c.a.length === 1 ? (c.a[0].t === 'i' ? (/^(up|down|left|right|next|prev|(block|inline)-(start|end))$/.test(c.a[0].l) ? c.a[0].l : null) : isC(c.a[0], '*') ? '*' : null) : null; break;
     case 'view-transition-group': case 'view-transition-image-pair': case 'view-transition-old': case 'view-transition-new': {
       let i = 0; a = '';
       if (isC(c.a[0], '*')) { a = '*'; i = 1; } else if (c.a[0] && c.a[0].t === 'i') { if (/^(default|inherit|initial|unset|revert|revert-layer|none)$/.test(c.a[0].l) && c.a[0].l !== 'none') return null; a = idText(c.a[0].v); i = 1; }
@@ -102,7 +102,18 @@ const pseudoElement = (c, o) => {
   }
   return a === null ? null : `::${c.l}(${a})`;
 };
+// The pseudo-classes a pseudo-element may be in.
+const AFTER_PE = (pe, l) => {
+  const n = /^::([-\w]+)/.exec(pe)[1];
+  if (n === 'part') return !/^(first|last|only|nth|empty$|root$|host|has$|slotted|scope$)/.test(l);
+  if (n.startsWith('view-transition')) return l === 'only-child' && pe.includes('(');
+  if (n === 'selection') return l === 'window-inactive';
+  if (n === 'search-text') return l === 'current';
+  if (/^scroll-(marker|button)/.test(n)) return /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|target-current|target-before|target-after)$/.test(l);
+  return /^(-webkit-.*|file-selector-button|placeholder|details-content|picker|picker-icon|checkmark|cue)$/.test(n) && /^(hover|active|focus|focus-visible|focus-within|enabled|disabled|state|window-inactive|horizontal|vertical|is|where|not|past|future|popover-open|open)$/.test(l);
+};
 const pseudoClass = (c, o, pe) => {
+  if (pe && !AFTER_PE(pe, c.l)) return null;
   if (c.t === 'i') { if (c.l === 'host' || CLASSES.has(c.l)) return c.l === 'state' ? null : c.l === 'dir' ? null : ':' + c.l; return null; }
   let a = null;
   const inner = { ...o, noPseudo: true };
@@ -110,7 +121,7 @@ const pseudoClass = (c, o, pe) => {
     case 'is': case 'where': case '-webkit-any': case 'matches': a = forgiving(c.a, inner); if (c.l === 'matches') return null; break;
     case 'not': a = list(c.a, inner); break;
     case 'has': if (o.inHas) return null; a = list(c.a, { ...inner, relative: true, inHas: true }); break;
-    case 'host': case 'host-context': { const r = compound(c.a, 0, inner); a = r && r[1] === c.a.length ? r[0] : null; break; }
+    case 'host': case 'host-context': { const r = compound(c.a, 0, { ...inner, simple: true }); a = r && r[1] === c.a.length ? r[0] : null; break; }
     case 'lang': { const p = splitComma(c.a); if (p.every(x => x.length === 1 && (x[0].t === 'i' || x[0].t === 's'))) a = p.map(x => (x[0].t === 'i' ? idText(x[0].v) : strText(x[0].v))).join(', '); break; }
     case 'dir': a = c.a.length === 1 && c.a[0].t === 'i' ? c.a[0].l : null; break;
     case 'state': case 'current': a = c.l === 'state' ? (c.a.length === 1 ? words(c.a, 1) : null) : list(c.a, inner); break;
@@ -131,7 +142,7 @@ const complex = (T, o) => {
     any = true;
     i = r[1];
     if (i >= T.length) return s;
-    if (r[2]) return null;
+    if (r[2] || o.simple) return null;
     const t = T[i];
     if (t.t === 'c' && '>+~'.includes(t.v)) { s += ` ${t.v} `; i++; if (i >= T.length) return null; } else if (t.w) s += ' '; else return null;
   }
@@ -413,7 +424,7 @@ const nestedBody = (r, text, own) => {
   const rules = [];
   let map = new Map(), first = own;
   const done = () => { if (first) { declared(r, map); } else if (map.size) rules.push(nestedDecls(map, r)); first = false; map = new Map(); };
-  DECLS.split(text, (n, v, imp) => DECLS.declare(map, n, v, imp, true), (head, body) => {
+  DECLS.split(text, (n, v, imp) => { if (n === 'size' && r instanceof CSSPageRule) { const t = pageSize(v); if (t) { map.delete(n); map.set(n, { v: t, imp, from: null }); } } else DECLS.declare(map, n, v, imp, true); }, (head, body) => {
     const x = makeRule(head.trim(), body, r, null, rules);
     if (!x) return;
     if (first || map.size) done();
@@ -422,7 +433,17 @@ const nestedBody = (r, text, own) => {
   if (first || map.size) done();
   r[RU].rules = rules;
 };
-const styleText2 = d => { const l = DECLS.lines(d.decls); if (!d.rules || !d.rules.length) return l.length ? ` { ${l.join(' ')} }` : ' { }'; return block('', [...(l.length ? [l.join(' ')] : []), ...d.rules.map(r => r.cssText)]); };
+// The size a page is to have, or null.
+const pageSize = v => {
+  const t = CSSP.splitTop(lc(v.trim())), way = t.findIndex(x => /^(landscape|portrait)$/.test(x));
+  if (t.length === 1 && t[0] === 'auto') return 'auto';
+  if (t.length > 2 || !t.length) return null;
+  if (way >= 0) { const o = t[1 - way]; if (o === undefined) return t[0]; return /^(a[345]|b[45]|jis-b[45]|letter|legal|ledger)$/.test(o) ? (t[way] === 'portrait' ? o : `${o} ${t[way]}`) : null; }
+  if (t.length === 1 && /^(a[345]|b[45]|jis-b[45]|letter|legal|ledger)$/.test(t[0])) return t[0];
+  return t.every(x => /^\+?(\d*\.)?\d+(px|in|cm|mm|q|pt|pc|em|rem)$/.test(x)) ? (t[0] === t[1] ? t[0] : t.join(' ')) : null;
+};
+const styleText2 = d => { if (d.rules && d.rules.length && d.rules.every(r => r instanceof G.CSSMarginRule)) return ` { ${[...DECLS.lines(d.decls), ...d.rules.map(r => r.cssText)].join(' ')} }`;
+  const l = DECLS.lines(d.decls); if (!d.rules || !d.rules.length) return l.length ? ` { ${l.join(' ')} }` : ' { }'; return block('', [...(l.length ? [l.join(' ')] : []), ...d.rules.map(r => r.cssText)]); };
 const groupText = head => function () { return block(head(this), this.rules.map(r => r.cssText)); };
 const keySelector = s => { const out = []; for (const p of s.split(',')) { const t = lc(p.trim()); if (t === 'from') out.push('0%'); else if (t === 'to') out.push('100%'); else { const m = /^(?:(cover|contain|entry|exit|entry-crossing|exit-crossing)\s+)?([+-]?[\d.]+(?:e[+-]?\d+)?)%$/.exec(t); if (!m || (!m[1] && (+m[2] < 0 || +m[2] > 100))) return null; out.push((m[1] ? m[1] + ' ' : '') + CSSV.numText(+m[2]) + '%'); } } return out.join(', '); };
 const keyframe = (text, parent) => { let r = null; statements(text, (head, body) => { r = body === null ? null : keyframeRule(head, body, parent); }); return r; };

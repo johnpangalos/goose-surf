@@ -1247,7 +1247,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     }
     if code == SH_IINLINE { css_two(es, X_LEFT, X_RIGHT, 'l', m, n, imp); return; }
     if code == SH_IBLOCK { css_two(es, X_TOP, X_BOTTOM, 'l', m, n, imp); return; }
-    if code == SH_GAP { if n == 1 || css_value(es, es.vt[m + 1], 'l').k != CV_NONE { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
+    if code == SH_GAP { if css_value(es, es.vt[m], 'l').k != CV_NONE && (n == 1 || css_value(es, es.vt[m + 1], 'l').k != CV_NONE) { css_two(es, X_ROW_GAP, X_COLUMN_GAP, 'l', m, n, imp); } return; }
     if code == SH_OVERFLOW { css_two(es, X_OVERFLOW_X, X_OVERFLOW_Y, 'k', m, n, imp); return; }
     if code == SH_PITEMS { css_place(es, X_ALIGN_ITEMS, X_JUSTIFY_ITEMS, m, n, imp); return; }
     if code == SH_PCONTENT { css_place(es, X_ALIGN_CONTENT, X_JUSTIFY_CONTENT, m, n, imp); return; }
@@ -1276,10 +1276,16 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         var g = 1.0; var s = 1.0; var nums: i64 = 0;
         var basis = CVal { k: CV_DIM, a: 0.0, s: U_PCT };
         var based = false;
+        var gv = CVal {};
+        var sv2 = CVal {};
         var last: i64 = -2;
         if n > 3 { return; }
         for i in m..(m + n) {
             let t = es.vt[i];
+            if t.t == VT_FUNC && nums < 2 && (nums == 0 || last == i - 1) {
+                let q = css_value(es, t, 'n');
+                if q.k == CV_NUM || q.k == CV_CALC && !css_calc_units(es, q.s) { if nums == 0 { gv = q; } else { sv2 = q; } nums += 1; last = i; continue; }
+            }
             if t.t == VT_NUM && nums < 2 && (nums == 0 || last == i - 1) { if nums == 0 { g = t.a; } else { s = t.a; } nums += 1; last = i; if t.a < 0.0 { return; } }
             else {
                 if based { return; }
@@ -1289,8 +1295,10 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
                 if !css_takes(es, X_FLEX_BASIS, basis) || basis.k == CV_DIM && basis.a < 0.0 { return; }
             }
         }
-        css_push(es, X_FLEX_GROW, CVal { k: CV_NUM, a: g }, imp);
-        css_push(es, X_FLEX_SHRINK, CVal { k: CV_NUM, a: s }, imp);
+        if gv.k == CV_NONE { gv = CVal { k: CV_NUM, a: g }; }
+        if sv2.k == CV_NONE { sv2 = CVal { k: CV_NUM, a: s }; }
+        css_push(es, X_FLEX_GROW, gv, imp);
+        css_push(es, X_FLEX_SHRINK, sv2, imp);
         css_push(es, X_FLEX_BASIS, basis, imp);
         return;
     }
@@ -3292,8 +3300,10 @@ fn style_font_base(es: Es&, st: i64) {
     var pm = false;
     if parent >= 0 { fs = s_fs(es, parent); pm = style_is_mono(es, parent); }
     let m = style_is_mono(es, st);
-    if m && !pm { fs = fs * 13.0 / 16.0; }
-    if !m && pm { fs = fs * 16.0 / 13.0; }
+    let ab = parent >= 0 && es.styles[parent].fabs;
+    es.styles[st].fabs = ab;
+    if m && !pm && !ab { fs = fs * 13.0 / 16.0; }
+    if !m && pm && !ab { fs = fs * 16.0 / 13.0; }
     es.fs_base = fs;
     es.cvals[st * NX + X_FONT_SIZE] = cv_px(fs);
 }
@@ -3818,6 +3828,12 @@ recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
 recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     let at = st * NX + p;
     let parent = es.styles[st].parent;
+    if p == X_FONT_SIZE {
+        var ab = parent >= 0 && es.styles[parent].fabs;
+        if v.k == CV_KW { if v.s != W_INHERIT && v.s != W_UNSET { ab = false; } }
+        else if v.k != CV_DIM || v.s != U_PCT && v.s != U_EM && v.s != U_REM && v.s != U_CH && v.s != U_EX { ab = true; }
+        es.styles[st].fabs = ab;
+    }
     if v.k == CV_KW {
         let w = v.s;
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
@@ -3856,9 +3872,9 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if v.k == CV_CALC {
         let ty = es.css_types[p];
-        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { let x = css_calc(es, v.s, fs, 1.0); es.cvals[at] = CVal { k: CV_NUM, a: x }; return; }
+        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { var x = css_calc(es, v.s, fs, 1.0); if p == X_FLEX_GROW || p == X_FLEX_SHRINK { x = max(0.0, x); } es.cvals[at] = CVal { k: CV_NUM, a: x }; return; }
         // px + percent when linear; otherwise keep the expression
-        if p == X_FONT_SIZE { let x = css_calc(es, v.s, fs, fs); es.cvals[at] = cv_px(x); return; }
+        if p == X_FONT_SIZE || p == X_LINE_HEIGHT { let x = css_calc(es, v.s, fs, fs); es.cvals[at] = cv_px(max(0.0, x)); return; }
         if css_calc_bends(es, v.s) { es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s }; return; }
         let b = css_calc_raw(es, v.s, fs, 100.0);
         if b - b != 0.0 { es.cvals[at] = cv_px(css_finite(b)); return; }

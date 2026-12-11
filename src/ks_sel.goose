@@ -267,6 +267,42 @@ fn is_pseudo_el(es: const Es&, n: i64) -> bool {
     return str_eq_ascii(es, n, "before") || str_eq_ascii(es, n, "after") || str_eq_ascii(es, n, "first-line") || str_eq_ascii(es, n, "first-letter");
 }
 
+// May pseudo-element pe be in pseudo-class c?
+fn sel_after_pe(es: const Es&, pe: i64, c: i64) -> bool {
+    if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || pe_starts(es, pe, "picker") { return true; }
+    if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") { return true; }
+    if pe_starts(es, pe, "view-transition-") { return str_eq_ascii(es, c, "only-child"); }
+    if str_eq_ascii(es, pe, "selection") { return str_eq_ascii(es, c, "window-inactive"); }
+    return str_eq_ascii(es, pe, "search-text") && str_eq_ascii(es, c, "current");
+}
+fn pe_starts(es: const Es&, s: i64, t: const u8[:]) -> bool {
+    let x = es.strs[s];
+    if x.len < t.len { return false; }
+    for i in t.len { if es.units[x.start + i] as i64 != t[i] as i64 { return false; } }
+    return true;
+}
+// Is what's between the parentheses, es.units[lo..hi], good for pseudo-element nm?
+fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
+    let trans = pe_starts(es, nm, "view-transition-");
+    if !trans && !str_eq_ascii(es, nm, "scroll-button") { return true; }
+    var lo = lo0;
+    var hi = hi0;
+    if hi <= lo || es.units[hi - 1] as i64 != ')' { return false; }
+    hi -= 1;
+    while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+    while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+    if hi == lo { return false; }
+    var start = true;     // may a name, or a *, begin here?
+    for i in lo..hi {
+        let c = es.units[i] as i64;
+        if c == '*' { if i != lo { return false; } start = false; }
+        else if c == '.' { if !trans || i > lo && start { return false; } start = true; }
+        else if start { if !is_css_ident_start(c) && c != '-' && c != 92 { return false; } start = false; }
+        else if es.units[i - 1] as i64 == '*' || !is_css_ident_start(c) && c != '-' && c != 92 && !(c >= '0' && c <= '9') { return false; }
+    }
+    return !start;
+}
+
 // Is there such a pseudo-element? Those of other engines may be anything.
 fn sel_pe_known(es: const Es&, n: i64, func: bool) -> bool {
     if func { return str_eq_ascii(es, n, "part") || str_eq_ascii(es, n, "cue") || str_eq_ascii(es, n, "highlight") || str_eq_ascii(es, n, "picker") || str_eq_ascii(es, n, "scroll-button") || str_eq_ascii(es, n, "view-transition-group") || str_eq_ascii(es, n, "view-transition-image-pair") || str_eq_ascii(es, n, "view-transition-old") || str_eq_ascii(es, n, "view-transition-new"); }
@@ -403,6 +439,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if es.sel_ns_any >= 0 { sp_simple(es, SK_NS, es.sel_ns_any, 0, 0, 0); }
                 sp_simple(es, SK_UNIV, 0, 0, 0, 0);
             }
+            else if (u == '#' || u == '.' || u == '[' || u == '&') && pe >= 0 { sp.err = true; return -1; }
             else if u == '#' {
                 sp.pos += 1;
                 let id = sp_ident(es, sp, false);
@@ -482,6 +519,8 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 let func = sp_unit(es, sp, 0) == '(';
                 if func { sp.pos += 1; }
                 if comb == 's' && !dbl && !is_pseudo_el(es, nm) { sp.err = true; return -1; }
+                if pe >= 0 && !dbl && !sel_after_pe(es, pe, nm) { if func { sp_skip_paren(es, sp); } sp.err = true; return -1; }
+                if pe >= 0 && dbl && (str_eq_ascii(es, pe, "column") && !str_eq_ascii(es, nm, "scroll-marker") || pe_starts(es, pe, "view-transition")) { sp.err = true; return -1; }
                 if dbl && func && str_eq_ascii(es, nm, "slotted") {
                     // from an element to the slot it is in
                     if comb == 's' || pe >= 0 || sp.mode & 4 != 0 { sp.err = true; return -1; }
@@ -502,7 +541,11 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     sp_simple(es, SK_IS, l, 0, 0, 0);
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
-                    if func { sp_skip_paren(es, sp); }
+                    if func {
+                        let from = sp.pos;
+                        sp_skip_paren(es, sp);
+                        if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
+                    }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
                     pe = nm;
@@ -523,7 +566,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         sp_simple(es, SK_IS, l, 0, 0, 0);
                         if !str_eq_ascii(es, nm, "where") { spec += sel_max_spec(es, l); }
                     } else if str_eq_ascii(es, nm, "has") {
-                        if mode & 1 != 0 { sp.err = true; return -1; }
+                        if mode & 1 != 0 { sp_skip_paren(es, sp); sp.err = true; return -1; }
                         sp.mode = mode | 5;
                         let l = sel_parse_list(es, sp, true, true, false);
                         if sp.err { return -1; }
