@@ -46,7 +46,19 @@ fn dom_init(es: Es&) {
     es.doc = node_new(es, NK_DOCUMENT, atom(es, "#document"));
 }
 
+fn backend_id(es: Es&, n: i64) -> i64 {
+    if n >= 0 { es.nodes[n].exposed = true; }
+    return n + 1;
+}
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
+    // The parser expects comments (including processing instructions)
+    // at the tail. Only elements and text may take recycled slots.
+    if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT) {
+        let n = es.free_node;
+        es.free_node = es.nodes[n].next;
+        es.nodes[n] = DNode { kind: kind, name: name };
+        return n;
+    }
     let id = es.nodes.len;
     es.nodes.push(DNode { kind: kind, name: name });
     return id;
@@ -289,6 +301,16 @@ fn says_motion(es: const Es&, val: i64) -> bool {
     }
     return false;
 }
+fn attr_new(es: Es&, attr: DAttr) -> i64 {
+    if es.free_attr >= 0 {
+        let id = es.free_attr;
+        es.free_attr = es.attrs[id].next;
+        es.attrs[id] = attr;
+        return id;
+    }
+    es.attrs.push(attr);
+    return es.attrs.len - 1;
+}
 fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     let was = attr_get(es, n, name);
     touch_attr(es, n, name, was, val);
@@ -301,8 +323,7 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
         last = a;
         a = es.attrs[a].next;
     }
-    let id = es.attrs.len;
-    es.attrs.push(DAttr { name: name, val: val });
+    let id = attr_new(es, DAttr { name: name, val: val });
     if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
 }
 // Attributes by namespace and local name.
@@ -324,10 +345,9 @@ fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
         last = a;
         a = es.attrs[a].next;
     }
-    let id = es.attrs.len;
     var lo: i64 = -1;
     if local != name { lo = local; }
-    es.attrs.push(DAttr { name: name, val: val, ns: ns, local: lo });
+    let id = attr_new(es, DAttr { name: name, val: val, ns: ns, local: lo });
     if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
 }
 fn attr_drop(es: Es&, n: i64, ns: i64, local: i64) {

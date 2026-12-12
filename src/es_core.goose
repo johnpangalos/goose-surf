@@ -236,6 +236,7 @@ const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct DNode {
+    exposed: bool = false, // CDP clients can retain numeric IDs without a JS handle
     kind: i64,
     name: i64 = -1,      // atom: local name
     ns: i64 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
@@ -628,6 +629,7 @@ root struct Es {
     random_state: u64 = 88172645463325252,
     // DOM
     nodes: DNode[>..] = [],
+    free_node: i64 = -1, free_attr: i64 = -1, gc_node_next: i64 = 0,
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
     dom_ver: i64 = 0,

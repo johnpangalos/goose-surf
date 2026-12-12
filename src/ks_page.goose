@@ -180,7 +180,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_open(es, "Page.fileChooserOpened");
             out(es, "{\"mode\":");
             if truthy(es, a1) { out(es, "\"selectMultiple\""); } else { out(es, "\"selectSingle\""); }
-            out(es, ",\"backendNodeId\":"); out_int(es, node_of(es, a0) + 1); out(es, "}");
+            out(es, ",\"backendNodeId\":"); out_int(es, backend_id(es, node_of(es, a0))); out(es, "}");
             event_close(es);
             return v_undef(), true;
         },
@@ -669,7 +669,7 @@ recursive fn node_param(es: Es&, p: Val) -> i64 {
     var n = param_num(es, p, "backendNodeId", 0.0);
     if n == 0.0 { n = param_num(es, p, "nodeId", 0.0); }
     let i = (n as! i64) - 1;
-    if i >= 0 && i < es.nodes.len { return i; }
+    if i >= 0 && i < es.nodes.len && es.nodes[i].kind > 0 { return i; }
     return -1;
 }
 // A callArgument from Runtime.callFunctionOn.
@@ -857,9 +857,9 @@ recursive fn out_node(es: Es&, n: i64, depth: i64) {
         if found && kv.k == VK_NUM { key = kv.n as! i64; }
     }
     out(es, "{\"nodeId\":");
- out_int(es, n + 1);
-    out(es, ",\"backendNodeId\":"); out_int(es, n + 1);
-    if d.parent >= 0 { out(es, ",\"parentId\":"); out_int(es, d.parent + 1); }
+    out_int(es, backend_id(es, n));
+    out(es, ",\"backendNodeId\":"); out_int(es, backend_id(es, n));
+    if d.parent >= 0 { out(es, ",\"parentId\":"); out_int(es, backend_id(es, d.parent)); }
     out(es, ",\"nodeType\":"); out_int(es, d.kind);
     out(es, ",\"nodeName\":");
     if d.kind == NK_ELEMENT && d.ns == 0 {
@@ -915,8 +915,8 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         let hit = node_of(es, v);
         if !ok || hit < 0 { reply_error(es, id, "No node found at given location"); return true; }
         reply_open(es, id);
-        out(es, "{\"backendNodeId\":"); out_int(es, hit + 1);
-        out(es, ",\"nodeId\":"); out_int(es, hit + 1); out(es, "}");
+        out(es, "{\"backendNodeId\":"); out_int(es, backend_id(es, hit));
+        out(es, ",\"nodeId\":"); out_int(es, backend_id(es, hit)); out(es, "}");
         reply_close(es);
         return true;
     }
@@ -940,11 +940,11 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         reply_open(es, id);
         if all {
             out(es, "{\"nodeIds\":[");
-            for i in mark..es.sel_out.len { if i > mark { out(es, ","); } out_int(es, es.sel_out[i] + 1); }
+            for i in mark..es.sel_out.len { if i > mark { out(es, ","); } out_int(es, backend_id(es, es.sel_out[i])); }
             out(es, "]}");
         } else {
             out(es, "{\"nodeId\":");
-            if es.sel_out.len > mark { out_int(es, es.sel_out[mark] + 1); } else { out(es, "0"); }
+            if es.sel_out.len > mark { out_int(es, backend_id(es, es.sel_out[mark])); } else { out(es, "0"); }
             out(es, "}");
         }
         es.sel_out.resize(mark);
@@ -956,7 +956,7 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         let at = node_of(es, owner);
         if !found || at < 0 { reply_error(es, id, "Frame with the given id was not found."); return true; }
         reply_open(es, id);
-        out(es, "{\"backendNodeId\":"); out_int(es, at + 1); out(es, ",\"nodeId\":"); out_int(es, at + 1); out(es, "}");
+        out(es, "{\"backendNodeId\":"); out_int(es, backend_id(es, at)); out(es, ",\"nodeId\":"); out_int(es, backend_id(es, at)); out(es, "}");
         reply_close(es);
         return true;
     }
@@ -981,7 +981,7 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         reply_close(es);
         return true;
     }
-    if str_eq_ascii(es, m, "DOM.requestNode") { reply_open(es, id); out(es, "{\"nodeId\":"); out_int(es, n + 1); out(es, "}"); reply_close(es); return true; }
+    if str_eq_ascii(es, m, "DOM.requestNode") { reply_open(es, id); out(es, "{\"nodeId\":"); out_int(es, backend_id(es, n)); out(es, "}"); reply_close(es); return true; }
     if str_eq_ascii(es, m, "DOM.resolveNode") {
         es.world = world_of(es, p, "executionContextId");
         reply_open(es, id);

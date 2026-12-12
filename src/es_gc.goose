@@ -8,6 +8,7 @@ import es_lib;
 fn gc_budget(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     es.gc_next = used + max(16384, used / 4);
+    es.gc_node_next = es.nodes.len + 4096;
     es.gc_tmpl_next = es.tmpls.len + 4096;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
@@ -283,8 +284,11 @@ fn gc_trace(es: Es&) {
     es.gc_nodes.clear();
     es.gc_nodes.resize(es.nodes.len, false);
     for i in es.nodes.len {
-        if es.nodes[i].kind == NK_DOCUMENT { gc_node(es, i); }
+        if es.nodes[i].kind == NK_DOCUMENT || es.nodes[i].exposed { gc_node(es, i); }
     }
+    gc_node(es, es.focus); gc_node(es, es.hover);
+    for r in es.realms { gc_node(es, r.focus); gc_node(es, r.hover); }
+    for n in es.tops { gc_node(es, n); }
     gc_roots(es);
     gc_drain(es);
     // Standalone WebAssembly.Memory and its current buffer are aliases.
@@ -566,10 +570,33 @@ fn gc_scripts(es: Es&) {
     es.src.resize(cut.src);
     es.srcs.resize(cut.files);
 }
+// Do not recycle IDs referenced by the previous layout or animation state.
+// Free slots have kind zero and use next as a free list link.
+fn gc_dom(es: Es&) {
+    for i in es.nodes.len {
+        if es.gc_nodes[i] { continue; }
+        let d = es.nodes[i];
+        if d.kind != NK_ELEMENT && d.kind != NK_TEXT { continue; }
+        if d.style >= 0 || d.box >= 0 || d.shadow >= 0 || d.content >= 0 ||
+            es.css_slot.contains(i) || es.anim_slot.contains(i) || es.css_over.contains(i) { continue; }
+        var a = d.attr;
+        while a >= 0 {
+            let next = es.attrs[a].next;
+            es.attrs[a] = DAttr { name: -1, val: -1, next: es.free_attr };
+            es.free_attr = a;
+            a = next;
+        }
+        es.node_img.remove(i); es.node_svg.remove(i);
+        es.img_size.remove(i); es.img_shape.remove(i); es.tops_shown.remove(i);
+        es.nodes[i] = DNode { kind: 0, next: es.free_node };
+        es.free_node = i;
+        if d.sdirty != 0 { es.sd_full = true; }
+    }
+}
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     let within = es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next &&
-        es.ipix.len < es.gc_pixel_next && es.tmpls.len < es.gc_tmpl_next;
+        es.ipix.len < es.gc_pixel_next && es.tmpls.len < es.gc_tmpl_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
@@ -589,5 +616,6 @@ fn gc_idle(es: Es&) {
     gc_images(es);
     gc_scopes(es);
     gc_sweep(es);
+    gc_dom(es);
     gc_budget(es);
 }

@@ -211,7 +211,10 @@ can release UTF-16 storage.
 The collector follows typed views, standalone Wasm memories and their
 buffers. At idle it compacts live ranges in 256-byte blocks. It follows DOM
 links from documents and reachable wrappers, so a detached child keeps its
-siblings and parent alive. It also recovers pixels from discarded canvases,
+siblings and parent alive. It reuses unreachable element, text and attribute
+records outside active layout and animation state. Exposing a numeric DOM
+ID to CDP keeps that node and its relatives reachable for the page lifetime.
+The collector also recovers pixels from discarded canvases,
 copies and transferred bitmaps after the last owner disappears.
 
 The collector trims trailing scripts as complete units, including their

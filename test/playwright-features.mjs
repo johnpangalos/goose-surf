@@ -408,6 +408,34 @@ T.flowGeometry = async ({ page }) => {
   assert.deepEqual(result, [[74,94,74,94,74,94,74,94], true, 70, [79,31.5],
                             100, 47, 10, 32, 64]);
 };
+T.domRetention = async ({page,context}) => {
+  await page.setContent('<main><span id="keep">saved</span></main>');
+  const client = await context.newCDPSession(page);
+  const {root} = await client.send('DOM.getDocument');
+  const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#keep'});
+  const {node} = await client.send('DOM.describeNode',{nodeId});
+  for (let i=0; i<24; i++) {
+    const row = await page.evaluate(i => {
+      const root = document.querySelector('main');
+      root.replaceChildren();
+      for (let j=0; j<240; j++) {
+        const e = document.createElement('span');
+        e.className = 'row';
+        e.textContent = i + '/' + j;
+        root.appendChild(e);
+      }
+      return root.querySelectorAll('.row')[239].textContent;
+    },i);
+    assert.equal(row,i+'/239');
+  }
+  const {object} = await client.send('DOM.resolveNode',{backendNodeId:node.backendNodeId});
+  const {result} = await client.send('Runtime.callFunctionOn',{
+    objectId:object.objectId, functionDeclaration:'function(){return [this.id,this.textContent,this.isConnected]}',
+    returnByValue:true
+  });
+  assert.deepEqual(result.value,['keep','saved',false]);
+  await client.detach();
+};
 T.domConstruction = async ({ page }) => {
   const result = await page.evaluate(() => {
     const parent = document.createElement('section');
