@@ -81,7 +81,17 @@ async function launch(kind) {
     pid = info.processInfo.find(p => p.type === 'browser').id;
     const cmd = await session.send('Browser.getBrowserCommandLine');
     const dir = cmd.arguments.find(a => a.startsWith('--user-data-dir=')).slice(16);
-    const [port, path] = readFileSync(join(dir, 'DevToolsActivePort'), 'utf8').trim().split('\n');
+    // Playwright's pipe may be ready before Chromium publishes the TCP
+    // endpoint. Wait for both lines before starting any measurements.
+    const active = join(dir, 'DevToolsActivePort');
+    let port, path;
+    for (let attempt=0; attempt<200; attempt++) {
+      try { [port,path] = readFileSync(active, 'utf8').trim().split('\n'); }
+      catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (port && path) break;
+      await new Promise(resolve => setTimeout(resolve,25));
+    }
+    assert(port && path, 'No Chromium endpoint in ' + active);
     browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + path);
   } else {
     let endpoint = env.KITESURF_WS;

@@ -231,7 +231,24 @@ functions, memories and globals through the JS wrapper graph. Shared
 views retain their original lengths and follow relocated memory on growth.
 Tables, reference types and tags still require conservative retention.
 After 4 MiB of new raster decodes the next style update checks the entire
-document for CSS references. Reusing an evicted URL can require a new load.
+document for CSS references. The page recycles slots for completed raster
+loads and keeps pending indices stable for their callbacks. Reusing an
+evicted URL can require a new load.
+
+Canvas data URLs use the native Base64 encoder directly. Standard padded
+PNG, JPEG and WebP data URLs can also decode directly into image scratch
+space. Other encodings use the general parser. During compaction, long
+strings can share subranges only after a full content comparison.
+Unused regular expression wrappers can be collected separately from
+cached pattern programs. CDP clients can [inspect the heap](../CDP.md)
+or explicitly collect between commands.
+
+The performance timeline reports completion of brokered HTTP resources
+including linked stylesheets and streamed fetch responses. Up to 250
+entries are buffered by default. Local, unredirected responses include
+status and decoded body size. DNS, connection, transferred bytes and
+other unavailable transport measurements remain zero. The timing buffer
+does not queue overflow entries for later recovery.
 
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).

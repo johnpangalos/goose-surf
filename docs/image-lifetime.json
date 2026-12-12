@@ -1,0 +1,1459 @@
+{
+  "workload": "tools/bench-browser.mjs resources, STAGE=pixels, four 320x200 PNGs per batch, different 2x2 corner, screenshot center and corner checked",
+  "units": {
+    "pss": "KiB (Linux process tree)",
+    "heap": "bytes except counts"
+  },
+  "natural": {
+    "5165198": [
+      {
+        "batch": 1,
+        "pss": 40479
+      },
+      {
+        "batch": 10,
+        "pss": 63167
+      },
+      {
+        "batch": 20,
+        "pss": 68352
+      },
+      {
+        "batch": 30,
+        "pss": 73736
+      },
+      {
+        "batch": 40,
+        "pss": 78784
+      },
+      {
+        "batch": 50,
+        "pss": 83715
+      },
+      {
+        "batch": 60,
+        "pss": 88563
+      },
+      {
+        "batch": 70,
+        "pss": 91467
+      },
+      {
+        "batch": 80,
+        "pss": 98395
+      },
+      {
+        "batch": 90,
+        "pss": 107195
+      },
+      {
+        "batch": 100,
+        "pss": 109539
+      },
+      {
+        "batch": 110,
+        "pss": 113979
+      },
+      {
+        "batch": 120,
+        "pss": 118359
+      }
+    ],
+    "65b7a4a": [
+      {
+        "batch": 1,
+        "pss": 40545
+      },
+      {
+        "batch": 10,
+        "pss": 62292
+      },
+      {
+        "batch": 20,
+        "pss": 62724
+      },
+      {
+        "batch": 30,
+        "pss": 63376
+      },
+      {
+        "batch": 40,
+        "pss": 63675
+      },
+      {
+        "batch": 50,
+        "pss": 67842
+      },
+      {
+        "batch": 60,
+        "pss": 66686
+      },
+      {
+        "batch": 70,
+        "pss": 65381
+      },
+      {
+        "batch": 80,
+        "pss": 68269
+      },
+      {
+        "batch": 90,
+        "pss": 68377
+      },
+      {
+        "batch": 100,
+        "pss": 70553
+      },
+      {
+        "batch": 110,
+        "pss": 70657
+      },
+      {
+        "batch": 120,
+        "pss": 70764
+      }
+    ],
+    "715000b": [
+      {
+        "batch": 1,
+        "pss": 41234
+      },
+      {
+        "batch": 10,
+        "pss": 63010
+      },
+      {
+        "batch": 20,
+        "pss": 63410
+      },
+      {
+        "batch": 30,
+        "pss": 64066
+      },
+      {
+        "batch": 40,
+        "pss": 64402
+      },
+      {
+        "batch": 50,
+        "pss": 68594
+      },
+      {
+        "batch": 60,
+        "pss": 68738
+      },
+      {
+        "batch": 70,
+        "pss": 68858
+      },
+      {
+        "batch": 80,
+        "pss": 68958
+      },
+      {
+        "batch": 90,
+        "pss": 69082
+      },
+      {
+        "batch": 100,
+        "pss": 71274
+      },
+      {
+        "batch": 110,
+        "pss": 71378
+      },
+      {
+        "batch": 120,
+        "pss": 71462
+      }
+    ],
+    "chromium-159.0.8154.6": [
+      {
+        "batch": 1,
+        "pss": 175194
+      },
+      {
+        "batch": 10,
+        "pss": 179970
+      },
+      {
+        "batch": 20,
+        "pss": 183697
+      },
+      {
+        "batch": 30,
+        "pss": 187342
+      },
+      {
+        "batch": 40,
+        "pss": 191344
+      },
+      {
+        "batch": 50,
+        "pss": 194822
+      },
+      {
+        "batch": 60,
+        "pss": 199939
+      },
+      {
+        "batch": 70,
+        "pss": 203354
+      },
+      {
+        "batch": 80,
+        "pss": 206846
+      },
+      {
+        "batch": 90,
+        "pss": 210397
+      },
+      {
+        "batch": 100,
+        "pss": 213615
+      },
+      {
+        "batch": 110,
+        "pss": 216991
+      },
+      {
+        "batch": 120,
+        "pss": 220549
+      }
+    ]
+  },
+  "forced": {
+    "329ee1f": [
+      {
+        "batch": 1,
+        "pss": 41192,
+        "heap": {
+          "totalSize": 15385468,
+          "usedSize": 15243868,
+          "textBytes": 1587564,
+          "domNodes": 6,
+          "imageBytes": 1280000,
+          "cssImageSlots": 4,
+          "activeCSSImages": 4,
+          "collections": 1
+        }
+      },
+      {
+        "batch": 10,
+        "pss": 61729,
+        "heap": {
+          "totalSize": 17335394,
+          "usedSize": 17158994,
+          "textBytes": 3058106,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 40,
+          "activeCSSImages": 20,
+          "collections": 8
+        }
+      },
+      {
+        "batch": 20,
+        "pss": 64565,
+        "heap": {
+          "totalSize": 16976528,
+          "usedSize": 16816928,
+          "textBytes": 2238792,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 80,
+          "activeCSSImages": 20,
+          "collections": 16
+        }
+      },
+      {
+        "batch": 30,
+        "pss": 65461,
+        "heap": {
+          "totalSize": 18998494,
+          "usedSize": 18855694,
+          "textBytes": 3800246,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 120,
+          "activeCSSImages": 20,
+          "collections": 22
+        }
+      },
+      {
+        "batch": 40,
+        "pss": 68161,
+        "heap": {
+          "totalSize": 21062370,
+          "usedSize": 20885970,
+          "textBytes": 5353274,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 160,
+          "activeCSSImages": 20,
+          "collections": 29
+        }
+      },
+      {
+        "batch": 50,
+        "pss": 70597,
+        "heap": {
+          "totalSize": 20756814,
+          "usedSize": 20597214,
+          "textBytes": 4587206,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 200,
+          "activeCSSImages": 20,
+          "collections": 37
+        }
+      },
+      {
+        "batch": 60,
+        "pss": 70981,
+        "heap": {
+          "totalSize": 22804684,
+          "usedSize": 22661884,
+          "textBytes": 6174500,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 240,
+          "activeCSSImages": 20,
+          "collections": 43
+        }
+      },
+      {
+        "batch": 70,
+        "pss": 71513,
+        "heap": {
+          "totalSize": 24884630,
+          "usedSize": 24708230,
+          "textBytes": 7745838,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 280,
+          "activeCSSImages": 20,
+          "collections": 50
+        }
+      },
+      {
+        "batch": 80,
+        "pss": 76017,
+        "heap": {
+          "totalSize": 24530788,
+          "usedSize": 24371188,
+          "textBytes": 6935836,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 320,
+          "activeCSSImages": 20,
+          "collections": 58
+        }
+      },
+      {
+        "batch": 90,
+        "pss": 78393,
+        "heap": {
+          "totalSize": 26574826,
+          "usedSize": 26432026,
+          "textBytes": 8523074,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 360,
+          "activeCSSImages": 20,
+          "collections": 64
+        }
+      },
+      {
+        "batch": 100,
+        "pss": 80641,
+        "heap": {
+          "totalSize": 28660606,
+          "usedSize": 28484206,
+          "textBytes": 10101846,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 400,
+          "activeCSSImages": 20,
+          "collections": 71
+        }
+      },
+      {
+        "batch": 110,
+        "pss": 80884,
+        "heap": {
+          "totalSize": 28320452,
+          "usedSize": 28160852,
+          "textBytes": 9305724,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 440,
+          "activeCSSImages": 20,
+          "collections": 79
+        }
+      },
+      {
+        "batch": 120,
+        "pss": 81037,
+        "heap": {
+          "totalSize": 30330726,
+          "usedSize": 30187926,
+          "textBytes": 10859070,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 480,
+          "activeCSSImages": 20,
+          "collections": 85
+        }
+      },
+      {
+        "batch": 130,
+        "pss": 83253,
+        "heap": {
+          "totalSize": 32392926,
+          "usedSize": 32216526,
+          "textBytes": 12412534,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 520,
+          "activeCSSImages": 20,
+          "collections": 92
+        }
+      },
+      {
+        "batch": 140,
+        "pss": 83497,
+        "heap": {
+          "totalSize": 32024658,
+          "usedSize": 31865058,
+          "textBytes": 11586826,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 560,
+          "activeCSSImages": 20,
+          "collections": 100
+        }
+      },
+      {
+        "batch": 150,
+        "pss": 85697,
+        "heap": {
+          "totalSize": 34036088,
+          "usedSize": 33893288,
+          "textBytes": 13140240,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 600,
+          "activeCSSImages": 20,
+          "collections": 106
+        }
+      },
+      {
+        "batch": 160,
+        "pss": 87945,
+        "heap": {
+          "totalSize": 36104834,
+          "usedSize": 35928434,
+          "textBytes": 14702170,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 640,
+          "activeCSSImages": 20,
+          "collections": 113
+        }
+      },
+      {
+        "batch": 170,
+        "pss": 88205,
+        "heap": {
+          "totalSize": 35761268,
+          "usedSize": 35601668,
+          "textBytes": 13902316,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 680,
+          "activeCSSImages": 20,
+          "collections": 121
+        }
+      },
+      {
+        "batch": 180,
+        "pss": 90453,
+        "heap": {
+          "totalSize": 37798568,
+          "usedSize": 37655768,
+          "textBytes": 15481664,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 720,
+          "activeCSSImages": 20,
+          "collections": 127
+        }
+      },
+      {
+        "batch": 190,
+        "pss": 90629,
+        "heap": {
+          "totalSize": 39858968,
+          "usedSize": 39686648,
+          "textBytes": 17035552,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 760,
+          "activeCSSImages": 20,
+          "collections": 134
+        }
+      },
+      {
+        "batch": 200,
+        "pss": 90862,
+        "heap": {
+          "totalSize": 39499862,
+          "usedSize": 39340262,
+          "textBytes": 16214286,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 800,
+          "activeCSSImages": 20,
+          "collections": 142
+        }
+      },
+      {
+        "batch": 210,
+        "pss": 93059,
+        "heap": {
+          "totalSize": 41518388,
+          "usedSize": 41375588,
+          "textBytes": 17776204,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 840,
+          "activeCSSImages": 20,
+          "collections": 148
+        }
+      },
+      {
+        "batch": 220,
+        "pss": 95293,
+        "heap": {
+          "totalSize": 43588124,
+          "usedSize": 43411724,
+          "textBytes": 19338228,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 880,
+          "activeCSSImages": 20,
+          "collections": 155
+        }
+      },
+      {
+        "batch": 230,
+        "pss": 95557,
+        "heap": {
+          "totalSize": 43236656,
+          "usedSize": 43077056,
+          "textBytes": 18529832,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 920,
+          "activeCSSImages": 20,
+          "collections": 163
+        }
+      },
+      {
+        "batch": 240,
+        "pss": 97769,
+        "heap": {
+          "totalSize": 45265132,
+          "usedSize": 45122332,
+          "textBytes": 20100548,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 960,
+          "activeCSSImages": 20,
+          "collections": 169
+        }
+      },
+      {
+        "batch": 250,
+        "pss": 97945,
+        "heap": {
+          "totalSize": 47342906,
+          "usedSize": 47166506,
+          "textBytes": 21671186,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 1000,
+          "activeCSSImages": 20,
+          "collections": 176
+        }
+      },
+      {
+        "batch": 260,
+        "pss": 102305,
+        "heap": {
+          "totalSize": 47197936,
+          "usedSize": 47038336,
+          "textBytes": 21068520,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 1040,
+          "activeCSSImages": 20,
+          "collections": 184
+        }
+      }
+    ],
+    "1588cf6": [
+      {
+        "batch": 1,
+        "pss": 41233,
+        "heap": {
+          "totalSize": 15296780,
+          "usedSize": 15130940,
+          "textBytes": 1512764,
+          "domNodes": 6,
+          "imageBytes": 1280000,
+          "cssImageSlots": 4,
+          "activeCSSImages": 4,
+          "collections": 1
+        }
+      },
+      {
+        "batch": 10,
+        "pss": 62626,
+        "heap": {
+          "totalSize": 16891470,
+          "usedSize": 16682310,
+          "textBytes": 2848926,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 8
+        }
+      },
+      {
+        "batch": 20,
+        "pss": 65206,
+        "heap": {
+          "totalSize": 16144674,
+          "usedSize": 15935994,
+          "textBytes": 1880210,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 16
+        }
+      },
+      {
+        "batch": 30,
+        "pss": 65942,
+        "heap": {
+          "totalSize": 17849046,
+          "usedSize": 17570406,
+          "textBytes": 3292222,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 22
+        }
+      },
+      {
+        "batch": 40,
+        "pss": 68322,
+        "heap": {
+          "totalSize": 19470236,
+          "usedSize": 19196396,
+          "textBytes": 4695812,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 29
+        }
+      },
+      {
+        "batch": 50,
+        "pss": 68430,
+        "heap": {
+          "totalSize": 18746732,
+          "usedSize": 18477692,
+          "textBytes": 3754644,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 37
+        }
+      },
+      {
+        "batch": 60,
+        "pss": 70642,
+        "heap": {
+          "totalSize": 20399658,
+          "usedSize": 20120898,
+          "textBytes": 5175386,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 43
+        }
+      },
+      {
+        "batch": 70,
+        "pss": 70818,
+        "heap": {
+          "totalSize": 22028294,
+          "usedSize": 21754334,
+          "textBytes": 6588726,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 50
+        }
+      },
+      {
+        "batch": 80,
+        "pss": 70982,
+        "heap": {
+          "totalSize": 21273600,
+          "usedSize": 21004440,
+          "textBytes": 5620720,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 58
+        }
+      },
+      {
+        "batch": 90,
+        "pss": 73206,
+        "heap": {
+          "totalSize": 22930856,
+          "usedSize": 22652216,
+          "textBytes": 7049936,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 64
+        }
+      },
+      {
+        "batch": 100,
+        "pss": 73366,
+        "heap": {
+          "totalSize": 24556422,
+          "usedSize": 24282582,
+          "textBytes": 8462126,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 71
+        }
+      },
+      {
+        "batch": 110,
+        "pss": 73590,
+        "heap": {
+          "totalSize": 23815332,
+          "usedSize": 23546292,
+          "textBytes": 7507980,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 79
+        }
+      },
+      {
+        "batch": 120,
+        "pss": 73742,
+        "heap": {
+          "totalSize": 25447566,
+          "usedSize": 25168926,
+          "textBytes": 8911862,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 85
+        }
+      },
+      {
+        "batch": 130,
+        "pss": 75934,
+        "heap": {
+          "totalSize": 27067108,
+          "usedSize": 26793268,
+          "textBytes": 10315852,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 92
+        }
+      },
+      {
+        "batch": 140,
+        "pss": 76118,
+        "heap": {
+          "totalSize": 26306352,
+          "usedSize": 26037312,
+          "textBytes": 9340632,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 100
+        }
+      },
+      {
+        "batch": 150,
+        "pss": 78318,
+        "heap": {
+          "totalSize": 27939602,
+          "usedSize": 27660962,
+          "textBytes": 10744442,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 106
+        }
+      },
+      {
+        "batch": 160,
+        "pss": 80562,
+        "heap": {
+          "totalSize": 29556874,
+          "usedSize": 29283034,
+          "textBytes": 12148210,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 113
+        }
+      },
+      {
+        "batch": 170,
+        "pss": 80754,
+        "heap": {
+          "totalSize": 28820694,
+          "usedSize": 28551654,
+          "textBytes": 11198718,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 121
+        }
+      },
+      {
+        "batch": 180,
+        "pss": 80938,
+        "heap": {
+          "totalSize": 30471172,
+          "usedSize": 30192532,
+          "textBytes": 12619884,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 127
+        }
+      },
+      {
+        "batch": 190,
+        "pss": 83126,
+        "heap": {
+          "totalSize": 32092716,
+          "usedSize": 31818876,
+          "textBytes": 14024148,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 134
+        }
+      },
+      {
+        "batch": 200,
+        "pss": 83242,
+        "heap": {
+          "totalSize": 31337016,
+          "usedSize": 31067976,
+          "textBytes": 13053280,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 142
+        }
+      },
+      {
+        "batch": 210,
+        "pss": 83393,
+        "heap": {
+          "totalSize": 32977544,
+          "usedSize": 32698904,
+          "textBytes": 14465584,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 148
+        }
+      },
+      {
+        "batch": 220,
+        "pss": 83533,
+        "heap": {
+          "totalSize": 34604294,
+          "usedSize": 34330454,
+          "textBytes": 15877998,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 155
+        }
+      },
+      {
+        "batch": 230,
+        "pss": 85889,
+        "heap": {
+          "totalSize": 33860312,
+          "usedSize": 33591272,
+          "textBytes": 14920000,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 163
+        }
+      },
+      {
+        "batch": 240,
+        "pss": 86055,
+        "heap": {
+          "totalSize": 35501924,
+          "usedSize": 35223284,
+          "textBytes": 16332556,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 169
+        }
+      },
+      {
+        "batch": 250,
+        "pss": 86235,
+        "heap": {
+          "totalSize": 37128224,
+          "usedSize": 36854384,
+          "textBytes": 17745032,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 176
+        }
+      },
+      {
+        "batch": 260,
+        "pss": 90543,
+        "heap": {
+          "totalSize": 36496626,
+          "usedSize": 36227586,
+          "textBytes": 16898650,
+          "domNodes": 6,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "collections": 184
+        }
+      }
+    ],
+    "715000b": [
+      {
+        "batch": 1,
+        "pss": 41157,
+        "heap": {
+          "domNodes": 6,
+          "collections": 1,
+          "textBytes": 1378648,
+          "bufferBytes": 2,
+          "imageBytes": 1280000,
+          "cssImageSlots": 4,
+          "activeCSSImages": 4,
+          "usedSize": 15017938,
+          "totalSize": 15176338,
+          "peakSize": 16252755,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 10,
+        "pss": 62841,
+        "heap": {
+          "domNodes": 6,
+          "collections": 5,
+          "textBytes": 2404924,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 16243294,
+          "totalSize": 16522894,
+          "peakSize": 17536012,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 20,
+        "pss": 63357,
+        "heap": {
+          "domNodes": 6,
+          "collections": 10,
+          "textBytes": 1367706,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 15410620,
+          "totalSize": 15691060,
+          "peakSize": 18196734,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 30,
+        "pss": 63893,
+        "heap": {
+          "domNodes": 6,
+          "collections": 14,
+          "textBytes": 2420586,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 16667980,
+          "totalSize": 16947940,
+          "peakSize": 18715246,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 40,
+        "pss": 64259,
+        "heap": {
+          "domNodes": 6,
+          "collections": 18,
+          "textBytes": 3473592,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 17925466,
+          "totalSize": 18205066,
+          "peakSize": 19218114,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 50,
+        "pss": 68453,
+        "heap": {
+          "domNodes": 6,
+          "collections": 23,
+          "textBytes": 2455356,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 17111774,
+          "totalSize": 17392214,
+          "peakSize": 19896602,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 60,
+        "pss": 68585,
+        "heap": {
+          "domNodes": 6,
+          "collections": 27,
+          "textBytes": 3525514,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 18386476,
+          "totalSize": 18666436,
+          "peakSize": 20433562,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 70,
+        "pss": 68749,
+        "heap": {
+          "domNodes": 6,
+          "collections": 31,
+          "textBytes": 4579560,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 19642762,
+          "totalSize": 19922362,
+          "peakSize": 20935232,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 80,
+        "pss": 68861,
+        "heap": {
+          "domNodes": 6,
+          "collections": 36,
+          "textBytes": 3543186,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 18806580,
+          "totalSize": 19087020,
+          "peakSize": 21608516,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 90,
+        "pss": 68965,
+        "heap": {
+          "domNodes": 6,
+          "collections": 40,
+          "textBytes": 4613254,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 20077224,
+          "totalSize": 20357184,
+          "peakSize": 22124798,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 100,
+        "pss": 71137,
+        "heap": {
+          "domNodes": 6,
+          "collections": 44,
+          "textBytes": 5674860,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 21339086,
+          "totalSize": 21618686,
+          "peakSize": 22632418,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 110,
+        "pss": 71293,
+        "heap": {
+          "domNodes": 6,
+          "collections": 49,
+          "textBytes": 4652174,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 20516272,
+          "totalSize": 20796712,
+          "peakSize": 23318208,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 120,
+        "pss": 71377,
+        "heap": {
+          "domNodes": 6,
+          "collections": 53,
+          "textBytes": 5705472,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 21770402,
+          "totalSize": 22050362,
+          "peakSize": 23817954,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 130,
+        "pss": 71497,
+        "heap": {
+          "domNodes": 6,
+          "collections": 57,
+          "textBytes": 6758892,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 23026190,
+          "totalSize": 23305790,
+          "peakSize": 24319514,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 140,
+        "pss": 71665,
+        "heap": {
+          "domNodes": 6,
+          "collections": 62,
+          "textBytes": 5715122,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 22183764,
+          "totalSize": 22464204,
+          "peakSize": 24985686,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 150,
+        "pss": 71781,
+        "heap": {
+          "domNodes": 6,
+          "collections": 66,
+          "textBytes": 6768348,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 23438846,
+          "totalSize": 23718806,
+          "peakSize": 25486190,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 160,
+        "pss": 73969,
+        "heap": {
+          "domNodes": 6,
+          "collections": 70,
+          "textBytes": 7821530,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 24692412,
+          "totalSize": 24972012,
+          "peakSize": 25985908,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 170,
+        "pss": 76213,
+        "heap": {
+          "domNodes": 6,
+          "collections": 75,
+          "textBytes": 6803518,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 23874528,
+          "totalSize": 24154968,
+          "peakSize": 26659290,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 180,
+        "pss": 76345,
+        "heap": {
+          "domNodes": 6,
+          "collections": 79,
+          "textBytes": 7874098,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 25146836,
+          "totalSize": 25426796,
+          "peakSize": 27193916,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 190,
+        "pss": 76469,
+        "heap": {
+          "domNodes": 6,
+          "collections": 83,
+          "textBytes": 8927776,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 26404674,
+          "totalSize": 26684274,
+          "peakSize": 27697070,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 200,
+        "pss": 76649,
+        "heap": {
+          "domNodes": 6,
+          "collections": 88,
+          "textBytes": 7888380,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 25567454,
+          "totalSize": 25847894,
+          "peakSize": 28369376,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 210,
+        "pss": 76757,
+        "heap": {
+          "domNodes": 6,
+          "collections": 92,
+          "textBytes": 8941568,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 26821346,
+          "totalSize": 27101306,
+          "peakSize": 28868836,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 220,
+        "pss": 78921,
+        "heap": {
+          "domNodes": 6,
+          "collections": 96,
+          "textBytes": 9994836,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 28075702,
+          "totalSize": 28355302,
+          "peakSize": 29368956,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 230,
+        "pss": 79113,
+        "heap": {
+          "domNodes": 6,
+          "collections": 101,
+          "textBytes": 8951228,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 27232990,
+          "totalSize": 27513430,
+          "peakSize": 30034912,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 240,
+        "pss": 79233,
+        "heap": {
+          "domNodes": 6,
+          "collections": 105,
+          "textBytes": 10013198,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 28496496,
+          "totalSize": 28776456,
+          "peakSize": 30535156,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 250,
+        "pss": 79291,
+        "heap": {
+          "domNodes": 6,
+          "collections": 109,
+          "textBytes": 11075092,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 29759094,
+          "totalSize": 30038694,
+          "peakSize": 31052498,
+          "initialSize": 14807720
+        }
+      },
+      {
+        "batch": 260,
+        "pss": 79487,
+        "heap": {
+          "domNodes": 6,
+          "collections": 114,
+          "textBytes": 10160198,
+          "bufferBytes": 2,
+          "imageBytes": 5376000,
+          "cssImageSlots": 21,
+          "activeCSSImages": 20,
+          "usedSize": 29045864,
+          "totalSize": 29326304,
+          "peakSize": 31848434,
+          "initialSize": 14807720
+        }
+      }
+    ]
+  },
+  "bytesOnDisk": {
+    "715000b": {
+      "files": 10035990,
+      "externalLibraries": 72473480
+    },
+    "chromium-159.0.8154.6": {
+      "files": 293841839,
+      "externalLibraries": 19146688
+    }
+  },
+  "notes": "Natural samples use 120 batches with no explicit collection. The 5165198 and 65b7a4a engines and matching assets were run with the same native host executable. The release repeat uses the rebuilt 715000b host. The 260-batch diagnostic runs force collection after reading PSS and before reading heap counters. Heap counts cover logical engine storage, not resident memory."
+}

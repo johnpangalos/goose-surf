@@ -35,3 +35,18 @@ versions, test results, reviewer and outstanding findings. An independent
 reviewer must confirm the isolation boundary before this policy can
 change. The local compatibility results and resource checks alone cannot
 establish that boundary.
+
+## Local evidence for independent review
+
+The candidate engine and host come from
+[`715000b`](https://github.com/mewhhaha/goose-surf/commit/715000b94fe83804ddb0e8c89dd8be15bc0a05b0).
+The platform was x86-64 Linux 7.3.8-1-cachyos with GooseW 2026.6-1,
+Clang 23.1.5, libsoup 3.8.1, json-c 0.19, libcrypto 4.1.1, ICU 78.3
+and Fontconfig 2.18.4.
+
+The [process checks](../test/process-budgets.py) exercised per-page RSS,
+elapsed time, CPU time, combined RSS, replacement of a stopped page and
+refusal to start without Landlock. All passed. The [compatibility
+results](../ROADMAP.md#image-replacement-css-and-animation-at-715000b)
+cover trusted local fixtures. No independent reviewer has signed off.
+External destinations and untrusted pages remain outside the release.

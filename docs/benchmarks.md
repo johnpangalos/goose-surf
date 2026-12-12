@@ -110,6 +110,23 @@ The [60-batch results](layer-measurements.json) use `BATCHES=60`.
 The last Kitesurf stage failed pixel verification. The results omit its
 memory samples. See also the [earlier measurements](roadmap-measurements.json).
 
+To isolate image replacement, use the same release’s web assets and
+engine. The diagnostic run samples PSS first, then forces collection
+and records the engine’s logical storage in bytes. For comparing memory
+growth across browsers use the first two commands without forced collection.
+
+```sh
+STAGE=pixels BATCHES=120 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose resources
+STAGE=pixels BATCHES=120 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium resources
+STAGE=pixels BATCHES=260 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose resources
+```
+
+[Image replacement measurements](image-lifetime.json) include the initial
+and final builds and intermediate heap samples. Set `STAGE` to any one
+stage in the selected `churn` or `resources` workload. `HEAP_STATS=1`
+requires the Goose target. Pass `BASE_ASSETS` with `BASE_ENGINE` to
+`node test/retained.mjs` when comparing revisions with different bindings.
+
 ## Removing same-origin frames
 
 The Linux runner adds six hidden iframes at a time from a loopback HTTP
@@ -126,7 +143,7 @@ CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium fr
 ## Chart data
 
 [The current measurements](current-measurements.json) include seven runs
-for each chart at `b9b9bba` with Chromium headless shell 159.0.8154.6 and the
+for each chart at `715000b` with Chromium headless shell 159.0.8154.6 and the
 pinned Kitesurf container. The benchmark rotates which browser goes first
 and measures page work after startup. CPU load varied during the run.
 [Earlier measurements](measurements.json) include the `6e18bab` builds
