@@ -2273,7 +2273,20 @@ fn out_base64(es: Es&, b: const u8[:]) {
         i += 3;
     }
 }
-recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
+// The selection reports viewport coordinates. Convert to the same device
+// space and ancestor clip as the editable box, even for cropped captures.
+fn paint_caret(es: Es&, caret: Val) {
+    if caret.k != VK_OBJ || es.objs[caret.r].el_len != 5 { return; }
+    let n = node_of(es, el_get(es, caret.r, 0));
+    if n < 0 || es.nodes[n].box < 0 { return; }
+    let x = dev_x(es, el_get(es, caret.r, 1).n + es.doc_sx);
+    let y = dev_y(es, el_get(es, caret.r, 2).n + es.doc_sy);
+    let h = el_get(es, caret.r, 3).n * es.p_s;
+    let color = el_get(es, caret.r, 4).n as! i64;
+    set_clip(es, es.boxes[es.nodes[n].box].clip);
+    fill_rect(es, x, y, x + max(1.0, es.p_s), y + h, color, 1.0);
+}
+recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     layout_update(es);
     let fmt = param_str(es, p, "format");
     let jpeg = fmt >= 0 && str_eq_ascii(es, fmt, "jpeg");
@@ -2299,11 +2312,11 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
     if es.clear_back && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
-        paint(es, x, y, s, pw as! i64, ph as! i64);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret);
         es.itmp.clear();
         es.itmp.append(es.fb[..]);
         es.under = 255;
-        paint(es, x, y, s, pw as! i64, ph as! i64);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret);
         for i in es.pw * es.ph {
             let a = max(0, min(255, 255 - (es.fb[i * 3 + 1] as i64) + (es.itmp[i * 3 + 1] as i64)));
             es.fa.push(a as! u8);
@@ -2314,7 +2327,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
             }
         }
         es.itmp.clear();
-    } else { paint(es, x, y, s, pw as! i64, ph as! i64); }
+    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); }
     var bytes: u8[>..] = [];
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); bytes.append(es.zout[..]); }
     else if webp {

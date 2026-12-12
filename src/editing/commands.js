@@ -45,6 +45,7 @@ function previousNode(node) {
     return null;
 }
 
+// A null stop means the traversal continues through the end of the tree.
 function nextNodeDescendants(node) {
     while (node && !node.nextSibling) {
         node = node.parentNode;
@@ -363,7 +364,7 @@ function getContainedNodes(range, condition) {
     }
 
     var nodeList = [];
-    while (isBefore(node, stop)) {
+    while (node && (!stop || isBefore(node, stop))) {
         if (isContained(node, range)
         && condition(node)) {
             nodeList.push(node);
@@ -406,7 +407,7 @@ function getAllContainedNodes(range, condition) {
     }
 
     var nodeList = [];
-    while (isBefore(node, stop)) {
+    while (node && (!stop || isBefore(node, stop))) {
         if (isContained(node, range)
         && condition(node)) {
             nodeList.push(node);
@@ -1798,7 +1799,7 @@ function getEffectivelyContainedNodes(range, condition) {
     var stop = nextNodeDescendants(range.endContainer);
 
     var nodeList = [];
-    while (isBefore(node, stop)) {
+    while (node && (!stop || isBefore(node, stop))) {
         if (isEffectivelyContained(node, range)
         && condition(node)) {
             nodeList.push(node);
@@ -1822,7 +1823,7 @@ function getAllEffectivelyContainedNodes(range, condition) {
     var stop = nextNodeDescendants(range.endContainer);
 
     var nodeList = [];
-    while (isBefore(node, stop)) {
+    while (node && (!stop || isBefore(node, stop))) {
         if (isEffectivelyContained(node, range)
         && condition(node)) {
             nodeList.push(node);

@@ -708,7 +708,7 @@ const selected = (s, r, back, ends) => {
   if (was === null && r === null) return;
   selectionMoved();
 };
-const selectionMoved = () => { if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0); } };
+const selectionMoved = () => { K.caretSince = K.now(); if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0); } };
 // Have what's selected painted as that.
 let shown = false;
 const showSelection = () => {

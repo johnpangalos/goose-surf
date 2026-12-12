@@ -83,6 +83,7 @@ K.focus = (n, o) => {
   }
   if (!n) return;
   $.focus(n, seen);
+  K.caretSince = K.now();
   if (isRadio(n)) radioFocusHistory.set(n, ++radioFocusSerial);
   if (K.inFrame || K.frameCount()) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
@@ -311,6 +312,21 @@ const editRich = (host, act, inputType, data) => {
   if (!r || !$.contains(host, r.startContainer)) { r = new Range(); r.selectNodeContents(host); r.collapse(false); selected(theSelection, r); }
   act(r);
   fire(host, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
+};
+// Take one sample for the whole capture, including transparent backgrounds.
+// The client can hide the caret through the ordinary CSS cascade.
+K.captureCaret = () => {
+  const host = $.focus(), r = selRange0();
+  if (!host || !r || !r.collapsed || !richHost(host) || !$.contains(host, r.startContainer)) return;
+  const css = getComputedStyle(host);
+  if (css.visibility !== 'visible' || +css.opacity === 0) return;
+  if (css.caretAnimation !== 'manual' && (K.now() - K.caretSince) % 1000 >= 500) return;
+  const color = parseColor(css.caretColor, parseColor(css.color));
+  if (!color || !color[3]) return;
+  const rect = caretPlace(r.startContainer, r.startOffset);
+  if (!rect || !(rect[3] > 0)) return;
+  const [red, green, blue, alpha] = color;
+  return [host, rect[0], rect[1], rect[3], ((red << 24) | (green << 16) | (blue << 8) | Math.round(255 * alpha)) >>> 0];
 };
 const insertRich = (r, text) => {
   r.deleteContents();

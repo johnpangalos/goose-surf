@@ -1115,7 +1115,15 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     if str_eq_ascii(es, m, "Page.getLayoutMetrics") { cdp_layout_metrics(es, id); return; }
-    if str_eq_ascii(es, m, "Page.captureScreenshot") { cdp_screenshot(es, id, p); return; }
+    if str_eq_ascii(es, m, "Page.captureScreenshot") {
+        var caret = v_undef();
+        if es.focus >= 0 {
+            let v, ok = hook0(es, "captureCaret");
+            if ok { caret = v; }
+        }
+        cdp_screenshot(es, id, p, caret);
+        return;
+    }
     if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }
     if str_eq_ascii(es, m, "Host.call") {
         let r, ok = hook1(es, "hostCall", p);
