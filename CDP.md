@@ -68,6 +68,16 @@ global object. Use the same execution context for compilation and execution.
 Named isolated worlds share one overlay per document in Goose. This test
 does not establish full isolation between worlds.
 
+## Runtime bindings
+
+A named binding follows its execution context across navigation. A binding
+registered by numeric context ID ends with that document. The session that
+registered a callback receives its events while Runtime is enabled. Removing
+a binding stops event delivery and leaves the function in the current page.
+The [context binding test](test/playwright-features.mjs) checks the callback
+IDs, navigation and removal. Within a session, one registration per name is
+supported. Named worlds still share the same isolated global overlay.
+
 ## Inspector behavior
 
 The [inspection check](test/playwright-features.mjs) compares child node

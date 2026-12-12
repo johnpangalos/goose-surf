@@ -589,6 +589,36 @@ T.fragments = async ({ page }) => {
   await page.goBack();
   assert.equal(page.url(), base + '/');
 };
+T.contextBinding = async ({page,context}) => {
+  const client = await context.newCDPSession(page);
+  const calls = [];
+  client.on('Runtime.bindingCalled',e => calls.push([e.name,e.payload,e.executionContextId]));
+  await client.send('Runtime.enable');
+  const worldName = 'reader';
+  const world = async () => {
+    const {frameTree} = await client.send('Page.getFrameTree');
+    return (await client.send('Page.createIsolatedWorld',{frameId:frameTree.frame.id,worldName})).executionContextId;
+  };
+  const evaluate = async (contextId,expression) => {
+    const {result,exceptionDetails} = await client.send('Runtime.evaluate',{contextId,expression});
+    assert.equal(exceptionDetails,undefined);
+    return result.value;
+  };
+  const before = await world();
+  await client.send('Runtime.addBinding',{name:'reportLabel',executionContextName:worldName});
+  await client.send('Runtime.addBinding',{name:'onceOnly',executionContextId:before});
+  assert.equal(await page.evaluate(() => typeof window.reportLabel),'undefined');
+  await evaluate(before,'reportLabel("start"); onceOnly("once")');
+  await page.goto(base + '/two');
+  const after = await world();
+  assert.notEqual(after,before);
+  assert.equal(await page.evaluate(() => typeof window.reportLabel),'undefined');
+  assert.equal(await evaluate(after,'reportLabel(document.title); typeof onceOnly'),'undefined');
+  await client.send('Runtime.removeBinding',{name:'reportLabel'});
+  await evaluate(after,'reportLabel("ignored")');
+  assert.deepEqual(calls,[['reportLabel','start',before],['onceOnly','once',before],['reportLabel','Two',after]]);
+  await client.detach();
+};
 T.compiledScripts = async ({page, context}) => {
   const client = await context.newCDPSession(page);
   const other = await context.newCDPSession(page);

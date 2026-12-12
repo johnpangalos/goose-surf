@@ -87,7 +87,7 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     }
     out(es, "{\"committed\":true}\n");
     let b = param(es, msg, "bindings");
-    if b.k == VK_OBJ { for i in es.objs[b.r].el_len { add_binding(es, el_get(es, b.r, i).r); } }
+    if b.k == VK_OBJ { for i in es.objs[b.r].el_len { add_binding(es, el_get(es, b.r, i)); } }
     es.world = r * 2;
     run_list(es, param(es, msg, "scripts"));
     es.world = r * 2 + 1;

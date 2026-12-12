@@ -218,7 +218,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_open(es, "Runtime.bindingCalled");
             out(es, "{\"name\":"); out_q(es, es.objs[f].b);
             out(es, ",\"payload\":"); out_q(es, web_str(es, a0));
-            out(es, ",\"executionContextId\":"); out_int(es, es.realms[realm_now(es)].ctx); out(es, "}");
+            out(es, ",\"executionContextId\":"); out_int(es, es.objs[f].pv.r); out(es, "}");
             event_close(es);
             return v_undef(), true;
         },
@@ -1079,7 +1079,7 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         reply_empty(es, id);
         return;
     }
-    if str_eq_ascii(es, m, "Runtime.addBinding") { add_binding(es, param_str(es, p, "name")); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Runtime.addBinding") { add_binding(es, p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Runtime.awaitPromise") {
         let s = param_str(es, p, "promiseObjectId");
         let o = plain_obj(es);
@@ -1174,12 +1174,23 @@ fn str_ends_ascii(es: const Es&, s: i64, p: const u8[:]) -> bool {
     for c, i in p { if es.units[st.start + st.len - p.len + i] as i64 != c as i64 { return false; } }
     return true;
 }
-fn add_binding(es: Es&, name: i64) {
+recursive fn add_binding(es: Es&, binding: Val) {
+    // Older pipe clients send only a name. CDP can request a particular
+    // isolated context, which must own the binding and receive its events.
+    var name = binding.r;
+    var offset: i64 = 0;
+    if binding.k != VK_STR {
+        name = param_str(es, binding, "name");
+        offset = param_num(es, binding, "world", 0.0) as! i64;
+    }
     if name < 0 { return; }
     let k = intern(es, name);
     let f = make_native_anon(es, 1499, 1);
     es.objs[f].b = k;
-    put_prop(es, es.realms[es.realm].global, k, v_obj(f), PF_DEFAULT);
+    let r = es.realms[es.realm];
+    es.objs[f].pv.r = r.ctx + offset;
+    let target = if offset > 0 { r.alone } else { r.global };
+    put_prop(es, target, k, v_obj(f), PF_DEFAULT);
 }
 recursive fn set_viewport(es: Es&, p: Val) {
     let w = param_num(es, p, "width", 0.0);

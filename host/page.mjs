@@ -32,7 +32,7 @@ export class Page {
   #scripts = new Map();
   #nextScript = 1;
   #compiled = new Map(); // Runtime session -> one-shot scripts
-  #bindings = new Set();
+  #bindings = new Map(); // session -> name -> registration
   #media = {};
   #grab = null; // the frame the mouse button went down in
   #dialog = null;
@@ -64,7 +64,16 @@ export class Page {
 
   // Sends an event to the sessions that enabled `domain` ('' for all).
   emit(domain, method, params) {
-    for (const [id, domains] of this.sessions) if (!domain || domains.has(domain)) this.browser.send({ method, params, sessionId: id });
+    for (const [id, domains] of this.sessions) {
+      if (domain && !domains.has(domain)) continue;
+      if (method === 'Runtime.bindingCalled') {
+        const binding = this.#bindings.get(id)?.get(params.name);
+        if (!binding) continue;
+        const expected = binding.contextId ?? (this.#frameOf(params).base + binding.world);
+        if (params.executionContextId !== expected) continue;
+      }
+      this.browser.send({ method, params, sessionId:id });
+    }
   }
   infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
   cookiesChanged(from) { for (const f of this.main.tree()) if (f !== from && !f.opaque && /^https?:/.test(f.site)) f.engine?.fetched(-1, { cookies: this.context.cookies.forScript(f.site) }); }
@@ -91,7 +100,11 @@ export class Page {
   // What every new document of the page starts with.
   documentSetup() {
     const scripts = [...this.#scripts.values()];
-    return { media: this.#media, bindings: [...this.#bindings], scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+    const bindings = [];
+    for (const entries of this.#bindings.values()) for (const binding of entries.values()) {
+      if (binding.contextId === undefined) bindings.push(binding);
+    }
+    return { media: this.#media, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
   }
   announceContexts(frame) {
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
@@ -273,7 +286,7 @@ export class Page {
       this.#tools.clear();
     }
   }
-  detached(sessionId) { this.#ignoreInput.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -403,8 +416,28 @@ export class Page {
         return { identifier: id };
       }
       case 'Page.removeScriptToEvaluateOnNewDocument': this.#scripts.delete(p.identifier); return {};
-      case 'Runtime.addBinding': this.#bindings.add(p.name); for (const f of this.main.tree()) if (f.base) await f.call(method, p); return {};
-      case 'Runtime.removeBinding': this.#bindings.delete(p.name); return {};
+      case 'Runtime.addBinding': {
+        if (p.executionContextId !== undefined && p.executionContextName !== undefined)
+          throw new Error('Specify either executionContextId or executionContextName');
+        let entries = this.#bindings.get(sessionId);
+        if (!entries) this.#bindings.set(sessionId,entries = new Map());
+        if (p.executionContextId !== undefined) {
+          const frame = this.#frameOf(p);
+          const world = p.executionContextId - frame.base;
+          if (!frame.base || world < 0 || world > this.#worlds.length) throw new Error('Cannot find context with specified id');
+          entries.set(p.name,{name:p.name,world,contextId:p.executionContextId});
+          await frame.call(method,{name:p.name,world});
+          return {};
+        }
+        // Context IDs change on navigation. Store the name's offset so the
+        // engine can install the binding before document scripts execute.
+        const world = p.executionContextName ? this.#world(this.main,p.executionContextName)-this.main.base : 0;
+        const binding = {name:p.name,world};
+        entries.set(p.name,binding);
+        for (const f of this.main.tree()) if (f.base) await f.call(method,binding);
+        return {};
+      }
+      case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
       case 'Runtime.runIfWaitingForDebugger': return {};
       case 'Runtime.compileScript': {
         const scripts = this.#compiled.get(sessionId);

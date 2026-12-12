@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 71 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 72 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, symmetric JSON Web Keys, localized display names, numbers, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -26,8 +26,12 @@ the verified boundary.
 With the Node adapter and compiled script support, the Playwright
 `elementhandle`, `queryselector` and `page-screenshot` selection at `3989f2e`
 passed all 195 tests, including all 120 upstream passes. The Puppeteer
-selection with multi-touch had 382 passes, 14 failures and 26 skips,
-including 346 of 348 upstream passes. These are client subsets.
+selection with multi-touch and scoped bindings had 384 passes, 12 failures and 26 skips,
+including 346 of 348 upstream passes. The two misses involve a circular
+object and a shadow root attached after the wait starts. Two other suites
+requested a separate Chrome executable that was missing. All 36 non-skipped
+query-handler tests passed, including ARIA selectors by role and name.
+These are client subsets.
 The [DOM and CSS checks](test/playwright-features.mjs) cover node
 inspection, child events, hit testing and style changes on both hosts.
 A command with a handler may still lack options or events.
