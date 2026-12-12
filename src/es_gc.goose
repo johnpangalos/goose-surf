@@ -43,7 +43,8 @@ fn gc_keep_text(es: Es&, id: i64) {
     if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
 }
 fn gc_text(es: Es&) {
-    if es.gc_text_size == 0 { return; }
+    let share = !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
+    if es.gc_text_size == 0 && !share { return; }
     for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
@@ -64,6 +65,36 @@ fn gc_text(es: Es&) {
             gc_range(es, s.start, s.start + s.len, true);
             es.strs[id] = Str { start: 0, len: 0 };
             es.gc_text_free.push(id);
+        }
+    }
+    // URLs, CSS values and decoded response bodies can have the same
+    // immutable contents under different string IDs. Share storage only
+    // after comparing the entire range. Never merge IDs or atom chains.
+    if share {
+        es.gc_index.clear();
+        es.gc_index.resize(8192, -1);
+        for id in es.strs.len {
+            let s = es.strs[id];
+            if s.len < 512 { continue; }
+            let slot = (str_hash(es, id) & 8191) as! i64;
+            let prev = es.gc_index[slot];
+            if prev >= 0 {
+                let t = es.strs[prev];
+                if t.start == s.start && t.len == s.len { continue; }
+                if t.len == s.len && es.units[t.start..t.start+t.len] == es.units[s.start..s.start+s.len] {
+                    gc_range(es, s.start, s.start + s.len, true);
+                    es.strs[id].start = t.start;
+                    es.strs[id].room = -1;
+                    continue;
+                }
+            }
+            es.gc_index[slot] = id;
+        }
+        // Unfilled capacity belongs to no string. Surviving slices below
+        // protect their ranges even when they overlap a discarded copy.
+        for r in es.rooms {
+            gc_range(es, r.lo0, r.lo, true);
+            gc_range(es, r.hi, r.hi0, true);
         }
     }
     for id in es.strs.len {
@@ -101,6 +132,7 @@ fn gc_text(es: Es&) {
         es.rooms.resize(0);
         es.units.resize(n);
     }
+    if share { es.gc_units_at = es.units.len; }
     // The host can hold a response across collections and evict it later.
     // Revisit its large strings on the next text collection. Page strings
     // and short strings shared with native caches are still promoted.
@@ -712,7 +744,8 @@ fn gc_dom(es: Es&) {
 }
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
-    let within = es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next &&
+    let within = es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+        es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
     // The initial DOM is usually live. Allow one further burst before

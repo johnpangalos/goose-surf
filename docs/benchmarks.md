@@ -90,9 +90,15 @@ to measure bitmap, image and WebAssembly instance churn. Set
 for comparison with another revision. Use the same host executable.
 For the reference run, set `CHROMIUM` and pass `chromium resources`.
 
-Each stage navigates to a fresh document and runs 30 batches of six
-objects. Set `BATCHES` to change the run length. A pixel readback or a
-byte check on the first object tests that it survives. Read PSS in KiB
+Each stage navigates to a fresh document and runs 30 batches by
+default. Set `BATCHES` to change the run length. Bitmaps, images and
+isolated instances use six objects per batch. Imported memory, shared
+memory, imported functions and CSS backgrounds use four. A pixel readback
+or a byte check on the first object tests that it survives. The background
+stages replace four URLs, force layout after each change and check the
+last image on screen. The first varies the fragment. The second also
+paints a unique 2 × 2 corner before encoding each PNG. Allow up to five
+captures for asynchronous decodes. Read PSS in KiB
 at the first batch and every tenth batch. Compare growth within a stage.
 A browser can keep its previous process or replace it during navigation.
 See [raw data and versions](roadmap-measurements.json).

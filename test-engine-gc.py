@@ -182,6 +182,12 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         node.textContent = '反'.repeat(3072);
         const data = 'αβ'.repeat(10000);
         const keep = [data.slice(17, 66), data.slice(-48)];
+        // Identical independently constructed ranges with live slices,
+        // followed by appends on opposite sides after compaction.
+        const first = 'π'.repeat(10000) + 'ab';
+        const second = 'π'.repeat(10000) + 'ab';
+        const edge = second.slice(-4);
+        window.afterShare = () => [(first+'cd').slice(-5), ('xy'+second).slice(0,4), edge, first === second];
         const it = 'Ω'.repeat(10000)[Symbol.iterator]();
         window.kept = () => [node.textContent.length, node.textContent[512],
                              keep[0], keep[1], it.next().value];
@@ -201,6 +207,9 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     kept = exchange(page, t='cdp', id=200, method='Runtime.evaluate',
                     params={'expression':'kept()', 'returnByValue':True})
     assert kept['value'] == [3072, '反', 'βα'*24+'β', 'αβ'*24, 'Ω'], kept
+    shared = exchange(page, t='cdp', id=201, method='Runtime.evaluate',
+                      params={'expression':'afterShare()', 'returnByValue':True})
+    assert shared['value'] == ['πabcd','xyππ','ππab',True], shared
     print('21.6 million temporary UTF-16 units, RSS (KiB) every ten batches', text_rss)
     if len(sys.argv) == 1:
         assert max(text_rss) - min(text_rss) < 8 * 1024, 'temporary text kept growing'

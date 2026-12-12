@@ -905,7 +905,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             es.cssi[i].how = 2;
             es.cssi[i].img = img;
             let doc = es.cssi[i].doc;
-            var bytes = es.imgs[img].room * 4;
+            var bytes = es.imgs[img].room;
             let previous = es.css_decode_bytes.get(doc);
             if previous { bytes += previous; }
             es.css_decode_bytes.insert(doc, bytes);

@@ -322,9 +322,9 @@ async function measureChurn({kind, context, pid}) {
   const batches = Number(env.BATCHES ?? 30);
   assert(Number.isSafeInteger(batches) && batches > 0);
   try {
-    const stages = workload === 'resources' ? ['bitmap', 'image', 'instance', 'import', 'shared', 'callback', 'background'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
+    const stages = workload === 'resources' ? ['bitmap', 'image', 'instance', 'import', 'shared', 'callback', 'background', 'pixels'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
     for (const stage of stages) {
-      if (stage === 'background') await page.setViewportSize({width:320,height:200});
+      if (stage === 'background' || stage === 'pixels') await page.setViewportSize({width:320,height:200});
       await page.goto('data:text/html,<main></main>');
       if (workload === 'resources') {
         const ready = await page.evaluate(async stage => {
@@ -341,7 +341,7 @@ async function measureChurn({kind, context, pid}) {
             const ctx = window.testContext = c.getContext('2d');
             ctx.fillStyle = '#13579b'; ctx.fillRect(0,0,320,200);
             window.imageURL = c.toDataURL();
-            if (stage === 'background') {
+            if (stage === 'background' || stage === 'pixels') {
               window.tile = document.querySelector('main');
               tile.style.cssText = 'width:320px;height:200px';
             }
@@ -357,8 +357,14 @@ async function measureChurn({kind, context, pid}) {
       const data = [];
       for (let i=0; i<batches; ++i) {
         const result = workload === 'resources' ? await page.evaluate(async ([stage,i]) => {
-          if (stage === 'background') {
+          if (stage === 'background' || stage === 'pixels') {
             for (let j=0; j<4; j++) {
+              if (stage === 'pixels') {
+                const index = 4*i+j;
+                testContext.fillStyle = 'rgb('+(index%256)+','+((index>>8)%256)+',42)';
+                testContext.fillRect(0,0,2,2);
+                window.imageURL = testContext.canvas.toDataURL();
+              }
               tile.style.backgroundImage = 'url("' + imageURL + '#' + (4*i+j) + '")';
               if (tile.offsetWidth !== 320) return false;
             }
@@ -446,9 +452,19 @@ async function measureChurn({kind, context, pid}) {
         }, [stage,i]);
         if (result === 'unavailable') break;
         assert.equal(result,true,stage);
-        if (stage === 'background') {
-          const rgb = colors(await page.screenshot(),320,200);
-          assert.equal(rgb.readUIntBE(3*(320*32+32),3), 0x13579b);
+        if (stage === 'background' || stage === 'pixels') {
+          // Screenshot requests can race asynchronous image decoding.
+          const index = 4*i+3, expected = ((index%256)<<16) + (index&0xff00) + 42;
+          let center, corner;
+          for (let attempt=0; attempt<5; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve,25));
+            const rgb = colors(await page.screenshot(),320,200);
+            center = rgb.readUIntBE(3*(320*32+32),3);
+            corner = rgb.readUIntBE(3*(320*8+8),3);
+            if (center === 0x13579b && (stage !== 'pixels' || corner === expected)) break;
+          }
+          assert.equal(center,0x13579b);
+          if (stage === 'pixels') assert.equal(corner,expected);
         }
         if (!i || (i+1)%10 === 0 || i+1 === batches) {
           const pss = treeKiB(pid);

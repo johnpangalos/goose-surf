@@ -509,6 +509,7 @@ root struct Es {
     gc_nodes: bool[>..] = [], gc_tree: i64[>..] = [], gc_pixel_next: i64 = 0,
     gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
+    gc_units_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
