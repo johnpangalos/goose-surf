@@ -36,6 +36,47 @@ const PerformanceResourceTiming = entryClass('PerformanceResourceTiming', ['init
 const PerformanceNavigationTiming = entryClass('PerformanceNavigationTiming', ['unloadEventStart', 'unloadEventEnd', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'type', 'redirectCount'], PerformanceResourceTiming);
 
 let perfLog = [];
+// The broker delivers a complete resource, or headers and streamed chunks.
+// Publish once at completion, before a link's load event. Transport phases
+// that the broker cannot measure remain zero.
+let resourceLimit = 250, resourceCount = 0, overflowPending = false;
+const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhttprequest'],
+  ['font','css'],['script','script'],['fetch','fetch']]);
+K.timeResource = (kind, name, done) => {
+  if (!initiators.has(kind) || !/^https?:/i.test(name)) return done;
+  const startTime = K.now(), initiatorType = initiators.get(kind);
+  let responseStart = 0, responseStatus = 0, decodedBodySize = 0, local = false;
+  return r => {
+    if (r.status !== undefined) {
+      responseStart = Math.max(startTime,K.now());
+      const origin = pageOrigin();
+      local = !r.opaque && !r.redirected && origin !== 'null' && name.startsWith(origin + '/');
+      if (local) {
+        responseStatus = r.status;
+        decodedBodySize = r.decodedLength || 0;
+      }
+    }
+    if (local && r.chunk) decodedBodySize += r.chunk.length;
+    if (r.more === undefined && !r.error) {
+      const responseEnd = Math.max(startTime,responseStart,K.now());
+      const full = resourceCount >= resourceLimit;
+      if (!full) resourceCount++;
+      else if (!overflowPending) {
+        overflowPending = true;
+        setTimeout(() => { overflowPending = false; fireSimple(G.performance,'resourcetimingbufferfull'); },0);
+      }
+      if (!full || perfObservers.size) K.entry('PerformanceResourceTiming', {
+        name, entryType:'resource', initiatorType, startTime, duration:responseEnd-startTime,
+        fetchStart:startTime, responseStart:local ? responseStart : 0, responseEnd,
+        responseStatus, decodedBodySize, deliveryType:'', nextHopProtocol:'', serverTiming:[],
+        renderBlockingStatus:'non-blocking', transferSize:0, encodedBodySize:0, requestStart:0,
+        workerStart:0, redirectStart:0, redirectEnd:0, domainLookupStart:0, domainLookupEnd:0,
+        connectStart:0, connectEnd:0, secureConnectionStart:0,
+      },full);
+    }
+    done(r);
+  };
+};
 const perfObservers = new Set();
 const byStart = l => l.map((e, i) => [e, i]).sort((a, b) => a[0].startTime - b[0].startTime || a[1] - b[1]).map(x => x[0]);
 let tellingDue = false;
@@ -52,7 +93,7 @@ const tellObservers = () => {
 };
 const tellSoon = () => { if (!tellingDue) { tellingDue = true; setTimeout(tellObservers, 0); } };
 K.entry = (cls, fields, hidden) => {
-  const e = cls === 'mark' ? fields : madeEntry(G[cls], fields);
+  const e = cls === 'mark' ? fields : madeEntry(cls === 'PerformanceResourceTiming' ? PerformanceResourceTiming : G[cls], fields);
   if (!hidden) perfLog.push(e);
   for (const o of perfObservers) if (o._types.has(e.entryType)) { o._q.push(e); tellSoon(); }
   return e;
@@ -150,8 +191,11 @@ class Performance extends EventTarget {
   }
   clearMarks(name = undefined) { perfLog = perfLog.filter(e => e.entryType !== 'mark' || (name !== undefined && e.name !== str(name))); }
   clearMeasures(name = undefined) { perfLog = perfLog.filter(e => e.entryType !== 'measure' || (name !== undefined && e.name !== str(name))); }
-  clearResourceTimings() { perfLog = perfLog.filter(e => e.entryType !== 'resource'); }
-  setResourceTimingBufferSize() {}
+  clearResourceTimings() { resourceCount = 0; perfLog = perfLog.filter(e => e.entryType !== 'resource'); }
+  setResourceTimingBufferSize(size) {
+    need(1, arguments, "'setResourceTimingBufferSize' on 'Performance'");
+    resourceLimit = toULong(size);
+  }
   getEntries() { return allEntries(); }
   getEntriesByType(type) { need(1, arguments, "'getEntriesByType' on 'Performance'"); return picked(allEntries(), undefined, str(type)); }
   getEntriesByName(name, type = undefined) { need(1, arguments, "'getEntriesByName' on 'Performance'"); return picked(allEntries(), str(name), type === undefined ? type : str(type)); }

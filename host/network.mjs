@@ -356,7 +356,7 @@ export class PageNetwork {
     const r = await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
     if (r.error) return { error: r.error };
     if (o.stream) return { end: true };
-    const out = { status: r.status, statusText: r.statusText, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
+    const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
     if (o.kind === 'image') [out.width, out.height] = imageSize(r.bytes, r.mime);
     out.body = o.kind === 'fetch' || o.kind === 'xhr' || o.kind === 'image' || o.kind === 'font' ? r.bytes.toString('latin1') : textOf(r.bytes, { type: r.type, kind: o.kind, label: o.charset, fallback: frame.charset });

@@ -94,6 +94,7 @@ const server = createServer(async (q, r) => {
   if (pathname === '/m.js') return send('text/javascript', `import { x } from './n.js'; export const hi = s => 'hello ' + s + x;`);
   if (pathname === '/n.js') return send('text/javascript', `export const x = '!'; export default 5;`);
   if (MODULES[pathname] !== undefined) return send(pathname.endsWith('.json') ? 'application/json' : 'text/javascript', MODULES[pathname]);
+  if (pathname === '/timed.css') return send('text/css','body{color:navy}');
   if (pathname === '/404') return send('text/html', 'nope', 404);
   if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
   send('text/plain', 'missing', 404);
@@ -1439,6 +1440,34 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.resourceTiming = async ({page}) => {
+  await page.goto(base+'/two');
+  const actual = await page.evaluate(async () => {
+    performance.clearResourceTimings();
+    const seen = [];
+    const capture = entries => seen.push(...entries.filter(e => e.name.includes('timed.css')));
+    const observer = new PerformanceObserver(list => capture(list.getEntries()));
+    observer.observe({type:'resource'});
+    const before = performance.now();
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '/timed.css?link';
+    await new Promise((resolve,reject) => {
+      sheet.onload = resolve; sheet.onerror = reject; document.head.append(sheet);
+    });
+    await (await fetch('/timed.css?fetch')).text();
+    capture(observer.takeRecords());
+    observer.disconnect();
+    const result = performance.getEntriesByType('resource').filter(e => e.name.includes('timed.css')).map(e =>
+      [e.initiatorType, e instanceof PerformanceResourceTiming, e.responseStatus, e.decodedBodySize,
+       e.startTime >= before && e.responseEnd >= e.startTime && e.duration >= 0,
+       performance.getEntriesByName(e.name)[0] === e, seen.includes(e)]);
+    performance.clearResourceTimings();
+    return [result,performance.getEntriesByName(sheet.href).length];
+  });
+  const length = 'body{color:navy}'.length;
+  assert.deepEqual(actual,[[['link',true,200,length,true,true,true],['fetch',true,200,length,true,true,true]],0]);
+};
 T.diagnosticReplay = async ({page,context}) => {
   await page.goto(base+'/');
   const log = async label => page.evaluate(async label => {

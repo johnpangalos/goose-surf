@@ -4,6 +4,9 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
+// A baseline engine must load the web bindings from its own revision.
+const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
+
 const changes = [
   '', "box.style.transform='rotate(63deg)'",
   "box.style.transform='rotate(90deg)'",
@@ -44,7 +47,7 @@ function series(engine, reference) {
       '(()=>{const box=document.querySelector("#box"),wrap=box.parentNode;'+change+';'+child+'})()'}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot', params:{format:'png'}});
   }
-  const lines=execFileSync(engine, ['out/assets'], {env:{}, input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+  const lines=execFileSync(engine, [assetsFor(engine)], {env:{}, input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
     timeout:15000,maxBuffer:6000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
   const images=[];
   for (const line of lines) {
@@ -89,7 +92,7 @@ function cards(engine, repaint) {
       'document.getAnimations().forEach((a,j)=>a.currentTime='+i*70+'+25*j)'}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot', params:{format:'png'}});
   }
-  const lines=execFileSync(engine,['out/assets'],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+  const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
     timeout:20000,maxBuffer:6000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
   const images=[];
   for(const line of lines){
