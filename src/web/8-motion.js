@@ -70,6 +70,153 @@ const mixColor = (a, b, p) => {
   const c = [0, 1, 2].map(i => Math.max(0, Math.min(255, Math.round((a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * p) / al))));
   return al >= 1 ? `rgb(${c.join(', ')})` : `rgba(${c.join(', ')}, ${round(al, 4)})`;
 };
+// Compile a transform segment once per keyframe pair. Compatible operations
+// retain full turns and percentage lengths. Only a mismatched suffix needs
+// matrix decomposition, which would otherwise lose the number of turns.
+const lerp = (a, b, p) => a + (b - a) * p;
+const transformOps = text => {
+  if (text === 'none') return [];
+  const ops = [];
+  let s = text.trim();
+  while (s) {
+    const m = /^([a-z0-9]+)\(([^()]*)\)\s*/i.exec(s);
+    if (!m) return null;
+    const name = lc(m[1]), args = m[2].split(',').map(a => a.trim());
+    s = s.slice(m[0].length);
+    const kind = /^(scale|translate)[xy]$/.test(name) ? name.slice(0, -1) : name === 'rotatez' ? 'rotate' : name;
+    if (kind === 'translate' || kind === 'scale') {
+      const rest = kind === 'scale' ? '1' : '0px';
+      if (name.endsWith('y')) args.unshift(rest);
+      if (args.length === 1) args.push(name === 'scale' ? args[0] : rest);
+    }
+    ops.push({ kind, args, text: m[0] });
+  }
+  return ops;
+};
+const transformValue = (kind, text) => {
+  if (text === undefined) return [kind === 'scale' || kind === 'scale3d' ? 1 : 0, ''];
+  const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i.exec(text);
+  if (!m) return null;
+  const n = +m[1], unit = lc(m[2]);
+  if (kind.startsWith('scale')) return [unit === '%' ? n / 100 : n, ''];
+  if (kind.startsWith('translate')) return unit in PX ? [n * PX[unit], 'px'] : [n, unit];
+  return unit in TURN ? [n * TURN[unit], 'deg'] : [n, unit];
+};
+const argumentPlan = (kind, a, b) => {
+  const x = transformValue(kind, a), y = transformValue(kind, b);
+  if (!x || !y) return null;
+  const u = x[0], v = y[0];
+  if (x[1] === y[1] || !u || !v) {
+    const unit = u ? x[1] : y[1] || x[1];
+    return p => round(lerp(u, v, p), 6) + unit;
+  }
+  if (!kind.startsWith('translate')) return null;
+  return p => `calc(${round(u * (1 - p), 6)}${x[1]} + ${round(v * p, 6)}${y[1]})`;
+};
+const decompose2D = ops => {
+  let parsed;
+  try { parsed = parseTransform(ops.map(op => op.text).join(' ')); } catch { return null; }
+  if (!parsed.is2D) return null;
+  const m = parsed.m, a = m[0], b = m[1], c = m[4], d = m[5], det = a * d - b * c;
+  if (!det) return null;
+  const sx = Math.hypot(a, b) * (det < 0 && a < d ? -1 : 1);
+  return { x:m[12], y:m[13], angle:Math.atan2(b / sx, a / sx), sx, sy:det / sx, skew:(a*c + b*d) / det };
+};
+const matrixPlan = (from, to) => {
+  const a = decompose2D(from), b = decompose2D(to);
+  if (!a || !b) return null;
+  if (a.sx * b.sx < 0 && a.sy * b.sy < 0) {
+    a.sx *= -1; a.sy *= -1;
+    a.angle += a.angle < 0 ? Math.PI : -Math.PI;
+  }
+  if (b.angle - a.angle > Math.PI) a.angle += 2 * Math.PI;
+  if (a.angle - b.angle > Math.PI) b.angle += 2 * Math.PI;
+  return p => {
+    const angle = lerp(a.angle, b.angle, p), c = Math.cos(angle), s = Math.sin(angle);
+    const x = lerp(a.sx, b.sx, p), y = lerp(a.sy, b.sy, p), k = lerp(a.skew, b.skew, p);
+    const matrix = [c*x, s*x, (c*k-s)*y, (s*k+c)*y, lerp(a.x,b.x,p), lerp(a.y,b.y,p)];
+    return 'matrix(' + matrix.map(n => round(n, 10)).join(', ') + ')';
+  };
+};
+// CSS perspective interpolates reciprocal distance. An absent perspective
+// has zero reciprocal distance, as does a nonpositive extrapolated value.
+const inverseDepth = op => {
+  if (!op || op.args[0] === 'none') return 0;
+  const v = transformValue('translate', op.args[0]);
+  return v && v[1] === 'px' ? 1 / Math.max(1, v[0]) : null;
+};
+const axisAngle = op => {
+  if (!op) return [0, 0, 1, 0];
+  const { kind, args } = op;
+  const v = transformValue(kind, args[args.length - 1]);
+  if (!v || (v[1] !== 'deg' && v[0])) return null;
+  let axis = kind === 'rotatex' ? [1,0,0] : kind === 'rotatey' ? [0,1,0] : [0,0,1];
+  if (kind === 'rotate3d') axis = args.slice(0, 3).map(Number);
+  const length = Math.hypot(...axis);
+  if (!length) return [0,0,1,0];
+  return [...axis.map(x => x / length), v[0]];
+};
+const rotationPlan = (left, right) => {
+  const a = axisAngle(left), b = axisAngle(right);
+  if (!a || !b) return null;
+  const dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  if (!a[3] || !b[3] || dot > 1 - 1e-12) {
+    const axis = (a[3] ? a : b).slice(0, 3).join(', ');
+    return p => `rotate3d(${axis}, ${lerp(a[3], b[3], p)}deg)`;
+  }
+  // Spherical interpolation along the shorter arc between orientations.
+  const quaternion = v => {
+    const half = v[3] * Math.PI / 360;
+    return [...v.slice(0, 3).map(x => x * Math.sin(half)), Math.cos(half)];
+  };
+  const x = quaternion(a), y = quaternion(b);
+  const cos = x.reduce((sum, n, i) => sum + n * y[i], 0);
+  const arc = Math.acos(Math.min(1, Math.abs(cos))), sin = Math.sin(arc);
+  return p => {
+    const u = sin ? Math.sin((1 - p) * arc) / sin : 1;
+    const v = sin ? Math.sin(p * arc) / sin * (cos < 0 ? -1 : 1) : 0;
+    const [i,j,k,w] = x.map((n, idx) => u * n + v * y[idx]);
+    const length = Math.hypot(i, j, k);
+    if (length < 1e-12) return 'rotate(0deg)';
+    return `rotate3d(${i/length}, ${j/length}, ${k/length}, ${2 * Math.atan2(length, w)}rad)`;
+  };
+};
+const transformPlan = (from, to) => {
+  const a = transformOps(from), b = transformOps(to);
+  if (!a || !b) return null;
+  const parts = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const left = a[i], right = b[i], { kind, args } = left || right;
+    const mismatch = left && right && left.kind !== right.kind;
+    if (kind === 'perspective' && !mismatch) {
+      const u = inverseDepth(left), v = inverseDepth(right);
+      if (u === null || v === null) return null;
+      parts.push(p => {
+        const d = lerp(u, v, p);
+        return d > 0 ? `perspective(${1/d}px)` : 'perspective(none)';
+      });
+      continue;
+    }
+    if (kind === 'rotate3d' && !mismatch || mismatch && left.kind.startsWith('rotate') && right.kind.startsWith('rotate')) {
+      const turn = rotationPlan(left, right);
+      if (!turn) return null;
+      parts.push(turn);
+      continue;
+    }
+    if (kind === 'matrix' || mismatch) {
+      const suffix = matrixPlan(a.slice(i), b.slice(i));
+      if (!suffix) return null;
+      parts.push(suffix);
+      break;
+    }
+    if (!/^(?:translate(?:3d|z)?|scale(?:3d|z)?|rotate[xy]?|skew[xy]?)$/.test(kind)) return null;
+    if (left && right && left.args.length !== right.args.length) return null;
+    const values = args.map((_, j) => argumentPlan(kind, left && left.args[j], right && right.args[j]));
+    if (values.some(v => !v)) return null;
+    parts.push(p => kind + '(' + values.map(value => value(p)).join(', ') + ')');
+  }
+  return p => parts.map(part => part(p)).join(' ') || 'none';
+};
 // The transform list that does nothing but matches t's functions.
 const stillness = t => t.replace(/([a-z0-9]+)\(([^)]*)\)/gi, (m, f, args) => { let i = 0; return f + '(' + args.replace(NUMBER, () => { const k = i++; return /^scale/i.test(f) ? '1' : /^matrix$/i.test(f) ? (k === 0 || k === 3 ? '1' : '0') : '0'; }) + ')'; });
 const lengthParts = t => { const m = /^(-?[\d.]+)(px|%)$/.exec(t); if (m) return m[2] === 'px' ? [+m[1], 0] : [0, +m[1]]; const c = /^calc\((-?[\d.]+)% \+ (-?[\d.]+)px\)$/.exec(t); return c ? [+c[2], +c[1]] : null; };
@@ -135,6 +282,8 @@ const mixed = (prop, a, b, p) => {
   if (ca && cb) return mixColor(ca, cb, p);
   if (prop === 'filter' || prop === 'backdrop-filter') return mixFilter(a, b, p);
   if (prop === 'transform') {
+    const plan = transformPlan(a, b);
+    if (plan) return plan(p);
     if (a === 'none') a = stillness(b);
     else if (b === 'none') b = stillness(a);
   }
@@ -293,7 +442,9 @@ const sampleInto = (a, out) => {
     while (i < l.length - 2 && progress >= l[i + 1].at) i++;
     const x = l[i], y = l[i + 1] || x;
     const p = y.at === x.at ? 1 : (progress - x.at) / (y.at - x.at);
-    out.set(k, discrete(k, x.value, y.value, x.ease(p)));
+    if (k === 'transform' && x.plan === undefined) x.plan = transformPlan(x.value, y.value);
+    const at = x.ease(p);
+    out.set(k, x.plan ? x.plan(at) : discrete(k, x.value, y.value, at));
   }
 };
 

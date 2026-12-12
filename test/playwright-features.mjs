@@ -83,6 +83,43 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.motionTransforms = async ({ page }) => {
+  await page.setContent(`<style>
+    div { width:80px; height:40px }
+    @keyframes slide { from { transform:translateX(10px) } to { transform:translateY(60px) } }
+    #slide { animation:slide 1s linear both paused }
+    #turn { transform:scale(1); transition:transform 1s linear }
+  </style><div id=slide></div><div id=turn></div><div id=target></div>`);
+  const result = await page.evaluate(() => {
+    const read = e => new DOMMatrix(getComputedStyle(e).transform);
+    const sample = (e, t, ms = 500) => {
+      t.pause();
+      t.currentTime = ms;
+      const m = read(e);
+      return [m.a, m.b, m.c, m.d, m.e, m.f].map(x => Math.round(x * 10000) / 10000 || 0);
+    };
+    const slide = document.querySelector('#slide');
+    const turn = document.querySelector('#turn');
+    const target = document.querySelector('#target');
+    const css = sample(slide, slide.getAnimations()[0]);
+    read(turn);
+    turn.style.transform = 'rotate(90deg)';
+    const transition = sample(turn, turn.getAnimations()[0]);
+    const between = (from, to, ms) => {
+      const t = target.animate({transform:[from, to]}, {duration:1000, fill:'both'});
+      const frame = sample(target, t, ms);
+      t.cancel();
+      return frame;
+    };
+    return [css, transition,
+      between('rotate(0deg)', 'rotate(1turn)', 750),
+      between('scaleX(1)', 'scaleY(2)'),
+      between('translateX(10%)', 'translateX(90px) scale(2)'),
+      between('matrix(1,0,0,1,0,0)', 'matrix(-1,0,0,-1,50,0)')];
+  });
+  assert.deepEqual(result, [[1,0,0,1,5,30], [.7071,.7071,-.7071,.7071,0,0],
+    [0,-1,1,0,0,0], [1,0,0,1.5,0,0], [1.5,0,0,1.5,49,0], [0,1,-1,0,25,0]]);
+};
 T.motionSeek = async ({ page }) => {
   await page.setContent('<style>div{width:80px;height:40px}</style><div></div><div></div>');
   const frames = await page.evaluate(() => {
