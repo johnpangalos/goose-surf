@@ -756,6 +756,34 @@ T.parseObservers = async ({page}) => {
   assert.deepEqual(await page.evaluate(() => window.rows),['HEADER']);
 };
 
+T.parsedElements = async ({page}) => {
+  await page.setContent(`<!doctype html><body><script>
+    const calls = window.calls = [];
+    class Readout extends HTMLElement {
+      static get observedAttributes() { return ['title']; }
+      constructor(other) {
+        super();
+        if (!other) return window.chosen = new Readout(true);
+        calls.push(['new',this.attributes.length,this.isConnected,
+                    !!document.querySelector('x-readout')]);
+        this.attachShadow({mode:'open'}).innerHTML = '<slot></slot>';
+      }
+      attributeChangedCallback(name,old,value) {
+        calls.push([name,value,this.id,this.isConnected]);
+      }
+      connectedCallback() { calls.push(['connected',this.childNodes.length]); }
+    }
+    customElements.define('x-readout', Readout);
+  </script><x-readout title="a&amp;b" id="now"><b>ready</b></x-readout>
+  <template><x-readout></x-readout></template>`);
+  assert.deepEqual(await page.evaluate(() => [
+    calls, document.getElementById('now') === chosen, chosen.textContent,
+    chosen.shadowRoot.firstChild.localName,
+    document.querySelector('template').content.firstChild instanceof customElements.get('x-readout')
+  ]),[[['new',0,false,false],['title','a&b','now',false],['connected',0]],
+    true,'ready','slot',false]);
+};
+
 T.parsedForms = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   try {

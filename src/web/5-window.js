@@ -747,7 +747,7 @@ const declareShadow = t => {
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
+const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
 // What the parser's new elements need done.
 const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
@@ -809,14 +809,14 @@ const runParsed = f => {
 };
 // Parser edits bypass insertBefore. Queue them before the microtask
 // checkpoint for the next script, preserving siblings as of each edit.
-const parseHTML = (html, final) => {
+const parseHTML = (html, final, prepared) => {
   let records = null;
   if (observers.length) {
     // The form registry only needs a single wakeup per parser batch.
     // Avoid allocating wrappers for every parsed node in that case.
     if (observers.length !== 1 || !K.batchForms(observers[0])) records = [];
   }
-  const script = html === null ? $.parseEnd(records) : $.feed(html, final, records);
+  const script = html === null ? $.parseEnd(records) : $.feed(html, final, records, customs.size, prepared);
   if (records) for (let i=0; i<records.length; i+=5) {
     const parent=records[i], n=records[i+1], prev=records[i+2], next=records[i+3];
     if (records[i+4]) record('childList', parent, {added:nodeList([n]), prev, next});
@@ -827,14 +827,34 @@ const parseHTML = (html, final) => {
   }
   return script;
 };
+// An array from feed() is a pending custom start tag. Keep the token
+// and the rest of the input in JS while the constructor runs. Nested
+// fragment parsing is then free to use the native tokenizer buffers.
+const constructParsed = (tag, written) => {
+  const name = tag[0];
+  let is = null;
+  if (!name.includes('-')) for (let i=1; i<tag.length; i+=2) if (tag[i] === 'is') is = tag[i+1];
+  parser.constructing = true;
+  try {
+    if (!written) $.checkpoint();
+    const el = makeElement(document, name, is, !written);
+    for (let i=1; i<tag.length; i+=2) $.setAttr(el, tag[i], tag[i+1]);
+    for (let i=1; i<tag.length; i+=2) attrChanged(el, tag[i], null, tag[i+1]);
+    return el;
+  } finally { parser.constructing = false; }
+};
 // Source a script writes: it comes before what is left.
 const parseWritten = h => {
   parser.written += h;
+  let prepared = null;
   while (!parser.wait) {
-    const n = parseHTML(parser.written, false);
+    const n = parseHTML(parser.written, false, prepared);
+    prepared = null;
     parser.written = $.rest();
     settleParsed();
     if (!n) return;
+    if (n === true) continue; // inserted, before the first child
+    if (Array.isArray(n)) { prepared = constructParsed(n, true); continue; }
     runParsed(() => parsedScript(n));
   }
 };
@@ -842,6 +862,7 @@ const parseWritten = h => {
 const parse = () => {
   if (parser.busy) return;
   parser.busy = true;
+  let prepared = null;
   try {
     for (;;) {
       if (parser.wait) {
@@ -858,12 +879,15 @@ const parse = () => {
         if (parser.xml) {
           try { n = parser.xml(); } catch (e) { if (!e.xml) throw e; parser.xml = () => null; xmlFailed(document, e.message); }
         } else {
-          n = parseHTML(parser.rest, parser.closed);
+          n = parseHTML(parser.rest, parser.closed, prepared);
+          prepared = null;
           parser.lines += $.feedLines();
-          if (n && $.attr(n, 'src') === null) hide(n, LINE, 1 + parser.lines - ($.text(n).match(/\n/g) || []).length);
+          if (n && n !== true && !Array.isArray(n) && $.attr(n, 'src') === null) hide(n, LINE, 1 + parser.lines - ($.text(n).match(/\n/g) || []).length);
           parser.rest = n || !parser.closed ? $.rest() : '';
         }
         settleParsed();
+        if (n === true) continue;
+        if (Array.isArray(n)) { prepared = constructParsed(n, false); continue; }
         if (n) {
           $.checkpoint();
           runParsed(() => parsedScript(n));
@@ -907,6 +931,7 @@ const fetchAhead = html => {
 };
 // document.open, write and close.
 K.open = d => {
+  if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
   if (parser.on || parser.level) return;
   for (const c of $.kids(d, false)) removeNode(c);
@@ -917,6 +942,7 @@ K.open = d => {
   K.readyState = 'loading';
 };
 K.write = (d, h) => {
+  if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); return; }
   if (K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
@@ -925,6 +951,7 @@ K.write = (d, h) => {
   parse();
 };
 K.close = d => {
+  if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d !== document) { hide(d, WRITTEN, undefined); return; }
   if (K.quiet || !parser.on || parser.closed || parser.level) return;
   parser.closed = true;

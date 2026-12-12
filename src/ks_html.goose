@@ -326,8 +326,14 @@ fn h_new(es: Es&, name: i64, ns: i64) -> i64 {
 }
 // The element for the start tag at hand.
 fn h_create(es: Es&, name: i64) -> i64 {
-    let n = h_new(es, name, 0);
-    for i in es.hp_an.len { attr_set(es, n, es.hp_an[i], es.hp_av[i]); }
+    var n = es.hp_prebuilt;
+    if n < 0 || es.nodes[n].name != name {
+        n = h_new(es, name, 0);
+        for i in es.hp_an.len { attr_set(es, n, es.hp_an[i], es.hp_av[i]); }
+    } else {
+        // The constructor and attribute reactions already ran on this node.
+        es.hp_prebuilt = -1;
+    }
     let c = tag_code(es, name);
     if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | NS_CHECKED; }
     if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | NS_SELECTED; }
@@ -1647,8 +1653,23 @@ fn h_drop_nl(es: Es&) {
     for i in 1..es.hp_vb.len { es.hp_vb[i - 1] = es.hp_vb[i]; }
     es.hp_vb.resize(es.hp_vb.len - 1);
 }
-// Parse es.h.pos..end. Returns the script to run before going on, or -1 when
+// Parse es.h.pos..end. Yield scripts or custom element work. Return -1 when
 // the source is used up (all but an unfinished token, unless it is final).
+// Pause before a defined start tag, then again after its insertion.
+// A constructor can parse other HTML, so the pending token is read from
+// the source again on resume instead of keeping shared tokenizer buffers.
+const HP_CONSTRUCT: i64 = -2;
+const HP_INSERTED: i64 = -3;
+fn h_defined(es: Es&, name: i64) -> bool {
+    let c = tag_code(es, name);
+    if h_foreign(es, 0, c) || es.hp_tmodes.len > es.h.tbase { return false; }
+    let base = realm_now(es) << 40;
+    if c == 0 && has_dash(es, name) { return es.protos.contains(name + base); }
+    let is_name = h_attr(es, es.hp_is);
+    if is_name < 0 || !has_dash(es, is_name) { return false; }
+    let key = intern(es, is_name);
+    return es.protos.contains(key + base);
+}
 fn h_run(es: Es&) -> i64 {
     while es.h.pos < es.h.end {
         let p = es.h.pos;
@@ -1687,7 +1708,15 @@ fn h_run(es: Es&) -> i64 {
                         if !es.h.final { es.h.pos = p; }
                         return -1;
                     }
-                    if d == '/' { h_end(es, name); } else { h_start(es, name); }
+                    if d == '/' { h_end(es, name); }
+                    else if es.hp_prebuilt >= 0 {
+                        h_start(es, name);
+                        return HP_INSERTED;
+                    } else if es.hp_custom && h_defined(es, name) {
+                        es.hp_tag = name;
+                        es.h.pos = p;
+                        return HP_CONSTRUCT;
+                    } else { h_start(es, name); }
                     if es.h.script >= 0 { let s = es.h.script; es.h.script = -1; return s; }
                     continue;
                 }
@@ -1755,7 +1784,10 @@ fn html_open(es: Es&, root: i64) {
 }
 // Parse more of the open document: `src`, the end of it if final.
 fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
-    let t = h_source(es, src);
+    // rest() returns a slice of the input already normalized for CR/LF.
+    let part = es.strs[src];
+    let resumed = part.start == es.h.pos && part.start + part.len == es.h.end;
+    let t = if resumed { src } else { h_source(es, src) };
     let s = es.strs[t];
     es.h.pos = s.start;
     es.h.end = s.start + s.len;

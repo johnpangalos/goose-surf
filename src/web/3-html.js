@@ -156,12 +156,26 @@ const docInfo = d => d[DOC] || null;
 const currentDoc = () => G.document;
 const namedChild = (d, t) => { const h = d.documentElement; if (!h || $.name(h) !== 'html' || $.ns(h) !== 0) return null; for (let c = $.first(h); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && ($.name(c) === t || (t === 'body' && $.name(c) === 'frameset'))) return c; return null; };
 const plainDoc = d => (d === G.document ? !K.mainXML : !isXML(d));
-const makeElement = (d, n, o) => {
+const makeElement = (d, n, o, parsed = false) => {
   if (customs.size && d === G.document) {
     const is = o && typeof o === 'object' && o.is !== undefined ? str(o.is) : typeof o === 'string' ? o : null, def = customs.get(is || n);
-    if (def && (is ? ctorNames.get(def.ctor).tag === n : ctorNames.get(def.ctor).tag === n)) {
+    if (def && ctorNames.get(def.ctor).tag === n) {
       if (is) { const e = $.create(1, n); $.setAttr(e, 'is', is); upgrade(e, false); return e; }
-      try { const e = new def.ctor(); if (!$.isNode(e) || $.kind(e) !== 1 || !(e instanceof HTMLElement)) throw new TypeError('The result must implement HTMLElement interface'); for (const why of [$.attrNames(e).length && 'attributes', $.first(e) && 'children', $.parent(e) && 'a parent']) if (why) fail('NotSupportedError', `Failed to execute 'createElement' on 'Document': The result must not have ${why}`); if ($.name(e) !== n) fail('NotSupportedError', 'The result must have the same localName'); return e; } catch (x) { report(x); const e = $.create(1, n); return Object.setPrototypeOf(e, G.HTMLUnknownElement.prototype); }
+      try {
+        const e = new def.ctor();
+        if (parsed) $.checkpoint();
+        if (!$.isNode(e) || $.kind(e) !== 1 || !(e instanceof HTMLElement)) throw new TypeError('The result must implement HTMLElement interface');
+        for (const why of [$.attrNames(e).length && 'attributes', $.first(e) && 'children', $.parent(e) && 'a parent']) {
+          if (why) fail('NotSupportedError', `Failed to execute 'createElement' on 'Document': The result must not have ${why}`);
+        }
+        if ($.name(e) !== n) fail('NotSupportedError', 'The result must have the same localName');
+        return e;
+      } catch (x) {
+        report(x);
+        const e = $.create(1, n);
+        hide(e, UP, false);
+        return Object.setPrototypeOf(e, G.HTMLUnknownElement.prototype);
+      }
     }
     const e = $.create(1, n);
     if (is) $.setAttr(e, 'is', is);

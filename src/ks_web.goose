@@ -1091,11 +1091,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
-    if id == 1446 { // feed(html, final): the script to run next, or null
+    if id == 1446 { // feed(html, final, records, hasDefinitions, prepared)
         let records = arg(es, ab, argc, 2);
         es.hp_observe = records.k == VK_OBJ;
+        es.hp_custom = truthy(es, arg(es, ab, argc, 3));
+        es.hp_prebuilt = node_of(es, arg(es, ab, argc, 4));
         let s = html_feed(es, web_str(es, a0), truthy(es, a1));
+        es.hp_custom = false;
+        es.hp_prebuilt = -1;
         finish_parse_changes(es, records);
+        if s == HP_CONSTRUCT {
+            let tag = array_new(es);
+            el_push(es, tag, v_str(es.hp_tag));
+            for i in es.hp_an.len {
+                el_push(es, tag, v_str(es.hp_an[i]));
+                el_push(es, tag, v_str(es.hp_av[i]));
+            }
+            return v_obj(tag), true;
+        }
+        if s == HP_INSERTED { return v_bool(true), true; }
         return v_node(es, s), true;
     }
     if id == 1447 { // rest(): the source feed left

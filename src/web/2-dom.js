@@ -985,7 +985,8 @@ const customs = new Map(), ctorNames = new Map(), waiting = new Map();
 let upgrading = [];
 const upgrade = (el, connected) => {
   const def = customs.get(customName(el));
-  if (!def) return;
+  if (!el[UP] && K.docs && docOf(el) !== G.document) return;
+  if (!def || el[UP] === false || ctorNames.get(def.ctor).tag !== $.name(el) || $.ns(el) !== 0) return;
   if (!el[UP]) {
     hide(el, UP, true);
     Object.setPrototypeOf(el, def.ctor.prototype);
@@ -1008,7 +1009,9 @@ class CustomElementRegistry {
     const observed = ctor.observedAttributes ? [...ctor.observedAttributes] : [];
     customs.set(name, { ctor, observed });
     ctorNames.set(ctor, opts && opts.extends ? { tag: opts.extends, is: name } : { tag: name });
-    if (!(opts && opts.extends)) $.proto(name, ctor.prototype);
+    // A definition enables the parser hook. Only construction or a
+    // successful upgrade installs the custom prototype on a node.
+    $.proto(name, HTMLElement.prototype);
     const sel = opts && opts.extends ? `${opts.extends}[is="${name}"]` : CSS.escape(name);
     const visit = root => { for (const el of $.query(root, sel, true)) upgrade(el, true); for (const el of $.query(root, '*', true)) { const s = $.shadow(el, false); if (s) visit(s); } };
     visit(G.document);
