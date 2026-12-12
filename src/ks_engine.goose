@@ -126,6 +126,7 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     if slot < 0 || slot >= es.slots.len { return; }
     es.realm = es.slots[slot];
     es.world = es.realm * 2;
+    if es.realms[es.realm].retired { return; }
     if !es.realms[es.realm].gone {
         show_realm(es, es.realm);
         hook0(es, "wake");

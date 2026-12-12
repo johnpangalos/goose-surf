@@ -229,8 +229,10 @@ class DataView {
 builtin(DataView, 'DataView');
 Object.defineProperty(DataView, 'length', { value: 1, configurable: true });
 
-const half = new Float16Array(1);
-hide(G.Math, 'f16round', { f16round(x) { half[0] = x; return half[0]; } }.f16round);
+if (!embedder) {
+  const half = new Float16Array(1);
+  hide(G.Math, 'f16round', { f16round(x) { half[0] = x; return half[0]; } }.f16round);
+}
 
 // Bytes as strings of one unit per byte, and back.
 const pack = b => (ArrayBuffer.isView(b) ? $.latin1(b.buffer, b.byteOffset, b.byteLength) : $.latin1(b, 0, $.bufferLength(b)));

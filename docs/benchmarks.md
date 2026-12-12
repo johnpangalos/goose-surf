@@ -75,6 +75,19 @@ KS_HOST=out/ks-serve node tools/bench-browser.mjs goose http
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium http
 ```
 
+## Removing same-origin frames
+
+The Linux runner adds six hidden iframes at a time from a loopback HTTP
+server. It reads each loaded document’s encoding and removes the frame.
+Each sample records the elapsed milliseconds for the batch, cumulative frame
+count and whole-browser PSS in KiB. No explicit garbage collection is requested.
+The default is six batches. Use `BATCHES=20` for 120 removals.
+
+```sh
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium frames
+```
+
 ## Chart data
 
 [The checked-in measurements](measurements.json) include all seven runs

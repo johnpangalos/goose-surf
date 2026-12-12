@@ -133,6 +133,14 @@ fn gc_scope(es: Es&, env: i64) {
         id = e.parent;
     }
 }
+fn gc_realm(es: Es&, r: Realm) {
+    gc_mark(es, r.global); gc_mark(es, r.alone); gc_mark(es, r.hooks);
+    gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.hover);
+    gc_mark(es, es.realms[r.parent].global);
+}
+fn gc_prototypes(es: Es&) {
+    for pin in es.gc_proto { if es.realms[pin.realm].marked { gc_mark(es, pin.obj); } }
+}
 fn gc_roots(es: Es&) {
     // Conservatively retain the builtins, native wrappers and specialized
     // records. Side tables can own these independently of JS reachability.
@@ -140,9 +148,11 @@ fn gc_roots(es: Es&) {
     // while the iterator itself is reachable (including suspended frames).
     for i in es.objs.len {
         let cls = es.objs[i].cls;
+        // Proxies and bound calls hold ordinary references in a/b and
+        // elements. A permanent root here would retain each frame's globals.
         // The resolver and its promise form an ordinary reachable graph.
         // Host regexp programs cache the interned pattern, not the wrapper.
-        if i >= es.gc_floor && (cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
             (cls == OC_NATIVE &&
              (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -168,15 +178,22 @@ fn gc_roots(es: Es&) {
     }
     for i in es.realms.len {
         let r = es.realms[i];
-        gc_mark(es, r.global); gc_mark(es, r.alone); gc_mark(es, r.hooks);
+        es.realms[i].marked = !r.retired || es.shown == i;
+        if es.realms[i].marked { gc_realm(es, r); }
     }
+    gc_prototypes(es);
     gc_mark(es, es.global); gc_mark(es, es.basics);
     gc_val(es, es.exc);
     for i in es.envs.len {
         if es.envs[i].global_key >= 0 { gc_scope(es, i); }
     }
     for i in es.consts.len { gc_val(es, es.consts[i]); }
-    for i in es.handles.len { gc_val(es, es.handles[i]); }
+    for i in es.handles.len {
+        gc_val(es, es.handles[i]);
+        if i < es.handle_worlds.len && es.handle_group[i] != -2 {
+            gc_mark(es, es.realms[es.handle_worlds[i] >> 1].global);
+        }
+    }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
     for i in es.susp.len {
         let s = es.susp[i];
@@ -284,18 +301,36 @@ fn gc_trace(es: Es&) {
     es.gc_nodes.clear();
     es.gc_nodes.resize(es.nodes.len, false);
     for i in es.nodes.len {
-        if es.nodes[i].kind == NK_DOCUMENT || es.nodes[i].exposed { gc_node(es, i); }
+        if es.nodes[i].exposed { gc_node(es, i); }
+        if es.nodes[i].kind == NK_DOCUMENT {
+            let r = es.doc_realm.get(i);
+            if r { if es.realms[r].retired { continue; } }
+            gc_node(es, i);
+        }
     }
     gc_node(es, es.focus); gc_node(es, es.hover);
-    for r in es.realms { gc_node(es, r.focus); gc_node(es, r.hover); }
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
     gc_drain(es);
+    // A window, DOM tree, callback or remote handle can keep a removed
+    // frame live. Retain all its globals and prototypes together. Following
+    // these edges can in turn discover another removed frame.
     // Standalone WebAssembly.Memory and its current buffer are aliases.
     // Either may be kept by script. A property on one may keep another pair.
     var changed = true;
     while changed {
         changed = false;
+        for i in es.realms.len {
+            let r = es.realms[i];
+            if r.marked || r.global < 0 { continue; }
+            if es.gc_live[r.global] || (r.doc >= 0 && es.gc_nodes[r.doc]) ||
+               (r.alone >= 0 && es.gc_live[r.alone]) || (r.hooks >= 0 && es.gc_live[r.hooks]) {
+                es.realms[i].marked = true;
+                gc_realm(es, r);
+                changed = true;
+            }
+        }
+        if changed { gc_prototypes(es); }
         for i in es.w_mems.len {
             let m = es.w_mems[i];
             if m.owner < 0 || m.buf < 0 || es.gc_live[m.owner] == es.gc_live[m.buf] { continue; }
@@ -303,6 +338,20 @@ fn gc_trace(es: Es&) {
             changed = true;
         }
         if changed { gc_drain(es); }
+    }
+    var at: i64 = 0;
+    for i in es.gc_proto.len {
+        let pin = es.gc_proto[i];
+        if es.realms[pin.realm].marked { es.gc_proto[at] = pin; at += 1; }
+        else { es.protos.remove(pin.key); }
+    }
+    es.gc_proto.resize(at);
+    for i in es.realms.len {
+        if !es.realms[i].marked {
+            es.realms[i].global = -1;
+            es.realms[i].hooks = -1;
+            es.realms[i].alone = -1;
+        }
     }
 }
 // Retain the entire tree for any reachable wrapper, including a detached
@@ -325,7 +374,10 @@ fn gc_drain(es: Es&) {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
-        if o.cls == OC_FUNC { gc_scope(es, o.b); }
+        if o.cls == OC_FUNC {
+            gc_scope(es, o.b);
+            if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
+        }
         // Only these untagged fields hold string IDs. Other classes
         // use the same words for unrelated object or template indices.
         if o.cls == OC_REGEXP { gc_keep_text(es, o.a); }

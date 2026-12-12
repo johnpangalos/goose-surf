@@ -1475,6 +1475,42 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
+T.detachedFrames = async ({page}) => {
+  await page.goto(base + '/');
+  await page.evaluate(async () => {
+    const load = title => new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.onload = () => resolve(frame);
+      frame.srcdoc = `<title>${title}</title><p>${title}</p><script>
+        window.sample = () => document.title;
+      </script>`;
+      document.body.append(frame);
+    });
+    const first = await load('node'), second = await load('closure'), third = await load('window');
+    window.held = [first.contentDocument.querySelector('p'),second.contentWindow.sample,third.contentWindow];
+    window.countersDistinct = third.contentWindow.console !== window.console;
+    const {proxy,revoke} = Proxy.revocable({ answer:42 },{});
+    window.liveProxy = proxy;
+    window.revoke = revoke;
+    window.bound = second.contentWindow.sample.bind(window);
+    for (const f of [first,second,third]) f.remove();
+  });
+  // Each command gives the engine a collection point between batches.
+  for (let i=0;i<4;i++) await page.evaluate(() => Promise.all(Array.from({length:3},() => new Promise(resolve => {
+    const frame = document.createElement('iframe');
+    frame.onload = () => { frame.remove(); resolve(); };
+    frame.srcdoc = '<title>other</title>';
+    document.body.append(frame);
+  }))));
+  assert.deepEqual(await page.evaluate(() => {
+    const [node,fn,win] = window.held;
+    const result = [node.textContent,node.ownerDocument.title,fn(),win.document.title,
+      window.bound(),window.countersDistinct,window.liveProxy.answer];
+    window.revoke();
+    try { window.liveProxy.answer; } catch (e) { result.push(e.name); }
+    return result;
+  }),['node','node','closure','window','closure',true,42,'TypeError']);
+};
 T.accessibilityTree = async ({page, context}) => {
   await page.setContent(`<title>Cart</title><main>
     <h1>Checkout</h1><label for="q">Quantity</label><input id="q" value="4">

@@ -531,6 +531,13 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
     if id == 1511 { // realmGone(place)
         let slot = a0.n as! i64;
         realm_end(es, es.slots[slot]);
+        // A remote navigation still needs the window. Only removal
+        // retires the slot, including its initial empty document.
+        if a1.k == VK_BOOL && a1.r != 0 {
+            for i in es.realms.len {
+                if es.realms[i].slot == slot { es.realms[i].retired = true; }
+            }
+        }
         return v_undef(), true;
     }
     return v_undef(), true;
@@ -1062,7 +1069,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var key: i64 = 0;
         if a0.k == VK_STR { key = intern(es, a0.r); } else { key = a0.n as! i64; }
         key += realm_now(es) << 40;
-        es.gc_pins.push(a1.r);
+        es.gc_proto.push(ProtoRoot { realm: realm_now(es), key: key, obj: a1.r });
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }
         return v_undef(), true;
     }

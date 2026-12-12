@@ -38,7 +38,10 @@ expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offse
 Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object.defineProperty(G.visualViewport, 'height', { get: () => vp()[1] });
 // The console: what counts and times is kept here.
 {
-  const c = G.console, say = {}, counts = new Map(), timers = new Map();
+  // Wrap the native methods once per window. Mutating the shared console
+  // would capture the previous frame's counters and timer callbacks.
+  const c = own({}, G.console), say = {}, counts = new Map(), timers = new Map();
+  expose('console', c);
   for (const k of ['count', 'timeEnd', 'log', 'warn']) { const f = c[k]; say[k] = (...a) => f.apply(c, a); }
   const named = l => (l === undefined ? 'default' : str(l));
   const took = l => { const ms = performance.now() - timers.get(l); return `${l}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + ' s' : ms.toFixed(3).replace(/\.?0+$/, '') + ' ms'}`; };

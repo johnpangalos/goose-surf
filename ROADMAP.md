@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 69 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 70 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, symmetric JSON Web Keys, localized display names, numbers, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -361,6 +361,21 @@ from 283 to 247 MiB in both paired comparisons. Timing was within 2% at
 36 frames. In that run Chromium used 215 MiB. Each frame has its own globals,
 prototypes and closures. The frame test invokes async callbacks with another
 frame as the receiver and checks which document they use after suspension.
+
+### Removing same-origin frames
+
+A second fixture loads and removes six hidden frames per batch. With
+the same prelude and two runs in opposite order, the engine at `d546342`
+used 246 MiB after 36 removals. Tracing frame globals, proxies and DOM
+prototypes brought both runs to 113 MiB. Total batch times fell from
+1.18 and 1.16 seconds to 0.87 and 0.81 seconds. Chromium used 192 MiB
+and took 0.084 seconds on this fixture. Timing excludes memory sampling.
+
+[Reproduce the test](docs/benchmarks.md#removing-same-origin-frames).
+The longer 120-frame run still reached 165 MiB. Removed frames stay alive
+when code retains their windows, callbacks, documents or remote handles.
+The test for those references also checks separate consoles. The VM still
+shares built-in JavaScript prototypes across same-origin frames.
 
 ## Remaining release gates
 

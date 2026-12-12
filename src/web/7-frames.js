@@ -104,7 +104,7 @@ K.framesGone = () => {
   for (const [key, f] of frames) if (!$.connected(f.el)) {
     frames.delete(key);
     if (f.inner) f.inner.leave();
-    if (f.place) $.realmGone(f.place);
+    if (f.place) $.realmGone(f.place, true);
     $.post('frameGone', JSON.stringify({ key }));
     if (f.loading) K.settle();
   }

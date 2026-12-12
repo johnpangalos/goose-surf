@@ -498,7 +498,9 @@ adds(G.Error, {
   named(Intl, 'Intl');
   expose('Intl', Intl);
 
-  // What the rest of the library formats with it.
+  // Intrinsic prototypes are shared. Replacing localeCompare twice
+  // would capture the previous frame's wrapper as the fast path.
+  if (embedder) return;
   const replace = (o, methods) => { for (const k of Object.keys(methods)) hide(o, k, methods[k]); };
   const made = new Map();
   const same = (C, l, o) => { if (l !== undefined && typeof l !== 'string') return new C(l, o); const key = `${C.name} ${l} ${o === undefined ? '' : JSON.stringify(plain(o))} ${speak()}`; let f = made.get(key); if (!f) { f = new C(l, o); if (made.size > 100) made.clear(); made.set(key, f); } return f; };

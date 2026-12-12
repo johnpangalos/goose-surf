@@ -441,7 +441,7 @@ class ReadableStream {
 Object.defineProperty(ReadableStream, 'from', { enumerable: true });
 tag(ReadableStream, 'ReadableStream');
 Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, { value: ReadableStream.prototype.values, writable: true, configurable: true, enumerable: false });
-const asyncIteratorProto = Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})())));
+const asyncIteratorProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype));
 const streamIterator = Object.create(asyncIteratorProto, {
   next: { value: function next() {
     if (!isA(this, 'iterator')) return rejectedWith(new TypeError('Illegal invocation'));

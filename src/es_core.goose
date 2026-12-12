@@ -289,8 +289,12 @@ struct Hs {
     script: i64 = -1,             // a script ended: it runs before the rest
 }
 
+struct ProtoRoot { realm: i64, key: i64, obj: i64 }
+
 // One document of a process, with its own global object.
 struct Realm {
+    retired: bool = false, // frame removed, slot cannot navigate again
+    marked: bool = false,  // reachable in this collection
     global: i64 = -1,
     alone: i64 = -1,       // globals of the isolated world, in front of the page's own
     hooks: i64 = -1,       // prelude hook object
@@ -506,6 +510,7 @@ root struct Es {
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
+    gc_proto: ProtoRoot[>..] = [],
     gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],

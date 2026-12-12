@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|http]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'http'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -235,6 +235,48 @@ async function measure(lane, i) {
   } finally { clearInterval(sampler); }
 }
 
+// Use a fresh loopback URL for each same-origin document. Measure retained
+// process-tree memory after each batch, without forcing a collection.
+async function measureFrames({kind, context, pid}) {
+  assert(pid, 'Frame measurements require a browser PID');
+  const batches = Number(env.BATCHES ?? 6);
+  assert(Number.isSafeInteger(batches) && batches > 0);
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<!doctype html><meta charset="utf-8"><style>iframe{display:none}</style><body></body>');
+  });
+  const page = await context.newPage(), data = [];
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    for (let batch=0;batch<batches;batch++) {
+      const start = performance.now();
+      const names = await page.evaluate(batch => Promise.all(Array.from({length:6},(_,i) =>
+        new Promise(resolve => {
+          const frame = document.createElement('iframe');
+          frame.src = '/frame?' + (batch*6+i);
+          frame.onload = () => {
+            const name = frame.contentDocument.characterSet;
+            frame.remove();
+            resolve(name);
+          };
+          document.body.append(frame);
+        })
+      )),batch);
+      const ms = performance.now()-start;
+      assert.deepEqual(names,Array(6).fill('UTF-8'));
+      const pss = treeKiB(pid);
+      assert(pss > 0);
+      data.push({removed:(batch+1)*6,ms,pss});
+    }
+    console.log(JSON.stringify({kind,workload:'frames',unit:'KiB',data}));
+  } finally {
+    server.close();
+    await page.close();
+  }
+}
+
 // Exercise transport, decoding and eviction as well as document replacement.
 // A fresh origin and a distinct path prevent hits on a previous response.
 async function measureHTTP({kind, context, pid}) {
@@ -394,6 +436,8 @@ try {
   for (const kind of kinds) lanes.push(await launch(kind));
   if (workload === 'http') {
     for (const lane of lanes) await measureHTTP(lane);
+  } else if (workload === 'frames') {
+    for (const lane of lanes) await measureFrames(lane);
   } else if (workload === 'churn') {
     for (const lane of lanes) await measureChurn(lane);
   } else if (workload === 'lifetime') {
