@@ -808,9 +808,23 @@ changes most remaining growth was in the native host, which now collects
 short messages and parsed values too.
 
 After 500 data URL navigations the browser used 36.1 MiB, down from
-38.0 MiB. The same change had little effect on removing 300 same-origin
-frames, which still left 120.4 MiB in use. See the [samples](docs/long-session.json)
-and [reproduction steps](docs/benchmarks.md#resource-lifetimes).
+38.0 MiB. A separate test loads and removes six same-origin iframes
+per batch. The table shows whole-browser PSS in MiB with normal collection.
+
+| Build | 36 frames | 120 | 300 | 600 |
+| --- | ---: | ---: | ---: | ---: |
+| Goose Surf `a812f4e` | 85.35 | 104.38 | 118.95 | 138.30 |
+| Goose Surf `e3a15f9` | 83.81 | 84.50 | 85.37 | 86.25 |
+| Chrome for Testing 159 | 193.51 | 244.09 | 272.96 | 274.25 |
+
+Page realms now share native method handles and precompiled constructor
+code. Each document keeps its own JavaScript objects and prototypes.
+The collector also releases unused promise callbacks. In separate runs
+with explicit collection, estimated live heap growth between removals
+36 and 360 fell from 21,407,984 to 472,864 bytes, a **97.8% reduction**.
+The [samples](docs/long-session.json) cover one run per configuration.
+See the [image](docs/benchmarks.md#resource-lifetimes) and
+[iframe](docs/benchmarks.md#removing-same-origin-frames) benchmarks.
 
 ## Remaining release gates
 
@@ -826,12 +840,12 @@ and [reproduction steps](docs/benchmarks.md#resource-lifetimes).
    and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
-2. **Long-running pages.** The [image test](#long-sessions) added just
-   11 KiB between images 1,040 and 4,160. Detached frame memory remains
-   high. Measuring each VM pool after frame removal can identify the
-   owners cheaply. Separating immutable prelude data from each frame’s
-   globals could cut peak usage as well, at the cost of auditing
-   cross-frame references and testing the lifetime of retained windows.
+2. **Long-running pages.** The [image test](#long-sessions) added
+   11 KiB between images 1,040 and 4,160. Removing 600 frames now leaves
+   86.25 MiB in use. The heap still grows by about 1.4 KiB per frame
+   after warmup. Identifying live owners can reduce that growth. Sharing
+   immutable prelude data across globals could also reduce peak memory,
+   with more work to preserve references to detached documents.
 3. **Rendering and timing.** Mixed corners remain slower. A focused timing
    trace of mask generation, blending and PNG encoding would cost less
    than another cache experiment and could isolate the remaining delay.

@@ -273,6 +273,22 @@ async function measure(lane, i) {
 
 // Use a fresh loopback URL for each same-origin document. Measure retained
 // process-tree memory after each batch, without forcing a collection.
+// Record process memory first, then collect and inspect the page VM in
+// diagnostic runs. Keep normal measurements free of extra CDP traffic.
+async function heapSampler(context, page) {
+  if (env.HEAP_STATS !== '1') return null;
+  assert.equal(target, 'goose', 'Heap profiling requires the Goose target');
+  const session = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await session.send('Target.getTargetInfo');
+  return {
+    async read() {
+      await session.send('Kitesurf.boaForceCollect',{targetId});
+      return session.send('Kitesurf.getMemoryStats',{targetId});
+    },
+    close: () => session.detach()
+  };
+}
+
 async function measureFrames({kind, context, pid}) {
   assert(pid, 'Frame measurements require a browser PID');
   const batches = Number(env.BATCHES ?? 6);
@@ -286,6 +302,8 @@ async function measureFrames({kind, context, pid}) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    const heap = await heapSampler(context, page);
+    if (heap) data.push({removed:0,pss:treeKiB(pid),heap:await heap.read()});
     for (let batch=0;batch<batches;batch++) {
       const start = performance.now();
       const names = await page.evaluate(batch => Promise.all(Array.from({length:6},(_,i) =>
@@ -304,8 +322,11 @@ async function measureFrames({kind, context, pid}) {
       assert.deepEqual(names,Array(6).fill('UTF-8'));
       const pss = treeKiB(pid);
       assert(pss > 0);
-      data.push({removed:(batch+1)*6,ms,pss});
+      const sample = {removed:(batch+1)*6,ms,pss};
+      if (heap) sample.heap = await heap.read();
+      data.push(sample);
     }
+    if (heap) await heap.close();
     console.log(JSON.stringify({kind,workload:'frames',unit:'KiB',data}));
   } finally {
     server.close();
@@ -355,8 +376,6 @@ async function measureChurn({kind, context, pid}) {
   try {
     const stages = workload === 'resources' ? ['bitmap', 'image', 'instance', 'import', 'shared', 'callback', 'background', 'pixels'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
     if (env.STAGE) assert(stages.includes(env.STAGE), 'Unknown stage for ' + workload);
-    const profile = env.HEAP_STATS === '1';
-    if (profile) assert.equal(target, 'goose', 'Heap profiling requires the Goose target');
     for (const stage of stages) {
       if (env.STAGE && stage !== env.STAGE) continue;
       if (stage === 'background' || stage === 'pixels') await page.setViewportSize({width:320,height:200});
@@ -389,8 +408,7 @@ async function measureChurn({kind, context, pid}) {
           continue;
         }
       }
-      const session = profile ? await context.newCDPSession(page) : null;
-      const targetId = session && (await session.send('Target.getTargetInfo')).targetInfo.targetId;
+      const heap = await heapSampler(context, page);
       const data = [];
       for (let i=0; i<batches; ++i) {
         const result = workload === 'resources' ? await page.evaluate(async ([stage,i]) => {
@@ -507,14 +525,11 @@ async function measureChurn({kind, context, pid}) {
           const pss = treeKiB(pid);
           assert(pss > 0);
           const sample = {batch:i+1,pss};
-          if (session) {
-            await session.send('Kitesurf.boaForceCollect',{targetId});
-            sample.heap = await session.send('Kitesurf.getMemoryStats',{targetId});
-          }
+          if (heap) sample.heap = await heap.read();
           data.push(sample);
         }
       }
-      if (session) await session.detach();
+      if (heap) await heap.close();
       console.log(JSON.stringify({kind, workload, stage, unit:'KiB', data}));
     }
   } finally { await page.close(); }

@@ -158,12 +158,16 @@ default 80 navigations for `http`. Run each workload in a fresh browser.
 The Linux runner adds six hidden iframes at a time from a loopback HTTP
 server. It reads each loaded document’s encoding and removes the frame.
 Each sample records the elapsed milliseconds for the batch, cumulative frame
-count and whole-browser PSS in KiB. No explicit garbage collection is requested.
-The default is six batches. Use `BATCHES=20` for 120 removals.
+count and whole-browser PSS in KiB. The default is six batches without
+forced collection. These commands reproduce the [600-frame runs](long-session.json).
+The third starts a separate diagnostic run. It measures PSS before
+requesting collection and records the page engine’s live heap estimate
+afterwards. It also records a baseline before the first batch.
 
 ```sh
-KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
-CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium frames
+BATCHES=100 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
+BATCHES=100 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium frames
+BATCHES=60 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
 ```
 
 ## Chart data
