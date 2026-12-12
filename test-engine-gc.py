@@ -202,3 +202,27 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('21.6 million temporary UTF-16 units, RSS (KiB) every ten batches', text_rss)
     if len(sys.argv) == 1:
         assert max(text_rss) - min(text_rss) < 8 * 1024, 'temporary text kept growing'
+    # A small set of recurring CSS strings and numbers should level off.
+    # Keep one concatenation live across BigInt conversion and collections.
+    exchange(page, t='cdp', id=201, method='Runtime.evaluate', params={'expression':"""
+      window.label = '反' + String(42) + 'Ω';
+      window.loop = () => {
+        let last;
+        for (let i=0; i<5000; i++) {
+          const x = i % 64;
+          last = 'translateX(' + x + 'px)';
+          if (i % 40 === 0 && String(BigInt(x) + 1n) !== String(x + 1)) throw Error('integer');
+        }
+        return [label, last];
+      };
+    """})
+    repeated = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=202+i, method='Runtime.evaluate',
+                          params={'expression':'loop()', 'returnByValue':True})
+        assert result['value'] == ['反42Ω', 'translateX(7px)'], result
+        if i % 8 == 7:
+            repeated.append(rss_kib(page))
+    print('160,000 recurring transforms, RSS (KiB) every eight batches', repeated)
+    if len(sys.argv) == 1:
+        assert max(repeated) - min(repeated) < 8 * 1024, 'recurring text kept growing'

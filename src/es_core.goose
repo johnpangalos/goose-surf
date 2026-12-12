@@ -491,6 +491,7 @@ struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, real
 
 root struct Es {
     units: u16[>..] = [],
+    recent_text: i64[>..] = [],
     strs: Str[>..] = [], rooms: Room[>..] = [],
     atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
     syms: Sym[>..] = [],
@@ -1171,8 +1172,30 @@ fn text_escape(es: Es&, v: Val) {
 }
 // New string from UTF-16 units already appended at es.units[start..].
 fn str_from_tail(es: Es&, start: i64) -> i64 {
+    return str_appended(es, start, start);
+}
+// Short repeated text (property names, CSS units and animation values)
+// would otherwise keep another Str and UTF-16 range after every frame.
+// Only discard units owned by this append. Concatenation can share a prefix.
+fn str_appended(es: Es&, start: i64, discard: i64) -> i64 {
+    let len = es.units.len - start;
     let id = es.strs.len;
-    es.strs.push(Str { start: start, len: es.units.len - start });
+    if len <= 128 && es.gc_floor > 0 {
+        if es.recent_text.len == 0 { es.recent_text.resize(8192, -1); }
+        let hash = str_hash_units(es.units[start..]);
+        let slot = (hash & 8191) as! i64;
+        let old = es.recent_text[slot];
+        if old >= 0 {
+            let t = es.strs[old];
+            let same = t.hash == hash && t.len == len && es.units[t.start..t.start+len] == es.units[start..];
+            if same {
+                es.units.resize(discard);
+                return old;
+            }
+        }
+        es.recent_text[slot] = id;
+        es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
+    } else { es.strs.push(Str { start: start, len: len }); }
     return id;
 }
 fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
@@ -1289,9 +1312,7 @@ fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
     if sa.start + sa.len == es.units.len {
         let start = sa.start;
         for i in sb.len { es.units.push(es.units[sb.start + i]); }
-        let id = es.strs.len;
-        es.strs.push(Str { start: start, len: sa.len + sb.len });
-        return id;
+        return str_appended(es, start, start + sa.len);
     }
     let n = sa.len + sb.len;
     if n < 64 {
