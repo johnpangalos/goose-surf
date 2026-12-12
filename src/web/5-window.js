@@ -672,7 +672,18 @@ const LINE = $.symbol('line');
 const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
-const runScript = (n, text, quiet) => { if (K.scriptsDisabled) return; const src = $.attr(n, 'src'); let url = K.url; if (src) try { url = new URL(src, K.baseURL()).href; } catch {} const prev = K.currentScript, q = K.quiet; K.currentScript = $.kind($.root(n)) === 11 ? null : n; K.quiet = quiet; try { $.run(text, url, src ? 1 : n[LINE] || 1); } catch (e) { report(e); } finally { K.currentScript = prev; K.quiet = q; } };
+const runScript = (n, text, quiet) => {
+  if (K.scriptsDisabled) return;
+  const src = $.attr(n, 'src'), line = src ? 1 : n[LINE] || 1;
+  let url = K.url;
+  if (src) try { url = new URL(src, K.baseURL()).href; } catch {}
+  const prev = K.currentScript, q = K.quiet;
+  K.currentScript = $.kind($.root(n)) === 11 ? null : n;
+  K.quiet = quiet;
+  try { $.run(text, url, line, rememberScript); }
+  catch (e) { report(e); }
+  finally { K.currentScript = prev; K.quiet = q; }
+};
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
   const src = $.attr(n, 'src');

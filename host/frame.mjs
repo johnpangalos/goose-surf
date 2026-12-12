@@ -176,6 +176,7 @@ export class Frame {
   #post(type, data) {
     const { page } = this;
     switch (type) {
+      case 'script': page.parsed(this, data); break;
       case 'tools': page.toolsChanged(this,data); break;
       case 'toolResult': page.toolResult(this,data); break;
       case 'fetch': this.#fetch(data); break;
@@ -413,6 +414,7 @@ export class Frame {
       ...page.documentSetup(), metrics: this.#metrics(),
     });
     page.watchTools(this);
+    page.watchScripts(this);
     if (this.main) page.infoChanged();
   }
   #sameDocument(url, how) {

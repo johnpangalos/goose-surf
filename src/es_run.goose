@@ -103,16 +103,22 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
     return t;
 }
 
-// Evaluate source in global scope; returns completion value.
-recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool {
+// Keep compilation separate so script observers see a parsed script
+// before it runs, even if execution itself throws a SyntaxError.
+fn compile_global(es: Es&, start: i64, end: i64) -> i64, i64 {
     var world = es.realm * 2;
     if es.fp > 0 { world = es.frames[es.fp - 1].world; }
     es.compile_world = world;
     let t = compile_source(es, start, end, false);
     es.compile_world = 0;
-    if t < 0 { return v_undef(), false; }
+    if t < 0 { return -1, world; }
     let f = make_closure(es, t, -1);
     es.objs[f].ctor = false;
+    return f, world;
+}
+recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool {
+    let f, world = compile_global(es, start, end);
+    if f < 0 { return v_undef(), false; }
     let _m = mode;
     return call0(es, v_obj(f), v_obj(realm_this(es, world)));
 }

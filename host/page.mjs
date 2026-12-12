@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { Frame } from './frame.mjs';
 import { PageNetwork } from './network.mjs';
+import { scriptHash } from './encoding.mjs';
 import { newId } from './common.mjs';
 
 export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
@@ -33,6 +34,9 @@ export class Page {
   #scripts = new Map();
   #nextScript = 1;
   #compiled = new Map(); // Runtime session -> one-shot scripts
+  #debuggers = new Set();
+  #sources = new Map();
+  #sourceUnits = 0;
   #bindings = new Map(); // session -> name -> registration
   #media = {};
   #grab = null; // the frame the mouse button went down in
@@ -108,11 +112,49 @@ export class Page {
     }
     return { media: this.#media, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
   }
+  #forgetSource(id) {
+    this.#sourceUnits -= this.#sources.get(id).text.length;
+    this.#sources.delete(id);
+  }
+  watchScripts(frame) {
+    if (!this.#debuggers.size || !frame.base) return;
+    const base = frame.base;
+    return frame.hook('watchScripts', true).then(entries => {
+      if (base === frame.base) for (const entry of entries ?? []) this.parsed(frame,entry);
+    }).catch(() => {});
+  }
+  #stopDebugger(sessionId) {
+    if (!this.#debuggers.delete(sessionId) || this.#debuggers.size) return;
+    this.#sources.clear();
+    this.#sourceUnits = 0;
+    for (const f of this.main.tree()) if (f.base) f.hook('watchScripts', false).catch(() => {});
+  }
+  parsed(frame, {text, url, line, isModule = false, serial}, scriptId = frame.base + '.' + serial, context = frame.base) {
+    if (!this.#debuggers.size || this.#sources.has(scriptId) || text.length > 1048576) return;
+    const startLine = Math.max(0, line-1);
+    let endLine = startLine, endColumn = 0;
+    for (let i=0; i<text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 13 || c === 10 || c === 8232 || c === 8233) {
+        if (c === 13 && text.charCodeAt(i+1) === 10) i++;
+        endLine++;
+        endColumn = 0;
+      } else endColumn++;
+    }
+    const params = {scriptId, url:url || '', startLine, startColumn:0, endLine, endColumn,
+      executionContextId:context, hash:scriptHash(text), length:text.length, isModule, scriptLanguage:'JavaScript'};
+    this.#sources.set(scriptId, {frame,text,params});
+    this.#sourceUnits += text.length;
+    while (this.#sources.size > 256 || this.#sourceUnits > 2097152) this.#forgetSource(this.#sources.keys().next().value);
+    this.emit('Debugger','Debugger.scriptParsed',params);
+  }
   announceContexts(frame) {
+    if (frame.main) { this.#sources.clear(); this.#sourceUnits = 0; }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    for (const [id, entry] of this.#sources) if (entry.frame === frame) this.#forgetSource(id);
     for (const scripts of this.#compiled.values()) {
       for (const [id, entry] of scripts) if (entry.frame === frame) scripts.delete(id);
     }
@@ -304,7 +346,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -369,6 +411,14 @@ export class Page {
             this.browser.send({sessionId,method:'WebMCP.toolsAdded',params:{tools:[...tools.values()]}});
         } else await Promise.all([...this.main.tree()].map(f => this.watchTools(f,true)));
       }
+      if (domain === 'Debugger') {
+        if (fresh) {
+          this.#debuggers.add(sessionId);
+          for (const {params} of this.#sources.values()) this.browser.send({sessionId,method:'Debugger.scriptParsed',params});
+          if (this.#debuggers.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchScripts(f)));
+        }
+        return {debuggerId:'debugger-' + this.id};
+      }
       if (domain === 'Runtime' && fresh) {
         this.#compiled.set(sessionId, new Map());
         for (const f of this.main.tree()) if (f.base) for (let i = 0; i <= this.#worlds.length; i++) this.browser.send({ method: 'Runtime.executionContextCreated', params: this.#contextEvent(f, i), sessionId });
@@ -382,6 +432,7 @@ export class Page {
         this.network.disableBodies(sessionId);
         await this.cacheOverride(sessionId,false);
       }
+      if (domain === 'Debugger') this.#stopDebugger(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
@@ -462,6 +513,12 @@ export class Page {
       }
       case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
       case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'Debugger.getScriptSource': {
+        if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
+        const entry = this.#sources.get(p.scriptId);
+        if (!entry) throw new Error('No script for id: ' + p.scriptId);
+        return {scriptSource:entry.text};
+      }
       case 'Runtime.compileScript': {
         const scripts = this.#compiled.get(sessionId);
         if (!scripts) throw new Error('Runtime agent is not enabled');
@@ -475,6 +532,7 @@ export class Page {
         // A template number only identifies code inside a single engine.
         const scriptId = String(this.#nextScript++);
         scripts.set(scriptId, {frame, base, template: result.scriptId, context});
+        this.parsed(frame, {text:p.expression, url:p.sourceURL, line:1}, scriptId, context);
         return {scriptId};
       }
       case 'Runtime.runScript': {
@@ -489,7 +547,13 @@ export class Page {
       }
       case 'Runtime.evaluate': case 'Runtime.callFunctionOn': {
         if (p.uniqueContextId) { const { uniqueContextId, ...rest } = p; p = { ...rest, [method === 'Runtime.evaluate' ? 'contextId' : 'executionContextId']: parseInt(uniqueContextId, 10) }; }
-        return this.#frameOf(p).call(method, p);
+        const frame = this.#frameOf(p);
+        if (!this.#debuggers.size) return frame.call(method,p);
+        const base = frame.base, result = await frame.call(method,p);
+        const text = method === 'Runtime.evaluate' ? p.expression : p.functionDeclaration;
+        if (typeof text === 'string' && !result.exceptionDetails && frame.base === base)
+          this.parsed(frame, {text,line:1}, String(this.#nextScript++), p.contextId ?? p.executionContextId ?? base);
+        return result;
       }
       case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) f.call(method, p).catch(() => {}); return {};
       case 'Page.navigate': {

@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 125 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 19 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 53 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 128 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 17 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 52 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -28,7 +28,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | CSS | getComputedStyleForNode, getInlineStylesForNode | disable, enable | getEnvironmentVariables, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
 | DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setInspectedNode, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
-| Debugger | — | disable, enable, setAsyncCallStackDepth, setSkipAllPauses | getScriptSource, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
+| Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
@@ -67,6 +67,24 @@ promise results, session boundaries, navigation and writes to the isolated
 global object. Use the same execution context for compilation and execution.
 Named isolated worlds share one overlay per document in Goose. This test
 does not establish full isolation between worlds.
+
+## Script sources
+
+Enable `Debugger` to receive `Debugger.scriptParsed`. Use the reported
+`scriptId` with `Debugger.getScriptSource`. The [source retrieval
+test](test/playwright-features.mjs) compares the original source, its
+SHA-256 digest, JavaScript string length, module flag, session behavior
+and navigation with Chromium. The debugger supports source inspection.
+It cannot pause execution or set breakpoints.
+
+Each document keeps up to 128 recent classic scripts and modules for
+late attachment, up to 1,048,576 UTF-16 units total. While attached,
+the host also reports successful Runtime evaluations, function calls
+and persisted compilations. The host keeps at most 256 records and
+2,097,152 units per page. Sources larger than 1,048,576 units are
+omitted. Navigation drops the old document’s records. Inline start
+columns are approximate. Worker, dynamic eval and failed script
+notifications are incomplete.
 
 ## Runtime bindings
 

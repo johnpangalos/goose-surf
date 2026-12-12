@@ -33,12 +33,25 @@ const resolveModule = (spec, base) => {
   if (!hit) throw new TypeError(`Failed to resolve module specifier "${spec}". Relative references must start with either "/", "./", or "../".`);
   return hit;
 };
+// A late debugger attachment can inspect recent scripts without
+// streaming page sources to the host during normal execution.
+let watchingScripts = false, sourceUnits = 0, scriptSerial = 0;
+const recentScripts = [];
+const rememberScript = (text, url, line, isModule = false) => {
+  if (text.length > 1048576) return;
+  const entry = {text, url, line, isModule, serial: ++scriptSerial};
+  recentScripts.push(entry);
+  sourceUnits += text.length;
+  while (sourceUnits > 1048576 || recentScripts.length > 128) sourceUnits -= recentScripts.shift().text.length;
+  if (watchingScripts) $.post('script', JSON.stringify(entry));
+};
 const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
 const fillModule = (m, text, type) => {
   try {
     if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1);
+    rememberScript(text, m.url, m.line || 1, true);
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };

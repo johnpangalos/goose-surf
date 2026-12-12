@@ -165,6 +165,7 @@ const unpack = (format, bytes, last) => {
 
 // Answers what a page waits for.
 const decoders = new Map();
+export const scriptHash = text => createHash('sha256').update(text).digest('hex');
 export const answer = async (network, frame, o) => {
   switch (o.what) {
     case 'load': return network.loadForPage(frame, o, { control() {} });

@@ -30,6 +30,12 @@ class Process {
   writeLine(text) { bridge(6, this.id, text); }
   kill() { engines.delete(this.id); bridge(7, this.id); }
 }
+function scriptHash(text) {
+  const bytes = atob(bridge(24, 256, btoa($.utf8(text.toWellFormed()))));
+  let hex = '';
+  for (let i=0; i<bytes.length; i++) hex += bytes.charCodeAt(i).toString(16).padStart(2,'0');
+  return hex;
+}
 async function answer(network, frame, o) {
   switch (o.what) {
     case 'editing': return {text: bridge(10)};

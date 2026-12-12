@@ -1126,7 +1126,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
-        return eval_source(es, start, end, 1);
+        let script, world = compile_global(es, start, end);
+        if script < 0 { return v_undef(), false; }
+        let notify = arg(es, ab, argc, 3);
+        if is_callable(es, notify) {
+            let _ret, ok = call3(es, notify, v_undef(), a0, a1, arg(es, ab, argc, 2));
+            if !ok { return v_undef(), false; }
+        }
+        return call0(es, v_obj(script), v_obj(realm_this(es, world)));
     }
     if id == 1443 { if a0.k == VK_OBJ { es.realms[realm_now(es)].hooks = a0.r; } return v_undef(), true; }
 
