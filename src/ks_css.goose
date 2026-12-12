@@ -2695,6 +2695,22 @@ fn style_parent(es: const Es&, n: i64) -> i64 {
 fn style_update(es: Es&) {
     if es.style_ver == es.dom_ver { return; }
     es.style_ver = es.dom_ver;
+    // Image IDs stay stable for outstanding callbacks. Periodically
+    // rediscover URLs in a full cascade, including pseudo elements and
+    // SVG images. Partial walks alone cannot prove a resource is unused.
+    var sweep_images = false;
+    let decoded = es.css_decode_bytes.get(es.doc);
+    if decoded {
+        if decoded >= 4194304 && !es.cq_again {
+            sweep_images = true;
+            es.sd_full = true;
+            es.css_decode_bytes.remove(es.doc);
+            es.css_img_seen.clear();
+            for i in es.cssi.len {
+                if es.cssi[i].doc == es.doc { es.cssi[i].used = false; }
+            }
+        }
+    }
     if es.cq_again {
         // what moves is told from the style before this one was begun
         es.css_moves.resize(es.css_moves_at);
@@ -2769,6 +2785,15 @@ fn style_update(es: Es&) {
     es.root_fs = 16.0;
     es.root_st = -1;
     style_tree(es, es.doc);
+    if sweep_images {
+        for i in es.cssi.len {
+            let c = es.cssi[i];
+            if c.doc == es.doc && !c.used && c.img >= 0 {
+                es.cssi[i].img = -1;
+                es.cssi[i].how = 4; // dormant until the URL is mentioned again
+            }
+        }
+    }
     es.sd_styles = es.styles.len;
     es.cx_st = -1;
     es.cx_lh = -1;

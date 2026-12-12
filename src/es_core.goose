@@ -486,7 +486,7 @@ struct ColShare { c: Col, w: f64 }
 // An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
 // either pixels or the root of an SVG.
 struct FillMask { key: f64[23], at: i64, inner: i64[4] }
-struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
+struct CssImg { used: bool = true, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img { w: i64, h: i64, at: i64, room: i64, owner: i64 = -1 }
@@ -911,6 +911,7 @@ root struct Es {
     cmask: u8[>..] = [],      // what the rounded clips let through
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     any_blend: bool = false,
+    css_decode_bytes: dictionary<i64, i64> = dictionary<i64, i64> {},
     cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
     // colours: what relative ones' letters are, the current colour, is it dark
     chan: Chan = Chan { on: false, k: 0, a: 0.0, b: 0.0, c: 0.0, al: 0.0 }, col_cur: i64 = 255, col_night: bool = false, col_any: bool = false,

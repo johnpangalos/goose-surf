@@ -370,6 +370,40 @@ T.webgl = async ({page}) => {
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
+T.cssImageLifetime = async ({page}) => {
+  await page.setViewportSize({width:96,height:32});
+  await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');
+  await page.evaluate(() => {
+    const [fixed,cycling] = document.querySelectorAll('div');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    const paint = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0,0,512,512);
+      return canvas.toDataURL();
+    };
+    fixed.style.backgroundImage = 'url(' + paint('#13579b') + ')';
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = 'div:last-child::before{content:"";background:url("' + paint('#fbbf24') + '")}';
+    window.red = paint('red');
+    window.green = paint('lime');
+    cycling.style.backgroundImage = 'url("' + red + '")';
+  });
+  const check = async expected => {
+    const rgb = colors(await page.screenshot(),96,32);
+    assert.deepEqual([16,48,80].map(x => rgb.readUIntBE(x*3,3)), [0x13579b,expected,0xfbbf24]);
+  };
+  await check(0xff0000);
+  for (let i=0; i<10; i++) {
+    await page.evaluate(i => {
+      document.querySelectorAll('div')[1].style.backgroundImage = 'url("' + green + '#' + i + '")';
+    },i);
+    await check(0x00ff00);
+  }
+  await page.evaluate(() => { document.querySelectorAll('div')[1].style.backgroundImage = 'url("' + red + '")'; });
+  await check(0xff0000);
+};
 T.boxShadows = async ({page}) => {
   await page.setViewportSize({width:200,height:200});
   // Chromium 159 coverage near both edges, the corner and the clipped interior.

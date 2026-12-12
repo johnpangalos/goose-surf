@@ -53,6 +53,16 @@ const tokenize = text => {
   };
   const one = c => {
     if (c === '"' || c === "'") {
+      // Copy long, unescaped spans once. Escapes and malformed strings
+      // still go through the CSS escape parser below.
+      if (n - p > 64) {
+        const end = text.indexOf(c, p + 1);
+        const value = text.slice(p + 1, end < 0 ? n : end);
+        if (!/[\\\n\r\f]/.test(value)) {
+          p = end < 0 ? n : end + 1;
+          return { t: 's', v: value };
+        }
+      }
       let o = '';
       for (p++; p < n; p++) {
         const d = text[p];
@@ -86,6 +96,14 @@ const tokenize = text => {
         const m = /^\([ \t\n\r\f]*(["']?)/.exec(text.slice(p));
         if (!m[1]) {
           p += m[0].length;
+          if (n - p > 64) {
+            const end = text.indexOf(')', p);
+            const value = text.slice(p, end < 0 ? n : end);
+            if (!/[\0-\x20"'(\\]/.test(value)) {
+              p = end < 0 ? n : end + 1;
+              return { t: 'u', v: value };
+            }
+          }
           let o = '';
           for (; p < n; p++) {
             const d = text[p];
@@ -122,7 +140,11 @@ const numText = n => {
   const s = String(r === 0 ? 0 : r);
   return s.includes('e') ? r.toFixed(6).replace(/\.?0+$/, '') : s;
 };
-const strText = s => { let o = '"'; for (const c of s) o += c === '"' || c === '\\' ? '\\' + c : c === '\0' ? '�' : (c < ' ' || c === '\x7f') ? '\\' + c.charCodeAt(0).toString(16) + ' ' : c; return o + '"'; };
+const strText = s => {
+  if (!/[\0-\x1f"\\\x7f]/.test(s)) return '"' + s + '"';
+  let o = '"'; for (const c of s) o += c === '"' || c === '\\' ? '\\' + c : c === '\0' ? '�' : (c < ' ' || c === '\x7f') ? '\\' + c.charCodeAt(0).toString(16) + ' ' : c;
+  return o + '"';
+};
 const idText = s => (/^(?:--|-?[a-zA-Z_])[-\w]*$/.test(s) ? s : G.CSS.escape(s));
 const urlText = s => `url(${strText(s)})`;
 // Joins printed pieces: one space between, none before a comma.

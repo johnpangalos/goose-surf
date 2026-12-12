@@ -898,7 +898,16 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let m = arg(es, ab, argc, 1);
         let n = node_of(es, arg(es, ab, argc, 2));
         es.cssi[i].how = 3;
-        if m.k == VK_NUM && m.n >= 0.0 { es.cssi[i].how = 2; es.cssi[i].img = m.n as! i64; }
+        if m.k == VK_NUM && m.n >= 0.0 {
+            let img = m.n as! i64;
+            es.cssi[i].how = 2;
+            es.cssi[i].img = img;
+            let doc = es.cssi[i].doc;
+            var bytes = es.imgs[img].room * 4;
+            let previous = es.css_decode_bytes.get(doc);
+            if previous { bytes += previous; }
+            es.css_decode_bytes.insert(doc, bytes);
+        }
         else if n >= 0 { let w = arg(es, ab, argc, 3); let h = arg(es, ab, argc, 4); es.cssi[i].how = 2; es.cssi[i].node = n; es.cssi[i].w = w.n; es.cssi[i].h = h.n; }
         return v_undef(), true;
     }
