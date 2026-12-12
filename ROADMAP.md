@@ -645,3 +645,11 @@ paths, and both forms of textLength. Spacing-only adjustment moves glyphs
 without stretching their character cells. Measurements allow 1/16 CSS px or
 degrees for floating-point placement; this does not assert pixel or
 complex-script shaping parity.
+
+`node test-engine-forms.mjs <playwright-package> <chrome-headless-shell>`
+compares fourteen trusted offline form cases with Chromium. It checks which
+controls contribute values, explicit submitters, validation, cancellation,
+and `formdata` ordering and mutation. Detached forms can still produce
+`FormData`, but `requestSubmit()` does not validate or fire a submit event
+until reconnected. Removing the form during submission prevents navigation.
+This suite does not send requests or start the optional network host.

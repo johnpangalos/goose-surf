@@ -217,7 +217,7 @@ const formTo = (target, url, o, n) => {
   $.post('open', JSON.stringify({ url, link: true, ...o, noopener: /\b(noopener|noreferrer)\b/.test($.attr(n, 'rel') || '') || (to === '_blank' && !/\bopener\b/.test($.attr(n, 'rel') || '')) }));
 };
 K.requestSubmit = (form, btn) => {
-  if (form[SUBMITTING]) return;
+  if (!$.connected(form) || form[SUBMITTING]) return;
   hide(form, SUBMITTING, true);
   try {
     if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = formControls(form).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
