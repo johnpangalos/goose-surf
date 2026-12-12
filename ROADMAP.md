@@ -45,6 +45,10 @@ usable and publish only tested changes.
   History.go coerces deltas to signed 32-bit integers before local traversal.
   Reference fixtures check string, fractional and wrapped deltas, event
   order and URLs, and that state writes do not fire traversal events.
+  Back/Forward restore `:target` styling separately from the stored scroll
+  position; pushState and replaceState do not themselves change the target.
+  Reference tests cover a cleared fragment, the same hash on different
+  history paths, and viewport paint.
 
 
 ## First upstream browser acceptance test

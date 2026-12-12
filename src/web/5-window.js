@@ -300,14 +300,18 @@ const goTo = (u, replace) => {
 // before repeating that lookup with its percent-decoded value.
 const indicated = id => id && (document.getElementById(id) ||
   $.query(document, 'a[name]', true).find(a => $.attr(a, 'name') === id));
-const hashTo = (href, replace) => {
-  const old = K.url;
-  if (href !== old) sameDoc(href, null, !replace);
+const updateFragmentTarget = href => {
   const raw = new URL(href).hash.slice(1);
   let id = raw;
   try { id = decodeURIComponent(raw); } catch {}
   const n = indicated(raw) || (id !== raw && indicated(id));
   $.target(n ? $.attr(n, 'id') || null : null);
+  return { n, id };
+};
+const hashTo = (href, replace) => {
+  const old = K.url;
+  if (href !== old) sameDoc(href, null, !replace);
+  const { n, id } = updateFragmentTarget(href);
   if (n) K.reveal(n, { block: 'start' }); else if (!id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
 };
@@ -358,6 +362,9 @@ K.traverse = n => {
   K.url = h.url;
   $.sameDocument(h.url, 2);
   fire(G, new PopStateEvent('popstate', { state: h.state }));
+  // Restore target styling without jumping to the fragment's scroll position.
+  // State writes alone leave the target untouched.
+  updateFragmentTarget(h.url);
   if (h.restoration === 'auto') K.scroll(document, h.x, h.y);
   if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
     fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url }));

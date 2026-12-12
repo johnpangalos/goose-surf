@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { colors } from './tools/reference-png.mjs';
 
 // A closed fixture table fills the host's role. Navigation requests are only
 // observed and compared to expected values; this test cannot load a URL.
@@ -168,6 +169,23 @@ const historyExpected = (key,path,hash,urls) => [
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
+const targetPage = origin + '/target-history';
+const targetState = "[location.pathname,location.hash,document.querySelector(':target')?.id ?? null,scrollY]";
+const targetCases = [
+  ['location.hash="first"', '/target-history', '#first', 'first', 30],
+  ['location.hash="second"', '/target-history', '#second', 'second', 55],
+  ['history.back()', '/target-history', '#first', 'first', 30],
+  ['history.back()', '/target-history', '', null, 0],
+  ['history.forward()', '/target-history', '#first', 'first', 30],
+  ['history.replaceState(null,"","#second")', '/target-history', '#second', 'first', 30],
+  ['history.pushState(null,"","#first")', '/target-history', '#first', 'first', 30],
+  ['history.back()', '/target-history', '#second', 'second', 30],
+  ['history.forward()', '/target-history', '#first', 'first', 30],
+  ['history.replaceState(null,"","/other-target#second")', '/other-target', '#second', 'first', 30],
+  ['history.pushState(null,"","/target-history#second")', '/target-history', '#second', 'first', 30],
+  ['history.back()', '/other-target', '#second', 'second', 30],
+];
+const targetShots = [];
 const docs = new Map([
   [first, `<!doctype html><title>First</title><style>
     body{background:#e8c0a0;margin:0} a{display:block;width:120px;height:24px}
@@ -177,6 +195,7 @@ const docs = new Map([
     <script>window.clicks=0;document.getElementById('stay').addEventListener('click',e=>{
       clicks++; e.preventDefault();
     });</script>`],
+  [targetPage, '<!doctype html><style>body{margin:0;height:250px;background:#eee}div{position:absolute;left:8px;width:24px;height:20px;background:#53535f}#first{top:30px}#second{top:55px}div:target{background:#1b9a67}</style><div id=first></div><div id=second></div>'],
   [second, '<!doctype html><title>Second</title><style>body{background:#264866}</style><p>Second fixture</p>']
 ]);
 let engine, exited, lines, stderr, deadline;
@@ -323,6 +342,12 @@ try{
     await eval_('historyEvents.length=0; '+step);
     assert.deepEqual(await eval_('historyEvents'),historyExpected(key,path,hash,urls),step+' to '+key);
   }
+  await commit(targetPage,5);
+  for (const [step,...want] of targetCases) {
+    await eval_(step);
+    assert.deepEqual(await eval_(targetState),want,step+' target and scroll state');
+    targetShots.push(await screenshot());
+  }
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -387,6 +412,16 @@ if (packageDir || chromePath) {
       if (urls) await page.waitForFunction(()=>historyEvents.length>=2,null,{timeout:3000});
       assert.deepEqual(await page.evaluate('historyEvents'),historyExpected(key,path,hash,urls),step+' to '+key);
     }
+    await page.goto(targetPage);
+    for (let i=0;i<targetCases.length;i++) {
+      const [step,...want]=targetCases[i];
+      await page.evaluate(step);
+      await page.waitForFunction(([path,hash,target,y])=>
+        location.pathname===path&&location.hash===hash&&
+        (document.querySelector(':target')?.id ?? null)===target&&scrollY===y,want,{timeout:3000});
+      assert.deepEqual(await page.evaluate(targetState),want,step+' (Chromium control)');
+      assert.deepEqual(colors(targetShots[i],160,90),colors(await page.screenshot(),160,90),step+' viewport paint');
+    }
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment precedence, History.go coercion and traversal events, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment precedence, history target styling, History.go coercion and traversal events, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
