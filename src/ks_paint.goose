@@ -2051,14 +2051,44 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         }
         return;
     }
+    let direct = !es.in_layer && !es.cm_on;
     for y in oy0..oy1 { for x in ox0..ox1 {
-        let mx, my, seen = tf_back(t, ((x as f64) + 0.5) / ps + pdx, ((y as f64) + 0.5) / ps + pdy);
-        if !seen { continue; }
+        let px = ((x as f64) + 0.5) / ps + pdx;
+        let py = ((y as f64) + 0.5) / ps + pdy;
+        var mx = 0.0; var my = 0.0;
+        if flat {
+            let dx = px - t.e; let dy = py - t.f;
+            mx = (t.d * dx - t.c * dy) / det;
+            my = (t.a * dy - t.b * dx) / det;
+        } else {
+            let tx, ty, seen = tf_back(t, px, py);
+            if !seen { continue; }
+            mx = tx; my = ty;
+        }
         let u = (mx - x0) * k - 0.5;
         let v = (my - y0) * k - 0.5;
         if u < -1.0 || v < -1.0 || u > w as f64 || v > h as f64 { continue; }
-        let iu = floor(u) as! i64; let iv = floor(v) as! i64;
-        let fu = u - floor(u); let fv = v - floor(v);
+        let iu = if u < 0.0 { -1 } else { u as! i64 };
+        let iv = if v < 0.0 { -1 } else { v as! i64 };
+        // Most samples inside a card cover a uniform background. Four
+        // identical texels interpolate to that texel, including its alpha.
+        if direct && iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h {
+            let at = (iv * w + iu) * 4;
+            let below = at + w * 4;
+            let top = binary::u64le(es.lay[at..at + 8], 0);
+            if top == binary::u64le(es.lay[below..below + 8], 0) && top >> 32 == (top & 4294967295) {
+                let alpha = es.lay[at + 3] as i64;
+                if alpha == 0 { continue; }
+                let pos = es.fb_at + (y * es.pw + x) * 3;
+                for c in 3 {
+                    let src = es.lay[at + c] as i64;
+                    let dest = es.fb[pos + c] as i64;
+                    es.fb[pos + c] = ((src * alpha + dest * (255 - alpha) + 127) / 255) as! u8;
+                }
+                continue;
+            }
+        }
+        let fu = u - (iu as f64); let fv = v - (iv as f64);
         var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
         for c in 4 {
             let cx = iu + (c & 1); let cy = iv + (c >> 1);
