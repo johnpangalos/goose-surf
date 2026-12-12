@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 95 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 96 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -785,6 +785,37 @@ held at 122 of 124 files. The [results](docs/image-url-collection.json)
 include the remaining failures. Both hosts passed 92 local feature tests.
 The 195 selected Playwright tests, 26 layout suites, 90 retained frame
 comparisons and 261 standalone JavaScript comparisons passed.
+
+### Resizing a list
+
+The [resize benchmark](docs/benchmarks.md#benchmark-a-local-page)
+alternates a 500-row list between 744 and 720 CSS pixels 20 times.
+It checks the last row’s width and the list’s height at every step,
+then captures a 1280 × 800 PNG. All engines used full layout. The
+table gives medians of 18 runs with rotating browser order. Each
+column has its own median. Times are in milliseconds and PSS covers
+the browser process tree after capture.
+
+| Browser | Load | 20 resizes | PNG | Total | PSS, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose Surf `6fef331` | 9.92 | 59.54 | 8.86 | 78.69 | 49.0 |
+| Goose Surf `a6af835` | 10.19 | 1.99 | 8.91 | 20.89 | 46.6 |
+| Chromium 159 | 13.59 | 30.53 | 30.10 | 74.58 | 215.3 |
+| Kitesurf | 138.76 | 69.22 | 24.20 | 234.18 | 589.7 |
+
+A change to the container previously recomputed styles across all
+1,500 descendants. The engine can keep those styles when an inline
+change affects only box dimensions and descendants cannot observe it.
+For left-aligned text on a single line, it records how much room the
+line needs and reuses the result while the contents still fit.
+[Thirty frames](test/retained.mjs) matched fresh layout in pixels and
+element geometry across wrapping, alignment and inheritance changes.
+
+The [samples](docs/resize.json) also include 62 alternating runs of
+the two Goose builds, with other tests running on the same machine.
+Median time for the 20 resizes fell from 62.92 to 1.94 ms. For the
+ordinary first-row edits, total time changed from 28.72 to 28.19 ms
+with static HTML and from 25.27 to 25.57 ms for a scripted page.
 
 ### Long sessions
 

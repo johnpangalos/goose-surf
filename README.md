@@ -19,9 +19,17 @@ long on this workload.
 
 ![Time to build, update and capture a page in milliseconds. Goose Surf 23.3, Chromium 56.0, Kitesurf 235.0.](docs/charts/page-time.svg)
 
+### Resize 500 rows 20 times in 1.99 ms
+
+In a [separate 18-run comparison](ROADMAP.md#resizing-a-list), each
+resize checked the last row’s width and the list’s height. Chromium
+took 30.53 ms and Kitesurf took 69.22 ms for those updates. Including
+page load and a screenshot, Goose Surf finished in **20.89 ms**,
+compared with 74.58 ms in Chromium and 234.18 ms in Kitesurf.
+
 ### 44.0 MiB for the whole browser
 
-In the same test, Goose Surf used **76% less memory than Chromium**. That leaves
+In the JavaScript-to-PNG test, Goose Surf used **76% less memory than Chromium**. That leaves
 more room for the rest of your test suite on a small CI runner.
 We measured proportional set size (PSS) across the browser’s processes
 after capture.
