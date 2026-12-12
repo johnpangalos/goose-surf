@@ -2,6 +2,7 @@
 import ks_place;
 import os;
 import ks_image;
+import ks_vp8enc;
 import ks_draw;
 import ks_border;
 import binary;
@@ -2296,7 +2297,14 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
     } else { paint(es, x, y, s, pw as! i64, ph as! i64); }
     var bytes: u8[>..] = [];
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); bytes.append(es.zout[..]); }
-    else if webp { webp_encode(es, es.fa.len > 0); bytes.append(es.zout[..]); }
+    else if webp {
+        // Chromium reserves quality 100 and an absent quality for VP8L.
+        let quality = param_num(es, p, "quality", 100.0);
+        if quality >= 0.0 && quality < 100.0 && es.pw < 16384 && es.ph < 16384 {
+            vp8_write(es, quality as! i64);
+        } else { webp_encode(es, es.fa.len > 0); }
+        bytes.append(es.zout[..]);
+    }
     else { png_bytes(es, bytes); }
     reply_open(es, id);
     out(es, "{\"data\":\"");
