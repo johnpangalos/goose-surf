@@ -253,10 +253,13 @@ async function measureLifetime({kind, context, pid}) {
       assert.equal(await page.evaluate(start => window.spin(start), i*5000), 2560000);
       if (i%20 === 19) sample('paddedStrings', (i+1)*5000);
     }
-    for (let i=1; i<=100; i++) {
+    const navigations = Number(env.NAVIGATIONS ?? 100);
+    assert(Number.isSafeInteger(navigations) && navigations > 0);
+    const interval = Math.ceil(navigations / 5);
+    for (let i=1; i<=navigations; i++) {
       await page.goto('data:text/html,' + encodeURIComponent('<p id="step">' + i + '</p>'));
       assert.equal(await page.evaluate(() => document.getElementById('step').textContent), String(i));
-      if (i%20 === 0) sample('navigations', i);
+      if (i%interval === 0 || i === navigations) sample('navigations', i);
     }
     console.log(JSON.stringify({kind, workload:'lifetime', unit:'KiB', data}));
   } finally { await page.close(); }

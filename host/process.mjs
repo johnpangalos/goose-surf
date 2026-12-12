@@ -59,7 +59,11 @@ export class Process extends EventEmitter {
       socket.on('close', gone);
     }, gone);
   }
-  write(text) { if (this.#dead) return; if (this.#socket) this.#socket.write(text); else this.#early.push(text); }
+  writeLine(text) {
+    if (this.#dead) return;
+    text += '\n';
+    if (this.#socket) this.#socket.write(text); else this.#early.push(text);
+  }
   kill() {
     if (this.#dead) return;
     this.#dead = true;

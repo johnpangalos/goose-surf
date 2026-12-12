@@ -560,12 +560,15 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     if (op == 6) {
         Page *page = g_hash_table_lookup(pages, KEY(id));
         if (page) {
-            if ((guint64)data.len > max_page_bytes - page->output->len) {
+            /* Frame the message here so the VM can release its JSON result
+               without retaining a second string for the trailing newline. */
+            if ((guint64)data.len >= max_page_bytes - page->output->len) {
                 post(5, page->id, NULL);
                 g_hash_table_remove(pages, KEY(id));
                 return -1;
             }
             g_string_append_len(page->output, data.data, data.len);
+            g_string_append_c(page->output, '\n');
             if (!page->writer && flush_page(page->fd, 0, page))
                 page->writer = g_unix_fd_add(page->fd, G_IO_OUT, flush_page, page);
         }

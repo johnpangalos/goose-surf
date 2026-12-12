@@ -28,6 +28,9 @@ KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
 The `lifetime` workload records process tree PSS in KiB in one tab
 after every 100,000 padded values, then after every 20 navigations.
 It runs once per browser and checks each result along the way.
+Set `NAVIGATIONS=500` for the extended run. The default is 100.
+The benchmark samples navigation memory at five evenly spaced points
+when the count is divisible by five, and always includes the final page.
 
 For upstream Kitesurf, supply the running local endpoint and the host PID
 of its `workerd` process. With `CHROMIUM`, `KITESURF_WS` and `KITESURF_PID`

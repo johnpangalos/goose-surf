@@ -27,7 +27,7 @@ class Process {
     engines.set(this.id, this);
   }
   on(name, fn) { this[name] = fn; }
-  write(text) { bridge(6, this.id, text); }
+  writeLine(text) { bridge(6, this.id, text); }
   kill() { engines.delete(this.id); bridge(7, this.id); }
 }
 async function answer(network, frame, o) {

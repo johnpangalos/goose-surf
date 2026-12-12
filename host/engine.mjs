@@ -103,7 +103,7 @@ export class Engine {
     // Progress reports and dialog completion restart the clock.
     if (this.#owed === 1) this.#guard();
   }
-  #write(message) { if (!this.#exited) this.#process.write(JSON.stringify(message) + '\n'); }
+  #write(message) { if (!this.#exited) this.#process.writeLine(JSON.stringify(message)); }
   #guard() {
     clearTimeout(this.#watchdog);
     if (this.#owed > 0 && !this.#dialogOpen && !this.#exited) this.#watchdog = setTimeout(() => this.#crashed(), STUCK_MS);
