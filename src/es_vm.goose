@@ -298,6 +298,38 @@ fn strict_eq(es: Es&, a: Val, b: Val) -> bool {
         _ => a.r == b.r,
     }
 }
+// A list length is stable only while the original getter is visible
+// directly on its prototype. The ordinary VM handles replacements, own
+// properties, proxies, live collections, and inherited indexed values.
+fn can_scan(es: Es&, o: i64) -> bool {
+    if es.objs[o].cls == OC_ARRAY { return true; }
+    if es.objs[o].cls != OC_ARGUMENTS || es.objs[o].d != 1 || own_prop(es, o, A_LENGTH) >= 0 { return false; }
+    let proto = es.objs[o].proto;
+    if proto < 0 || es.objs[proto].cls != OC_PLAIN { return false; }
+    let p = own_prop(es, proto, A_LENGTH);
+    if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
+    let getter = es.accessors[es.props[p].access].getter;
+    return getter >= 0 && es.objs[getter].cls == OC_FUNC && es.tmpls[es.objs[getter].a].tier == -6;
+}
+// Skip only dense, unequal entries. Resume at the ordinary test before
+// any hole, match, or potential user code, with the index up to date.
+fn scan_loop(es: Es&, env: i64, top: i64, operand: i64) {
+    let array = es.env_vals[local_slot(es, env, top + 4)];
+    if array.k != VK_OBJ || !can_scan(es, array.r) { return; }
+    let at = local_slot(es, env, top + 1);
+    let start = es.env_vals[at];
+    let len = es.objs[array.r].el_len;
+    if start.k != VK_NUM || !(start.n >= 0.0 && start.n < len as f64) || floor(start.n) != start.n { return; }
+    let needle = if es.code[operand] == OP_CONST { es.consts[es.code[operand + 1]] } else { es.env_vals[local_slot(es, env, operand + 1)] };
+    var i = start.n as! i64;
+    let limit = min(len, i + 4096);
+    while i < limit {
+        let v = el_get(es, array.r, i);
+        if v.k == VK_HOLE || strict_eq(es, v, needle) { break; }
+        i += 1;
+    }
+    if i != start.n as! i64 { es.env_vals[at] = v_int(i); }
+}
 recursive fn loose_eq(es: Es&, a: Val, b: Val) -> bool, bool {
     if a.k == b.k { return strict_eq(es, a, b), true; }
     if is_nullish(a) && is_nullish(b) { return true, true; }
@@ -2600,6 +2632,11 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_REDUCE => { pc = reduce_loop(es, es.code[pc], code_base, env); },
+            OP_SCAN => {
+                let top = code_base + es.code[pc];
+                scan_loop(es, env, top, code_base + es.code[pc + 1]);
+                pc = top;
+            },
             OP_JMP => { pc = code_base + es.code[pc]; },
             OP_JF => {
                 let v = pop(es);

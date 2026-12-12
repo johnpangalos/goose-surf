@@ -738,6 +738,43 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.collectionChanges = async ({page}) => {
+  await page.setContent('<main>' + '<b></b>'.repeat(80) + '</main>');
+  const result = await page.evaluate(() => {
+    function find(nodes, target) {
+      for (let i=0; i<nodes.length; i++) if (nodes[i] === target) return i;
+      return -1;
+    }
+    const root = document.querySelector('main');
+    const fixed = root.querySelectorAll('b'), live = root.childNodes, kids = root.children;
+    const last = fixed[79];
+    for (let i=0; i<40; i++) for (const list of [fixed,live,kids]) find(list,last);
+    const positions = () => [fixed,live,kids].map(list => find(list,last));
+    const checks = [positions()];
+    root.firstChild.remove();
+    root.prepend('prefix');
+    checks.push(positions());
+    const original = Object.getOwnPropertyDescriptor(NodeList.prototype,'length');
+    let reads = 0;
+    try {
+      Object.defineProperty(NodeList.prototype,'length',{get() { reads++; return 3; }});
+      checks.push(positions(),reads);
+    } finally { Object.defineProperty(NodeList.prototype,'length',original); }
+    Object.defineProperty(live,'length',{value:4, configurable:true});
+    checks.push(positions());
+    delete live.length;
+    const proxy = new Proxy(fixed,{get(target,key) {
+      if (key === '11') return last;
+      return target[key];
+    }});
+    checks.push(find(proxy,last));
+    last.remove();
+    checks.push(positions(),live[79] === undefined);
+    return checks;
+  });
+  assert.deepEqual(result,[[79,79,79],[79,79,78],[-1,-1,78],8,[79,-1,78],11,[79,-1,-1],true]);
+};
+
 T.parseObservers = async ({page}) => {
   await page.goto(base+'/parsed');
   assert.equal(await page.evaluate(() => window.beforeNext),true);

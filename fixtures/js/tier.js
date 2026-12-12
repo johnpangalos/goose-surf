@@ -116,3 +116,36 @@ T(() => {
   return [first, second, pick(proxy, b), cap(-0, 0), cap(4), cap('30', '4'),
           cap({valueOf() { seen.push('coerce'); return 9; }}, 3), seen];
 });
+T(() => {
+  function matches(list, value, visit) {
+    for (let i=0; i<list.length; i++) if (list[i] === value) visit(i);
+  }
+  const found = [], values = Array(80).fill(0);
+  values[23] = values[70] = 2;
+  for (let k=0; k<25; k++) matches(values, -1, () => { throw Error('unexpected'); });
+  const proto = Object.create(Array.prototype, {
+    46: { get() { found.push('get'); values[48] = 2; return 2; } }
+  });
+  Object.setPrototypeOf(values, proto);
+  matches(values, 2, i => {
+    found.push(i);
+    if (i === 23) delete values[46];
+    if (i === 48) values.length = 52;
+  });
+  return found;
+});
+T(() => {
+  function first(values, key) {
+    for (var i=0; i<values.length; i++) if (key === values[i]) break;
+    return i;
+  }
+  const original = Array(25).fill('a');
+  original.push('needle');
+  const obj = {length: 10, get 5() { this.length = 3; return 'b'; }};
+  const calls = [];
+  const proxy = new Proxy(['x','y','z'], {
+    get(target,key) { calls.push(key); return target[key]; }
+  });
+  return [first(original,'needle'), first(original,NaN), first([0,5,-0],-0),
+    first([false,,true],undefined), first(obj,'a'), first(proxy,'z'), calls];
+});

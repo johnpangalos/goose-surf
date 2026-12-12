@@ -719,6 +719,15 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
 // argument evaluation have already run. A guard miss resumes at the JS
 // entry point without invoking any getter or mutating the tree.
 fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
+    // The usual property lookup selected the original getter. A proxy,
+    // a live list, or an arbitrary receiver must still run the JS body.
+    if op == 4 {
+        let v = es.stack[base - 1];
+        if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARGUMENTS || es.objs[v.r].d != 1 { return false; }
+        es.stack[base - 2] = v_int(es.objs[v.r].el_len);
+        es.sp = base - 1;
+        return true;
+    }
     let w = es.dom_watch;
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || truthy(es, el_get(es, w, 4)) { return false; }
     let parent = node_of(es, es.stack[base - 1]);
@@ -828,10 +837,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
     if id == 1587 {
-        if !es.hosted && es.dom_watch < 0 && argc == 5 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+        if !es.hosted && es.dom_watch < 0 && argc == 6 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");
-            for i in 4 {
+            for i in 5 {
                 let v = es.stack[ab + 1 + i];
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpls[es.objs[v.r].a].tier = -2 - i; }
             }
@@ -1196,6 +1205,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1486 { // list(array, prototype): the array's elements in an object that is no array
         if a0.k != VK_OBJ || a1.k != VK_OBJ { return v_undef(), true; }
         let o = obj_new(es, a1.r, OC_ARGUMENTS);
+        es.objs[o].d = 1; // static DOM list
         let k = es.objs[a0.r].el_len;
         el_reserve(es, o, k);
         let s = es.objs[o].el_start;

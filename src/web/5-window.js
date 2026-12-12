@@ -17,7 +17,8 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // DOM method. A replaced ranges array always leaves the old one nonempty.
 const domWatch = [observers, ranges, iterators, customs, false];
 $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
-  Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set);
+  Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
+  Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get);
 const document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);

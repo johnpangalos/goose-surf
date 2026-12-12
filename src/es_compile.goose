@@ -144,6 +144,7 @@ const OP_SET_HOME: i64 = 129;     // obj fn -> obj fn (sets fn home object)
 const OP_DEL_VAR: i64 = 130;
 const OP_NEW_TARGET_CHECK: i64 = 131;
 const OP_STEP: i64 = 157; // hops, slot, signed skip over generic update
+const OP_SCAN: i64 = 159; // loop test, comparison operand
 const OP_REDUCE: i64 = 158; // plan index, replaces the back edge
 const OP_GET_METHOD: i64 = 156; // atom: receiver -> method receiver
 
@@ -1600,6 +1601,28 @@ fn reduction_term(code: const i64[:], i: i64, acc: i64) -> i64 {
     if i + 9 <= code.len && code[i + 7] == OP_GET_PROP { return i + 9; }
     return i + 7;
 }
+// A failed strict comparison must go directly to the single increment.
+// The matching branch stays ordinary bytecode: it can run arbitrary JS,
+// including changing the list or index before the next iteration.
+fn scan_operand(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
+    let code = c.code[fn_start(c) + top..];
+    if code.len < 23 || jf != fn_start(c) + top + 10 ||
+       code[0] != OP_GET_VAR || code[1] != hops || code[2] != slot ||
+       code[3] != OP_GET_VAR || same_var(code, 0, 3) ||
+       code[6] != OP_GET_PROP || code[7] != A_LENGTH || code[8] != OP_LT || code[9] != OP_JF { return -1; }
+    var a: i64 = 11;
+    var needle: i64 = 18;
+    if code[a] != OP_GET_VAR || !same_var(code, a, 3) || code[a + 3] != OP_GET_VAR || !same_var(code, a + 3, 0) {
+        needle = 11;
+        a = if code[needle] == OP_CONST { 13 } else { 14 };
+    }
+    if code[a] != OP_GET_VAR || !same_var(code, a, 3) || code[a + 3] != OP_GET_VAR ||
+       !same_var(code, a + 3, 0) || code[a + 6] != OP_GET_ELEM { return -1; }
+    if code[needle] != OP_CONST && (code[needle] != OP_GET_VAR || same_var(code, needle, 0)) { return -1; }
+    let test: i64 = if code[needle] == OP_CONST { 20 } else { 21 };
+    if code.len < test + 3 || code[test] != OP_SEQ || code[test + 1] != OP_JF || code[test + 2] != here(c) { return -1; }
+    return top + needle;
+}
 fn lower_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
     let code = c.code[fn_start(c) + top..];
     if code.len < 19 || code[0] != OP_GET_VAR || code[1] != hops || code[2] != slot { return -1; }
@@ -1670,6 +1693,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     // that case and never batch across it.
     var step: i64 = -1;
     var plan: i64 = -1;
+    var needle: i64 = -1;
     var down = false;
     let copy = c.code.len;
     if n.c >= 0 {
@@ -1680,7 +1704,10 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
                 let hops, slot, binding = resolve(c, ref.a);
                 if binding >= 0 && c.binds[binding].kind != BK_CONST && c.binds[binding].kind != BK_IMPORT {
                     down = update.a == P_DEC;
-                    if !down && jf >= 0 { plan = lower_reduction(c, es, top, jf, hops, slot); }
+                    if !down && jf >= 0 {
+                        plan = lower_reduction(c, es, top, jf, hops, slot);
+                        if plan < 0 { needle = scan_operand(c, top, jf, hops, slot); }
+                    }
                     step = c.code.len;
                     emit3(c, OP_STEP, hops, slot, 0);
                 }
@@ -1697,7 +1724,9 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
         }
     }
     if n.c < 0 && lexical && fns != c.nfns { emit(c, OP_COPY_ENV); }
-    if plan >= 0 { emit1(c, OP_REDUCE, plan); } else { emit1(c, OP_JMP, top); }
+    if plan >= 0 { emit1(c, OP_REDUCE, plan); }
+    else if needle >= 0 { emit2(c, OP_SCAN, top, needle); }
+    else { emit1(c, OP_JMP, top); }
     if jf >= 0 { patch(c, jf); }
     plist_patch(c, c.targets[t].brk, here(c));
     c.targets.pop();
