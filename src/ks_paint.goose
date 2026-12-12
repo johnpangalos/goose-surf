@@ -285,22 +285,22 @@ fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
     if es.in_layer {
         // over a layer that may be transparent here
         let k = y * es.pw + x;
-        let under = (es.la[k] as f64) / 255.0;
+        let under = (es.la[es.la_at + k] as f64) / 255.0;
         let o = a + under * (1.0 - a);
         for s in 3 {
             let c = ((color >> (24 - s * 8)) & 255) as f64;
-            let v = es.fb[at + s] as f64;
-            es.fb[at + s] = ((c * a + v * under * (1.0 - a)) / o + 0.5) as! u8;
+            let v = es.fb[es.fb_at + at + s] as f64;
+            es.fb[es.fb_at + at + s] = ((c * a + v * under * (1.0 - a)) / o + 0.5) as! u8;
         }
-        es.la[k] = (o * 255.0 + 0.5) as! u8;
+        es.la[es.la_at + k] = (o * 255.0 + 0.5) as! u8;
         return;
     }
-    let r = es.fb[at] as f64;
-    let g = es.fb[at + 1] as f64;
-    let b = es.fb[at + 2] as f64;
-    es.fb[at] = (r + (((color >> 24) & 255) as f64 - r) * a + 0.5) as! u8;
-    es.fb[at + 1] = (g + (((color >> 16) & 255) as f64 - g) * a + 0.5) as! u8;
-    es.fb[at + 2] = (b + (((color >> 8) & 255) as f64 - b) * a + 0.5) as! u8;
+    let r = es.fb[es.fb_at + at] as f64;
+    let g = es.fb[es.fb_at + at + 1] as f64;
+    let b = es.fb[es.fb_at + at + 2] as f64;
+    es.fb[es.fb_at + at] = (r + (((color >> 24) & 255) as f64 - r) * a + 0.5) as! u8;
+    es.fb[es.fb_at + at + 1] = (g + (((color >> 16) & 255) as f64 - g) * a + 0.5) as! u8;
+    es.fb[es.fb_at + at + 2] = (b + (((color >> 8) & 255) as f64 - b) * a + 0.5) as! u8;
 }
 fn set_clip(es: Es&, c: i64) {
     es.clip_now = c;
@@ -431,7 +431,7 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
         let b = ((color >> 8) & 255) as! u8;
         for y in y0..y1 {
             var at = (y * es.pw + x0) * 3;
-            for x in x0..x1 { es.fb[at] = r; es.fb[at + 1] = g; es.fb[at + 2] = b; at += 3; }
+            for x in x0..x1 { es.fb[es.fb_at + at] = r; es.fb[es.fb_at + at + 1] = g; es.fb[es.fb_at + at + 2] = b; at += 3; }
         }
         return;
     }
@@ -720,9 +720,9 @@ fn gap_keep(es: Es&, c: i64, top: f64, bottom: f64) -> i64 {
     let x0, y0, x1, y1 = gap_rect(es, c, top, bottom);
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;
-        for k in 3 { let v = es.fb[i * 3 + k]; es.gap_px.push(v); }
+        for k in 3 { let v = es.fb[es.fb_at + i * 3 + k]; es.gap_px.push(v); }
         var a: u8 = 255;
-        if es.in_layer { a = es.la[i]; }
+        if es.in_layer { a = es.la[es.la_at + i]; }
         es.gap_px.push(a);
     } }
     return at;
@@ -732,8 +732,8 @@ fn gap_back(es: Es&, c: i64, held: i64, top: f64, bottom: f64) {
     var j = held;
     for y in y0..y1 { for x in x0..x1 {
         let i = y * es.pw + x;
-        for k in 3 { let v = es.gap_px[j + k]; es.fb[i * 3 + k] = v; }
-        if es.in_layer { let a = es.gap_px[j + 3]; es.la[i] = a; }
+        for k in 3 { let v = es.gap_px[j + k]; es.fb[es.fb_at + i * 3 + k] = v; }
+        if es.in_layer { let a = es.gap_px[j + 3]; es.la[es.la_at + i] = a; }
         j += 4;
     } }
     es.gap_px.resize(held);
@@ -1730,7 +1730,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     }
     x0 = floor(max(x0, ux0 - 2.0)); y0 = floor(max(y0, uy0 - 2.0)); x1 = ceil_f(min(x1, ux1 + 2.0)); y1 = ceil_f(min(y1, uy1 + 2.0));
     if x1 <= x0 || y1 <= y0 { return; }
-    let ps = es.p_s; let pdx = es.p_x; let pdy = es.p_y; let pw = es.pw; let ph = es.ph; let was = es.in_layer;
+    let ps = es.p_s; let pdx = es.p_x; let pdy = es.p_y;
     var big = max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d));
     if !flat {
         // as large as the nearest of it
@@ -1753,38 +1753,13 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
     let w = ceil_f((x1 - x0) * k) as! i64;
     let h = ceil_f((y1 - y0) * k) as! i64;
-    let held = es.fb_held.len;
-    es.fb_held.append(es.fb[..]);
-    let la_held = es.la_held.len;
-    es.la_held.append(es.la[..]);
-    es.fb.clear();
-    es.fb.resize(w * h * 3, 0);
-    es.la.clear();
-    es.la.resize(w * h, 0);
-    es.in_layer = true;
-    es.cm_for = -1;
+    let view = layer_open(es, 0, 0, w, h);
     let exact = es.p_exact;
     es.p_exact = larger;
-    es.p_x = x0; es.p_y = y0; es.p_s = k; es.pw = w; es.ph = h;
+    es.p_x = x0; es.p_y = y0; es.p_s = k;
     paint_range(es, lo, hi);
     es.p_exact = exact;
-    es.lay.clear();
-    es.lay.resize(w * h * 4, 0);
-    for i in w * h {
-        for s in 3 { let v = es.fb[i * 3 + s]; es.lay[i * 4 + s] = v; }
-        let v = es.la[i];
-        es.lay[i * 4 + 3] = v;
-    }
-    es.fb.clear();
-    es.fb.append(es.fb_held[held..]);
-    es.fb_held.resize(held);
-    es.la.clear();
-    es.la.append(es.la_held[la_held..]);
-    es.la_held.resize(la_held);
-    es.in_layer = was;
-    es.cm_for = -1;
-    es.cm_on = false;
-    es.p_x = pdx; es.p_y = pdy; es.p_s = ps; es.pw = pw; es.ph = ph;
+    layer_close(es, view);
     set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
     es.tforms[ti].parent = -1;

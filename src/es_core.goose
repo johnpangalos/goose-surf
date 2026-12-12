@@ -879,9 +879,9 @@ root struct Es {
     gstops: GStop[>..] = [],
     capture_peak: i64 = 0, // RGB bytes since the last screenshot trim
     fb: u8[>..] = [],
-    fb_held: u8[>..] = [],    // framebuffers under the layer being painted
+    fb_at: i64 = 0,    // start of the active layer in the RGB stack
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
-    la_held: u8[>..] = [],
+    la_at: i64 = 0,    // start of the active layer in the alpha stack
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
     in_layer: bool = false,
     pw: i64 = 0, ph: i64 = 0,

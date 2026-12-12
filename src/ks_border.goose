@@ -239,7 +239,7 @@ fn draw_mitred(es: Es&, f: const Sides&, o: const Shape&, j: i64) {
             if f.w[n] <= 0.0 { continue; }
             k *= max(0.0, min(1.0, 0.5 + (ds[n] / f.w[n] - ds[j] / w) / sqrt(1.0 / (w * w) + 1.0 / (f.w[n] * f.w[n]))));
         }
-        if k < 1.0 { let at = y * lw + x; es.la[at] = ((es.la[at] as f64) * k + 0.5) as! u8; }
+        if k < 1.0 { let at = y * lw + x; es.la[es.la_at + at] = ((es.la[es.la_at + at] as f64) * k + 0.5) as! u8; }
     } }
     layer_back(es, v);
     layer_onto(es, lx, ly, lw, lh, 1.0, 0);

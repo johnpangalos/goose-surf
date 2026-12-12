@@ -17,7 +17,15 @@ const filter=(primitive, shape=rect, attrs='') =>
   primitive+'</filter></defs><g filter="url(#f)">'+shape+'</g></svg>';
 const css=(value) => '<!doctype html><style>body{margin:0}#sample{margin:26px 30px;'+
   'width:56px;height:32px;background:#24805f;filter:'+value+'}</style><div id=sample></div>';
+const nested = child => `<!doctype html><style>
+  body{margin:0;background:#f9eeee}
+  section{transform:translate(24px,16px);width:100px;height:80px;background:#128f42}
+  div{width:60px;height:40px;transform:translate(10px,20px);${child}}
+  aside{width:20px;height:20px;background:#c00055;transform:translate(25px,-12px)}
+</style><section><div></div></section><aside></aside>`;
 const cases=[
+  ['nested transform and filter with sibling',nested('background:#0000ff;filter:invert(1)')],
+  ['backdrop reads transformed parent',nested('backdrop-filter:invert(1)')],
   ['feOffset moves SourceGraphic',filter('<feOffset dx="12" dy="8"/>')],
   ['filter region clips displaced paint',filter('<feOffset dx="112" dy="8"/>')],
   ['feFlood clipped to SourceAlpha',filter('<feFlood flood-color="#ea5827" result="paint"/>'+

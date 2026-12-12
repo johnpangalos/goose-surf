@@ -182,9 +182,9 @@ fn svg_filter(es: Es&, f: i64, w: i64, h: i64) {
     let alp = fx_new(es, n);
     for y in ry0..ry1 { for x in rx0..rx1 {
         let i = y * w + x;
-        let a = (es.la[i] as f64) / 255.0;
+        let a = (es.la[es.la_at + i] as f64) / 255.0;
         if a <= 0.0 { continue; }
-        for c in 3 { es.fpx[src + i * 4 + c] = ((es.fb[i * 3 + c] as f64) / 255.0 * a) as f32; }
+        for c in 3 { es.fpx[src + i * 4 + c] = ((es.fb[es.fb_at + i * 3 + c] as f64) / 255.0 * a) as f32; }
         es.fpx[src + i * 4 + 3] = a as f32;
         es.fpx[alp + i * 4 + 3] = a as f32;
     } }
@@ -228,8 +228,8 @@ fn svg_filter(es: Es&, f: i64, w: i64, h: i64) {
     for i in n {
         var a = 0.0;
         if at >= 0 { a = max(0.0, min(1.0, es.fpx[at + i * 4 + 3] as f64)); }
-        es.la[i] = clamp8(a * 255.0) as! u8;
-        if a > 0.0 { for c in 3 { es.fb[i * 3 + c] = clamp8(es.fpx[at + i * 4 + c] as f64 / a * 255.0) as! u8; } }
+        es.la[es.la_at + i] = clamp8(a * 255.0) as! u8;
+        if a > 0.0 { for c in 3 { es.fb[es.fb_at + i * 3 + c] = clamp8(es.fpx[at + i * 4 + c] as f64 / a * 255.0) as! u8; } }
     }
     es.fpx.clear();
 }
