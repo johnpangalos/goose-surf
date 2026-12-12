@@ -9,6 +9,8 @@
 #include <unicode/udatpg.h>
 #include <unicode/uloc.h>
 #include <unicode/unum.h>
+#include <unicode/ulistformatter.h>
+#include <unicode/ufieldpositer.h>
 #include <unicode/unumsys.h>
 #include <unicode/upluralrules.h>
 #include <unicode/ustring.h>
@@ -22,6 +24,113 @@ static json_object *formatted(const UChar *s, int32_t n, UErrorCode status) {
     if (U_FAILURE(status) || n < 0) return NULL;
     g_autofree char *utf8 = g_utf16_to_utf8(s, n, NULL, NULL, NULL);
     return utf8 ? json_object_new_string(utf8) : NULL;
+}
+
+static void append_part(json_object *out, const char *type, const UChar *s, int32_t n) {
+    json_object *part = json_object_new_object();
+    json_object_object_add(part, "type", json_object_new_string(type));
+    json_object_object_add(part, "value", formatted(s, n, U_ZERO_ERROR));
+    json_object_array_add(out, part);
+}
+
+static const char *date_part(int32_t id) {
+    switch (id) {
+        case UDAT_ERA_FIELD: return "era";
+        case UDAT_YEAR_FIELD: return "year";
+        case UDAT_MONTH_FIELD: case UDAT_STANDALONE_MONTH_FIELD: return "month";
+        case UDAT_DATE_FIELD: return "day";
+        case UDAT_DAY_OF_WEEK_FIELD: case UDAT_STANDALONE_DAY_FIELD: return "weekday";
+        case UDAT_HOUR_OF_DAY0_FIELD: case UDAT_HOUR_OF_DAY1_FIELD:
+        case UDAT_HOUR0_FIELD: case UDAT_HOUR1_FIELD: return "hour";
+        case UDAT_MINUTE_FIELD: return "minute";
+        case UDAT_SECOND_FIELD: return "second";
+        case UDAT_AM_PM_FIELD: return "dayPeriod";
+        case UDAT_TIMEZONE_FIELD: case UDAT_TIMEZONE_GENERIC_FIELD: return "timeZoneName";
+        default: return "literal";
+    }
+}
+static const char *number_part(int32_t id) {
+    switch (id) {
+        case UNUM_INTEGER_FIELD: return "integer";
+        case UNUM_FRACTION_FIELD: return "fraction";
+        case UNUM_DECIMAL_SEPARATOR_FIELD: return "decimal";
+        case UNUM_GROUPING_SEPARATOR_FIELD: return "group";
+        case UNUM_CURRENCY_FIELD: return "currency";
+        case UNUM_PERCENT_FIELD: return "percentSign";
+        case UNUM_SIGN_FIELD: return "minusSign";
+        default: return "literal";
+    }
+}
+
+static json_object *parts(UFieldPositionIterator *it, const UChar *s, int32_t n,
+                          UErrorCode status, gboolean date) {
+    if (!it || U_FAILURE(status) || n < 0) return NULL;
+    g_autofree int32_t *fields = g_new(int32_t, n);
+    for (int32_t i = 0; i < n; i++) fields[i] = -1;
+    int32_t a, b, field;
+    while ((field = ufieldpositer_next(it, &a, &b)) >= 0) {
+        if (a < 0 || b > n) return NULL;
+        // The integer field contains grouping separators. Preserve the
+        // more specific field regardless of ICU's iteration order.
+        for (int32_t i = a; i < b; i++)
+            if (date || field != UNUM_INTEGER_FIELD || fields[i] < 0) fields[i] = field;
+    }
+    json_object *out = json_object_new_array();
+    for (int32_t i = 0; i < n; ) {
+        int32_t j = i + 1;
+        while (j < n && fields[j] == fields[i]) j++;
+        append_part(out, date ? date_part(fields[i]) : number_part(fields[i]), s+i, j-i);
+        i = j;
+    }
+    return out;
+}
+
+static json_object *list_format(const char *loc, json_object *o, json_object *list) {
+    if (!json_object_is_type(list, json_type_array)) return NULL;
+    size_t n = json_object_array_length(list);
+    if (n > G_MAXINT) return NULL;
+    g_autoptr(GPtrArray) strings = g_ptr_array_new_with_free_func(g_free);
+    g_autofree int32_t *lengths = g_new(int32_t, n);
+    for (size_t i = 0; i < n; i++) {
+        json_object *item = json_object_array_get_idx(list, i);
+        if (!json_object_is_type(item, json_type_string)) return NULL;
+        glong size;
+        UChar *s = g_utf8_to_utf16(json_object_get_string(item), -1, NULL, &size, NULL);
+        if (!s) return NULL;
+        g_ptr_array_add(strings, s);
+        lengths[i] = size;
+    }
+    const char *style = field(o, "style"), *type = field(o, "type");
+    UListFormatterWidth width = !strcmp(style, "short") ? ULISTFMT_WIDTH_SHORT :
+        !strcmp(style, "narrow") ? ULISTFMT_WIDTH_NARROW : ULISTFMT_WIDTH_WIDE;
+    UListFormatterType kind = !strcmp(type, "unit") ? ULISTFMT_TYPE_UNITS :
+        !strcmp(type, "disjunction") ? ULISTFMT_TYPE_OR : ULISTFMT_TYPE_AND;
+    UErrorCode status = U_ZERO_ERROR;
+    UListFormatter *fmt = ulistfmt_openForType(loc, kind, width, &status);
+    if (!fmt) return NULL;
+    UFormattedList *res = ulistfmt_openResult(&status);
+    UConstrainedFieldPosition *pos = ucfpos_open(&status);
+    json_object *out = NULL;
+    if (U_SUCCESS(status)) {
+        ulistfmt_formatStringsToResult(fmt, (const UChar *const *)strings->pdata, lengths, n, res, &status);
+        const UFormattedValue *value = ulistfmt_resultAsValue(res, &status);
+        ucfpos_constrainCategory(pos, UFIELD_CATEGORY_LIST, &status);
+        int32_t size = 0;
+        const UChar *s = ufmtval_getString(value, &size, &status);
+        out = json_object_new_array();
+        while (ufmtval_nextPosition(value, pos, &status)) {
+            int32_t start = 0, end = 0;
+            ucfpos_getIndexes(pos, &start, &end, &status);
+            if (U_FAILURE(status) || start < 0 || end > size || end < start) break;
+            const char *type = ucfpos_getField(pos, &status) == ULISTFMT_ELEMENT_FIELD ? "element" : "literal";
+            append_part(out, type, s + start, end - start);
+        }
+    }
+    if (pos) ucfpos_close(pos);
+    if (res) ulistfmt_closeResult(res);
+    ulistfmt_close(fmt);
+    if (U_FAILURE(status)) { if (out) json_object_put(out); return NULL; }
+    return out;
 }
 
 static json_object *number(const char *loc, json_object *o, const char *input) {
@@ -43,8 +152,18 @@ static json_object *number(const char *loc, json_object *o, const char *input) {
     if (!strcmp(field(o, "useGrouping"), "false")) unum_setAttribute(fmt, UNUM_GROUPING_USED, 0);
     UChar buf[2048];
     int32_t n = unum_formatDecimal(fmt, input, -1, buf, G_N_ELEMENTS(buf), NULL, &status);
+    json_object *result;
+    if (json_object_get_boolean(json_object_object_get(o, "parts"))) {
+        UChar check[2048];
+        UFieldPositionIterator *it = ufieldpositer_open(&status);
+        int32_t m = unum_formatDoubleForFields(fmt, g_ascii_strtod(input, NULL), check, G_N_ELEMENTS(check), it, &status);
+        // Keep decimal precision. A double may lose digits of a BigInt.
+        result = U_SUCCESS(status) && n == m && !memcmp(buf, check, n * sizeof(UChar))
+            ? parts(it, buf, n, status, FALSE) : NULL;
+        if (it) ufieldpositer_close(it);
+    } else result = formatted(buf, n, status);
     unum_close(fmt);
-    return formatted(buf, n, status);
+    return result;
 }
 
 static json_object *date(const char *loc, json_object *o, const char *input) {
@@ -59,9 +178,13 @@ static json_object *date(const char *loc, json_object *o, const char *input) {
     if (U_FAILURE(status)) return NULL;
     UDateFormat *fmt = udat_open(UDAT_PATTERN, UDAT_PATTERN, loc, tz, -1, pattern, length, &status);
     if (!fmt) return NULL;
-    int32_t n = udat_format(fmt, g_ascii_strtod(input, NULL), buf, G_N_ELEMENTS(buf), NULL, &status);
+    gboolean split = json_object_get_boolean(json_object_object_get(o, "parts"));
+    UFieldPositionIterator *it = split ? ufieldpositer_open(&status) : NULL;
+    int32_t n = udat_formatForFields(fmt, g_ascii_strtod(input, NULL), buf, G_N_ELEMENTS(buf), it, &status);
+    json_object *result = split ? parts(it, buf, n, status, TRUE) : formatted(buf, n, status);
+    if (it) ufieldpositer_close(it);
     udat_close(fmt);
-    return formatted(buf, n, status);
+    return result;
 }
 
 static json_object *segments(const char *loc, const char *granularity, json_object *text) {
@@ -109,7 +232,9 @@ static json_object *operate(json_object *req) {
     }
     json_object *o = json_object_object_get(req, "options");
     json_object *a = json_object_object_get(req, "a");
-    if (!json_object_is_type(o, json_type_object) || !json_object_is_type(a, json_type_string)) return NULL;
+    if (!json_object_is_type(o, json_type_object)) return NULL;
+    if (!strcmp(method, "list")) return list_format(loc, o, a);
+    if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
     if (!strcmp(method, "currencyDigits")) {
         g_autofree UChar *code = g_utf8_to_utf16(input, -1, NULL, NULL, NULL);

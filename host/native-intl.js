@@ -15,6 +15,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     const resolved = method === 'resolvedOptions';
     const arg = args[0];
     const value = arg && typeof arg === 'object' ? arg.n ?? arg.b : arg;
+    if (method === 'formatToParts') o.parts = true;
     const run = name => ({value:call(name, locale, o, String(value), args[1])});
     const choice = (key, values, fallback) => {
       const v = options[key] ?? fallback;
@@ -41,7 +42,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       o.maximumFractionDigits = digits('maximumFractionDigits',o.minimumFractionDigits,100,
         Math.max(o.minimumFractionDigits, o.style === 'decimal' ? 3 : fraction));
       o.useGrouping = options.useGrouping ?? 'auto';
-      if (method === 'format') return run('number');
+      if (method === 'format' || o.parts) return run('number');
     } else if (cls === 'DateTimeFormat' || cls === 'Date') {
       o.timeZone = options.timeZone ?? 'UTC';
       const fields = {weekday:'E',year:'y',month:'M',day:'d',hour:options.hour12 === false ? 'H' : options.hour12 ? 'h' : 'j',minute:'m',second:'s'};
@@ -53,7 +54,14 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (!resolved) {
         const widths = {'numeric':1,'2-digit':2,short:3,long:4,narrow:5};
         o.skeleton = Object.keys(fields).map(k => !(k in o) ? '' : fields[k].repeat(widths[o[k]] ?? 1)).join('');
-        if (method === 'format' || cls === 'Date') return run('date');
+        if (method === 'format' || o.parts || cls === 'Date') return run('date');
+      }
+    } else if (cls === 'ListFormat') {
+      o.style = choice('style', ['long','short','narrow'], 'long');
+      o.type = choice('type', ['conjunction','disjunction','unit'], 'conjunction');
+      if (method === 'format' || o.parts) {
+        const parts = arg.length ? call('list', locale, o, arg) : [];
+        return {value:o.parts ? parts : parts.map(p => p.value).join('')};
       }
     } else if (cls === 'PluralRules') {
       o.type = choice('type', ['cardinal','ordinal'], 'cardinal');

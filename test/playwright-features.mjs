@@ -550,6 +550,21 @@ T.brotli = async ({ page }) => {
   await page.goto(base);
   assert.equal(await page.evaluate(async () => (await fetch('/brotli')).text()), 'Brotli ✓');
 };
+T.intlParts = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const parts = list => list.map(p => [p.type, p.value]);
+    const date = new Intl.DateTimeFormat('en-GB', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:'UTC'});
+    const money = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+    const list = new Intl.ListFormat('en-US', {type:'disjunction'});
+    return [parts(money.formatToParts(-12345.6)), parts(date.formatToParts(Date.UTC(2026, 11, 5))),
+      list.format(['red', 'green', 'blue']), parts(list.formatToParts(['日', '🌙'])), list.format([])];
+  });
+  assert.deepEqual(values, [
+    [['minusSign','-'],['currency','$'],['integer','12'],['group',','],['integer','345'],['decimal','.'],['fraction','60']],
+    [['day','05'],['literal','/'],['month','12'],['literal','/'],['year','2026']],
+    'red, green, or blue', [['element','日'],['literal',' or '],['element','🌙']], ''
+  ]);
+};
 T.intl = async ({ page }) => {
   await page.goto(base);
   const result = await page.evaluate(() => ({
