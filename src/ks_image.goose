@@ -179,8 +179,11 @@ fn paeth(a: i64, b: i64, c: i64) -> i64 {
 fn abs_i(v: i64) -> i64 { if v < 0 { return -v; } return v; }
 // Room for a w x h image; image number `reuse` if it has the space.
 fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
+    es.img_serial += 1;
     let need = w * h * 4;
     if reuse >= 0 && reuse < es.imgs.len && es.imgs[reuse].room >= need {
+        es.imgs[reuse].serial = es.img_serial;
+        es.imgs[reuse].dirty_end = 0;
         es.imgs[reuse].w = w;
         es.imgs[reuse].h = h;
         let at = es.imgs[reuse].at;
@@ -190,7 +193,7 @@ fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
     let at = es.ipix.len;
     es.ipix.resize(at + need, 0);
     var id = es.imgs.len;
-    let m = Img { w: w, h: h, at: at, room: need };
+    let m = Img { w: w, h: h, at: at, room: need, serial: es.img_serial };
     if es.img_free.len > 0 {
         id = es.img_free[es.img_free.len - 1];
         es.img_free.pop();

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -158,7 +158,7 @@ async function measureMotion(page) {
 
 // Seek rather than race a live clock. Every browser paints the same 14
 // frames. The first two warm up the renderer and PNG encoder.
-async function measurePaint(page) {
+async function animatedCards(page) {
   await page.setContent('<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}</style>');
   await page.evaluate(scene => {
     window.anims = Array.from({length:48}, (_, i) => {
@@ -185,11 +185,30 @@ async function measurePaint(page) {
       window.anims = [window.anims[0], window.anims[second]];
     }
   }, workload);
+}
+
+// Move a bar across a single 1000 × 640 canvas. Only two short strips of
+// the image change. The transparency outside them still reveals the page.
+async function measurePaint(page) {
+  const canvas = workload === 'canvas';
+  if (canvas) {
+    await page.setContent('<style>body{margin:0;background:#112139}canvas{position:absolute;left:48px;top:48px}</style><canvas width=1000 height=640></canvas>');
+    await page.evaluate(() => {
+      const ctx = document.querySelector('canvas').getContext('2d');
+      ctx.fillStyle = '#22bcaa';
+      for (let i=1;i<=12;i++) ctx.fillRect(10, i*48, i*70, 18);
+      window.drawBar = frame => {
+        if (frame) ctx.clearRect(10+(frame-1)*60, 10, 64, 30);
+        ctx.fillRect(10+frame*60, 10, 64, 30);
+      };
+    });
+  } else await animatedCards(page);
   const times = [], seeks = [], screenshots = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
     const start = performance.now();
-    await page.evaluate(t => window.anims.forEach((a, i) => a.currentTime = t + 10 * i), frame * 50);
+    if (canvas) await page.evaluate(f => window.drawBar(f), frame);
+    else await page.evaluate(t => window.anims.forEach((a, i) => a.currentTime = t + 10 * i), frame * 50);
     const sought = performance.now();
     last = await page.screenshot();
     const end = performance.now();
@@ -201,12 +220,15 @@ async function measurePaint(page) {
     if (!frame) first = last;
   }
   // Check decoded pixels outside the timed section. The left edge of the
-  // first box moves away from x=65 and its centre remains visible.
+  // first box moves away from x=65. The canvas also keeps a fixed bar.
   const pixel = (rgb, x) => rgb.readUIntBE(3 * (1280 * 72 + x), 3);
   const before = colors(first, 1280, 800), after = colors(last, 1280, 800);
   assert.notEqual(pixel(before, 65), 0x112139);
   assert.equal(pixel(after, 65), 0x112139);
-  assert.notEqual(pixel(after, 110), 0x112139);
+  if (canvas) {
+    assert.equal(pixel(after, 845), 0x22bcaa);
+    assert.equal(after.readUIntBE(3 * (1280 * 100 + 65), 3), 0x22bcaa);
+  } else assert.notEqual(pixel(after, 110), 0x112139);
   for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
   const mid = samples => (samples[5] + samples[6]) / 2;
   return {medianCaptureMs:mid(times), p90CaptureMs:times[10],
@@ -312,7 +334,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);

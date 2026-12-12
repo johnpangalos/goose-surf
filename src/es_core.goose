@@ -295,7 +295,8 @@ struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
 struct PngBand { at: i64, end: i64, sum: i64 }
 struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
-struct PaintSpan { ink: InkRect, color: i64, mask: i64, step: i64 }
+struct PaintSpan { ink: InkRect, color: i64 = 0, mask: i64 = -1, step: i64 = 0, image: i64 = -1 }
+struct SpanImage { src: i64, serial: i64, x: f64, y: f64, kx: f64, ky: f64 }
 struct FrameLayer {
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, item: i64 = -1,
@@ -516,7 +517,10 @@ struct FillMask { key: f64[31], at: i64, inner: i64[4] }
 struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
-struct Img { w: i64, h: i64, at: i64, room: i64, owner: i64 = -1 }
+struct Img {
+    w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
+    serial: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
+}
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
 struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
@@ -955,6 +959,7 @@ root struct Es {
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
     span_count: i64 = 0, spans: PaintSpan[>..] = [],
+    span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -985,7 +990,7 @@ root struct Es {
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
-    imgs: Img[>..] = [],
+    imgs: Img[>..] = [], img_serial: i64 = 0,
     // Pixel allocation order is independent of reusable descriptor IDs.
     img_order: i64[>..] = [], img_free: i64[>..] = [],
     ipix: u8[>..] = [],       // RGBA pixels of all of them

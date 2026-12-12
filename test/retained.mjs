@@ -281,3 +281,56 @@ for(const scale of [1,1.25,2]){
   if(process.env.BASE_ENGINE) assert.deepEqual(live,textBands(process.env.BASE_ENGINE,scale,true));
 }
 console.log('72 PNG frames match full redraws across text, clipping, effects and scaling');
+
+// Track writes to the same bitmap between captures, including sources
+// which are clipped, scaled, moved and replaced while other pixels stay put.
+function canvasBands(engine, scale, fresh) {
+  const commands = [{t:'commit', url:'https://fixture.invalid/',
+    metrics:{width:640,height:480,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body{margin:0;background:#33475a;color:white;font:16px Arial}
+      canvas{position:absolute;left:2px;top:17px}
+      #box{overflow:hidden;position:absolute;left:78px;top:60px;width:387px;height:316px}
+    </style>
+    <div>Before the canvas</div><div id=box><canvas width=425 height=350></canvas></div>
+    <script>
+      const surface=document.querySelector('canvas'), ctx=surface.getContext('2d');
+      ctx.fillStyle='#ffbe56'; ctx.fillRect(0,0,410,330);
+      const put=(x,y)=>{const a=ctx.createImageData(7,11);
+        for(let i=0;i<a.data.length;i+=4){a.data[i]=250;a.data[i+1]=60;a.data[i+3]=160}
+        ctx.putImageData(a,x,y);};
+    </script>`}];
+  const steps = [
+    '', '', 'ctx.clearRect(8,19,251,8)', 'put(13,17)', 'put(225,45)',
+    'ctx.fillStyle="rgba(23,109,245,.62)";ctx.fillRect(9,115,157,41)',
+    'surface.style.width="270px"', 'put(105,100)', 'surface.style.height="435px"',
+    'ctx.clearRect(0,57,410,1)', 'surface.style.left="-40px"', 'surface.style.top="-20px"',
+    'surface.style.objectFit="contain"', 'put(107,305)', 'surface.toDataURL()',
+    'surface.width=surface.width', 'ctx.fillRect(0,0,100,100)',
+    'surface.width=203; surface.height=109; ctx.fillRect(29,32,25,61)',
+    'surface.style.borderRadius="20px"', 'put(130,20)', 'surface.style.borderRadius=""',
+    'surface.width=555;ctx.fillStyle="pink";ctx.fillRect(92,0,30,87)',
+    'ctx.globalCompositeOperation="copy";ctx.fillRect(25,11,45,56)', 'surface.remove()'
+  ];
+  for (const [i,change] of steps.entries()) {
+    commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:'void 0;'+change+';void 0'}});
+    commands.push({t:'cdp', id:2*i+2,method:'Page.captureScreenshot',
+      params:{format:'png',skipPartial:fresh,reportRaster:true}});
+  }
+  const {images,modes}=captureFrames(engine, commands);
+  assert.equal(images.length,steps.length);
+  assert.equal(images[0],images[1]);
+  assert.ok(new Set(images).size>=14);
+  if (!fresh) {
+    assert.equal(modes[1],true);
+    assert.equal(modes[2],true);
+    assert.equal(modes[18],false);
+  }
+  return images;
+}
+for(const scale of [1,1.25,2]){
+  const live=canvasBands('out/ks-engine',scale,false);
+  assert.deepEqual(live,canvasBands('out/ks-engine',scale,true));
+  if(process.env.BASE_ENGINE) assert.deepEqual(live,canvasBands(process.env.BASE_ENGINE,scale,true));
+}
+console.log('72 canvas frames match full redraws after partial updates, scaling and resizing');

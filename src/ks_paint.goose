@@ -1745,7 +1745,7 @@ fn draw_image(es: Es&, b: i64, img: i64) {
     } else if fit != W_NONE { iw = cw; ih = ch; }
     let dx, dy = object_offset(es, q.st, cw - iw, ch - ih);
     let ox = q.ax + q.bl + q.pl + dx; let oy = q.ay + q.bt + q.pt + dy;
-    draw_pixels(es, m, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0);
+    draw_pixels(es, img, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0);
 }
 // Draw an SVG image in a replaced element's content box.
 fn draw_drawing(es: Es&, b: i64, n: i64) {
@@ -1780,45 +1780,62 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     set_clip(es, q.clip);
 }
 // Draw image m stretched over device pixels (x0, y0)..(x1, y1), inside a shape.
-fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
+fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
     if x1 <= x0 || y1 <= y0 { return; }
+    let m = es.imgs[img];
     let kx = (m.w as f64) / (x1 - x0); let ky = (m.h as f64) / (y1 - y0);
     let px0 = max(es.cx0, floor(max(shape.x0, x0)) as! i64); let py0 = max(es.cy0, floor(max(shape.y0, y0)) as! i64);
     let px1 = min(es.cx1, ceil_f(min(shape.x1, x1)) as! i64); let py1 = min(es.cy1, ceil_f(min(shape.y1, y1)) as! i64);
     let round = is_round(shape);
+    if es.record_spans {
+        if round || es.cm_on || alpha != 1.0 { es.span_failed = true; return; }
+        span_image(es, InkRect { x: px0, y: py0, end: px1, bottom: py1 }, img, x0, y0, kx, ky);
+        return;
+    }
     for y in py0..py1 { for x in px0..px1 {
-        // the source pixels under this one: an average when shrinking, the
-        // four nearest when growing
-        let u0 = ((x as f64) - x0) * kx; let v0 = ((y as f64) - y0) * ky;
-        var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0; var n = 0.0;
-        if kx > 1.0 || ky > 1.0 {
-            let sx0 = max(0, min(m.w - 1, floor(u0) as! i64)); let sy0 = max(0, min(m.h - 1, floor(v0) as! i64));
-            let sx1 = max(sx0 + 1, min(m.w, floor(u0 + kx) as! i64)); let sy1 = max(sy0 + 1, min(m.h, floor(v0 + ky) as! i64));
-            for sy in sy0..sy1 { for sx in sx0..sx1 {
-                let at = m.at + (sy * m.w + sx) * 4;
-                let pa = es.ipix[at + 3] as f64;
-                r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += 1.0;
-            } }
-        } else {
-            let u = u0 + kx / 2.0 - 0.5; let v = v0 + ky / 2.0 - 0.5;
-            let fu = floor(u); let fv = floor(v);
-            for j in 2 { for i in 2 {
-                let sx = max(0, min(m.w - 1, (fu as! i64) + i)); let sy = max(0, min(m.h - 1, (fv as! i64) + j));
-                var wx = u - fu; if i == 0 { wx = 1.0 - wx; }
-                var wy = v - fv; if j == 0 { wy = 1.0 - wy; }
-                let k = wx * wy;
-                if k <= 0.0 { continue; }
-                let at = m.at + (sy * m.w + sx) * 4;
-                let pa = k * (es.ipix[at + 3] as f64);
-                r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += k;
-            } }
-        }
+        let color, a = pixel_sample(es, m, ((x as f64) - x0) * kx, ((y as f64) - y0) * ky, kx, ky);
         if a <= 0.0 { continue; }
-        var cover = alpha * a / (n * 255.0);
+        var cover = alpha * a;
         if round { cover = cover * shape_cov(shape, (x as f64) + 0.5, (y as f64) + 0.5); }
-        let color = (clamp8(r / a) << 24) | (clamp8(g / a) << 16) | (clamp8(b / a) << 8) | 255;
         blend(es, x, y, color, cover);
     } }
+}
+// Exact device-pixel alignment needs only one source pixel. Otherwise
+// average when shrinking and interpolate the four neighbours when growing.
+fn pixel_sample(es: const Es&, m: Img, u0: f64, v0: f64, kx: f64, ky: f64) -> i64, f64 {
+    if kx == 1.0 && ky == 1.0 {
+        let at = m.at + ((v0 as! i64) * m.w + (u0 as! i64)) * 4;
+        let a = es.ipix[at+3];
+        if a == 0 { return 0, 0.0; }
+        let color = ((es.ipix[at] as i64) << 24) | ((es.ipix[at+1] as i64) << 16) | ((es.ipix[at+2] as i64) << 8) | 255;
+        return color, (a as f64) / 255.0;
+    }
+    var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0; var n = 0.0;
+    if kx > 1.0 || ky > 1.0 {
+        let sx0 = max(0, min(m.w - 1, floor(u0) as! i64)); let sy0 = max(0, min(m.h - 1, floor(v0) as! i64));
+        let sx1 = max(sx0 + 1, min(m.w, floor(u0 + kx) as! i64)); let sy1 = max(sy0 + 1, min(m.h, floor(v0 + ky) as! i64));
+        for sy in sy0..sy1 { for sx in sx0..sx1 {
+            let at = m.at + (sy * m.w + sx) * 4;
+            let pa = es.ipix[at + 3] as f64;
+            r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += 1.0;
+        } }
+    } else {
+        let u = u0 + kx / 2.0 - 0.5; let v = v0 + ky / 2.0 - 0.5;
+        let fu = floor(u); let fv = floor(v);
+        for j in 2 { for i in 2 {
+            let sx = max(0, min(m.w - 1, (fu as! i64) + i)); let sy = max(0, min(m.h - 1, (fv as! i64) + j));
+            var wx = u - fu; if i == 0 { wx = 1.0 - wx; }
+            var wy = v - fv; if j == 0 { wy = 1.0 - wy; }
+            let k = wx * wy;
+            if k <= 0.0 { continue; }
+            let at = m.at + (sy * m.w + sx) * 4;
+            let pa = k * (es.ipix[at + 3] as f64);
+            r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += k;
+        } }
+    }
+    if a <= 0.0 { return 0, 0.0; }
+    let color = (clamp8(r / a) << 24) | (clamp8(g / a) << 16) | (clamp8(b / a) << 8) | 255;
+    return color, a / (n * 255.0);
 }
 // Paint the document rectangle at (x, y) onto a w x h pixel buffer.
 recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
@@ -2440,7 +2457,7 @@ fn release_raster(es: Es&) {
     es.frame_ready = false;
     es.frame_partial = false;
     es.frame_layers.clear(); es.frame_damage.clear();
-    es.spans.clear(); es.span_ready = false;
+    es.spans.clear(); es.span_images.clear(); es.span_ready = false;
     es.fb.clear(); es.fa.clear(); es.lay.clear(); es.la.clear();
     es.capture_peak = 0;
     es.png_bands.clear(); es.png_saved.clear();
@@ -2564,21 +2581,69 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
 // order. Glyph images live in an append-only pool. Their offsets distinguish
 // even different subpixel phases of the same character.
 fn span_add(es: Es&, ink: InkRect, color: i64, mask: i64, step: i64) {
+    span_record(es, PaintSpan { ink: ink, color: color, mask: mask, step: step }, false);
+}
+fn span_record(es: Es&, op: PaintSpan, changed: bool) {
+    let ink = op.ink;
     if ink.x >= ink.end || ink.y >= ink.bottom { return; }
     let i = es.span_count;
     if i >= 8192 { es.span_failed = true; return; }
-    let op = PaintSpan { ink: ink, color: color, mask: mask, step: step };
     es.span_count += 1;
     if i == es.spans.len {
         es.spans.push(op);
     } else {
         let was = es.spans[i];
-        if was.color == color && was.mask == mask && was.step == step &&
+        if !changed && was.image == op.image && was.color == op.color && was.mask == op.mask && was.step == op.step &&
             was.ink.x == ink.x && was.ink.y == ink.y && was.ink.end == ink.end && was.ink.bottom == ink.bottom { return; }
         if es.frame_partial { frame_invalidate(es, was.ink); }
         es.spans[i] = op;
     }
     if es.frame_partial { frame_invalidate(es, ink); }
+}
+// The owner can write the same canvas between any two captures. Index
+// reuse and resizes get a new image serial. In-place changes carry the
+// union of written rows until every placement has checked it.
+fn span_image(es: Es&, ink: InkRect, src: i64, x: f64, y: f64, kx: f64, ky: f64) {
+    if ink.x >= ink.end || ink.y >= ink.bottom { return; }
+    let m = es.imgs[src];
+    let i = es.span_image_count;
+    let item = SpanImage { src: src, serial: m.serial, x: x, y: y, kx: kx, ky: ky };
+    var changed = true;
+    if i == es.span_images.len { es.span_images.push(item); }
+    else {
+        let old = es.span_images[i];
+        changed = old.serial != m.serial || old.x != x || old.y != y || old.kx != kx || old.ky != ky;
+        es.span_images[i] = item;
+    }
+    es.span_image_count += 1;
+    if es.frame_partial && !changed && m.dirty_end > m.dirty_start {
+        // Cover neighbouring samples during interpolation and rounding
+        // at the edges of a downscaled source pixel.
+        var dirty = ink;
+        dirty.y = max(ink.y, (floor(y + ((m.dirty_start-1) as f64) / ky) as! i64) - 1);
+        dirty.bottom = min(ink.bottom, (ceil_f(y + ((m.dirty_end+1) as f64) / ky) as! i64) + 1);
+        frame_invalidate(es, dirty);
+    }
+    span_record(es, PaintSpan { ink: ink, image: i }, changed);
+}
+fn span_pixels(es: Es&, image: i64, left: i64, right: i64, y0: i64, y1: i64, at: i64, stride: i64) {
+    let v = es.span_images[image];
+    let m = es.imgs[v.src];
+    for y in y0..y1 {
+        let row = at + (y-y0) * stride;
+        let sy = ((y as f64) - v.y) * v.ky;
+        for x in left..right {
+            let sx = ((x as f64) - v.x) * v.kx;
+            let col, a = pixel_sample(es, m, sx, sy, v.kx, v.ky);
+            if a <= 0.0 { continue; }
+            let pos = row + (x-left) * 3;
+            for k in 3 {
+                let from = (col >> (24 - 8*k)) & 255;
+                let dest = es.zin[pos+k] as f64;
+                es.zin[pos+k] = (dest + ((from as f64) - dest) * a + 0.5) as! u8;
+            }
+        }
+    }
 }
 fn span_decor(es: Es&, b: i64, s: const Shape&) {
     let q = es.boxes[b];
@@ -2607,6 +2672,7 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
     es.frame_damage.clear();
     es.frame_partial = reuse;
     es.span_count = 0;
+    es.span_image_count = 0;
     es.span_failed = false;
     es.record_spans = true;
     for i in es.dl.len {
@@ -2614,7 +2680,8 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
         if d.k != 1 && d.k != 2 { es.span_failed = true; break; }
         if d.k == 1 {
             let b = es.boxes[d.box];
-            if b.kind == BX_REPL || b.marker >= 0 || b.cr_n != 0 || b.sl_n != 0 {
+            if (b.kind == BX_REPL && (b.ctl == CT_MARK || b.node < 0 || !es.node_img.contains(b.node))) ||
+                b.marker >= 0 || b.cr_n != 0 || b.sl_n != 0 {
                 es.span_failed = true;
                 break;
             }
@@ -2626,6 +2693,8 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
     if es.span_failed { es.frame_partial = false; return false; }
     if reuse { for i in es.span_count..es.spans.len { frame_invalidate(es, es.spans[i].ink); } }
     es.spans.resize(es.span_count);
+    es.span_images.resize(es.span_image_count);
+    for image in es.span_images { es.imgs[image.src].dirty_end = 0; }
     es.span_bg = bg;
     es.span_width = es.pw;
     es.span_height = es.ph;
@@ -2661,6 +2730,10 @@ fn span_rows(es: Es&, start: i64, end: i64, stride: i64) {
         if y1 <= y0 { continue; }
         let at = (y0-start) * stride + 1 + r.x * 3;
         let w = r.end - r.x;
+        if op.image >= 0 {
+            span_pixels(es, op.image, r.x, r.end, y0, y1, at, stride);
+            continue;
+        }
         if op.mask < 0 {
             span_rgb(es.zin, at, op.color, w, stride, y1-y0);
             continue;
@@ -2732,7 +2805,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.cm_for = -1;
     es.span_ready = !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
-    es.spans.clear();
+    es.spans.clear(); es.span_images.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
     es.fb.clear();
     if g == r && b == r { es.fb.resize(w * h * 3, r); }

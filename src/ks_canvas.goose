@@ -335,6 +335,14 @@ fn cv_blur(es: Es&, w: i64, h: i64, sigma: f64) {
 }
 // draw(image, path, paint, stops, clips, shadow): fills a path. clips: one
 // list for each, [rule, path...]. shadow: [x, y, blur, r, g, b, a] or none.
+fn bitmap_written(es: Es&, img: i64, first: i64, end: i64) {
+    let m = es.imgs[img];
+    let y = max(0, first);
+    let z = min(m.h, end);
+    if y >= z { return; }
+    es.imgs[img].dirty_start = if m.dirty_end == 0 { y } else { min(m.dirty_start, y) };
+    es.imgs[img].dirty_end = max(m.dirty_end, z);
+}
 fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val, shadow: Val) {
     es.cv_num.clear();
     es.cv_cov.clear();
@@ -365,6 +373,7 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
         x1 = min(m.w, (floor(min(bx, 1.0e8)) as! i64) + 1); y1 = min(m.h, (floor(min(by, 1.0e8)) as! i64) + 1);
         if x1 <= x0 || y1 <= y0 { return; }
     }
+    bitmap_written(es, img, y0, y1);
     let w = x1 - x0; let h = y1 - y0;
     let fx = x0 as f64; let fy = y0 as f64;
     // the shadow's strength at each pixel, then the shape's, then the clip's
@@ -757,7 +766,12 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     let a3 = arg(es, ab, argc, 3);
-    if id == 1589 { cv_triangles(es, a0.n as! i64, a1); return v_undef(), true; }
+    if id == 1589 {
+        let img = a0.n as! i64;
+        bitmap_written(es, img, 0, es.imgs[img].h);
+        cv_triangles(es, img, a1);
+        return v_undef(), true;
+    }
     if id == 1530 { // bitmap(width, height, bitmap to write over): its number
         var reuse: i64 = -1;
         if a2.k == VK_NUM { reuse = a2.n as! i64; }
@@ -787,6 +801,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         if n < 6 { return v_undef(), true; }
         let dx = es.cv_num[f] as! i64; let dy = es.cv_num[f + 1] as! i64;
         let sx = es.cv_num[f + 2] as! i64; let sy = es.cv_num[f + 3] as! i64; let sw = es.cv_num[f + 4] as! i64; let sh = es.cv_num[f + 5] as! i64;
+        if id == 1536 { bitmap_written(es, a0.n as! i64, dy + sy, dy + sy + sh); }
         for y in sy..sy + sh { for x in sx..sx + sw {
             let px = dx + x; let py = dy + y;
             if px < 0 || py < 0 || px >= m.w || py >= m.h { continue; }
@@ -801,6 +816,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     if id == 1537 { // encodeImage(bitmap, 0 PNG | 1 JPEG | 2 WebP, quality): the file's bytes
         let m = es.imgs[a0.n as! i64];
         es.frame_ready = false;
+        es.span_ready = false;
         es.frame_partial = false;
         es.fb.clear(); es.fa.clear();
         es.pw = m.w; es.ph = m.h;
