@@ -1,0 +1,38 @@
+// Exercise both directions of the page transport and reuse the engine slot.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+
+const deps = process.env.KITESURF_TEST_DEPS ?? join(process.env.HOME, '.cache/kitesurf-goose-deps');
+const { chromium } = createRequire(deps + '/')('playwright-core');
+const host = spawn(process.env.KS_HOST ?? 'out/ks-serve', ['--port', '0'], {
+  env: { ...process.env, KS_MAX_ENGINES: '1', KS_MAX_PAGE_BYTES: '32768' },
+  stdio: ['ignore', 'pipe', 'inherit']
+});
+let browser;
+try {
+  const [line] = await once(host.stdout, 'data');
+  browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(line))[0]);
+  const context = browser.contexts()[0];
+  const page = await context.newPage();
+  await assert.rejects(context.newPage(), /Cannot start page engine/);
+  assert.equal(await page.evaluate(() => 6 * 7), 42);
+
+  async function checkCrash(target, action) {
+    await Promise.all([
+      target.waitForEvent('crash', { timeout: 5000 }),
+      assert.rejects(action(), /Target crashed/)
+    ]);
+  }
+  await checkCrash(page, () => page.evaluate(() => 'x'.repeat(54000)));
+  const next = await context.newPage();
+  await checkCrash(next, () => next.evaluate(s => s.length, 'x'.repeat(54000)));
+  const recovered = await context.newPage();
+  assert.equal(await recovered.evaluate(() => 6 * 7), 42);
+  console.log('Native engine limit, oversized replies and requests, and recovery passed');
+} finally {
+  await browser?.close();
+  host.kill();
+}

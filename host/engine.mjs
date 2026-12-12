@@ -89,6 +89,7 @@ export class Engine {
   answerDialog(accept, text) {
     this.#dialogOpen = false;
     this.#write(accept ? { t: 'dialog', accept: true, text: text ?? '' } : { t: 'dialog', accept: false });
+    this.#guard();
   }
   kill() { this.#end('Cannot find context with specified id'); }
 
@@ -98,7 +99,9 @@ export class Engine {
     this.#owed++;
     clearTimeout(this.#timer);
     this.#write(message);
-    this.#guard();
+    // Queuing more work cannot extend the current command's deadline.
+    // Progress reports and dialog completion restart the clock.
+    if (this.#owed === 1) this.#guard();
   }
   #write(message) { if (!this.#exited) this.#process.write(JSON.stringify(message) + '\n'); }
   #guard() {

@@ -83,6 +83,14 @@ Both hosts use the page engine’s Goose codec for gzip, deflate and
 deflate-raw in CompressionStream and DecompressionStream. Compression
 buffers the input until close. Decompression reprocesses the accumulated
 input on each write, which can be expensive for many small chunks.
+The native host admits up to 128 simultaneous page engines by default.
+Set `KS_MAX_ENGINES` to change this. `KS_MAX_PAGE_BYTES` defaults to
+134217728 (128 MiB). It limits each reply line and the pending write
+buffer per engine. An overflow closes that engine and frees its slot.
+These settings do not cap total page memory. Both hosts restart the
+60-second watchdog when the engine reports completion or a dialog is
+answered. Queuing another command leaves the current deadline intact.
+
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
 and SHA-512 digests. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
@@ -116,6 +124,7 @@ node test-engine-navigation.mjs     # bundled links, fragment history, and resto
 node test-engine-resource.mjs       # offline XHR response and cancellation
 node test/playwright-features.mjs    # needs playwright-core
 KS_HOST=out/ks-serve node test/playwright-features.mjs
+node test/native-limits.mjs
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```
 

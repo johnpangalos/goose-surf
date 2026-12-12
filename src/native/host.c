@@ -23,6 +23,7 @@ typedef struct { int kind, id; GBytes *data; } Event;
 static GQueue queue;
 static Event current;
 static GHashTable *clients, *pages;
+static guint64 max_engines = 128, max_page_bytes = 128 * 1024 * 1024;
 static int serial, port = 8787;
 static const char *program = "out/ks-engine", *assets = "out/assets";
 static char *socket_path;
@@ -135,23 +136,25 @@ static void page_message(Page *page, const char *line, gsize len) {
     }
     post(4, page->id, g_bytes_new(line, len));
 }
+static gboolean page_ended(Page *page) {
+    post(5, page->id, NULL);
+    page->reader = 0;
+    g_hash_table_remove(pages, KEY(page->id));
+    return G_SOURCE_REMOVE;
+}
 static gboolean receive_line(int fd, GIOCondition cond, gpointer p) {
     Page *page = p;
     char buf[32768];
     ssize_t n = read(fd, buf, sizeof(buf));
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
-    if (n <= 0) {
-        post(5, page->id, NULL);
-        page->reader = 0;
-        g_hash_table_remove(pages, KEY(page->id));
-        return G_SOURCE_REMOVE;
-    }
+    if (n <= 0) return page_ended(page);
     GString *in = page->input;
     gsize start = in->len;
     g_string_append_len(in, buf, n);
     char *end;
     while ((end = memchr(in->str + start, '\n', in->len - start))) {
         gsize len = end - in->str;
+        if (len > max_page_bytes) return page_ended(page);
         if (!page->started) {
             int pid;
             if (sscanf(in->str, "{\"pid\":%d}", &pid) == 1 && pid > 1)
@@ -161,6 +164,7 @@ static gboolean receive_line(int fd, GIOCondition cond, gpointer p) {
         g_string_erase(in, 0, len + 1);
         start = 0;
     }
+    if (in->len > max_page_bytes) return page_ended(page);
     return G_SOURCE_CONTINUE;
 }
 static gboolean flush_page(int fd, GIOCondition cond, gpointer p) {
@@ -174,6 +178,7 @@ static gboolean flush_page(int fd, GIOCondition cond, gpointer p) {
     return G_SOURCE_REMOVE;
 }
 static int open_page(void) {
+    if (g_hash_table_size(pages) >= max_engines) return -1;
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     g_strlcpy(addr.sun_path, socket_path, sizeof(addr.sun_path));
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -194,6 +199,12 @@ static int open_page(void) {
 static int start(void) {
     g_autoptr(GError) err = NULL;
     g_autofree char *name = NULL;
+    const char *count = g_getenv("KS_MAX_ENGINES"), *bytes = g_getenv("KS_MAX_PAGE_BYTES");
+    if ((count && !g_ascii_string_to_unsigned(count, 10, 1, G_MAXINT, &max_engines, &err)) ||
+        (bytes && !g_ascii_string_to_unsigned(bytes, 10, 1024, G_MAXINT, &max_page_bytes, &err))) {
+        g_printerr("Invalid native engine limit: %s\n", err->message);
+        return -1;
+    }
     g_autofree char *dir = g_dir_make_tmp("ks-engine-XXXXXX", &err);
     if (!dir) goto failed;
     socket_path = g_build_filename(dir, "engine", NULL);
@@ -506,6 +517,11 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     if (op == 6) {
         Page *page = g_hash_table_lookup(pages, KEY(id));
         if (page) {
+            if ((guint64)data.len > max_page_bytes - page->output->len) {
+                post(5, page->id, NULL);
+                g_hash_table_remove(pages, KEY(id));
+                return -1;
+            }
             g_string_append_len(page->output, data.data, data.len);
             if (!page->writer && flush_page(page->fd, 0, page))
                 page->writer = g_unix_fd_add(page->fd, G_IO_OUT, flush_page, page);
