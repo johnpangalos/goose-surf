@@ -75,7 +75,7 @@ class ModelContext extends EventTarget {
         try { s = v !== null && typeof v === 'object' ? JSON.stringify(v) : `${v}`; } catch { bad(); return; }
         if (s === undefined) { bad(); return; }
         over = true;
-        done(s);
+        done(options?.[TOOL] && v !== null && typeof v === 'object' ? JSON.parse(s) : s);
       };
       queueTask(() => {
         if (c.tools.get(rec.name) !== rec) { bad(); return; }
@@ -187,3 +187,46 @@ mixin(Document, { get modelContext() {
 } });
 const wasInsecure = K.insecure;
 K.insecure = () => { wasInsecure(); for (const k of ['ModelContext', 'Tool', 'ToolActivatedEvent', 'ToolCancelEvent']) delete G[k]; delete Document.prototype.modelContext; };
+
+// CDP uses the same registration, form validation and cancellation paths
+// as document.modelContext. Only start observing when a client subscribes.
+let watchedContext;
+const toolCalls = new Map();
+const toolSnapshot = () => {
+  const c = watchedContext[TOOLS];
+  refreshTools(c);
+  return [...c.tools.values()].map(r => ({
+    name:r.name, description:r.description,
+    ...(r.input && {inputSchema:JSON.parse(r.input)}),
+    ...(r.notes && {annotations:r.notes}),
+    ...(r.form && {backendNodeId:$.backendId(r.form)})
+  }));
+};
+const reportTools = () => $.post('tools',JSON.stringify(toolSnapshot()));
+forHost.watchTools = enabled => {
+  const context = enabled && document.modelContext;
+  if (watchedContext !== context) {
+    if (watchedContext) watchedContext.removeEventListener('toolchange',reportTools);
+    watchedContext = context;
+    if (context) context.addEventListener('toolchange',reportTools);
+  }
+  return context ? toolSnapshot() : [];
+};
+forHost.cancelTool = id => toolCalls.get(id)?.abort();
+forHost.invokeTool = ({invocationId,toolName,input}) => {
+  const controller = new AbortController();
+  toolCalls.set(invocationId,controller);
+  const finish = result => {
+    toolCalls.delete(invocationId);
+    $.post('toolResult',JSON.stringify({invocationId,...result}));
+  };
+  (async () => {
+    const context = document.modelContext;
+    if (!context) throw Error('ModelContext unavailable');
+    refreshTools(context[TOOLS]);
+    const tool = (await context.getTools()).find(t => t.name === toolName);
+    if (!tool) throw Error('No such tool: ' + toolName);
+    const output = await context.executeTool(tool,input,{signal:controller.signal,[TOOL]:true});
+    finish({status:'Completed',output});
+  })().catch(e => finish({status:'Error',errorText:String(e)}));
+};

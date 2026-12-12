@@ -176,6 +176,8 @@ export class Frame {
   #post(type, data) {
     const { page } = this;
     switch (type) {
+      case 'tools': page.toolsChanged(this,data); break;
+      case 'toolResult': page.toolResult(this,data); break;
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
@@ -373,6 +375,7 @@ export class Frame {
   commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false }) {
     const { page } = this;
     page.dropDialog(this);
+    page.clearTools(this);
     this.#leave('navigated');
     this.#windows.clear();
     if (!this.main && this.base) page.dropContexts(this);
@@ -408,6 +411,7 @@ export class Frame {
       },
       ...page.documentSetup(), metrics: this.#metrics(),
     });
+    page.watchTools(this);
     if (this.main) page.infoChanged();
   }
   #sameDocument(url, how) {

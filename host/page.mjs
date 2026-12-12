@@ -73,6 +73,7 @@ export class Page {
   // ------------------------------------------------------------ frames
   adopt(frame) { this.#frames.set(this.#nextFrame, frame); return this.#nextFrame++; }
   abandon(frame) {
+    this.clearTools(frame);
     this.#frames.delete(frame.number);
     if (this.focused === frame) this.focused = this.main;
     if (this.#grab === frame) this.#grab = null;
@@ -212,7 +213,66 @@ export class Page {
     return this.main.call('Page.captureScreenshot', options);
   }
 
-  detached(sessionId) { this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  #tools = new Map();
+  #calls = new Map();
+  #watchingTools() {
+    for (const domains of this.sessions.values()) if (domains.has('WebMCP')) return true;
+    return false;
+  }
+  watchTools(frame, enabled = this.#watchingTools()) {
+    if (!enabled && !this.#tools.has(frame)) return;
+    const base = frame.base;
+    return frame.hook('watchTools', enabled).then(tools => {
+      if (enabled && frame.base === base && tools) this.toolsChanged(frame,tools);
+    }).catch(() => {});
+  }
+  toolsChanged(frame, tools) {
+    if (!this.#watchingTools()) return;
+    const frameId = frame.id;
+    const old = this.#tools.get(frame) ?? new Map();
+    const next = new Map();
+    for (const tool of tools) {
+      if (tool.backendNodeId) tool.backendNodeId += frame.number * NODE_STEP;
+      next.set(tool.name,{...tool,frameId});
+    }
+    const changed = name => JSON.stringify(old.get(name)) !== JSON.stringify(next.get(name));
+    const removed = [...old.keys()].filter(changed).map(name => ({name,frameId}));
+    const added = [...next.values()].filter(t => changed(t.name));
+    this.#tools.set(frame,next);
+    if (removed.length) this.emit('WebMCP','WebMCP.toolsRemoved',{tools:removed});
+    if (added.length) this.emit('WebMCP','WebMCP.toolsAdded',{tools:added});
+  }
+  clearTools(frame) {
+    if (this.#tools.has(frame)) {
+      this.toolsChanged(frame,[]);
+      this.#tools.delete(frame);
+    }
+    for (const [invocationId,call] of this.#calls) if (call.frame === frame)
+      this.toolResult(frame,{invocationId,status:'Canceled'});
+  }
+  toolResult(frame, result) {
+    const call = this.#calls.get(result.invocationId);
+    if (!call || call.frame !== frame) return;
+    this.#calls.delete(result.invocationId);
+    for (const sessionId of call.listeners) if (this.sessions.get(sessionId)?.has('WebMCP'))
+      this.browser.send({sessionId,method:'WebMCP.toolResponded',params:result});
+  }
+  #cancelTool(sessionId,invocationId) {
+    const call = this.#calls.get(invocationId);
+    if (call && call.owner === sessionId) {
+      this.toolResult(call.frame,{invocationId,status:'Canceled'});
+      call.frame.hook('cancelTool',invocationId).catch(() => {});
+    }
+  }
+  #dropTools(sessionId) {
+    this.sessions.get(sessionId)?.delete('WebMCP');
+    for (const [id,call] of this.#calls) if (call.owner === sessionId) this.#cancelTool(sessionId,id);
+    if (this.#tools.size && !this.#watchingTools()) {
+      for (const frame of this.#tools.keys()) this.watchTools(frame,false);
+      this.#tools.clear();
+    }
+  }
+  detached(sessionId) { this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -266,7 +326,14 @@ export class Page {
     if (name === 'enable' && domain !== 'Fetch') {
       const fresh = !domains.has(domain);
       if (domain === 'Network') this.network.enableBodies(sessionId, p);
+      const watched = domain === 'WebMCP' && this.#watchingTools();
       domains.add(domain);
+      if (domain === 'WebMCP' && fresh) {
+        if (watched) {
+          for (const tools of this.#tools.values()) if (tools.size)
+            this.browser.send({sessionId,method:'WebMCP.toolsAdded',params:{tools:[...tools.values()]}});
+        } else await Promise.all([...this.main.tree()].map(f => this.watchTools(f,true)));
+      }
       if (domain === 'Runtime' && fresh) {
         this.#compiled.set(sessionId, new Map());
         for (const f of this.main.tree()) if (f.base) for (let i = 0; i <= this.#worlds.length; i++) this.browser.send({ method: 'Runtime.executionContextCreated', params: this.#contextEvent(f, i), sessionId });
@@ -275,12 +342,31 @@ export class Page {
     }
     if (name === 'disable') {
       domains.delete(domain);
+      if (domain === 'WebMCP') this.#dropTools(sessionId);
       if (domain === 'Network') this.network.disableBodies(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
     }
     switch (method) {
+      case 'WebMCP.invokeTool': {
+        const {frameId,toolName,input = {}} = p;
+        if (typeof toolName !== 'string') throw Error('toolName required');
+        const frame = this.#frameById(frameId), invocationId = newId();
+        if (this.#tools.has(frame) && !this.#tools.get(frame).has(toolName)) throw Error('Tool not found');
+        const listeners = [...this.sessions].filter(([,d]) => d.has('WebMCP')).map(([id]) => id);
+        this.#calls.set(invocationId,{owner:sessionId,frame,listeners});
+        reply({invocationId});
+        this.emit('WebMCP','WebMCP.toolInvoked',{frameId,toolName,invocationId,input:JSON.stringify(input)});
+        frame.hook('invokeTool',{invocationId,toolName,input}).catch(e =>
+          this.toolResult(frame,{invocationId,status:'Error',errorText:String(e)}));
+        return;
+      }
+      case 'WebMCP.cancelInvocation':
+        if (typeof p.invocationId !== 'string') throw Error('invocationId required');
+        reply({});
+        this.#cancelTool(sessionId,p.invocationId);
+        return;
       case 'DOMStorage.getDOMStorageItems':
       case 'DOMStorage.setDOMStorageItem':
       case 'DOMStorage.removeDOMStorageItem':

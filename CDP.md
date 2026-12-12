@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 112 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 24 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 61 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 116 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 22 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 59 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -39,7 +39,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | getHeapUsage, setCustomObjectFormatterEnabled |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
-| WebMCP | — | disable, enable | cancelInvocation, invokeTool |
+| WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
 
 ## Accessibility snapshots
 
@@ -105,3 +105,10 @@ It skips identical frames, backs off on static pages and stops on
 a timer with a nominal 16 ms interval multiplied by `everyNthFrame`.
 It can miss intermediate states. There is no compositor presentation
 clock or support for multiple unacknowledged frames.
+
+WebMCP forwards tool updates from each frame to subscribed sessions.
+Only the calling session can cancel an invocation. Navigation discards
+pending calls for that frame. The feature test runs against Chromium
+with `--enable-features=WebMCP`. It checks structured output, registration
+changes, cancellation and re-registration after navigation. Stack traces
+and persistent tool IDs are outside this subset.

@@ -476,6 +476,63 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.webmcp = async ({page,context}) => {
+  await page.goto(base + '/two');
+  const c = await context.newCDPSession(page);
+  const added = [], removed = [], invoked = [], results = [];
+  c.on('WebMCP.toolsAdded', v => added.push(...v.tools));
+  c.on('WebMCP.toolsRemoved', v => removed.push(...v.tools));
+  c.on('WebMCP.toolInvoked', v => invoked.push(v));
+  c.on('WebMCP.toolResponded', v => results.push(v));
+  const until = async check => {
+    for (let i=0; i<100 && !check(); i++) await new Promise(f => setTimeout(f,20));
+    assert.ok(check(), JSON.stringify({added,removed,invoked,results}));
+  };
+  await page.evaluate(async () => {
+    window.registration = new AbortController();
+    await document.modelContext.registerTool({name:'double',description:'Double a number',
+      inputSchema:{type:'object',properties:{x:{type:'number'}}},execute:({x}) => ({answer:x*2})},
+      {signal:registration.signal});
+  });
+  await c.send('WebMCP.enable');
+  await until(() => added.length === 1);
+  const {frameId} = added[0];
+  assert.equal(added[0].name,'double');
+  assert.equal(added[0].inputSchema.properties.x.type,'number');
+  const run = (toolName,input = {}) => c.send('WebMCP.invokeTool',{frameId,toolName,input});
+  const first = await run('double',{x:21});
+  await until(() => results.length === 1);
+  assert.equal(invoked[0].invocationId,first.invocationId);
+  assert.equal(results[0].invocationId,first.invocationId);
+  assert.equal(results[0].status,'Completed');
+  assert.deepEqual(results[0].output,{answer:42});
+  await page.evaluate(async () => {
+    registration.abort();
+    await document.modelContext.registerTool({name:'pause',description:'Wait for abort',
+      execute:(_, {signal}) => new Promise(resolve => {
+        window.started = true;
+        signal.addEventListener('abort', () => { window.stopped = true; resolve('late'); });
+      })});
+  });
+  await until(() => added.length === 2 && removed.length === 1);
+  assert.equal(removed[0].name,'double');
+  await assert.rejects(run('double'),/Tool not found/);
+  const second = await run('pause');
+  await page.waitForFunction(() => window.started, null, {timeout:3000});
+  await c.send('WebMCP.cancelInvocation',second);
+  await page.waitForFunction(() => window.stopped, null, {timeout:3000});
+  await until(() => results.length === 2);
+  assert.equal(results[1].status,'Canceled');
+  await page.goto(base + '/two');
+  await page.evaluate(() => document.modelContext.registerTool({
+    name:'pause',description:'New document',execute:() => ({ok:true})
+  }));
+  await until(() => added.some(r => r.description === 'New document'));
+  assert.equal(results.length,2);
+  await c.send('WebMCP.disable');
+  await c.detach();
+};
+
 T.navigation = async ({ page }) => {
   const r = await page.goto(base + '/');
   assert.equal(r.status(), 200);
@@ -1299,7 +1356,8 @@ T.shadow = async ({ page }) => {
 
 // ---------------------------------------------------------------- runner
 let browser, host;
-if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
+  args: !only.length || only.includes('webmcp') ? ['--enable-features=WebMCP'] : [] });
 else {
   const native = process.env.KS_HOST;
   host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
