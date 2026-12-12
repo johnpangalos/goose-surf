@@ -28,7 +28,33 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (!values.includes(v)) throw new RangeError('Invalid option ' + key);
       return v;
     };
-    if (cls === 'NumberFormat') {
+    if (cls === 'DisplayNames') {
+      if (options.type === undefined) throw new TypeError('Missing type');
+      o.type = choice('type',['language','region','script','currency','calendar','dateTimeField']);
+      o.style = choice('style',['long','short','narrow'],'long');
+      o.fallback = choice('fallback',['code','none'],'code');
+      const display = choice('languageDisplay',['dialect','standard'],'dialect');
+      if (o.type === 'language') o.languageDisplay = display;
+      if (method === 'of') {
+        const original = String(value);
+        let code = original;
+        const invalid = () => { throw new RangeError('Invalid display name code'); };
+        if (o.type === 'language') {
+          if (!/^(?:[a-z]{2,3}|[a-z]{5,8})(?:-[a-z]{4})?(?:-[a-z]{2}|-\d{3})?(?:-[\da-z]{5,8}|-\d[\da-z]{3})*$/i.test(code)) invalid();
+          code = call('canonical',code);
+        } else if (o.type === 'region' || o.type === 'currency') {
+          if (!(o.type === 'region' ? /^([a-z]{2}|\d{3})$/i : /^[a-z]{3}$/i).test(code)) invalid();
+          if (o.type === 'currency') code = code.toUpperCase();
+        } else if (o.type === 'script') {
+          if (!/^[a-z]{4}$/i.test(code)) invalid();
+        } else if (o.type === 'calendar') {
+          if (!/^[a-z\d]{3,8}(-[a-z\d]{3,8})*$/i.test(code)) invalid();
+          if (code !== code.toLowerCase()) return {value:o.fallback === 'code' ? original : null};
+        }
+        const label = call('displayName',locale,o,code);
+        return {value:label || (o.fallback === 'code' ? original : null)};
+      }
+    } else if (cls === 'NumberFormat') {
       o.style = choice('style', ['decimal','percent','currency'], 'decimal');
       if (resolved) o.numberingSystem = call('digits', locale);
       if (o.style === 'currency') {

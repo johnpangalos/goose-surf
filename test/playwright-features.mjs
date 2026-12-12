@@ -866,6 +866,41 @@ T.intl = async ({ page }) => {
     date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
   });
 };
+T.displayNames = async ({page}) => {
+  const values = () => {
+    const label = (l,type,code,options) => new Intl.DisplayNames(l,{type,...options}).of(code);
+    const throws = fn => { try { fn(); } catch (e) { return e.name; } };
+    return [label('fr','region','de'),label('fr','region','DE'),label('en','language','pt-BR'),
+      label('en','language','pt-BR',{languageDisplay:'standard'}),
+      label('en','script','latn'),label('en','script','Latn'),label('en','calendar','gregory'),
+      label('de','currency','usd'),label('fr','dateTimeField','month'),
+      label('en','region','xx'),label('en','region','xx',{fallback:'none'}) === undefined,
+      throws(() => label('de','region','deu')),throws(() => label('de','dateTimeField','minuteS')),
+      throws(() => new Intl.DisplayNames('en',{}))];
+  };
+  assert.deepEqual(await page.evaluate(values),values());
+};
+T.symmetricJwk = async ({page}) => {
+  await page.goto(base);
+  const vectors = async () => {
+    const c = crypto.subtle, out = [];
+    const error = async task => { try { await task(); } catch (e) { return e.name; } };
+    for (const name of ['AES-GCM','AES-CTR','AES-CBC','HMAC']) {
+      const alg = name === 'HMAC' ? {name,hash:'SHA-256'} : {name};
+      const use = name === 'HMAC' ? ['sign'] : ['encrypt'];
+      const key = await c.importKey('raw',new Uint8Array(16).fill(251),alg,true,use);
+      const j = await c.exportKey('jwk',key);
+      const read = obj => c.importKey('jwk',obj,alg,true,use);
+      const back = await read(j);
+      out.push(j,Array.from(new Uint8Array(await c.exportKey('raw',back))),
+        await error(() => read({...j,alg:'HS512'})),
+        await error(() => read({...j,ext:false})),
+        await error(() => read({...j,key_ops:[]})));
+    }
+    return out;
+  };
+  assert.deepEqual(await page.evaluate(vectors),await vectors());
+};
 T.aesModes = async ({page}) => {
   await page.goto(base);
   const vectors = async () => {

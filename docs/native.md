@@ -150,7 +150,7 @@ These settings do not cap total page memory. Both hosts restart the
 answered. Queuing another command leaves the current deadline intact.
 
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
-and SHA-512 digests. With libcrypto it supports raw key import and
+and SHA-512 digests. With libcrypto it supports raw and symmetric JWK import and
 export, generation, AES-GCM, AES-CTR and AES-CBC encryption and decryption, and HMAC signing
 and verification. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
@@ -160,8 +160,9 @@ It supports localized lists and separate number, date and list parts.
 With ICU 71 or newer it also handles relative time, plural ranges, and
 number and date ranges with source labels on their parts. Range formatting
 uses the common options above. Plural ranges use default digit settings.
-Use the Node adapter for additional key formats, algorithms and Intl
-services such as display names.
+Display names cover languages, scripts, regions, currencies, calendars
+and date fields. Localized text can vary with the installed ICU data.
+Use the Node adapter for additional key formats, algorithms and Intl options.
 
 ## Software WebGL
 

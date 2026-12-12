@@ -8,6 +8,7 @@
 #include <unicode/udat.h>
 #include <unicode/udatpg.h>
 #include <unicode/uloc.h>
+#include <unicode/uldnames.h>
 #include <unicode/unum.h>
 #include <unicode/ulistformatter.h>
 #include <unicode/ufieldpositer.h>
@@ -338,6 +339,61 @@ static json_object *number_range(const char *loc, json_object *o, const char *a,
 }
 #endif
 
+static json_object *display_name(const char *loc, json_object *o, const char *code) {
+    const char *type = field(o, "type"), *style = field(o, "style");
+    UErrorCode status = U_ZERO_ERROR;
+    UChar buf[1024];
+    int32_t n = 0;
+    if (!strcmp(type, "dateTimeField")) {
+        static const char *names[] = {"era", "year", "quarter", "month", "weekOfYear",
+            "", "weekday", "", "", "day", "dayPeriod", "hour", "minute", "second", "", "timeZoneName"};
+        UDateTimePGDisplayWidth width = !strcmp(style, "short") ? UDATPG_ABBREVIATED :
+            !strcmp(style, "narrow") ? UDATPG_NARROW : UDATPG_WIDE;
+        for (size_t i = 0; i < G_N_ELEMENTS(names); ++i) {
+            if (!*names[i] || strcmp(names[i], code)) continue;
+            UDateTimePatternGenerator *p = udatpg_open(loc, &status);
+            if (!p) return NULL;
+            n = udatpg_getFieldDisplayName(p, (UDateTimePatternField)i, width, buf, G_N_ELEMENTS(buf), &status);
+            udatpg_close(p);
+            return formatted(buf, n, status);
+        }
+        return NULL;
+    }
+    if (!strcmp(type, "currency")) {
+        UChar iso[4];
+        u_strFromUTF8(iso, 4, NULL, code, -1, &status);
+        if (U_FAILURE(status) || strlen(code) != 3) return NULL;
+        const UChar *s = ucurr_getName(iso, loc, UCURR_LONG_NAME, NULL, &n, &status);
+        if (!s || (n == 3 && !u_strncmp(iso, s, 3))) return json_object_new_string("");
+        return formatted(s, n, status);
+    }
+    UDisplayContext contexts[] = {
+        !strcmp(field(o, "languageDisplay"), "dialect") ? UDISPCTX_DIALECT_NAMES : UDISPCTX_STANDARD_NAMES,
+        !strcmp(style, "long") ? UDISPCTX_LENGTH_FULL : UDISPCTX_LENGTH_SHORT,
+        UDISPCTX_NO_SUBSTITUTE
+    };
+    ULocaleDisplayNames *names = uldn_openForContext(loc, contexts, G_N_ELEMENTS(contexts), &status);
+    if (!names) return NULL;
+    if (!strcmp(type, "region"))
+        n = uldn_regionDisplayName(names, code, buf, G_N_ELEMENTS(buf), &status);
+    else if (!strcmp(type, "script"))
+        n = uldn_scriptDisplayName(names, code, buf, G_N_ELEMENTS(buf), &status);
+    else if (!strcmp(type, "calendar")) {
+        const char *key = uloc_toLegacyType("calendar", code);
+        n = uldn_keyValueDisplayName(names, "calendar", key ? key : code, buf, G_N_ELEMENTS(buf), &status);
+    } else {
+        char id[ULOC_FULLNAME_CAPACITY];
+        int32_t used = 0;
+        uloc_forLanguageTag(code, id, sizeof id, &used, &status);
+        if (status != U_ZERO_ERROR || (size_t)used != strlen(code)) { uldn_close(names); return NULL; }
+        n = uldn_localeDisplayName(names, id, buf, G_N_ELEMENTS(buf), &status);
+    }
+    uldn_close(names);
+    if (status == U_ILLEGAL_ARGUMENT_ERROR || status == U_MISSING_RESOURCE_ERROR)
+        return json_object_new_string("");
+    return formatted(buf, n, status);
+}
+
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
     UErrorCode status = U_ZERO_ERROR;
@@ -363,6 +419,7 @@ static json_object *operate(json_object *req) {
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
+    if (!strcmp(method, "displayName")) return display_name(loc, o, input);
 #if U_ICU_VERSION_MAJOR_NUM >= 71
     const char *end = field(req, "b");
     if (!strcmp(method, "relative")) return relative_time(loc, o, g_ascii_strtod(input, NULL), end);

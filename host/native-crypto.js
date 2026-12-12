@@ -7,17 +7,32 @@ function nativeKeyOperation(context, {method, args}) {
   const nameOf = a => String(typeof a === 'string' ? a : a?.name).toUpperCase();
   const run = params => bridge(26, 0, JSON.stringify({method, ...params}));
   if (!bridge(26)) return unsupported;
+  const jwkAlgorithm = alg => alg.name === 'HMAC' ? 'HS' + alg.hash.name.slice(4) :
+    'A' + alg.length + alg.name.slice(4);
   const keys = context.keys ??= new Map();
   if (method === 'generateKey' || method === 'importKey') {
     const importing = method === 'importKey';
-    if (importing && args[0] !== 'raw') return unsupported;
+    if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
     const [alg, extractable, usages] = importing ? args.slice(2) : args;
     const name = nameOf(alg);
     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(name)) return unsupported;
     const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt'];
     if (!usages.length || usages.some(u => !allowed.includes(u))) return fail('SyntaxError','Invalid key usages');
     const algorithm = {name};
-    let size = importing ? args[1].b.length * 8 : Number(alg.length);
+    let raw = importing && args[1].b;
+    const jwk = importing && args[0] === 'jwk' ? args[1].j : null;
+    if (importing && args[0] === 'jwk') {
+      if (jwk?.kty !== 'oct' || typeof jwk.k !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(jwk.k) ||
+          jwk.k.length % 4 === 1 || (jwk.ext === false && extractable) ||
+          (jwk.use !== undefined && jwk.use !== (name === 'HMAC' ? 'sig' : 'enc')))
+        return fail('DataError','Invalid symmetric JWK');
+      const ops = jwk.key_ops;
+      if (ops !== undefined && (!Array.isArray(ops) || new Set(ops).size !== ops.length ||
+          usages.some(u => !ops.includes(u)))) return fail('DataError','Invalid JWK key operations');
+      const base = jwk.k.replace(/-/g,'+').replace(/_/g,'/');
+      raw = atob(base + '='.repeat((4-base.length%4)%4));
+    }
+    let size = importing ? raw.length * 8 : Number(alg.length);
     if (name === 'HMAC') {
       if (!alg.hash) return fail('TypeError','Missing hash');
       const hash = nameOf(alg.hash);
@@ -30,7 +45,9 @@ function nativeKeyOperation(context, {method, args}) {
         (name !== 'HMAC' && ![128,192,256].includes(size)))
       return fail(importing ? 'DataError' : 'OperationError', 'Invalid key length');
     algorithm.length = size;
-    const encoded = importing ? '+' + btoa(args[1].b) : run({bytes:size/8});
+    if (jwk && jwk.alg !== undefined && jwk.alg !== jwkAlgorithm(algorithm))
+      return fail('DataError','JWK algorithm mismatch');
+    const encoded = importing ? '+' + btoa(raw) : run({bytes:size/8});
     if (!encoded || encoded[0] !== '+') return operation;
     const k = keys.size + 1;
     keys.set(k, {bytes:encoded.slice(1), usages, algorithm, extractable});
@@ -42,6 +59,10 @@ function nativeKeyOperation(context, {method, args}) {
   if (!key) return fail('InvalidStateError','Unknown key');
   if (method === 'exportKey') {
     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
+    if (alg === 'jwk') {
+      const k = key.bytes.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+      return {value:{j:{kty:'oct',k,alg:jwkAlgorithm(key.algorithm),ext:true,key_ops:key.usages}}};
+    }
     if (alg !== 'raw') return unsupported;
     return {value:{b:atob(key.bytes)}};
   }
