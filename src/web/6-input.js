@@ -1,12 +1,23 @@
 // -------------------------------------------------------------- scrolling
 K.hitTest = (x, y, pseudo = false) => (x < 0 || y < 0 || x >= G.innerWidth || y >= G.innerHeight ? null : $.hit(+x, +y, pseudo));
 const scrollPending = new Set();
-K.scroll = (n, x, y) => {
+K.scroll = (n, x, y, gesture) => {
   const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
   const t = isDoc ? document : n;
+  const el = isDoc ? document.scrollingElement : n;
+  if (!gesture && el && $.connected(el)) [x,y] = snapPosition(el,isDoc,+x || 0,+y || 0);
   if ($.scrollTo(t, +x || 0, +y || 0)) {
     const ev = isDoc ? document : n;
-    if (!scrollPending.has(ev)) { scrollPending.add(ev); setTimeout(() => { scrollPending.delete(ev); fireSimple(ev, 'scroll', isDoc); fireSimple(ev, 'scrollend', isDoc); K.frame(); }, 0); }
+    if (gesture) gesture.scrolled.add(ev);
+    if (!scrollPending.has(ev)) {
+      scrollPending.add(ev);
+      setTimeout(() => {
+        scrollPending.delete(ev);
+        fireSimple(ev,'scroll',isDoc);
+        if (!K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
+        K.frame();
+      },0);
+    }
   }
 };
 const alignTo = (mode, lo, hi, vlo, vhi) => {
@@ -24,6 +35,52 @@ const usedScrollPadding = (style, side, size) => {
   const c = /^calc\((-?[\d.]+)% ([-+]) ([\d.]+)px\)$/.exec(v);
   if (c) return Math.max(0, +c[1] * size / 100 + (c[2] === '-' ? -c[3] : +c[3]));
   return Math.max(0, (parseFloat(v) || 0) * (v.endsWith('%') ? size / 100 : 1));
+};
+// Resolve physical snap positions in the scrollport's coordinate space.
+// Nested scrollers own their descendants. Oversized snap areas allow free
+// movement while the entire snapport remains inside the area.
+const snapPosition = (el, root, x, y) => {
+  const css = getComputedStyle(el);
+  const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
+  if (!axis || axis === 'none') return [x,y];
+  const m = $.metrics(el), bounds = root ? [0,0] : $.rect(el);
+  const size = root ? [G.innerWidth,G.innerHeight] : [m[0],m[1]];
+  const current = root ? [G.scrollX,G.scrollY] : [m[7],m[6]];
+  const vertical = css.writingMode.startsWith('vertical');
+  const requested = [x,y], result = [x,y], best = [Infinity,Infinity];
+  const start = ['left','top'], end = ['right','bottom'];
+  const lo = start.map((s,i) => usedScrollPadding(css,s,size[i]));
+  const hi = end.map((s,i) => size[i]-usedScrollPadding(css,s,size[i]));
+  const stack = $.kids(el,false).reverse();
+  while (stack.length) {
+    const child = stack.pop();
+    if ($.kind(child) !== 1) continue;
+    const style = getComputedStyle(child);
+    if (style.display === 'none') continue;
+    if (!/auto|scroll|hidden/.test(style.overflowX + style.overflowY))
+      for (const n of $.kids(child,false).reverse()) stack.push(n);
+    const align = (style.scrollSnapAlign || 'none').split(' ');
+    if (align[0] === 'none' && align.length === 1 || !$.rects(child).length) continue;
+    const rect = $.rect(child);
+    for (let i=0; i<2; ++i) {
+      const block = vertical ? !i : !!i;
+      if (axis !== 'both' && axis !== (i ? 'y' : 'x') && axis !== (block ? 'block' : 'inline')) continue;
+      const mode = align[block ? 0 : 1] || align[0];
+      if (!mode || mode === 'none') continue;
+      const offset = current[i]+rect[i]-bounds[i]-(root ? 0 : m[3-i]);
+      const a = offset-(parseFloat(style.getPropertyValue('scroll-margin-'+start[i])) || 0)-lo[i];
+      const b = offset+rect[i+2]+(parseFloat(style.getPropertyValue('scroll-margin-'+end[i])) || 0)-hi[i];
+      const reverse = block ? css.writingMode === 'vertical-rl' : css.direction === 'rtl';
+      const target = b > a ? Math.min(b,Math.max(a,requested[i])) :
+        mode === 'center' ? (a+b)/2 : (mode === 'end') !== reverse ? b : a;
+      const distance = Math.abs(target-requested[i]);
+      if (distance < best[i] && (strictness === 'mandatory' || distance <= size[i]/3)) {
+        best[i] = distance;
+        result[i] = Math.round(target);
+      }
+    }
+  }
+  return result;
 };
 K.reveal = (n, o) => {
   if (o === false) o = { block: 'end' };
@@ -744,15 +801,22 @@ const dragSelect = (t, p) => {
 };
 // Scrolls what is around an element that can still go that way: a box, the
 // document, or what is around the frame it is in.
-const scrollFrom = (t, dx, dy) => {
+const scrollFrom = (t, dx, dy, gesture) => {
   for (const n of chain(t)) {
     const root = n === document.documentElement, m = $.metrics(n);
     if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
     const down = root ? vp()[3] : m[6], right = root ? vp()[2] : m[7], tall = root ? vp()[1] : m[1], wide = root ? vp()[0] : m[0];
     const x0 = m[10] || 0, y0 = m[11] || 0;
     const y = dy > 0 ? down - y0 + tall < m[5] - 1 : dy < 0 && down > y0, x = dx > 0 ? right - x0 + wide < m[4] - 1 : dx < 0 && right > x0;
-    if (!x && !y && !(root && !K.inFrame)) continue;
-    if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(n, m[7] + dx, m[6] + dy);
+    if (!x && !y && !(root && !K.inFrame)) {
+      const css = getComputedStyle(n);
+      if (/^(none|contain)$/.test(css.overscrollBehaviorX)) dx = 0;
+      if (/^(none|contain)$/.test(css.overscrollBehaviorY)) dy = 0;
+      if (!dx && !dy) return;
+      continue;
+    }
+    if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy,gesture);
+    else K.scroll(n, m[7] + dx, m[6] + dy,gesture);
     return;
   }
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
@@ -821,9 +885,62 @@ K.mouse = p => {
 K.touch = p => {
   const pt = p.touchPoints && p.touchPoints[0];
   const mk = (t, q) => ({ identifier: 0, target: t, clientX: q.x, clientY: q.y, pageX: q.x + G.scrollX, pageY: q.y + G.scrollY, screenX: q.x, screenY: q.y, radiusX: 1, radiusY: 1, force: 1 });
-  if (p.type === 'touchStart' && pt) { const t = K.hitTest(pt.x, pt.y) || document.documentElement; K.touching = { t, x: pt.x, y: pt.y, moved: false }; const c = [mk(t, pt)]; fire(t, pointer('pointerdown', { ...pt, buttons: 1 }, { pointerType: 'touch' })); lightDown(t, pt); fire(t, new TouchEvent('touchstart', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
-  else if (p.type === 'touchMove' && pt && K.touching) { K.touching.moved = true; K.touching.x = pt.x; K.touching.y = pt.y; const c = [mk(K.touching.t, pt)]; fire(K.touching.t, new TouchEvent('touchmove', { bubbles: true, cancelable: true, composed: true, touches: c, targetTouches: c, changedTouches: c })); }
-  else if (K.touching) { const q = K.touching; K.touching = null; const c = [mk(q.t, q)]; fire(q.t, pointer('pointerup', q, { pointerType: 'touch' })); lightUp(q.t, q); const ok = fire(q.t, new TouchEvent(p.type === 'touchCancel' ? 'touchcancel' : 'touchend', { bubbles: true, cancelable: true, composed: true, changedTouches: c })); if (ok && p.type === 'touchEnd' && !q.moved) { const b = { x: q.x, y: q.y, button: 'left', clickCount: 1 }; K.mouse({ ...b, type: 'mouseMoved' }); K.mouse({ ...b, type: 'mousePressed', buttons: 1 }); K.mouse({ ...b, type: 'mouseReleased' }); } }
+  if (p.type === 'touchStart' && pt) {
+    const t = K.hitTest(pt.x,pt.y) || document.documentElement;
+    const q = K.touching = { t, x:pt.x, y:pt.y, moved:false, scrolled:new Set(), panX:true, panY:true };
+    for (const n of chain(t)) {
+      const action = getComputedStyle(n).touchAction;
+      if (action === 'none' || action === 'pan-y') q.panX = false;
+      if (action === 'none' || action === 'pan-x') q.panY = false;
+      if (/auto|scroll/.test($.style(n,'overflow-y') + $.style(n,'overflow-x'))) break;
+    }
+    const c = [mk(t,pt)];
+    fire(t,pointer('pointerdown',{...pt,buttons:1},{pointerType:'touch'}));
+    lightDown(t,pt);
+    q.allowed = fire(t,new TouchEvent('touchstart',{bubbles:true,cancelable:true,composed:true,
+      touches:c,targetTouches:c,changedTouches:c}));
+  } else if (p.type === 'touchMove' && pt && K.touching) {
+    const q = K.touching, c = [mk(q.t,pt)];
+    let dx = q.x-pt.x, dy = q.y-pt.y;
+    // Keep small, unintentional movements inside the tap gesture. Only
+    // subtract the drag threshold once, when a pan starts.
+    if (!q.moved && (q.panX || q.panY)) {
+      const distance = Math.sqrt(dx*dx+dy*dy);
+      if (distance <= 15) return;
+      dx *= 1-15/distance;
+      dy *= 1-15/distance;
+    }
+    if (!q.panX) dx = 0;
+    if (!q.panY) dy = 0;
+    q.moved = true; q.x = pt.x; q.y = pt.y;
+    if (!q.canceled) fire(q.t,pointer('pointermove',{...pt,buttons:1},{pointerType:'touch'}));
+    const ok = fire(q.t,new TouchEvent('touchmove',{bubbles:true,cancelable:true,composed:true,
+      touches:c,targetTouches:c,changedTouches:c}));
+    if (!ok) q.allowed = false;
+    if (q.allowed && (dx || dy) && p.touchPoints.length === 1) {
+      if (!q.canceled) fire(q.t,pointer('pointercancel',q,{pointerType:'touch'}));
+      q.canceled = true;
+      scrollFrom(q.t,dx,dy,q);
+    }
+  } else if (K.touching) {
+    const q = K.touching;
+    K.touching = null;
+    const cancel = p.type === 'touchCancel', c = [mk(q.t,q)];
+    if (!q.canceled) fire(q.t,pointer(cancel ? 'pointercancel' : 'pointerup',q,{pointerType:'touch'}));
+    lightUp(q.t,q);
+    const ok = fire(q.t,new TouchEvent(cancel ? 'touchcancel' : 'touchend',{
+      bubbles:true,cancelable:true,composed:true,changedTouches:c}));
+    for (const n of q.scrolled) {
+      const root = n === document, metrics = root ? null : $.metrics(n);
+      K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
+      if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root),0);
+    }
+    if (ok && q.allowed && !cancel && !q.moved) {
+      const b = { x:q.x, y:q.y, button:'left', clickCount:1 };
+      K.mouse({...b,type:'mousePressed',buttons:1});
+      K.mouse({...b,type:'mouseReleased',buttons:0});
+    }
+  }
 };
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };

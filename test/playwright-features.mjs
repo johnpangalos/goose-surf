@@ -1291,6 +1291,58 @@ T.composition = async ({page,context}) => {
   await page.waitForFunction(() => document.querySelector('div').scrollTop === 70);
   await client.detach();
 };
+T.touchScroll = async ({page,context}) => {
+  const client = await context.newCDPSession(page);
+  const touch = (type,y) => client.send('Input.dispatchTouchEvent',{type,touchPoints:y ? [{x:80,y}] : []});
+  await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  try {
+    for (const mode of ['auto','prevent','none']) {
+      await page.setContent('<style>body{margin:0}div{width:180px;height:180px;overflow:auto}section{height:1500px}</style><div><section></section></div>');
+      await page.evaluate(mode => {
+        const el = document.querySelector('div');
+        if (mode === 'none') el.style.touchAction = 'none';
+        window.events = [];
+        for (const name of ['scroll','scrollend','touchstart','touchend','touchmove','pointercancel','click'])
+          el.addEventListener(name,e => {
+            events.push(name);
+            if (mode === 'prevent' && name === 'touchmove') e.preventDefault();
+          },{passive:false});
+      },mode);
+      for (const [type,y] of [['touchStart',155],['touchMove',120],['touchMove',60],['touchEnd']]) {
+        await touch(type,y);
+        await page.waitForTimeout(70);
+      }
+      if (mode === 'auto') await page.waitForFunction(() => events.includes('scrollend'));
+      const [top,events] = await page.evaluate(() => [document.querySelector('div').scrollTop,window.events]);
+      if (mode === 'auto') {
+        assert.ok(Math.abs(top-80) <= 2, 'drag scrolled '+top);
+        assert.deepEqual(events.filter(e => e !== 'scroll' && e !== 'touchmove'),
+          ['touchstart','pointercancel','touchend','scrollend']);
+      } else {
+        assert.equal(top,0);
+        assert.deepEqual(events,['touchstart','touchmove','touchmove','touchend']);
+      }
+    }
+    await touch('touchStart',80);
+    await touch('touchEnd');
+    await page.waitForFunction(() => events.includes('click'));
+    assert.equal(await page.evaluate(() => events.filter(e => e === 'click').length),1);
+  } finally {
+    await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    await client.detach();
+  }
+};
+T.scrollSnap = async ({page}) => {
+  await page.setContent(`<style>
+    #s{width:160px;height:60px;overflow:auto;scroll-snap-type:x mandatory;position:relative;scroll-padding-left:12px}
+    i{position:absolute;width:60px;height:15px;scroll-margin-left:5px;scroll-snap-align:start}
+    #b{left:300px}#c{left:600px}</style><div id=s><i></i><i id=b></i><i id=c></i></div>`);
+  assert.deepEqual(await page.evaluate(() => [260,510,200,0].map(x => {
+    const scroller = document.querySelector('#s');
+    scroller.scrollLeft = x;
+    return scroller.scrollLeft;
+  })),[283,500,283,0]);
+};
 T.scrolling = async ({ page }) => {
   await page.goto(base + '/tall');
   await page.click('#b');

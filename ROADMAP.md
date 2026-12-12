@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 66 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 68 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, symmetric JSON Web Keys, localized display names, numbers, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -334,16 +334,21 @@ CDP test resolves a detached node by its original backend ID after 5,760
 new elements and their text nodes have been created.
 
 The four DOM groups below cover 442 files with the Node adapter and
-the pinned WPT checkout. At `6452749`, 379 passed in one run, including
-324 of the 327 files marked passing upstream. Both `Document-characterSet`
-normalization tests passed with a 60-second timeout (654 assertions).
-The remaining upstream miss, `click-on-absolute-pseudo.html`, passed after
-hit testing started reporting the pseudo-element separately from its
-originating element. Those three results are focused reruns.
+the pinned WPT checkout. At `d4fb6ce`, 382 passed in one run, including
+all 327 marked passing upstream. Both `Document-characterSet` normalization
+tests (654 assertions) passed within 16 seconds. Pseudo-element hit testing
+also fixed `click-on-absolute-pseudo.html`.
 
 ```sh
-TIMEOUT=60000 node test/wpt-suite.mjs --groups /dom/nodes/ /dom/ranges/ /dom/traversal/ /dom/events/
+ONCE=1 WORKERS=6 TIMEOUT=16000 node test/wpt-suite.mjs --groups /dom/nodes/ /dom/ranges/ /dom/traversal/ /dom/events/
 ```
+
+The two local scroll checks compare touch panning, cancellation, taps and
+mandatory horizontal snap positions against Chromium. The separate scrolling
+WPT run passed 17 of 34 files, including all 11 upstream passes. The engine
+handles single-finger drags without inertia and uses a third of the viewport
+as the proximity snap distance. It does not re-snap after arbitrary layout
+changes.
 
 Counting new compilation units instead of every template avoids triggering
 a full collection when an iframe copies the page prelude. With one worker,
