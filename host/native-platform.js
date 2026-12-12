@@ -35,6 +35,16 @@ async function answer(network, frame, o) {
     case 'editing': return {text: bridge(10)};
     case 'load': return network.loadForPage(frame, o, {control() {}});
     case 'domain': return bridge(12, 0, o.text);
+    case 'font': return bridge(23, o.cp * 4 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0)) || null;
+    case 'intl': return nativeIntl(o);
+    case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
+    case 'crypto': {
+      if (o.method !== 'digest') return {error:'NotSupportedError', message:'Unsupported native Web Crypto operation'};
+      const [alg, bytes] = o.args;
+      const match = /^sha-(1|256|384|512)$/i.exec(typeof alg === 'string' ? alg : alg.name);
+      if (!match) return {error:'NotSupportedError', message:'Unrecognized digest algorithm'};
+      return {value:{b:atob(bridge(24, Number(match[1]), btoa(bytes.b)))}};
+    }
     case 'encoding': return encodingOf(o.label);
     case 'declared': return inMeta(o.text);
     case 'encode': return $.utf8(o.text);

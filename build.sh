@@ -44,6 +44,14 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
       pkg-config --exists libsoup-3.0 json-c; then
     python3 tools/bundle-host.py > out/assets/host.js
     read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c)"
+    if pkg-config --exists fontconfig; then
+      read -r -a font_flags <<< "$(pkg-config --cflags --libs fontconfig)"
+      host_flags+=(-DKS_FONTCONFIG "${font_flags[@]}")
+    fi
+    if pkg-config --exists icu-i18n icu-uc; then
+      read -r -a icu_flags <<< "$(pkg-config --cflags --libs icu-i18n icu-uc)"
+      host_flags+=(-DKS_ICU src/native/intl.c "${icu_flags[@]}")
+    fi
     build_native ks_host ks-serve src/native/host.c "${host_flags[@]}"
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
     echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0 and json-c development files' >&2

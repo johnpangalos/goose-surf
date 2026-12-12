@@ -14,7 +14,8 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 42 local Playwright cases pass on the native host, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 44 local Playwright cases pass on the native host with ICU, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Platform services | Native tests cover four SHA digests, localized numbers and dates, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](README.md#run-the-experimental-browser) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | CDP coverage | Of 197 pinned commands, 88 have handlers, 28 are acknowledged without the requested behavior and 81 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
@@ -91,7 +92,7 @@ Use the [comparison instructions](README.md#benchmark-a-local-page) with
 The source revision for the client and API checks is pinned separately.
 Callback timing cannot establish how many frames reach a display.
 
-Two focused experiments measured the impact of the engine changes.
+Focused experiments measured the impact of the engine changes.
 
 - Tracing map and set entries reduced PSS at 360 animation callbacks
   from 179.3 to 153.5 MiB. Memory still grew during the run.
@@ -100,6 +101,13 @@ Two focused experiments measured the impact of the engine changes.
   two runs per build, with two warmups and 12 measured frames per run.
   All 14 PNGs matched the previous build byte for byte. Browser PSS after
   the captures fell by about 8 MiB. CPU time excludes time waiting to run.
+- Applying opacity to the transform surface directly saved another
+  11.7 ms of CPU per capture in a separate paired run (62.9 to 51.3 ms).
+  The 14 PNGs remained identical.
+- Reusing recurring short strings reduced page and host PSS from
+  153.8 to 60.5 MiB after 360 animation callbacks. A longer run at
+  1,080 callbacks used 64.3 MiB on the native host and 90.2 MiB on Node.
+  The cache uses 8,192 slots. Unique strings still accumulate.
 
 A follow-up experiment skipped bilinear interpolation on uniform pixels.
 Both builds used 60 ms of browser CPU per capture on a less busy machine.
@@ -131,9 +139,8 @@ and size changes, plus a memory budget. Neither idea has a measured speedup.
    a memory cap, with pixel comparisons after content changes, resize and
    clipping. Reuse must justify the extra resident memory.
 4. **Broader compatibility.** Track Playwright, Puppeteer and WPT results
-   by pinned revision and host. The native adapter still lacks services
-   available through the Node adapter, including cryptography,
-   internationalization and system font services. The target
+   by pinned revision and host. Close the gaps in the command inventory,
+   native Web Crypto key operations and Intl option and method coverage. The target
    of tenfold improvements in size, memory and speed needs comparable
    measurements against both Chromium and upstream Kitesurf.
 

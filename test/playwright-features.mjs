@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
 import { spawn } from 'node:child_process';
@@ -548,6 +549,44 @@ T.httpStream = async ({ page }) => {
 T.brotli = async ({ page }) => {
   await page.goto(base);
   assert.equal(await page.evaluate(async () => (await fetch('/brotli')).text()), 'Brotli ✓');
+};
+T.intl = async ({ page }) => {
+  await page.goto(base);
+  const result = await page.evaluate(() => ({
+    canonical: Intl.getCanonicalLocales(['en-us', 'DE-de', 'en-US']),
+    number: new Intl.NumberFormat('de-DE', {minimumFractionDigits:2}).format(12345.6),
+    currency: new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'}).format(98.5),
+    percent: new Intl.NumberFormat('en-US', {style:'percent'}).format(0.125),
+    date: new Intl.DateTimeFormat('en-GB', {
+      year:'numeric', month:'2-digit', day:'2-digit', timeZone:'UTC',
+    }).format(Date.UTC(2026, 11, 5)),
+    numeric: new Intl.Collator('en', {numeric:true}).compare('a2', 'a11') < 0,
+    plurals: [1,2,5].map(x => new Intl.PluralRules('pl').select(x)),
+    graphemes: [...new Intl.Segmenter('en').segment('a\u0301🎉b')].map(s => s.index),
+  }));
+  assert.deepEqual(result, {
+    canonical:['en-US','de-DE'], number:'12.345,60', currency:'$98.50', percent:'13%',
+    date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
+  });
+};
+T.digests = async ({ page }) => {
+  await page.goto(base);
+  for (const algorithm of ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) {
+    const hashes = await page.evaluate(async alg => {
+      const data = new Uint8Array([0, 1, 128, 255, 0]);
+      return [
+        Array.from(new Uint8Array(await crypto.subtle.digest(alg, new Uint8Array(0)))),
+        Array.from(new Uint8Array(await crypto.subtle.digest({name:alg.toLowerCase()}, data.subarray(1, 4)))),
+      ];
+    }, algorithm);
+    const expected = [[], [1, 128, 255]].map(bytes =>
+      Array.from(createHash(algorithm.replace('-', '')).update(Buffer.from(bytes)).digest()));
+    assert.deepEqual(hashes, expected);
+  }
+  assert.equal(await page.evaluate(async () => {
+    try { await crypto.subtle.digest('unknown', new Uint8Array()); }
+    catch (e) { return e.name; }
+  }), 'NotSupportedError');
 };
 T.network = async ({ page }) => {
   const reqs = [];

@@ -22,7 +22,9 @@ process limits have not passed the isolation gates in the roadmap.
 
 For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
-development packages for libsoup 3 and json-c. Run from the repository root.
+development packages for libsoup 3 and json-c. Install the Fontconfig
+and ICU development packages for system font fallback and locale support.
+The build detects both through pkg-config. Run from the repository root.
 
 ```sh
 KS_NATIVE_HOST=1 bash build.sh
@@ -81,13 +83,19 @@ Both hosts use the page engine’s Goose codec for gzip, deflate and
 deflate-raw in CompressionStream and DecompressionStream. Compression
 buffers the input until close. Decompression reprocesses the accumulated
 input on each write, which can be expensive for many small chunks.
-Use the original host for cryptography,
-internationalization and system font services.
+The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
+and SHA-512 digests. With Fontconfig it can match fallback typefaces
+under the system font roots. With ICU it handles common decimal, currency,
+percent and date formats, collation, segmentation and plural selection.
+The native locale adapter implements a subset of options and methods.
+Use the Node adapter for key operations, format ranges, formatting to
+parts and other Intl services.
 
 The page and host collectors run between top-level messages. They trace
 cycles, recycle plain objects, arrays, functions and iterators, and compact
 property, collection, array and lexical environment storage. Live map and
-set iterators retain their entries. Weak collections still retain their keys
+set iterators retain their entries. A bounded cache reuses short strings
+and their UTF-16 data across page updates. Weak collections still retain their keys
 while the collection is reachable. Live closures, suspended generators
 and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization

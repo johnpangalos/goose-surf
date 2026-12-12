@@ -6,6 +6,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1] / 'host'
 print('(function() { "use strict";')
 print((root / 'native-platform.js').read_text())
+print((root / 'native-intl.js').read_text())
 url = (root.parent / 'src/web/4-a-url.js').read_text()
 print(url[:url.index('// A URL as the document reads it:')])
 encoding = (root / 'encoding.mjs').read_text()
