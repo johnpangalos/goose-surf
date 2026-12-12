@@ -1753,6 +1753,21 @@ fn inner_columns(u: f64, step: f64, a: i64, b: i64, lo: i64, hi: i64) -> i64, i6
     return (x as! i64) + 1, end as! i64;
 }
 
+// Bound the whole bilinear footprint, including the transparent apron.
+// Round outwards so the regular pixel path still decides edge coverage.
+fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
+    let l = -1.0001; let r = (size as f64) + 0.0001;
+    if step == 0.0 {
+        if u < l || u > r { return lo, lo; }
+        return lo, hi;
+    }
+    let p = (l - u) / step; let q = (r - u) / step;
+    let x = max(lo as f64, min(p, q));
+    let end = min(hi as f64, max(p, q));
+    if !(x < end) { return lo, lo; }
+    return x as! i64, min(hi, (end as! i64) + 1);
+}
+
 // A transformed solid background needs only a coverage mask. Keep one
 // resolved device-space shape (up to 256 KiB) across frames. No node or
 // style identities survive a layout. Colour and opacity are sampled anew.
@@ -1897,12 +1912,17 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             max(abs_f(du), abs_f(dv)) * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
         for y in oy0..oy1 {
             let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
+            var start = ox0;
+            var stop = ox1;
             var first = ox1;
             var last = ox1;
             if spans && max(abs_f(t.c), abs_f(t.a)) * abs_f(dy / det * k) < 1.0e8 {
                 let u0 = ((t.d * dx0 - t.c * dy) / det - x0) * k - 0.5;
                 let v0 = ((t.a * dy - t.b * dx0) / det - y0) * k - 0.5;
-                let l, r = inner_columns(u0, du, inner[0], inner[2], ox0, ox1);
+                let left, right = outer_columns(u0, du, w, ox0, ox1);
+                start, stop = outer_columns(v0, dv, h, left, right);
+                if start >= stop { continue; }
+                let l, r = inner_columns(u0, du, inner[0], inner[2], start, stop);
                 first, last = inner_columns(v0, dv, inner[1], inner[3], l, r);
                 if first >= last { first = ox1; last = ox1; }
                 for x in first..last {
@@ -1912,7 +1932,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                     es.fb[pos + 2] = ((blue + (es.fb[pos + 2] as i64) * under) / 255) as! u8;
                 }
             }
-            for index in ox0..(ox1 - (last - first)) {
+            for index in start..(stop - (last - first)) {
                 let x = if index < first { index } else { index + last - first };
                 let dx = ((x as f64) + 0.5) / ps + pdx - t.e;
                 let u = ((t.d * dx - t.c * dy) / det - x0) * k - 0.5;

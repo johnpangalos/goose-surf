@@ -112,7 +112,8 @@ const argumentPlan = (kind, a, b) => {
   const u = x[0], v = y[0];
   if (x[1] === y[1] || !u || !v) {
     const unit = u ? x[1] : y[1] || x[1];
-    return p => round(lerp(u, v, p), 6) + unit;
+    const delta = v - u;
+    return p => Math.round((u + delta * p) * 1e6) / 1e6 + unit;
   }
   if (!kind.startsWith('translate')) return null;
   return p => `calc(${round(u * (1 - p), 6)}${x[1]} + ${round(v * p, 6)}${y[1]})`;
@@ -287,9 +288,20 @@ const transformPlan = (from, to) => {
     if (left && right && left.args.length !== right.args.length) return null;
     const values = args.map((_, j) => argumentPlan(kind, left && left.args[j], right && right.args[j]));
     if (values.some(v => !v)) return null;
-    parts.push(p => kind + '(' + values.map(value => value(p)).join(', ') + ')');
+    const prefix = kind + '(';
+    parts.push(p => {
+      let text = prefix + values[0](p);
+      for (let j = 1; j < values.length; ++j) text += ', ' + values[j](p);
+      return text + ')';
+    });
   }
-  return p => parts.map(part => part(p)).join(' ') || 'none';
+  if (!parts.length) return () => 'none';
+  if (parts.length === 1) return parts[0];
+  return p => {
+    let text = parts[0](p);
+    for (let i = 1; i < parts.length; ++i) text += ' ' + parts[i](p);
+    return text;
+  };
 };
 // The transform list that does nothing but matches t's functions.
 const stillness = t => t.replace(/([a-z0-9]+)\(([^)]*)\)/gi, (m, f, args) => { let i = 0; return f + '(' + args.replace(NUMBER, () => { const k = i++; return /^scale/i.test(f) ? '1' : /^matrix$/i.test(f) ? (k === 0 || k === 3 ? '1' : '0') : '0'; }) + ')'; });
@@ -545,7 +557,7 @@ const tracksOf = s => {
     if (l[0].at > 0) l.unshift({ at: 0, value: COMPUTED.underlying(s.target, k), ease: s.rest || straight });
     if (l[l.length - 1].at < 1) l.push({ at: 1, value: COMPUTED.underlying(s.target, k), ease: straight });
   }
-  return s.tracks = tracks;
+  return s.tracks = [...tracks];
 };
 const sampleInto = (a, out, sample) => {
   const s = a.effect && a.effect[MOTION];
@@ -560,8 +572,8 @@ const sampleInto = (a, out, sample) => {
     if (x.plan === undefined) {
       if (k === 'transform') x.plan = transformPlan(x.value, y.value);
       else if (k === 'opacity' && Number.isFinite(+x.value) && Number.isFinite(+y.value)) {
-        const from = +x.value, to = +y.value;
-        x.plan = p => str(round(lerp(from, to, p), 6));
+        const from = +x.value, delta = +y.value - from;
+        x.plan = p => str(Math.round((from + delta * p) * 1e6) / 1e6);
       } else x.plan = null;
     }
     const at = x.ease(p);
@@ -840,7 +852,7 @@ const startTransition = (n, prop, was, now) => {
   if (mix(prop, from, now, 0.5) === null && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;
   const ease = cyclic(motionList($.style(n, 'transition-timing-function')), i);
   const e = new KeyframeEffect(n, [{ [prop]: from }, { [prop]: now }], { duration, delay, easing: easing(ease) ? ease : 'ease', fill: 'backwards' });
-  e[MOTION].tracks = new Map([[prop, [{ at: 0, value: from, ease: straight }, { at: 1, value: now, ease: straight }]]]);
+  e[MOTION].tracks = [[prop, [{ at: 0, value: from, ease: straight }, { at: 1, value: now, ease: straight }]]];
   const a = new CSSTransition(e), st = a[MOTION];
   Object.assign(st, { kind: 'transition', name: prop, to: now, target: n, duration });
   if (!by) transitions.set(n, (by = new Map()));
@@ -891,7 +903,8 @@ K.motionNow = () => {
     }
   }
   for (const [n, m] of over) {
-    const text = [...m].map(([k, v]) => `${k}:${v}`).join(';');
+    let text = '';
+    for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v;
     if ((painted.get(n) || '') === text) continue;
     if (text) { painted.set(n, text); $.animate(n, text); } else { painted.delete(n); $.animate(n, null); }
   }

@@ -6,7 +6,11 @@ import { createHash } from 'node:crypto';
 
 const changes = [
   '', "box.style.transform='rotate(63deg)'",
-  "box.style.opacity='.72'", "box.style.background='rgba(12,82,233,.5)'",
+  "box.style.transform='rotate(90deg)'",
+  "box.style.transform='scale(-1.3, .81) rotate(-17deg)'",
+  "box.style.transform='skewX(-38deg) rotate(71deg)'",
+  "box.style.transform='matrix(.7,.3,-1,1.3,-30,-57)'",
+  "box.style.transform='rotate(63deg)';box.style.opacity='.72'", "box.style.background='rgba(12,82,233,.5)'",
   "box.style.borderRadius='0 42% 15% 30%'",
   "box.style.width='103px';box.style.height='59px'",
   "wrap.style.overflow='hidden'", "wrap.style.borderRadius='15px'",
