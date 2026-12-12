@@ -1821,6 +1821,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let first = es.rules.len;
     let uses = es.layer_uses.len;
     let named = es.named_rules.len;
+    let fonts = es.css_fonts.len;
     es.sel_ns.clear();
     es.sel_ns_any = -1;
     es.sel_ns_open = true;
@@ -1828,7 +1829,9 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
     es.sel_ns.clear();
     es.sel_ns_any = -1;
-    es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0 });
+    // Web font loading uses UTF-16 positions relative to this sheet.
+    for i in fonts..es.css_fonts.len { es.css_fonts[i].offset -= st.start; }
+    es.sheets.push(CssSheet { fonts: fonts, nfonts: es.css_fonts.len - fonts, first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0 });
     let id = es.sheets.len - 1;
     for i in layer_start..es.layers.len {
         if es.layers[i].name < 0 {
@@ -1956,6 +1959,8 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         var nsp = SelP { pos: css_skip(es, sp.pos, b), end: b };
         let key = sp_ident(es, nsp, false);
         if key >= 0 { css_property(es, intern(es, key), b + 1, e, media, layer); }
+    } else if str_eq_ascii(es, name, "font-face") {
+        es.css_fonts.push(CssFontRule { offset: p0, layer: layer, media: media });
     } else if str_eq_ascii(es, name, "counter-style") {
         var lo = css_skip(es, sp.pos, b);
         var hi2 = b;
@@ -2815,12 +2820,21 @@ fn style_update(es: Es&) {
         if f.counter { es.cstyles.remove(f.name); }
     }
     es.named_use.clear();
+    // A CSS-connected face is unavailable until its sheet and media match.
+    for w, i in es.web_fonts {
+        if w.live && w.owner >= 0 && w.realm == es.shown { es.web_fonts[i].layer = -2; }
+    }
     es.reg_use.clear();
     if es.ua_sheet < 0 { css_init(es); }
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
     if es.layers.len > 0 { css_layer_order(es, -1, 0); }
+    for w, i in es.web_fonts {
+        if !w.live || w.owner < 0 || w.realm != es.shown { continue; }
+        let priority = if w.layer == -2 { -1 } else { css_layer_at(es, w.layer) };
+        if priority != w.priority { es.web_fonts[i].priority = priority; es.face_of.clear(); }
+    }
     css_named_rules(es);
     css_registered(es);
     for i in es.nodes.len { es.nodes[i].style = -1; }
@@ -2982,6 +2996,19 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
         if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: sh.first + i, origin: origin, root: root }); }
     }
 }
+// A cached sheet can have several owners. Match each owner's loaded faces
+// to the corresponding rules in source order, including repeated families.
+fn css_font_layers(es: Es&, sh: CssSheet, owner: i64) {
+    var at = sh.fonts;
+    let end = at + sh.nfonts;
+    for w, i in es.web_fonts {
+        if !w.live || w.owner != owner || w.realm != es.shown { continue; }
+        while at < end && es.css_fonts[at].offset < w.offset { at += 1; }
+        if at == end { break; }
+        let rule = es.css_fonts[at];
+        if rule.offset == w.offset && css_media(es, rule.media) { es.web_fonts[i].layer = rule.layer; }
+    }
+}
 // Activate the sheets below root, descending into shadow trees.
 recursive fn css_collect(es: Es&, root: i64) {
     var n = node_next(es, root, root);
@@ -2996,7 +3023,11 @@ recursive fn css_collect(es: Es&, root: i64) {
                     else if c >= 0 { let tc = text_content(es, n); text = intern(es, tc); }
                 }
                 let m = attr_get(es, n, A_MEDIA);
-                if text >= 0 && css_media(es, m) { let sh = css_sheet(es, text, n); css_activate(es, sh, 1, root); }
+                if text >= 0 && css_media(es, m) {
+                    let sh = css_sheet(es, text, n);
+                    css_activate(es, sh, 1, root);
+                    if es.sheets[sh].nfonts > 0 { css_font_layers(es, es.sheets[sh], n); }
+                }
             }
             if es.nodes[n].shadow >= 0 { css_collect(es, es.nodes[n].shadow); }
         }

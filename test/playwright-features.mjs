@@ -94,6 +94,8 @@ const server = createServer(async (q, r) => {
   if (pathname === '/m.js') return send('text/javascript', `import { x } from './n.js'; export const hi = s => 'hello ' + s + x;`);
   if (pathname === '/n.js') return send('text/javascript', `export const x = '!'; export default 5;`);
   if (MODULES[pathname] !== undefined) return send(pathname.endsWith('.json') ? 'application/json' : 'text/javascript', MODULES[pathname]);
+  if (/^\/Liberation(Mono|Sans)-Regular\.ttf$/.test(pathname))
+    return send('font/ttf', await readFile(new URL('../fonts' + pathname, import.meta.url)));
   if (pathname === '/timed.css') return send('text/css','body{color:navy}');
   if (pathname === '/404') return send('text/html', 'nope', 404);
   if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
@@ -400,6 +402,33 @@ T.canvasCodec = async ({page}) => {
   });
   assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
 };
+// Reorder already loaded faces without changing either @font-face rule.
+T.fontLayerOrder = async ({page}) => {
+  await page.goto(base);
+  await page.setContent(`<!doctype html><style id="order"></style>
+    <style>
+      /* Include a non-BMP character 🌊 before the rules. */
+      @layer mono { @font-face { font-family: Fixture; src: url(/LiberationMono-Regular.ttf) } }
+      @layer sans { @font-face { font-family: Fixture; src: url(/LiberationSans-Regular.ttf) } }
+      @media print { @font-face { font-family: Fixture; src: url(/LiberationMono-Regular.ttf) } }
+      #sample { font: 32px Fixture; width: max-content }
+    </style><div id="sample">iiiiiiiiii</div>`);
+  const widths = await page.evaluate(async () => {
+    const sheet = document.querySelector('#order').sheet;
+    const measure = async () => {
+      await document.fonts.load('32px Fixture');
+      return document.querySelector('#sample').offsetWidth;
+    };
+    const first = await measure();
+    sheet.insertRule('@layer sans {}', 0);
+    const second = await measure();
+    sheet.deleteRule(0);
+    return [first, second, await measure()];
+  });
+  assert.ok(widths[1] > 2 * widths[0], JSON.stringify(widths));
+  assert.equal(widths[2], widths[0]);
+};
+
 T.inlineStyleLifetime = async ({page,context}) => {
   await page.setContent('<div id="moving"></div><div style="width:37px" id="fixed"></div>');
   await page.evaluate(() => {

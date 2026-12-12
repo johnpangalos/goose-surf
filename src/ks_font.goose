@@ -151,19 +151,27 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
     return a;
 }
 // Puts the page's fonts of a family that are nearest to a weight and style on
-// es.links, the last declared first.
+// es.links. Prefer stronger layers, then the last declaration within each.
 fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
     var cost = 1.0e9;
     for i in es.web_fonts.len {
         let w = es.web_fonts[i];
-        if w.live && w.family == family && w.realm == es.shown { cost = min(cost, web_cost(w, weight, italic)); }
+        if w.live && w.priority >= 0 && w.family == family && w.realm == es.shown { cost = min(cost, web_cost(w, weight, italic)); }
     }
+    let first = es.links.len;
     for k in es.web_fonts.len {
         let w = es.web_fonts[es.web_fonts.len - 1 - k];
-        if !w.live || w.family != family || w.realm != es.shown || web_cost(w, weight, italic) > cost { continue; }
+        if !w.live || w.priority < 0 || w.family != family || w.realm != es.shown || web_cost(w, weight, italic) > cost { continue; }
         var face = -2 - (es.web_fonts.len - 1 - k); // one that's yet to be loaded
         if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic); }
-        es.links.push(FaceLink { face: face, at: w.ranges_at, n: w.ranges_n });
+        let link = FaceLink { face: face, at: w.ranges_at, n: w.ranges_n, priority: w.priority };
+        var at = es.links.len;
+        es.links.push(link);
+        while at > first && es.links[at - 1].priority < w.priority {
+            es.links[at] = es.links[at - 1];
+            at -= 1;
+        }
+        es.links[at] = link;
     }
 }
 fn web_cost(w: const WebFont&, weight: f64, italic: bool) -> f64 {

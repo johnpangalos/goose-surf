@@ -325,7 +325,8 @@ struct CssCont { text: i64, up: i64 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
-struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
+struct CssFontRule { offset: i64, layer: i64, media: i64 }
+struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
 struct ActRule { rule: i64, origin: i64, root: i64 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -362,12 +363,12 @@ struct Face {
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false }
+struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
 // A font file of the system's, and a picture that stands for a character.
 struct FileFace { name: i64, index: i64, face: i64 }
 struct Emoji { img: i64 = -1, left: f64 = 0.0, top: f64 = 0.0, ppem: f64 = 1.0 }
 // One of a list of faces, and the characters it's for: pairs on es.font_ranges.
-struct FaceLink { face: i64, at: i64, n: i64 }
+struct FaceLink { face: i64, at: i64, n: i64, priority: i64 = 4000 }
 // A letter of a drawing's text.
 struct SChar {
     u: i64 = 0, node: i64 = -1, off: i64 = 0, units: i64 = 1, el: i64 = -1, st: i64 = -1, path: i64 = -1, keep: bool = false, nth: i64 = 0,
@@ -785,6 +786,7 @@ root struct Es {
     inline_count: i64 = 0, inline_next: i64 = 256, inline_units: i64 = 0,
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     layers: CssLayer[>..] = [],
+    css_fonts: CssFontRule[>..] = [],
     layer_uses: CssLayerUse[>..] = [],
     named_rules: CssNamedRule[>..] = [],
     // the rules in es.act by what they ask of an element: the first with a

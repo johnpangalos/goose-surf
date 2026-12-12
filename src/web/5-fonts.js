@@ -106,7 +106,12 @@ const letOut = s => {
 const fontFace = f => [lc(f.family), ...fontWeights(f.weight), /^(italic|oblique)/.test(f.style.trim()), charRanges(f.unicodeRange)];
 // The fonts that get loaded once the page has text for them, by number.
 const waitingFonts = new Map();
-const awaitFont = face => { const f = face[FACE]; if (f.id !== null) return; f.id = $.addFont(null, ...fontFace(f)); waitingFonts.set(f.id, face); };
+const awaitFont = (face, owner, offset) => {
+  const f = face[FACE];
+  if (f.id !== null) return;
+  f.id = $.addFont(null, ...fontFace(f), owner, offset);
+  waitingFonts.set(f.id, face);
+};
 // Loads what fonts the text of the page has come to ask for. (`now`: going by
 // how it is laid out this moment.)
 K.fontsNow = now => {
@@ -207,7 +212,9 @@ const readFonts = (owner, text, base) => {
   hide(owner, RULED, null);
   if (!/@font-face/i.test(text)) return;
   const all = [];
-  for (const m of text.replace(/\/\*[^]*?\*\//g, '').matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+  // Keep the native parser's offsets when skipping comments.
+  const source = lowered(text).replace(/\/\*[^]*?\*\//g, m => ' '.repeat(m.length));
+  for (const m of source.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
     const d = {};
     for (const p of m[1].matchAll(/([\w-]+)\s*:\s*((?:"[^"]*"|'[^']*'|\([^)]*\)|[^;])*)/g)) d[lc(p[1])] = p[2].trim();
     if (!d['font-family'] || !d.src) continue;
@@ -219,7 +226,7 @@ const readFonts = (owner, text, base) => {
     f.rule = true;
     all.push(face);
     if (!f.sources.length) continue;
-    awaitFont(face);
+    awaitFont(face, owner, m.index);
   }
   hide(owner, RULED, all);
   if (all.length) ruledOwners.add(owner);

@@ -3,7 +3,7 @@
 // first asks for them; when the page changes them, their text becomes the
 // sheet's text.
 
-const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, inspectSheets } = (() => {
+const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets } = (() => {
 // ---------------------------------------------------------- selectors
 const SELECT = (() => {
 const { tokenize, idText, strText, rawText, splitComma, low } = CSSV;
@@ -862,5 +862,5 @@ K.matchedStyles = (el, prefix) => {
   for (let parent = el.parentElement; parent; parent = parent.parentElement) inherited.push(inspect(parent));
   return JSON.stringify({...inspect(el), inherited});
 };
-return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, inspectSheets };
+return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, lowered, inspectSheets };
 })();
