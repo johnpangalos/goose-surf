@@ -117,7 +117,7 @@ K.templateOwner = doc => {
     });
   });
 };
-el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
+el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b shadowRootCustomElementRegistry', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
 el('HTMLSlotElement', 'slot', 'name', {
   assignedNodes(o) { return o && o.flatten ? flattened(this) : slotted(this); },
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
@@ -157,11 +157,19 @@ const currentDoc = () => G.document;
 const namedChild = (d, t) => { const h = d.documentElement; if (!h || $.name(h) !== 'html' || $.ns(h) !== 0) return null; for (let c = $.first(h); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && ($.name(c) === t || (t === 'body' && $.name(c) === 'frameset'))) return c; return null; };
 const plainDoc = d => (d === G.document ? !K.mainXML : !isXML(d));
 const makeElement = (d, n, o, parsed = false) => {
-  if (customs.size && d === G.document) {
+  const explicit = o && typeof o === 'object' ? o.customElementRegistry : undefined;
+  if (explicit !== undefined) checkRegistry(explicit);
+  const registry = explicit === undefined ? d.customElementRegistry : explicit;
+  const create = () => {
+    const el = own2($.create(1,n), d);
+    if (explicit !== undefined) setRegistry(el, registry);
+    return el;
+  };
+  if (registry?.[CE_DATA].defs.size) {
     const is = n.includes('-') ? null : o && typeof o === 'object' && o.is !== undefined ? str(o.is) : typeof o === 'string' ? o : null;
-    const def = customs.get(is || n);
+    const def = registry[CE_DATA].defs.get(is || n);
     if (def && def.tag === n) {
-      if (is) { const e = $.create(1, n); $.setAttr(e, 'is', is); upgrade(e, false); return e; }
+      if (is) { const e = create(); $.setAttr(e, 'is', is); upgrade(e, false, registry); return e; }
       try {
         const e = new def.ctor();
         if (parsed) $.checkpoint();
@@ -170,21 +178,21 @@ const makeElement = (d, n, o, parsed = false) => {
           if (why) fail('NotSupportedError', `Failed to execute 'createElement' on 'Document': The result must not have ${why}`);
         }
         if ($.name(e) !== n) fail('NotSupportedError', 'The result must have the same localName');
-        return e;
+        return own2(e, d);
       } catch (x) {
         report(x);
-        const e = $.create(1, n);
+        const e = create();
         hide(e, UP, false);
         return Object.setPrototypeOf(e, G.HTMLUnknownElement.prototype);
       }
     }
-    const e = $.create(1, n);
+    const e = create();
     if (is) $.setAttr(e, 'is', is);
     return e;
   }
-  const e = $.create(1, n);
+  const e = create();
   if (o && typeof o === 'object' && o.is !== undefined) hide(e, IS, str(o.is));
-  return d === G.document ? e : own2(e, d);
+  return e;
 };
 const IS = $.symbol('is');
 const XMLNAME = /^[:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}][\-.0-9\xb7\u0300-\u036f\u203f-\u2040:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}]*$/u;

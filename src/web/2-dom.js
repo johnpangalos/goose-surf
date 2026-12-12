@@ -27,9 +27,10 @@ const PREFIX = $.symbol('prefix');
 // A document other than the page's own notes what it is; a detached tree of
 // such a document notes which at its root.
 const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.symbol('template');
+const HOME_DOC = $.symbol('node realm document');
 const docOf = n => {
   if ($.kind(n) === 2) { const o = n[AOWNER]; if (o) return docOf(o); return n[OWNER] || G.document; }
-  if (!K.docs) return G.document;
+  if (!K.docs && !K.realms) return G.document;
   let inert = false;
   for (;;) {
     const r = $.root(n);
@@ -39,7 +40,7 @@ const docOf = n => {
     if (kind === 11 && r[THOST]) { inert = true; n = r[THOST]; continue; }
     const host = kind === 11 && $.hostOf(r);
     if (host) { n = host; continue; }
-    const doc = kind === 9 ? r : r[OWNER] || G.document;
+    const doc = kind === 9 ? r : r[OWNER] || (K.realms && r[HOME_DOC]) || G.document;
     return inert ? K.templateOwner(doc) : doc;
   }
 };
@@ -85,7 +86,7 @@ const mayInsert = (parent, node, child, replacing) => {
   }
 };
 // Insert with DOM semantics: adoption, fragments, records and insertion steps.
-const simpleTree = () => !observers.length && !K.shadows && !K.docs &&
+const simpleTree = () => !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
   !ranges.length && !iterators.length && !customs.size;
 const simpleAppend = (parent, node) => simpleTree() && $.tryAppend(parent, node);
 const insertNode = (parent, node, before) => {
@@ -94,17 +95,19 @@ const insertNode = (parent, node, before) => {
   if (before === node) before = $.next(node);
   return insertInto(parent, node, before, false);
 };
-const insertInto = (parent, node, before, quiet) => {
+const insertInto = (parent, node, before, quiet, moving = false) => {
   const frag = $.kind(node) === 11;
   const list = frag ? $.kids(node, false) : [node];
   if (!list.length) return node;
   // A node arriving from another realm can bring its own shadow trees
   // even when nothing in this realm has called attachShadow yet.
-  const from = K.docs && (customs.size || K.shadows || !(node instanceof Node)) ? docOf(node) : null;
+  const from = K.docs || K.realms ? docOf(node) : null;
+  const batch = watchCustom() ? [] : null;
   if (frag) {
     if (ranges.length || iterators.length) for (const c of list) rangesRemove(c, node);
     if (observers.length) record('childList', node, { removed: nodeList(list) });
-  } else if ($.parent(node)) removeNode(node);
+    if (batch && $.connected(node)) for (const c of list) disconnectCustom(c, batch, false);
+  } else if ($.parent(node)) removeNode(node, false, batch, moving);
   if (ranges.length && before) rangesInsert(parent, indexOf(before), list.length);
   const prev = observers.length && !quiet ? (before ? $.prev(before) : $.last(parent)) : null;
   for (const c of list) rawInsert(parent, c, before);
@@ -112,18 +115,19 @@ const insertInto = (parent, node, before, quiet) => {
   if (K.shadows) slotsAfterInsert(parent, list);
   if (from && from !== docOf(parent)) for (const c of list) {
     clearForeignSheets(c,docOf(parent));
-    if (customs.size) for (const e of customTree(c)) ceCallback(e, 'adoptedCallback', from, docOf(parent));
+    if (batch) for (const el of customTree(c)) ceQueue(batch, el, 'adoptedCallback', [from, docOf(parent)]);
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
-  if ($.connected(parent)) inserted(list);
+  if ($.connected(parent)) inserted(list,batch,moving);
+  else if (batch) ceFlush(batch);
   return node;
 };
-const removeNode = (node, quiet) => {
+const removeNode = (node, quiet, batch, moving = false) => {
   const parent = $.parent(node);
   if (!parent) return;
-  const was = K.docs ? docOf(node) : null;
+  const was = K.docs || K.realms ? docOf(node) : null;
   const wasConnected = $.kind(node) === 1 && $.connected(node);
   const prev = observers.length ? $.prev(node) : null, next = observers.length ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
@@ -135,28 +139,29 @@ const removeNode = (node, quiet) => {
   if (wasConnected) { K.framesGone(); K.topGone(); }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
-  if (wasConnected && customs.size) {
-    for (const el of customTree(node)) ceCallback(el, 'disconnectedCallback');
-  }
+  if (wasConnected && watchCustom()) disconnectCustom(node, batch, moving);
 };
 const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', true)] : []);
 const guarded = f => { try { f(); } catch (e) { report(e); } };
 // Post-connection steps for an element subtree.
-const inserted = list => {
+const inserted = (list,batch,moving) => {
   let last = null;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
-    const all = customs.size ? customTree(node) :
+    const all = batch ? customTree(node) :
         $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame', true)] : [node];
-    const pending = customs.size ? new Set(all.filter(el => el[UP] === undefined)) : null;
     for (const el of all) {
       const n = $.name(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame') (last ||= []).push(el);
       else nowIn(el, n);
-      if (pending && !(pending.has(el) && el[UP] !== undefined)) upgrade(el, true);
+      if (batch) {
+        if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
+        else if (el[UP] === undefined && (n.includes('-') || $.attr(el,'is'))) ceQueue(batch, el, null);
+      }
     }
   }
+  if (batch) ceFlush(batch);
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
 };
 const nowIn = (el, n) => {
@@ -196,6 +201,7 @@ let treeSeq = 0;
 const TREE = $.symbol('tree');
 const apart = (a, b) => { const t = n => { const r = $.kind(n) === 2 ? n : $.root(n); return r[TREE] || hide(r, TREE, ++treeSeq); }; return t(a) < t(b) ? 37 : 35; };
 class Node extends EventTarget {
+  get [HOME_DOC]() { return G.document; }
   constructor() { illegal(); }
   get nodeType() { return $.kind(this); }
   get nodeName() { const k = $.kind(this); return k === 1 ? this.tagName : k === 2 ? this.name : k === 4 ? '#cdata-section' : $.name(this); }
@@ -411,7 +417,7 @@ const ParentNode = {
     if (!$.parent(n)) hierarchy('State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.');
     const act = $.focus();
     if (ref === n) ref = $.next(n);
-    insertInto(this, n, ref, false);
+    insertInto(this, n, ref, false, true);
     if (act && $.contains(n, act)) $.focus(act);
   },
   querySelector(s) { need(1, arguments, "'querySelector'"); return query(this, s, false); },
@@ -548,6 +554,8 @@ const htmlWith = (node, options) => {
     if (s) {
       out += `<template shadowrootmode="${s.mode}"`;
       for (const [k, v] of [['delegatesfocus', s.delegatesFocus], ['serializable', s.serializable], ['clonable', s.clonable]]) if (v) out += ` shadowroot${k}=""`;
+      const registry = registryFor(s);
+      if (registry !== defaultRegistry && (registry || docOf(s).customElementRegistry)) out += ' shadowrootcustomelementregistry=""';
       out += `>${inside(s)}</template>`;
     }
     if (!$.query(n, '*', true).some(wanted)) return out + $.html(n, false);
@@ -564,12 +572,20 @@ const setHTML = (target, ctxEl, html) => {
   const f = html === '' ? null : fragmentFrom(ctxEl, html);
   if ($.kind(target) === 1 && $.name(target) === 'template' && $.ns(target) === 0) target = target.content;
   replaceAll(target, f);
+  if (f && watchCustom() && !$.connected(target)) {
+    const registry = registryFor(target);
+    if (registry) upgradeTree(target, registry);
+  }
 };
 const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
   else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0);
+  if (ctxEl && K.scoped) {
+    const registry = registryFor(ctxEl);
+    if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
+  }
   return f;
 };
 
@@ -812,7 +828,9 @@ class Element extends Node {
       for (const c of $.kids(was, false)) removeNode(c);
       return was;
     }
-    return makeShadow(this, mode, { delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable });
+    const registry = init.customElementRegistry;
+    if (registry !== undefined) checkRegistry(registry);
+    return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable });
   }
   get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
   closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s)); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
@@ -944,6 +962,7 @@ const makeShadow = (host, mode, options) => {
   hide(host, SMODE, mode);
   const s = $.shadow(host, true);
   hide(s, SROOT, options);
+  if (options.registry !== undefined) setRegistry(s, options.registry);
   return s;
 };
 const isSlot = n => $.kind(n) === 1 && $.name(n) === 'slot' && $.ns(n) === 0;
@@ -999,28 +1018,76 @@ const ceStrings = seq => {
 };
 // The upgrade candidates are a snapshot in shadow-including tree order.
 // Iterating with a stack also handles deeply nested shadow trees.
+const watchCustom = () => customs.size || K.realms || K.scoped;
 const customTree = root => {
+  if (!K.shadows && !K.realms) {
+    const kind = $.kind(root);
+    if (kind === 1) return $.first(root) ? inclusive(root) : [root];
+    return kind === 9 || kind === 11 ? $.query(root, '*', true) : [];
+  }
   const elements = [], stack = [root];
   while (stack.length) {
     const n = stack.pop();
     if ($.kind(n) === 1) elements.push(n);
     const kids = $.kids(n, true);
     for (let i=kids.length-1; i>=0; i--) stack.push(kids[i]);
-    if (K.shadows && $.kind(n) === 1) {
+    if ($.kind(n) === 1) {
       const shadow = $.shadow(n, false);
       if (shadow) stack.push(shadow);
     }
   }
   return elements;
 };
+const checkRegistry = registry => {
+  if (registry !== null && !registry?.[CE_DATA]) throw new TypeError('Expected a custom element registry');
+};
+const setRegistry = (node, registry) => {
+  K.scoped = true;
+  hide(node, CE_REG, registry);
+};
 const registryFor = el => {
   if (el[CE_REG] !== undefined) return el[CE_REG];
+  if (K.scoped || K.realms) {
+    const root = $.root(el);
+    if ($.kind(root) === 11 && root[CE_REG] !== undefined) return root[CE_REG];
+  }
   const d = docOf(el);
   return d === G.document ? defaultRegistry : d[CE_REG] || d.defaultView?.customElements || null;
 };
-const ceCallback = (el, method, ...args) => {
-  const cb = el[UP]?.[method];
-  if (cb) guarded(() => Reflect.apply(cb, el, args));
+// A DOM operation enqueues all of its reactions before invoking them.
+// Reentering on a different element drains that element's older callbacks
+// first. The queue stays on the element even across same-origin documents.
+const CE_QUEUE = $.symbol('pending element reactions');
+const ceQueue = (batch, el, method, args = []) => {
+  const cb = method && el[UP]?.[method];
+  if (method && !cb) return;
+  const list = el[CE_QUEUE] || hide(el, CE_QUEUE, []);
+  list.push([cb,args]);
+  batch.push(el);
+};
+const ceFlush = batch => {
+  for (const el of batch) {
+    const list = el[CE_QUEUE];
+    while (list?.length) {
+      const [cb,args] = list.shift();
+      if (cb) guarded(() => Reflect.apply(cb, el, args));
+      else if (el[UP] === undefined) upgrade(el, $.connected(el));
+    }
+    if (list) delete el[CE_QUEUE];
+  }
+};
+const ceCallback = (el,method,...args) => {
+  if (!el[UP]?.[method]) return;
+  const batch = [];
+  ceQueue(batch,el,method,args);
+  ceFlush(batch);
+};
+const disconnectCustom = (node, batch, moving) => {
+  const reactions = batch || [];
+  for (const el of customTree(node)) {
+    if (!moving || !el[UP]?.connectedMoveCallback) ceQueue(reactions, el, 'disconnectedCallback');
+  }
+  if (!batch) ceFlush(reactions);
 };
 const upgrade = (el, connected, registry = registryFor(el)) => {
   if (el[UP] === false || $.ns(el) !== 0) return;
@@ -1042,9 +1109,12 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
       return;
     } finally { def.stack.pop(); }
     hide(el, UP, def);
-    for (const args of attrs) ceCallback(el, 'attributeChangedCallback', ...args);
-  }
-  if (connected) ceCallback(el, 'connectedCallback');
+    if (registry !== defaultRegistry) setRegistry(el, registry);
+    const batch = [];
+    for (const args of attrs) ceQueue(batch, el, 'attributeChangedCallback', args);
+    if (connected) ceQueue(batch, el, 'connectedCallback');
+    ceFlush(batch);
+  } else if (connected) ceCallback(el, 'connectedCallback');
 };
 const upgradeTree = (root, registry = defaultRegistry) => {
   for (const el of customTree(root)) if (el[UP] === undefined && registryFor(el) === registry) upgrade(el, $.connected(el), registry);
@@ -1087,6 +1157,8 @@ class CustomElementRegistry {
     if (this === defaultRegistry) {
       // Only a successful constructor installs the custom prototype.
       $.proto(name, HTMLElement.prototype);
+    }
+    if (this === defaultRegistry || K.scoped) {
       const candidates = K.shadows ? customTree(G.document) : $.query(G.document, '*', true);
       for (const el of candidates) if (el[UP] === undefined && $.name(el) === tag &&
           customName(el) === name && registryFor(el) === this) upgrade(el, $.connected(el), this);
@@ -1111,6 +1183,16 @@ class CustomElementRegistry {
       if (!w) { w = {}; w.promise = new Promise(r => w.resolve = r); data.waiting.set(name, w); }
       return w.promise;
     } catch (e) { return Promise.reject(e); }
+  }
+  initialize(root) {
+    isNode(root,'initialize');
+    if ($.kind(root) !== 1 && $.kind(root) !== 9 && !isRoot(root)) fail('NotSupportedError', 'Expected a document, element or shadow root');
+    if (this === defaultRegistry && docOf(root) !== G.document) fail('NotSupportedError', 'A global registry belongs to its own document');
+    if (registryFor(root) === null) setRegistry(root,this);
+    for (const el of customTree(root)) {
+      if (registryFor(el) === null) setRegistry(el, this);
+      if (registryFor(el) === this && el[UP] === undefined && $.connected(el)) upgrade(el, true, this);
+    }
   }
   upgrade(root) { isNode(root,'upgrade'); upgradeTree(root, this); }
 }
@@ -1167,7 +1249,7 @@ class HTMLElement extends Element {
     const el = $.create(1, d.tag);
     if (d.is) $.setAttr(el, 'is', d.is);
     hide(el, UP, d);
-    if (d.registry !== defaultRegistry) hide(el, CE_REG, d.registry);
+    if (d.registry !== defaultRegistry) setRegistry(el, d.registry);
     return Object.setPrototypeOf(el, d.proto);
   }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }

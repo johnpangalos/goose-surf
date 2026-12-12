@@ -820,6 +820,39 @@ T.customUpgrades = async ({page}) => {
     ['title','during','after']],['TypeError'],true,'SyntaxError']);
 };
 
+T.registryMoves = async ({page}) => {
+  await page.setContent('<iframe></iframe><main></main>');
+  const result = await page.evaluate(() => {
+    const calls = [];
+    const other = document.querySelector('iframe').contentDocument;
+    class Item extends HTMLElement {
+      connectedCallback() { calls.push(this.ownerDocument === other ? 'frame' : 'page'); }
+      disconnectedCallback() { calls.push('out'); }
+      adoptedCallback(from,to) { calls.push([from === document,to === other]); }
+      connectedMoveCallback() { calls.push('move'); }
+    }
+    customElements.define('x-item', Item);
+    const host = document.createElement('div');
+    const root = host.attachShadow({mode:'closed'});
+    root.innerHTML = '<x-item></x-item>';
+    document.body.appendChild(host);
+    document.querySelector('main').moveBefore(host, null);
+    other.body.appendChild(host);
+    const registry = new CustomElementRegistry();
+    const local = document.createElement('div');
+    const shadow = local.attachShadow({mode:'open', customElementRegistry:null});
+    shadow.innerHTML = '<x-item></x-item>';
+    document.body.appendChild(local);
+    const child = shadow.firstChild;
+    const waiting = child.customElementRegistry === null && !(child instanceof Item);
+    class Local extends HTMLElement { connectedCallback() { calls.push('local'); } }
+    registry.define('x-item', Local);
+    registry.initialize(shadow);
+    return [calls,waiting,child instanceof Local,child.customElementRegistry === registry];
+  });
+  assert.deepEqual(result,[['page','move','out',[true,true],'frame','local'],true,true,true]);
+};
+
 T.parsedForms = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   try {

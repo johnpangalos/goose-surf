@@ -739,7 +739,7 @@ const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
   if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
   const has = a => $.attr(t, a) !== null;
-  const s = makeShadow(host, mode, { declared: true, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
+  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: 'named' }), content = t.content;
   removeNode(t);
   declareShadows(content);
   insertNode(s, content, null);
