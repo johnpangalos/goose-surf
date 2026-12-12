@@ -1332,6 +1332,46 @@ T.touchScroll = async ({page,context}) => {
     await client.detach();
   }
 };
+T.multiTouch = async ({page,context}) => {
+  const client = await context.newCDPSession(page);
+  await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:3});
+  try {
+    await page.setContent('<style>body{margin:0}div{width:180px;height:80px;touch-action:none}</style><div id=a></div><div id=b></div>');
+    await page.evaluate(() => {
+      window.contacts = [];
+      const ids = list => Array.from(list,t => t.identifier);
+      for (const name of ['touchstart','touchend','touchmove','touchcancel']) {
+        document.body.addEventListener(name,e => {
+          contacts.push([name,e.target.id,ids(e.touches),ids(e.targetTouches),ids(e.changedTouches)]);
+        },{passive:false});
+      }
+      document.body.addEventListener('click',() => contacts.push('click'));
+    });
+    const send = (type,...touchPoints) => client.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const a = {id:3,x:100,y:45}, b = {id:6,x:90,y:120}, moved = {...b,x:20,y:33};
+    await send('touchStart',a);
+    await send('touchStart',b);
+    await send('touchMove',moved);
+    await send('touchEnd',moved);
+    await send('touchEnd');
+    const starts = [['touchstart','a',[3],[3],[3]],['touchstart','b',[3,6],[6],[6]]];
+    await page.waitForFunction(() => contacts.length >= 5);
+    assert.deepEqual(await page.evaluate(() => contacts.splice(0)),[
+      ...starts,['touchmove','b',[3,6],[6],[6]],['touchend','b',[3],[],[6]],['touchend','a',[],[],[3]]
+    ]);
+    await send('touchStart',a,b);
+    await send('touchCancel');
+    await page.waitForFunction(() => contacts.length >= 4);
+    const events = await page.evaluate(() => contacts);
+    assert.deepEqual(events.slice(0,2),starts);
+    assert.deepEqual(events.slice(2).sort(),[
+      ['touchcancel','a',[],[],[3,6]],['touchcancel','b',[],[],[3,6]]
+    ]);
+  } finally {
+    await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    await client.detach();
+  }
+};
 T.scrollSnap = async ({page}) => {
   await page.setContent(`<style>
     #s{width:160px;height:60px;overflow:auto;scroll-snap-type:x mandatory;position:relative;scroll-padding-left:12px}

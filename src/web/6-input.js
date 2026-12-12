@@ -882,64 +882,116 @@ K.mouse = p => {
   }
   K.mx = p.x; K.my = p.y;
 };
+// CDP can send just one changed contact or a complete set. Keep the hit
+// target from touchstart even if the contact moves over another element.
+const touchList = items => {
+  hide(items,'item',i => items[i >>> 0] || null);
+  return items;
+};
+const touchEvent = (g, type, t, changed) => {
+  const all = Array.from(g.points.values(),q => q.contact);
+  return fire(t,new TouchEvent(type,{
+    bubbles:true,cancelable:type !== 'touchcancel',composed:true,
+    touches:touchList(all),targetTouches:touchList(all.filter(c => c.target === t)),
+    changedTouches:touchList(changed.slice())
+  }));
+};
+const contact = (id, t, pt) => ({
+  identifier:id, target:t, clientX:pt.x, clientY:pt.y, pageX:pt.x+G.scrollX, pageY:pt.y+G.scrollY,
+  screenX:pt.x, screenY:pt.y, radiusX:pt.radiusX ?? 1, radiusY:pt.radiusY ?? 1,
+  rotationAngle:pt.rotationAngle ?? 0, force:pt.force ?? 1
+});
+const touchPointer = (q,type) => fire(q.t,pointer(type,{
+  x:q.x,y:q.y,buttons:type === 'pointerdown' || type === 'pointermove' ? 1 : 0
+},{pointerType:'touch',pointerId:q.pointerId,isPrimary:q.primary}));
+const finishPan = g => {
+  K.touching = null;
+  for (const n of g.scrolled) {
+    const root = n === document, metrics = root ? null : $.metrics(n);
+    K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
+    if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root),0);
+  }
+};
 K.touch = p => {
-  const pt = p.touchPoints && p.touchPoints[0];
-  const mk = (t, q) => ({ identifier: 0, target: t, clientX: q.x, clientY: q.y, pageX: q.x + G.scrollX, pageY: q.y + G.scrollY, screenX: q.x, screenY: q.y, radiusX: 1, radiusY: 1, force: 1 });
-  if (p.type === 'touchStart' && pt) {
-    const t = K.hitTest(pt.x,pt.y) || document.documentElement;
-    const q = K.touching = { t, x:pt.x, y:pt.y, moved:false, scrolled:new Set(), panX:true, panY:true };
-    for (const n of chain(t)) {
-      const action = getComputedStyle(n).touchAction;
-      if (action === 'none' || action === 'pan-y') q.panX = false;
-      if (action === 'none' || action === 'pan-x') q.panY = false;
-      if (/auto|scroll/.test($.style(n,'overflow-y') + $.style(n,'overflow-x'))) break;
+  const pts = p.touchPoints || [];
+  if (!K.touching && p.type === 'touchStart' && pts.length)
+    K.touching = {points:new Map(),scrolled:new Set(),multi:false,next:2};
+  const g = K.touching;
+  if (!g) return;
+  if (p.type === 'touchStart') {
+    for (let i=0;i<pts.length;i++) {
+      const pt = pts[i], id = pt.id ?? i;
+      if (g.points.has(id)) continue;
+      const t = K.hitTest(pt.x,pt.y) || document.documentElement;
+      if (g.points.size) g.multi = true;
+      const q = {t,x:pt.x,y:pt.y,moved:false,panX:true,panY:true,
+        contact:contact(id,t,pt),primary:!g.multi,pointerId:g.next++};
+      g.points.set(id,q);
+      for (const n of chain(t)) {
+        const action = getComputedStyle(n).touchAction;
+        if (action === 'none' || action === 'pan-y') q.panX = false;
+        if (action === 'none' || action === 'pan-x') q.panY = false;
+        if (/auto|scroll/.test($.style(n,'overflow-y') + $.style(n,'overflow-x'))) break;
+      }
+      touchPointer(q,'pointerdown');
+      if (q.primary) lightDown(t,pt);
+      q.allowed = touchEvent(g,'touchstart',t,[q.contact]);
     }
-    const c = [mk(t,pt)];
-    fire(t,pointer('pointerdown',{...pt,buttons:1},{pointerType:'touch'}));
-    lightDown(t,pt);
-    q.allowed = fire(t,new TouchEvent('touchstart',{bubbles:true,cancelable:true,composed:true,
-      touches:c,targetTouches:c,changedTouches:c}));
-  } else if (p.type === 'touchMove' && pt && K.touching) {
-    const q = K.touching, c = [mk(q.t,pt)];
-    let dx = q.x-pt.x, dy = q.y-pt.y;
-    // Keep small, unintentional movements inside the tap gesture. Only
-    // subtract the drag threshold once, when a pan starts.
-    if (!q.moved && (q.panX || q.panY)) {
-      const distance = Math.sqrt(dx*dx+dy*dy);
-      if (distance <= 15) return;
-      dx *= 1-15/distance;
-      dy *= 1-15/distance;
+  } else if (p.type === 'touchMove') {
+    const changed = [], targets = new Set();
+    let dx = 0, dy = 0, single;
+    for (let i=0;i<pts.length;i++) {
+      const pt = pts[i], id = pt.id ?? i, q = g.points.get(id);
+      if (!q || (q.x === pt.x && q.y === pt.y)) continue;
+      dx = q.x-pt.x; dy = q.y-pt.y;
+      // Subtract the drag threshold once, only for a single-finger pan.
+      if (!g.multi && !q.moved && (q.panX || q.panY)) {
+        const distance = Math.sqrt(dx*dx+dy*dy);
+        if (distance <= 15) continue;
+        dx *= 1-15/distance;
+        dy *= 1-15/distance;
+      }
+      if (!q.panX) dx = 0;
+      if (!q.panY) dy = 0;
+      q.moved = true; q.x = pt.x; q.y = pt.y;
+      q.contact = contact(id,q.t,pt);
+      if (!q.canceled) touchPointer(q,'pointermove');
+      targets.add(q.t);
+      changed.push(q.contact);
+      if (!g.multi) single = q;
     }
-    if (!q.panX) dx = 0;
-    if (!q.panY) dy = 0;
-    q.moved = true; q.x = pt.x; q.y = pt.y;
-    if (!q.canceled) fire(q.t,pointer('pointermove',{...pt,buttons:1},{pointerType:'touch'}));
-    const ok = fire(q.t,new TouchEvent('touchmove',{bubbles:true,cancelable:true,composed:true,
-      touches:c,targetTouches:c,changedTouches:c}));
-    if (!ok) q.allowed = false;
-    if (q.allowed && (dx || dy) && p.touchPoints.length === 1) {
-      if (!q.canceled) fire(q.t,pointer('pointercancel',q,{pointerType:'touch'}));
-      q.canceled = true;
-      scrollFrom(q.t,dx,dy,q);
+    for (const t of targets) if (!touchEvent(g,'touchmove',t,changed) && single) single.allowed = false;
+    if (single?.allowed && (dx || dy)) {
+      if (!single.canceled) touchPointer(single,'pointercancel');
+      single.canceled = true;
+      scrollFrom(single.t,dx,dy,g);
     }
-  } else if (K.touching) {
-    const q = K.touching;
-    K.touching = null;
-    const cancel = p.type === 'touchCancel', c = [mk(q.t,q)];
-    if (!q.canceled) fire(q.t,pointer(cancel ? 'pointercancel' : 'pointerup',q,{pointerType:'touch'}));
-    lightUp(q.t,q);
-    const ok = fire(q.t,new TouchEvent(cancel ? 'touchcancel' : 'touchend',{
-      bubbles:true,cancelable:true,composed:true,changedTouches:c}));
-    for (const n of q.scrolled) {
-      const root = n === document, metrics = root ? null : $.metrics(n);
-      K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
-      if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root),0);
+  } else if (p.type === 'touchCancel') {
+    const changed = [], targets = new Set();
+    for (const q of g.points.values()) {
+      if (!q.canceled) touchPointer(q,'pointercancel');
+      targets.add(q.t);
+      changed.push(q.contact);
     }
-    if (ok && q.allowed && !cancel && !q.moved) {
-      const b = { x:q.x, y:q.y, button:'left', clickCount:1 };
-      K.mouse({...b,type:'mousePressed',buttons:1});
-      K.mouse({...b,type:'mouseReleased',buttons:0});
+    g.points.clear();
+    for (const t of targets) touchEvent(g,'touchcancel',t,changed);
+    finishPan(g);
+  } else if (p.type === 'touchEnd') {
+    const ids = pts.length ? pts.map((pt,i) => pt.id ?? i) : Array.from(g.points.keys());
+    for (const id of ids) {
+      const q = g.points.get(id);
+      if (!q) continue;
+      g.points.delete(id);
+      if (!q.canceled) touchPointer(q,'pointerup');
+      if (q.primary) lightUp(q.t,q);
+      const ok = touchEvent(g,'touchend',q.t,[q.contact]);
+      if (ok && q.allowed && !g.multi && !q.moved) {
+        const b = { x:q.x, y:q.y, button:'left', clickCount:1 };
+        K.mouse({...b,type:'mousePressed',buttons:1});
+        K.mouse({...b,type:'mouseReleased',buttons:0});
+      }
     }
+    if (!g.points.size) finishPan(g);
   }
 };
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };

@@ -119,3 +119,8 @@ this subset. Synthetic scrolling delivers wheel deltas at the requested
 coordinates and can repeat them. It does not simulate inertia, speed,
 overscroll or touch physics. Input suppression ends when its session
 detaches. Direct text insertion still works while events are suppressed.
+
+`Input.dispatchTouchEvent` accepts individual contacts and batches. The
+engine tracks each identifier and its original hit target through movement,
+release and cancellation. A single contact can scroll or tap. Multi-touch
+delivers events without synthesizing pinch zoom.
