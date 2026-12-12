@@ -1453,6 +1453,18 @@ T.heapUsage = async ({page,context}) => {
     word.exec('One TWO');
     return {word, iter: 'abcd'.matchAll(/[a-z]/g)};
   });
+  // Both replies must survive compaction of earlier, already settled calls.
+  const wait = name => c.send('Runtime.evaluate', {
+    expression: `new Promise((resolve, reject) => window.${name} = {resolve, reject})`,
+    awaitPromise: true, returnByValue: true
+  });
+  const a = wait('pendingA'), b = wait('pendingB');
+  await c.send('HeapProfiler.collectGarbage');
+  await page.evaluate(() => pendingB.reject('second'));
+  assert.ok((await b).exceptionDetails);
+  await c.send('HeapProfiler.collectGarbage');
+  await page.evaluate(() => pendingA.resolve(42));
+  assert.equal((await a).result.value,42);
   const held = await usage();
   assert.ok(held.usedSize > 0 && held.totalSize >= held.usedSize);
   assert.ok(held.backingStorageSize >= start.backingStorageSize + 4000000);

@@ -219,6 +219,23 @@ fn gc_realm(es: Es&, r: Realm) {
 fn gc_prototypes(es: Es&) {
     for pin in es.gc_proto { if es.realms[pin.realm].marked { gc_mark(es, pin.obj); } }
 }
+// A suspended frame is owned by a generator, a pending promise reaction
+// or a queued job. Its ID is an index in susp, never a JS object number.
+fn gc_suspended(es: Es&, id: i64) {
+    if es.gc_susp[id] >= 0 { return; }
+    es.gc_susp[id] = 0;
+    let s = es.susp[id];
+    gc_mark(es, s.promise); gc_mark(es, s.queue_first);
+    if s.state == GEN_DONE { return; }
+    gc_mark(es, s.frame.fobj);
+    gc_scope(es, s.frame.env); gc_scope(es, s.frame.entry_env);
+    for j in s.h_len { gc_scope(es, es.saved_handlers[s.h_start + j].env); }
+    for j in s.stack_len { gc_val(es, es.saved_stack[s.stack_start + j]); }
+    gc_val(es, s.frame.thisv); gc_val(es, s.frame.newtarget); gc_val(es, s.ret);
+}
+fn gc_reply(o: const Obj&) -> bool {
+    return o.cls == OC_NATIVE && (o.a == 1497 || o.a == 1498);
+}
 fn gc_roots(es: Es&) {
     // Conservatively retain the builtins, native wrappers and specialized
     // records. Side tables can own these independently of JS reachability.
@@ -230,7 +247,7 @@ fn gc_roots(es: Es&) {
         // elements. A permanent root here would retain each frame's globals.
         // The resolver and its promise form an ordinary reachable graph.
         // Regexp programs cache the interned pattern, not the wrapper.
-        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR || gc_reply(es.objs[i]) || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             (cls == OC_NATIVE &&
              (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN || es.objs[i].a == 718))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -275,16 +292,6 @@ fn gc_roots(es: Es&) {
         }
     }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
-    for i in es.susp.len {
-        let s = es.susp[i];
-        if s.state == GEN_DONE { continue; }
-        gc_mark(es, s.frame.fobj);
-        gc_scope(es, s.frame.env); gc_scope(es, s.frame.entry_env);
-        for j in s.h_len { gc_scope(es, es.saved_handlers[s.h_start + j].env); }
-        for j in s.stack_len { gc_val(es, es.saved_stack[s.stack_start + j]); }
-        gc_val(es, s.frame.thisv); gc_val(es, s.frame.newtarget); gc_val(es, s.ret);
-        gc_mark(es, s.frame.gen); gc_mark(es, s.promise); gc_mark(es, s.queue_first);
-    }
     for i in es.timers.len {
         let t = es.timers[i];
         if !t.live { continue; }
@@ -295,7 +302,8 @@ fn gc_roots(es: Es&) {
     for p in es.rejects { gc_mark(es, p); }
     for i in es.jobs.len {
         let j = es.jobs[i];
-        gc_val(es, j.a); gc_val(es, j.b); gc_val(es, j.c); gc_mark(es, j.d);
+        gc_val(es, j.a); gc_val(es, j.b); gc_val(es, j.c);
+        if j.kind == JOB_AWAIT { gc_suspended(es, j.d); }
     }
 }
 // Collection iterators can outlive the wrapper, so trace each table once
@@ -364,6 +372,10 @@ fn gc_compact_maps(es: Es&) {
     }
 }
 fn gc_trace(es: Es&) {
+    es.gc_susp.clear();
+    es.gc_susp.resize(es.susp.len, -1);
+    es.gc_await.clear();
+    es.gc_await.resize(es.awaits.len, -1);
     es.gc_tables.clear();
     es.gc_tables.resize(es.maptabs.len, -1);
     es.gc_live.resize(0);
@@ -491,11 +503,14 @@ fn gc_drain(es: Es&) {
             var r = promise.first;
             while r >= 0 {
                 let item = es.reactions[r];
-                gc_mark(es, item.cap);
+                if item.kind == RK_AWAIT { gc_suspended(es, item.cap); }
+                else { gc_mark(es, item.cap); }
                 gc_val(es, item.handler);
                 r = item.next;
             }
         }
+        else if o.cls == OC_GENERATOR { gc_suspended(es, o.a); }
+        else if gc_reply(o) { es.gc_await[o.b] = 0; }
         else if o.cls == OC_NATIVE && o.a == 718 {
             if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
         }
@@ -560,6 +575,57 @@ fn gc_scopes(es: Es&) {
         }
     }
 }
+// A frame can be suspended more than once, with other suspensions in
+// between. Visit the surviving stacks in storage order so each copy moves
+// down, never across an unvisited range. Handlers were saved in that order too.
+fn gc_suspensions(es: Es&) {
+    if es.susp.len > 0 {
+        es.gc_index.clear();
+        es.gc_index.resize(es.saved_stack.len, -1);
+        var kept: i64 = 0;
+        for i in es.susp.len {
+            if es.gc_susp[i] < 0 { continue; }
+            es.gc_susp[i] = kept;
+            es.susp[kept] = es.susp[i];
+            let s = es.susp[kept];
+            if s.state != GEN_DONE {
+                es.susp[kept].frame.gen = kept;
+                es.gc_index[s.stack_start] = kept;
+            }
+            kept += 1;
+        }
+        es.susp.resize(kept);
+        var sp: i64 = 0;
+        var hp: i64 = 0;
+        for i in es.gc_index {
+            if i < 0 { continue; }
+            let s = es.susp[i];
+            for j in s.stack_len { es.saved_stack[sp+j] = es.saved_stack[s.stack_start+j]; }
+            for j in s.h_len { es.saved_handlers[hp+j] = es.saved_handlers[s.h_start+j]; }
+            es.susp[i].stack_start = sp;
+            es.susp[i].h_start = hp;
+            sp += s.stack_len;
+            hp += s.h_len;
+        }
+        es.saved_stack.resize(sp);
+        es.saved_handlers.resize(hp);
+        for i in es.reactions.len {
+            if es.reactions[i].kind == RK_AWAIT { es.reactions[i].cap = es.gc_susp[es.reactions[i].cap]; }
+        }
+        for i in es.jobs.len {
+            if es.jobs[i].kind == JOB_AWAIT { es.jobs[i].d = es.gc_susp[es.jobs[i].d]; }
+        }
+    }
+    // Fulfillment and rejection callbacks share one CDP request.
+    var n: i64 = 0;
+    for i in es.awaits.len {
+        if es.gc_await[i] < 0 { continue; }
+        es.gc_await[i] = n;
+        es.awaits[n] = es.awaits[i];
+        n += 1;
+    }
+    es.awaits.resize(n);
+}
 // Keep object identities stable. Compact property slots in allocation order
 // so cached_field's contiguous-range invariant still holds after collection.
 fn gc_sweep(es: Es&) {
@@ -579,6 +645,8 @@ fn gc_sweep(es: Es&) {
             es.gc_free = i;
             continue;
         }
+        if es.objs[i].cls == OC_GENERATOR { es.objs[i].a = es.gc_susp[es.objs[i].a]; }
+        if gc_reply(es.objs[i]) { es.objs[i].b = es.gc_await[es.objs[i].b]; }
         var p = es.objs[i].first;
         while p >= 0 { es.gc_index[p] = 0; p = es.props[p].next; }
     }
@@ -861,6 +929,7 @@ fn gc_collect(es: Es&) -> bool {
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
     es.gc_started = true;
     gc_trace(es);
+    gc_suspensions(es);
     gc_scripts(es);
     gc_compact_maps(es);
     gc_declarations(es);

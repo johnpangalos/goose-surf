@@ -526,3 +526,53 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         assert max(tokens) - min(tokens) < 8 * 1024, 'repeated fields kept growing'
     page.stdin.close()
     assert page.wait(timeout=10) == 0
+
+# Stack order can differ from generator creation order. Suspend the older
+# generator again while running its finally block, then collect many dead
+# generators and completed async calls around both live frames.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+    exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
+      function* range(x) {
+        try { yield x; yield x + 1; } finally { yield x + 2; }
+      }
+      window.burst = async () => {
+        for (let i=0; i<600; i++) {
+          const it = range(i);
+          it.next();
+          if (i%2 === 0) it.next();
+          await Promise.resolve(i);
+        }
+        return 42;
+      };
+      range(0).next();
+      window.first = range(12); first.next();
+      window.second = range(40); second.next();
+      first.return(77);
+      window.pending = (async () => {
+        const val = await new Promise(resolve => window.wake = resolve);
+        return val + 2;
+      })();
+      void 0
+    """})
+    frames = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=i+2, method='Runtime.evaluate',
+                          params={'expression':'burst()', 'awaitPromise':True, 'returnByValue':True})
+        assert result['value'] == 42, result
+        if i % 4 == 3:
+            frames.append(rss_kib(page))
+    result = exchange(page, t='cdp', id=34, method='Runtime.evaluate', params={
+        'expression':'[first.next(), second.next(), second.next(), second.next()]', 'returnByValue':True})
+    assert result['value'] == [{'value':77, 'done':True}, {'value':41, 'done':False},
+                               {'value':42, 'done':False}, {'done':True}], result
+    result = exchange(page, t='cdp', id=35, method='Runtime.evaluate', params={
+        'expression':'wake(40); pending', 'awaitPromise':True, 'returnByValue':True})
+    assert result['value'] == 42, result
+    print('19,200 discarded generators and awaits, RSS (KiB) every four batches', frames)
+    if len(sys.argv) == 1:
+        assert max(frames[2:]) - min(frames[2:]) < 8 * 1024, 'suspended frames kept growing'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0

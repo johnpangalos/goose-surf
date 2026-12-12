@@ -524,6 +524,7 @@ root struct Es {
     gc_units_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
+    gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
     gc_proto: ProtoRoot[>..] = [],
     gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
