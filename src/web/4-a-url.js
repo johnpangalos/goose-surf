@@ -21,7 +21,9 @@ const inEncoding = (s, encoding) => K.ask('encode', { text: s, encoding });
 const outEncoding = () => { const c = K.charset || 'UTF-8'; return c.startsWith('UTF-16') || c === 'replacement' ? 'UTF-8' : c; };
 
 const toASCII = domain => {
-  if (!/[^\0-\x7f]/.test(domain) && !/(^|\.)xn--/i.test(domain)) return domain.toLowerCase();
+  // The URL parser preserves ASCII labels, including literal xn-- text.
+  // Non-ASCII names still require the host's Unicode conversion.
+  if (!/[^\0-\x7f]/.test(domain)) return domain.toLowerCase();
   return K.ask('domain', { text: domain }) || null;
 };
 const parseV4 = s => {
