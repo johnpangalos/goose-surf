@@ -1001,6 +1001,42 @@ T.frames = async ({ page }) => {
   await page.goto(base + '/frames');
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');
 };
+T.accessibilityTree = async ({page, context}) => {
+  await page.setContent(`<title>Cart</title><main>
+    <h1>Checkout</h1><label for="q">Quantity</label><input id="q" value="4">
+    <button aria-labelledby="name" aria-describedby="hint">Go</button>
+    <span id="name">Buy now</span><p id="hint">Pay by card</p>
+    <input type="checkbox" checked aria-label="Gift"><button hidden>Hidden</button>
+  </main>`);
+  const client = await context.newCDPSession(page);
+  const ax = (m, args = {}) => client.send('Accessibility.' + m, args);
+  await ax('enable');
+  const {root} = await client.send('DOM.getDocument');
+  const {nodeId} = await client.send('DOM.querySelector', {nodeId:root.nodeId, selector:'button'});
+  const {node:doc} = await ax('getRootAXNode');
+  assert.equal(doc.name.value, 'Cart');
+  const children = await ax('getChildAXNodes', {id:doc.nodeId});
+  assert(children.nodes.some(n => n.role.value === 'main'));
+  const {nodes} = await ax('getFullAXTree');
+  const role = name => nodes.find(n => n.role.value === name);
+  assert.equal(role('textbox').name.value, 'Quantity');
+  assert.equal(role('textbox').value.value, '4');
+  assert.equal(role('checkbox').properties.find(p => p.name === 'checked').value.value, 'true');
+  assert.equal(role('heading').properties.find(p => p.name === 'level').value.value, 1);
+  const query = await ax('queryAXTree', {nodeId:root.nodeId, role:'button'});
+  assert.deepEqual(query.nodes.map(n => n.name.value), ['Buy now']);
+  assert.equal(query.nodes[0].description.value, 'Pay by card');
+  const {nodes:path} = await ax('getAXNodeAndAncestors', {nodeId});
+  assert.equal(path[0].nodeId, role('button').nodeId);
+  assert.equal(path.at(-1).nodeId, doc.nodeId);
+  const single = await ax('getPartialAXTree', {backendNodeId:path[0].backendDOMNodeId, fetchRelatives:false});
+  assert.deepEqual(single.nodes.map(n => n.nodeId), [path[0].nodeId]);
+  await page.evaluate(() => document.getElementById('name').textContent = 'Confirm');
+  const {object} = await client.send('DOM.resolveNode', {nodeId});
+  const revised = await ax('queryAXTree', {objectId:object.objectId, accessibleName:'Confirm'});
+  assert.equal(revised.nodes[0].nodeId, path[0].nodeId);
+  await ax('disable');
+};
 T.aria = async ({ page }) => {
   await page.goto(base + '/form');
   assert.match(await page.locator('form').ariaSnapshot(), /textbox "Name"/);
@@ -1012,6 +1048,12 @@ T.contenteditable = async ({ page }) => {
   await page.locator('#ed').press('End');
   await page.keyboard.type(' more');
   assert.equal(await page.locator('#ed').innerText(), 'changed more');
+  await page.setContent('<div contenteditable=true></div>');
+  await page.locator('div').pressSequentially('foo bar');
+  assert.deepEqual(await page.evaluate(() => {
+    const s = getSelection(), caret = s.getRangeAt(0).getBoundingClientRect();
+    return [document.querySelector('div').textContent, s.isCollapsed, s.anchorOffset, caret.width, caret.height > 0];
+  }), ['foo bar', true, 7, 0, true]);
 };
 T.drag = async ({ page }) => {
   await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');

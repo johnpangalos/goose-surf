@@ -317,6 +317,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "hover", 1436);
     web_fn(es, o, "document", 1437);
     web_fn(es, o, "isNode", 1438);
+    web_fn(es, o, "backendId", 1588);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -725,6 +726,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return v_undef(), true;
     }
+    if id == 1588 { return v_int(node_of(es, a0) + 1), true; }
     if id == 1584 { return v_int(if es.fp > 0 { es.frames[es.fp - 1].argc } else { 0 }), true; }
     if id == 1585 && a0.k == VK_STR { return v_str(web_lower(es, a0.r)), true; }
     if id == 1586 { return v_bool(a0.k == VK_STR && attr_name_valid(es, a0.r)), true; }

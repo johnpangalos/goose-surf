@@ -421,6 +421,28 @@ export class Page {
         this.browser.send({sessionId, method:'DOM.setChildNodes', params:{parentId:node.nodeId, nodes:node.children ?? []}});
         return {};
       }
+      case 'Accessibility.getRootAXNode':
+      case 'Accessibility.getFullAXTree':
+      case 'Accessibility.getChildAXNodes':
+      case 'Accessibility.getAXNodeAndAncestors':
+      case 'Accessibility.getPartialAXTree':
+      case 'Accessibility.queryAXTree': {
+        const frame = name === 'getChildAXNodes' && !p.frameId && typeof p.id === 'string'
+          ? this.#frameOf({contextId:parseInt(p.id, 10)}) : this.#frameOf(p);
+        let target = p.id;
+        if (p.objectId || p.nodeId || p.backendNodeId) {
+          const {node} = await this.#call(frame, 'DOM.describeNode', {...p, depth:0});
+          target = frame.base + '.' + node.backendNodeId;
+        }
+        if (!target && !['getFullAXTree', 'getRootAXNode'].includes(name)) throw new Error('Node identifier required');
+        const result = await frame.hook('accessibility', {
+          method:name, frameId:frame.id, base:frame.base, offset:frame.number * NODE_STEP, target,
+          depth:name === 'getChildAXNodes' ? 1 : name === 'getFullAXTree' && p.depth >= 0 ? p.depth : undefined,
+          role:p.role, accessibleName:p.accessibleName, fetchRelatives:p.fetchRelatives !== false
+        });
+        if (!result) throw new Error('Could not inspect accessibility tree');
+        return result;
+      }
       case 'DOM.getFlattenedDocument': {
         const {root} = await this.#call(this.main, 'DOM.getDocument', p);
         // CDP lists descendants before their parent, in tree order.
