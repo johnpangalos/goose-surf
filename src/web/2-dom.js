@@ -152,7 +152,7 @@ const inserted = list => {
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'img') K.image(el);
-    else if (n === 'style') { K.style(el); K.pending++; setTimeout(() => { fireSimple(el, 'load'); K.settle(); }, 0); }
+    else if (n === 'style') K.style(el);
     else if (customs.size && customs.has(customName(el))) upgrade(el, true);
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };

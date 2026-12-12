@@ -162,7 +162,51 @@ const makeElement = (d, n, o) => {
 };
 const IS = $.symbol('is');
 const XMLNAME = /^[:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}][\-.0-9\xb7\u0300-\u036f\u203f-\u2040:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}]*$/u;
+const CARET_POSITION = $.symbol('caret position');
+const caretData = position => {
+  if (!position || !position[CARET_POSITION]) illegal();
+  return position[CARET_POSITION];
+};
+class CaretPosition {
+  constructor() { illegal(); }
+  get offsetNode() { return caretData(this)[0]; }
+  get offset() { return caretData(this)[1]; }
+  getClientRect() {
+    const [node,offset] = caretData(this);
+    K.motionCheck();
+    const rects = $.rangeRect(node,offset,offset);
+    return rects.length ? new DOMRect(...rects[rects.length-1]) : new DOMRect();
+  }
+}
+tag(CaretPosition, 'CaretPosition');
 class Document extends Node {
+  caretPositionFromPoint(x, y, options = {}) {
+    need(2, arguments, "'caretPositionFromPoint' on 'Document'");
+    x = Math.fround(+x); y = Math.fround(+y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError('Expected finite coordinates');
+    const roots = options?.shadowRoots;
+    const visible = new Set(roots === undefined ? [] : roots);
+    for (const root of visible) if (!$.isNode(root) || !isRoot(root)) throw new TypeError('Expected a ShadowRoot');
+    if (!this.defaultView) return null;
+    K.motionCheck();
+    const hit = K.hitTest(x,y);
+    if (!hit) return null;
+    let [node,offset] = $.caretAt(x,y,hit) || [hit,0];
+    // An unrequested shadow tree is represented by the boundary immediately
+    // before its host. Check each enclosing root, including nested hosts.
+    for (let root = $.root(node); isRoot(root);) {
+      const host = $.hostOf(root);
+      if (!visible.has(root)) {
+        node = $.parent(host);
+        if (!node) return null;
+        offset = indexOf(host);
+      }
+      root = $.root(host);
+    }
+    const result = Object.create(CaretPosition.prototype);
+    hide(result,CARET_POSITION,[node,offset]);
+    return result;
+  }
   get timeline() { if (!$.isNode(this) || $.kind(this) !== 9) illegal(); return timeline; }
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
   get implementation() { return cached(this, 'implementation', () => { const i = Object.create(DOMImplementation.prototype); hide(i, DOC, this); return i; }); }

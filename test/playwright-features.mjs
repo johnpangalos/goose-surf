@@ -2163,6 +2163,47 @@ T.content = async ({ page }) => {
   await page.addStyleTag({ content: 'p{color:rgb(1,2,3)}' });
   assert.deepEqual(await page.evaluate(() => [added, getComputedStyle(document.querySelector('p')).color]), [7, 'rgb(1, 2, 3)']);
 };
+T.caretPosition = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    input,textarea,div {display:block;font:16px/20px monospace;padding:0;border:0}
+  </style><div></div><input value="abcde"><textarea>abcde
+fghij</textarea>`);
+  const result = await page.evaluate(() => {
+    const host = document.querySelector('div');
+    const shadow = host.attachShadow({mode:'open'});
+    shadow.textContent = 'abcde';
+    const at = (el, y, options) => {
+      const r = el.getBoundingClientRect();
+      return document.caretPositionFromPoint(r.left + 20, r.top + y, options);
+    };
+    const inner = at(host, 10, {shadowRoots:[shadow]});
+    const outer = at(host, 10);
+    const controls = ['input','textarea'].map((tag,i) => {
+      const el = document.querySelector(tag);
+      const pos = at(el, 10 + i * 20);
+      const box = pos.getClientRect(), r = el.getBoundingClientRect();
+      return [pos.offsetNode === el, pos.offset, box.height > 0 && box.width === 0,
+              Math.abs(box.left - r.left - 20) < 3, Math.abs(box.top - r.top - i * 20) < 5];
+    });
+    return [document.caretPositionFromPoint(-10,10) === null,
+            inner instanceof CaretPosition, inner.offsetNode === shadow.firstChild, inner.offset,
+            outer.offsetNode === document.body, outer.offset, controls];
+  });
+  assert.deepEqual(result,[true,true,true,2,true,0,[[true,2,true,true,true],[true,8,true,true,true]]]);
+};
+
+T.keyframeIndex = async ({page}) => {
+  await page.setContent('<style>@keyframes slide {from {left:0} to {left:1px}}</style>');
+  assert.deepEqual(await page.evaluate(() => {
+    const rule = document.styleSheets[0].cssRules[0];
+    const end = rule[1];
+    rule.deleteRule('0%');
+    const removed = rule[1] === undefined;
+    rule.appendRule('50% {left: 3px}');
+    return [end === rule[0], end.parentRule === rule, removed, rule[1].keyText, rule[1] === rule.cssRules[1]];
+  }), [true,true,true,'50%',true]);
+};
+
 T.shadow = async ({ page }) => {
   await page.setContent('<my-el></my-el><script>customElements.define("my-el",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>button{color:red}</style><button>In shadow</button>";this.shadowRoot.querySelector("button").onclick=()=>this.title="clicked"}})</script>');
   await page.getByRole('button', { name: 'In shadow' }).click();

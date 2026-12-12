@@ -1485,6 +1485,10 @@ fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
     layout_update(es);
     var b = es.nodes[n].box;
     if b < 0 { svg_text_rects(es, n, lo, hi); return; }
+    if lo == hi && lo >= 0 && (es.boxes[b].ctl == CT_TEXT || es.boxes[b].ctl == CT_AREA) {
+        control_position(es, b, 0.0, 0.0, lo);
+        return;
+    }
     while b >= 0 && es.boxes[b].kind == BX_TEXT {
         box_text_rects(es, b, lo, hi);
         b = es.boxes[b].part;
@@ -1540,28 +1544,7 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
         let q = es.boxes[rb];
         let x, y, ok = tf_in(es, q.tf, vx + es.doc_sx, vy + es.doc_sy);
         if !ok { return -1, 0; }
-        let v = control_value(es, root);
-        let z = es.strs[v];
-        let lo = es.ltext.len;
-        for i in z.len { es.ltext.push(es.units[z.start + i]); }
-        let left = q.ax + q.bl + q.pl;
-        let w = q.w - hedge(es, rb);
-        var out = z.len;
-        if q.ctl == CT_TEXT {
-            if input_type_is(es, root, "password") { for i in z.len { es.ltext[lo + i] = 0x2022 as u16; } }
-            out = control_caret(es, q.st, lo, z.len, left, w, x);
-        } else {
-            let lh = line_height(es, q.st);
-            var top = q.ay + q.bt + q.pt;
-            var s: i64 = 0;
-            while s <= z.len {
-                let e, next = area_line(es, q.st, lo, s, z.len, w);
-                if y < top + lh || next > z.len { out = s + control_caret(es, q.st, lo + s, e - s, left, w, x); break; }
-                top += lh;
-                s = next;
-            }
-        }
-        es.ltext.resize(lo);
+        let out = control_position(es, rb, x, y, -1);
         return root, out;
     }
     var best_y = 1.0e9;
@@ -1597,13 +1580,57 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     return q.node, f.d0 + min(at, f.dn);
 }
 // Where in a line of a control's text, shown between left and left + w, x is.
-fn control_caret(es: Es&, st: i64, lo: i64, n: i64, left: f64, w: f64, x: f64) -> i64 {
+// Hit testing and CaretPosition rectangles must use the same visual line,
+// alignment and password masking. A negative offset requests a hit test.
+fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64) -> i64 {
+    let q = es.boxes[b];
+    let v = control_value(es, q.node);
+    let z = es.strs[v];
+    let start = es.ltext.len;
+    for i in z.len { es.ltext.push(es.units[z.start + i]); }
+    let st = q.st;
+    let left = q.ax + q.bl + q.pl;
+    let w = q.w - hedge(es, b);
+    var top = q.ay + q.bt + q.pt;
+    var s: i64 = 0;
+    var n = z.len;
+    if q.ctl == CT_TEXT {
+        if input_type_is(es, q.node, "password") { for i in z.len { es.ltext[start + i] = 0x2022 as u16; } }
+    } else {
+        let lh = line_height(es, st);
+        while s <= z.len {
+            let e, next = area_line(es, st, start, s, z.len, w);
+            if next > z.len || (offset < 0 && y < top + lh) || (offset >= 0 && offset < next) {
+                n = e - s;
+                break;
+            }
+            top += lh;
+            s = next;
+        }
+    }
+    let lo = start + s;
     let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
     let al = s_kw(es, st, X_TEXT_ALIGN);
     let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
     var at = left;
     if room > 0.0 { if al == W_CENTER { at += room / 2.0; } else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { at += room; } }
-    return caret_in(es, st, lo, n, x - at);
+    var out = offset;
+    if offset < 0 {
+        out = s + caret_in(es, st, lo, n, x - at);
+    } else if offset <= z.len {
+        let face = style_face(es, st);
+        let fs = s_fs(es, st);
+        let h = face_asc(es, face, fs) + face_desc(es, face, fs);
+        if q.ctl == CT_TEXT { top = q.ay + q.b0 - face_asc(es, face, fs); }
+        else { top += floor((line_height(es, st) - h) / 2.0); }
+        let dx = text_upto(es, face, fs, s_len(es, st, X_LETTER_SPACING, 0.0), lo, min(n, offset - s), n);
+        let mark = es.rect_out.len;
+        es.rect_out.push(at + dx - es.doc_sx); es.rect_out.push(top - es.doc_sy);
+        es.rect_out.push(0.0); es.rect_out.push(h);
+        rects_out(es, b, mark);
+    }
+    es.ltext.resize(start);
+    return out;
 }
 // One visual line of a textarea: from s to a newline, or the last space that
 // fits. Where it ends, and where the next starts.

@@ -650,17 +650,25 @@ const allowed = (n, kind, url) => {
 K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
   if (n[IMPORTED]) { $.setValue(n, null); hide(n, IMPORTED, 0); }
+  const type = $.attr(n, 'type');
+  if (type && lc(type) !== 'text/css') return;
   const text = $.text(n);
-  if (!/@(import|font-face|supports)/i.test(text)) { if (n[RULED]) readFonts(n, '', ''); return; }
-  if (!/@import/i.test(text)) { if (/@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); } readFonts(n, text, K.baseURL()); return; }
-  const turn = hide(n, IMPORTED, ++importSeq);
+  // Both parser-created and dynamically inserted sheets delay window load.
   K.pending++;
+  const loaded = () => setTimeout(() => { fireSimple(n, 'load'); K.settle(); }, 0);
+  if (!/@import/i.test(text)) {
+    if (/@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); }
+    if (n[RULED] || /@(font-face|supports)/i.test(text)) readFonts(n, text, K.baseURL());
+    loaded();
+    return;
+  }
+  const turn = hide(n, IMPORTED, ++importSeq);
   if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
   if (parsed) K.sheets++;
   withImports(text, K.baseURL(), [], t => {
     if (n[IMPORTED] === turn) { giveText(n, t, text); readFonts(n, t, K.baseURL()); }
     if (parsed) { K.sheets--; parse(); }
-    K.settle();
+    loaded();
   }, hide(n, IMPORTS, new Map()));
 };
 const IMPORTED = $.symbol('imported');

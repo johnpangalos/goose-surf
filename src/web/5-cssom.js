@@ -361,7 +361,10 @@ class CSSImportRule extends CSSRule {
     if (d.supports !== null && !supportsText(d.supports)) return null;
     if (!d.imported) {
       const s = Object.create(CSSStyleSheet.prototype);
-      hide(s, SH, { owner: null, rule: this, text: '', src: null, rules: null, disabled: false, made: false, media: this.media });
+      const parent = sheetOfRule(this);
+      let href = null;
+      try { href = new URL(d.href, parent?.href || K.baseURL()).href; } catch {}
+      hide(s, SH, { owner: null, rule: this, href, text: '', src: null, rules: null, disabled: false, made: false, media: this.media });
       d.imported = s;
     }
     return d.imported;
@@ -579,7 +582,8 @@ const makeRule = (head, body, parent, sheet, before) => {
   switch (name) {
     case 'keyframes': {
       if (body === null || T.length !== 1 || (T[0].t !== 'i' && T[0].t !== 's') || (T[0].t === 'i' && (CSSV.WIDE.has(T[0].l) || T[0].l === 'none' || T[0].l === 'default'))) return null;
-      const r = newRule(CSSKeyframesRule, { ...base, type: 7, name: T[0].v, rules: [], text() { const n = /^(none|initial|inherit|unset|revert|revert-layer|default)$/i.test(this.name) ? CSSV.strText(this.name) : CSSV.idText(this.name); return `@keyframes ${n} { \n${this.rules.map(x => '  ' + x.cssText + '\n').join('')}}`; } });
+      const rule = newRule(CSSKeyframesRule, { ...base, type: 7, name: T[0].v, rules: [], text() { const n = /^(none|initial|inherit|unset|revert|revert-layer|default)$/i.test(this.name) ? CSSV.strText(this.name) : CSSV.idText(this.name); return `@keyframes ${n} { \n${this.rules.map(x => '  ' + x.cssText + '\n').join('')}}`; } });
+      const r = indexed(rule, () => rule[RU].rules);
       statements(body, (h, b) => { const k = b === null ? null : keyframeRule(h, b, r); if (k) r[RU].rules.push(k); });
       return r;
     }
@@ -661,9 +665,9 @@ const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media
 class StyleSheet {
   constructor() { illegal(); }
   get type() { return 'text/css'; }
-  get href() { const n = this[SH].owner; return n && $.name(n) === 'link' ? n[SHEETURL] || n.href : null; }
+  get href() { const d = this[SH], n = d.owner; return n && $.name(n) === 'link' ? n[SHEETURL] || n.href : d.href || null; }
   get ownerNode() { return this[SH].owner; }
-  get parentStyleSheet() { return null; }
+  get parentStyleSheet() { const rule = this[SH].rule; return rule ? sheetOfRule(rule) : null; }
   get title() { const n = this[SH].owner; return (n && n.getAttribute('title')) || null; }
   get media() { const d = this[SH]; return d.media || (d.media = mediaList((d.owner && $.attr(d.owner, 'media')) || d.mediaText || '', () => { if (d.owner) d.owner.setAttribute('media', d.media.mediaText); else syncAdopted(); })); }
   set media(v) { this.media.mediaText = v; }
@@ -672,7 +676,7 @@ class StyleSheet {
 }
 tag(StyleSheet, 'StyleSheet');
 const ownerOf = s => { while (s && s[SH].rule) s = sheetOfRule(s[SH].rule); return s && s[SH].owner; };
-const sheetSource = s => { const n = s[SH].owner; if (!n && s[SH].rule) { const o = ownerOf(s), m = o && o[IMPORTS]; let u; try { u = new URL(s[SH].rule.href, K.baseURL()).href; } catch {} return (m && m.get(u)) || ''; } if (!n) return s[SH].text; const v = $.value(n), w = n[WRITTEN]; return w && w[0] === v ? w[1] : v !== null ? v : $.name(n) === 'link' ? '' : $.text(n); };
+const sheetSource = s => { const n = s[SH].owner; if (!n && s[SH].rule) { const o = ownerOf(s), m = o && o[IMPORTS]; return (m && m.get(s[SH].href)) || ''; } if (!n) return s[SH].text; const v = $.value(n), w = n[WRITTEN]; return w && w[0] === v ? w[1] : v !== null ? v : $.name(n) === 'link' ? '' : $.text(n); };
 const sheetRules = s => {
   const d = s[SH];
   if (d.disabled && d.rules) return d.rules;
@@ -684,7 +688,7 @@ const writeSheet = (s, text) => {
   const d = s[SH], n = d.owner;
   if (d.rule) return;
   if (n) { const turn = hide(n, IMPORTED, ++importSeq); giveText(n, text); if (/@import/i.test(text)) withImports(text, K.baseURL(), [], t => { if (n[IMPORTED] === turn) giveText(n, t, text); }, hide(n, IMPORTS, new Map())); } else { d.text = text; syncAdopted(); }
-  readFonts(n || s, text, K.baseURL());
+  readFonts(n || s, text, d.base || K.baseURL());
   $.touch();
 };
 const sheetChanged = s => { const d = s[SH]; if (d.locked) return; d.revision = (d.revision || 0) + 1; d.src = d.rules.map(r => r.cssText).join('\n'); if (!d.disabled) writeSheet(s, d.src); };
@@ -695,7 +699,9 @@ class CSSStyleSheet extends StyleSheet {
     o = o === undefined || o === null ? {} : o;
     const m = o.media;
     hide(s, SH, { owner: null, text: '', src: null, rules: null, disabled: !!o.disabled, made: true, createdIn: document, mediaText: m === undefined ? '' : m instanceof MediaList ? m.mediaText : str(m), media: null, doc: document });
-    if (o.baseURL !== undefined) { try { new URL(str(o.baseURL), K.baseURL()); } catch { fail('NotAllowedError', "Failed to construct 'CSSStyleSheet': Constructed style sheets must have a valid base URL"); } }
+    const base = o.baseURL;
+    s[SH].base = K.baseURL();
+    if (base !== undefined) { try { s[SH].base = new URL(str(base), s[SH].base).href; } catch { fail('NotAllowedError', "Failed to construct 'CSSStyleSheet': Constructed style sheets must have a valid base URL"); } }
     return s;
   }
   get ownerRule() { return this[SH].rule || null; }
@@ -724,7 +730,7 @@ class CSSStyleSheet extends StyleSheet {
   removeRule(i = 0) { this.deleteRule(i); }
   replaceSync(t) { need(1, arguments, "'replaceSync' on 'CSSStyleSheet'"); const d = this[SH]; if (!d.made) fail('NotAllowedError', "Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets."); mutable(this, 'replaceSync'); this._replace(str(t)); }
   replace(t) { try { need(1, arguments, "'replace' on 'CSSStyleSheet'"); t = str(t); const d = this[SH]; if (!d.made) fail('NotAllowedError', "Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets."); mutable(this, 'replace'); d.replacing = true; return Promise.resolve().then(() => { d.replacing = false; this._replace(t); return this; }); } catch (e) { return Promise.reject(e); } }
-  _replace(t) { const d = this[SH]; d.rules = null; d.text = t; const l = sheetRules(this); const k = l.filter(r => !(r instanceof CSSImportRule)); if (k.length !== l.length) { d.rules = k; sheetChanged(this); return; } syncAdopted(); readFonts(this, t, K.baseURL()); $.touch(); }
+  _replace(t) { const d = this[SH]; d.rules = null; d.text = t; const l = sheetRules(this); const k = l.filter(r => !(r instanceof CSSImportRule)); if (k.length !== l.length) { d.rules = k; sheetChanged(this); return; } syncAdopted(); readFonts(this, t, d.base); $.touch(); }
 }
 hide(CSSStyleSheet.prototype, '_replace', CSSStyleSheet.prototype._replace);
 tag(CSSStyleSheet, 'CSSStyleSheet');
@@ -762,7 +768,7 @@ K.checkSheet = (root, sheet) => {
     fail('NotAllowedError', 'Only stylesheets constructed in this document can be adopted');
 };
 // Constructed sheets are mirrored into one hidden <style> holder.
-const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(s[SH].text); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r); };
+const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(absoluteURLs(s[SH].text, s[SH].base)); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r); };
 // Inspect the authored text. A CSSOM edit can change the rule tree
 // without changing the source text of a style element.
 let observed = null, serial = 0;
