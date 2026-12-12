@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 139 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 147 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 47 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 39 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | boaForceCollect, getConnectionInfo, getMemoryStats, getScreencastStatus, hasPendingCriticalResources | — | disposeRenderer, getFontFaces, getLayoutMode, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getSessionInfo, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, resetMemprof, setControlValue | — | disposeRenderer, getLayoutMode, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, markPaintDamage, readSceneHost, recordScene, sceneFrameAck, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -230,3 +230,29 @@ pending document, script, stylesheet, image or font requests. The pending
 flag covers active requests across frames. It does not track work queued
 by future timers. Screencast status includes the frame waiting for an
 acknowledgment and the last capture failure.
+
+## Local page commands
+
+`Kitesurf.getPageState` returns the document’s mutation sequence, scroll
+position, URL and title. `Kitesurf.setControlValue` accepts a CDP node ID
+and a value. A change fires trusted input and change events. The response
+includes the final control value, which listeners may have changed.
+Both methods default to the first page. Pass a target ID when using
+multiple tabs. `Kitesurf.getSessionInfo` identifies this local connection.
+
+Omitting a target ID on the following methods returns a result per page.
+
+- `getNavigatePhases` measures elapsed milliseconds from navigation start
+  to decoded response, DOMContentLoaded and load. The commit duration
+  measures host work to replace the document and dispatch the load.
+- `getFontFaces` lists the bundled and loaded page faces. Each face
+  represents a fixed selection in the native font loader.
+- `getSceneStats` reports the number and kinds of display list operations
+  before rasterization. A single operation may paint several shapes.
+- `getMemprofDump` includes the page engine’s heap counters and their
+  changes since `resetMemprof` or startup. The baseline resets on
+  navigation. Memory shared with other frames contributes to these
+  counters. Allocation stacks are unavailable.
+
+The diagnostic JSON reflects Goose’s native renderer and script engine.
+Tools expecting Kitesurf’s internal Wasm statistics will need an adapter.

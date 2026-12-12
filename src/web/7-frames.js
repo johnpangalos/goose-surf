@@ -146,6 +146,11 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  pageState() {
+    const v = vp();
+    return {seq:$.version(), scrollX:v[2], scrollY:v[3], href:G.location.href, title:document.title};
+  },
+  fontFamilies() { return registeredFonts(); },
   watchStyles(enabled) { inspectingStyles = enabled; inspectSheets.watch(enabled); },
   styleText(id) { return inspectSheets.text(id); },
   watchScripts(enabled) { watchingScripts = enabled; return enabled ? recentScripts : []; },

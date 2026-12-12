@@ -1073,6 +1073,35 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     return false;
 }
 
+// Use the very same display list that screenshots and hit testing use.
+// Count native operations before rasterization. A box can produce several
+// fills, strokes and glyph runs when painted.
+fn scene_stats(es: Es&, id: i64) {
+    let begin = time_ns();
+    display_list(es);
+    let ready = time_ns();
+    var ops: i64[6] = [0; 6];
+    for item in es.dl {
+        if item.k >= 0 && item.k < 6 { ops[item.k] += 1; }
+    }
+    let end = time_ns();
+    reply_open(es, id);
+    out(es, "{\"seq\":"); out_int(es, es.dom_ver);
+    out(es, ",\"scrollX\":"); out_num(es, es.doc_sx);
+    out(es, ",\"scrollY\":"); out_num(es, es.doc_sy);
+    out(es, ",\"prepMs\":"); out_num(es, ((ready - begin) as f64) / 1000000.0);
+    out(es, ",\"recordMs\":"); out_num(es, ((end - ready) as f64) / 1000000.0);
+    out(es, ",\"stats\":{\"opCount\":"); out_int(es, es.dl.len);
+    out(es, ",\"opsByKind\":{\"box\":"); out_int(es, ops[1]);
+    out(es, ",\"fragment\":"); out_int(es, ops[2]);
+    out(es, ",\"transform\":"); out_int(es, ops[3]);
+    out(es, ",\"effect\":"); out_int(es, ops[4]);
+    out(es, ",\"tableBorder\":"); out_int(es, ops[5]);
+    out(es, "},\"viewportWidth\":"); out_num(es, es.vw);
+    out(es, ",\"viewportHeight\":"); out_num(es, es.vh);
+    out(es, "}}"); reply_close(es);
+}
+
 // ----------------------------------------------------------------- dispatch
 recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); return; }
@@ -1145,6 +1174,20 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }
+    if str_eq_ascii(es, m, "Kitesurf.getSceneStats") { scene_stats(es, id); return; }
+    if str_eq_ascii(es, m, "Kitesurf.setControlValue") {
+        let n = node_param(es, p);
+        let change, ok = hook2(es, "setControlValue", v_node(es, n), param(es, p, "value"));
+        if !ok { reply_error(es, id, "Could not set control value"); return; }
+        reply_open(es, id);
+        out(es, "{\"changed\":"); out_bool(es, truthy(es, param(es, change, "changed")));
+        let value = param(es, change, "value");
+        if value.k == VK_STR { out(es, ",\"value\":"); out_q(es, value.r); }
+        let error = param(es, change, "error");
+        if error.k == VK_STR { out(es, ",\"error\":"); out_q(es, error.r); }
+        out(es, "}"); reply_close(es);
+        return;
+    }
     if str_eq_ascii(es, m, "Host.call") {
         let r, ok = hook1(es, "hostCall", p);
         reply_open(es, id);

@@ -246,6 +246,12 @@ export class Page {
     }
     return p.frameId !== undefined ? this.#frameById(p.frameId) : this.main;
   }
+  setControlValue(nodeId, value) {
+    let frame;
+    try { frame = this.#frameOf({nodeId}); }
+    catch { return {changed:false, error:'no such node'}; }
+    return this.#call(frame, 'Kitesurf.setControlValue', {nodeId,value});
+  }
   // Runs a method in a frame's engine, translating node ids both ways.
   async #call(frame, method, p) {
     const at = frame.number * NODE_STEP;

@@ -1437,6 +1437,101 @@ T.cookies = async ({ page, context }) => {
   await page.reload();
   assert.equal(await page.textContent('#o'), '');
 };
+T.userControl = async ({page,context}) => {
+  if (real) return;
+  await page.setContent(`<input id=t><input id=a type=checkbox value="ok">
+    <input id=one type=radio name=g value=1 checked><input id=two type=radio name=g value=2>
+    <textarea readonly>keep</textarea><fieldset disabled><input id=off></fieldset>
+    <select multiple><option value=a selected>A<option value=b>B<option disabled value=c>C</select>
+    <script>
+      window.seen = [];
+      for (const type of ['input','change']) document.addEventListener(type, e => {
+        seen.push([e.target.id, e.type, e.isTrusted]);
+        if (e.target.id === 't' && e.type === 'change') e.target.value = e.target.value.trim();
+      });
+    </script>`);
+  const c = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+  const {root} = await c.send('DOM.getDocument', {depth:0});
+  const set = async (selector, value) => {
+    const {nodeId} = await c.send('DOM.querySelector', {nodeId:root.nodeId,selector});
+    return c.send('Kitesurf.setControlValue', {targetId,nodeId,value});
+  };
+  assert.deepEqual(await set('#t',' hello '), {changed:true,value:'hello'});
+  assert.deepEqual(await set('#t','hello'), {changed:false,value:'hello'});
+  assert.deepEqual(await set('textarea','x'), {changed:false,value:'keep',error:'control is read-only'});
+  assert.equal((await set('#off','x')).error, 'control is disabled');
+  assert.equal((await set('select',['b','c'])).error, 'no such option');
+  assert.deepEqual(await page.evaluate(() => seen), [['t','input',true],['t','change',true]]);
+  assert.equal(await page.locator('select').inputValue(), 'a');
+  assert.deepEqual(await set('select',['b']), {changed:true,value:'b'});
+  assert.deepEqual(await set('#a',true), {changed:true,value:'ok'});
+  assert.deepEqual(await set('#two','2'), {changed:true,value:'2'});
+  assert.deepEqual(await page.evaluate(() => [a.checked,one.checked,two.checked]), [true,false,true]);
+  assert.deepEqual(await c.send('Kitesurf.setControlValue',{targetId,nodeId:-1}), {changed:false,error:'bad nodeId'});
+  assert.deepEqual(await c.send('Kitesurf.setControlValue',{targetId,nodeId:900000000}), {changed:false,error:'no such node'});
+  await page.setContent('<iframe srcdoc="<input value=child>"></iframe>');
+  const {frameTree} = await c.send('Page.getFrameTree');
+  const {executionContextId} = await c.send('Page.createIsolatedWorld',
+    {frameId:frameTree.childFrames[0].frame.id,worldName:'input-test'});
+  const {result:{objectId}} = await c.send('Runtime.evaluate',
+    {contextId:executionContextId, expression:"document.querySelector('input')"});
+  const {nodeId} = await c.send('DOM.requestNode', {objectId});
+  assert.deepEqual(await c.send('Kitesurf.setControlValue',{targetId,nodeId,value:'nested'}),
+    {changed:true,value:'nested'});
+  assert.equal(await page.frames()[1].locator('input').inputValue(), 'nested');
+};
+
+T.pageDiagnostics = async ({page,context}) => {
+  if (real) return;
+  await page.goto(base+'/');
+  const c = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+  const get = method => c.send('Kitesurf.'+method, {targetId});
+  assert.equal((await get('getSessionInfo')).sessionId, (await get('getConnectionInfo')).connectionId);
+  const {phases} = await get('getNavigatePhases');
+  assert.ok(phases.responseMs >= 0 && phases.commitMs >= 0 && phases.domContentLoadedMs <= phases.loadMs, JSON.stringify(phases));
+  const before = await get('getPageState');
+  assert.equal(before.href, base+'/');
+  await page.evaluate(() => {
+    document.title = 'Diagnostics';
+    document.body.style.height = '2400px';
+    document.body.append('abc');
+    scrollTo(0,100);
+  });
+  const state = await get('getPageState');
+  assert.equal(state.title, 'Diagnostics');
+  assert.ok(state.seq > before.seq && state.scrollY === 100, JSON.stringify(state));
+  const scene = await get('getSceneStats');
+  const stats = JSON.parse(scene.statsJson);
+  assert.equal(scene.scrollY,state.scrollY);
+  assert.ok(stats.opCount > 0 && stats.opsByKind.fragment > 0);
+  assert.equal(Object.values(stats.opsByKind).reduce((a,b) => a+b),stats.opCount);
+  await page.evaluate(async () => {
+    const face = new FontFace('Panel','url(/LiberationSans-Regular.ttf)');
+    document.fonts.add(face);
+    await face.load();
+  });
+  const families = JSON.parse((await get('getFontFaces')).json);
+  assert.equal(families.find(f => f.family === 'Panel').faces[0].weight,400);
+  assert.equal(families.find(f => f.family === 'Liberation Sans').faceCount,4);
+  assert.deepEqual(await get('resetMemprof'),{ok:true});
+  await c.send('HeapProfiler.collectGarbage');
+  const memory = JSON.parse((await get('getMemprofDump')).json);
+  assert.ok(memory.deltaCollections > 0 && memory.domNodes > 0);
+  const second = await context.newPage();
+  try {
+    await second.setContent('<title>Other</title>');
+    const client = await context.newCDPSession(second);
+    const id = (await client.send('Target.getTargetInfo')).targetInfo.targetId;
+    assert.equal((await c.send('Kitesurf.getPageState', {targetId:id})).title, 'Other');
+    const all = (await c.send('Kitesurf.getNavigatePhases')).byTarget;
+    assert.deepEqual(all[targetId],phases);
+    assert.equal(all[id],null);
+    assert.deepEqual((await c.send('Kitesurf.getSceneStats',{targetId:'missing'})), {error:'target not found'});
+  } finally { await second.close(); }
+};
+
 T.heapUsage = async ({page,context}) => {
   await page.setContent('<main>memory</main><iframe srcdoc="<p>child</p>"></iframe>');
   const c = await context.newCDPSession(page);

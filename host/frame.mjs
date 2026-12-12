@@ -137,7 +137,13 @@ export class Frame {
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.page.openDialog(this, m);
   }
+  #navigationStart = 0;
   #reached(name) {
+    if (this.navigationPhases) {
+      const elapsed = performance.now() - this.#navigationStart;
+      if (name === 'DOMContentLoaded') this.navigationPhases.domContentLoadedMs = elapsed;
+      if (name === 'load') this.navigationPhases.loadMs = elapsed;
+    }
     if (name === 'DOMContentLoaded' && this.main) this.page.emit('Page', 'Page.domContentEventFired', { timestamp: now() });
     if (name === 'load' && this.main) this.page.emit('Page', 'Page.loadEventFired', { timestamp: now() });
     this.#mark(name);
@@ -325,6 +331,7 @@ export class Frame {
   async navigate(url, { method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
+    const start = performance.now();
     const n = ++this.#navigation;
     const loaderId = newId();
     page.network.cancel(this);
@@ -363,8 +370,11 @@ export class Frame {
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
     else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
+    const ready = performance.now();
     committed(loaderId);
     this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
+    this.#navigationStart = start;
+    this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     return { loaderId };
   }
   // Chromium retains the newest 50 entries after dropping forward history.
@@ -376,6 +386,7 @@ export class Frame {
   // Replaces the document.
   commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false }) {
     const { page } = this;
+    this.navigationPhases = this.memoryBaseline = null;
     page.dropDialog(this);
     page.clearTools(this);
     this.#leave('navigated');

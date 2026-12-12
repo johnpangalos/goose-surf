@@ -204,6 +204,49 @@ const activationTarget = n => {
 const FORWARDED = ['pointerId', 'pointerType', 'isPrimary', 'clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons', 'altKey', 'ctrlKey', 'metaKey', 'shiftKey'];
 const isInteractive = n => { const t = $.name(n); return ['button', 'details', 'embed', 'iframe', 'label', 'select', 'textarea'].includes(t) || (t === 'input' && n.type !== 'hidden') || (t === 'a' && $.attr(n, 'href') !== null) || ((t === 'audio' || t === 'video') && $.attr(n, 'controls') !== null) || ((t === 'img' || t === 'object') && $.attr(n, 'usemap') !== null); };
 const toggleInput = n => { fireSimple(n, 'input', true); fireSimple(n, 'change', true); };
+// CDP can commit a value without synthesizing keystrokes or a click.
+// Validate the whole selection before changing any option.
+const changeControl = (n, value) => {
+  const tag = $.name(n), input = tag === 'input', type = input ? n.type : '';
+  if ($.ns(n) !== 0 || (!input && tag !== 'textarea' && tag !== 'select') ||
+      ['hidden','file','button','image','reset','submit'].includes(type)) return 'not a form control a user can set';
+  if ($.disabled(n)) return 'control is disabled';
+  if (type === 'checkbox' || type === 'radio') {
+    const checked = type === 'checkbox' ? value === true : n.value === str(value);
+    if (n.checked === checked) return false;
+    n.checked = checked;
+  } else if (tag === 'select') {
+    const many = n.multiple && Array.isArray(value);
+    const requested = many ? value.map(str) : [value == null ? '' : str(value)];
+    const options = optionsOf(n);
+    const offered = options.filter(o => !$.disabled(o));
+    if (requested.some(v => !offered.some(o => o.value === v))) return 'no such option';
+    if (many) {
+      const changes = options.filter(o => o.selected !== (offered.includes(o) && requested.includes(o.value)));
+      if (!changes.length) return false;
+      for (const o of changes) o.selected = !o.selected;
+    } else {
+      const chosen = offered.find(o => o.value === requested[0]);
+      if (chosen.selected && selectedOptions(n).length === 1) return false;
+      pickOption(n, chosen);
+    }
+  } else {
+    if (n.readOnly) return 'control is read-only';
+    const want = value == null ? '' : str(value);
+    if (n.value === want) return false;
+    n.value = want;
+  }
+  fire(n, new InputEvent('input', { bubbles:true }));
+  fireSimple(n, 'change', true);
+  return true;
+};
+K.setControlValue = (n, value) => {
+  if (!n) return {changed:false, error:'no such node'};
+  const change = changeControl(n, value);
+  let current = '';
+  try { current = str(n.value ?? ''); } catch {}
+  return {changed:change === true, value:current, error:typeof change === 'string' ? change : undefined};
+};
 K.click = (target, ev, trusted) => {
   const send = () => (trusted ? fire(target, ev) : dispatch(target, ev));
   const a = activationTarget(target);

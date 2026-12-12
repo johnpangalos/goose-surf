@@ -262,3 +262,23 @@ const withImports = (text, base, seen, done, got) => {
   parts.push(absoluteURLs(text, base));
   part();
 };
+
+// The native loader has regular, bold, italic and bold italic for each
+// bundled family. Web fonts join this list once their bytes are usable.
+const registeredFonts = () => {
+  const groups = new Map();
+  const add = (family, weight, style) => {
+    if (!groups.has(family)) groups.set(family, []);
+    // This renderer selects fixed faces and has no variation axes.
+    groups.get(family).push({weight, style, width:1, hasWghtAxis:false, axisCount:0});
+  };
+  for (const family of ['Liberation Sans','Liberation Serif','Liberation Mono']) {
+    for (const style of ['Normal','Italic']) for (const weight of [400,700]) add(family, weight, style);
+  }
+  for (const face of pageFonts()[FACE].list) {
+    const f = face[FACE];
+    if (f.status !== 'loaded') continue;
+    add(f.family, fontWeights(f.weight)[0], /^(italic|oblique)/.test(f.style.trim()) ? 'Italic' : 'Normal');
+  }
+  return [...groups].map(([family,faces]) => ({family,faceCount:faces.length,faces}));
+};

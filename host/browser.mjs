@@ -235,12 +235,64 @@ export class Browser {
     }
     return {byTarget, total:{bytes, deltaBytes, pageScriptBytes:bytes}};
   }
+  // Single-page extensions default to the first target even when sent
+  // over another page's CDP session. Diagnostics instead fan out.
+  async #pageCommand(method, p) {
+    const control = method === 'Kitesurf.setControlValue';
+    const failure = error => control ? {changed:false, error} : {error};
+    if (control && (!Number.isInteger(p.nodeId) || p.nodeId <= 0)) return failure('bad nodeId');
+    const page = typeof p.targetId === 'string' ? this.#pages.get(p.targetId) : this.#pages.values().next().value;
+    if (!page) return failure('target not found');
+    try {
+      if (control) return await page.setControlValue(p.nodeId, p.value);
+      return await page.main.hook('pageState');
+    } catch (e) { return failure(e.message); }
+  }
+  async #diagnostics(method, p) {
+    const navigation = method === 'Kitesurf.getNavigatePhases';
+    const ask = async f => {
+      if (navigation) return f.navigationPhases ?? null;
+      try {
+        if (method === 'Kitesurf.getFontFaces') return {json:JSON.stringify(await f.hook('fontFamilies'))};
+        if (method === 'Kitesurf.getSceneStats') {
+          const {stats, ...metrics} = await f.call(method, {});
+          return {...metrics, statsJson:JSON.stringify(stats)};
+        }
+        // Per-document baselines. Do not reset a shared engine's peak
+        // counter or affect a second tab's sampling interval.
+        const sample = await f.call('Kitesurf.getMemoryStats', {});
+        if (method === 'Kitesurf.resetMemprof') {
+          f.memoryBaseline = sample;
+          return {ok:true};
+        }
+        const baseline = f.memoryBaseline;
+        return {json:JSON.stringify({source:'Goose', ...sample,
+          deltaUsed:sample.usedSize - (baseline?.usedSize ?? sample.initialSize),
+          deltaCollections:sample.collections - (baseline?.collections ?? 0)})};
+      } catch (e) { return {error:e.message}; }
+    };
+    if (typeof p.targetId === 'string') {
+      const page = this.#pages.get(p.targetId);
+      if (!page) return navigation ? {phases:null,error:'target not found'} : {error:'target not found'};
+      const reply = await ask(page.main);
+      return navigation ? {phases:reply} : reply;
+    }
+    const byTarget = {};
+    for (const q of this.#pages.values()) byTarget[q.id] = await ask(q.main);
+    return {byTarget};
+  }
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.getSessionInfo':
+        return {sessionId:this.#connectionId, entrypoint:'cdp', connectionMode:'browser',
+          environment:'local', buildVersion:'@kitesurf-goose', colo:'local'};
+      case 'Kitesurf.getPageState': case 'Kitesurf.setControlValue': return this.#pageCommand(method, p);
+      case 'Kitesurf.getFontFaces': case 'Kitesurf.getSceneStats': case 'Kitesurf.getNavigatePhases':
+      case 'Kitesurf.getMemprofDump': case 'Kitesurf.resetMemprof': return this.#diagnostics(method, p);
       case 'Kitesurf.getMemoryStats': case 'Kitesurf.boaForceCollect': return this.#memory(method,p);
       case 'Kitesurf.getConnectionInfo': return {connectionId:this.#connectionId};
       case 'Kitesurf.getScreencastStatus': {
