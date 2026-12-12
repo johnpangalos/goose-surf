@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 90 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 92 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -730,6 +730,62 @@ The compact native build with packed assets occupies 9.31 MiB, up from
 9.29 MiB. With distinct linked libraries on this machine it occupies
 78.43 MiB. Chromium occupies 280.23 MiB and 298.49 MiB respectively.
 
+### Replacing images without reloading
+
+After 1,040 background image changes, **browser memory fell from 74.4 to
+63.2 MiB**. Each batch changed four PNGs, read layout after each change
+and checked the center and corner pixels in a screenshot. The table shows
+browser process tree PSS in MiB with normal collection. Each column is a
+single run. The [samples and timings](docs/image-url-collection.json)
+compare `413aee9` with `db24bc3` on Linux x64.
+
+| Images replaced | Previous Goose | Goose | Chromium 159 |
+| ---: | ---: | ---: | ---: |
+| 80 | 60.5 | 60.7 | 182.6 |
+| 480 | 68.5 | 61.9 | 218.6 |
+| 1,040 | 74.4 | 63.2 | 264.8 |
+
+Kitesurf returned a white center pixel where the test expected blue.
+Its memory samples are excluded. [Reproduction steps](docs/benchmarks.md#resource-lifetimes)
+include a separate run that forces collection after sampling PSS.
+In that run, retained text fell from 10,107,160 to 972,736 bytes at
+1,040 images. The logical heap fell from 26.4 to 15.4 MB.
+
+The CSS image cache used to keep every URL permanently. It now checks
+the full URL and document on a hash match and releases unused long URLs.
+The collector tracks live CSS declarations, animation snapshots and
+JavaScript references. A [regression test](test/playwright-features.mjs)
+keeps the first URL, a substring and a map entry through 320 replacements
+and uses the old image again.
+
+The change saves memory on this workload. The 500-row page used about
+1 MiB more in both launch orders. Median time over 50 iterations went
+from 24.57 to 25.60 ms in one order and from 22.94 to 22.73 ms in the
+other. Mixed corners took 0.05 to 0.12 ms longer per frame. A separate
+experiment reusing blended rows and two mask regions took 15.11 ms
+instead of 14.90 ms on mixed corners and 13.47 ms instead of 13.17 ms
+on identical boxes. We dropped it. Machine load varied between runs.
+
+The compact native build with packed assets uses 9.32 MiB, or 78.44 MiB
+including linked libraries. The previous build used 9.31 and 78.43 MiB.
+
+### CSS layer order
+
+Changing layer order now updates list markers and the choice between
+loaded fonts. The engine resolves counter styles after activating sheets
+and matches font rules to their owning stylesheet and source positions.
+The new font test inserts and removes a layer and measures rendered text
+at each step. Constructed stylesheets without a DOM owner still lack the
+new font ordering.
+
+The CSSOM and cascade selection rose from 220 to **222 of 227 files**.
+The separate font and list selections held at 118 of 127 and 164 of 195.
+All 434 upstream passes across these selections still pass. Animation
+held at 122 of 124 files. The [results](docs/image-url-collection.json)
+include the remaining failures. Both hosts passed 92 local feature tests.
+The 195 selected Playwright tests, 26 layout suites, 90 retained frame
+comparisons and 261 standalone JavaScript comparisons passed.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -744,15 +800,15 @@ The compact native build with packed assets occupies 9.31 MiB, up from
    and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
-2. **Long-running pages.** Image and declaration slots are reusable.
-   The next small experiment is to count the native references keeping
-   URL strings alive. This should separate live page content from cache
-   entries but will add instrumentation overhead. Tracing every native
-   string and atom reference could recover dead text across more workloads.
-   That larger change requires auditing every owner and measuring GC pauses.
-3. **Rendering and timing.** Reuse currently targets eligible transformed
-   layers with stable content, geometry and backgrounds. Profiling mixed
-   corner radii is a small next step toward recovering the 0.47 ms gap.
+2. **Long-running pages.** Memory still grew by 2.5 MiB from image 80
+   to 1,040. A small follow-up would measure retained storage by allocation
+   type and the cost of scanning CSS values. That could identify the next
+   source of growth with little implementation work. Tracing every native
+   string owner could reclaim more memory on pages that pass objects to
+   the DOM. It requires a larger audit of object lifetimes and GC pauses.
+3. **Rendering and timing.** Mixed corners remain slower. A focused timing
+   trace of mask generation, blending and PNG encoding would cost less
+   than another cache experiment and could isolate the remaining delay.
    Tracking changes across the entire display list could skip more work
    on mostly static pages. It would also require invalidation and overlap
    tests for masks, nested effects, scrolling and mutable canvases.

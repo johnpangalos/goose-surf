@@ -1,0 +1,333 @@
+{
+  "baseline": "413aee9",
+  "current": "db24bc3",
+  "imageReplacement": {
+    "method": "Linux x64, native host and assets matching each revision. One page per series. Four PNG URLs per batch, layout after each write, center and corner checked in the last rendered image. PSS covers the browser process tree. Each series has one sample at the first batch and every tenth batch.",
+    "images": [4, 40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600, 640, 680, 720, 760, 800, 840, 880, 920, 960, 1000, 1040],
+    "normalCollection": {
+      "413aee9": {
+        "pssKiB": [42152, 61612, 61916, 62623, 62759, 65183, 65393, 65583, 65530, 67723, 68075, 70215, 70103, 70245, 70361, 70503, 72695, 72815, 72935, 73047, 73171, 73503, 75464, 75595, 75770, 76099, 76234]
+      },
+      "db24bc3": {
+        "pssKiB": [42251, 61671, 62136, 62405, 62565, 62657, 62789, 62889, 62973, 63304, 63223, 63303, 63379, 63511, 63594, 63783, 63830, 63786, 63882, 63983, 64075, 64181, 64309, 64401, 64501, 64629, 64717]
+      },
+      "Chromium 159": {
+        "pssKiB": [176936, 183436, 186982, 190646, 194966, 198345, 203312, 206670, 210189, 213640, 216933, 220253, 223805, 227281, 230534, 186650, 237237, 240307, 243933, 247289, 250629, 254082, 257256, 260706, 263998, 267330, 271142]
+      }
+    },
+    "Kitesurf": "Excluded after pixel verification failed. Center was white, expected #13579b.",
+    "diagnosticMethod": "A separate page with HEAP_STATS=1. Sample PSS before each forced collection. Record textBytes, usedSize (logical heap bytes), activeImages and cumulative collections immediately afterwards.",
+    "diagnostic": {
+      "413aee9": {
+        "pssKiB": [42466, 61626, 62055, 62495, 62778, 65007, 65413, 65642, 65639, 67967, 68021, 70318, 70196, 70283, 70468, 70581, 72736, 73114, 73012, 73163, 73364, 73464, 75617, 75808, 76121, 76027, 76210],
+        "textBytes": [1387646, 2402938, 1362080, 2412200, 3462352, 2440474, 3507908, 4559192, 3527668, 4595000, 5653844, 4627624, 5678148, 6728772, 5681258, 6731670, 7782100, 6760560, 7828498, 8879370, 7836266, 8886626, 9937086, 8889770, 9949002, 11008180, 10107160],
+        "usedSize": [15030000, 16140748, 15204786, 16359802, 17514658, 16597932, 17770390, 18924458, 17993734, 19162378, 20322662, 19397306, 20549846, 21704214, 20759036, 21912360, 23064678, 22145026, 23316132, 24472028, 23531772, 24683252, 25836176, 24890684, 26052380, 27214278, 26416234],
+        "activeImages": [5, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9],
+        "collections": [1, 5, 10, 14, 18, 23, 27, 31, 36, 40, 44, 49, 53, 57, 62, 66, 70, 75, 79, 83, 88, 92, 96, 101, 105, 109, 114]
+      },
+      "db24bc3": {
+        "pssKiB": [42122, 61470, 61794, 62162, 62725, 62817, 62937, 63093, 63185, 63269, 63393, 63525, 63601, 63693, 63847, 63935, 64028, 64164, 64248, 64376, 64543, 64626, 64722, 64819, 64904, 65048, 65214],
+        "textBytes": [802934, 873822, 875996, 904182, 906486, 900232, 911252, 905124, 907320, 926900, 929322, 931784, 925856, 920040, 931078, 933680, 927656, 930346, 950492, 944946, 947834, 941696, 944326, 946996, 958420, 961148, 972736],
+        "usedSize": [14439573, 14542237, 14577627, 14638965, 14674229, 14701383, 14745683, 14770595, 14801847, 14851251, 14883433, 14915079, 14939423, 14965735, 15007365, 15041263, 15065447, 15098473, 15149979, 15177713, 15211961, 15235199, 15268485, 15301363, 15343507, 15377211, 15420095],
+        "activeImages": [5, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9],
+        "collections": [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 81, 85, 89, 93, 97, 101, 105]
+      }
+    }
+  },
+  "timingMethod": "Medians from tools/bench-browser.mjs paired. Times in ms, PSS in KiB. CPU time covers a complete iteration including two warm-up frames for animation. Capture is median seek plus screenshot duration measured together for the remaining twelve frames. Other machine load varied.",
+  "paired": {
+    "script": {
+      "runs": 50,
+      "413aee9": {
+        "load": 12.144,
+        "updates": 1.576,
+        "screenshot": 10.393,
+        "total": 24.573,
+        "cpuMs": 21.597,
+        "pss": 46513
+      },
+      "db24bc3": {
+        "load": 13.102,
+        "updates": 1.56,
+        "screenshot": 10.723,
+        "total": 25.599,
+        "cpuMs": 21.941,
+        "pss": 47717
+      }
+    },
+    "mixed": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 10.82,
+        "p90CaptureMs": 12.983,
+        "medianSeekMs": 1.42,
+        "medianScreenshotMs": 9.243,
+        "cpuMs": 172.353,
+        "pss": 80568.5
+      },
+      "db24bc3": {
+        "medianCaptureMs": 10.875,
+        "p90CaptureMs": 12.955,
+        "medianSeekMs": 1.389,
+        "medianScreenshotMs": 9.438,
+        "cpuMs": 173.348,
+        "pss": 80786
+      }
+    },
+    "paint": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 9.701,
+        "p90CaptureMs": 11.618,
+        "medianSeekMs": 1.29,
+        "medianScreenshotMs": 8.229,
+        "cpuMs": 157.667,
+        "pss": 75580
+      },
+      "db24bc3": {
+        "medianCaptureMs": 10.416,
+        "p90CaptureMs": 12.307,
+        "medianSeekMs": 1.416,
+        "medianScreenshotMs": 8.831,
+        "cpuMs": 162.349,
+        "pss": 75624
+      }
+    },
+    "cards": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 18.834,
+        "p90CaptureMs": 21.392,
+        "medianSeekMs": 1.673,
+        "medianScreenshotMs": 16.974,
+        "cpuMs": 291.012,
+        "pss": 98532.5
+      },
+      "db24bc3": {
+        "medianCaptureMs": 19.817,
+        "p90CaptureMs": 22.448,
+        "medianSeekMs": 1.76,
+        "medianScreenshotMs": 18.054,
+        "cpuMs": 304.421,
+        "pss": 98728
+      }
+    },
+    "sparse": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 9.606,
+        "p90CaptureMs": 14.913,
+        "medianSeekMs": 1.179,
+        "medianScreenshotMs": 8.441,
+        "cpuMs": 189.213,
+        "pss": 100631.5
+      },
+      "db24bc3": {
+        "medianCaptureMs": 9.535,
+        "p90CaptureMs": 13.448,
+        "medianSeekMs": 1.204,
+        "medianScreenshotMs": 8.36,
+        "cpuMs": 192.397,
+        "pss": 100878
+      }
+    }
+  },
+  "launchOrderReversed": {
+    "script": {
+      "runs": 50,
+      "413aee9": {
+        "load": 11.349,
+        "updates": 1.496,
+        "screenshot": 9.91,
+        "total": 22.943,
+        "cpuMs": 20.615,
+        "pss": 46384
+      },
+      "db24bc3": {
+        "load": 11.714,
+        "updates": 1.515,
+        "screenshot": 9.335,
+        "total": 22.732,
+        "cpuMs": 19.633,
+        "pss": 47485
+      }
+    },
+    "paint": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 10.226,
+        "p90CaptureMs": 11.877,
+        "medianSeekMs": 1.356,
+        "medianScreenshotMs": 8.74,
+        "cpuMs": 161.405,
+        "pss": 75375.5
+      },
+      "db24bc3": {
+        "medianCaptureMs": 10.289,
+        "p90CaptureMs": 12.787,
+        "medianSeekMs": 1.493,
+        "medianScreenshotMs": 8.841,
+        "cpuMs": 156.607,
+        "pss": 75573
+      }
+    },
+    "mixed": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 10.932,
+        "p90CaptureMs": 13.432,
+        "medianSeekMs": 1.441,
+        "medianScreenshotMs": 9.413,
+        "cpuMs": 179.178,
+        "pss": 80462
+      },
+      "db24bc3": {
+        "medianCaptureMs": 11.053,
+        "p90CaptureMs": 12.787,
+        "medianSeekMs": 1.473,
+        "medianScreenshotMs": 9.465,
+        "cpuMs": 173.0,
+        "pss": 80545
+      }
+    },
+    "cards": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 25.186,
+        "p90CaptureMs": 31.949,
+        "medianSeekMs": 2.362,
+        "medianScreenshotMs": 22.491,
+        "cpuMs": 362.028,
+        "pss": 98411
+      },
+      "db24bc3": {
+        "medianCaptureMs": 22.997,
+        "p90CaptureMs": 27.567,
+        "medianSeekMs": 2.105,
+        "medianScreenshotMs": 20.697,
+        "cpuMs": 344.147,
+        "pss": 98429
+      }
+    },
+    "sparse": {
+      "runs": 8,
+      "413aee9": {
+        "medianCaptureMs": 8.454,
+        "p90CaptureMs": 13.388,
+        "medianSeekMs": 1.186,
+        "medianScreenshotMs": 7.281,
+        "cpuMs": 181.83,
+        "pss": 100742
+      },
+      "db24bc3": {
+        "medianCaptureMs": 9.705,
+        "p90CaptureMs": 14.095,
+        "medianSeekMs": 1.218,
+        "medianScreenshotMs": 8.119,
+        "cpuMs": 193.085,
+        "pss": 100824
+      }
+    }
+  },
+  "webPlatformTests": {
+    "css": {
+      "files": 227,
+      "passed": 222,
+      "upstreamPassesRetained": 183,
+      "upstreamPassesLost": [],
+      "previouslyPassed": 220,
+      "changedAssertions": {
+        "/css/css-cascade/layer-cssom-order-reverse.html": [3, 4],
+        "/css/css-cascade/layer-counter-style-override.html": [1, 4]
+      },
+      "remaining": [
+        "/css/cssom/serialize-values.html",
+        "/css/cssom/stylesheet-same-origin.sub.html",
+        "/css/cssom/idlharness.html",
+        "/css/cssom/cssstyledeclaration-csstext.html",
+        "/css/css-cascade/scope-shadow.html"
+      ]
+    },
+    "fonts": {
+      "files": 127,
+      "passed": 118,
+      "upstreamPassesRetained": 115,
+      "upstreamPassesLost": [],
+      "previouslyPassed": 118,
+      "changedAssertions": {},
+      "remaining": [
+        "/css/css-fonts/animations/font-palette-interpolation.html",
+        "/css/css-fonts/generic-family-keywords-003.html",
+        "/css/css-fonts/test_font_feature_values_parsing.html",
+        "/css/css-fonts/parsing/font-style-computed.html",
+        "/css/css-fonts/parsing/font-palette-values-invalid.html",
+        "/css/css-fonts/parsing/font-face-src-tech.html",
+        "/css/css-fonts/animations/font-variation-settings-interpolation.html",
+        "/css/css-fonts/parsing/font-style-valid.html",
+        "/css/css-fonts/animations/font-size-adjust-interpolation.html"
+      ]
+    },
+    "counters": {
+      "files": 195,
+      "passed": 164,
+      "upstreamPassesRetained": 136,
+      "upstreamPassesLost": [],
+      "previouslyPassed": 164,
+      "changedAssertions": {},
+      "remaining": [
+        "/css/css-lists/inline-block-list.html",
+        "/css/css-lists/list-style-type-string-005b.html",
+        "/css/css-lists/foo-counter-reversed-009a.html",
+        "/css/css-lists/nested-marker-styling.html",
+        "/css/css-lists/content-property/marker-text-matches-square.html",
+        "/css/css-lists/content-property/marker-text-matches-disc.html",
+        "/css/css-lists/inline-block-list-marker.html",
+        "/css/css-lists/counter-reset-increment-set-display-contents.html",
+        "/css/css-lists/list-style-type-string-005a.html",
+        "/css/css-lists/list-style-type-decimal-vertical-rl.html",
+        "/css/css-lists/animations/list-style-image-interpolation.html",
+        "/css/css-lists/nested-marker-dynamic.html",
+        "/css/css-lists/inline-list.html",
+        "/css/css-lists/li-value-reversed-007b.html",
+        "/css/css-lists/counter-reset-increment-overflow-underflow.html",
+        "/css/css-lists/list-style-type-decimal-vertical-lr.html",
+        "/css/css-lists/list-marker-symbol-bidi.html",
+        "/css/css-counter-styles/counter-style-at-rule/speak-as-syntax.html",
+        "/css/css-lists/li-value-reversed-009b.html",
+        "/css/css-lists/inline-list-with-table-child.html",
+        "/css/css-lists/li-value-reversed-007a.html",
+        "/css/css-lists/foo-counter-reversed-007b.html",
+        "/css/css-lists/li-value-reversed-009a.html",
+        "/css/css-lists/inline-list-marker.html",
+        "/css/css-lists/list-style-type-string-006.html",
+        "/css/css-lists/content-property/marker-text-matches-circle.html",
+        "/css/css-lists/foo-counter-reversed-009b.html",
+        "/css/css-lists/foo-counter-reversed-007a.html",
+        "/css/css-lists/nested-marker.html",
+        "/css/css-lists/list-item-definition.html",
+        "/css/css-lists/marker-counter.html"
+      ]
+    },
+    "motion": {
+      "files": 124,
+      "passed": 122,
+      "upstreamPassesRetained": 116,
+      "upstreamPassesLost": [],
+      "remaining": [
+        "/web-animations/idlharness.window.html",
+        "/css/css-transforms/parsing/transform-valid.html"
+      ]
+    }
+  },
+  "localChecks": {
+    "featuresPerHost": 92,
+    "playwright": 195,
+    "layoutSuites": 26,
+    "jsResults": 261,
+    "retainedFrames": 90
+  },
+  "installedBytes": {
+    "nativeAndPackedAssets": 9775936,
+    "additionalLinkedLibraries": 72473480
+  }
+}

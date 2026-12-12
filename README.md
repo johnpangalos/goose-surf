@@ -28,6 +28,11 @@ after capture.
 
 ![Browser process tree memory in MiB. Goose Surf 44.0, Chromium 185.8, Kitesurf 579.5.](docs/charts/page-memory.svg)
 
+On a longer test, the page replaced 1,040 background images without
+reloading. The browser used **63.2 MiB** at the end, compared with
+264.8 MiB for Chromium. See the [memory samples](ROADMAP.md#replacing-images-without-reloading)
+and the tradeoff on smaller pages.
+
 ### Seek and capture an animation in 10.8 ms
 
 We paused 48 rotating, fading boxes and set their playheads before each
@@ -101,9 +106,9 @@ exercise both clients, including form submission, screenshots and PDF output.
 Goose Surf is an independent browser inspired by
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf).
 GooseW compiles the browser through C to two native executables.
-The [compact build](ROADMAP.md#incremental-rendering-and-collection) with
-packed assets occupies **9.31 MiB**. Including shared libraries on the
-benchmark machine brings that to 78.43 MiB.
+The [compact build](ROADMAP.md#replacing-images-without-reloading) with
+packed assets occupies **9.32 MiB**. Including shared libraries on the
+benchmark machine brings that to 78.44 MiB.
 
 - **Host.** [`ks-serve`](src/ks_host.goose) accepts CDP over WebSockets.
   Its JavaScript modules manage tabs, frames, cookies and network requests.
