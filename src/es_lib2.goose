@@ -1096,7 +1096,10 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
         if c == 34 {
             p.pos += 1;
             if p.s < 0 && out.len > 128 && !es.gc_host { return wire_string(es, out[..]), true; }
-            if es.gc_host {
+            // Short protocol values and decoded JS strings live in the
+            // object graph. Native consumers that keep a value trace it
+            // or intern it before the end of the command.
+            if es.gc_host || es.gc_floor > 0 {
                 let start = es.units.len;
                 es.units.append(out[..]);
                 return js_tail(es, start), true;

@@ -193,6 +193,7 @@ struct FnCtx {
 }
 
 root struct Cs {
+    has_template_site: bool = false,
     hidden: Target[>..] = [],
     jstack: i64[>..] = [],
     scopes: Scope[>..] = [],
@@ -755,6 +756,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
                 emit1(c, OP_STR, p.nodes[q].b);
                 emit(c, OP_ARRAY_PUSH);
             }
+            c.has_template_site = true;
             emit(c, OP_TEMPLATE_OBJ);
             for i in t.d { compile_expr(c, p, es, p.lists[t.c + i]); }
             emit1(c, OP_CALL, t.d + 1);

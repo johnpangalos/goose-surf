@@ -51,7 +51,34 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         es.syntax_error = es.exc.r;
         return -1;
     }
+    if !async_top && !c.has_template_site { es.scripts[es.scripts.len - 1].entry = t; }
     return t;
+}
+
+// Automation installs the same setup scripts in every child document.
+// Reuse only code already retained by the VM. ScriptMark disappears with
+// its bytecode, so a lookup cannot resurrect a collected program. Each
+// execution creates a fresh closure bound to the calling world.
+fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
+    if es.hosted && end == es.src.len {
+        var i = es.scripts.len;
+        let lo = max(0, i - 32);
+        while i > lo {
+            i -= 1;
+            let unit = es.scripts[i];
+            if unit.entry < 0 { continue; }
+            let file = es.srcs[unit.files];
+            if file.end - file.start != end - start || file.line != es.src_line { continue; }
+            if es.src[file.start..file.end] != es.src[start..end] { continue; }
+            let url = source_url(es, start, end);
+            if file.url != url && (file.url < 0 || url < 0 || !str_eq(es, file.url, url)) { continue; }
+            es.src.resize(start);
+            es.src_url = -1;
+            es.src_line = 1;
+            return unit.entry;
+        }
+    }
+    return compile_source(es, start, end, false);
 }
 
 // Parse + compile source as a module. Returns the template of its function
@@ -112,10 +139,10 @@ fn compile_global(es: Es&, start: i64, end: i64) -> i64, i64 {
 }
 fn compile_global_in(es: Es&, start: i64, end: i64, world: i64) -> i64, i64 {
     es.compile_world = world;
-    let t = compile_source(es, start, end, false);
+    let t = compile_repeated(es, start, end);
     es.compile_world = 0;
     if t < 0 { return -1, world; }
-    let f = make_closure(es, t, -1);
+    let f = closure_in_world(es, t, -1, world);
     es.objs[f].ctor = false;
     return f, world;
 }

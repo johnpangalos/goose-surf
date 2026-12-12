@@ -2849,9 +2849,7 @@ fn style_update(es: Es&) {
             if c.doc == es.doc && !c.used && c.img >= 0 {
                 // Only completed raster loads can be recycled. Pending
                 // imageGot callbacks still own their original indices.
-                css_forget_image(es, i);
-                es.cssi[i] = CssImg { url: -1, doc: -1, how: 4 };
-                es.css_free.push(i);
+                css_release_image(es, i);
             }
         }
     }

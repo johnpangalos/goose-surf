@@ -217,8 +217,23 @@ fn gc_realm(es: Es&, r: Realm) {
     gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.hover);
     gc_mark(es, es.realms[r.parent].global);
 }
-fn gc_prototypes(es: Es&) {
-    for pin in es.gc_proto { if es.realms[pin.realm].marked { gc_mark(es, pin.obj); } }
+// A global lexical binding or cached CDP function is reachable through
+// its realm. It cannot by itself keep a detached frame alive.
+fn gc_realm_roots(es: Es&) {
+    for i in es.envs.len {
+        let key = es.envs[i].global_key;
+        if key >= 0 && es.realms[key >> 40].marked { gc_scope(es, i); }
+    }
+    // An image can keep a decoded buffer or a parsed SVG alive, but
+    // CSS resources of an unreachable document are not roots.
+    for c in es.cssi {
+        if c.doc < 0 { continue; }
+        let r = es.doc_realm.get(c.doc);
+        if r { if !es.realms[r].marked { continue; } }
+        if c.img >= 0 { gc_mark(es, es.imgs[c.img].owner); }
+        gc_node(es, c.node);
+    }
+    for pin in es.gc_owned { if es.realms[pin.realm].marked { gc_mark(es, pin.obj); } }
 }
 // A suspended frame is owned by a generator, a pending promise reaction
 // or a queued job. Its ID is an index in susp, never a JS object number.
@@ -265,7 +280,7 @@ fn gc_roots(es: Es&) {
             gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && es.objs[i].a == 718)) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
-    for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
+    for site in es.gc_templates { gc_mark(es, site.obj); }
     // Wasm tables, globals and stack slots use indices into the host
     // value pool. Keep the pool and wrappers stable for the page lifetime
     // while allowing unrelated JavaScript garbage to be collected.
@@ -291,12 +306,9 @@ fn gc_roots(es: Es&) {
         es.realms[i].marked = !r.retired || es.shown == i;
         if es.realms[i].marked { gc_realm(es, r); }
     }
-    gc_prototypes(es);
+    gc_realm_roots(es);
     gc_mark(es, es.global); gc_mark(es, es.basics);
     gc_val(es, es.exc);
-    for i in es.envs.len {
-        if es.envs[i].global_key >= 0 { gc_scope(es, i); }
-    }
     for i in es.consts.len { gc_val(es, es.consts[i]); }
     for i in es.handles.len {
         gc_val(es, es.handles[i]);
@@ -413,11 +425,6 @@ fn gc_trace(es: Es&) {
             gc_node(es, i);
         }
     }
-    // CSS holds image IDs independently of the document's URL cache.
-    for c in es.cssi {
-        if c.img >= 0 { gc_mark(es, es.imgs[c.img].owner); }
-        gc_node(es, c.node);
-    }
     gc_node(es, es.focus); gc_node(es, es.hover);
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
@@ -440,7 +447,7 @@ fn gc_trace(es: Es&) {
                 changed = true;
             }
         }
-        if changed { gc_prototypes(es); }
+        if changed { gc_realm_roots(es); }
         for i in es.w_mems.len {
             let m = es.w_mems[i];
             if m.owner < 0 || m.buf < 0 || es.gc_live[m.owner] == es.gc_live[m.buf] { continue; }
@@ -450,19 +457,42 @@ fn gc_trace(es: Es&) {
         if changed { gc_drain(es); }
     }
     var at: i64 = 0;
-    for i in es.gc_proto.len {
-        let pin = es.gc_proto[i];
-        if es.realms[pin.realm].marked { es.gc_proto[at] = pin; at += 1; }
+    for i in es.gc_owned.len {
+        let pin = es.gc_owned[i];
+        if es.realms[pin.realm].marked { es.gc_owned[at] = pin; at += 1; }
+        else if pin.cdp { es.fn_cache.remove(pin.key); }
         else { es.protos.remove(pin.key); }
     }
-    es.gc_proto.resize(at);
-    for i in es.realms.len {
-        if !es.realms[i].marked {
-            es.realms[i].global = -1;
-            es.realms[i].hooks = -1;
-            es.realms[i].alone = -1;
-        }
+    es.gc_owned.resize(at);
+    for i in es.cssi.len {
+        let doc = es.cssi[i].doc;
+        if doc < 0 { continue; }
+        let owner = es.doc_realm.get(doc);
+        if owner { if !es.realms[owner].marked { css_release_image(es, i); } }
     }
+    for i in es.web_fonts.len {
+        if !es.realms[es.web_fonts[i].realm].marked { es.web_fonts[i].live = false; }
+    }
+    for i in 1..es.realms.len {
+        let r = es.realms[i];
+        if r.marked || r.global < 0 { continue; }
+        if slot_realm(es, r.slot) == i { es.place_realm.remove(r.slot); }
+        es.targets.remove(i);
+        if r.doc >= 0 {
+            es.css_img_seen.clear();
+            es.css_decode_bytes.remove(r.doc);
+            es.doc_realm.remove(r.doc);
+        }
+        es.realms[i] = Realm { retired: true, slot: -1, gone: true };
+        es.free_realms.push(i);
+    }
+    // Preserve creation order for the per-document settlement hooks.
+    var alive: i64 = 0;
+    for i in es.slots.len {
+        let slot = es.slots[i];
+        if slot_realm(es, slot) >= 0 { es.slots[alive] = slot; alive += 1; }
+    }
+    es.slots.resize(alive);
 }
 // Retain the entire tree for any reachable wrapper, including a detached
 // child whose parent or siblings carry listeners. Backend IDs stay stable.
@@ -523,7 +553,10 @@ fn gc_drain(es: Es&) {
             }
         }
         else if o.cls == OC_GENERATOR { gc_suspended(es, o.a); }
-        else if gc_reply(o) { es.gc_await[o.b] = 0; }
+        else if gc_reply(o) {
+            es.gc_await[o.b] = 0;
+            gc_mark(es, es.realms[es.awaits[o.b].world >> 1].global);
+        }
         else if gc_callback(o) {
             // pv above contains the value/thrower or the paired callback.
             // Element indexes and already-called flags are not object IDs.
@@ -565,7 +598,10 @@ fn gc_scopes(es: Es&) {
     var n: i64 = 0;
     var at: i64 = 0;
     for i in es.envs.len {
-        if es.gc_env[i] < 0 { continue; }
+        if es.gc_env[i] < 0 {
+            if es.envs[i].global_key >= 0 { es.global_lex.remove(es.envs[i].global_key); }
+            continue;
+        }
         var e = es.envs[i];
         es.gc_env[i] = n;
         if e.parent >= 0 { e.parent = es.gc_env[e.parent]; }
@@ -857,6 +893,15 @@ fn gc_scripts(es: Es&) {
     while n > 0 && es.scripts[n - 1].tmpl >= limit { n -= 1; }
     if n == es.scripts.len { return; }
     let cut = es.scripts[n];
+    // A later script may occupy the same program counters. Its tagged
+    // literals must get new arrays, even if a previous array survives.
+    var keep: i64 = 0;
+    for i in es.gc_templates.len {
+        let site = es.gc_templates[i];
+        if site.pc >= cut.code { es.host_obj_cache.remove(site.pc + 7000000000000); }
+        else { es.gc_templates[keep] = site; keep += 1; }
+    }
+    es.gc_templates.resize(keep);
     es.scripts.resize(n);
     es.tmpls.resize(cut.tmpl);
     es.code.resize(cut.code);
@@ -873,7 +918,7 @@ fn gc_dom(es: Es&) {
     for i in es.nodes.len {
         if es.gc_nodes[i] { continue; }
         let d = es.nodes[i];
-        if d.kind != NK_ELEMENT && d.kind != NK_TEXT { continue; }
+        if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
         if d.style >= 0 || d.box >= 0 || d.shadow >= 0 || d.content >= 0 ||
             es.css_slot.contains(i) || es.anim_slot.contains(i) || es.css_over.contains(i) { continue; }
         var a = d.attr;

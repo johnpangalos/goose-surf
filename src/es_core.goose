@@ -188,7 +188,8 @@ struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 // URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
 // A script and its nested functions form one unit. Instructions and constants
 // can refer to each other within the unit by absolute indices.
-struct ScriptMark { tmpl: i64, code: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64 }
+struct ScriptMark { tmpl: i64, code: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
+struct TemplateSite { pc: i64, obj: i64 }
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
     world: i64 = 0,   // inherited from the executing closure
@@ -289,7 +290,7 @@ struct Hs {
     script: i64 = -1,             // a script ended: it runs before the rest
 }
 
-struct ProtoRoot { realm: i64, key: i64, obj: i64 }
+struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
 // One document of a process, with its own global object.
 struct Realm {
@@ -526,8 +527,8 @@ root struct Es {
     gc_host: bool = false,
     gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
-    gc_proto: ProtoRoot[>..] = [],
-    gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
+    gc_owned: RealmRoot[>..] = [],
+    gc_templates: TemplateSite[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],
     accessors: Accessor[>..] = [],
@@ -573,7 +574,11 @@ root struct Es {
     realms: Realm[>..] = [],
     realm: i64 = 0,           // the realm that the host is dealing with
     shown: i64 = 0,           // the realm whose document's state is in `doc`, `vw` and so on
-    slots: i64[>..] = [],     // realm in each place for a document; the main frame's is the first
+    // Place numbers cross the host boundary. Never recycle them, even
+    // when an unreachable document releases its internal realm index.
+    next_place: i64 = 1, slots: i64[>..] = [],
+    place_realm: dictionary<i64, i64> = dictionary<i64, i64> {},
+    free_realms: i64[>..] = [],
     out_slot: i64 = 0,        // the place that the last line of output was about
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
@@ -717,7 +722,7 @@ root struct Es {
     handles: Val[>..] = [],     // remote objects
     handle_group: i64[>..] = [],
     awaits: Await[>..] = [],
-    cdp_scripts: dictionary<i64, i64> = dictionary<i64, i64> {}, // pending template -> world
+    cdp_scripts: dictionary<i64, i64> = dictionary<i64, i64> {}, // pending template -> execution context and world parity
     fn_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
@@ -1795,6 +1800,38 @@ fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
 
 fn pkey(obj: i64, key: i64) -> u64 {
     return ((obj as! u64) << 32) ^ ((key as! u64) & 0xFFFFFFFF);
+}
+// Keep short names as atoms. Large URLs belong to the image record,
+// so eviction can release the text. Negative keys index hash chains.
+// Both document and full text must match, even on a hash collision.
+fn css_image_key(es: const Es&, doc: i64, id: i64) -> i64 {
+    let s = es.strs[id];
+    if s.len < 512 { return (doc << 32) | id; }
+    return -1 - ((str_hash_units(es.units[s.start..s.start+s.len]) >> 1) as! i64);
+}
+fn css_release_image(es: Es&, i: i64) {
+    let c = es.cssi[i];
+    es.cssi[i] = CssImg { url: -1, doc: -1, how: 4 };
+    es.css_free.push(i);
+    let key = css_image_key(es, c.doc, c.url);
+    var at: i64 = -1;
+    let head = es.css_imgs.get(key);
+    if head { at = head; }
+    if at == i {
+        es.css_imgs.remove(key);
+        if c.next >= 0 { es.css_imgs.insert(key, c.next); }
+        return;
+    }
+    while at >= 0 {
+        if es.cssi[at].next == i { es.cssi[at].next = c.next; return; }
+        at = es.cssi[at].next;
+    }
+}
+fn slot_realm(es: const Es&, slot: i64) -> i64 {
+    if slot == 0 { return 0; }
+    let hit = es.place_realm.get(slot);
+    if hit { return hit; }
+    return -1;
 }
 // The realm of a node: its document's, or that of who is asking.
 fn node_realm(es: const Es&, n: i64) -> i64 {

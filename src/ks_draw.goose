@@ -235,28 +235,6 @@ fn place_at(es: Es&, m: i64, end: i64, fs: f64, fw: f64, fh: f64) -> f64, f64 {
 }
 
 // ------------------------------------------------------------------ images
-// Keep short names as atoms. Large URLs belong to the image record,
-// so eviction can release the text. Negative keys index hash chains.
-// Both document and full text must match, even on a hash collision.
-fn css_image_key(es: const Es&, doc: i64, id: i64) -> i64 {
-    let s = es.strs[id];
-    if s.len < 512 { return (doc << 32) | id; }
-    return -1 - ((str_hash_units(es.units[s.start..s.start+s.len]) >> 1) as! i64);
-}
-fn css_forget_image(es: Es&, i: i64) {
-    let c = es.cssi[i];
-    let key = css_image_key(es, c.doc, c.url);
-    var at = dict_or(es.css_imgs, key, -1);
-    if at == i {
-        es.css_imgs.remove(key);
-        if c.next >= 0 { es.css_imgs.insert(key, c.next); }
-        return;
-    }
-    while at >= 0 {
-        if es.cssi[at].next == i { es.cssi[at].next = c.next; return; }
-        at = es.cssi[at].next;
-    }
-}
 // The image a url() stands for, given what is between its brackets.
 fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     var id: i64 = -1;

@@ -923,6 +923,19 @@ T.compiledScripts = async ({page, context}) => {
   });
   assert.equal(result.value, true);
   assert.equal(await page.evaluate(() => typeof globalThis.isolatedValue), 'undefined');
+  // The same source can run in two worlds. Each closure must still see
+  // its own global object, even when called after another compilation.
+  const source = '(() => globalThis.isolatedValue ?? 42)()';
+  const read = async (expression,contextId) => (await client.send('Runtime.evaluate',
+    {expression,contextId,returnByValue:true})).result.value;
+  assert.equal(await read(source,executionContextId),15);
+  assert.equal(await read(source),42);
+  // The same tagged literal must return its original array on another
+  // call. A different program using that bytecode position must get a new one.
+  const site = '(() => { const tag = a => a, f = () => tag`red`; const a = f(); const ok = a === f() && a !== window.lastSite; window.lastSite = a; return ok && a[0]; })()';
+  assert.equal(await read(site),'red');
+  await client.send('HeapProfiler.collectGarbage');
+  assert.equal(await read(site.replace('red','tan')),'tan');
   const disabled = await compile('1');
   await client.send('Runtime.disable');
   await client.send('Runtime.enable');
@@ -2317,7 +2330,8 @@ T.detachedFrames = async ({page,context}) => {
       const frame = document.createElement('iframe');
       frame.onload = () => resolve(frame);
       frame.srcdoc = `<title>${title}</title><p>${title}</p><script>
-        window.sample = () => document.title;
+        const original = document.title;
+        window.sample = () => original;
       </script>`;
       document.body.append(frame);
     });
@@ -2336,20 +2350,30 @@ T.detachedFrames = async ({page,context}) => {
   const targetId = c && (await c.send('Target.getTargetInfo')).targetInfo.targetId;
   const samples = [];
   for (let i=0;i<12;i++) {
-    await page.evaluate(() => Promise.all(Array.from({length:3}, () => new Promise(resolve => {
+    const labels = await page.evaluate(() => Promise.all(Array.from({length:3}, () => new Promise(resolve => {
       const frame = document.createElement('iframe');
-      frame.onload = () => { frame.remove(); resolve(); };
-      frame.srcdoc = '<title>other</title>';
+      frame.onload = () => {
+        const sample = frame.contentWindow.sample?.();
+        frame.remove();
+        resolve(sample);
+      };
+      frame.srcdoc = '<title>other</title><script>const original = document.title; window.sample = () => original;</script>';
       document.body.append(frame);
     }))));
+    assert.deepEqual(labels, ['other','other','other']);
     if (c && (i === 1 || i === 11)) {
       await c.send('Kitesurf.boaForceCollect', {targetId});
-      samples.push((await c.send('Kitesurf.getMemoryStats', {targetId})).usedSize);
+      samples.push(await c.send('Kitesurf.getMemoryStats', {targetId}));
     }
   }
   if (c) {
     await c.detach();
-    assert(samples[1] - samples[0] < 1024*1024, 'heap after 6 and 36 removals ' + samples);
+    const [warm,end] = samples;
+    assert(end.usedSize - warm.usedSize < 1024*1024, JSON.stringify(samples));
+    // Six simultaneous documents would fit into this allowance twice.
+    // The test creates another 30 between samples.
+    assert(end.realmSlots <= warm.realmSlots + 12 && end.liveRealms <= warm.liveRealms + 3, JSON.stringify(samples));
+    assert(end.domNodes <= warm.domNodes + 24, JSON.stringify(samples));
   }
   assert.deepEqual(await page.evaluate(() => {
     const [node,fn,win] = window.held;

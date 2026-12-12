@@ -2413,7 +2413,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     es.objs[raw.r].pv = Val { k: 2, r: 0, n: 0.0 };
                     es.objs[cooked.r].extensible = false;
                     es.objs[cooked.r].pv = Val { k: 2, r: 0, n: 0.0 };
-                    es.gc_pins.push(cooked.r);
+                    es.gc_templates.push(TemplateSite { pc: site, obj: cooked.r });
                     es.host_obj_cache.insert(site + 7000000000000, cooked.r);
                 }
             },

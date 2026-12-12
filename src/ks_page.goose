@@ -108,7 +108,7 @@ recursive fn hook2(es: Es&, name: const u8[:], a: Val, b: Val) -> Val, bool { re
 recursive fn hook_call(es: Es&, f: Val, a: Val, b: Val) -> Val, bool {
     if !is_callable(es, f) { return v_undef(), true; }
     let r, ok = call2(es, f, v_undef(), a, b);
-    text_escape(es, r);
+    // Callers consume the return value before leaving the command.
     if !ok { let e = es.exc; page_error(es, e); return v_undef(), false; }
     return r, true;
 }
@@ -699,7 +699,7 @@ recursive fn call_arg(es: Es&, a: Val) -> Val, bool {
     if param_str(es, a, "objectId") >= 0 { let v, ok = handle_of(es, a); return v, ok; }
     return param(es, a, "value"), true;
 }
-fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> i64 {
+fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:], unique: bool) -> i64 {
     let start = es.src.len;
     es.src.append(pre);
     let su = es.strs[sid];
@@ -708,17 +708,17 @@ fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> i64 {
     let end = es.src.len;
     es.src_line = 1;
     es.compile_world = es.world;
-    let t = compile_source(es, start, end, false);
+    let t = if unique { compile_source(es, start, end, false) } else { compile_repeated(es, start, end) };
     es.compile_world = 0;
     return t;
 }
 recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
-    let t = compile_str(es, sid, pre, post);
+    let t = compile_str(es, sid, pre, post, false);
     if t < 0 { return v_undef(), false; }
     return run_template(es, t);
 }
 recursive fn run_template(es: Es&, t: i64) -> Val, bool {
-    let f = make_closure(es, t, -1);
+    let f = closure_in_world(es, t, -1, es.world);
     es.objs[f].ctor = false;
     return call0(es, v_obj(f), v_obj(realm_this(es, es.world)));
 }
@@ -744,7 +744,7 @@ recursive fn cdp_compile_script(es: Es&, id: i64, p: Val) {
     }
     es.world = world_of(es, p, "executionContextId");
     es.src_url = url;
-    let t = compile_str(es, src, "", "");
+    let t = compile_str(es, src, "", "", true);
     if t < 0 {
         let e = es.exc;
         reply_open(es, id);
@@ -755,7 +755,7 @@ recursive fn cdp_compile_script(es: Es&, id: i64, p: Val) {
     if !param_true(es, p, "persistScript") { reply_empty(es, id); return; }
     // A template has no captured environment. Only create a closure at run time.
     es.scripts.clear(); // externally visible script IDs must stay unique
-    es.cdp_scripts.insert(t, es.world);
+    es.cdp_scripts.insert(t, realm_ctx(es) * 2 + (es.world & 1));
     reply_open(es, id);
     out(es, "{\"scriptId\":\""); out_int(es, t); out(es, "\"}");
     reply_close(es);
@@ -766,7 +766,7 @@ recursive fn cdp_run_script(es: Es&, id: i64, p: Val) {
     var t: i64 = -1;
     if key >= 0 { t = str_index(es, key); }
     es.world = world_of(es, p, "executionContextId");
-    if t < 0 || dict_or(es.cdp_scripts, t, -1) != es.world {
+    if t < 0 || dict_or(es.cdp_scripts, t, -1) != realm_ctx(es) * 2 + (es.world & 1) {
         reply_error(es, id, "No script with given id"); return;
     }
     es.cdp_scripts.remove(t);
@@ -813,7 +813,7 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
         if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
         if !is_callable(es, v) { reply_error(es, id, "Given expression does not evaluate to a function"); return; }
         f = v;
-        es.gc_pins.push(v.r);
+        es.gc_owned.push(RealmRoot { realm: es.world >> 1, key: key, obj: v.r, cdp: true });
         es.fn_cache.insert(key, v.r);
     }
     let args = param(es, p, "arguments");

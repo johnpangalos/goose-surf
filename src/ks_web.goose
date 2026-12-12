@@ -465,29 +465,42 @@ fn world_init(es: Es&, r: i64) {
     }
     es.realms[r].alone = w;
 }
-// A place for a frame's documents, with none in it yet: the number of the place.
+fn allocate_realm(es: Es&) -> i64 {
+    if es.free_realms.len > 0 {
+        let r = es.free_realms[es.free_realms.len - 1];
+        es.free_realms.pop();
+        return r;
+    }
+    let r = es.realms.len;
+    es.realms.push(Realm {});
+    return r;
+}
+// A place for a frame's documents, with none in it yet.
 fn place_new(es: Es&) -> i64 {
-    let slot = es.slots.len;
-    es.slots.push(es.realms.len);
+    let slot = es.next_place;
+    es.next_place += 1;
+    let r = allocate_realm(es);
+    es.slots.push(slot);
+    es.place_realm.insert(slot, r);
     let g = obj_new(es, P_OBJECT, OC_PLAIN);
     let parent = realm_now(es);
-    es.realms.push(Realm { global: g, slot: slot, parent: parent, gone: true, ctx: 0 });
+    es.realms[r] = Realm { global: g, slot: slot, parent: parent, gone: true, ctx: 0 };
     return slot;
 }
 // A new empty document in a place, replacing what is there but keeping its
 // global object. Returns the realm.
 recursive fn realm_new(es: Es&, slot: i64) -> i64 {
-    let r = es.realms.len;
-    let was = es.slots[slot];
+    let was = slot_realm(es, slot);
+    let r = if es.realms[was].doc < 0 { was } else { allocate_realm(es) };
     let g = es.realms[was].global;
     let parent = es.realms[was].parent;
     realm_end(es, was);
     wipe_object(es, g);
-    es.slots[slot] = r;
+    es.place_realm.insert(slot, r);
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
     let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
     let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
-    es.realms.push(Realm { global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark });
+    es.realms[r] = Realm { global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
     es.doc_realm.insert(d, r);
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);
@@ -507,6 +520,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
 }
 recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1507 { // realm(place, width, height): hooks of a new empty document there
+        if slot_realm(es, a0.n as! i64) < 0 { return v_undef(), true; }
         let r = realm_new(es, a0.n as! i64);
         es.realms[r].vw = a1.n;
         es.realms[r].vh = a2.n;
@@ -516,7 +530,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
         let slot = place_new(es);
         let l = array_new(es);
         el_push(es, l, v_int(slot));
-        el_push(es, l, v_obj(es.realms[es.slots[slot]].global));
+        el_push(es, l, v_obj(es.realms[slot_realm(es, slot)].global));
         return v_obj(l), true;
     }
     if id == 1514 { // embedder(): [hooks of the document around this one, this one's place]
@@ -531,7 +545,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
         var i = es.fp - 1;
         while i >= 0 {
             let t = es.frames[i].tmpl;
-            if !is_prelude(es, t) { return v_obj(realm_global(es, es.tmpls[t].world)), true; }
+            if !is_prelude(es, t) { return v_obj(realm_global(es, es.frames[i].world)), true; }
             i -= 1;
         }
         return v_obj(es.realms[realm_now(es)].global), true;
@@ -547,7 +561,9 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
     if id == 1510 { wipe_object(es, a0.r); return v_undef(), true; }
     if id == 1511 { // realmGone(place)
         let slot = a0.n as! i64;
-        realm_end(es, es.slots[slot]);
+        let r = slot_realm(es, slot);
+        if r < 0 { return v_undef(), true; }
+        realm_end(es, r);
         // A remote navigation still needs the window. Only removal
         // retires the slot, including its initial empty document.
         if a1.k == VK_BOOL && a1.r != 0 {
@@ -740,6 +756,11 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
         1429, 1438, 1453, 1576, 1578 => { return; }, // connected, isNode, metrics, zoom, walkNext
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
+        1400, 1510, 1564 => { return; }, // wrappers and traced prototypes
+        1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1440, 1443 => { return; }, // synchronous post, traced hooks
+        1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
+        1579, 1582, 1587, 1588 => { return; }, // append and prelude setup
         1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
@@ -748,9 +769,12 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     let first = if (id >= 1402 && id <= 1422) || id == 1424 || id == 1425 || id == 1427 { 1 } else { 0 };
     for i in first..argc {
         let v = es.stack[ab+i];
-        // The collector traces style attributes and their parsed values.
+        if v.k == VK_OBJ && es.objs[v.r].cls == OC_NODE { continue; }
+        // The collector traces inline styles, their parsed values and
+        // the frame URL. Newly generated URL strings can die with the node.
         if id == 1415 && i >= 2 && v.k == VK_STR && es.stack[ab+1].k == VK_STR &&
-            str_eq_ascii(es, es.stack[ab+1].r, "style") { continue; }
+            (str_eq_ascii(es, es.stack[ab+1].r, "style") ||
+            (is_el(es, node_of(es, es.stack[ab]), A_IFRAME) && str_eq_ascii(es, es.stack[ab+1].r, "src"))) { continue; }
         text_escape(es, v);
     }
 }
@@ -1156,7 +1180,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var key: i64 = 0;
         if a0.k == VK_STR { key = intern(es, a0.r); } else { key = a0.n as! i64; }
         key += realm_now(es) << 40;
-        es.gc_proto.push(ProtoRoot { realm: realm_now(es), key: key, obj: a1.r });
+        es.gc_owned.push(RealmRoot { realm: realm_now(es), key: key, obj: a1.r });
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }
         return v_undef(), true;
     }

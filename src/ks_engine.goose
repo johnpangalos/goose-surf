@@ -32,7 +32,7 @@ recursive fn settle(es: Es&) {
     run_microtasks(es);
     report_rejections(es);
     for i in es.slots.len {
-        let r = es.slots[i];
+        let r = slot_realm(es, es.slots[i]);
         if es.realms[r].gone { continue; }
         es.realm = r;
         hook0(es, "settled");
@@ -100,8 +100,8 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
 // line names.
 recursive fn enter(es: Es&, msg: Val) {
     let slot = param_num(es, msg, "place", 0.0) as! i64;
-    if slot <= 0 || slot >= es.slots.len { return; }
-    let was = es.slots[slot];
+    let was = slot_realm(es, slot);
+    if was <= 0 { return; }
     let keep = param_true(es, msg, "keep") && !es.realms[was].gone;
     if !keep {
         if !es.realms[was].gone { hook0(es, "leave"); }
@@ -148,6 +148,8 @@ fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
         for image in es.cssi { if image.how != 4 { active += 1; } }
         reply_open(es, id);
         out(es, "{\"domNodes\":"); out_int(es, count);
+        out(es, ",\"realmSlots\":"); out_int(es, es.realms.len);
+        out(es, ",\"liveRealms\":"); out_int(es, es.realms.len - es.free_realms.len);
         out(es, ",\"collections\":"); out_int(es, es.collections);
         out(es, ",\"textBytes\":"); out_int(es, text);
         out(es, ",\"bufferBytes\":"); out_int(es, buffers);
@@ -177,8 +179,9 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     if t < 0 { return; }
     // the document it is for
     let slot = param_num(es, msg, "place", 0.0) as! i64;
-    if slot < 0 || slot >= es.slots.len { return; }
-    es.realm = es.slots[slot];
+    let realm = slot_realm(es, slot);
+    if realm < 0 { return; }
+    es.realm = realm;
     es.world = es.realm * 2;
     if es.realms[es.realm].retired { return; }
     if !es.realms[es.realm].gone {

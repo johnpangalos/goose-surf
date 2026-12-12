@@ -52,8 +52,8 @@ fn backend_id(es: Es&, n: i64) -> i64 {
 }
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
     // The parser expects comments (including processing instructions)
-    // at the tail. Only elements and text may take recycled slots.
-    if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT) {
+    // at the tail. Never put them into recycled slots.
+    if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT || kind == NK_DOCUMENT || kind == NK_DOCTYPE) {
         let n = es.free_node;
         es.free_node = es.nodes[n].next;
         es.nodes[n] = DNode { kind: kind, name: name };
