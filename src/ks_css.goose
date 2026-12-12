@@ -632,6 +632,19 @@ fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
     for i in lo..hi { es.units.push(es.units[i]); }
     return str_from_tail(es, u0);
 }
+// Desktop viewport with no cutout or overlaid keyboard. The inspector
+// and env() substitution read from this same list.
+const CSS_ENV_NAMES: const u8[:][15] = [
+    "safe-area-inset-top", "safe-area-inset-left", "safe-area-inset-bottom", "safe-area-inset-right",
+    "safe-area-max-inset-top", "safe-area-max-inset-left", "safe-area-max-inset-bottom", "safe-area-max-inset-right",
+    "keyboard-inset-top", "keyboard-inset-left", "keyboard-inset-bottom", "keyboard-inset-right",
+    "keyboard-inset-width", "keyboard-inset-height", "preferred-text-scale"
+];
+fn css_env_value(es: Es&, i: i64) -> i64 {
+    if i == 14 { return css_ascii(es, "1"); }
+    return css_ascii(es, "0px");
+}
+
 fn css_has_var(es: const Es&, lo: i64, hi: i64) -> bool { return var_next(es, lo, hi) >= 0; }
 // Where the next var(, attr( or env( is, or -1.
 fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
@@ -4243,7 +4256,12 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         else if is_env {
             let end = css_scan(es, open, close, ',', -1, -1);
             name = sp_ident(es, sp, false);
-            if name >= 0 && (str_eq_ascii(es, name, "safe-area-inset-top") || str_eq_ascii(es, name, "safe-area-inset-right") || str_eq_ascii(es, name, "safe-area-inset-bottom") || str_eq_ascii(es, name, "safe-area-inset-left")) { val = css_ascii(es, "0px"); }
+            sp_ws(es, sp);
+            if name >= 0 && sp.pos == end {
+                for j in CSS_ENV_NAMES.len {
+                    if str_eq_ascii(es, name, CSS_ENV_NAMES[j]) { val = css_env_value(es, j); break; }
+                }
+            }
             sp.pos = end;
         }
         else if name >= 0 && (sp.pos >= close || es.units[sp.pos] as i64 == ',') {

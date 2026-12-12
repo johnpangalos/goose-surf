@@ -46,6 +46,7 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         let off = at + fu32(es, e + 8);
         if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
         else if tag == 0x68686561 { f.asc = fi16(es, off + 4) as f64; f.desc = -(fi16(es, off + 6) as f64); f.gap = fi16(es, off + 8) as f64; f.nhm = fu16(es, off + 34); } // hhea
+        else if tag == 0x6e616d65 { f.names = off; f.names_len = fu32(es, e + 12); }
         else if tag == 0x6d617870 { f.nglyphs = fu16(es, off + 4); }   // maxp
         else if tag == 0x686d7478 { f.hmtx = off; }
         else if tag == 0x6c6f6361 { f.loca = off; }
@@ -85,6 +86,46 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
     f.span /= max(1.0, f.upem);
     es.faces[i] = f;
 }
+// Decode a platform name from the selected face. Prefer Windows English
+// or a Unicode record, falling back to ASCII in old Macintosh records.
+fn face_name(es: Es&, face: i64, kind: i64) -> i64 {
+    let at = es.faces[face].names;
+    let end = at + es.faces[face].names_len;
+    if at <= 0 || at + 6 > end || end > es.fdata.len { return -1; }
+    let count = fu16(es, at+2);
+    let pool = at + fu16(es, at+4);
+    if at + 6 + count*12 > pool || pool > end { return -1; }
+    var score: i64 = 0;
+    var start: i64 = 0;
+    var size: i64 = 0;
+    for i in count {
+        let rec = at + 6 + i*12;
+        if fu16(es, rec+6) != kind { continue; }
+        let platform = fu16(es, rec);
+        let lang = fu16(es, rec+4);
+        let n = fu16(es, rec+8);
+        let offset = pool + fu16(es, rec+10);
+        if n == 0 || n > 4096 || offset+n > end { continue; }
+        var rank: i64 = 0;
+        if platform == 3 && n%2 == 0 { rank = if lang == 0x0409 { 4 } else { 2 }; }
+        else if platform == 0 && n%2 == 0 { rank = 3; }
+        else if platform == 1 && lang == 0 { rank = 1; }
+        if rank > score { score = rank; start = offset; size = n; }
+    }
+    if score == 0 { return -1; }
+    let from = es.units.len;
+    if score == 1 {
+        for j in size {
+            let code = fu8(es, start+j);
+            if code > 127 { es.units.resize(from); return -1; }
+            es.units.push(code as! u16);
+        }
+    } else {
+        for j in size/2 { es.units.push(fu16(es, start+2*j) as! u16); }
+    }
+    return str_from_tail(es, from);
+}
+
 fn face_gid(es: Es&, face: i64, cp: i64) -> i64 {
     let key = face * 0x200000 + cp;
     let hit = es.gids.get(key);

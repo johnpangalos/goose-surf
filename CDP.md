@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 154 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 156 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 32 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 30 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -25,7 +25,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | --- | --- | --- | --- |
 | Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
 | Browser | close, getVersion | — | — |
-| CSS | disable, enable, getComputedStyleForNode, getInlineStylesForNode, getMatchedStylesForNode, getStyleSheetText | — | getEnvironmentVariables, getPlatformFontsForNode, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
+| CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText | — | takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
 | DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setInspectedNode, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
@@ -66,6 +66,19 @@ Object handles depend on the originating execution context and their
 object group. Violation reporting is unavailable.
 The [replay check](test/playwright-features.mjs) verifies messages before,
 during and after a subscription against Chromium.
+
+## Fonts and viewport variables
+
+`CSS.getPlatformFontsForNode` walks painted text fragments for a text
+node or the first two levels under the requested element. It counts
+glyphs by selected face, including fallback, and reads family and
+PostScript names from the font. A face without a usable name table
+may have empty names. Hidden text contributes no glyphs.
+
+`CSS.getEnvironmentVariables` uses the same desktop values as CSS
+`env()`. Insets for the safe area and keyboard are zero and the
+preferred text scale is one. The browser does not emulate a cutout
+or a software keyboard.
 
 ## Stylesheet sources
 

@@ -358,6 +358,7 @@ struct Style { node: i64, parent: i64, values: i64 = -1, full: i64 = -1, zoom: f
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
+    names: i64 = 0, names_len: i64 = 0,  // OpenType name table, including collection faces
     em: f64 = 0.0,                    // how much of an em is above the baseline
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,

@@ -1916,6 +1916,47 @@ T.arrayPreview = async ({page,context}) => {
   } finally { await c.detach(); }
 };
 
+T.inspectFonts = async ({page,context}) => {
+  await page.goto(base+'/');
+  await page.setContent('<!doctype html><style>'+
+    '@font-face{font-family:Fixture;src:url(/LiberationMono-Regular.ttf)}'+
+    'body{font:16px Arial}span{font:16px Fixture}'+
+    'main{padding-top:env(safe-area-max-inset-right,5px);padding-left:env(keyboard-inset-width,7px);'+
+    'margin-left:env(unknown-name,9px);opacity:env(preferred-text-scale,.5)}'+
+    '</style><main>A b <span>XY<i>nested</i></span>z</main><div style="display:none">hidden</div>');
+  await page.evaluate(async () => {await document.fonts.load('16px Fixture')});
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    const {root} = await c.send('DOM.getDocument',{depth:-1});
+    const find = async selector => (await c.send('DOM.querySelector',{nodeId:root.nodeId,selector})).nodeId;
+    const fonts = async nodeId => (await c.send('CSS.getPlatformFontsForNode',{nodeId})).fonts;
+    const main = await find('main');
+    const first = (await c.send('DOM.describeNode',{nodeId:main,depth:1})).node.children[0].nodeId;
+    assert.deepEqual(await fonts(await find('div')),[]);
+    const rows = await fonts(main);
+    assert.deepEqual(rows.find(r => r.isCustomFont), {
+      familyName:'Liberation Mono',postScriptName:'LiberationMono',isCustomFont:true,glyphCount:2,
+    });
+    const text = await fonts(first);
+    assert.equal(text.length,1);
+    assert.equal(text[0].glyphCount,4);
+    assert.ok(text[0].familyName && text[0].postScriptName);
+    assert.deepEqual(rows.find(r => !r.isCustomFont),{...text[0],glyphCount:5});
+    await page.evaluate(() => {document.querySelector('span').style.display='none';return document.body.offsetWidth;});
+    assert.deepEqual(await fonts(main),[{...text[0],glyphCount:5}]);
+    const env = (await c.send('CSS.getEnvironmentVariables')).environmentVariables;
+    assert.equal(env['keyboard-inset-width'],'0px');
+    assert.equal(env['safe-area-max-inset-right'],'0px');
+    assert.equal(env['preferred-text-scale'],'1');
+    assert.deepEqual(await page.evaluate(() => {
+      const s=getComputedStyle(document.querySelector('main'));
+      return [s.paddingTop,s.paddingLeft,s.marginLeft,s.opacity];
+    }),['0px','0px','9px','1']);
+  } finally { await c.detach(); }
+};
+
 T.diagnosticReplay = async ({page,context}) => {
   await page.goto(base+'/');
   const log = async label => page.evaluate(async label => {

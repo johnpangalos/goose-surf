@@ -920,7 +920,72 @@ fn out_quad(es: Es&, x: f64, y: f64, w: f64, h: f64) {
     out(es, ","); out_num(es, x + w); out(es, ","); out_num(es, y + h);
     out(es, ","); out_num(es, x); out(es, ","); out_num(es, y + h); out(es, "]");
 }
+// Match the inspector's two levels of child text. Use the same shaped
+// fragments and fallback choices as drawing, including space glyphs.
+fn cdp_fonts(es: Es&, id: i64, n: i64) {
+    display_list(es);
+    var ids: i64[>..] = [];
+    var counts: i64[>..] = [];
+    for k in es.dl.len {
+        let d = es.dl[k];
+        if d.k != 2 { continue; }
+        let f = es.frags[d.f];
+        if f.k == 2 || f.n == 0 { continue; }
+        let q = es.boxes[f.box];
+        if q.node < 0 || es.nodes[q.node].kind != NK_TEXT { continue; }
+        let parent = es.nodes[q.node].parent;
+        if q.node != n && parent != n && (parent < 0 || es.nodes[parent].parent != n) { continue; }
+        let face = style_face(es, q.st);
+        let join = s_len(es, q.st, X_LETTER_SPACING, 0.0) == 0.0;
+        var pos = f.s;
+        while pos < f.s + f.n {
+            let shown, _glyph, used, _cp = next_glyph(es, face, pos, f.s + f.n, join);
+            pos += used;
+            var i: i64 = 0;
+            while i < ids.len && es.faces[ids[i]].names != es.faces[shown].names { i += 1; }
+            if i == ids.len { ids.push(shown); counts.push(0); }
+            counts[i] += 1;
+        }
+    }
+    reply_open(es, id);
+    out(es, "{\"fonts\":[");
+    for i in ids.len {
+        let face = ids[i];
+        var family = face_name(es, face, 16);
+        if family < 0 { family = face_name(es, face, 1); }
+        let ps = face_name(es, face, 6);
+        var custom = false;
+        for j in es.web_fonts.len {
+            let font = es.web_fonts[j];
+            if font.live && font.realm == es.shown && font.face >= 0 && es.faces[font.face].at == es.faces[face].at {
+                custom = true;
+                if family < 0 { family = font.family; }
+                break;
+            }
+        }
+        if i > 0 { out(es, ","); }
+        out(es, "{\"familyName\":"); out_q(es, family);
+        out(es, ",\"postScriptName\":"); out_q(es, ps);
+        out(es, ",\"isCustomFont\":"); out_bool(es, custom);
+        out(es, ",\"glyphCount\":"); out_int(es, counts[i]); out(es, "}");
+    }
+    out(es, "]}");
+    reply_close(es);
+}
+
 recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
+    if str_eq_ascii(es, m, "CSS.getEnvironmentVariables") {
+        reply_open(es, id);
+        out(es, "{\"environmentVariables\":{");
+        for j in CSS_ENV_NAMES.len {
+            if j > 0 { out(es, ","); }
+            out(es, "\""); out(es, CSS_ENV_NAMES[j]); out(es, "\":");
+            let val = css_env_value(es, j);
+            out_q(es, val);
+        }
+        out(es, "}}"); reply_close(es);
+        return true;
+    }
     if str_eq_ascii(es, m, "DOM.getNodeForLocation") {
         let v, ok = hook2(es, "hitTest", param(es, p, "x"), param(es, p, "y"));
         let hit = node_of(es, v);
@@ -975,6 +1040,7 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     // The rest name one node.
     let n = node_param(es, p);
     if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
+    if str_eq_ascii(es, m, "CSS.getPlatformFontsForNode") { cdp_fonts(es, id, n); return true; }
     let matched = str_eq_ascii(es, m, "CSS.getMatchedStylesForNode");
     if matched || str_eq_ascii(es, m, "CSS.getComputedStyleForNode") || str_eq_ascii(es, m, "CSS.getInlineStylesForNode") {
         if es.nodes[n].kind != NK_ELEMENT { reply_error(es, id, "Node is not an element"); return true; }
