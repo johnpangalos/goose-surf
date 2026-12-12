@@ -24,6 +24,9 @@ const nested = child => `<!doctype html><style>
   aside{width:20px;height:20px;background:#c00055;transform:translate(25px,-12px)}
 </style><section><div></div></section><aside></aside>`;
 const cases=[
+  ['opacity applies to overlapping content once', nested('background:#0000ff;opacity:.5')
+    .replace('<div></div>', '<div><b style="display:block;width:40px;height:20px;background:#ffe400"></b></div>'),2],
+  ['opacity with filter retains independent effect',nested('background:#ff00ff;opacity:.5;filter:invert(1)'),1],
   ['nested transform and filter with sibling',nested('background:#0000ff;filter:invert(1)')],
   ['backdrop reads transformed parent',nested('backdrop-filter:invert(1)')],
   ['feOffset moves SourceGraphic',filter('<feOffset dx="12" dy="8"/>')],
@@ -83,4 +86,4 @@ try {
   }
 } finally { await browser.close(); }
 assert.equal(failures.length,0,JSON.stringify(failures,null,2));
-console.log('Offline CSS/SVG filters: '+cases.length+' fixtures match Chromium (fractional RGB conversion within one channel level)');
+console.log('Offline CSS/SVG filters: '+cases.length+' fixtures match Chromium (per-case RGB tolerances, at most two channel levels)');

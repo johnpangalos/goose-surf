@@ -285,6 +285,13 @@ fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
     if es.in_layer {
         // over a layer that may be transparent here
         let k = y * es.pw + x;
+        if a >= 1.0 || es.la[es.la_at + k] == 0 {
+            es.fb[es.fb_at + at] = ((color >> 24) & 255) as! u8;
+            es.fb[es.fb_at + at + 1] = ((color >> 16) & 255) as! u8;
+            es.fb[es.fb_at + at + 2] = ((color >> 8) & 255) as! u8;
+            es.la[es.la_at + k] = (min(a, 1.0) * 255.0 + 0.5) as! u8;
+            return;
+        }
         let under = (es.la[es.la_at + k] as f64) / 255.0;
         let o = a + under * (1.0 - a);
         for s in 3 {
@@ -1753,13 +1760,28 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
     let w = ceil_f((x1 - x0) * k) as! i64;
     let h = ceil_f((y1 - y0) * k) as! i64;
+    // A transform already isolates the entire group. If opacity is its
+    // only effect we can use that same layer and scale alpha once.
+    var start = lo;
+    var opacity = 1.0;
+    if lo < hi && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == hi && !other_effects(es, es.boxes[b].st) {
+        opacity = s_num(es, es.boxes[b].st, X_OPACITY, 1.0);
+        if opacity <= 0.0 { return; }
+        start += 1;
+    }
     let view = layer_open(es, 0, 0, w, h);
     let exact = es.p_exact;
     es.p_exact = larger;
     es.p_x = x0; es.p_y = y0; es.p_s = k;
-    paint_range(es, lo, hi);
+    paint_range(es, start, hi);
     es.p_exact = exact;
     layer_close(es, view);
+    if opacity < 1.0 {
+        for j in w * h {
+            let at = j * 4 + 3;
+            es.lay[at] = ((es.lay[at] as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8;
+        }
+    }
     set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
     es.tforms[ti].parent = -1;

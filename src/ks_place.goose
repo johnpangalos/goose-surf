@@ -969,7 +969,10 @@ fn inline_bounds(es: Es&, b: i64) -> Rect {
 // 3 a transformed box, 4 a box with effects, whose items follow up to f.
 // Must a box be painted as a whole before it goes onto the page?
 fn has_effects(es: const Es&, st: i64) -> bool {
-    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
+    return s_num(es, st, X_OPACITY, 1.0) < 1.0 || other_effects(es, st);
+}
+fn other_effects(es: const Es&, st: i64) -> bool {
+    if s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
     return s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE;
 }
 fn is_layered(es: const Es&, b: i64) -> bool {
