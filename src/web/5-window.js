@@ -494,6 +494,11 @@ const imageSource = n => {
 // evicting pending callbacks or dropping pixels still in use by the page.
 const imageLoads = new Map(), imageQueue = [];
 let imageBytes = 0;
+K.clearImageCache = disabled => {
+  K.cacheDisabled = disabled;
+  imageLoads.clear();
+  imageQueue.length = imageBytes = 0;
+};
 const loadImage = (url, cb) => {
   const l = imageLoads.get(url);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
@@ -503,17 +508,25 @@ const loadImage = (url, cb) => {
   loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
     const waiting = load.waiting;
     load.waiting = null;
-    if (r.error || r.status >= 400) imageLoads.delete(url);
+    // Clearing the cache during a request must neither silence its
+    // callbacks nor let its completion replace a newer entry.
+    const current = imageLoads.get(url) === load;
+    if (r.error || r.status >= 400) {
+      if (current) imageLoads.delete(url);
+    }
     else {
       const image = $.decodeImage(r.body || '', -1);
       r = load.result = { status: r.status, width: r.width, height: r.height, image, body: image ? '' : r.body };
-      const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
-      imageQueue.push({ url, bytes });
-      imageBytes += bytes;
-      while (imageQueue.length > 64 || imageBytes > 4194304) {
-        const old = imageQueue.shift();
-        imageLoads.delete(old.url);
-        imageBytes -= old.bytes;
+      if (current && K.cacheDisabled) imageLoads.delete(url);
+      if (current && !K.cacheDisabled) {
+        const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
+        imageQueue.push({ url, bytes });
+        imageBytes += bytes;
+        while (imageQueue.length > 64 || imageBytes > 4194304) {
+          const old = imageQueue.shift();
+          imageLoads.delete(old.url);
+          imageBytes -= old.bytes;
+        }
       }
     }
     for (const f of waiting) f(r);
@@ -888,6 +901,7 @@ const seal = () => {
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   K.disableScripts(!!o.scriptsDisabled);
+  K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
   K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);

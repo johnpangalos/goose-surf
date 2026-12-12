@@ -40,6 +40,7 @@ export class Page {
   #streams = new Map();
   #cast = null;
   #castSequence = 0;
+  #cacheOverrides = new Set();
   #chooser = false;
   #closed = false;
 
@@ -287,7 +288,23 @@ export class Page {
       this.#tools.clear();
     }
   }
-  detached(sessionId) { this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  castStatus() {
+    const cast = this.#cast;
+    return {active:!!cast, targetId:this.id, targetUrl:this.main.url, hasPageScript:!!this.main.engine,
+      ...(cast ? {framesDropped:cast.dropped, lastError:cast.error, inFlight:cast.pending ? 1 : 0} : {})};
+  }
+  async clearImageCache() {
+    await Promise.all([...this.main.tree()].filter(f => f.base && f.engine)
+      .map(f => f.hook('clearImageCache', this.network.cacheDisabled).catch(() => {})));
+  }
+  async cacheOverride(session, disabled) {
+    const net = this.network, before = net.cacheDisabled;
+    if (disabled) this.#cacheOverrides.add(session);
+    else this.#cacheOverrides.delete(session);
+    net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
+    if (net.cacheDisabled !== before) await this.clearImageCache();
+  }
+  detached(sessionId) { this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -325,7 +342,8 @@ export class Page {
           deviceHeight: height, scrollOffsetX: x, scrollOffsetY: y, timestamp: start / 1000 };
         this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
           params: { data, metadata, sessionId: cast.pending } });
-      } catch {
+      } catch (e) {
+        cast.dropped++; cast.error = String(e.message || e);
         // Navigation can replace the execution context during capture.
         if (cast === this.#cast) this.#scheduleCast(cast, Math.max(250, cast.interval));
       }
@@ -344,6 +362,7 @@ export class Page {
       if (domain === 'Network') this.network.enableBodies(sessionId, p);
       const watched = domain === 'WebMCP' && this.#watchingTools();
       domains.add(domain);
+      if (domain === 'Network' && this.#cacheOverrides.has(sessionId)) await this.cacheOverride(sessionId,true);
       if (domain === 'WebMCP' && fresh) {
         if (watched) {
           for (const tools of this.#tools.values()) if (tools.size)
@@ -359,7 +378,10 @@ export class Page {
     if (name === 'disable') {
       domains.delete(domain);
       if (domain === 'WebMCP') this.#dropTools(sessionId);
-      if (domain === 'Network') this.network.disableBodies(sessionId);
+      if (domain === 'Network') {
+        this.network.disableBodies(sessionId);
+        await this.cacheOverride(sessionId,false);
+      }
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
@@ -518,6 +540,7 @@ export class Page {
       case 'Emulation.setEmulatedMedia': this.#media = p; await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p))); return {};
       case 'Emulation.setTouchEmulationEnabled': this.touch = p.enabled ? (p.maxTouchPoints || 1) : +(process.env.KS_TOUCH ?? 0); return {};
       case 'Emulation.setUserAgentOverride': case 'Network.setUserAgentOverride': this.userAgent = p.userAgent || USER_AGENT; return {};
+      case 'Network.setCacheDisabled': await this.cacheOverride(sessionId, p.cacheDisabled); return {};
       case 'Network.setExtraHTTPHeaders': this.network.extraHeaders = p.headers; return {};
       case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
       case 'Network.emulateNetworkConditions': this.network.offline = !!p.offline; return {};
@@ -664,7 +687,7 @@ export class Page {
         this.#stopCast();
         const options = { ...p, format: p.format === 'png' ? 'png' : 'jpeg' };
         const interval = Math.min(60000, Math.max(16 * (p.everyNthFrame || 1), p.minFrameIntervalMs || 0, 16));
-        this.#cast = { owner: sessionId, options, interval };
+        this.#cast = { owner: sessionId, options, interval, dropped:0, error:'' };
         this.browser.send({ sessionId, method: 'Page.screencastVisibilityChanged', params: { visible: true } });
         this.#scheduleCast(this.#cast, 0);
         return {};
@@ -693,7 +716,7 @@ export class Page {
 // Methods accepted without effect.
 const STUBS = new Set([
   'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
-  'Network.setCacheDisabled', 'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
+  'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
   'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',

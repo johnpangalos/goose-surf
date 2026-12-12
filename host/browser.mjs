@@ -40,6 +40,7 @@ class Context {
 
 export class Browser {
   #pages = new Map();
+  #connectionId = newId();
   #contexts = new Map();
   #default = new Context(newId());
   #sessions = new Map(); // sessionId -> page, or null for the browser itself
@@ -207,6 +208,23 @@ export class Browser {
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
+      case 'Network.clearBrowserCache':
+        return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
+          .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.getConnectionInfo': return {connectionId:this.#connectionId};
+      case 'Kitesurf.getScreencastStatus': {
+        const q = p.targetId ? this.#pages.get(p.targetId) : page || this.#pages.values().next().value;
+        return q ? {...q.castStatus(), pageTargets:this.#pages.size} : {error:'no page target'};
+      }
+      case 'Kitesurf.hasPendingCriticalResources': {
+        if (p.targetId) {
+          const q = this.#pages.get(p.targetId);
+          return q ? {pending:q.network.critical} : {pending:false, error:'target not found'};
+        }
+        const byTarget = {};
+        for (const q of this.#pages.values()) byTarget[q.id] = {pending:q.network.critical};
+        return {byTarget};
+      }
       case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/148.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
       case 'Browser.close': setImmediate(() => this.onclose?.()); return {};
       case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 720, windowState: 'normal' } };

@@ -144,6 +144,8 @@ export class PageNetwork {
   extraHeaders = {};
   blocked = [];
   offline = false;
+  cacheDisabled = false;
+  get critical() { return [...this.#inflight.values()].some(r => r.critical); }
 
   constructor(page) { this.#page = page; }
   // Whether the emulated conditions keep requests from a URL.
@@ -158,7 +160,8 @@ export class PageNetwork {
   async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, stream = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
-    this.#inflight.set(id, { control, frame, quiet: kind === 'eventsource' });
+    const critical = ['document','stylesheet','image','script','font'].includes(kind);
+    this.#inflight.set(id, { control, frame, critical, quiet: kind === 'eventsource' });
     const type = TYPES[kind] ?? 'Other';
     const started = performance.now() / 1000;
     const fail = text => {
@@ -191,6 +194,7 @@ export class PageNetwork {
         const h = new Headers({ accept: ACCEPT[kind] ?? '*/*', 'accept-language': 'en-US,en;q=0.9', 'user-agent': page.userAgent });
         for (const [k, v] of headers) if (!FORBIDDEN.test(k)) h.set(k, v);
         for (const [k, v] of Object.entries(this.extraHeaders)) h.set(k, v);
+        if (this.cacheDisabled && cache === 'default') cache = 'reload';
         if (cache === 'no-cache' && !h.has('cache-control')) h.set('cache-control', 'max-age=0');
         if (cache === 'no-store' || cache === 'reload') { if (!h.has('pragma')) h.set('pragma', 'no-cache'); if (!h.has('cache-control')) h.set('cache-control', 'no-cache'); }
         if (from && /^https?:/.test(from)) {

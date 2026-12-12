@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 120 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 20 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 57 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 125 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 19 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 53 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,9 +32,9 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | — | — | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | getConnectionInfo, getScreencastStatus, hasPendingCriticalResources | — | boaForceCollect, disposeRenderer, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getSessionInfo, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | — | clear, disable, enable, startViolationsReport | stopViolationsReport |
-| Network | clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker, setCacheDisabled | clearBrowserCache |
+| Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | getHeapUsage, setCustomObjectFormatterEnabled |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
@@ -139,3 +139,15 @@ delivers events without synthesizing pinch zoom.
 dynamic script elements, inline event attributes, noscript markup and
 the scripting media query. Automation can still evaluate expressions.
 The setting does not suspend existing timers or worker execution.
+
+`Network.setCacheDisabled` bypasses completed image entries and asks for
+fresh responses on default HTTP requests while the session has Network
+enabled. Disabling Network or detaching clears that session’s override.
+`Network.clearBrowserCache` evicts decoded URL entries across the context.
+The browser has no persistent HTTP disk cache. Live images keep their pixels.
+
+The Kitesurf diagnostics report a connection ID, screencast status and
+pending document, script, stylesheet, image or font requests. The pending
+flag covers active requests across frames. It does not track work queued
+by future timers. Screencast status includes the frame waiting for an
+acknowledgment and the last capture failure.

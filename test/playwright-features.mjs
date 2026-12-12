@@ -58,11 +58,19 @@ const MODULES = {
   '/mod/bad.js': `throw new Error('bad module')`,
   '/mod/fn.js': `export default function () {} export async function f() {}`,
 };
-let streamResponse;
+let streamResponse, onPicture, pictureRequests;
 const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/cache-control') return send('text/plain', q.headers['cache-control'] || '');
+  if (pathname === '/cache-picture') {
+    const width = 8 + ++pictureRequests;
+    const finish = () => send('image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="8"/>`);
+    const hold = onPicture;
+    onPicture = null;
+    return hold ? hold(finish) : finish();
+  }
   if (pathname === '/brotli') return send('text/plain', brotliCompressSync('Brotli ✓'), 200, { 'content-encoding': 'br' });
   if (pathname === '/pieces') {
     streamResponse = r;
@@ -1101,6 +1109,59 @@ T.digests = async ({ page }) => {
     catch (e) { return e.name; }
   }), 'NotSupportedError');
 };
+T.cacheControls = async ({page,context}) => {
+  await page.goto(base);
+  const a = await context.newCDPSession(page), b = await context.newCDPSession(page);
+  const load = () => page.evaluate(async () => {
+    const img = new Image();
+    img.src = '/cache-picture';
+    await img.decode();
+    return img.naturalWidth;
+  });
+  const control = () => page.evaluate(() => fetch('/cache-control').then(r=>r.text()));
+  await a.send('Network.setCacheDisabled',{cacheDisabled:true});
+  await b.send('Network.setCacheDisabled',{cacheDisabled:true});
+  assert.equal(await control(),'');
+  await a.send('Network.enable');
+  await b.send('Network.enable');
+  await a.detach();
+  assert.equal(await control(),'no-cache');
+  await b.send('Network.disable');
+  await b.send('Network.enable');
+  assert.equal(await control(),'');
+  await b.send('Network.setCacheDisabled',{cacheDisabled:true});
+  assert.equal(await control(),'no-cache');
+  await b.send('Network.setCacheDisabled',{cacheDisabled:false});
+  assert.equal(await control(),'');
+  if (real) return;
+  const {targetInfo:{targetId}} = await b.send('Target.getTargetInfo');
+  const pending = async () => (await b.send('Kitesurf.hasPendingCriticalResources',{targetId})).pending;
+  const connection = await b.send('Kitesurf.getConnectionInfo');
+  assert.ok(connection.connectionId);
+  assert.deepEqual(await b.send('Kitesurf.getConnectionInfo'), connection);
+  pictureRequests = 0;
+  let release;
+  const started = new Promise(resolve => { onPicture = send => { release = send; resolve(); }; });
+  const first = load();
+  await started;
+  try {
+    assert.equal(await pending(),true);
+    await b.send('Network.clearBrowserCache');
+    assert.equal(await load(),10);
+  } finally { release(); }
+  assert.equal(await first,9);
+  assert.equal(await load(),10);
+  assert.equal(await pending(),false);
+  await b.send('Network.clearBrowserCache');
+  assert.equal(await load(),11);
+  await b.send('Network.setCacheDisabled',{cacheDisabled:true});
+  assert.equal(await load(),12);
+  assert.equal(await load(),13);
+  await b.detach();
+  assert.equal(await load(),14);
+  assert.equal(await load(),14);
+};
+
 T.network = async ({ page }) => {
   const reqs = [];
   page.on('request', r => reqs.push(r.method() + ' ' + r.resourceType() + ' ' + new URL(r.url()).pathname));
@@ -1512,6 +1573,12 @@ T.screencast = async ({ page, context }) => {
   await cdp.send('Page.startScreencast', { format: 'png', maxWidth: 160, maxHeight: 100 });
   const before = await waitForFrame(() => true);
   const first = frames[0];
+  if (!real) {
+    const status = await cdp.send('Kitesurf.getScreencastStatus');
+    assert.equal(status.active,true);
+    assert.equal(status.inFlight,1);
+    assert.equal(status.targetUrl,page.url());
+  }
   const pixel = (rgb, x) => rgb.readUIntBE(3 * (160 * 15 + x), 3);
   assert.equal(pixel(before, 15), 0xff0000);
   assert.equal(pixel(before, 105), 0xffffff);
@@ -1529,6 +1596,7 @@ T.screencast = async ({ page, context }) => {
   assert.equal(pixel(after, 15), 0xffffff);
   assert.equal(pixel(after, 105), 0xff0000);
   await cdp.send('Page.stopScreencast');
+  if (!real) assert.equal((await cdp.send('Kitesurf.getScreencastStatus')).active,false);
   const count = frames.length;
   await ack(frames.at(-1).sessionId);
   await page.evaluate(() => motion.currentTime = 500);
