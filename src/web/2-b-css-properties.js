@@ -1322,7 +1322,7 @@ const isProperty = p => PROPS.has(p) || SHORTS.has(p) || p in ALIAS;
 const cache = new Map();
 // The canonical text of a longhand's value, or null when it can't have it.
 const parseLonghand = (p, text) => {
-  if (CSSV.computed()) return longhandNow(p, text);
+  if (text.length > 1024 || CSSV.computed()) return longhandNow(p, text);
   const key = p + '\0' + text;
   let r = cache.get(key);
   if (r === undefined) { if (cache.size > 4000) cache.clear(); r = longhandNow(p, text); cache.set(key, r); }
@@ -1337,6 +1337,8 @@ const parse = (p, text) => {
   p = resolveName(p);
   if (was === '-webkit-perspective' && /^\s*[\d.]+\s*$/.test(text)) text = text.trim() + 'px';
   if (was === '-webkit-transform') text = text.replace(/(perspective\(\s*[\d.]+)(?=\s*\))/g, '$1px');
+  // Avoid retaining a second copy of embedded resources as a cache key.
+  if (text.length > 1024) return parseNow(p, text);
   const key = '=' + p + '\0' + text;
   let r = cache.get(key);
   if (r === undefined) { if (cache.size > 4000) cache.clear(); r = parseNow(p, text); cache.set(key, r); }

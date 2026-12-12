@@ -42,6 +42,38 @@ fn gc_range(es: Es&, start: i64, end: i64, discard: bool) {
 fn gc_keep_text(es: Es&, id: i64) {
     if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
 }
+// A long value often sits inside a declaration, a URL and its serialized
+// attribute. Index the last few possible endpoints of the longer text.
+// The signature is only a hint. Require an exact match of the entire range.
+fn gc_share_ranges(es: Es&, reverse: bool) {
+    es.gc_index.clear();
+    es.gc_index.resize(8192, -1);
+    for j in es.strs.len {
+        let id = if reverse { es.strs.len - 1 - j } else { j };
+        let s = es.strs[id];
+        if s.len < 512 || s.start + s.len <= es.gc_units_at { continue; }
+        let end = s.start + s.len;
+        let slot = (str_hash_units(es.units[end-24..end-16]) & 8191) as! i64;
+        let prev = es.gc_index[slot];
+        if prev >= 0 {
+            let other = es.strs[prev >> 4];
+            let tail = other.start + other.len - (prev & 15);
+            let at = tail - s.len;
+            if at == s.start { continue; }
+            if at >= other.start && es.units[at..tail] == es.units[s.start..end] {
+                gc_range(es, s.start, end, true);
+                es.strs[id].start = at;
+                es.strs[id].room = -1;
+                continue;
+            }
+        }
+        for k in 16 {
+            let tail = end - 15 + k;
+            let key = (str_hash_units(es.units[tail-24..tail-16]) & 8191) as! i64;
+            es.gc_index[key] = (id << 4) | (15 - k);
+        }
+    }
+}
 fn gc_text(es: Es&) {
     let share = !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
     if es.gc_text_size == 0 && !share { return; }
@@ -71,6 +103,8 @@ fn gc_text(es: Es&) {
     // immutable contents under different string IDs. Share storage only
     // after comparing the entire range. Never merge IDs or atom chains.
     if share {
+        gc_share_ranges(es, true);
+        gc_share_ranges(es, false);
         es.gc_index.clear();
         es.gc_index.resize(8192, -1);
         for id in es.strs.len {

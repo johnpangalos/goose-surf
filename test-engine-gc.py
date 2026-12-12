@@ -238,6 +238,26 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('98,304 padded results with unaligned lengths, RSS (KiB)', boundaries)
     if len(sys.argv) == 1:
         assert max(boundaries[1:]) - min(boundaries[1:]) < 4096, 'discarded padding accumulated'
+    # Different wrappers and equal tails exercise both creation orders.
+    # Keep an unequal string with the same suffix and a live interior slice.
+    exchange(page, t='cdp', id=561, method='Runtime.evaluate', params={'expression':"""
+      window.longValues = [];
+      for (let i=0; i<180; ++i) {
+        const part = String.fromCharCode(200+i).repeat(3800) + 'abcdefgh'.repeat(12);
+        const outer = '[' + part + ']';
+        longValues.push([part, outer, outer.slice(100,3000), '!' + outer.slice(1)]);
+      }
+    """})
+    result = exchange(page, t='cdp', id=562, method='Runtime.evaluate',
+                      params={'expression':"""
+      longValues.every(([part, outer, middle, other],i) => {
+        const expected = String.fromCharCode(200+i).repeat(3800) + 'abcdefgh'.repeat(12);
+        return part===expected && outer==='['+expected+']' &&
+          middle===expected.slice(99,2999) && other==='!'+expected+']';
+      })
+    """,'returnByValue':True})
+    assert result['value'] is True, result
+    exchange(page, t='cdp', id=563, method='Runtime.evaluate', params={'expression':'delete window.longValues'})
     # A small set of recurring CSS strings and numbers should level off.
     # Keep one concatenation live across BigInt conversion and collections.
     exchange(page, t='cdp', id=201, method='Runtime.evaluate', params={'expression':"""
