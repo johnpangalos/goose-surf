@@ -398,6 +398,32 @@ T.fragments = async ({ page }) => {
   await page.goBack();
   assert.equal(page.url(), base + '/');
 };
+T.historyLimit = async ({ page, context }) => {
+  const client = await context.newCDPSession(page);
+  const check = async (count, first, last) => {
+    const {entries, currentIndex} = await client.send('Page.getNavigationHistory');
+    assert.equal(entries.length, count);
+    assert.equal(currentIndex, count - 1);
+    assert.equal(entries[0].url, first);
+    assert.equal(entries.at(-1).url, last);
+    assert.equal(await page.evaluate(() => history.length), count);
+  };
+  const doc = i => base + '/two?page=' + i;
+  for (let i = 0; i < 53; ++i) await page.goto(doc(i));
+  await check(50, doc(3), doc(52));
+  await page.evaluate(() => {
+    for (let i = 0; i < 53; ++i) history.pushState(i, '', '#' + i);
+  });
+  await check(50, doc(52) + '#3', doc(52) + '#52');
+  await page.goBack();
+  await page.goBack();
+  assert.equal(await page.evaluate(() => history.state), 50);
+  await page.goForward();
+  assert.equal(await page.evaluate(() => history.state), 51);
+  await page.goBack();
+  await page.evaluate(() => history.pushState(99, '', '#branch'));
+  await check(49, doc(52) + '#3', doc(52) + '#branch');
+};
 T.badNavigation = async ({ page }) => {
   await assert.rejects(page.goto('http://127.0.0.1:1/'), /ERR_(CONNECTION_REFUSED|UNSAFE_PORT|FAILED)/);
   if (real) await page.waitForURL('chrome-error://**');

@@ -355,6 +355,12 @@ export class Frame {
     this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
     return { loaderId };
   }
+  // Chromium retains the newest 50 entries after dropping forward history.
+  #advanceHistory() {
+    this.history.length = this.at + 1;
+    if (this.history.length === 50) this.history.shift();
+    this.at = this.history.length;
+  }
   // Replaces the document.
   commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false }) {
     const { page } = this;
@@ -369,7 +375,7 @@ export class Frame {
     this.#doc++;
     if (history !== null) this.at = history;
     else if (replace && this.at >= 0) this.history.length = this.at + 1;
-    else { this.history.length = this.at + 1; this.at++; }
+    else this.#advanceHistory();
     this.history[this.at] = { id: page.nextEntry(), url, title: '', doc: this.#doc };
     this.base = page.nextContext(CONTEXT_STEP);
     this.#mark('init');
@@ -385,7 +391,7 @@ export class Frame {
       opts: {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
-        histLen: page.main.history.length, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
+        histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
@@ -397,7 +403,7 @@ export class Frame {
   #sameDocument(url, how) {
     this.url = url;
     if (how === 1) {
-      this.history.length = ++this.at;
+      this.#advanceHistory();
       this.history[this.at] = { id: this.page.nextEntry(), url, title: this.title, doc: this.#doc };
     } else if (how === 0) this.history[this.at].url = url;
     else {

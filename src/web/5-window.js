@@ -298,6 +298,11 @@ const sameDoc = (url, state, push) => {
     hist.length = histAt + 1;
     hist.push(entry);
     histAt++;
+    // The local list only holds states in this document. Discard older
+    // documents first when the combined history reaches its 50-entry cap.
+    if (hist.length > 50) { hist.shift(); histAt--; }
+    historyOffset = Math.min(historyOffset, 50 - hist.length);
+    K.histLen = historyOffset + hist.length;
   } else hist[histAt] = entry;
   K.url = url;
   $.sameDocument(url, push ? 1 : 0);
@@ -351,7 +356,7 @@ Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, 
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(G, 'location', { get: () => location, set: v => goTo(v), configurable: true, enumerable: true });
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
-let histAt = 0;
+let histAt = 0, historyOffset = 0;
 // The URL a history entry may take: only one this document could have had.
 const historyURL = (u, what) => {
   if (u === undefined || u === null) return K.url;
@@ -830,7 +835,7 @@ const seal = () => {
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
   o = o || {};
-  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touch = o.touch | 0; if (K.touch) touchHandlers(); K.histLen = o.histLen; K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touch = o.touch | 0; if (K.touch) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
