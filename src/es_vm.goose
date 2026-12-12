@@ -1674,6 +1674,15 @@ recursive fn iterable_to_array(es: Es&, v: Val) -> i64, bool {
 // ---------------------------------------------------------------------------
 // Operators
 
+// A new decimal representation in a JS addition is temporary unless
+// retained by the result, interned as a key or reused from the cache.
+recursive fn addition_text(es: Es&, v: Val) -> i64, bool {
+    if v.k != VK_NUM || es.gc_floor == 0 { return to_string(es, v); }
+    let before = es.strs.len;
+    let id = num_to_str(es, v.n);
+    if id < before || es.strs[id].atom == id { return id, true; }
+    return manage_result(es, id), true;
+}
 recursive fn op_add(es: Es&, a: Val, b: Val) -> Val, bool {
     if a.k == VK_NUM && b.k == VK_NUM { return v_num(a.n + b.n), true; }
     if a.k == VK_STR && b.k == VK_STR { return v_str(str_concat(es, a.r, b.r)), true; }
@@ -1682,9 +1691,9 @@ recursive fn op_add(es: Es&, a: Val, b: Val) -> Val, bool {
     let pb, ok2 = to_primitive(es, b, 0);
     if !ok2 { return v_undef(), false; }
     if pa.k == VK_STR || pb.k == VK_STR {
-        let sa, ok3 = to_string(es, pa);
+        let sa, ok3 = addition_text(es, pa);
         if !ok3 { return v_undef(), false; }
-        let sb, ok4 = to_string(es, pb);
+        let sb, ok4 = addition_text(es, pb);
         if !ok4 { return v_undef(), false; }
         return v_str(str_concat(es, sa, sb)), true;
     }

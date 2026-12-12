@@ -497,7 +497,8 @@ root struct Es {
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
     gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
-    gc_strings: bool[>..] = [], gc_text_floor: i64 = 0, gc_text_size: i64 = 0,
+    gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
+    gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
     gc_pins: i64[>..] = [], gc_work: i64[>..] = [],
@@ -1155,19 +1156,33 @@ fn str_hash(es: Es&, id: i64) -> u64 {
 // Only opt in freshly allocated JS results. Native records can store raw
 // string IDs outside the VM graph, so native strings stay unmanaged.
 fn js_text(es: Es&, id: i64) -> i64 {
-    let len = es.strs[id].len;
-    if len >= 512 && !es.strs[id].managed {
-        es.strs[id].managed = true;
-        es.gc_text_size += len;
+    if es.strs[id].len < 512 || es.strs[id].managed { return id; }
+    return manage_result(es, id);
+}
+// Reuse a dead slot before publishing a freshly created JS string.
+fn manage_result(es: Es&, id: i64) -> i64 {
+    var slot = id;
+    if id == es.strs.len - 1 && es.gc_text_free.len > 0 {
+        slot = es.gc_text_free[es.gc_text_free.len - 1];
+        es.gc_text_free.pop();
+        es.strs[slot] = es.strs[id];
+        es.strs.pop();
+        if es.strs[slot].len <= 128 && es.recent_text.len > 0 {
+            let at = (es.strs[slot].hash & 8191) as! i64;
+            if es.recent_text[at] == id { es.recent_text[at] = slot; }
+        }
     }
-    return id;
+    es.strs[slot].managed = true;
+    es.gc_candidates.push(slot);
+    es.gc_text_size += es.strs[slot].len + 32;
+    return slot;
 }
 fn text_escape(es: Es&, v: Val) {
     if es.gc_text_size == 0 { return; }
     if v.k == VK_STR { es.strs[v.r].managed = false; }
     else if v.k == VK_OBJ {
         // A composite argument can expose any earlier string to the DOM.
-        es.gc_text_floor = es.strs.len;
+        es.gc_candidates.clear();
         es.gc_text_size = 0;
     }
 }
@@ -1190,6 +1205,8 @@ fn str_appended(es: Es&, start: i64, discard: i64) -> i64 {
             let t = es.strs[old];
             let same = t.hash == hash && t.len == len && es.units[t.start..t.start+len] == es.units[start..];
             if same {
+                // A cache hit can pass a JS result to a native caller.
+                if t.managed { es.strs[old].managed = false; }
                 es.units.resize(discard);
                 return old;
             }

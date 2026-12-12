@@ -677,7 +677,10 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_text_size > 0 {
-        for i in argc { text_escape(es, es.stack[ab+i]); }
+        // The node accessors take an opaque node wrapper first. Reading
+        // textContent or walking the tree cannot expose unrelated strings.
+        let first = if id >= 1402 && id <= 1422 { 1 } else { 0 };
+        for i in first..argc { text_escape(es, es.stack[ab+i]); }
     }
     let a0 = arg(es, ab, argc, 0);
     if es.realms.len > 1 && about_document(id) {

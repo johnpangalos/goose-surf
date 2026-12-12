@@ -202,6 +202,31 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('21.6 million temporary UTF-16 units, RSS (KiB) every ten batches', text_rss)
     if len(sys.argv) == 1:
         assert max(text_rss) - min(text_rss) < 8 * 1024, 'temporary text kept growing'
+    # Adjacent live short strings pin the boundary words of long ones.
+    # Check exact ranges, including a slice surviving reuse of its source ID.
+    exchange(page, t='cdp', id=501, method='Runtime.evaluate', params={'expression':"""
+        window.liveSlice = 'β'.repeat(1025).slice(3, 92);
+        window.decimal = '' + 73991;
+        window.indexed = {['' + 73992]: 'key'};
+        window.burst = () => {
+          let count = 0;
+          for (let i=0; i<4096; i++) {
+            const s = ('' + (i + 70000)).padStart(513 + i % 7, '反');
+            count += s.charCodeAt(127) === 21453;
+          }
+          return [count, liveSlice, decimal, indexed[73992], kept()[2]];
+        };
+    """})
+    boundaries = []
+    for i in range(24):
+        result = exchange(page, t='cdp', id=502+i, method='Runtime.evaluate',
+                          params={'expression':'burst()', 'returnByValue':True})
+        assert result['value'] == [4096, 'β'*89, '73991', 'key', ('αβ'*50)[17:66]], result
+        if i % 4 == 3:
+            boundaries.append(rss_kib(page))
+    print('98,304 padded results with unaligned lengths, RSS (KiB)', boundaries)
+    if len(sys.argv) == 1:
+        assert max(boundaries[1:]) - min(boundaries[1:]) < 4096, 'discarded padding accumulated'
     # A small set of recurring CSS strings and numbers should level off.
     # Keep one concatenation live across BigInt conversion and collections.
     exchange(page, t='cdp', id=201, method='Runtime.evaluate', params={'expression':"""

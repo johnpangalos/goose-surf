@@ -10,7 +10,7 @@ fn gc_budget(es: Es&) {
 }
 fn gc_init(es: Es&) {
     es.gc_floor = es.objs.len;
-    es.gc_text_floor = es.strs.len;
+    es.gc_candidates.clear();
     es.gc_text_size = 0;
     gc_budget(es);
 }
@@ -20,10 +20,19 @@ fn gc_mark(es: Es&, id: i64) {
         es.gc_work.push(id);
     }
 }
-// Character ranges can overlap (substring, concatenation). Mark backing
-// blocks, not individual string lengths. Only discard whole blocks entirely
-// covered by a managed string. Keep metadata IDs and all untracked ranges.
-const TEXT_BLOCK: i64 = 128;
+// Substrings share units. Mark only units belonging to dead managed
+// results, then subtract every surviving range, including partial words.
+fn gc_low_bits(n: i64) -> u64 {
+    if n == 64 { return ~(0 as u64); }
+    return ((1 as u64) << (n as u64)) - 1;
+}
+fn gc_range(es: Es&, start: i64, end: i64, discard: bool) {
+    for b in (start / 64)..((end + 63) / 64) {
+        let mask = gc_low_bits(min(64, end - b * 64)) & ~gc_low_bits(max(0, start - b * 64));
+        if discard { es.gc_drop[b] = es.gc_drop[b] | mask; }
+        else { es.gc_drop[b] = es.gc_drop[b] & ~mask; }
+    }
+}
 fn gc_keep_text(es: Es&, id: i64) {
     if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
 }
@@ -37,48 +46,57 @@ fn gc_text(es: Es&) {
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
     }
     for i in es.attrs.len { gc_keep_text(es, es.attrs[i].val); }
-    es.gc_index.resize(0);
-    es.gc_index.resize(es.units.len / TEXT_BLOCK + 1, 0);
-    for id in es.gc_text_floor..es.strs.len {
-        if !es.gc_strings[id] { continue; }
-        let s = es.strs[id];
-        for b in ((s.start + TEXT_BLOCK - 1) / TEXT_BLOCK)..((s.start + s.len) / TEXT_BLOCK) {
-            es.gc_index[b] = -1;
+    es.gc_drop.clear();
+    es.gc_drop.resize((es.units.len + 63) / 64, 0);
+    for id in es.gc_candidates {
+        if es.gc_strings[id] {
+            let s = es.strs[id];
+            if s.len <= 128 && es.recent_text.len > 0 {
+                let at = (s.hash & 8191) as! i64;
+                if es.recent_text[at] == id { es.recent_text[at] = -1; }
+            }
+            gc_range(es, s.start, s.start + s.len, true);
+            es.strs[id] = Str { start: 0, len: 0 };
+            es.gc_text_free.push(id);
         }
     }
-    // A surviving slice may share a block with many discarded strings.
     for id in es.strs.len {
         let s = es.strs[id];
-        if es.gc_strings[id] || s.len == 0 { continue; }
-        for b in (s.start / TEXT_BLOCK)..((s.start + s.len - 1) / TEXT_BLOCK + 1) {
-            es.gc_index[b] = 0;
-        }
+        if s.len > 0 { gc_range(es, s.start, s.start + s.len, false); }
     }
     var n: i64 = 0;
-    for b in es.gc_index.len {
-        if es.gc_index[b] < 0 { continue; }
+    es.gc_index.resize(es.gc_drop.len, 0);
+    for b in es.gc_drop.len {
+        let mask = es.gc_drop[b];
         es.gc_index[b] = n;
-        let start = b * TEXT_BLOCK;
-        let len = min(TEXT_BLOCK, es.units.len - start);
-        if n != start { for i in len { es.units[n+i] = es.units[start+i]; } }
-        n += len;
+        let start = b * 64;
+        let len = min(64, es.units.len - start);
+        if mask == 0 && n == start { n += len; continue; }
+        if mask == ~(0 as u64) { continue; }
+        for i in len {
+            if (mask & ((1 as u64) << (i as u64))) != 0 { continue; }
+            es.units[n] = es.units[start + i];
+            n += 1;
+        }
     }
     if n < es.units.len {
         for id in es.strs.len {
             let s = es.strs[id];
-            if es.gc_strings[id] { es.strs[id] = Str { start: 0, len: 0 }; }
-            else {
-                var start: i64 = 0;
-                if s.len > 0 { start = es.gc_index[s.start / TEXT_BLOCK] + s.start % TEXT_BLOCK; }
-                if start != s.start { es.strs[id].start = start; }
-                if s.room >= 0 { es.strs[id].room = -1; }
+            var start: i64 = 0;
+            if s.len > 0 {
+                let b = s.start / 64;
+                let before = s.start % 64;
+                let gone = popcount(es.gc_drop[b] & gc_low_bits(before));
+                start = es.gc_index[b] + before - (gone as! i64);
             }
+            if start != s.start { es.strs[id].start = start; }
+            if s.room >= 0 { es.strs[id].room = -1; }
         }
         es.rooms.resize(0);
         es.units.resize(n);
     }
     // Surviving strings may later cross a native boundary. Promote them.
-    es.gc_text_floor = es.strs.len;
+    es.gc_candidates.clear();
     es.gc_text_size = 0;
 }
 fn gc_val(es: Es&, v: Val) {
@@ -235,7 +253,7 @@ fn gc_trace(es: Es&) {
     es.gc_strings.resize(0);
     if es.gc_text_size > 0 {
         es.gc_strings.resize(es.strs.len, false);
-        for id in es.gc_text_floor..es.strs.len {
+        for id in es.gc_candidates {
             let s = es.strs[id];
             es.gc_strings[id] = s.managed && s.atom != id;
         }

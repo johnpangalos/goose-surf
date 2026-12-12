@@ -1078,7 +1078,7 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
         if c == 34 {
             p.pos += 1;
             let id = str_new_units(es, out[..]);
-            if es.gc_host { js_text(es, id); }
+            if es.gc_host { return js_text(es, id), true; }
             return id, true;
         }
         if c < 32 { json_err(es, p); return A_EMPTY, false; }
