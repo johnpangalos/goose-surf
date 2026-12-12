@@ -1840,6 +1840,12 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         var alpha: f64[256] = [0.0; 256];
         for i in 256 { alpha[i] = floor((i as f64) / 255.0 * opacity * 255.0 + 0.5); }
         let stride = w + 2;
+        let direct = !es.in_layer && !es.cm_on;
+        let weight = min(255, alpha[255] as! i64);
+        let under = 255 - weight;
+        let red = ((solid >> 24) & 255) * weight + 127;
+        let green = ((solid >> 16) & 255) * weight + 127;
+        let blue = ((solid >> 8) & 255) * weight + 127;
         for y in oy0..oy1 {
             let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
             for x in ox0..ox1 {
@@ -1847,13 +1853,28 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 let u = ((t.d * dx - t.c * dy) / det - x0) * k - 0.5;
                 let v = ((t.a * dy - t.b * dx) / det - y0) * k - 0.5;
                 if u < -1.0 || v < -1.0 || u >= w as f64 || v >= h as f64 { continue; }
-                let iu = floor(u); let iv = floor(v);
-                let fu = u - iu; let fv = v - iv;
-                let at = ((iv as! i64) + 1) * stride + (iu as! i64) + 1;
-                let a = alpha[es.fill_mask[at] as i64] * ((1.0 - fu) * (1.0 - fv))
-                      + alpha[es.fill_mask[at + 1] as i64] * (fu * (1.0 - fv))
-                      + alpha[es.fill_mask[at + stride] as i64] * ((1.0 - fu) * fv)
-                      + alpha[es.fill_mask[at + stride + 1] as i64] * (fu * fv);
+                // The transparent apron bounds both coordinates below by -1.
+                let iu = if u < 0.0 { -1 } else { u as! i64 };
+                let iv = if v < 0.0 { -1 } else { v as! i64 };
+                let at = (iv + 1) * stride + iu + 1;
+                let top = binary::u16le(es.fill_mask[at..at + 2], 0) as i64;
+                let bot = binary::u16le(es.fill_mask[at + stride..at + stride + 2], 0) as i64;
+                if (top | bot) == 0 { continue; }
+                // A fully covered footprint has one integral opacity. On an
+                // opaque canvas, rounding each channel to the nearest byte is
+                // exact with a 127 bias because the denominator is odd.
+                if direct && (top & bot) == 65535 {
+                    let pos = es.fb_at + (y * es.pw + x) * 3;
+                    es.fb[pos] = ((red + (es.fb[pos] as i64) * under) / 255) as! u8;
+                    es.fb[pos + 1] = ((green + (es.fb[pos + 1] as i64) * under) / 255) as! u8;
+                    es.fb[pos + 2] = ((blue + (es.fb[pos + 2] as i64) * under) / 255) as! u8;
+                    continue;
+                }
+                let fu = u - (iu as f64); let fv = v - (iv as f64);
+                let a = alpha[top & 255] * ((1.0 - fu) * (1.0 - fv))
+                      + alpha[top >> 8] * (fu * (1.0 - fv))
+                      + alpha[bot & 255] * ((1.0 - fu) * fv)
+                      + alpha[bot >> 8] * (fu * fv);
                 blend(es, x, y, solid, min(1.0, a / 255.0));
             }
         }
