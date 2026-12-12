@@ -425,18 +425,22 @@ T.cssImageLifetime = async ({page,context}) => {
     assert.deepEqual([16,48,80].map(x => rgb.readUIntBE(x*3,3)), [0x13579b,expected,0xfbbf24]);
   };
   await check(0xff0000);
+  const c = real ? null : await context.newCDPSession(page);
+  const targetId = c && (await c.send('Target.getTargetInfo')).targetInfo.targetId;
   for (let i=0; i<10; i++) {
     await page.evaluate(i => {
       document.querySelectorAll('div')[1].style.backgroundImage = 'url("' + green + '#' + i + '")';
     },i);
     await check(0x00ff00);
+    if (c) await c.send('Kitesurf.boaForceCollect',{targetId});
   }
   await page.evaluate(() => { document.querySelectorAll('div')[1].style.backgroundImage = 'url("' + red + '")'; });
   await check(0xff0000);
-  if (!real) {
-    const c = await context.newCDPSession(page);
-    const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
-    const {activeCSSImages,cssImageSlots} = await c.send('Kitesurf.getMemoryStats',{targetId});
+  if (c) {
+    const {activeCSSImages,cssImageSlots,activeImages,imageSlots} = await c.send('Kitesurf.getMemoryStats',{targetId});
+    assert.ok(activeImages >= 3 && activeImages <= imageSlots && imageSlots < 10,
+      JSON.stringify({activeImages,imageSlots}));
+    await c.detach();
     assert.ok(activeCSSImages >= 3 && activeCSSImages <= cssImageSlots && cssImageSlots < 10,
       JSON.stringify({activeCSSImages,cssImageSlots}));
   }

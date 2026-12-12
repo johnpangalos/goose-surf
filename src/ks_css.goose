@@ -2732,7 +2732,10 @@ fn style_update(es: Es&) {
     var sweep_images = false;
     let decoded = es.css_decode_bytes.get(es.doc);
     if decoded {
-        if decoded >= 4194304 && !es.cq_again {
+        // A short tree is cheap to trace and may replace its entire set
+        // of backgrounds each frame. Keep the larger batch on long pages.
+        let budget = if es.nodes.len <= 128 { 1048576 } else { 4194304 };
+        if decoded >= budget && !es.cq_again {
             sweep_images = true;
             es.sd_full = true;
             es.css_decode_bytes.remove(es.doc);

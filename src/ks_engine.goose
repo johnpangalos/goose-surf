@@ -152,6 +152,8 @@ fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
         out(es, ",\"textBytes\":"); out_int(es, text);
         out(es, ",\"bufferBytes\":"); out_int(es, buffers);
         out(es, ",\"imageBytes\":"); out_int(es, es.ipix.len);
+        out(es, ",\"imageSlots\":"); out_int(es, es.imgs.len);
+        out(es, ",\"activeImages\":"); out_int(es, es.img_order.len);
         out(es, ",\"cssImageSlots\":"); out_int(es, es.cssi.len);
         out(es, ",\"activeCSSImages\":"); out_int(es, active);
         out(es, ",\"usedSize\":"); out_int(es, used);

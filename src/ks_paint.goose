@@ -1875,6 +1875,44 @@ fn raster_candidate(es: Es&, b: i64, lo: i64, hi: i64) -> bool {
     }
     return true;
 }
+// Save the backdrop and the finished RGB together, only after the same
+// projection occurs twice. Moving layers never reserve patch memory.
+// Restore only after comparing every row, so a moving sibling behind a
+// translucent layer cannot leave stale pixels in the overlap.
+fn reuse_projection(es: Es&, i: i64, t: TForm, opacity: f64, x: i64, y: i64, w: i64, h: i64) -> bool, i64 {
+    let size = w * h * 3;
+    if w <= 0 || h <= 0 || size > 262144 { return false, -1; }
+    let key: f64[14] = [t.a,t.b,t.c,t.d,t.e,t.f,opacity,es.p_s,es.p_x,es.p_y,x as f64,y as f64,w as f64,h as f64];
+    if es.raster_layers[i].projection != key {
+        es.raster_layers[i].projection = key;
+        es.raster_layers[i].ready = false;
+        return false, -1;
+    }
+    let stride = w * 3;
+    var at = es.raster_layers[i].patch;
+    if at < 0 {
+        at = es.raster_patches.len;
+        if at + size * 2 > 2097152 { return false, -1; }
+        es.raster_patches.resize(at + size * 2, 0);
+        es.raster_layers[i].patch = at;
+        es.raster_layers[i].capacity = size;
+    } else if size > es.raster_layers[i].capacity { return false, -1; }
+    var same = es.raster_layers[i].ready;
+    if same {
+        for row in h {
+            let from = ((y + row) * es.pw + x) * 3;
+            let to = at + row * stride;
+            if es.fb[from..from+stride] != es.raster_patches[to..to+stride] { same = false; break; }
+        }
+    }
+    for row in h {
+        let from = ((y + row) * es.pw + x) * 3;
+        let to = at + row * stride;
+        if same { es.fb[from..from+stride].copy_from(es.raster_patches[to+size..to+size+stride]); }
+        else { es.raster_patches[to..to+stride].copy_from(es.fb[from..from+stride]); }
+    }
+    return same, at + size;
+}
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ti = es.boxes[b].tf;
     if ti < 0 { return; }
@@ -1938,7 +1976,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
         solid = retained_fill(es, b, w, h);
     }
-    var saved = false;
+    var retained: i64 = -1;
     var keep = false;
     let node = es.boxes[b].node;
     let bytes = w * h * 4;
@@ -1946,30 +1984,24 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         if es.raster_ver != es.dom_ver {
             es.raster_layers.clear();
             es.raster_rgba.clear();
+            es.raster_patches.clear();
             es.raster_ver = es.dom_ver;
         }
-        for r in es.raster_layers {
+        for i in es.raster_layers.len {
+            let r = es.raster_layers[i];
             if r.node == node && r.x == x0 && r.y == y0 && r.scale == k && r.w == w && r.h == h {
-                es.lay.clear();
-                es.lay.append(es.raster_rgba[r.at..r.at + bytes]);
-                saved = true;
+                retained = i;
                 break;
             }
         }
-        keep = !saved && es.raster_layers.len < 96 && es.raster_rgba.len + bytes <= 2097152;
+        keep = retained < 0 && es.raster_layers.len < 96 && es.raster_rgba.len + bytes <= 2097152;
     }
-    if solid < 0 && !saved { paint_range(es, start, hi); }
+    if solid < 0 && retained < 0 { paint_range(es, start, hi); }
     es.p_exact = exact;
-    if solid >= 0 || saved { layer_restore(es, view); } else { layer_close(es, view); }
+    if solid >= 0 || retained >= 0 { layer_restore(es, view); } else { layer_close(es, view); }
     if keep {
         es.raster_layers.push(RasterLayer { node: node, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
         es.raster_rgba.append(es.lay[..]);
-    }
-    if solid < 0 && opacity < 1.0 {
-        for j in w * h {
-            let at = j * 4 + 3;
-            es.lay[at] = ((es.lay[at] as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8;
-        }
     }
     set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
@@ -2052,6 +2084,23 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         return;
     }
     let direct = !es.in_layer && !es.cm_on;
+    var patch: i64 = -1;
+    if retained >= 0 {
+        if direct {
+            let hit, write = reuse_projection(es, retained, t, opacity, ox0, oy0, ox1-ox0, oy1-oy0);
+            if hit { return; }
+            patch = write;
+        }
+        let at = es.raster_layers[retained].at;
+        es.lay.clear();
+        es.lay.append(es.raster_rgba[at..at + bytes]);
+    }
+    if solid < 0 && opacity < 1.0 {
+        for j in w * h {
+            let at = j * 4 + 3;
+            es.lay[at] = ((es.lay[at] as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8;
+        }
+    }
     for y in oy0..oy1 { for x in ox0..ox1 {
         let px = ((x as f64) + 0.5) / ps + pdx;
         let py = ((y as f64) + 0.5) / ps + pdy;
@@ -2104,6 +2153,15 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let col = (((r / a + 0.5) as! i64) << 24) | (((g / a + 0.5) as! i64) << 16) | (((bl / a + 0.5) as! i64) << 8) | 255;
         blend(es, x, y, col, min(1.0, a / 255.0));
     } }
+    if patch >= 0 {
+        let stride = (ox1 - ox0) * 3;
+        for row in oy0..oy1 {
+            let from = (row * es.pw + ox0) * 3;
+            es.raster_patches[patch..patch+stride].copy_from(es.fb[from..from+stride]);
+            patch += stride;
+        }
+        es.raster_layers[retained].ready = true;
+    }
 }
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);

@@ -713,18 +713,26 @@ fn gc_bytes(es: Es&) {
 // through transfers. Decoded images use their JS descriptor as the owner.
 fn gc_images(es: Es&) {
     var n: i64 = 0;
-    for i in es.imgs.len {
+    // Visit allocations in increasing pixel offset. Recycled descriptor
+    // IDs may point past older still-live images, so ID order is unsafe.
+    var live: i64 = 0;
+    for j in es.img_order.len {
+        let i = es.img_order[j];
         let m = es.imgs[i];
         if m.owner >= 0 && !es.gc_live[m.owner] {
             es.imgs[i] = Img { w: 0, h: 0, at: 0, room: 0 };
+            es.img_free.push(i);
             continue;
         }
+        es.img_order[live] = i;
+        live += 1;
         if n != m.at {
-            for j in m.room { es.ipix[n + j] = es.ipix[m.at + j]; }
+            es.ipix[n..n+m.room].copy_from(es.ipix[m.at..m.at+m.room]);
             es.imgs[i].at = n;
         }
         n += m.room;
     }
+    es.img_order.resize(live);
     es.ipix.resize(n);
 }
 // Only trim a suffix of complete compilation units. A surviving parent can

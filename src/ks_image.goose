@@ -188,9 +188,16 @@ fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
         return reuse;
     }
     let at = es.ipix.len;
-    for i in need { es.ipix.push(0); }
-    es.imgs.push(Img { w: w, h: h, at: at, room: need });
-    return es.imgs.len - 1;
+    es.ipix.resize(at + need, 0);
+    var id = es.imgs.len;
+    let m = Img { w: w, h: h, at: at, room: need };
+    if es.img_free.len > 0 {
+        id = es.img_free[es.img_free.len - 1];
+        es.img_free.pop();
+        es.imgs[id] = m;
+    } else { es.imgs.push(m); }
+    es.img_order.push(id);
+    return id;
 }
 fn put_px(es: Es&, at: i64, r: i64, g: i64, b: i64, a: i64) {
     es.ipix[at] = r as! u8; es.ipix[at + 1] = g as! u8; es.ipix[at + 2] = b as! u8; es.ipix[at + 3] = a as! u8;

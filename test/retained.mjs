@@ -64,7 +64,7 @@ console.log(current.length,'transformed frames match through changes to content,
 
 // Force a clean paint by toggling an inert attribute. The other run
 // can use cached text and image layers across opacity and transform seeks.
-function cards(engine, repaint) {
+function cards(engine, repaint, stationary = false) {
   const commands = [{t:'commit', url:'https://fixture.invalid/', metrics:{width:280,height:200,deviceScaleFactor:1},
     html:`<!doctype html><style>body{margin:0}section{margin:30px;width:152px;height:93px}
     div{width:128px;height:72px;background:#ffe082;font:18px Arial;border-radius:20px}
@@ -89,7 +89,8 @@ function cards(engine, repaint) {
   for (let i=0; i<24; i++) {
     commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
       (edits.get(i) || '') + ';' + (repaint ? 'document.body.title="'+i+'";' : '') +
-      'document.getAnimations().forEach((a,j)=>a.currentTime='+i*70+'+25*j)'}});
+      'document.getAnimations().forEach((a,j)=>a.currentTime='+
+      (stationary ? 'j===1 ? 340 : ' : '') +i*70+'+25*j)'}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot', params:{format:'png'}});
   }
   const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
@@ -106,3 +107,10 @@ const cached=cards('out/ks-engine',false);
 assert.deepEqual(cached,cards('out/ks-engine',true));
 if(process.env.BASE_ENGINE) assert.deepEqual(cached,cards(process.env.BASE_ENGINE,false));
 console.log(cached.length,'overlapping text and image frames match a fresh paint');
+
+// The upper translucent layer stops while the lower card moves underneath.
+// A cache must recheck the full backdrop before copying any finished rows.
+const sparse = cards('out/ks-engine',false,true);
+assert.deepEqual(sparse,cards('out/ks-engine',true,true));
+if(process.env.BASE_ENGINE) assert.deepEqual(sparse,cards(process.env.BASE_ENGINE,false,true));
+console.log(sparse.length,'partially moving frames match through changing overlaps');

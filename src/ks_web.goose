@@ -962,12 +962,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         var reuse: i64 = -1;
         if a1.k == VK_NUM { reuse = a1.n as! i64; }
-        let before = es.imgs.len;
+        let before = es.img_order.len;
         let pixels = es.ipix.len;
         let img = image_decode(es, reuse);
         es.isrc.clear(); es.idat.clear(); es.itmp.clear();
         if img < 0 {
-            es.imgs.resize(before); es.ipix.resize(pixels);
+            // Decoders can fail after reserving a recycled descriptor.
+            while es.img_order.len > before {
+                let slot = es.img_order[es.img_order.len - 1];
+                es.img_order.pop();
+                es.imgs[slot] = Img { w: 0, h: 0, at: 0, room: 0 };
+                es.img_free.push(slot);
+            }
+            es.ipix.resize(pixels);
             return v_null(), true;
         }
         let l = array_new(es);

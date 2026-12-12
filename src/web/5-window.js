@@ -492,12 +492,16 @@ const imageSource = n => {
 };
 // Coalesce in-flight requests. Bound only completed entries, without
 // evicting pending callbacks or dropping pixels still in use by the page.
-const imageLoads = new Map(), imageQueue = [];
-let imageBytes = 0;
+const imageLoads = new Map();
+// Embedded images can be decoded again without a network round trip.
+// Bound their completed entries separately so frequent canvas exports
+// don't evict external images or keep a second large working set alive.
+const imageCache = {queue:[], bytes:0, limit:4194304};
+const inlineCache = {queue:[], bytes:0, limit:1048576};
 K.clearImageCache = disabled => {
   K.cacheDisabled = disabled;
   imageLoads.clear();
-  imageQueue.length = imageBytes = 0;
+  for (const cache of [imageCache, inlineCache]) cache.queue.length = cache.bytes = 0;
 };
 const loadImage = (url, cb) => {
   const l = imageLoads.get(url);
@@ -520,12 +524,13 @@ const loadImage = (url, cb) => {
       if (current && K.cacheDisabled) imageLoads.delete(url);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
-        imageQueue.push({ url, bytes });
-        imageBytes += bytes;
-        while (imageQueue.length > 64 || imageBytes > 4194304) {
-          const old = imageQueue.shift();
+        const cache = url.startsWith('data:') ? inlineCache : imageCache;
+        cache.queue.push({ url, bytes });
+        cache.bytes += bytes;
+        while (cache.queue.length > 64 || cache.bytes > cache.limit) {
+          const old = cache.queue.shift();
           imageLoads.delete(old.url);
-          imageBytes -= old.bytes;
+          cache.bytes -= old.bytes;
         }
       }
     }
