@@ -32,6 +32,13 @@ let stable = {value: 20};
   const list = [cyclic,,cyclic];
   const map = new Map([[cyclic, {value: 'mapped'}]]);
   const closure = () => list;
+  // Each iterator is the only remaining handle to its target. Suspend
+  // with a partially consumed cursor, then resume after several collections.
+  const values = [{n: 1}, {n: 42}].values();
+  const keys = new Map([[{n: 3}, 0], [{n: 21}, 1]]).keys();
+  const letters = 'a🪿'[Symbol.iterator]();
+  values.next(); keys.next(); letters.next();
+  window.iterate = () => [values.next().value.n, keys.next().value.n, letters.next().value];
   const gen = (function*() { const local = {n: 25}; yield 1; yield local; })();
   gen.next();
   const proxy = new Proxy({value: 38}, {});
@@ -114,6 +121,9 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     check = exchange(page, t='cdp', id=62, method='Runtime.evaluate',
                      params={'expression':'check()', 'returnByValue':True})
     assert check['value'] == [42, False, 2, 'value,a,b,c,e,f,g,self', 'mapped', 25, 38, 'preserved'], check
+    iterators = exchange(page, t='cdp', id=143, method='Runtime.evaluate',
+                         params={'expression':'iterate()', 'returnByValue':True})
+    assert iterators['value'] == [42, 21, '🪿'], iterators
     secret = exchange(page, t='cdp', id=63, method='Runtime.callFunctionOn',
                       params={'objectId':remote['objectId'], 'returnByValue':True,
                               'functionDeclaration':'function(){ return this.secret; }'})

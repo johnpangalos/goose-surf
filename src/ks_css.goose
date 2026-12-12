@@ -2700,7 +2700,11 @@ fn style_update(es: Es&) {
         }
         // Start with the last measured sizes. If layout finds a change,
         // cq_again will run the full cascade with the new measurements.
-        if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 && es.styles.len < es.sd_styles * 3 + 4000 { style_partial(es); return; }
+        // A partial restyle appends an entire NX-value row per target.
+        // On animated pages bound the extra space for small documents to
+        // roughly 3.5 MiB before reusing the buffers on the next full pass.
+        let extra = if es.css_motion { 512 } else { 4000 };
+        if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 && es.styles.len < es.sd_styles * 3 + extra { style_partial(es); return; }
     }
     // A partial pass appends to cvals, so its previous styles are still
     // there on the first container retry. Later retries reuse this copy.

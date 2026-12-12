@@ -98,9 +98,11 @@ fn gc_scope(es: Es&, env: i64) {
 fn gc_roots(es: Es&) {
     // Conservatively retain the builtins, native wrappers and specialized
     // records. Side tables can own these independently of JS reachability.
+    // Built-in iterators have no external owner. Trace their targets only
+    // while the iterator itself is reachable (including suspended frames).
     for i in es.objs.len {
         let cls = es.objs[i].cls;
-        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS) { gc_mark(es, i); }
+        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
     for i in es.realms.len {

@@ -535,7 +535,13 @@ const sampleInto = (a, out, sample) => {
     while (i < l.length - 2 && progress >= l[i + 1].at) i++;
     const x = l[i], y = l[i + 1] || x;
     const p = y.at === x.at ? 1 : (progress - x.at) / (y.at - x.at);
-    if (k === 'transform' && x.plan === undefined) x.plan = transformPlan(x.value, y.value);
+    if (x.plan === undefined) {
+      if (k === 'transform') x.plan = transformPlan(x.value, y.value);
+      else if (k === 'opacity' && Number.isFinite(+x.value) && Number.isFinite(+y.value)) {
+        const from = +x.value, to = +y.value;
+        x.plan = p => str(round(lerp(from, to, p), 6));
+      } else x.plan = null;
+    }
     const at = x.ease(p);
     out.set(k, x.plan ? x.plan(at) : discrete(k, x.value, y.value, at));
   }
@@ -684,7 +690,9 @@ Object.defineProperties(Element.prototype, {
     const a = new Animation(new KeyframeEffect(this, frames, opts));
     if (opts && typeof opts === 'object' && opts.id !== undefined) a.id = str(opts.id);
     a.play();
-    K.motionNow();
+    // Resolve the new tracks now. The next style read or settlement can
+    // sample all pending effects together.
+    tracksOf(a.effect[MOTION]);
     return a;
   }, writable: true, configurable: true, enumerable: true },
   getAnimations: { value: function getAnimations(o) { return listAnimations(o && o.subtree ? n => within(this, n) : n => n === this); }, writable: true, configurable: true, enumerable: true },
