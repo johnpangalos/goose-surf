@@ -21,6 +21,7 @@ node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
 node tools/bench-browser.mjs goose cards
+node tools/bench-browser.mjs goose sparse
 node tools/bench-browser.mjs goose resources
 node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
@@ -65,7 +66,12 @@ when the PNG reaches the client. The report also gives separate medians
 for the seek and screenshot calls. Both workloads run headlessly. They measure callback intervals and capture latency.
 The `mixed` variant keeps the same timing and box count, alternating
 six widths and corner radii. The `cards` variant adds white 14 px Arial
-text to every box. Compare the [paired results](layer-measurements.json)
+text to every box. The `sparse` scene uses the same text cards, freezes 46
+at 340 ms and seeks the first two. To reproduce the [incremental rendering
+measurements](incremental-rendering.json), use `RUNS=9 CPU_TIME=1` with
+`paired` or `RUNS=8 CPU_TIME=1` with `compare` and all four browsers.
+The runs rotate the starting browser on every iteration. For the earlier
+layer implementation, compare the [paired results](layer-measurements.json)
 with `RUNS=7`. For a baseline, supply `BASE_ENGINE`, `BASE_ASSETS` and
 `BASE_HOST` together so both Goose builds run through the native host.
 Use `BASE_ENGINE=path/to/old/ks-engine node

@@ -131,7 +131,13 @@ the host and painting. Use process tree PSS for physical memory.
 `HeapProfiler.collectGarbage` requests collection between script calls.
 
 `Kitesurf.getMemoryStats` reports the same sizes plus DOM node counts,
-text and pixel bytes, CSS image slots, collections and peak logical bytes.
+text and pixel bytes, collections and peak logical bytes.
+`imageSlots` and `cssImageSlots` count allocated records, including
+reusable slots. `activeImages` counts decoded images and canvases,
+while `activeCSSImages` counts CSS image requests still tracked.
+`inlineStyles` counts cached inline declaration blocks and `declarations`
+counts individual declarations in the shared stylesheet and inline store.
+These counts can include stale entries until collection or cache eviction.
 `resetPeak` returns the previous peak and restarts sampling. The peak
 is sampled at command boundaries. The native engine has no Wasm runtime
 footprint to report. Separate frame processes appear under `frames`.
