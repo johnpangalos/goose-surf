@@ -518,10 +518,26 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
             } }
             continue;
         }
+        let left = max(0, es.cx0 - gx);
+        let right = min(m.w, es.cx1 - gx);
+        if left >= right { continue; }
+        // Coverage already has 8-bit precision. On an opaque destination
+        // integer source-over rounds exactly as the floating-point path.
+        let opaque = a == 1.0 && !es.cm_on;
         for yy in max(0, es.cy0 - gy)..min(m.h, es.cy1 - gy) {
-            for xx in max(0, es.cx0 - gx)..min(m.w, es.cx1 - gx) {
-                let cov = es.gcov[m.at + yy * m.w + xx];
-                if cov > 0 { blend(es, gx + xx, gy + yy, color, a * (cov as f64) / 255.0); }
+            let from = m.at + yy * m.w;
+            let row = (gy + yy) * es.pw + gx;
+            for xx in left..right {
+                let cov = es.gcov[from + xx] as i64;
+                if cov == 0 { continue; }
+                if opaque && (!es.in_layer || es.la[es.la_at + row + xx] == 255) {
+                    let at = es.fb_at + (row + xx) * 3;
+                    for c in 3 {
+                        let source = (color >> (24 - 8*c)) & 255;
+                        let dest = es.fb[at+c] as i64;
+                        es.fb[at+c] = ((source * cov + dest * (255-cov) + 127) / 255) as! u8;
+                    }
+                } else { blend(es, gx + xx, gy + yy, color, a * (cov as f64) / 255.0); }
             }
         }
     }
@@ -1890,28 +1906,51 @@ fn reuse_projection(es: Es&, i: i64, t: TForm, opacity: f64, x: i64, y: i64, w: 
     }
     let stride = w * 3;
     var at = es.raster_layers[i].patch;
+    var room = es.raster_layers[i].capacity;
     if at < 0 {
         at = es.raster_patches.len;
-        if at + size * 2 > 2097152 { return false, -1; }
-        es.raster_patches.resize(at + size * 2, 0);
+        if at + size + stride > 2097152 { return false, -1; }
+        // A flat or vertically striped backdrop needs only one row.
+        // Keep full rows for other backgrounds when space permits.
+        room = size + stride;
+        let first = (y * es.pw + x) * 3;
+        for row in 1..h {
+            let from = first + row * es.pw * 3;
+            if es.fb[from..from+stride] != es.fb[first..first+stride] { room = size * 2; break; }
+        }
+        if at + room > 2097152 { return false, -1; }
+        es.raster_patches.resize(at + room, 0);
         es.raster_layers[i].patch = at;
-        es.raster_layers[i].capacity = size;
-    } else if size > es.raster_layers[i].capacity { return false, -1; }
-    var same = es.raster_layers[i].ready;
-    if same {
+        es.raster_layers[i].capacity = room;
+    } else if size + stride > room { return false, -1; }
+    let step = if room >= size * 2 { stride } else { 0 };
+    let output = at + room - size;
+    if es.raster_layers[i].ready {
+        var same = true;
         for row in h {
             let from = ((y + row) * es.pw + x) * 3;
-            let to = at + row * stride;
+            let to = at + row * step;
             if es.fb[from..from+stride] != es.raster_patches[to..to+stride] { same = false; break; }
         }
+        if same {
+            for row in h {
+                let from = output + row * stride;
+                let to = ((y + row) * es.pw + x) * 3;
+                es.fb[to..to+stride].copy_from(es.raster_patches[from..from+stride]);
+            }
+            return true, -1;
+        }
     }
+    es.raster_layers[i].ready = false;
     for row in h {
         let from = ((y + row) * es.pw + x) * 3;
-        let to = at + row * stride;
-        if same { es.fb[from..from+stride].copy_from(es.raster_patches[to+size..to+size+stride]); }
-        else { es.raster_patches[to..to+stride].copy_from(es.fb[from..from+stride]); }
+        let to = at + row * step;
+        if step == 0 && row > 0 {
+            // A sibling can move behind a previously flat layer.
+            if es.fb[from..from+stride] != es.raster_patches[to..to+stride] { return false, -1; }
+        } else { es.raster_patches[to..to+stride].copy_from(es.fb[from..from+stride]); }
     }
-    return same, at + size;
+    return false, output;
 }
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ti = es.boxes[b].tf;
@@ -2096,9 +2135,11 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         es.lay.append(es.raster_rgba[at..at + bytes]);
     }
     if solid < 0 && opacity < 1.0 {
+        var alpha: u8[256] = [0; 256];
+        for i in 256 { alpha[i] = ((i as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8; }
         for j in w * h {
             let at = j * 4 + 3;
-            es.lay[at] = ((es.lay[at] as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8;
+            es.lay[at] = alpha[es.lay[at] as i64];
         }
     }
     for y in oy0..oy1 { for x in ox0..ox1 {
@@ -2121,6 +2162,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let iv = if v < 0.0 { -1 } else { v as! i64 };
         // Most samples inside a card cover a uniform background. Four
         // identical texels interpolate to that texel, including its alpha.
+        let fu = u - (iu as f64); let fv = v - (iv as f64);
         if direct && iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h {
             let at = (iv * w + iu) * 4;
             let below = at + w * 4;
@@ -2136,8 +2178,27 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 }
                 continue;
             }
+            // The four samples are in bounds. Decode two adjacent RGBA
+            // pairs once and keep the original interpolation order, including
+            // alpha rounding at translucent text and antialiased edges.
+            let wa = (es.lay[at+3] as f64) * ((1.0-fu)*(1.0-fv));
+            let wb = (es.lay[at+7] as f64) * (fu*(1.0-fv));
+            let wc = (es.lay[below+3] as f64) * ((1.0-fu)*fv);
+            let wd = (es.lay[below+7] as f64) * (fu*fv);
+            let sum = wa + wb + wc + wd;
+            if sum > 0.0 {
+                let pos = es.fb_at + (y * es.pw + x) * 3;
+                let coverage = min(1.0, sum / 255.0);
+                for c in 3 {
+                    let value = (es.lay[at+c] as f64) * wa + (es.lay[at+4+c] as f64) * wb +
+                        (es.lay[below+c] as f64) * wc + (es.lay[below+4+c] as f64) * wd;
+                    let src = (value / sum + 0.5) as! i64;
+                    let dst = es.fb[pos+c] as f64;
+                    es.fb[pos+c] = (dst + ((src as f64) - dst) * coverage + 0.5) as! u8;
+                }
+            }
+            continue;
         }
-        let fu = u - (iu as f64); let fv = v - (iv as f64);
         var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
         for c in 4 {
             let cx = iu + (c & 1); let cy = iv + (c >> 1);
