@@ -342,7 +342,7 @@ recursive fn materialize(es: Es&, o: i64) {
     if es.objs[o].pv.k == 1 { return; }
     let cls = es.objs[o].cls;
     if cls != OC_FUNC && cls != OC_NATIVE && cls != OC_BOUND { return; }
-    es.objs[o].pv = Val { k: 1, r: 0, n: 0.0 };
+    es.objs[o].pv.k = 1; // retain the closure world in pv.r
     if cls == OC_FUNC {
         let t = es.objs[o].a;
         let tm = es.tmpls[t];
@@ -375,8 +375,7 @@ fn own(es: Es&, o: i64, key: i64) -> i64 {
 // A world's key in Es.global_lex.
 fn lex_key(world: i64, name: i64) -> i64 { return ((world >> 1) << 40) + name; }
 // The property holding global `name` for code of a world, or -1.
-fn world_prop(es: const Es&, t: i64, name: i64) -> i64 {
-    let w = es.tmpls[t].world;
+fn world_prop(es: const Es&, w: i64, name: i64) -> i64 {
     if (w & 1) == 0 { return -1; }
     return own_prop(es, es.realms[w >> 1].alone, name);
 }
@@ -803,12 +802,19 @@ recursive fn own_enumerable(es: Es&, obj: i64, key: i64) -> bool {
 // Function objects
 
 fn make_closure(es: Es&, t: i64, env: i64) -> i64 {
+    return closure_in_world(es, t, env, es.tmpls[t].world);
+}
+// OC_FUNC uses pv.k for lazy properties and pv.r for the lexical world.
+// Templates, including their bytecode and tier plans, can be shared even
+// when callbacks outlive the realm in which they were created.
+fn closure_in_world(es: Es&, t: i64, env: i64, world: i64) -> i64 {
     let f = es.tmpls[t].flags;
     var proto = P_FUNCTION;
     if (f & TF_GEN) != 0 { proto = P_GENERATOR_FUNCTION; }
     else if (f & TF_ASYNC) != 0 { proto = P_ASYNC_FUNCTION; }
     let o = obj_new(es, proto, OC_FUNC);
     es.objs[o].a = t;
+    es.objs[o].pv.r = world;
     es.objs[o].b = env;
     es.objs[o].callable = true;
     es.objs[o].ctor = (f & (TF_ARROW | TF_METHOD | TF_ASYNC | TF_GEN)) == 0;
@@ -909,7 +915,7 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
                 thisv = v_obj(o);
             }
         } else if (tm.flags & TF_STRICT) == 0 && is_nullish(thisv) {
-            thisv = v_obj(realm_this(es, tm.world));
+            thisv = v_obj(realm_this(es, es.objs[f].pv.r));
         }
         if tm.this_slot >= 0 { es.env_vals[ev + tm.this_slot] = thisv; }
         if tm.newtarget_slot >= 0 {
@@ -934,9 +940,9 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         for i in min(argc, tm.nparams) { es.env_vals[ev + tm.param_start + i] = es.stack[argbase + i]; }
     }
     if es.fp >= es.frames.len {
-        es.frames.push(Frame { fobj: f, tmpl: t, pc: tm.code_start, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop });
+        es.frames.push(Frame { world: es.objs[f].pv.r, fobj: f, tmpl: t, pc: tm.code_start, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop });
     } else {
-        es.frames[es.fp] = Frame { fobj: f, tmpl: t, pc: tm.code_start, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop };
+        es.frames[es.fp] = Frame { world: es.objs[f].pv.r, fobj: f, tmpl: t, pc: tm.code_start, base: es.sp, env: env, entry_env: env, argc: argc, args: argbase, hbase: es.hp, construct: construct, newtarget: newtarget, thisv: thisv, stop: stop };
     }
     es.fp += 1;
     if es.fp > 2000 {
@@ -2066,9 +2072,9 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_GET_GLOBAL => {
                 let name = es.code[pc];
                 pc += 1;
-                let world = es.tmpls[es.frames[fi].tmpl].world;
+                let world = es.frames[fi].world;
                 let global = realm_global(es, world);
-                let wp = world_prop(es, es.frames[fi].tmpl, name);
+                let wp = world_prop(es, world, name);
                 let gl = es.global_lex.get(lex_key(world, name));
                 if wp >= 0 { push(es, es.props[wp].v); }
                 else if gl {
@@ -2092,10 +2098,10 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_TYPEOF_GLOBAL => {
                 let name = es.code[pc];
                 pc += 1;
-                let world = es.tmpls[es.frames[fi].tmpl].world;
+                let world = es.frames[fi].world;
                 let global = realm_global(es, world);
                 let gl = es.global_lex.get(lex_key(world, name));
-                let wp = world_prop(es, es.frames[fi].tmpl, name);
+                let wp = world_prop(es, world, name);
                 if wp >= 0 { let v = es.props[wp].v; push(es, v_str(typeof_atom(es, v))); }
                 else if gl {
                     let v = es.env_vals[gl];
@@ -2111,7 +2117,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 let mode = es.code[pc + 1];
                 pc += 2;
                 let v = es.stack[es.sp - 1];
-                let world = es.tmpls[es.frames[fi].tmpl].world;
+                let world = es.frames[fi].world;
                 let global = realm_global(es, world);
                 let lk = lex_key(world, name);
                 let gl = es.global_lex.get(lk);
@@ -2138,7 +2144,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_DECL_GVAR => {
                 let name = es.code[pc];
                 pc += 1;
-                let world = es.tmpls[es.frames[fi].tmpl].world;
+                let world = es.frames[fi].world;
                 let global = realm_global(es, world);
                 if (world & 1) == 1 {
                     let alone = es.realms[world >> 1].alone;
@@ -2151,7 +2157,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 let name = es.code[pc];
                 pc += 1;
                 let v = pop(es);
-                let world = es.tmpls[es.frames[fi].tmpl].world;
+                let world = es.frames[fi].world;
                 let lk = lex_key(world, name);
                 if (world & 1) == 1 { put_prop(es, es.realms[world >> 1].alone, name, v, PF_DEFAULT); }
                 else if !es.global_lex.contains(lk) {
@@ -2166,7 +2172,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_DEL_VAR => {
                 let name = es.code[pc];
                 pc += 1;
-                let r = delete_prop(es, realm_global(es, es.tmpls[es.frames[fi].tmpl].world), name);
+                let r = delete_prop(es, realm_global(es, es.frames[fi].world), name);
                 push(es, v_bool(r));
             },
             OP_PUSH_ENV => {
@@ -2180,7 +2186,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 env = e.parent;
             },
             OP_COPY_ENV => { env = env_copy(es, env); },
-            OP_THIS_GLOBAL => { push(es, v_obj(realm_this(es, es.tmpls[es.frames[fi].tmpl].world))); },
+            OP_THIS_GLOBAL => { push(es, v_obj(realm_this(es, es.frames[fi].world))); },
             OP_GET_PROP, OP_GET_METHOD, OP_GET_PROP_KEEP => {
                 let key = es.code[pc];
                 pc += 1;
@@ -2379,9 +2385,9 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 ok = copy_data_properties(es, o, src, -1, 0);
             },
             OP_CLOSURE => {
-                let t = es.code[pc] + es.tmpls[es.frames[fi].tmpl].delta;
+                let t = es.code[pc];
                 pc += 1;
-                push(es, v_obj(make_closure(es, t, env)));
+                push(es, v_obj(closure_in_world(es, t, env, es.frames[fi].world)));
             },
             OP_REGEX => {
                 let src = es.code[pc];
@@ -2947,7 +2953,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_CLASS => {
-                let t = es.code[pc] + es.tmpls[es.frames[fi].tmpl].delta;
+                let t = es.code[pc];
                 let has_super = es.code[pc + 1];
                 let name = es.code[pc + 2];
                 pc += 3;
@@ -2969,7 +2975,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
                 if ok {
                     let proto = obj_new(es, proto_parent, OC_PLAIN);
-                    let ctor = make_closure(es, t, env);
+                    let ctor = closure_in_world(es, t, env, es.frames[fi].world);
                     es.objs[ctor].proto = ctor_parent;
                     es.objs[ctor].ctor = true;
                     es.objs[ctor].c = proto;

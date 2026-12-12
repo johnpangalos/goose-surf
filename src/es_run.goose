@@ -106,7 +106,7 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
 // Evaluate source in global scope; returns completion value.
 recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool {
     var world = es.realm * 2;
-    if es.fp > 0 { world = es.tmpls[es.frames[es.fp - 1].tmpl].world; }
+    if es.fp > 0 { world = es.frames[es.fp - 1].world; }
     es.compile_world = world;
     let t = compile_source(es, start, end, false);
     es.compile_world = 0;

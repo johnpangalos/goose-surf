@@ -481,16 +481,8 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     web_init(es);
     page_natives(es);
     es.global = held;
-    // the prelude's functions again, for this realm
-    es.scripts.clear(); // the new realm copies prelude templates
-    let base = es.tmpls.len;
-    for i in es.quiet_tmpls {
-        var t = es.tmpls[i];
-        t.world = r * 2;
-        t.delta = base;
-        es.tmpls.push(t);
-    }
-    let f = make_closure(es, es.prelude + base, -1);
+    // Instantiate fresh closures and globals over the shared prelude.
+    let f = closure_in_world(es, es.prelude, -1, r * 2);
     let v, ok = call0(es, v_obj(f), v_obj(g));
     if !ok { let e = es.exc; page_error(es, e); }
     world_init(es, r);

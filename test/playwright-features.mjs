@@ -1451,6 +1451,30 @@ T.frames = async ({ page }) => {
   await page.goto(base + '/frames');
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');
 };
+T.frameGlobals = async ({page}) => {
+  await page.goto(base + '/');
+  const result = await page.evaluate(async () => {
+    const children = await Promise.all(['A','B'].map(title => new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.onload = () => resolve(frame.contentWindow);
+      frame.srcdoc = `<title>${title}</title><script>
+        window.sample = async function sample() {
+          await Promise.resolve();
+          const item = document.createElement("p");
+          return [document.title, window === globalThis, item.ownerDocument === document, parent.document.title];
+        };
+      </script>`;
+      document.body.append(frame);
+    })));
+    // Read lazy function properties before calling with a foreign receiver.
+    const [a,b] = children;
+    const readA = a.sample, readB = b.sample;
+    const names = [readA.name,readB.length,a.Document.prototype.createElement.name];
+    b.document.title = 'Updated';
+    return [names,await readB.call(a),await readA.call(b),document.title];
+  });
+  assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
+};
 T.accessibilityTree = async ({page, context}) => {
   await page.setContent(`<title>Cart</title><main>
     <h1>Checkout</h1><label for="q">Quantity</label><input id="q" value="4">

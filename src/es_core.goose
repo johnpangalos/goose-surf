@@ -159,7 +159,6 @@ struct Tmpl {
     tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, -1 for generic, below -1 for host specializations
     line: i64 = 0,
     world: i64 = 0,       // whose globals it sees, see Es.realms
-    delta: i64 = 0,       // how far the templates that its code names are from the ones it means
 }
 const TF_ARROW: i64 = 1;
 const TF_ASYNC: i64 = 2;
@@ -192,6 +191,7 @@ struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 struct ScriptMark { tmpl: i64, code: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64 }
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
+    world: i64 = 0,   // inherited from the executing closure
     fobj: i64,
     tmpl: i64,
     pc: i64,
@@ -1728,7 +1728,7 @@ fn node_realm(es: const Es&, n: i64) -> i64 {
 
 // The realm of the code that is running.
 fn realm_now(es: const Es&) -> i64 {
-    if es.fp > 0 { return es.tmpls[es.frames[es.fp - 1].tmpl].world >> 1; }
+    if es.fp > 0 { return es.frames[es.fp - 1].world >> 1; }
     return es.realm;
 }
 fn realm_this(es: const Es&, world: i64) -> i64 {
@@ -1737,7 +1737,7 @@ fn realm_this(es: const Es&, world: i64) -> i64 {
 }
 fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
 // Is the function part of the prelude?
-fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls || es.tmpls[t].delta > 0; }
+fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls; }
 // Small objects already have an ordered list. Avoid allocating a second
 // index for each short-lived descriptor, result or function. Once promoted,
 // keep the index even after deletions so repeated edits never rebuild it.
