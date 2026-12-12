@@ -48,6 +48,9 @@ fn layer_close(es: Es&, v: View) {
         let a = es.la[es.la_at + i];
         es.lay[i * 4 + 3] = a;
     }
+    layer_restore(es, v);
+}
+fn layer_restore(es: Es&, v: View) {
     es.fb.resize(es.fb_at);
     es.la.resize(es.la_at);
     es.fb_at = v.fb;

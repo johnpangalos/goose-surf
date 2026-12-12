@@ -1712,6 +1712,48 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
     }
     return x0, y0, x1, y1;
 }
+// A transformed solid background needs only a coverage mask. Keep one
+// resolved device-space shape (up to 256 KiB) across frames. No node or
+// style identities survive a layout. Colour and opacity are sampled anew.
+fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
+    let q = es.boxes[b]; let st = q.st;
+    if q.kind != BX_BLOCK || q.anon || q.hid || q.node < 0 || q.marker >= 0 || b == es.canvas_box ||
+       q.cr_n > 0 || q.sl_n > 0 || q.cap_t != 0.0 || q.cap_b != 0.0 || q.w <= 0.0 || q.h <= 0.0 ||
+       q.bt != 0.0 || q.bl != 0.0 || q.br != 0.0 || q.bb != 0.0 || is_hidden(es, st) ||
+       s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
+       sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR || native_look(es, b) || legend_of(es, b) >= 0 ||
+       dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return -1; }
+    es.cx_st = st; es.cx_lh = st; es.cx_node = q.node;
+    let color = s_color(es, st, X_BACKGROUND_COLOR);
+    if (color & 255) == 0 { return -1; }
+    let how = named_box(es, st, X_BACKGROUND_CLIP, list_len(es, st, X_BACKGROUND_IMAGE) - 1);
+    if how == 4 { return -1; }
+    set_clip(es, q.clip);
+    if es.cm_on { return -1; }
+    let shape = box_shape(es, b, q.ax, q.ay, q.w, q.h);
+    let s = shape_part(es, b, shape, how);
+    let x0 = max(es.cx0, floor(s.x0) as! i64); let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
+    let y0 = max(es.cy0, floor(s.y0) as! i64); let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    let key: f64[23] = [w as f64, h as f64, x0 as f64, y0 as f64, x1 as f64, y1 as f64,
+        s.x0, s.y0, s.x1, s.y1, s.tl, s.tr, s.br, s.bl, s.tlv, s.trv, s.brv, s.blv,
+        s.tlk, s.trk, s.brk, s.blk, (color & 255) as f64];
+    var hit = es.fill_mask.len > 0;
+    for i in 23 { if key[i] != es.fill_key[i] { hit = false; break; } }
+    if !hit {
+        // A transparent one-pixel apron lets all four taps read the mask
+        // even at the edges of the layer.
+        es.fill_key = key;
+        es.fill_mask.clear();
+        es.fill_mask.resize((w + 2) * (h + 2), 0);
+        let a = ((color & 255) as f64) / 255.0;
+        for y in y0..y1 { for x in x0..x1 {
+            let cov = if is_round(s) { shape_cov(s, (x as f64) + 0.5, (y as f64) + 0.5) } else { 1.0 };
+            es.fill_mask[(y + 1) * (w + 2) + x + 1] = (a * cov * 255.0 + 0.5) as! u8;
+        } }
+    }
+    return color;
+}
+
 // Paint items lo..hi, the contents of the transformed box b: upright into a
 // layer of their own, which is then drawn through the box's matrix.
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
@@ -1773,10 +1815,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let exact = es.p_exact;
     es.p_exact = larger;
     es.p_x = x0; es.p_y = y0; es.p_s = k;
-    paint_range(es, start, hi);
+    var solid: i64 = -1;
+    if flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
+        solid = retained_fill(es, b, w, h);
+    }
+    if solid < 0 { paint_range(es, start, hi); }
     es.p_exact = exact;
-    layer_close(es, view);
-    if opacity < 1.0 {
+    if solid >= 0 { layer_restore(es, view); } else { layer_close(es, view); }
+    if solid < 0 && opacity < 1.0 {
         for j in w * h {
             let at = j * 4 + 3;
             es.lay[at] = ((es.lay[at] as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8;
@@ -1789,6 +1835,30 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     es.tforms[ti].parent = t.parent;
     let ox0 = max(kx0, floor(dev_x(es, o.x)) as! i64); let oy0 = max(ky0, floor(dev_y(es, o.y)) as! i64);
     let ox1 = min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64); let oy1 = min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64);
+    if solid >= 0 {
+        // Match the intermediate alpha rounding of a composited group.
+        var alpha: f64[256] = [0.0; 256];
+        for i in 256 { alpha[i] = floor((i as f64) / 255.0 * opacity * 255.0 + 0.5); }
+        let stride = w + 2;
+        for y in oy0..oy1 {
+            let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
+            for x in ox0..ox1 {
+                let dx = ((x as f64) + 0.5) / ps + pdx - t.e;
+                let u = ((t.d * dx - t.c * dy) / det - x0) * k - 0.5;
+                let v = ((t.a * dy - t.b * dx) / det - y0) * k - 0.5;
+                if u < -1.0 || v < -1.0 || u >= w as f64 || v >= h as f64 { continue; }
+                let iu = floor(u); let iv = floor(v);
+                let fu = u - iu; let fv = v - iv;
+                let at = ((iv as! i64) + 1) * stride + (iu as! i64) + 1;
+                let a = alpha[es.fill_mask[at] as i64] * ((1.0 - fu) * (1.0 - fv))
+                      + alpha[es.fill_mask[at + 1] as i64] * (fu * (1.0 - fv))
+                      + alpha[es.fill_mask[at + stride] as i64] * ((1.0 - fu) * fv)
+                      + alpha[es.fill_mask[at + stride + 1] as i64] * (fu * fv);
+                blend(es, x, y, solid, min(1.0, a / 255.0));
+            }
+        }
+        return;
+    }
     for y in oy0..oy1 { for x in ox0..ox1 {
         let mx, my, seen = tf_back(t, ((x as f64) + 0.5) / ps + pdx, ((y as f64) + 0.5) / ps + pdy);
         if !seen { continue; }
