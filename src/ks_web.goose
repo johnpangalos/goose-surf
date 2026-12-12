@@ -640,7 +640,7 @@ fn web_lower(es: Es&, id: i64) -> i64 {
             let v = ascii_lower(es.units[s.start + j] as i64);
             es.units.push(v as! u16);
         }
-        return str_from_tail(es, start);
+        return js_tail(es, start);
     }
     return id;
 }
@@ -734,6 +734,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
         1429, 1438, 1453, 1576, 1578 => { return; }, // connected, isNode, metrics, zoom, walkNext
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
+        1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
     }

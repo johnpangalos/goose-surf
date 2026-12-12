@@ -80,6 +80,7 @@ fn gc_text(es: Es&) {
     for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
+    for file in es.file_faces { gc_keep_text(es, file.name); }
     for i in es.nodes.len {
         let node = es.nodes[i];
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
@@ -104,7 +105,7 @@ fn gc_text(es: Es&) {
     for id in es.gc_candidates {
         if es.gc_strings[id] {
             let s = es.strs[id];
-            if s.len >= 512 && es.inline_by_str.contains(id) { continue; }
+            if es.inline_by_str.contains(id) { continue; }
             if s.len <= 128 && es.recent_text.len > 0 {
                 let at = (s.hash & 8191) as! i64;
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }
@@ -183,12 +184,12 @@ fn gc_text(es: Es&) {
         es.units.resize(n);
     }
     if share { es.gc_units_at = es.units.len; }
-    // Revisit long strings after the last descriptor or JS owner dies.
+    // Revisit page results after the last descriptor or JS owner dies.
     var keep: i64 = 0;
     for i in es.gc_candidates.len {
         let id = es.gc_candidates[i];
         let s = es.strs[id];
-        if s.managed && s.len > 128 && s.atom != id {
+        if s.managed && (!es.gc_host || s.len > 128) && s.atom != id {
             es.gc_candidates[keep] = id;
             keep += 1;
         }

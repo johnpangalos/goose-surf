@@ -710,6 +710,7 @@ root struct Es {
     wall_ms: f64 = 1767225600000.0,
     // page
     out: u8[>..] = [],          // pending output lines
+    wire_ids: i64[>..] = [], // recent long command strings
     wire_text: u16[>..] = [], // transient input for the command parser
     inq: u8[>..] = [],          // input lines that arrived during a dialog
     handles: Val[>..] = [],     // remote objects
@@ -1237,16 +1238,25 @@ fn text_escape(es: Es&, v: Val) {
 }
 // New string from UTF-16 units already appended at es.units[start..].
 fn str_from_tail(es: Es&, start: i64) -> i64 {
-    return str_appended(es, start, start);
+    return str_appended(es, start, start, false);
+}
+// A JS result may hit a cached native string. Never take ownership of
+// an existing entry, and do not promote a JS-only hit into a native root.
+fn js_tail(es: Es&, start: i64) -> i64 {
+    let before = es.strs.len;
+    let id = str_appended(es, start, start, true);
+    if id < before { return id; }
+    if es.gc_host || es.gc_floor == 0 { return js_text(es, id); }
+    return manage_result(es, id);
 }
 // Short repeated text (property names, CSS units and animation values)
 // would otherwise keep another Str and UTF-16 range after every frame.
 // Only discard units owned by this append. Concatenation can share a prefix.
-fn str_appended(es: Es&, start: i64, discard: i64) -> i64 {
+fn str_appended(es: Es&, start: i64, discard: i64, js: bool) -> i64 {
     let len = es.units.len - start;
     if len <= 128 && es.gc_floor > 0 {
         let id = es.strs.len;
-        let result = short_text(es, start, len);
+        let result = short_text(es, start, len, js);
         if result != id { es.units.resize(discard); }
         return result;
     }
@@ -1255,7 +1265,7 @@ fn str_appended(es: Es&, start: i64, discard: i64) -> i64 {
 }
 // String indexing, splitting and regexp captures also produce short
 // strings. Reuse their records without copying or discarding source units.
-fn short_text(es: Es&, start: i64, len: i64) -> i64 {
+fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
     if es.recent_text.len == 0 { es.recent_text.resize(8192, -1); }
     let text = es.units[start..start + len];
     let hash = str_hash_units(text);
@@ -1265,7 +1275,7 @@ fn short_text(es: Es&, start: i64, len: i64) -> i64 {
         let t = es.strs[old];
         if t.hash == hash && t.len == len && es.units[t.start..t.start+len] == text {
             // A cache hit can pass a JS result to a native caller.
-            if t.managed { es.strs[old].managed = false; }
+            if t.managed && !js { es.strs[old].managed = false; }
             return old;
         }
     }
@@ -1284,7 +1294,10 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     let s = es.strs[id];
     if lo == 0 && hi == s.len { return id; }
     if hi - lo <= 128 && es.gc_floor > 0 && !es.loading_prelude && !es.gc_host {
-        return short_text(es, s.start + lo, hi - lo);
+        let before = es.strs.len;
+        let part = short_text(es, s.start + lo, hi - lo, true);
+        if part < before { return part; }
+        return manage_result(es, part);
     }
     let nid = es.strs.len;
     es.strs.push(Str { start: s.start + lo, len: hi - lo });
@@ -1295,7 +1308,7 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
         if shared != nid { es.strs.pop(); }
         return shared;
     }
-    if es.gc_floor > 0 && (es.gc_host || hi - lo >= 512) { return manage_result(es, nid); }
+    if es.gc_floor > 0 { return manage_result(es, nid); }
     return nid;
 }
 fn utf8_to_units(out: u16[>..]&, b: const u8[:]) {
@@ -1391,8 +1404,11 @@ fn str_cmp(es: const Es&, a: i64, b: i64) -> i64 {
     return 0;
 }
 fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
+    // concat_units may return either input or a cached short string.
+    // Only the newly allocated result belongs to this JS addition.
+    let before = es.strs.len;
     let v = concat_units(es, a, b);
-    if v != a && v != b && !es.gc_host && es.gc_floor > 0 && es.strs[v].len >= 512 { return js_text(es, v); }
+    if v >= before && !es.gc_host && es.gc_floor > 0 { return manage_result(es, v); }
     return v;
 }
 fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
@@ -1404,14 +1420,14 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     if sa.start + sa.len == es.units.len {
         let start = sa.start;
         for i in sb.len { es.units.push(es.units[sb.start + i]); }
-        return str_appended(es, start, start + sa.len);
+        return str_appended(es, start, start + sa.len, true);
     }
     let n = sa.len + sb.len;
     if n < 64 {
         let start = es.units.len;
         for i in sa.len { es.units.push(es.units[sa.start + i]); }
         for i in sb.len { es.units.push(es.units[sb.start + i]); }
-        return str_from_tail(es, start);
+        return str_appended(es, start, start, true);
     }
     // One that keeps being added to has room on that side for as much again,
     // and shares what it has with what it becomes.

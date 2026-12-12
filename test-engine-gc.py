@@ -576,3 +576,44 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         assert max(frames[2:]) - min(frames[2:]) < 8 * 1024, 'suspended frames kept growing'
     page.stdin.close()
     assert page.wait(timeout=10) == 0
+
+# Distinct short strings exercise the result cache, sliced backing stores
+# and native attribute references after many other entries have been reused.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+    exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
+      let tick = 10000;
+      window.labels = () => {
+        let item;
+        for (let i=0; i<1200; i++) {
+          const s = ('item-' + (++tick)).toUpperCase();
+          item = s.slice(1);
+          if (tick === 11234) {
+            const box = document.createElement('span');
+            box.title = item;
+            const keys = new Map([[s, item]]);
+            const stem = item.slice(1);
+            window.again = () => [box.title, keys.get('ITEM-11234'), stem, s];
+          }
+        }
+        return item;
+      };
+      void 0
+    """})
+    labels = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=i+2, method='Runtime.evaluate',
+                          params={'expression':'labels()', 'returnByValue':True})
+        assert result['value'] == 'TEM-' + str(10000 + 1200 * (i+1)), result
+        if i % 4 == 3:
+            labels.append(rss_kib(page))
+    result = exchange(page, t='cdp', id=34, method='Runtime.evaluate',
+                      params={'expression':'again()', 'returnByValue':True})
+    assert result['value'] == ['TEM-11234', 'TEM-11234', 'EM-11234', 'ITEM-11234'], result
+    print('38,400 distinct short labels, RSS (KiB) every four batches', labels)
+    if len(sys.argv) == 1:
+        assert max(labels[1:]) - min(labels[1:]) < 8 * 1024, 'short labels kept growing'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0

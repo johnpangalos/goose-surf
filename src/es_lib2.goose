@@ -143,9 +143,8 @@ fn concat_ktmp(es: Es&, mark: i64) -> i64 {
         for j in ps.len { es.units.push(es.units[ps.start + j]); }
     }
     es.ktmp.resize(mark);
-    let id = str_from_tail(es, st);
-    if !es.gc_host && es.gc_floor > 0 && es.strs[id].len >= 512 { return js_text(es, id); }
-    return id;
+    if !es.gc_host && es.gc_floor > 0 { return js_tail(es, st); }
+    return str_from_tail(es, st);
 }
 fn concat_parts(es: Es&, parts: const i64[:]) -> i64 {
     let st = es.units.len;
@@ -410,7 +409,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                     else { es.units.push(upper_unit(c) as! u16); }
                 }
             }
-            return v_str(js_text(es, str_from_tail(es, st))), true;
+            return v_str(js_tail(es, st)), true;
         },
         423 => { return v_str(str_trim(es, s, true, true)), true; },
         424 => { return v_str(str_trim(es, s, true, false)), true; },
@@ -429,7 +428,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if id == 433 { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
             for k in need { es.units.push(es.units[es.strs[fill].start + (k % fl)]); }
             if id == 432 { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
-            return v_str(js_text(es, str_from_tail(es, st))), true;
+            return v_str(js_tail(es, st)), true;
         },
         434 => {
             let n, ok2 = to_number(es, a0);
@@ -439,7 +438,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if cnt * len > 200000000 { throw_range(es, "Invalid string length"); return v_undef(), false; }
             let st = es.units.len;
             for k in cnt { for i in len { es.units.push(es.units[es.strs[s].start + i]); } }
-            return v_str(js_text(es, str_from_tail(es, st))), true;
+            return v_str(js_tail(es, st)), true;
         },
         435 => {
             let mark = es.ktmp.len;
@@ -1078,6 +1077,18 @@ fn json_lit(es: const Es&, p: JsonP&, lit: const u8[:]) -> bool {
     p.pos += lit.len;
     return true;
 }
+// Automation clients repeatedly send the same helpers. Native command
+// strings already outlive the call. Reuse an exact match before appending
+// another copy. This table never holds a collectible JS string.
+fn wire_string(es: Es&, text: const u16[:]) -> i64 {
+    if es.wire_ids.len == 0 { es.wire_ids.resize(256, -1); }
+    let slot = (text.len ^ (str_hash_units(text[..32]) as! i64)) & 255;
+    let old = es.wire_ids[slot];
+    if old >= 0 && str_units(es, old) == text { return old; }
+    let id = str_new_units(es, text);
+    es.wire_ids[slot] = id;
+    return id;
+}
 fn json_string(es: Es&, p: JsonP&) -> i64, bool {
     p.pos += 1;
     var out: u16[>..] = [];
@@ -1085,6 +1096,7 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
         let c = json_unit(es, p.s, p.pos);
         if c == 34 {
             p.pos += 1;
+            if p.s < 0 && out.len > 128 && !es.gc_host { return wire_string(es, out[..]), true; }
             let id = str_new_units(es, out[..]);
             if es.gc_host { return js_text(es, id), true; }
             return id, true;
@@ -1329,7 +1341,7 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Va
     if ok && wrote {
         let st = es.units.len;
         for i in jo..es.jout.len { es.units.push(es.jout[i]); }
-        res = v_str(js_text(es, str_from_tail(es, st)));
+        res = v_str(js_tail(es, st));
     }
     es.jout.resize(jo);
     es.jind.resize(ji);

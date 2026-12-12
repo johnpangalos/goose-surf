@@ -55,8 +55,16 @@ fn out_bytes_q(es: Es&, b: const u8[:]) { let s = str_new(es, b); out_q(es, s); 
 fn out_int(es: Es&, n: i64) { out_num(es, n as f64); }
 fn out_num(es: Es&, n: f64) {
     if !num_is_finite(n) { out(es, "0"); return; }
-    let s = num_to_str(es, n);
-    out_raw(es, s);
+    // Protocol counters and coordinates never need JS string identities.
+    if n > -9007199254740992.0 && n < 9007199254740992.0 && n == floor(n) {
+        format(es.out, n as! i64);
+        return;
+    }
+    let start = es.units.len;
+    var scratch: u8[>..] = [];
+    num_to_units(es.units, n, scratch);
+    units_to_utf8(es.out, es.units[start..]);
+    es.units.resize(start);
 }
 fn out_bool(es: Es&, b: bool) { if b { out(es, "true"); } else { out(es, "false"); } }
 fn out_flush(es: Es&) {
