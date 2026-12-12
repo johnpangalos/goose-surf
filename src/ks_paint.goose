@@ -1759,7 +1759,7 @@ fn mask_interior(es: Es&, w: i64, h: i64) {
     es.fill_inner = [0; 4];
     for j in h {
         let y = if j % 2 == 0 { (h - 1 - j) / 2 } else { (h + j) / 2 };
-        let row = (y + 1) * (w + 2) + 1;
+        let row = es.fill_at + (y + 1) * (w + 2) + 1;
         var l = w / 2;
         var r = l;
         while l > left && es.fill_mask[row + l - 1] == 255 { l -= 1; }
@@ -1804,8 +1804,8 @@ fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
     return x as! i64, min(hi, (end as! i64) + 1);
 }
 
-// A transformed solid background needs only a coverage mask. Keep one
-// resolved device-space shape (up to 256 KiB) across frames. No node or
+// A transformed solid background needs only a coverage mask. Keep up to
+// 16 resolved device-space shapes (256 KiB total) across frames. No node or
 // style identities survive a layout. Colour and opacity are sampled anew.
 fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let q = es.boxes[b]; let st = q.st;
@@ -1829,21 +1829,32 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let key: f64[23] = [w as f64, h as f64, x0 as f64, y0 as f64, x1 as f64, y1 as f64,
         s.x0, s.y0, s.x1, s.y1, s.tl, s.tr, s.br, s.bl, s.tlv, s.trv, s.brv, s.blv,
         s.tlk, s.trk, s.brk, s.blk, (color & 255) as f64];
-    var hit = es.fill_mask.len > 0;
-    for i in 23 { if key[i] != es.fill_key[i] { hit = false; break; } }
-    if !hit {
-        // A transparent one-pixel apron lets all four taps read the mask
-        // even at the edges of the layer.
-        es.fill_key = key;
-        es.fill_mask.clear();
-        es.fill_mask.resize((w + 2) * (h + 2), 0);
-        let a = ((color & 255) as f64) / 255.0;
-        for y in y0..y1 { for x in x0..x1 {
-            let cov = if is_round(s) { shape_cov(s, (x as f64) + 0.5, (y as f64) + 0.5) } else { 1.0 };
-            es.fill_mask[(y + 1) * (w + 2) + x + 1] = (a * cov * 255.0 + 0.5) as! u8;
-        } }
-        mask_interior(es, w, h);
+    for j in es.fill_cache.len {
+        let k = es.fill_cache.len - j - 1;
+        var hit = true;
+        for i in 23 { if key[i] != es.fill_cache[k].key[i] { hit = false; break; } }
+        if hit {
+            es.fill_at = es.fill_cache[k].at;
+            es.fill_inner = es.fill_cache[k].inner;
+            return color;
+        }
     }
+    // Discard the batch together so masks stay contiguous, with a
+    // transparent apron for the bilinear sampler at each layer edge.
+    let bytes = (w + 2) * (h + 2);
+    if es.fill_cache.len >= 16 || es.fill_mask.len + bytes > 262144 {
+        es.fill_cache.clear();
+        es.fill_mask.clear();
+    }
+    es.fill_at = es.fill_mask.len;
+    es.fill_mask.resize(es.fill_at + bytes, 0);
+    let a = ((color & 255) as f64) / 255.0;
+    for y in y0..y1 { for x in x0..x1 {
+        let cov = if is_round(s) { shape_cov(s, (x as f64) + 0.5, (y as f64) + 0.5) } else { 1.0 };
+        es.fill_mask[es.fill_at + (y + 1) * (w + 2) + x + 1] = (a * cov * 255.0 + 0.5) as! u8;
+    } }
+    mask_interior(es, w, h);
+    es.fill_cache.push(FillMask { key: key, at: es.fill_at, inner: es.fill_inner });
     return color;
 }
 
@@ -1977,7 +1988,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 // The transparent apron bounds both coordinates below by -1.
                 let iu = if u < 0.0 { -1 } else { u as! i64 };
                 let iv = if v < 0.0 { -1 } else { v as! i64 };
-                let at = (iv + 1) * stride + iu + 1;
+                let at = es.fill_at + (iv + 1) * stride + iu + 1;
                 let top = binary::u16le(es.fill_mask[at..at + 2], 0) as i64;
                 let bot = binary::u16le(es.fill_mask[at + stride..at + stride + 2], 0) as i64;
                 if (top | bot) == 0 { continue; }

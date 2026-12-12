@@ -485,6 +485,7 @@ struct Chan { on: bool, k: i64, a: f64, b: f64, c: f64, al: f64 }
 struct ColShare { c: Col, w: f64 }
 // An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
 // either pixels or the root of an SVG.
+struct FillMask { key: f64[23], at: i64, inner: i64[4] }
 struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -900,7 +901,7 @@ root struct Es {
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
     fill_inner: i64[4] = [0; 4],
-    fill_mask: u8[>..] = [], fill_key: f64[23] = [0.0; 23],
+    fill_mask: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
     in_layer: bool = false,
     pw: i64 = 0, ph: i64 = 0,

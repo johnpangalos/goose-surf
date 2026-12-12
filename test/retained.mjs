@@ -20,11 +20,26 @@ const changes = [
   "box.style.background='gold';box.style.transform='scale(1.25)'",
   "box.style.background='darkcyan';box.style.transform='rotate(-28deg)'"
 ];
+// Revisit several cached shapes in a different paint order, then exceed
+// the cache capacity. All the layers overlap, behind a changing clip.
+for (let frame=0; frame<25; ++frame) {
+  changes.push(`
+    wrap.style.overflow=${frame%2 ? "'hidden'" : "'visible'"};
+    box.style.opacity=String(${frame+5}/32);
+    for(let i=0;i<6;i++) {
+      let layer=wrap.children[i+1];
+      if(!layer){layer=document.createElement('div');wrap.append(layer)}
+      const k=(i+${frame})%6;
+      layer.style.cssText='position:relative;top:'+(-58-i*44)+'px;left:'+k*4+'px;width:'+
+        (50+k*3+${frame>16?frame:0})+'px;height:44px;background:rgb('+k*45+',20,100);border-radius:'+
+        (k*6)+'%;opacity:.6;transform:rotate('+(${frame}+k*17)+'deg)';
+    }`);
+}
 function series(engine, reference) {
   const commands = [{t:'commit', url:'https://fixture.invalid/', metrics:{width:280,height:200,deviceScaleFactor:1},
     html:'<!doctype html><style>#wrap{margin:55px;width:75px;height:53px}#box{width:93px;height:67px;background:teal;border-radius:20%;transform:rotate(12deg);opacity:.6}</style><div id=wrap><div id=box></div></div>'}];
   for (const [i, change] of changes.entries()) {
-    const child = reference ? "if(!box.firstChild)box.append(document.createElement('div'));" : '';
+    const child = reference ? "for(const layer of wrap.children)if(!layer.firstChild)layer.append(document.createElement('div'));" : '';
     commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
       '(()=>{const box=document.querySelector("#box"),wrap=box.parentNode;'+change+';'+child+'})()'}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot', params:{format:'png'}});
