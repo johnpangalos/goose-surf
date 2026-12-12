@@ -663,3 +663,13 @@ document Chromium divergences when a formdata listener changes submission
 attributes. The engine follows the HTML Standard and reads method, action
 and encoding type after that event. All Chromium requests are fulfilled
 locally or blocked; no engine network host is launched.
+
+`node test-engine-object-position.mjs <playwright-package> <chrome-headless-shell>`
+compares trusted PNG and SVG images against Chromium for element geometry
+and screenshot pixels at 1×. It covers the default center, physical
+keywords, percentages, lengths, edge offsets, and mixed `calc()`, across
+all five `object-fit` modes. Content is clipped to the content box for
+the rectangular cases tested, even with padding and borders. See
+[CSS Images Level 3](https://www.w3.org/TR/css-images-3/#the-object-position).
+The fixtures use solid-color images to isolate placement from resampling;
+rounded SVG clipping and device-pixel-ratio variants are not covered.

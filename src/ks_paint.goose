@@ -1550,6 +1550,17 @@ fn paint_item(es: Es&, d: DItem) {
     }
     if q.marker >= 0 { draw_marker(es, d.box); }
 }
+// Percentages align the same point on the image and content box.
+fn object_offset(es: Es&, st: i64, fw: f64, fh: f64) -> f64, f64 {
+    let mark = es.vt.len;
+    let lo, hi = list_at(es, st, X_OBJECT_POSITION, 0);
+    css_tokens(es, lo, hi);
+    if es.vt.len == mark { return fw / 2.0, fh / 2.0; }
+    let fs = fs_for(es, st);
+    let dx, dy = place_at(es, mark, es.vt.len, fs, fw, fh);
+    es.vt.resize(mark);
+    return dx, dy;
+}
 // Draw an image in a replaced element's content box.
 fn draw_image(es: Es&, b: i64, img: i64) {
     let q = es.boxes[b];
@@ -1567,7 +1578,8 @@ fn draw_image(es: Es&, b: i64, img: i64) {
         if fit == W_SCALE_DOWN { k = min(k, 1.0); }
         iw = iw * k; ih = ih * k;
     } else if fit != W_NONE { iw = cw; ih = ch; }
-    let ox = q.ax + q.bl + q.pl + (cw - iw) / 2.0; let oy = q.ay + q.bt + q.pt + (ch - ih) / 2.0;
+    let dx, dy = object_offset(es, q.st, cw - iw, ch - ih);
+    let ox = q.ax + q.bl + q.pl + dx; let oy = q.ay + q.bt + q.pt + dy;
     draw_pixels(es, m, shape, r0(dev_x(es, ox)), r0(dev_y(es, oy)), r0(dev_x(es, ox + iw)), r0(dev_y(es, oy + ih)), 1.0);
 }
 // Draw an SVG image in a replaced element's content box.
@@ -1591,10 +1603,16 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);
     if pw > 4000 || ph > 4000 { return; }
     set_clip(es, q.iclip);
-    let x0 = es.cx0; let y0 = es.cy0; let x1 = es.cx1; let y1 = es.cy1;
+    let dx, dy = object_offset(es, q.st, cw - tw, ch - th);
+    let x = q.ax + q.bl + q.pl; let y = q.ay + q.bt + q.pt;
+    let x0 = max(es.cx0, r0(dev_x(es, x)) as! i64);
+    let y0 = max(es.cy0, r0(dev_y(es, y)) as! i64);
+    let x1 = min(es.cx1, r0(dev_x(es, x + cw)) as! i64);
+    let y1 = min(es.cy1, r0(dev_y(es, y + ch)) as! i64);
     svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s);
     es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
-    layer_onto(es, r0(dev_x(es, q.ax + q.bl + q.pl + (cw - tw) / 2.0)) as! i64, r0(dev_y(es, q.ay + q.bt + q.pt + (ch - th) / 2.0)) as! i64, pw, ph, 1.0, 0);
+    layer_onto(es, r0(dev_x(es, x + dx)) as! i64, r0(dev_y(es, y + dy)) as! i64, pw, ph, 1.0, 0);
+    set_clip(es, q.clip);
 }
 // Draw image m stretched over device pixels (x0, y0)..(x1, y1), inside a shape.
 fn draw_pixels(es: Es&, m: Img, shape: const Shape&, x0: f64, y0: f64, x1: f64, y1: f64, alpha: f64) {
