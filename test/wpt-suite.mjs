@@ -5,6 +5,7 @@
 // an upstream Kitesurf checkout that can import puppeteer-core and pngjs.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,32 +36,65 @@ if (!(await up())) {
   server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
   for (let i = 0; i < 300 && !(await up()); i++) await new Promise(f => setTimeout(f, 200));
 }
-const hosts = [], endpoints = [];
-for (let i = 0; i < Math.min(lanes, spread.length); i++) {
-  const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], { stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'], env: { ...process.env, KS_TOUCH: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
-  hosts.push(host);
-  endpoints.push('--ws', /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0]);
-}
-// Tests that ask for https get it, though upstream's own run does without.
+const testId = r => r.testPath ?? r.test ?? r.path;
 const rows = [];
-for (const [base, list] of [['http://web-platform.test:8000', spread.filter(t => !t.includes('.https.'))], ['https://web-platform.test:8443', spread.filter(t => t.includes('.https.'))]]) {
-  if (!list.length) continue;
-  const report = join(out, 'report.json');
-  writeFileSync(join(out, 'tests.json'), JSON.stringify(list));
-  const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), join(upstream, 'scripts/wpt-exec.mjs'), ...endpoints, '--base', base, '-j', String(hosts.length), '--tests-file', join(out, 'tests.json'), '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
-    ...(process.env.ONCE ? ['--no-rerun-crashes'] : []),
-    ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], { stdio: ['ignore', flag('--verbose') ? 'inherit' : 'ignore', 'inherit'], env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' } });
-  await new Promise(f => run.once('exit', f));
-  const raw = json(report);
-  rows.push(...(Array.isArray(raw) ? raw : raw.results));
+async function batch(base, list) {
+  if (!list.length) return;
+  // A long HTTP run can exhaust a host. Start the HTTPS batch with
+  // fresh processes and a separate output file, even after a failure.
+  const protocol = new URL(base).protocol.slice(0,-1);
+  const report = join(out, protocol+'-report.json');
+  const selection = join(out, protocol+'-tests.json');
+  writeFileSync(selection, JSON.stringify(list));
+  const hosts = [], endpoints = [];
+  try {
+    for (let i = 0; i < Math.min(lanes, list.length); i++) {
+      const host = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), here('../host/ks-serve.mjs'), '--port', '0'], {
+        stdio: ['ignore', 'pipe', flag('--verbose') ? 'inherit' : 'ignore'],
+        env: { ...process.env, KS_TOUCH: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' },
+      });
+      hosts.push(host);
+      const [line] = await Promise.race([
+        once(host.stdout, 'data'),
+        once(host, 'exit').then(([code, signal]) => { throw new Error('WPT host exited during startup: '+(signal ?? code)); }),
+      ]);
+      endpoints.push('--ws', /ws:\S+/.exec(String(line))[0]);
+    }
+    const run = spawn(process.execPath, ['--import', here('./wpt-hosts.mjs'), join(upstream, 'scripts/wpt-exec.mjs'),
+      ...endpoints, '--base', base, '-j', String(hosts.length), '--tests-file', selection,
+      '--expectations', join(out, 'expectations.json'), '--json-out', report, '--timeout', process.env.TIMEOUT ?? '12000',
+      ...(process.env.ONCE ? ['--no-rerun-crashes'] : []),
+      ...(process.env.SAVE_DIFF ? ['--save-diff', process.env.SAVE_DIFF] : [])], {
+        stdio: ['ignore', flag('--verbose') ? 'inherit' : 'ignore', 'inherit'],
+        env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' },
+      });
+    const [code, signal] = await once(run, 'exit');
+    // Upstream also exits 1 on test failures. Validate the report itself.
+    if (signal || code > 1) throw new Error(protocol+' WPT runner exited: '+(signal ?? code));
+    const raw = json(report);
+    const results = Array.isArray(raw) ? raw : raw.results;
+    const pending = new Set(list);
+    for (const result of results) {
+      if (!pending.delete(testId(result))) throw new Error('Duplicate or unrelated WPT result: '+testId(result));
+    }
+    if (pending.size) throw new Error('Incomplete '+protocol+' WPT report, missing '+pending.size+' tests including '+pending.values().next().value);
+    rows.push(...results);
+  } finally {
+    for (const host of hosts) host.kill();
+  }
 }
-for (const h of hosts) h.kill();
-if (server) process.kill(-server.pid);
+
+try {
+  await batch('http://web-platform.test:8000', spread.filter(t => !t.includes('.https.')));
+  await batch('https://web-platform.test:8443', spread.filter(t => t.includes('.https.')));
+} finally {
+  if (server && server.exitCode === null && server.signalCode === null) process.kill(-server.pid);
+}
 
 const results = {}, groups = {};
 let both = 0, missing = [], extra = 0, neither = 0;
 for (const r of rows) {
-  const id = r.testPath ?? r.test ?? r.path;
+  const id = testId(r);
   const failed = (r.subtests ?? []).filter(s => s.status !== 'PASS');
   results[id] = { actual: r.actual, theirs: theirs(id), reason: r.reason ?? r.harness?.message ?? null, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
   const g = (groups[id.split('/').slice(1, id.startsWith('/css/') || id.startsWith('/html/') || id.startsWith('/dom/') ? 3 : 2).join('/')] ??= [0, 0]);
