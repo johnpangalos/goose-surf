@@ -899,7 +899,10 @@ The CDP inspector now stops enumerating array elements after enough
 entries to display a preview and set its overflow flag. It sends the
 original typed arguments without also building a line of terminal text
 in the page. A large array of holes or one repeated value can share
-one stored entry until an individual element changes.
+one stored entry. A write copies just the 256 entries in its block.
+When the blocks and their directory would occupy more than an eighth
+of a dense array, the VM switches to contiguous storage. Some operations
+including expanding a modified array also need a dense copy.
 
 On Linux, logging `new Array(10000000).fill("x")` in a fresh page
 process reached **51.95 MiB peak RSS**, down from 505.56 MiB with only
@@ -911,6 +914,19 @@ worker. The [array fixtures](fixtures/js/large-arrays.js) check holes,
 values, argument lists and mutation against Node. The
 [preview test](test/playwright-features.mjs) checks collection around
 writes and deletes with both browser hosts and Chromium.
+
+The [scattered updates benchmark](docs/benchmarks.md#scattered-array-updates)
+includes 1,024 writes across ten million entries, then checks each write
+and both neighbors. Medians of [12 runs](docs/array.json) on Linux follow.
+The timer covers one Playwright evaluation in a fresh page. The memory
+sample covers all browser processes with the array still live.
+
+| Browser | Evaluation | Browser PSS |
+| --- | ---: | ---: |
+| Goose Surf with uniform storage only, `377db8a` | 20.49 ms | 264.8 MiB |
+| Goose Surf with 256-entry blocks, `9ef98ed` | 4.16 ms | 42.8 MiB |
+| Chromium 159 | 10.01 ms | 197.5 MiB |
+| Kitesurf | 116.26 ms | 479.5 MiB |
 
 ## Remaining release gates
 

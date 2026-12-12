@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|array|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'array', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -254,6 +254,26 @@ async function measureRows(page, i) {
   return {load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-start};
 }
 
+// Keep the array reachable until the process tree has been sampled. Check
+// each changed value and its two neighbors across the full index range.
+async function measureArray(page) {
+  const start = performance.now();
+  const result = await page.evaluate(() => {
+    const a = window.items = new Array(10000000).fill(1);
+    for (let i=0; i<1024; ++i) a[3+i*9763] = i+2;
+    let sum = 0;
+    for (let i=0; i<1024; ++i) {
+      const index = 3+i*9763;
+      if (a[index-1] !== 1 || a[index+1] !== 1 || a[index] !== i+2) throw Error('Incorrect array value');
+      sum += a[index];
+    }
+    return [a.length,a[0],a.at(-1),sum];
+  });
+  const total = performance.now()-start;
+  assert.deepEqual(result,[10000000,1,1,1024*1027/2]);
+  return {total};
+}
+
 async function measure(lane, i) {
   const { context, pid, data } = lane;
   const sample = () => pid ? treeKiB(pid) : null;
@@ -265,7 +285,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, resize:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);

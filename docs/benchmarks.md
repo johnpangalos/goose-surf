@@ -18,6 +18,7 @@ export KS_HOST=out/ks-serve
 node tools/bench-browser.mjs goose static
 node tools/bench-browser.mjs goose script
 node tools/bench-browser.mjs goose resize
+node tools/bench-browser.mjs goose array
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
@@ -104,6 +105,15 @@ pixels. Timings in milliseconds exclude browser startup and page creation.
 Set `RUNS` to change the five measured iterations. Memory figures are
 proportional set size in KiB across the browser process tree. The peak is
 sampled after each capture and every 10 ms in a separate untimed iteration.
+
+## Scattered array updates
+
+Run `RUNS=12 CPU_TIME=1 node tools/bench-browser.mjs compare array` with
+the comparison settings above. Each evaluation creates a ten-million-entry
+array filled with ones and writes 1,024 values at a stride of 9,763.
+It checks each write and its neighbors. The timer includes the Playwright
+round trip. The array stays reachable for the process-tree PSS sample.
+[All timed runs](array.json) include the previous build with uniform storage.
 
 ## HTTP navigation memory
 
