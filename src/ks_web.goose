@@ -696,6 +696,30 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
     es.sp = base - 1;
     return true;
 }
+// A plain, padded Base64 raster can go straight into the decoder.
+// Return false for any other syntax so the general data URL parser
+// handles whitespace, missing padding and errors.
+fn image_base64(es: Es&, text: i64) -> bool {
+    let n = es.strs[text].len;
+    if n == 0 || n % 4 != 0 { return false; }
+    var acc: i64 = 0;
+    var bits: i64 = 0;
+    for i in n {
+        let c = unit_at(es, text, i);
+        var d: i64 = 0;
+        if c >= 65 && c <= 90 { d = c - 65; }
+        else if c >= 97 && c <= 122 { d = c - 71; }
+        else if c >= 48 && c <= 57 { d = c + 4; }
+        else if c == 43 { d = 62; }
+        else if c == 47 { d = 63; }
+        else if c == 61 { return i == n - 1 || (i == n - 2 && unit_at(es, text, i+1) == 61); }
+        else { return false; }
+        acc = ((acc & 255) << 6) | d;
+        bits += 6;
+        if bits >= 8 { bits -= 8; es.isrc.push(((acc >> bits) & 255) as! u8); }
+    }
+    return true;
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_text_size > 0 {
         // The node accessors take an opaque node wrapper first. Reading
@@ -931,7 +955,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let t = web_str(es, a0);
         let s = es.strs[t];
         es.isrc.clear();
-        for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
+        if a2.k == VK_BOOL && a2.r != 0 {
+            if !image_base64(es, t) { es.isrc.clear(); return v_null(), true; }
+        } else {
+            for i in s.len { es.isrc.push((es.units[s.start + i] & 255) as! u8); }
+        }
         var reuse: i64 = -1;
         if a1.k == VK_NUM { reuse = a1.n as! i64; }
         let before = es.imgs.len;

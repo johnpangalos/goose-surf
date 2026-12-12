@@ -352,7 +352,23 @@ class CSSPageRule extends CSSGroupingRule { get selectorText() { return this[RU]
 tag(CSSPageRule, 'CSSPageRule');
 class CSSMarginRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSMarginRule, 'CSSMarginRule');
-class CSSImportRule extends CSSRule { get href() { return this[RU].href; } get media() { return this[RU].media; } get styleSheet() { const d = this[RU]; if (!d.imported) { const s = Object.create(CSSStyleSheet.prototype); hide(s, SH, { owner: null, rule: this, text: '', src: null, rules: null, disabled: false, made: false, media: this.media }); d.imported = s; } return d.imported; } get layerName() { return this[RU].layer; } get supportsText() { return this[RU].supports; } }
+class CSSImportRule extends CSSRule {
+  get href() { return this[RU].href; }
+  get media() { return this[RU].media; }
+  set media(v) { this.media.mediaText = v; }
+  get styleSheet() {
+    const d = this[RU];
+    if (d.supports !== null && !supportsText(d.supports)) return null;
+    if (!d.imported) {
+      const s = Object.create(CSSStyleSheet.prototype);
+      hide(s, SH, { owner: null, rule: this, text: '', src: null, rules: null, disabled: false, made: false, media: this.media });
+      d.imported = s;
+    }
+    return d.imported;
+  }
+  get layerName() { return this[RU].layer; }
+  get supportsText() { return this[RU].supports; }
+}
 tag(CSSImportRule, 'CSSImportRule');
 class CSSNamespaceRule extends CSSRule { get namespaceURI() { return this[RU].uri; } get prefix() { return this[RU].prefix; } }
 tag(CSSNamespaceRule, 'CSSNamespaceRule');
@@ -581,7 +597,7 @@ const makeRule = (head, body, parent, sheet, before) => {
       const u = T[0].t === 'u' || T[0].t === 's' ? T[0].v : T[0].t === 'f' && T[0].l === 'url' && T[0].a[0] ? T[0].a[0].v : null;
       if (u === null) return null;
       let i = 1, layer = null, supports = null;
-      if (T[i] && T[i].t === 'i' && T[i].l === 'layer') { layer = ''; i++; } else if (T[i] && T[i].t === 'f' && T[i].l === 'layer') { layer = layerName(T[i].a); if (layer === null) return null; i++; }
+      if (T[i] && T[i].t === 'i' && T[i].l === 'layer') { layer = ''; i++; } else if (T[i] && T[i].t === 'f' && T[i].l === 'layer') { layer = layerName(T[i].a); if (layer !== null) i++; }
       if (T[i] && T[i].t === 'f' && T[i].l === 'supports') { supports = CSSV.rawText(T[i].a); i++; }
       const r = newRule(CSSImportRule, { ...base, type: 3, href: u, layer, supports, text() { const q = this.media.mediaText; return `@import ${CSSV.urlText(u)}${layer === null ? '' : layer === '' ? ' layer' : ` layer(${layer})`}${supports === null ? '' : ` supports(${supports})`}${q ? ' ' + q : ''};`; } });
       r[RU].media = mediaList(i < T.length ? prelude.slice(T[i].s) : '', () => ruleChanged(r));
@@ -721,6 +737,14 @@ const sheetOf = n => {
   return s;
 };
 const SHEETED = $.symbol('its sheet');
+K.detachLinkSheet = n => {
+  const sheet = n[SHEETED];
+  if (!sheet) return;
+  const d = sheet[SH];
+  d.text = d.disabled ? d.src : sheetSource(sheet);
+  d.owner = null;
+  hide(n, SHEETED, null);
+};
 class StyleSheetList {
   constructor() { illegal(); }
   get length() { return this[RU]().length; }

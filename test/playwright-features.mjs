@@ -370,6 +370,35 @@ T.webgl = async ({page}) => {
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
+T.canvasCodec = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 37;
+    canvas.height = 21;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#13579b';
+    ctx.fillRect(0,0,37,21);
+    const results = [];
+    for (const type of ['image/png','image/jpeg','image/webp']) {
+      const url = canvas.toDataURL(type,0.9);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve,type,0.9));
+      const data = atob(url.split(',')[1]);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const read = src => new Promise(resolve => {
+        const img = new Image();
+        img.onerror = () => resolve('failed');
+        img.onload = () => resolve([img.naturalWidth,img.naturalHeight]);
+        img.src = src;
+      });
+      results.push([url.startsWith('data:'+type+';base64,'),blob.type,
+        bytes.length === data.length && bytes.every((b,i) => data.charCodeAt(i) === b),
+        await read(url+'#example'),await read(url.replace('base64,','base64,%20')),
+        await read(url.slice(0,30)+'!'+url.slice(31))]);
+    }
+    return results;
+  });
+  assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
+};
 T.cssImageLifetime = async ({page,context}) => {
   await page.setViewportSize({width:96,height:32});
   await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');

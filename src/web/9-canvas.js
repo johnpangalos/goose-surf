@@ -266,12 +266,12 @@ const contextOf = (owner, c, kind, options) => {
   sizedCanvas(c, c.w, c.h);
   return x;
 };
-const encoded = (c, type, quality) => {
+const encoded = (c, type, quality, base64 = false) => {
   const kind = type === 'image/jpeg' ? 1 : type === 'image/webp' ? 2 : 0;
   let id = c.id;
   if (id < 0) id = $.bitmap(c.w, c.h, undefined, {});
   const q = typeof quality === 'number' && quality >= 0 && quality <= 1 ? quality : 0.92;
-  return [['image/png', 'image/jpeg', 'image/webp'][kind], $.encodeImage(id, kind, Math.round(q * 100))];
+  return [['image/png', 'image/jpeg', 'image/webp'][kind], $.encodeImage(id, kind, Math.round(q * 100), base64)];
 };
 const mustBeClean = (c, what) => { if (!c.clean) fail('SecurityError', `Failed to execute ${what}: Tainted canvases may not be exported.`); };
 mixIn(G.HTMLCanvasElement, {
@@ -280,8 +280,8 @@ mixIn(G.HTMLCanvasElement, {
     const c = canvasOf(this);
     mustBeClean(c, "'toDataURL' on 'HTMLCanvasElement'");
     if (!c.w || !c.h || c.w * c.h > ROOM) return 'data:,';
-    const [t, d] = encoded(c, lc(type === undefined ? '' : type), quality);
-    return `data:${t};base64,${btoa(d)}`;
+    const [t, d] = encoded(c, lc(type === undefined ? '' : type), quality, true);
+    return `data:${t};base64,${d}`;
   },
   toBlob(callback, type, quality) {
     if (typeof callback !== 'function') throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");

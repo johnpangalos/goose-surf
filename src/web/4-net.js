@@ -737,11 +737,15 @@ K.hostAsk = (what, o) => new Promise((res, rej) => { const id = ++fetchSeq; infl
 const cancelLoad = id => { if (id && inflight.delete(id)) $.post('cancel', JSON.stringify({ id })); };
 K.fetched = (id, r) => { if (r.storage) K.storageNow(r.storage); if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
 // A data: URL as a response, or null.
-const dataURL = u => {
+const dataURL = (u, raster = false) => {
   const m = /^data:([^,]*),([^#]*)/.exec(u);
   if (!m) return null;
   let type = m[1].replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''), body = unpct(m[2]);
   const b64 = /; *base64$/i.exec(type);
+  if (raster && b64 && /^image\/(png|jpeg|webp)$/i.test(type.slice(0, b64.index))) {
+    const image = $.decodeImage(body, -1, true);
+    if (image) return {status:200, image};
+  }
   if (b64) { type = type.slice(0, b64.index); try { body = atob(body); } catch { return null; } }
   if (type.startsWith(';')) type = 'text/plain' + type;
   const mime = parseMime(type);
@@ -762,7 +766,7 @@ const blobResponse = (url, method, range) => {
 };
 const loadURL = (o, cb) => {
   let r;
-  if (/^data:/.test(o.url)) r = dataURL(o.url) || { error: 'bad data URL' };
+  if (/^data:/.test(o.url)) r = dataURL(o.url, o.kind === 'image') || { error: 'bad data URL' };
   else if (/^blob:/.test(o.url)) r = blobResponse(o.url, o.method || 'GET', ((o.headers || []).find(h => h[0] === 'range') || [])[1]) || { error: 'blob not found' };
   else return hostFetch(o, cb);
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet')) r.body = unbom(r.body);

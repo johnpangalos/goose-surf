@@ -442,7 +442,7 @@ K.link = (n, parsed) => {
   if (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet')) return;
   if ($.attr(n, 'disabled') !== null) {
     // what it had is dropped
-    if (n[LINKED]) { hide(n, LINKED, null); hide(n, SHEETED, null); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
+    if (n[LINKED]) { hide(n, LINKED, null); K.detachLinkSheet(n); $.setValue(n, ''); readFonts(n, '', K.baseURL()); $.touch(); }
     return;
   }
 
@@ -515,7 +515,7 @@ const loadImage = (url, cb) => {
       if (current) imageLoads.delete(url);
     }
     else {
-      const image = $.decodeImage(r.body || '', -1);
+      const image = r.image || $.decodeImage(r.body || '', -1);
       r = load.result = { status: r.status, width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(url);
       if (current && !K.cacheDisabled) {

@@ -812,14 +812,22 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             es.fa.push(al);
         }
         let u0 = es.units.len;
-        if a1.n == 0.0 {
-            var bytes: u8[>..] = [];
-            png_bytes(es, bytes);
-            for x in bytes { es.units.push(x as u16); }
-        } else {
+        // toDataURL consumes Base64 directly. Blob callers need raw bytes.
+        let encode = a3.k == VK_BOOL && a3.r != 0;
+        var png: u8[>..] = [];
+        if a1.n == 0.0 { png_bytes(es, png); }
+        else {
             es.zout.clear();
             if a1.n == 1.0 { jpeg_encode(es, a2.n as! i64); } else { webp_encode(es, true); }
-            for x in es.zout { es.units.push(x as u16); }
+        }
+        let bytes = if a1.n == 0.0 { png[..] } else { es.zout[..] };
+        if encode {
+            let at = es.out.len;
+            out_base64(es, bytes);
+            for x in es.out[at..] { es.units.push(x as u16); }
+            es.out.resize(at);
+        } else {
+            for x in bytes { es.units.push(x as u16); }
         }
         es.fa.clear();
         return v_str(str_from_tail(es, u0)), true;

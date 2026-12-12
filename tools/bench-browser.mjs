@@ -323,7 +323,11 @@ async function measureChurn({kind, context, pid}) {
   assert(Number.isSafeInteger(batches) && batches > 0);
   try {
     const stages = workload === 'resources' ? ['bitmap', 'image', 'instance', 'import', 'shared', 'callback', 'background', 'pixels'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
+    if (env.STAGE) assert(stages.includes(env.STAGE), 'Unknown stage for ' + workload);
+    const profile = env.HEAP_STATS === '1';
+    if (profile) assert.equal(target, 'goose', 'Heap profiling requires the Goose target');
     for (const stage of stages) {
+      if (env.STAGE && stage !== env.STAGE) continue;
       if (stage === 'background' || stage === 'pixels') await page.setViewportSize({width:320,height:200});
       await page.goto('data:text/html,<main></main>');
       if (workload === 'resources') {
@@ -354,6 +358,8 @@ async function measureChurn({kind, context, pid}) {
           continue;
         }
       }
+      const session = profile ? await context.newCDPSession(page) : null;
+      const targetId = session && (await session.send('Target.getTargetInfo')).targetInfo.targetId;
       const data = [];
       for (let i=0; i<batches; ++i) {
         const result = workload === 'resources' ? await page.evaluate(async ([stage,i]) => {
@@ -469,9 +475,15 @@ async function measureChurn({kind, context, pid}) {
         if (!i || (i+1)%10 === 0 || i+1 === batches) {
           const pss = treeKiB(pid);
           assert(pss > 0);
-          data.push({batch:i+1,pss});
+          const sample = {batch:i+1,pss};
+          if (session) {
+            await session.send('Kitesurf.boaForceCollect',{targetId});
+            sample.heap = await session.send('Kitesurf.getMemoryStats',{targetId});
+          }
+          data.push(sample);
         }
       }
+      if (session) await session.detach();
       console.log(JSON.stringify({kind, workload, stage, unit:'KiB', data}));
     }
   } finally { await page.close(); }
