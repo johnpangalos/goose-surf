@@ -83,6 +83,46 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.motionSeek = async ({ page }) => {
+  await page.setContent('<style>div{width:80px;height:40px}</style><div></div><div></div>');
+  const frames = await page.evaluate(() => {
+    const [a, b] = document.querySelectorAll('div');
+    const t = a.animate([{ opacity:0, width:'20px' }, { opacity:1, width:'100px' }],
+      { duration:1000, fill:'both' });
+    t.pause();
+    const style = getComputedStyle(a);
+    const sample = () => [style.opacity, a.offsetWidth, b.offsetWidth];
+    const out = [sample()];
+    t.currentTime = 250;
+    out.push(sample());
+    t.currentTime = 750;
+    out.push(sample());
+    t.effect.updateTiming({ duration:1500 });
+    out.push(sample());
+    t.effect.target = b;
+    out.push(sample());
+    t.effect.target = a;
+    t.effect.setKeyframes([{ opacity:0, width:'0px' }, { opacity:1, width:'40px' }]);
+    out.push(sample());
+    t.cancel();
+    out.push(sample());
+    return out;
+  });
+  assert.deepEqual(frames, [['0',20,80], ['0.25',40,80], ['0.75',80,80], ['0.5',60,80],
+    ['1',80,60], ['0.5',20,80], ['1',80,80]]);
+  const reverse = await page.evaluate(async () => {
+    const a = document.body.animate({opacity:[0,1]}, 100000);
+    await a.ready;
+    a.currentTime = 25000;
+    a.reverse();
+    const at = a.currentTime;
+    await a.ready;
+    const state = [at, a.playbackRate, a.playState];
+    a.cancel();
+    return state;
+  });
+  assert.deepEqual(reverse, [25000, -1, 'running']);
+};
 T.domNativeFallback = async ({ page }) => {
   const values = await page.evaluate(() => {
     const parent = document.createElement('main');

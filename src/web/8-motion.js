@@ -251,7 +251,13 @@ class KeyframeEffect extends AnimationEffect {
     };
   }
   get target() { return this[MOTION].target; }
-  set target(t) { this[MOTION].target = t; this[MOTION].tracks = null; }
+  set target(t) {
+    const s = this[MOTION];
+    if (t === s.target) return;
+    s.target = t;
+    s.tracks = null;
+    if (s.owner) s.owner[MOTION].changed();
+  }
   get pseudoElement() { return this[MOTION].pseudo; }
   get composite() { return this[MOTION].composite; }
   getKeyframes() { return this[MOTION].frames.map(f => ({ offset: f.offset, computedOffset: f.at, easing: f.easing, composite: f.composite, ...f.props })); }
@@ -312,7 +318,9 @@ class Animation extends EventTarget {
       ready: deferred(), finished: deferred(), timeline: line === undefined ? timeline : line,
       now() { return st.hold !== null ? st.hold : st.start === null || !st.timeline ? null : (motionNow() - st.start) * st.rate; },
       end() { return st.effect ? st.effect.getComputedTiming().endTime : 0; },
-      changed() { live.add(self); K.motionSoon(); },
+      // Seeking and retiming do not change the DOM version. Invalidate
+      // the sample so a synchronous style or geometry read sees the change.
+      changed() { checked = -1; live.add(self); K.motionSoon(); },
       settle() {
         // hold at the edges, and say when it is over
         if (st.start !== null && st.timeline && !st.paused) {
@@ -402,7 +410,11 @@ class Animation extends EventTarget {
     live.add(this);
     K.motionNow();
   }
-  reverse() { this[MOTION].rate = -this[MOTION].rate; const t = this[MOTION].now(); this.play(); if (t === null) return; }
+  reverse() {
+    // Rebase the start time at the old playhead before changing direction.
+    this.playbackRate = -this.playbackRate;
+    this.play();
+  }
   updatePlaybackRate(r) { this.playbackRate = r; }
   persist() {}
   commitStyles() {
