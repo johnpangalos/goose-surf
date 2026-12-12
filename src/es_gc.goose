@@ -184,12 +184,12 @@ fn gc_text(es: Es&) {
         es.units.resize(n);
     }
     if share { es.gc_units_at = es.units.len; }
-    // Revisit page results after the last descriptor or JS owner dies.
+    // Revisit JS results after the last descriptor or JS owner dies.
     var keep: i64 = 0;
     for i in es.gc_candidates.len {
         let id = es.gc_candidates[i];
         let s = es.strs[id];
-        if s.managed && (!es.gc_host || s.len > 128) && s.atom != id {
+        if s.managed && s.atom != id {
             es.gc_candidates[keep] = id;
             keep += 1;
         }

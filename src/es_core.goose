@@ -1246,7 +1246,7 @@ fn js_tail(es: Es&, start: i64) -> i64 {
     let before = es.strs.len;
     let id = str_appended(es, start, start, true);
     if id < before { return id; }
-    if es.gc_host || es.gc_floor == 0 { return js_text(es, id); }
+    if es.gc_floor == 0 { return js_text(es, id); }
     return manage_result(es, id);
 }
 // Short repeated text (property names, CSS units and animation values)
@@ -1408,7 +1408,7 @@ fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
     // Only the newly allocated result belongs to this JS addition.
     let before = es.strs.len;
     let v = concat_units(es, a, b);
-    if v >= before && !es.gc_host && es.gc_floor > 0 { return manage_result(es, v); }
+    if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
     return v;
 }
 fn concat_units(es: Es&, a: i64, b: i64) -> i64 {

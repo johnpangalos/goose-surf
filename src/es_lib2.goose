@@ -143,8 +143,7 @@ fn concat_ktmp(es: Es&, mark: i64) -> i64 {
         for j in ps.len { es.units.push(es.units[ps.start + j]); }
     }
     es.ktmp.resize(mark);
-    if !es.gc_host && es.gc_floor > 0 { return js_tail(es, st); }
-    return str_from_tail(es, st);
+    return js_tail(es, st);
 }
 fn concat_parts(es: Es&, parts: const i64[:]) -> i64 {
     let st = es.units.len;
@@ -1097,9 +1096,12 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
         if c == 34 {
             p.pos += 1;
             if p.s < 0 && out.len > 128 && !es.gc_host { return wire_string(es, out[..]), true; }
-            let id = str_new_units(es, out[..]);
-            if es.gc_host { return js_text(es, id), true; }
-            return id, true;
+            if es.gc_host {
+                let start = es.units.len;
+                es.units.append(out[..]);
+                return js_tail(es, start), true;
+            }
+            return str_new_units(es, out[..]), true;
         }
         if c < 32 { json_err(es, p); return A_EMPTY, false; }
         if c == 92 {

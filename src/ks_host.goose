@@ -29,7 +29,9 @@ fn incoming(es: Es&) -> Val {
     var bytes: u8[>..] = [];
     bytes.resize(n, 0);
     copy_payload(bytes[..]);
-    return v_str(js_text(es, str_new(es, bytes[..])));
+    let start = es.units.len;
+    utf8_to_units(es.units, bytes[..]);
+    return v_str(js_tail(es, start));
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if id != 2000 { return v_undef(), true; }
