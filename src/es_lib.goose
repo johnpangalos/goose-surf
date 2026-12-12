@@ -1398,6 +1398,53 @@ recursive fn flatten_into(es: Es&, target: i64, src: Val, depth: f64, mapper: Va
     return true;
 }
 
+// Array-like receivers (including proxies) must observe the changes in
+// order. Read only the removed range and the tail that actually moves.
+recursive fn splice_read(es: Es&, o: i64, i: i64) -> Val, bool {
+    let key, ok = to_key(es, v_int(i));
+    if !ok { return v_undef(), false; }
+    let present, checked = has_property(es, o, key);
+    if !checked || !present { return v_hole(), checked; }
+    return get(es, v_obj(o), key);
+}
+recursive fn splice_write(es: Es&, o: i64, i: i64, v: Val) -> bool {
+    if v.k == VK_HOLE {
+        let key, ok = to_key(es, v_int(i));
+        if !ok { return false; }
+        if delete_prop(es, o, key) { return true; }
+        throw_type(es, "Cannot delete array element");
+        return false;
+    }
+    if !set_index(es, v_obj(o), i as f64, v) { return false; }
+    if es.set_failed { throw_type(es, "Cannot set array element"); return false; }
+    return true;
+}
+recursive fn splice_generic(es: Es&, receiver: Val, len: i64, start: i64, del: i64, items: i64, ab: i64) -> Val, bool {
+    let o, ok = to_object(es, receiver);
+    if !ok { return v_undef(), false; }
+    let removed = array_new(es);
+    for i in del {
+        let elem, read = splice_read(es, o, start + i);
+        if !read { return v_undef(), false; }
+        el_push(es, removed, elem);
+    }
+    let tail = len - start - del;
+    if items != del {
+        for j in tail {
+            let at = start + (if items < del { j } else { tail - 1 - j });
+            let elem, read = splice_read(es, o, at + del);
+            if !read || !splice_write(es, o, at + items, elem) { return v_undef(), false; }
+        }
+        for j in max(0, del - items) {
+            if !splice_write(es, o, len - 1 - j, v_hole()) { return v_undef(), false; }
+        }
+    }
+    for j in items {
+        if !splice_write(es, o, start + j, es.stack[ab + 2 + j]) { return v_undef(), false; }
+    }
+    if !set(es, v_obj(o), A_LENGTH, v_int(len - del + items)) { return v_undef(), false; }
+    return v_obj(removed), true;
+}
 fn array_species_method(id: i64) -> bool {
     return id == 314 || id == 315 || id == 316 || id == 326 || id == 327 || id == 334 || id == 335;
 }
@@ -1580,17 +1627,21 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
             let n0, ok1 = to_number(es, a0);
+            if !ok1 { return v_undef(), false; }
             let start = rel_index(n0, len);
             var del: i64 = 0;
             if argc == 0 { del = 0; }
             else if argc == 1 { del = len - start; }
             else {
                 let n1, ok2 = to_number(es, a1);
+                if !ok2 { return v_undef(), false; }
                 var d = to_integer_f(n1);
                 if d < 0.0 { d = 0.0; }
-                del = min(d as! i64, len - start);
+                del = min(d, (len - start) as f64) as! i64;
             }
             let items = max(argc - 2, 0);
+            if len - del + items > 9007199254740991 { throw_type(es, "Invalid array-like length"); return v_undef(), false; }
+            if id == 315 && !fast { return splice_generic(es, o, len, start, del, items, ab); }
             // collect all values
             let vb = es.sp;
             for i in len {
@@ -1602,9 +1653,6 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             for i in start..start + del { el_push(es, removed, es.stack[vb + i]); }
             var target = o.r;
             if id == 345 { target = array_new(es); }
-            else if !fast {
-                // generic: rebuild via set
-            }
             if es.objs[target].cls == OC_ARRAY {
                 es.objs[target].el_len = 0;
                 for i in start { el_push(es, target, es.stack[vb + i]); }

@@ -93,7 +93,7 @@ const insertInto = (parent, node, before, quiet) => {
   const frag = $.kind(node) === 11;
   const list = frag ? $.kids(node, false) : [node];
   if (!list.length) return node;
-  const from = K.docs && customs.size ? docOf(node) : null;
+  const from = K.docs && (customs.size || K.shadows) ? docOf(node) : null;
   if (frag) {
     if (ranges.length || iterators.length) for (const c of list) rangesRemove(c, node);
     if (observers.length) record('childList', node, { removed: nodeList(list) });
@@ -103,7 +103,10 @@ const insertInto = (parent, node, before, quiet) => {
   for (const c of list) rawInsert(parent, c, before);
   if (observers.length && !quiet) record('childList', parent, { added: nodeList(list), prev, next: before });
   if (K.shadows) slotsAfterInsert(parent, list);
-  if (from && from !== docOf(parent)) for (const c of list) for (const e of inclusive(c)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, docOf(parent)));
+  if (from && from !== docOf(parent)) for (const c of list) {
+    clearForeignSheets(c,docOf(parent));
+    if (customs.size) for (const e of inclusive(c)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, docOf(parent)));
+  }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
@@ -431,11 +434,63 @@ mixin(DocumentFragment, ParentNode);
 unscopable(DocumentFragment, ...PARENT);
 tag(DocumentFragment, 'DocumentFragment');
 const ADOPTED = $.symbol('adopted sheets');
+const ADOPTED_LIST = $.symbol('adopted sheet list');
+// Template contents have an inert owner document. Keep their sheets
+// when moving in and out of a template within the same document.
+const clearForeignSheets = (node, destination) => {
+  if (!destination.defaultView || $.kind(node) !== 1) return;
+  const visit = host => {
+    const shadow = $.shadow(host, false);
+    if (!shadow) return;
+    const sheets = shadow[ADOPTED_LIST];
+    if (sheets && sheets.length && K.sheetDocument(sheets[0]) !== destination) {
+      sheets.length = 0;
+      $.adopted('', shadow);
+    }
+    for (const child of $.query(shadow,'*',true)) visit(child);
+  };
+  for (const el of inclusive(node)) visit(el);
+};
 const adopt = (root, list) => {
-  for (const s of list) if (!(s instanceof CSSStyleSheet)) throw new TypeError("Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.");
-  const soon = () => { syncAdopted(); return true; };
+  const sheets = [...list];
+  for (const sheet of sheets) K.checkSheet(root, sheet);
+  // Assignment replaces the contents of the same observable array. Validate
+  // all entries first so an invalid sheet cannot remove the current styles.
+  if (root[ADOPTED]) {
+    const target = root[ADOPTED_LIST];
+    target.length = 0;
+    for (const sheet of sheets) target.push(sheet);
+    return root[ADOPTED];
+  }
+  const update = (t,k,v) => {
+    const i = indexKey(k);
+    if (i >= 0) {
+      if (i > t.length) return false;
+      K.checkSheet(root,v);
+    } else if (k === 'length' && Number(v) > t.length) return false;
+    t[k] = v;
+    syncAdopted();
+    return true;
+  };
   K.adopters.add(root);
-  return hide(root, ADOPTED, new Proxy([...list], { set(t, k, v) { t[k] = v; return soon(); }, deleteProperty(t, k) { delete t[k]; return soon(); } }));
+  hide(root, ADOPTED_LIST, sheets);
+  return hide(root, ADOPTED, new Proxy(sheets, {
+    set: update,
+    defineProperty(t,k,d) {
+      if (k !== 'length' && indexKey(k) < 0) return Reflect.defineProperty(t,k,d);
+      if ('get' in d || 'set' in d || d.writable === false) return false;
+      if (k === 'length' ? d.enumerable || d.configurable : d.enumerable === false || d.configurable === false) return false;
+      return !('value' in d) || update(t,k,d.value);
+    },
+    deleteProperty(t,k) {
+      const i = indexKey(k);
+      if (i < 0) return Reflect.deleteProperty(t,k);
+      if (i !== t.length - 1) return false;
+      t.length = i;
+      syncAdopted();
+      return true;
+    }
+  }));
 };
 K.adopters = new Set(); // documents and shadow roots with adopted sheets
 const DocumentOrShadow = {

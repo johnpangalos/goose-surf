@@ -2968,8 +2968,6 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
 }
 // Activate the sheets below root, descending into shadow trees.
 recursive fn css_collect(es: Es&, root: i64) {
-    let extra = es.shadow_sheets.get(root);
-    if extra { let sh = css_sheet(es, extra, root); css_activate(es, sh, 1, root); }
     var n = node_next(es, root, root);
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT {
@@ -2988,6 +2986,9 @@ recursive fn css_collect(es: Es&, root: i64) {
         }
         n = node_next(es, n, root);
     }
+    // As in the document, adopted sheets follow all tree-owned sheets.
+    let extra = es.shadow_sheets.get(root);
+    if extra { let sh = css_sheet(es, extra, root); css_activate(es, sh, 1, root); }
 }
 // Work out again the styles of only the elements changes have marked, and
 // what's under them.

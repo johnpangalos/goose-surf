@@ -79,3 +79,18 @@ T(() => {
   o.a = 10;
   return [before, during, Object.keys(o), token in o, o.doubled, o.field0];
 });
+T(() => {
+  const events = [];
+  const a = new Proxy(['a', 'b', 'c'], {
+    set(t, k, v) { events.push([k,v]); t[k] = v; return true; },
+    deleteProperty(t, k) { events.push(['delete',k]); return delete t[k]; }
+  });
+  const first = a.splice(1,1,'x','y');
+  const second = a.splice(0,2);
+  return [a,first,second,events];
+});
+T(() => {
+  const obj = {length:5, 0:'a', 2:'c', 4:'e'};
+  const removed = Array.prototype.splice.call(obj,1,3,'b');
+  return [removed,obj];
+});

@@ -694,7 +694,7 @@ class CSSStyleSheet extends StyleSheet {
     const s = Object.create(new.target.prototype);
     o = o === undefined || o === null ? {} : o;
     const m = o.media;
-    hide(s, SH, { owner: null, text: '', src: null, rules: null, disabled: !!o.disabled, made: true, mediaText: m === undefined ? '' : m instanceof MediaList ? m.mediaText : str(m), media: null, doc: document });
+    hide(s, SH, { owner: null, text: '', src: null, rules: null, disabled: !!o.disabled, made: true, createdIn: document, mediaText: m === undefined ? '' : m instanceof MediaList ? m.mediaText : str(m), media: null, doc: document });
     if (o.baseURL !== undefined) { try { new URL(str(o.baseURL), K.baseURL()); } catch { fail('NotAllowedError', "Failed to construct 'CSSStyleSheet': Constructed style sheets must have a valid base URL"); } }
     return s;
   }
@@ -754,6 +754,13 @@ hide(StyleSheetList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]
 tag(StyleSheetList, 'StyleSheetList');
 const sheetLists = $.symbol('sheets');
 const styleSheetsOf = root => { if (root[sheetLists]) return root[sheetLists]; const items = () => $.query(root, 'style,link[rel~="stylesheet" i]', true).map(sheetOf).filter(Boolean), o = Object.create(StyleSheetList.prototype); hide(o, RU, items); return hide(root, sheetLists, indexed(o, items)); };
+K.sheetDocument = sheet => sheet[SH].createdIn;
+K.checkSheet = (root, sheet) => {
+  const data = sheet && sheet[SH];
+  if (!data) throw new TypeError("Expected a CSSStyleSheet");
+  if (!data.made || data.createdIn !== (root.ownerDocument || root))
+    fail('NotAllowedError', 'Only stylesheets constructed in this document can be adopted');
+};
 // Constructed sheets are mirrored into one hidden <style> holder.
 const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(s[SH].text); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r); };
 // Inspect the authored text. A CSSOM edit can change the rule tree
