@@ -593,7 +593,34 @@ const tracksOf = s => {
     if (l[0].at > 0) l.unshift({ at: 0, value: COMPUTED.underlying(s.target, k), ease: s.rest || straight });
     if (l[l.length - 1].at < 1) l.push({ at: 1, value: COMPUTED.underlying(s.target, k), ease: straight });
   }
-  return s.tracks = [...tracks];
+  const list = [...tracks];
+  list.samples = sharedSamples(list);
+  return s.tracks = list;
+};
+// Identical keyframes often repeat at staggered times. Only share fully
+// resolved, linear two-stop declarations with no target-dependent values.
+const sampleGroups = new Map();
+const sharedSamples = list => {
+  const values = [];
+  for (const [k, l] of list) {
+    if ((k !== 'transform' && k !== 'opacity') || l.length !== 2 ||
+        l[0].at !== 0 || l[1].at !== 1 || l[0].ease !== straight) return null;
+    values.push(k, l[0].value, l[1].value);
+  }
+  const key = JSON.stringify(values);
+  if (!values.length || key.length > 512) return null;
+  let group = sampleGroups.get(key);
+  if (group) {
+    if (!group.values) group.values = new Map();
+    return group;
+  }
+  if (sampleGroups.size >= 16) {
+    for (const g of sampleGroups.values()) g.values = null;
+    sampleGroups.clear();
+  }
+  group = {values:null};
+  sampleGroups.set(key, group);
+  return group;
 };
 const sampleInto = (a, out, sample) => {
   const s = a.effect && a.effect[MOTION];
@@ -602,6 +629,11 @@ const sampleInto = (a, out, sample) => {
   if (progress === null) return '';
   let text = '';
   const tracks = tracksOf(s);
+  const cache = !out && tracks.samples && tracks.samples.values;
+  if (cache) {
+    const hit = cache.get(progress);
+    if (hit !== undefined) return hit;
+  }
   for (let j = 0; j < tracks.length; j++) {
     const k = tracks[j][0], l = tracks[j][1];
     let i = 0;
@@ -619,6 +651,10 @@ const sampleInto = (a, out, sample) => {
     const value = x.plan ? x.plan(at) : discrete(k, x.value, y.value, at);
     if (out) out.set(k, value);
     else text += (text ? ';' : '') + k + ':' + value;
+  }
+  if (cache) {
+    if (cache.size >= 128) cache.clear();
+    cache.set(progress, text);
   }
   return text;
 };

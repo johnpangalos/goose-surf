@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|mixed|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'mixed', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -137,11 +137,15 @@ async function measureMotion(page) {
 // frames. The first two warm up the renderer and PNG encoder.
 async function measurePaint(page) {
   await page.setContent('<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}</style>');
-  await page.evaluate(() => {
+  await page.evaluate(mixed => {
     window.anims = Array.from({length:48}, (_, i) => {
       const el = document.createElement('div');
       el.style.left = 50 + 155 * (i % 8) + 'px';
       el.style.top = 42 + 125 * Math.floor(i / 8) + 'px';
+      if (mixed) {
+        el.style.width = 80 + (i % 6) * 3 + 'px';
+        el.style.borderRadius = 6 + (i % 6) * 7 + '%';
+      }
       document.body.append(el);
       const a = el.animate({
         transform:['translateX(10px) rotate(0deg)', 'translateX(50px) rotate(360deg)'],
@@ -150,7 +154,7 @@ async function measurePaint(page) {
       a.pause();
       return a;
     });
-  });
+  }, workload === 'mixed');
   const times = [], seeks = [], screenshots = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
@@ -222,7 +226,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, static:measureRows, script:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, static:measureRows, script:measureRows}[workload];
     const times = await run(page, i);
     assert.deepEqual(errors, []);
     const pss = sample();
