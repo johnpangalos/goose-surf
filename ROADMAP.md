@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 87 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 89 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -620,6 +620,54 @@ adopted stylesheets and resource timing. The animation selection passed
 passed 195 of 195. Both hosts passed 87 feature cases, all 26 layout
 comparison suites passed and the VM matched 258 JavaScript results in Node.
 
+### Capture, memory and CSS at `671b9e9`
+
+The [paired measurements](docs/capture-and-memory.json) alternate the
+previous release (`66ad139`) with the new compact host, engine and assets
+on the same Linux machine. Each row gives the median of 16 runs. The
+500-row task includes load, updates and a screenshot. Animation time is
+per seek and capture, measured on the last 12 of 14 frames. CPU time is
+for the whole iteration, including setup and all 14 frames.
+
+| Workload | Earlier ms | Current ms | Earlier CPU ms | Current CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| 500 rows | 23.76 | 24.45 | 20.67 | 20.28 |
+| 48 moving boxes | 11.15 | 10.62 | 178.00 | 161.13 |
+| Mixed sizes and corners | 11.95 | 11.52 | 191.61 | 183.36 |
+| Moving text cards | 21.84 | 21.55 | 327.36 | 311.08 |
+
+The PNG writer compares eight bytes per match step, emits the length
+and distance together and batches checksum arithmetic. Four saved frames
+took 21–30% less CPU time to encode. All 66 frame comparisons matched.
+Complete animation iterations used 4–9% less CPU. Wall time varied with
+load, particularly for text. The 500-row result got slower. With the
+lanes swapped for 50 runs, the old build took 24.61 ms and the new one
+24.90 ms. This is a local build comparison. The [three-browser
+measurements](docs/current-measurements.json) above use the earlier
+`715000b` build.
+
+The [string test](test-engine-gc.py) splits and matches 32,000 rows.
+Reusing short substrings kept page RSS at 30,108 KiB across four samples.
+Before the change it grew from 34,880 to 45,120 KiB. On a longer image
+replacement run, the same change reduced logical heap after collection
+from 29.06 to 26.40 MB and browser PSS from 77.4 to 75.5 MiB after
+1,040 images. PSS was essentially unchanged at 480 images without forced
+collection. Each distinct embedded image still needs its own text storage.
+
+The compact build (`KS_COMPACT_HOST=1 bash build.sh --browser`) with
+[packed assets](tools/pack-assets.py) occupies 9.29 MiB, or 78.41 MiB
+including distinct external libraries reported by `ldd`. Chromium 159
+occupies 280.23 and 298.49 MiB respectively on the same machine.
+
+The CSSOM and cascade selection now passes **217 of 227** files, including
+all 183 upstream passes. The six additional passes cover caret hit testing,
+live keyframe indices, stylesheet base URLs, imports, load events and
+template adoption. A separate set of 76 local template testharness files
+improved from 21 to 24 passes. Streaming template updates remain a gap.
+The animation selection passed 122 of 124 files, the Playwright selection
+195 of 195, and both hosts passed 89 feature checks. All 26 layout
+comparisons passed and the standalone VM matched 258 Node results.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -636,16 +684,17 @@ comparison suites passed and the VM matched 258 JavaScript results in Node.
    An independent isolation review remains open.
 2. **Long-running pages.** The 480-image check shows 61% less growth
    than at `5165198`. Unique URLs and CSS values still accumulate.
-   Counting live string IDs by owner would narrow the remaining cause at
-   low cost. Tracing native records and atom references would allow actual
-   reclamation but adds collection work and requires lifetime checks in
-   each subsystem that stores a string ID.
-3. **Rendering and timing.** Moving text cards still take 3.92 ms longer
-   than Kitesurf per capture. A small experiment could measure PNG speed
-   with a different match finder and check the effect on transfer size.
-   Even halving the measured 7 ms encoder cost would save only about
-   3.5 ms. Retaining changed regions could avoid more work on sparse
-   animations but costs memory and needs overlap and transparency checks.
+   A low-cost next check is to count which native stores retain each
+   distinct image URL after eviction. Tracing native records and atom
+   references could reclaim dead strings but would add collection work
+   and require lifetime checks in each subsystem that stores a string ID.
+3. **Rendering and timing.** The last three-browser comparison measured
+   a 3.92 ms gap to Kitesurf on text cards. The new build saved only
+   0.29 ms per capture in the local comparison above. Profiling
+   glyph blending would cost a short benchmark run and could identify
+   redundant work. Keeping reusable raster regions across frames could
+   avoid painting unchanged pixels, at greater implementation and memory
+   cost. Overlap, clipping and transparency need pixel checks.
 4. **Broader compatibility.** The [CDP inventory](CDP.md) records 139
    handlers, 11 acknowledgments and 47 missing commands, including 25
    Kitesurf extensions. The page now reports heap usage, authored styles,

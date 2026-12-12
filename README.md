@@ -101,8 +101,9 @@ exercise both clients, including form submission, screenshots and PDF output.
 Goose Surf is an independent browser inspired by
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf).
 GooseW compiles the browser through C to two native executables.
-With packed assets they occupy **9.57 MiB**. Including the shared libraries
-on the benchmark machine brings that to 78.69 MiB.
+The [compact build](ROADMAP.md#capture-memory-and-css-at-671b9e9) with
+packed assets occupies **9.29 MiB**. Including shared libraries on the
+benchmark machine brings that to 78.41 MiB.
 
 - **Host.** [`ks-serve`](src/ks_host.goose) accepts CDP over WebSockets.
   Its JavaScript modules manage tabs, frames, cookies and network requests.
