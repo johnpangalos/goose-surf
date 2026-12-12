@@ -235,22 +235,55 @@ fn place_at(es: Es&, m: i64, end: i64, fs: f64, fw: f64, fh: f64) -> f64, f64 {
 }
 
 // ------------------------------------------------------------------ images
+// Keep short names as atoms. Large URLs belong to the image record,
+// so eviction can release the text. Negative keys index hash chains.
+// Both document and full text must match, even on a hash collision.
+fn css_image_key(es: const Es&, doc: i64, id: i64) -> i64 {
+    let s = es.strs[id];
+    if s.len < 512 { return (doc << 32) | id; }
+    return -1 - ((str_hash_units(es.units[s.start..s.start+s.len]) >> 1) as! i64);
+}
+fn css_forget_image(es: Es&, i: i64) {
+    let c = es.cssi[i];
+    let key = css_image_key(es, c.doc, c.url);
+    var at = dict_or(es.css_imgs, key, -1);
+    if at == i {
+        es.css_imgs.remove(key);
+        if c.next >= 0 { es.css_imgs.insert(key, c.next); }
+        return;
+    }
+    while at >= 0 {
+        if es.cssi[at].next == i { es.cssi[at].next = c.next; return; }
+        at = es.cssi[at].next;
+    }
+}
 // The image a url() stands for, given what is between its brackets.
 fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
-    let id = atom_units(es, es.units[lo..hi]);
-    let key = (es.doc << 32) | id;
-    let hit = es.css_imgs.get(key);
-    if hit {
-        es.cssi[hit].used = true;
-        return hit;
+    var id: i64 = -1;
+    var key: i64 = 0;
+    if hi - lo < 512 {
+        id = atom_units(es, es.units[lo..hi]);
+        key = (es.doc << 32) | id;
+    } else { key = -1 - ((str_hash_units(es.units[lo..hi]) >> 1) as! i64); }
+    let head = dict_or(es.css_imgs, key, -1);
+    var hit = head;
+    while hit >= 0 {
+        let c = es.cssi[hit];
+        if c.doc == es.doc && (id >= 0 || str_units(es, c.url) == es.units[lo..hi]) {
+            es.cssi[hit].used = true;
+            return hit;
+        }
+        hit = c.next;
     }
+    if id < 0 { id = js_text(es, css_text(es, lo, hi)); }
     var i = es.cssi.len;
-    let item = CssImg { url: id, doc: es.doc };
+    let item = CssImg { url: id, doc: es.doc, next: head };
     if es.css_free.len > 0 {
         i = es.css_free[es.css_free.len - 1];
         es.css_free.pop();
         es.cssi[i] = item;
     } else { es.cssi.push(item); }
+    if head >= 0 { es.css_imgs.remove(key); }
     es.css_imgs.insert(key, i);
     return i;
 }

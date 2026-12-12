@@ -914,7 +914,9 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
             css_push(es, id, cv_kw(t.s), imp);
             return;
         }
-        css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp);
+        var value = css_text(es, lo, hi);
+        if id == X_BACKGROUND_IMAGE && hi - lo >= 512 { value = js_text(es, value); }
+        css_push(es, id, CVal { k: CV_STR, s: value }, imp);
         return;
     }
     if id == X_DISPLAY {
@@ -2176,6 +2178,8 @@ fn css_inline(es: Es&, text: i64) -> i64 {
     let r = d0 * 65536 + min(65535, es.decls.len - d0);
     es.inline_by_str.insert(text, r);
     es.inline_count += 1;
+    // A few data URLs can cost more than hundreds of short declarations.
+    es.inline_units += st.len;
     return r;
 }
 
@@ -2826,7 +2830,7 @@ fn style_update(es: Es&) {
             if c.doc == es.doc && !c.used && c.img >= 0 {
                 // Only completed raster loads can be recycled. Pending
                 // imageGot callbacks still own their original indices.
-                es.css_imgs.remove((c.doc << 32) | c.url);
+                css_forget_image(es, i);
                 es.cssi[i] = CssImg { url: -1, doc: -1, how: 4 };
                 es.css_free.push(i);
             }

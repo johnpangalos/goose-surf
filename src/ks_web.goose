@@ -727,13 +727,28 @@ fn image_base64(es: Es&, text: i64) -> bool {
     }
     return true;
 }
-recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
-    if es.gc_text_size > 0 {
-        // The node accessors take an opaque node wrapper first. Reading
-        // textContent or walking the tree cannot expose unrelated strings.
-        let first = if id >= 1402 && id <= 1422 { 1 } else { 0 };
-        for i in first..argc { text_escape(es, es.stack[ab+i]); }
+// A binding that can save a raw string ID in an untraced native record
+// must promote its inputs. Reading a node, copying JS values into a list,
+// consuming drawing data or sending a CDP reply has no such side effect.
+fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
+    match id {
+        1429, 1438, 1453, 1576, 1578 => { return; }, // connected, isNode, metrics, zoom, walkNext
+        1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
+        1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
+        _ => {},
     }
+    // The node accessors take an opaque node wrapper first.
+    let first = if (id >= 1402 && id <= 1422) || id == 1424 || id == 1425 || id == 1427 { 1 } else { 0 };
+    for i in first..argc {
+        let v = es.stack[ab+i];
+        // The collector traces style attributes and their parsed values.
+        if id == 1415 && i >= 2 && v.k == VK_STR && es.stack[ab+1].k == VK_STR &&
+            str_eq_ascii(es, es.stack[ab+1].r, "style") { continue; }
+        text_escape(es, v);
+    }
+}
+recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
     if es.realms.len > 1 && about_document(id) {
         // the document of the node asked about, if it is in one
@@ -1014,7 +1029,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_obj(module_value(es, t)), true;
     }
     if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
-    if id == 1462 { let t = web_str(es, a0); return v_str(utf8_of(es, t)), true; }
+    if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
     if id == 1446 { // feed(html, final): the script to run next, or null
         let s = html_feed(es, web_str(es, a0), truthy(es, a1));

@@ -830,7 +830,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             for x in bytes { es.units.push(x as u16); }
         }
         es.fa.clear();
-        return v_str(str_from_tail(es, u0)), true;
+        return fresh_text_result(es, str_from_tail(es, u0)), true;
     }
     if id == 1538 { // copyBitmap(bitmap): another just like it
         let m = es.imgs[a0.n as! i64];

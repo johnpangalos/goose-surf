@@ -434,6 +434,57 @@ T.inlineStyleLifetime = async ({page,context}) => {
   }),[600,23,37,23,'"ok"']);
 };
 
+// Keep several independent owners of large strings while cycling enough
+// declarations to compact the cache and reuse the image and text slots.
+T.imageTextLifetime = async ({page,context}) => {
+  await page.setViewportSize({width:64,height:32});
+  await page.setContent('<style>body{margin:0}div{float:left;width:32px;height:32px}</style><div></div><div></div>');
+  const saved = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    const brush = canvas.getContext('2d');
+    brush.fillStyle = '#2060a0';
+    brush.fillRect(0,0,192,192);
+    const original = canvas.toDataURL();
+    const [fixed, tile] = document.querySelectorAll('div');
+    fixed.style.backgroundImage = 'url("' + original + '")';
+    const part = original.slice(40,-33);
+    window.bookmarks = new Map([[original,part]]);
+    window.change = i => {
+      brush.fillStyle = 'rgb('+(i%256)+',31,77)';
+      brush.fillRect(0,0,192,192);
+      tile.style.backgroundImage = 'url("' + canvas.toDataURL() + '")';
+      void tile.offsetWidth;
+    };
+    return [original,part];
+  });
+  assert.ok(saved[1].length > 512);
+  const c = real ? null : await context.newCDPSession(page);
+  const targetId = c && (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const samples = [];
+  for (let batch=0;batch<10;batch++) {
+    await page.evaluate(b => { for(let i=0;i<32;i++) change(32*b+i); },batch);
+    const rgb = colors(await page.screenshot(),64,32);
+    assert.deepEqual([16,48].map(x => rgb.readUIntBE(3*x,3)),
+      [0x2060a0,((32*batch+31)%256)*65536+0x1f4d]);
+    if (c) {
+      await c.send('Kitesurf.boaForceCollect',{targetId});
+      samples.push((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes);
+    }
+  }
+  // Allow the image caches to warm up, then guard against keeping all
+  // 224 more exports. The reference build grew by over 1 MiB here.
+  if (c) assert.ok(samples.at(-1) < samples[2]+256*1024, JSON.stringify(samples));
+  assert.deepEqual(await page.evaluate(() => [...bookmarks][0]),saved);
+  await page.evaluate(() => {
+    const tile = document.querySelectorAll('div')[1];
+    tile.style.backgroundImage = 'url("' + bookmarks.keys().next().value + '")';
+  });
+  const rgb = colors(await page.screenshot(),64,32);
+  assert.equal(rgb.readUIntBE(3*48,3),0x2060a0);
+  if (c) await c.detach();
+};
+
 T.cssImageLifetime = async ({page,context}) => {
   await page.setViewportSize({width:96,height:32});
   await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');

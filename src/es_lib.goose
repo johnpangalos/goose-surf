@@ -1390,7 +1390,7 @@ recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64) -> Val, bool {
         for j in ps.len { es.units.push(es.units[ps.start + j]); }
     }
     es.ktmp.resize(mark);
-    return host_text_result(es, str_from_tail(es, st)), true;
+    return fresh_text_result(es, str_from_tail(es, st)), true;
 }
 
 var JOIN_DEPTH: i64 = 0;

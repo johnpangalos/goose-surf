@@ -143,7 +143,9 @@ fn concat_ktmp(es: Es&, mark: i64) -> i64 {
         for j in ps.len { es.units.push(es.units[ps.start + j]); }
     }
     es.ktmp.resize(mark);
-    return str_from_tail(es, st);
+    let id = str_from_tail(es, st);
+    if !es.gc_host && es.gc_floor > 0 && es.strs[id].len >= 512 { return js_text(es, id); }
+    return id;
 }
 fn concat_parts(es: Es&, parts: const i64[:]) -> i64 {
     let st = es.units.len;
@@ -1451,7 +1453,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 for x in b { out.push(37); out.push(hex[(x >> 4) & 15] as u16); out.push(hex[x & 15] as u16); }
                 i += 1;
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         705, 707 => {
             let s, ok = to_string(es, a0);
@@ -1487,7 +1489,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 if !utf8_complete(bytes[..]) { throw_uri(es); return v_undef(), false; }
                 utf8_to_units(out, bytes[..]);
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         708 => {
             let s, ok = to_string(es, a0);
@@ -1500,7 +1502,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 else if c < 256 { out.push(37); out.push(hex[(c >> 4) & 15] as u16); out.push(hex[c & 15] as u16); }
                 else { out.push(37); out.push(117); for k in 4 { out.push(hex[(c >> (12 - k * 4)) & 15] as u16); } }
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         709 => {
             let s, ok = to_string(es, a0);
@@ -1524,7 +1526,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 out.push(c as! u16);
                 i += 1;
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         710 => {
             if !is_callable(es, a0) { throw_type(es, "The callback provided as parameter 1 is not a function."); return v_undef(), false; }
@@ -1580,7 +1582,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 bits += 6;
                 if bits >= 8 { bits -= 8; out.push(((acc >> bits) & 255) as! u16); }
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         717 => {
             let s, ok = to_string(es, a0);
@@ -1607,7 +1609,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 if n > 2 { out.push(tbl[x & 63] as u16); } else { out.push(61); }
                 i += 3;
             }
-            return host_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         718 => {
             if a0.k != VK_STR { return a0, true; }

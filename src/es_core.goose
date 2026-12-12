@@ -497,7 +497,7 @@ struct RasterLayer {
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
 struct FillMask { key: f64[23], at: i64, inner: i64[4] }
-struct CssImg { used: bool = true, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
+struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img { w: i64, h: i64, at: i64, room: i64, owner: i64 = -1 }
@@ -782,7 +782,7 @@ root struct Es {
     rules: CssRule[>..] = [],
     sheets: CssSheet[>..] = [],
     sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
-    inline_count: i64 = 0, inline_next: i64 = 256,
+    inline_count: i64 = 0, inline_next: i64 = 256, inline_units: i64 = 0,
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     layers: CssLayer[>..] = [],
     layer_uses: CssLayerUse[>..] = [],
@@ -1199,10 +1199,10 @@ fn js_text(es: Es&, id: i64) -> i64 {
     if es.strs[id].len < (if es.gc_host { 129 } else { 512 }) || es.strs[id].managed { return id; }
     return manage_result(es, id);
 }
-// Only for newly built strings. The transport copies the bytes before
-// returning and holds no string IDs across commands.
-fn host_text_result(es: Es&, id: i64) -> Val {
-    if es.gc_host { return v_str(js_text(es, id)); }
+// A fresh result can move to a free slot before publication. Shared
+// inputs returned unchanged must keep their original identity.
+fn fresh_text_result(es: Es&, id: i64) -> Val {
+    if es.gc_floor > 0 { return v_str(js_text(es, id)); }
     return v_str(id);
 }
 // Reuse a dead slot before publishing a freshly created JS string.
@@ -1224,7 +1224,7 @@ fn manage_result(es: Es&, id: i64) -> i64 {
     return slot;
 }
 fn text_escape(es: Es&, v: Val) {
-    if es.gc_text_size == 0 { return; }
+    if es.gc_candidates.len == 0 { return; }
     if v.k == VK_STR { es.strs[v.r].managed = false; }
     else if v.k == VK_OBJ {
         // A composite argument can expose any earlier string to the DOM.
@@ -1292,9 +1292,7 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
         if shared != nid { es.strs.pop(); }
         return shared;
     }
-    // The host runs fixed modules and has no DOM side tables that
-    // can retain an untracked substring across dispatches.
-    if es.gc_host && es.gc_floor > 0 { return manage_result(es, nid); }
+    if es.gc_floor > 0 && (es.gc_host || hi - lo >= 512) { return manage_result(es, nid); }
     return nid;
 }
 fn utf8_to_units(out: u16[>..]&, b: const u8[:]) {
@@ -1390,6 +1388,11 @@ fn str_cmp(es: const Es&, a: i64, b: i64) -> i64 {
     return 0;
 }
 fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
+    let v = concat_units(es, a, b);
+    if v != a && v != b && !es.gc_host && es.gc_floor > 0 && es.strs[v].len >= 512 { return js_text(es, v); }
+    return v;
+}
+fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     if es.strs[a].len == 0 { return b; }
     if es.strs[b].len == 0 { return a; }
     let sa = es.strs[a];

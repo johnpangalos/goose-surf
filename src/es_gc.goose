@@ -76,7 +76,7 @@ fn gc_share_ranges(es: Es&, reverse: bool) {
 }
 fn gc_text(es: Es&) {
     let share = !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
-    if es.gc_text_size == 0 && !share { return; }
+    if es.gc_candidates.len == 0 && !share { return; }
     for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
@@ -85,11 +85,26 @@ fn gc_text(es: Es&) {
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
     }
     for a in es.attrs { gc_keep_text(es, a.val); gc_keep_text(es, a.resolved); }
+    if !es.gc_host && es.gc_candidates.len > 0 {
+        // CSS values can survive an attribute write in the declaration
+        // cache, another document, pseudo styles or an animation snapshot.
+        for c in es.cssi { gc_keep_text(es, c.url); }
+        for d in es.decls { gc_keep_text(es, d.v.s); }
+        for v in es.cvals { gc_keep_text(es, v.s); }
+        for v in es.css_base { gc_keep_text(es, v.s); }
+        for v in es.css_base_was { gc_keep_text(es, v.s); }
+        for v in es.anim_base { gc_keep_text(es, v.s); }
+        for v in es.css_prev { gc_keep_text(es, v.s); }
+        for m in es.css_moves { gc_keep_text(es, m.was); gc_keep_text(es, m.now); }
+        // This memo uses string IDs. Rebuild it on demand after recycling.
+        es.css_img_seen.clear();
+    }
     es.gc_drop.clear();
     es.gc_drop.resize((es.units.len + 63) / 64, 0);
     for id in es.gc_candidates {
         if es.gc_strings[id] {
             let s = es.strs[id];
+            if s.len >= 512 && es.inline_by_str.contains(id) { continue; }
             if s.len <= 128 && es.recent_text.len > 0 {
                 let at = (s.hash & 8191) as! i64;
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }
@@ -124,12 +139,13 @@ fn gc_text(es: Es&) {
             }
             es.gc_index[slot] = id;
         }
-        // Unfilled capacity belongs to no string. Surviving slices below
-        // protect their ranges even when they overlap a discarded copy.
-        for r in es.rooms {
-            gc_range(es, r.lo0, r.lo, true);
-            gc_range(es, r.hi, r.hi0, true);
-        }
+    }
+    // Compaction closes all growable strings, even without a sharing
+    // pass. Release unused ends while their room records still exist.
+    // The following live-range pass protects overlapping slices.
+    for r in es.rooms {
+        gc_range(es, r.lo0, r.lo, true);
+        gc_range(es, r.hi, r.hi0, true);
     }
     for id in es.strs.len {
         let s = es.strs[id];
@@ -167,18 +183,14 @@ fn gc_text(es: Es&) {
         es.units.resize(n);
     }
     if share { es.gc_units_at = es.units.len; }
-    // The host can hold a response across collections and evict it later.
-    // Revisit its large strings on the next text collection. Page strings
-    // and short strings shared with native caches are still promoted.
+    // Revisit long strings after the last descriptor or JS owner dies.
     var keep: i64 = 0;
-    if es.gc_host {
-        for i in es.gc_candidates.len {
-            let id = es.gc_candidates[i];
-            let s = es.strs[id];
-            if s.managed && s.len > 128 && s.atom != id {
-                es.gc_candidates[keep] = id;
-                keep += 1;
-            }
+    for i in es.gc_candidates.len {
+        let id = es.gc_candidates[i];
+        let s = es.strs[id];
+        if s.managed && s.len > 128 && s.atom != id {
+            es.gc_candidates[keep] = id;
+            keep += 1;
         }
     }
     es.gc_candidates.resize(keep);
@@ -359,7 +371,7 @@ fn gc_trace(es: Es&) {
     es.gc_env.resize(0);
     es.gc_env.resize(es.envs.len, -1);
     es.gc_strings.resize(0);
-    if es.gc_text_size > 0 {
+    if es.gc_candidates.len > 0 {
         es.gc_strings.resize(es.strs.len, false);
         for id in es.gc_candidates {
             let s = es.strs[id];
@@ -791,7 +803,8 @@ fn gc_dom(es: Es&) {
 // arena. Trace ranges from rules and current attributes, including those
 // on detached nodes. Computed styles own copies, never arena offsets.
 fn gc_declarations(es: Es&) {
-    if es.inline_count < es.inline_next { return; }
+    if es.inline_count < es.inline_next && es.inline_units < 65536 { return; }
+    es.inline_units = 0;
     es.gc_index.clear();
     es.gc_index.resize(es.decls.len + 1, -1);
     for r in es.rules {
@@ -850,13 +863,13 @@ fn gc_collect(es: Es&) -> bool {
     gc_trace(es);
     gc_scripts(es);
     gc_compact_maps(es);
+    gc_declarations(es);
     gc_text(es);
     gc_bytes(es);
     gc_images(es);
     gc_scopes(es);
     gc_sweep(es);
     gc_dom(es);
-    gc_declarations(es);
     gc_budget(es);
     es.collections += 1;
     return true;
