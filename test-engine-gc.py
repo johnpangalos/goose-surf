@@ -494,3 +494,35 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('48,000 dropped promise chains beside live promises, RSS (KiB)', chains)
     if len(sys.argv) == 1:
         assert max(chains) - min(chains) < 8 * 1024, 'completed promise chains kept growing'
+
+# Tokenizing the same line used to retain a new string record for each
+# field, character and capture even after the arrays became unreachable.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+    exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':r"""
+      window.readRows = () => {
+        let sum = 0;
+        for (let i=0; i<1000; i++) {
+          const line = i % 2 ? 'alpha|βeta|03' : 'delta|猫|17';
+          const fields = line.split('|');
+          const match = /([^|]+)\|([^|]+)\|(\d+)/.exec(line);
+          if (fields[1] !== match[2] || match[1][0] !== line[0]) throw Error('field');
+          sum += Number(match[3]);
+        }
+        return sum;
+      };
+    """})
+    tokens = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=2+i, method='Runtime.evaluate',
+                          params={'expression':'readRows()', 'returnByValue':True})
+        assert result['value'] == 10000, result
+        if i % 8 == 7:
+            tokens.append(rss_kib(page))
+    print('32,000 repeated delimited rows, RSS (KiB) every eight batches', tokens)
+    if len(sys.argv) == 1:
+        assert max(tokens) - min(tokens) < 8 * 1024, 'repeated fields kept growing'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0

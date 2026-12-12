@@ -1235,25 +1235,34 @@ fn str_from_tail(es: Es&, start: i64) -> i64 {
 // Only discard units owned by this append. Concatenation can share a prefix.
 fn str_appended(es: Es&, start: i64, discard: i64) -> i64 {
     let len = es.units.len - start;
-    let id = es.strs.len;
     if len <= 128 && es.gc_floor > 0 {
-        if es.recent_text.len == 0 { es.recent_text.resize(8192, -1); }
-        let hash = str_hash_units(es.units[start..]);
-        let slot = (hash & 8191) as! i64;
-        let old = es.recent_text[slot];
-        if old >= 0 {
-            let t = es.strs[old];
-            let same = t.hash == hash && t.len == len && es.units[t.start..t.start+len] == es.units[start..];
-            if same {
-                // A cache hit can pass a JS result to a native caller.
-                if t.managed { es.strs[old].managed = false; }
-                es.units.resize(discard);
-                return old;
-            }
+        let id = es.strs.len;
+        let result = short_text(es, start, len);
+        if result != id { es.units.resize(discard); }
+        return result;
+    }
+    es.strs.push(Str { start: start, len: len });
+    return es.strs.len - 1;
+}
+// String indexing, splitting and regexp captures also produce short
+// strings. Reuse their records without copying or discarding source units.
+fn short_text(es: Es&, start: i64, len: i64) -> i64 {
+    if es.recent_text.len == 0 { es.recent_text.resize(8192, -1); }
+    let text = es.units[start..start + len];
+    let hash = str_hash_units(text);
+    let slot = (hash & 8191) as! i64;
+    let old = es.recent_text[slot];
+    if old >= 0 {
+        let t = es.strs[old];
+        if t.hash == hash && t.len == len && es.units[t.start..t.start+len] == text {
+            // A cache hit can pass a JS result to a native caller.
+            if t.managed { es.strs[old].managed = false; }
+            return old;
         }
-        es.recent_text[slot] = id;
-        es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
-    } else { es.strs.push(Str { start: start, len: len }); }
+    }
+    let id = es.strs.len;
+    es.recent_text[slot] = id;
+    es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
     return id;
 }
 fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
@@ -1265,6 +1274,9 @@ fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
 fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     let s = es.strs[id];
     if lo == 0 && hi == s.len { return id; }
+    if hi - lo <= 128 && es.gc_floor > 0 && !es.loading_prelude && !es.gc_host {
+        return short_text(es, s.start + lo, hi - lo);
+    }
     let nid = es.strs.len;
     es.strs.push(Str { start: s.start + lo, len: hi - lo });
     // Every child realm splits the same built-in CSS and DOM tables.
