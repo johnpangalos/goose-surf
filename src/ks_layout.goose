@@ -14,6 +14,7 @@ import ks_ruby;
 import ks_letters;
 import ks_fallback;
 import ks_fieldset;
+import ks_approx;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -43,6 +44,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
         if es.placement_pending && !size_only { layout_place(es); }
         return;
     }
+    if es.realms[es.shown].layout_off { rough_layout(es); return; }
     layout_pass(es, size_only);
     if !es.cq_used { return; }
     // containers' sizes bear on styles, and those on sizes

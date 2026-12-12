@@ -500,7 +500,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
     let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
     let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
-    es.realms[r] = Realm { global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
+    es.realms[r] = Realm { layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
     es.doc_realm.insert(d, r);
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);

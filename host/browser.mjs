@@ -39,6 +39,7 @@ class Context {
 }
 
 export class Browser {
+  layoutMode = 'full';
   #pages = new Map();
   #connectionId = newId();
   #contexts = new Map();
@@ -237,6 +238,27 @@ export class Browser {
   }
   // Single-page extensions default to the first target even when sent
   // over another page's CDP session. Diagnostics instead fan out.
+  async #layout(method, p) {
+    const named = typeof p.targetId === 'string';
+    const page = named ? this.#pages.get(p.targetId) : null;
+    if (method === 'Kitesurf.getLayoutMode') {
+      if (named && !page) return {mode:this.layoutMode, error:'target not found'};
+      return {mode:page ? page.layoutMode : this.layoutMode};
+    }
+    const off = typeof p.mode === 'string' && ['off', '0', 'false'].includes(p.mode.toLowerCase());
+    const mode = off ? 'off' : 'full';
+    const result = named ? {mode, scope:'target', targetId:p.targetId} : {mode, scope:'browser', targets:[...this.#pages.keys()]};
+    if (named && !page) return {...result, error:'target not found'};
+    if (!named) this.layoutMode = mode;
+    const pending = [];
+    for (const q of named ? [page] : this.#pages.values()) {
+      q.layoutMode = mode;
+      for (const f of q.main.tree()) if (f.engine) pending.push(f.call(method, {off}));
+    }
+    await Promise.all(pending);
+    return result;
+  }
+
   async #pageCommand(method, p) {
     const control = method === 'Kitesurf.setControlValue';
     const failure = error => control ? {changed:false, error} : {error};
@@ -287,6 +309,7 @@ export class Browser {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.setLayoutMode': case 'Kitesurf.getLayoutMode': return this.#layout(method, p);
       case 'Kitesurf.getSessionInfo':
         return {sessionId:this.#connectionId, entrypoint:'cdp', connectionMode:'browser',
           environment:'local', buildVersion:'@kitesurf-goose', colo:'local'};

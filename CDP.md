@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 147 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 149 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 39 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 37 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, resetMemprof, setControlValue | — | disposeRenderer, getLayoutMode, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, markPaintDamage, readSceneHost, recordScene, sceneFrameAck, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, resetMemprof, setControlValue, setLayoutMode | — | disposeRenderer, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, markPaintDamage, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -232,6 +232,22 @@ pending document, script, stylesheet, image or font requests. The pending
 flag covers active requests across frames. It does not track work queued
 by future timers. Screencast status includes the frame waiting for an
 acknowledgment and the last capture failure.
+
+## Choosing layout precision
+
+`Kitesurf.getLayoutMode` reports the browser default, initially `full`.
+Call `Kitesurf.setLayoutMode` with `{mode:"off"}` to estimate element
+positions when extracting text or inspecting the DOM. A browser-wide
+change updates existing pages and future tabs. Supply `targetId` to
+either command to inspect or override one tab, including its frames.
+The setting persists across navigations.
+
+In `off` mode the engine still resolves styles. It approximates block and
+inline positions with 16 px lines and 8 px characters. It ignores most
+dimensions, transforms and complex layout. Hit testing uses the same
+estimates. Switch back to `{mode:"full"}` before using exact geometry,
+screenshots, screencasts or PDF output. Changing modes takes effect
+without reloading the document.
 
 ## Local page commands
 

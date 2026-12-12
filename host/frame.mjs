@@ -423,7 +423,7 @@ export class Frame {
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
-      ...page.documentSetup(), metrics: this.#metrics(),
+      ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });
     page.watchTools(this);
     page.watchScripts(this);

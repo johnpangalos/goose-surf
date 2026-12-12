@@ -1495,6 +1495,65 @@ T.userControl = async ({page,context}) => {
   assert.equal(await page.frames()[1].locator('input').inputValue(), 'nested');
 };
 
+T.layoutMode = async ({page,context}) => {
+  if (real) return;
+  const c = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+  const get = (targetId) => c.send('Kitesurf.getLayoutMode', {targetId});
+  const set = (mode,targetId) => c.send('Kitesurf.setLayoutMode', {mode,targetId});
+  const html = '<!doctype html><style>h1{height:72px}p{margin:0}.skip{display:none}</style>' +
+    '<h1>Heading</h1><p>First <span id=s>word</span></p><div class=skip>hidden</div><div id=d>next</div>';
+  assert.deepEqual(await get(), {mode:'full'});
+  await page.setContent(html);
+  const exact = await page.evaluate(() => document.querySelector('h1').offsetHeight);
+  assert.equal(exact, 72);
+  let other;
+  try {
+    const changed = await set('OFF');
+    assert.equal(changed.scope,'browser');
+    assert.ok(changed.targets.includes(targetId));
+    assert.deepEqual(await get(targetId), {mode:'off'});
+    const values = await page.evaluate(() => {
+      const [h,p,s,d] = ['h1','p','#s','#d'].map(name => document.querySelector(name).getBoundingClientRect());
+      const hit = document.elementFromPoint(s.x+2,s.y+2);
+      const hidden = document.querySelector('.skip');
+      const h0 = hidden.getBoundingClientRect().height;
+      hidden.className = '';
+      return [h.height > 0 && h.height < 72,p.top >= h.bottom,d.top >= p.bottom,
+        s.top === p.top && s.x > p.x,hit?.id,h0,hidden.clientHeight>0,
+        document.querySelector('#d').getBoundingClientRect().y > d.y];
+    });
+    assert.deepEqual(values,[true,true,true,true,'s',0,true,true]);
+    assert.equal(JSON.parse((await c.send('Kitesurf.getSceneStats',{targetId})).statsJson).opCount,0);
+    await assert.rejects(c.send('Page.captureScreenshot'),/requires full layout/);
+    await assert.rejects(c.send('Page.printToPDF'),/requires full layout/);
+    other = await context.newPage();
+    await other.goto('data:text/html,'+encodeURIComponent(html));
+    const height = p => p.evaluate(() => document.querySelector('h1').offsetHeight);
+    assert.ok(await height(other) < 72);
+    await page.setContent(html+'<iframe srcdoc="<h1 style=height:72px>child</h1>"></iframe>');
+    const child = page.frames()[1];
+    assert.ok(await height(child) < 72);
+    assert.deepEqual(await set('full',targetId), {mode:'full',scope:'target',targetId});
+    assert.equal(await height(page),exact);
+    assert.equal(await height(child),exact);
+    assert.ok((await c.send('Page.captureScreenshot')).data.length > 100);
+    assert.deepEqual(await get(), {mode:'off'});
+    assert.ok(await height(other) < 72);
+    assert.deepEqual(await get('missing'),{mode:'off',error:'target not found'});
+    assert.equal((await set('full','missing')).error,'target not found');
+    await set('0',targetId);
+    await page.goto('data:text/html,'+encodeURIComponent(html));
+    assert.ok(await height(page) < 72);
+    await set('full');
+    assert.deepEqual([await height(page), await height(other)], [72,72]);
+  } finally {
+    await set('full');
+    await other?.close();
+    await c.detach();
+  }
+};
+
 T.pageDiagnostics = async ({page,context}) => {
   if (real) return;
   await page.goto(base+'/');

@@ -54,6 +54,7 @@ export class Page {
 
   constructor(browser, context, opening = {}) {
     Object.assign(this, opening, { browser, context });
+    this.layoutMode = browser.layoutMode;
     this.network = new PageNetwork(this);
     this.main = this.focused = new Frame(this);
     this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId, keep: !!this.popup });

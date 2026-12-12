@@ -18,7 +18,7 @@ the verified boundary.
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 147 have handlers, 11 are acknowledged without the requested behavior and 39 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 149 have handlers, 11 are acknowledged without the requested behavior and 37 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
@@ -854,8 +854,8 @@ See the [image](docs/benchmarks.md#resource-lifetimes) and
    Tracking changes across the entire display list could skip more work
    on mostly static pages. It would also require invalidation and overlap
    tests for masks, nested effects, scrolling and mutable canvases.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 147
-   handlers, 11 acknowledgments and 39 missing commands, including 17
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 149
+   handlers, 11 acknowledgments and 37 missing commands, including 15
    Kitesurf extensions. The page now reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf

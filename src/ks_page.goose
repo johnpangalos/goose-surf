@@ -1103,7 +1103,27 @@ fn scene_stats(es: Es&, id: i64) {
 }
 
 // ----------------------------------------------------------------- dispatch
+fn set_layout_mode(es: Es&, off: bool) {
+    if es.realms[es.realm].layout_off == off { return; }
+    es.realms[es.realm].layout_off = off;
+    es.style_ver = -1;
+    es.sd_full = true;
+    es.layout_ver = -1;
+    es.raster_ver = -1;
+    es.dl_ver = -1;
+    es.flow_checked = false;
+    es.placement_pending = false;
+}
 recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
+    if str_eq_ascii(es, m, "Kitesurf.setLayoutMode") {
+        set_layout_mode(es, param_true(es, p, "off"));
+        reply_empty(es, id);
+        return;
+    }
+    if es.realms[es.realm].layout_off && (str_eq_ascii(es, m, "Page.captureScreenshot") || str_eq_ascii(es, m, "Page.printToPDF")) {
+        reply_error(es, id, "Rendering requires full layout");
+        return;
+    }
     if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.compileScript") { cdp_compile_script(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.runScript") { cdp_run_script(es, id, p); return; }

@@ -525,6 +525,12 @@ fn sticky_shift(es: Es&, b: i64, col: bool) -> f64 {
 // anything is scrolled or transformed.
 fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     layout_update(es);
+    if es.realms[es.shown].layout_off {
+        if n < 0 || n >= es.rough_rects.len { return 0.0, 0.0; }
+        let r = es.rough_rects[n];
+        if p < 0 || p >= es.rough_rects.len { return r.x, r.y; }
+        return r.x - es.rough_rects[p].x, r.y - es.rough_rects[p].y;
+    }
     let b = es.nodes[n].box;
     if b < 0 { return 0.0, 0.0; }
     var x = es.boxes[b].ax;
@@ -1231,6 +1237,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     display_list(es);
     var x = vx + es.doc_sx;
     var y = vy + es.doc_sy;
+    if es.realms[es.shown].layout_off { return rough_hit(es, x, y), 0; }
     var tf: i64 = -1;
     var seen = true;
     var i = es.dl.len - 1;
@@ -1312,6 +1319,14 @@ fn node_has_box(es: Es&, n: i64) -> bool {
 fn node_rects(es: Es&, n: i64) {
     layout_update(es);
     if n < 0 { return; }
+    if es.realms[es.shown].layout_off {
+        if n >= es.rough_rects.len { return; }
+        let r = es.rough_rects[n];
+        if r.h <= 0.0 { return; }
+        es.rect_out.push(r.x - es.doc_sx); es.rect_out.push(r.y - es.doc_sy);
+        es.rect_out.push(r.w); es.rect_out.push(r.h);
+        return;
+    }
     let b = es.nodes[n].box;
     if b < 0 {
         if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 1 { return; }
@@ -2251,6 +2266,13 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         es.rect_flat = false;
         let fw = snap(flat.x + flat.w) - snap(flat.x);
         let fh = snap(flat.y + flat.h) - snap(flat.y);
+        if es.realms[es.shown].layout_off {
+            for i in 3 {
+                el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
+                if i < 2 { el_push(es, o, v_int(0)); el_push(es, o, v_int(0)); }
+            }
+            return v_obj(o), true;
+        }
         if b < 0 || es.boxes[b].kind == BX_INLINE { for i in 8 { el_push(es, o, v_int(0)); } el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh)); return v_obj(o), true; }
         let x = es.boxes[b];
         // all of a table counts
