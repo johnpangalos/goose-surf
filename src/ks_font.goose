@@ -2,6 +2,7 @@
 // Faces are the twelve Liberation fonts: family (0 sans, 1 serif, 2 mono) * 4
 // + bold + 2 * italic. They load on first use from the asset directory.
 import ks_css;
+import ks_assets;
 import ks_image;
 import os;
 import dictionary;
@@ -30,7 +31,7 @@ fn face_load(es: Es&, i: i64) {
     var path: u8[>..] = [];
     face_path(i, path);
     let at = es.fdata.len;
-    if !read_file(path[..], es.fdata) { write_stderr("cannot read font "); write_stderr(path[..]); write_stderr("\n"); es.faces[i] = Face { ok: true, at: at }; return; }
+    if !read_asset(path[..], es.fdata) { write_stderr("cannot read font "); write_stderr(path[..]); write_stderr("\n"); es.faces[i] = Face { ok: true, at: at }; return; }
     face_parse(es, i, at, at);
 }
 // Finds the tables of the font at es.fdata[at..], by the list of them at dir,

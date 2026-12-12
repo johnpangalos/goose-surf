@@ -30,6 +30,20 @@ Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
 the trusted control script `host.js`.
 
+For a smaller distribution, pack the engine prelude and fonts after the
+build. This optional step needs Python 3 and `liblz4.so.1` on the build
+machine. The Goose decoder runs without liblz4. Use a new output directory.
+
+```sh
+python3 tools/pack-assets.py out/assets out/packed
+./out/ks-serve --assets out/packed --port 0
+```
+
+Ship only the selected assets directory with the two executables and
+licenses. The packer keeps regular and bold Liberation Sans ready for
+first paint. Add `--all-fonts` for the smallest directory at the cost of
+decoding those two faces on first use. Both formats preserve all font data.
+
 Plain `bash build.sh` builds the native host when its dependencies are
 installed. Set `KS_NATIVE_HOST=0` to skip it. The original host runs with
 `node host/ks-serve.mjs --port 8787`. Connect Playwright or Puppeteer to
@@ -96,7 +110,13 @@ python3 tools/bench-js.py /path/to/previous/es out/es --runs 7
 The benchmark checks each result against Node and reports median process
 CPU milliseconds including startup. It rotates the executable order.
 
-The compiler emits bytecode. After 16 calls the VM checks short functions
+The compiler stores bytecode in 32-bit words. In the page process, the
+trusted prelude binds its original createElement, appendChild, append and
+textContent setter functions to compiled Goose routines. They check the
+receiver, arguments and DOM state before making a change. Calls requiring
+coercion or observable hooks run the original JavaScript.
+
+After 16 calls the VM checks short functions
 for direct returns, arithmetic, numeric comparisons and ordinary field
 operations it can run without a frame. A comparison can select between
 two simple return values using a ternary or an early return. Only the

@@ -166,7 +166,7 @@ fn main() {
     var path: u8[>..] = [];
     arg(arg_count() - 1, path);
     path.append("/web.js");
-    if !read_file(path[..], es.src) { write_stderr("cannot read web.js\n"); return; }
+    if !read_asset(path[..], es.src) { write_stderr("cannot read web.js\n"); return; }
     es.src.append("\n})();\n");
     es.ktmp.clear();
     es.prelude = compile_source(es, start, es.src.len, false);
