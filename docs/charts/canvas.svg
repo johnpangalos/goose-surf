@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="132" viewBox="0 0 720 132" role="img">
+  <title>Draw a bar on a canvas and capture the page in milliseconds</title>
+  <style>
+    text { font: 600 18px system-ui, sans-serif; fill: #263445; font-variant-numeric: tabular-nums }
+    @media (prefers-color-scheme: dark) { text { fill: #EBF2FF } }
+  </style>
+  <text x="0" y="28">Goose Surf</text>
+  <rect x="134" y="9" width="28.84" height="26" rx="6" fill="#12CDA3"/>
+  <text x="175.84" y="28">2.10 ms</text>
+  <text x="0" y="72">Chromium</text>
+  <rect x="134" y="53" width="456.00" height="26" rx="6" fill="#569DFF"/>
+  <text x="603.00" y="72">33.20 ms</text>
+  <text x="0" y="116">Kitesurf</text>
+  <rect x="134" y="97" width="114.61" height="26" rx="6" fill="#FF9954"/>
+  <text x="261.61" y="116">8.34 ms</text>
+</svg>

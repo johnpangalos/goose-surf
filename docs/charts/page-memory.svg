@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="132" viewBox="0 0 720 132" role="img">
-  <title>Browser process tree memory after capture in MiB</title>
+  <title>Browser process tree memory in MiB</title>
   <style>
     text { font: 600 18px system-ui, sans-serif; fill: #263445; font-variant-numeric: tabular-nums }
     @media (prefers-color-scheme: dark) { text { fill: #EBF2FF } }
   </style>
   <text x="0" y="28">Goose Surf</text>
-  <rect x="134" y="9" width="34.63" height="26" rx="6" fill="#12CDA3"/>
-  <text x="181.63" y="28">44.0 MiB</text>
+  <rect x="134" y="9" width="24.65" height="26" rx="6" fill="#12CDA3"/>
+  <text x="171.65" y="28">31.4 MiB</text>
   <text x="0" y="72">Chromium</text>
-  <rect x="134" y="53" width="146.21" height="26" rx="6" fill="#569DFF"/>
-  <text x="293.21" y="72">185.8 MiB</text>
+  <rect x="134" y="53" width="146.92" height="26" rx="6" fill="#569DFF"/>
+  <text x="293.92" y="72">187.4 MiB</text>
   <text x="0" y="116">Kitesurf</text>
   <rect x="134" y="97" width="456.00" height="26" rx="6" fill="#FF9954"/>
-  <text x="603.00" y="116">579.5 MiB</text>
+  <text x="603.00" y="116">581.5 MiB</text>
 </svg>

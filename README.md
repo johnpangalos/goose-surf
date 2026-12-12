@@ -10,14 +10,14 @@ and has not been independently reviewed for public browsing.
 
 ## Benchmark highlights
 
-### From JavaScript to a PNG in 23.3 ms
+### From JavaScript to a PNG in 16.5 ms
 
 We built 500 rows in JavaScript, changed the first row’s height 20 times,
 read layout after each change and captured a 1280 × 800 PNG. Goose Surf
-finished in **58% less time than Chromium**. Kitesurf took 10.1 times as
+finished in **64% less time than Chromium**. Kitesurf took 11.4 times as
 long on this workload.
 
-![Time to build, update and capture a page in milliseconds. Goose Surf 23.3, Chromium 56.0, Kitesurf 235.0.](docs/charts/page-time.svg)
+![Time to build, update and capture a page in milliseconds. Goose Surf 16.5, Chromium 46.2, Kitesurf 188.4.](docs/charts/page-time.svg)
 
 ### Resize 500 rows 20 times in 1.99 ms
 
@@ -32,19 +32,28 @@ elements](ROADMAP.md#searching-a-changing-list) took **5.86 ms** in
 Goose Surf, 27.32 ms in Chromium and 55.41 ms in Kitesurf. The benchmark
 moves an element 20 times and checks every result.
 
-### 44.0 MiB for the whole browser
+### 31.4 MiB for the whole browser
 
-In the JavaScript-to-PNG test, Goose Surf used **76% less memory than Chromium**. That leaves
+In the JavaScript-to-PNG test, Goose Surf used **83% less memory than Chromium**. That leaves
 more room for the rest of your test suite on a small CI runner.
 We measured proportional set size (PSS) across the browser’s processes
 after capture.
 
-![Browser process tree memory in MiB. Goose Surf 44.0, Chromium 185.8, Kitesurf 579.5.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 31.4, Chromium 187.4, Kitesurf 581.5.](docs/charts/page-memory.svg)
 
 One tab replaced **4,160 background images** without reloading. Goose Surf
 used 59.8 MiB at the end, compared with 512.6 MiB for Chromium. Each batch
 of four replacements ended with a pixel check.
 [See how memory changed over time](ROADMAP.md#long-sessions).
+
+### Update a chart and capture the page in 2.10 ms
+
+In a dashboard test, we moved one bar on a 1000 × 640 canvas and took
+a full 1280 × 800 screenshot. Goose Surf reuses parts of the PNG where
+nothing changed. Chromium took **15.8 times as long** and Kitesurf took
+**4.0 times as long**. Redrawing the whole chart leaves less to reuse.
+
+![Time to move a bar and capture one PNG in milliseconds. Goose Surf 2.10, Chromium 33.20, Kitesurf 8.34.](docs/charts/canvas.svg)
 
 ### Seek and capture an animation in 10.8 ms
 
@@ -64,10 +73,12 @@ we moved two of 48 text cards. Seeking and capturing a PNG took
 When all 48 cards moved, the times were 24.39, 73.57 and 30.86 ms
 respectively. The speedup depends on how much of the page changes.
 
-Lower is better in all three charts. Values are medians of seven local runs
-with warm browsers. They exclude startup and page creation.
+Lower is better in each chart. Times exclude browser startup and page
+creation. The [page, memory and chart results](docs/capture-bands.json)
+are medians of 12 runs. The [rotating boxes](docs/current-measurements.json)
+come from a separate seven-run comparison.
 
-[See the raw results](docs/current-measurements.json) · [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
+[Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
 
 ## Get started
 

@@ -22,6 +22,7 @@ node tools/bench-browser.mjs goose array
 node tools/bench-browser.mjs goose collections
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
+node tools/bench-browser.mjs goose canvas
 node tools/bench-browser.mjs goose mixed
 node tools/bench-browser.mjs goose cards
 node tools/bench-browser.mjs goose sparse
@@ -65,6 +66,21 @@ across the browser process tree. This includes page setup after viewport
 selection and all captures in one iteration. It omits threads that exit
 before the second sample, so use it with long-lived processes. Elapsed
 times exclude both reads of `/proc`.
+
+To reproduce the [page and canvas measurements](capture-bands.json),
+use `RUNS=12 CPU_TIME=1` with `compare` for `script`, `static`, `collections`
+and `canvas`. The current build in this comparison is `ad4bd89`. The
+baseline for `canvas` is `9162350`, which already has the intrinsic sizing
+fix. Use `ee039b6` for the other three baselines.
+
+The `canvas` test draws 12 fixed bars and moves one 64 × 30 px bar on
+a transparent 1000 × 640 canvas. The timer starts before JavaScript
+clears the old position and draws the next one. It ends on receipt
+of a 1280 × 800 PNG. Each run drops the first two of 14 frames and
+reports the median of the next 12. The pixel checks cover the old and
+new positions and a bar that stayed still. To compare all output pixels
+against the earlier renderer, run `BASE_ENGINE=path/to/old/ks-engine
+BASE_ASSETS=path/to/old/assets node test/retained.mjs`.
 
 The `motion` workload runs 48 simultaneous transform and opacity animations.
 It reads geometry on every callback and checks that the document timeline
@@ -214,14 +230,17 @@ BATCHES=60 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose 
 
 ## Chart data
 
-[The current measurements](current-measurements.json) include seven runs
-for each chart at `715000b` with Chromium headless shell 159.0.8154.6 and the
+[The seven-run series](current-measurements.json) includes a separate comparison
+for the rotating boxes at `715000b` with Chromium headless shell 159.0.8154.6 and the
 pinned Kitesurf container. The benchmark rotates which browser goes first
 and measures page work after startup. CPU load varied during the run.
 [Earlier measurements](measurements.json) include the `6e18bab` builds
 and a baseline at `2eb1d4c` with its matching assets.
 
-The README uses `script.median.total` for page time and `script.median.pss`
-divided by 1,024 for memory in MiB. The animation chart shows the median
-of each run’s `medianCaptureMs` for `paint`. Each chart starts at zero
-and scales the bars to the largest value in that chart.
+The README shows medians across the samples in
+[capture-bands.json](capture-bands.json). Page time uses `script` and
+`totalMs`, memory uses the same workload’s `pssKiB` divided by 1,024,
+and the chart update uses `canvas` and `medianCaptureMs`. The rotating
+boxes chart uses the per-run `medianCaptureMs` for `paint` from
+[current-measurements.json](current-measurements.json). Each chart starts
+at zero and scales the bars to the largest value in that chart.

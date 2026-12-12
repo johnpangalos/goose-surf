@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 108 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 109 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -972,6 +972,39 @@ The broader 634-file selection found a missing slot notification and
 two timeouts in list searches. All three passed on focused reruns
 after the corresponding fixes.
 
+### Capturing changes to a canvas
+
+A page with a bar chart changes one 64 × 30 px bar before each 1280 × 800
+PNG. The renderer records where each image was drawn and which rows of
+the source bitmap changed. It redraws the affected PNG bands, including
+the background behind transparent pixels. A resize or a reused bitmap
+slot gets a fresh identity. Scaled images include adjacent samples at the
+edges. If any element needs an unsupported effect, the ordinary painter
+handles the whole scene.
+
+The [12-run comparison](docs/capture-bands.json) used `ad4bd89`,
+Chromium 159.0.8154.6 and the pinned Kitesurf container. All entries
+are medians. CPU time for the canvas includes setup and all 14 frames.
+The other rows use one page per run. PSS covers the browser process tree.
+
+| Workload | Earlier Goose | Goose Surf | Chromium | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Move a bar and receive the PNG, ms | 11.25 | 2.10 | 33.20 | 8.34 |
+| Canvas CPU per run, ms | 160.46 | 41.81 | 220.37 | 342.87 |
+| Canvas PSS, MiB | 35.51 | 32.51 | 186.40 | 746.73 |
+| Build 500 rows in JavaScript, edit and capture, ms | 17.63 | 16.54 | 46.19 | 188.43 |
+| Same page built from HTML, ms | 16.94 | 16.52 | 44.47 | 146.07 |
+| JavaScript page PSS, MiB | 44.82 | 31.43 | 187.36 | 581.49 |
+| Search a changing list 4,000 times, ms | 5.76 | 5.56 | 26.71 | 54.86 |
+
+The canvas baseline is `9162350`, after the sizing fix. The other rows
+compare with `ee039b6`. The page shares more startup data with the host,
+uses 16-byte JavaScript values and can draw text and rectangles directly
+into the PNG encoder. The [frame checks](test/retained.mjs) matched full
+redraws on all 336 captures, including 72 canvas updates at three device
+scales. All 937 selected image, text and canvas WPT files kept their
+previous result, including 689 of 691 upstream passes.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -992,19 +1025,19 @@ after the corresponding fixes.
    removal after warmup. Longer runs with distinct pages can determine
    whether any pools still grow in proportion to page activity.
 3. **Rendering and timing.** Flat animated layers on a solid canvas can
-   reuse untouched pixels and compressed PNG bands. The [192-frame
+   reuse untouched pixels and compressed PNG bands. The [336-frame
    comparison](test/retained.mjs) includes separate changes in opposite
    corners, overlap, scrolling and clips. In a separate timing trace,
    projecting mixed corners used 5.48 ms of 12.69 ms of CPU per frame.
    Mask generation took 0.05 ms. The next gains depend on reducing
-   projection cost and extending reuse to more display lists. Nested
-   effects and mutable canvases still require full repaints.
+   projection cost and extending reuse to more display lists. Flat pages with [mutable canvases](#capturing-changes-to-a-canvas)
+   can reuse bands. Nested effects still require full repaints.
 4. **Broader compatibility.** The [CDP inventory](CDP.md) records 160
    handlers, 11 acknowledgments and 26 missing commands, including 10
    Kitesurf extensions. The page now reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf
-   in time and PSS. Chromium took 2.4 times as long and used 4.2 times as
+   in time and PSS. Chromium took 2.8 times as long and used 6.0 times as
    much memory. With shared libraries included, the size ratio is 3.8.
    The broader target across both reference browsers remains open.
 
