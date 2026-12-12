@@ -225,9 +225,16 @@ source, instructions, constants and location maps. Live closures retain
 the whole unit so they can create nested functions later. Saved CDP
 scripts, module compilation and realm creation stop trimming at that point.
 
-Interned strings, older bytecode, DOM records, image and memory metadata can still
-grow. Native images, shared Wasm memory, instance imports and exports, and
-Wasm host references remain conservatively retained.
+The collector can share identical long UTF-16 ranges while retaining
+distinct string IDs. Numeric Wasm instances retain their imported
+functions, memories and globals through the JS wrapper graph. Shared
+views retain their original lengths and follow relocated memory on growth.
+Tables, reference types and tags still require conservative retention.
+After 4 MiB of new raster decodes the next style update checks the entire
+document for CSS references. Reusing an evicted URL can require a new load.
+
+Interned strings, older bytecode, DOM records and native descriptors can
+still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
 A single long script runs to completion before this collector can reclaim memory.
 
 ## Checking the build

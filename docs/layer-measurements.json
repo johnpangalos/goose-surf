@@ -1,0 +1,2998 @@
+{
+  "references": {
+    "goose": "8311706",
+    "chromium": "159.0.8154.6",
+    "kitesurf": "ghcr.io/cloudflare/kitesurf@sha256:a2933d7a4f7491203095d300c3dc4b7dff59fda7976df443aed0afc54381e503",
+    "baseline": "f1d1848",
+    "resourceRenderer": "9db33e7",
+    "resourceHost": "9ed6ec9",
+    "packagedCode": "531c607"
+  },
+  "units": {
+    "time": "ms",
+    "pss": "KiB",
+    "peakSampleKiB": "KiB"
+  },
+  "platform": "Linux x86_64, 7.3.8-1-cachyos",
+  "versions": {
+    "Playwright": "1.65.1",
+    "libsoup": "3.8.1",
+    "json-c": "0.19",
+    "Fontconfig": "2.18.4",
+    "libcrypto": "4.1.1",
+    "ICU": "78.3",
+    "GLib": "2.90.2"
+  },
+  "sizeBytes": {
+    "goose": 10012748,
+    "gooseLibraries": 72473480,
+    "chromium": 293841839,
+    "chromiumLibraries": 19146688
+  },
+  "comparisons": [
+    {
+      "kind": "baseline",
+      "workload": "script",
+      "runs": 7,
+      "median": {
+        "load": 11.361833999999817,
+        "updates": 1.561911999999893,
+        "screenshot": 12.891296000000239,
+        "total": 25.706862,
+        "pss": 45021
+      },
+      "peakSampleKiB": 45613,
+      "data": [
+        {
+          "load": 12.960105999999996,
+          "updates": 1.561911999999893,
+          "screenshot": 14.29033800000002,
+          "total": 28.81235599999991,
+          "pss": 44217
+        },
+        {
+          "load": 11.361833999999817,
+          "updates": 1.5566220000000612,
+          "screenshot": 11.602382000000034,
+          "total": 24.520837999999912,
+          "pss": 44625
+        },
+        {
+          "load": 10.000529999999799,
+          "updates": 1.2131340000000819,
+          "screenshot": 10.691487000000052,
+          "total": 21.905150999999933,
+          "pss": 45021
+        },
+        {
+          "load": 12.42421800000011,
+          "updates": 1.668811999999889,
+          "screenshot": 13.258164000000306,
+          "total": 27.351194000000305,
+          "pss": 44921
+        },
+        {
+          "load": 11.110195000000203,
+          "updates": 1.705370999999559,
+          "screenshot": 12.891296000000239,
+          "total": 25.706862,
+          "pss": 45069
+        },
+        {
+          "load": 12.945515000000341,
+          "updates": 2.347317999999632,
+          "screenshot": 15.189933999999994,
+          "total": 30.482766999999967,
+          "pss": 45389
+        },
+        {
+          "load": 10.894266000000243,
+          "updates": 1.4004919999997583,
+          "screenshot": 10.786187000000155,
+          "total": 23.080945000000156,
+          "pss": 45613
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "script",
+      "runs": 7,
+      "median": {
+        "load": 11.662661999999955,
+        "updates": 1.4183429999998225,
+        "screenshot": 12.424017999999933,
+        "total": 24.59279699999979,
+        "pss": 45116
+      },
+      "peakSampleKiB": 45660,
+      "data": [
+        {
+          "load": 11.662661999999955,
+          "updates": 1.6225420000000668,
+          "screenshot": 10.746216000000004,
+          "total": 24.031420000000026,
+          "pss": 44308
+        },
+        {
+          "load": 12.785416999999825,
+          "updates": 1.345553000000109,
+          "screenshot": 12.424017999999933,
+          "total": 26.554987999999867,
+          "pss": 44736
+        },
+        {
+          "load": 11.696052000000236,
+          "updates": 1.296472999999878,
+          "screenshot": 9.927460999999766,
+          "total": 22.91998599999988,
+          "pss": 45116
+        },
+        {
+          "load": 14.318639000000076,
+          "updates": 1.8533699999998134,
+          "screenshot": 15.02782500000012,
+          "total": 31.19983400000001,
+          "pss": 45012
+        },
+        {
+          "load": 11.357833000000028,
+          "updates": 2.348699000000124,
+          "screenshot": 13.046163999999862,
+          "total": 26.752696000000014,
+          "pss": 45164
+        },
+        {
+          "load": 10.701626999999917,
+          "updates": 1.4183429999998225,
+          "screenshot": 12.472827000000052,
+          "total": 24.59279699999979,
+          "pss": 45484
+        },
+        {
+          "load": 11.557102000000214,
+          "updates": 1.3448929999999564,
+          "screenshot": 10.764646000000084,
+          "total": 23.666641000000254,
+          "pss": 45660
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "script",
+      "runs": 7,
+      "median": {
+        "load": 13.4552520000002,
+        "updates": 3.097483999999895,
+        "screenshot": 31.56943199999978,
+        "total": 55.23994399999992,
+        "pss": 192045
+      },
+      "peakSampleKiB": 196494,
+      "data": [
+        {
+          "load": 13.4552520000002,
+          "updates": 2.6816469999998844,
+          "screenshot": 31.126584000000094,
+          "total": 47.26348300000018,
+          "pss": 191969
+        },
+        {
+          "load": 18.143150000000105,
+          "updates": 3.69433099999992,
+          "screenshot": 43.47409300000004,
+          "total": 65.31157400000006,
+          "pss": 192045
+        },
+        {
+          "load": 15.823061000000052,
+          "updates": 3.902169999999842,
+          "screenshot": 40.292589000000135,
+          "total": 60.01782000000003,
+          "pss": 191782
+        },
+        {
+          "load": 13.341053000000102,
+          "updates": 2.7357670000001235,
+          "screenshot": 44.67444699999987,
+          "total": 60.7512670000001,
+          "pss": 191742
+        },
+        {
+          "load": 13.453352999999879,
+          "updates": 3.097483999999895,
+          "screenshot": 27.87232099999983,
+          "total": 44.4231579999996,
+          "pss": 192258
+        },
+        {
+          "load": 20.183318999999756,
+          "updates": 3.4871930000003886,
+          "screenshot": 31.56943199999978,
+          "total": 55.23994399999992,
+          "pss": 192290
+        },
+        {
+          "load": 13.248843999999735,
+          "updates": 2.5577870000001894,
+          "screenshot": 31.07303499999989,
+          "total": 46.879665999999816,
+          "pss": 192318
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "script",
+      "runs": 7,
+      "median": {
+        "load": 203.13281499999994,
+        "updates": 19.103904000000057,
+        "screenshot": 24.47547799999984,
+        "total": 248.650897,
+        "pss": 504724
+      },
+      "peakSampleKiB": 506992,
+      "data": [
+        {
+          "load": 203.13281499999994,
+          "updates": 19.103904000000057,
+          "screenshot": 26.414177999999993,
+          "total": 248.650897,
+          "pss": 506992
+        },
+        {
+          "load": 224.85740599999986,
+          "updates": 18.75817700000016,
+          "screenshot": 25.833139999999958,
+          "total": 269.448723,
+          "pss": 504712
+        },
+        {
+          "load": 201.9641899999997,
+          "updates": 19.618401000000176,
+          "screenshot": 24.47547799999984,
+          "total": 246.0580689999997,
+          "pss": 503512
+        },
+        {
+          "load": 211.42049299999962,
+          "updates": 19.41626300000007,
+          "screenshot": 24.66770600000018,
+          "total": 255.50446199999988,
+          "pss": 503656
+        },
+        {
+          "load": 188.71339599999965,
+          "updates": 20.230489000000034,
+          "screenshot": 24.25421899999992,
+          "total": 233.1981039999996,
+          "pss": 504724
+        },
+        {
+          "load": 246.05050900000015,
+          "updates": 18.035479000000123,
+          "screenshot": 23.525592999999844,
+          "total": 287.6115810000001,
+          "pss": 504796
+        },
+        {
+          "load": 196.21441800000002,
+          "updates": 16.366759000000002,
+          "screenshot": 21.153834000000188,
+          "total": 233.7350110000002,
+          "pss": 506032
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "mixed",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 13.487041500000487,
+        "p90CaptureMs": 15.074083999999857,
+        "medianSeekMs": 1.6536969999992834,
+        "medianScreenshotMs": 11.933154999999942,
+        "pss": 78247
+      },
+      "peakSampleKiB": 78605,
+      "data": [
+        {
+          "medianCaptureMs": 13.613366499999984,
+          "p90CaptureMs": 15.074083999999857,
+          "medianSeekMs": 1.558837000000267,
+          "medianScreenshotMs": 11.933154999999942,
+          "pss": 77895
+        },
+        {
+          "medianCaptureMs": 13.010584500000277,
+          "p90CaptureMs": 14.10113900000033,
+          "medianSeekMs": 1.6536969999992834,
+          "medianScreenshotMs": 11.527096999999685,
+          "pss": 78039
+        },
+        {
+          "medianCaptureMs": 13.339183000000048,
+          "p90CaptureMs": 14.058328999999503,
+          "medianSeekMs": 1.505227499999819,
+          "medianScreenshotMs": 11.539911500000017,
+          "pss": 78159
+        },
+        {
+          "medianCaptureMs": 11.58003700000063,
+          "p90CaptureMs": 13.806400999999823,
+          "medianSeekMs": 1.4766325000000506,
+          "medianScreenshotMs": 10.01562449999983,
+          "pss": 78247
+        },
+        {
+          "medianCaptureMs": 18.036949500000446,
+          "p90CaptureMs": 22.356706999999005,
+          "medianSeekMs": 2.176928500000031,
+          "medianScreenshotMs": 15.84016049999991,
+          "pss": 78270
+        },
+        {
+          "medianCaptureMs": 23.26595250000082,
+          "p90CaptureMs": 40.70812500000102,
+          "medianSeekMs": 2.5072824999997465,
+          "medianScreenshotMs": 19.08541349999996,
+          "pss": 78356
+        },
+        {
+          "medianCaptureMs": 13.487041500000487,
+          "p90CaptureMs": 15.342882000000827,
+          "medianSeekMs": 1.7481915000007575,
+          "medianScreenshotMs": 11.988399500000014,
+          "pss": 78492
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "mixed",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 13.852075499999728,
+        "p90CaptureMs": 15.409512000001996,
+        "medianSeekMs": 1.4968575000002602,
+        "medianScreenshotMs": 12.237588499999902,
+        "pss": 79288
+      },
+      "peakSampleKiB": 79635,
+      "data": [
+        {
+          "medianCaptureMs": 13.852075499999728,
+          "p90CaptureMs": 14.861445000000003,
+          "medianSeekMs": 1.533777500000042,
+          "medianScreenshotMs": 12.237588499999902,
+          "pss": 78946
+        },
+        {
+          "medianCaptureMs": 14.163303499999984,
+          "p90CaptureMs": 18.029019999999946,
+          "medianSeekMs": 1.6990015000001222,
+          "medianScreenshotMs": 12.524172000000362,
+          "pss": 79087
+        },
+        {
+          "medianCaptureMs": 13.255743500000335,
+          "p90CaptureMs": 17.54736200000025,
+          "medianSeekMs": 1.4968575000002602,
+          "medianScreenshotMs": 11.381798000000344,
+          "pss": 79172
+        },
+        {
+          "medianCaptureMs": 12.459342999999535,
+          "p90CaptureMs": 14.96402499999931,
+          "medianSeekMs": 1.290028500000517,
+          "medianScreenshotMs": 10.822755999999572,
+          "pss": 79288
+        },
+        {
+          "medianCaptureMs": 14.100573500000792,
+          "p90CaptureMs": 15.108084000001327,
+          "medianSeekMs": 1.4669629999998506,
+          "medianScreenshotMs": 12.507982499999343,
+          "pss": 79368
+        },
+        {
+          "medianCaptureMs": 18.432286499999464,
+          "p90CaptureMs": 22.739125000000058,
+          "medianSeekMs": 2.14754400000038,
+          "medianScreenshotMs": 16.340197499999704,
+          "pss": 79424
+        },
+        {
+          "medianCaptureMs": 11.605541500000982,
+          "p90CaptureMs": 15.409512000001996,
+          "medianSeekMs": 1.1682639999999083,
+          "medianScreenshotMs": 10.426517500001864,
+          "pss": 79552
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "mixed",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 37.12235350000037,
+        "p90CaptureMs": 53.56452899999931,
+        "medianSeekMs": 0.6725759999994807,
+        "medianScreenshotMs": 36.102484000000004,
+        "pss": 187810
+      },
+      "peakSampleKiB": 193835,
+      "data": [
+        {
+          "medianCaptureMs": 33.63355599999977,
+          "p90CaptureMs": 35.281152999999904,
+          "medianSeekMs": 0.6180969999998069,
+          "medianScreenshotMs": 33.05055399999992,
+          "pss": 186942
+        },
+        {
+          "medianCaptureMs": 37.12235350000037,
+          "p90CaptureMs": 98.07165800000075,
+          "medianSeekMs": 1.0079749999999876,
+          "medianScreenshotMs": 36.102484000000004,
+          "pss": 186993
+        },
+        {
+          "medianCaptureMs": 33.0512434999996,
+          "p90CaptureMs": 44.58350599999994,
+          "medianSeekMs": 0.6725759999994807,
+          "medianScreenshotMs": 32.31754749999982,
+          "pss": 187625
+        },
+        {
+          "medianCaptureMs": 34.15748800000074,
+          "p90CaptureMs": 44.012267999998585,
+          "medianSeekMs": 0.6056369999996605,
+          "medianScreenshotMs": 33.60101100000065,
+          "pss": 187841
+        },
+        {
+          "medianCaptureMs": 43.40285600000061,
+          "p90CaptureMs": 62.37777599999936,
+          "medianSeekMs": 0.635827000000063,
+          "medianScreenshotMs": 42.78514950000044,
+          "pss": 187855
+        },
+        {
+          "medianCaptureMs": 55.752833499999724,
+          "p90CaptureMs": 67.34602099999938,
+          "medianSeekMs": 1.5259525000001304,
+          "medianScreenshotMs": 54.34206549999999,
+          "pss": 187997
+        },
+        {
+          "medianCaptureMs": 46.25683150000077,
+          "p90CaptureMs": 53.56452899999931,
+          "medianSeekMs": 0.6929465000011987,
+          "medianScreenshotMs": 43.80775350000113,
+          "pss": 187810
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "mixed",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 14.236393000000135,
+        "p90CaptureMs": 16.090318999999,
+        "medianSeekMs": 0.8336755000009362,
+        "medianScreenshotMs": 13.268113000000085,
+        "pss": 501980
+      },
+      "peakSampleKiB": 505568,
+      "data": [
+        {
+          "medianCaptureMs": 11.066299500000014,
+          "p90CaptureMs": 12.348567999999887,
+          "medianSeekMs": 0.5911270000001423,
+          "medianScreenshotMs": 10.475357499999973,
+          "pss": 498032
+        },
+        {
+          "medianCaptureMs": 12.183903499999815,
+          "p90CaptureMs": 12.872775000000729,
+          "medianSeekMs": 0.645947000000433,
+          "medianScreenshotMs": 11.404462499999681,
+          "pss": 500912
+        },
+        {
+          "medianCaptureMs": 16.116078500000185,
+          "p90CaptureMs": 20.19709899999998,
+          "medianSeekMs": 0.9470554999998058,
+          "medianScreenshotMs": 15.121188500000244,
+          "pss": 501344
+        },
+        {
+          "medianCaptureMs": 12.207783500000005,
+          "p90CaptureMs": 13.889740000000529,
+          "medianSeekMs": 0.620812000001024,
+          "medianScreenshotMs": 11.52510649999931,
+          "pss": 501980
+        },
+        {
+          "medianCaptureMs": 18.091569000001073,
+          "p90CaptureMs": 23.823880000001736,
+          "medianSeekMs": 1.3115380000008372,
+          "medianScreenshotMs": 16.447942500000863,
+          "pss": 503484
+        },
+        {
+          "medianCaptureMs": 14.236393000000135,
+          "p90CaptureMs": 22.104778000000806,
+          "medianSeekMs": 1.0041250000003856,
+          "medianScreenshotMs": 13.268113000000085,
+          "pss": 502996
+        },
+        {
+          "medianCaptureMs": 14.72201049999967,
+          "p90CaptureMs": 16.090318999999,
+          "medianSeekMs": 0.8336755000009362,
+          "medianScreenshotMs": 13.785070499999165,
+          "pss": 505568
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "cards",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 35.05940150000015,
+        "p90CaptureMs": 37.915611000000354,
+        "medianSeekMs": 1.686690999998973,
+        "medianScreenshotMs": 33.09446549999939,
+        "pss": 97078
+      },
+      "peakSampleKiB": 97538,
+      "data": [
+        {
+          "medianCaptureMs": 36.37094550000029,
+          "p90CaptureMs": 38.515809999999874,
+          "medianSeekMs": 1.8838559999999234,
+          "medianScreenshotMs": 34.16845599999988,
+          "pss": 96716
+        },
+        {
+          "medianCaptureMs": 35.05940150000015,
+          "p90CaptureMs": 36.50674000000072,
+          "medianSeekMs": 1.7209065000001829,
+          "medianScreenshotMs": 33.45159450000028,
+          "pss": 96868
+        },
+        {
+          "medianCaptureMs": 36.41953999999987,
+          "p90CaptureMs": 38.337760000000344,
+          "medianSeekMs": 1.6851415000010093,
+          "medianScreenshotMs": 34.83161249999921,
+          "pss": 96999
+        },
+        {
+          "medianCaptureMs": 35.12725549999959,
+          "p90CaptureMs": 36.34088100000008,
+          "medianSeekMs": 1.819760999999744,
+          "medianScreenshotMs": 33.09446549999939,
+          "pss": 97078
+        },
+        {
+          "medianCaptureMs": 34.20335000000068,
+          "p90CaptureMs": 36.53559900000073,
+          "medianSeekMs": 1.6480820000006133,
+          "medianScreenshotMs": 32.2940394999996,
+          "pss": 97194
+        },
+        {
+          "medianCaptureMs": 34.33447949999936,
+          "p90CaptureMs": 39.96425199999794,
+          "medianSeekMs": 1.456102499998451,
+          "medianScreenshotMs": 32.7646820000009,
+          "pss": 97274
+        },
+        {
+          "medianCaptureMs": 34.07656499999939,
+          "p90CaptureMs": 37.915611000000354,
+          "medianSeekMs": 1.686690999998973,
+          "medianScreenshotMs": 32.431142999997974,
+          "pss": 97458
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "cards",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 21.619347500000003,
+        "p90CaptureMs": 22.838857000000644,
+        "medianSeekMs": 1.5347074999990582,
+        "medianScreenshotMs": 20.139419999999518,
+        "pss": 97239
+      },
+      "peakSampleKiB": 97734,
+      "data": [
+        {
+          "medianCaptureMs": 21.869916999999987,
+          "p90CaptureMs": 23.707572999999684,
+          "medianSeekMs": 1.5058725000001232,
+          "medianScreenshotMs": 20.360669499999858,
+          "pss": 96847
+        },
+        {
+          "medianCaptureMs": 21.90841649999993,
+          "p90CaptureMs": 24.30728999999974,
+          "medianSeekMs": 1.7991265000000567,
+          "medianScreenshotMs": 20.20947500000011,
+          "pss": 97024
+        },
+        {
+          "medianCaptureMs": 21.619347500000003,
+          "p90CaptureMs": 22.838857000000644,
+          "medianSeekMs": 1.5801269999992655,
+          "medianScreenshotMs": 20.139419999999518,
+          "pss": 97120
+        },
+        {
+          "medianCaptureMs": 20.693347500000527,
+          "p90CaptureMs": 22.52882900000077,
+          "medianSeekMs": 1.5347074999990582,
+          "medianScreenshotMs": 19.2294150000007,
+          "pss": 97239
+        },
+        {
+          "medianCaptureMs": 21.983860999999706,
+          "p90CaptureMs": 23.479663000000073,
+          "medianSeekMs": 1.540137500000128,
+          "medianScreenshotMs": 20.18241449999914,
+          "pss": 97315
+        },
+        {
+          "medianCaptureMs": 21.510212500001217,
+          "p90CaptureMs": 22.31912899999952,
+          "medianSeekMs": 1.4626580000003742,
+          "medianScreenshotMs": 20.06525000000147,
+          "pss": 97459
+        },
+        {
+          "medianCaptureMs": 20.717482500002006,
+          "p90CaptureMs": 22.210339000001113,
+          "medianSeekMs": 1.3984880000007252,
+          "medianScreenshotMs": 19.416934000002584,
+          "pss": 97639
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "cards",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 49.94684199999938,
+        "p90CaptureMs": 53.03058699999929,
+        "medianSeekMs": 0.6399419999997917,
+        "medianScreenshotMs": 49.14670600000045,
+        "pss": 192288
+      },
+      "peakSampleKiB": 196868,
+      "data": [
+        {
+          "medianCaptureMs": 50.639305499999864,
+          "p90CaptureMs": 53.16199800000004,
+          "medianSeekMs": 0.5675174999998944,
+          "medianScreenshotMs": 50.00760300000002,
+          "pss": 190589
+        },
+        {
+          "medianCaptureMs": 49.84387900000047,
+          "p90CaptureMs": 53.78453499999978,
+          "medianSeekMs": 0.6464914999996836,
+          "medianScreenshotMs": 49.01944800000001,
+          "pss": 190433
+        },
+        {
+          "medianCaptureMs": 50.08171649999986,
+          "p90CaptureMs": 53.03058699999929,
+          "medianSeekMs": 0.6399419999997917,
+          "medianScreenshotMs": 49.4088099999999,
+          "pss": 191328
+        },
+        {
+          "medianCaptureMs": 49.54522400000042,
+          "p90CaptureMs": 52.23851099999956,
+          "medianSeekMs": 0.5670075000007273,
+          "medianScreenshotMs": 48.99766700000055,
+          "pss": 192288
+        },
+        {
+          "medianCaptureMs": 49.94684199999938,
+          "p90CaptureMs": 53.73140300000159,
+          "medianSeekMs": 0.6684315000011338,
+          "medianScreenshotMs": 49.14670600000045,
+          "pss": 192307
+        },
+        {
+          "medianCaptureMs": 49.570958500002234,
+          "p90CaptureMs": 52.73212799999965,
+          "medianSeekMs": 0.5545070000016494,
+          "medianScreenshotMs": 49.01126600000134,
+          "pss": 192413
+        },
+        {
+          "medianCaptureMs": 50.62350249999872,
+          "p90CaptureMs": 52.50026799999978,
+          "medianSeekMs": 0.6439019999997981,
+          "medianScreenshotMs": 49.91224600000169,
+          "pss": 192676
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "cards",
+      "runs": 7,
+      "median": {
+        "medianCaptureMs": 17.870466000002125,
+        "p90CaptureMs": 20.244869999999537,
+        "medianSeekMs": 0.6501769999977114,
+        "medianScreenshotMs": 17.270919000000504,
+        "pss": 593432
+      },
+      "peakSampleKiB": 602180,
+      "data": [
+        {
+          "medianCaptureMs": 18.894821999999294,
+          "p90CaptureMs": 20.244869999999537,
+          "medianSeekMs": 0.6690115000001242,
+          "medianScreenshotMs": 18.11705549999988,
+          "pss": 593432
+        },
+        {
+          "medianCaptureMs": 17.868415999999797,
+          "p90CaptureMs": 21.28996499999994,
+          "medianSeekMs": 0.6866469999995388,
+          "medianScreenshotMs": 17.204139999999825,
+          "pss": 595868
+        },
+        {
+          "medianCaptureMs": 18.042841000000408,
+          "p90CaptureMs": 21.04763500000081,
+          "medianSeekMs": 0.6356120000000374,
+          "medianScreenshotMs": 17.392504000000372,
+          "pss": 595472
+        },
+        {
+          "medianCaptureMs": 17.71628199999941,
+          "p90CaptureMs": 18.422279000000344,
+          "medianSeekMs": 0.5700970000007146,
+          "medianScreenshotMs": 17.070465499999955,
+          "pss": 602180
+        },
+        {
+          "medianCaptureMs": 26.660522999999557,
+          "p90CaptureMs": 57.79032299999926,
+          "medianSeekMs": 1.1202794999990147,
+          "medianScreenshotMs": 25.245019500000126,
+          "pss": 556596
+        },
+        {
+          "medianCaptureMs": 17.870466000002125,
+          "p90CaptureMs": 19.542443000002095,
+          "medianSeekMs": 0.6501769999977114,
+          "medianScreenshotMs": 17.270919000000504,
+          "pss": 525540
+        },
+        {
+          "medianCaptureMs": 17.109834999999293,
+          "p90CaptureMs": 19.553932000002533,
+          "medianSeekMs": 0.573936999999205,
+          "medianScreenshotMs": 16.563412499999686,
+          "pss": 528812
+        }
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "bitmap",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 37177
+        },
+        {
+          "batch": 10,
+          "pss": 48597
+        },
+        {
+          "batch": 20,
+          "pss": 48969
+        },
+        {
+          "batch": 30,
+          "pss": 49333
+        },
+        {
+          "batch": 40,
+          "pss": 49713
+        },
+        {
+          "batch": 50,
+          "pss": 50089
+        },
+        {
+          "batch": 60,
+          "pss": 50457
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "image",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 39689
+        },
+        {
+          "batch": 10,
+          "pss": 62225
+        },
+        {
+          "batch": 20,
+          "pss": 68933
+        },
+        {
+          "batch": 30,
+          "pss": 75649
+        },
+        {
+          "batch": 40,
+          "pss": 84457
+        },
+        {
+          "batch": 50,
+          "pss": 93153
+        },
+        {
+          "batch": 60,
+          "pss": 99681
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "instance",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36293
+        },
+        {
+          "batch": 10,
+          "pss": 48685
+        },
+        {
+          "batch": 20,
+          "pss": 48789
+        },
+        {
+          "batch": 30,
+          "pss": 48905
+        },
+        {
+          "batch": 40,
+          "pss": 49181
+        },
+        {
+          "batch": 50,
+          "pss": 49365
+        },
+        {
+          "batch": 60,
+          "pss": 49477
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "import",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36065
+        },
+        {
+          "batch": 10,
+          "pss": 55121
+        },
+        {
+          "batch": 20,
+          "pss": 65721
+        },
+        {
+          "batch": 30,
+          "pss": 76533
+        },
+        {
+          "batch": 40,
+          "pss": 87249
+        },
+        {
+          "batch": 50,
+          "pss": 98109
+        },
+        {
+          "batch": 60,
+          "pss": 109149
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "shared",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36493
+        },
+        {
+          "batch": 10,
+          "pss": 55525
+        },
+        {
+          "batch": 20,
+          "pss": 66077
+        },
+        {
+          "batch": 30,
+          "pss": 76849
+        },
+        {
+          "batch": 40,
+          "pss": 87517
+        },
+        {
+          "batch": 50,
+          "pss": 98245
+        },
+        {
+          "batch": 60,
+          "pss": 109065
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "callback",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36589
+        },
+        {
+          "batch": 10,
+          "pss": 55697
+        },
+        {
+          "batch": 20,
+          "pss": 66525
+        },
+        {
+          "batch": 30,
+          "pss": 77433
+        },
+        {
+          "batch": 40,
+          "pss": 88205
+        },
+        {
+          "batch": 50,
+          "pss": 99061
+        },
+        {
+          "batch": 60,
+          "pss": 109985
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "background",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 47665
+        },
+        {
+          "batch": 10,
+          "pss": 113233
+        },
+        {
+          "batch": 20,
+          "pss": 171209
+        },
+        {
+          "batch": 30,
+          "pss": 229181
+        },
+        {
+          "batch": 40,
+          "pss": 289197
+        },
+        {
+          "batch": 50,
+          "pss": 347157
+        },
+        {
+          "batch": 60,
+          "pss": 409209
+        }
+      ]
+    },
+    {
+      "kind": "baseline",
+      "workload": "resources",
+      "stage": "pixels",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 48061
+        },
+        {
+          "batch": 10,
+          "pss": 113669
+        },
+        {
+          "batch": 20,
+          "pss": 171665
+        },
+        {
+          "batch": 30,
+          "pss": 229653
+        },
+        {
+          "batch": 40,
+          "pss": 289689
+        },
+        {
+          "batch": 50,
+          "pss": 347677
+        },
+        {
+          "batch": 60,
+          "pss": 407693
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "bitmap",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 37237
+        },
+        {
+          "batch": 10,
+          "pss": 48661
+        },
+        {
+          "batch": 20,
+          "pss": 49037
+        },
+        {
+          "batch": 30,
+          "pss": 49409
+        },
+        {
+          "batch": 40,
+          "pss": 49785
+        },
+        {
+          "batch": 50,
+          "pss": 50157
+        },
+        {
+          "batch": 60,
+          "pss": 50501
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "image",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 39729
+        },
+        {
+          "batch": 10,
+          "pss": 58433
+        },
+        {
+          "batch": 20,
+          "pss": 58925
+        },
+        {
+          "batch": 30,
+          "pss": 61549
+        },
+        {
+          "batch": 40,
+          "pss": 62116
+        },
+        {
+          "batch": 50,
+          "pss": 64612
+        },
+        {
+          "batch": 60,
+          "pss": 64956
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "instance",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36324
+        },
+        {
+          "batch": 10,
+          "pss": 48748
+        },
+        {
+          "batch": 20,
+          "pss": 48852
+        },
+        {
+          "batch": 30,
+          "pss": 48996
+        },
+        {
+          "batch": 40,
+          "pss": 49272
+        },
+        {
+          "batch": 50,
+          "pss": 49388
+        },
+        {
+          "batch": 60,
+          "pss": 49496
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "import",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36056
+        },
+        {
+          "batch": 10,
+          "pss": 46188
+        },
+        {
+          "batch": 20,
+          "pss": 46300
+        },
+        {
+          "batch": 30,
+          "pss": 46400
+        },
+        {
+          "batch": 40,
+          "pss": 46552
+        },
+        {
+          "batch": 50,
+          "pss": 46804
+        },
+        {
+          "batch": 60,
+          "pss": 47132
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "shared",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36476
+        },
+        {
+          "batch": 10,
+          "pss": 46584
+        },
+        {
+          "batch": 20,
+          "pss": 46692
+        },
+        {
+          "batch": 30,
+          "pss": 46788
+        },
+        {
+          "batch": 40,
+          "pss": 46892
+        },
+        {
+          "batch": 50,
+          "pss": 47000
+        },
+        {
+          "batch": 60,
+          "pss": 47096
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "callback",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 36576
+        },
+        {
+          "batch": 10,
+          "pss": 46724
+        },
+        {
+          "batch": 20,
+          "pss": 46844
+        },
+        {
+          "batch": 30,
+          "pss": 46952
+        },
+        {
+          "batch": 40,
+          "pss": 47060
+        },
+        {
+          "batch": 50,
+          "pss": 47168
+        },
+        {
+          "batch": 60,
+          "pss": 47280
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "background",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 41821
+        },
+        {
+          "batch": 10,
+          "pss": 63333
+        },
+        {
+          "batch": 20,
+          "pss": 66053
+        },
+        {
+          "batch": 30,
+          "pss": 68825
+        },
+        {
+          "batch": 40,
+          "pss": 71645
+        },
+        {
+          "batch": 50,
+          "pss": 76393
+        },
+        {
+          "batch": 60,
+          "pss": 78981
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "resources",
+      "stage": "pixels",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 42305
+        },
+        {
+          "batch": 10,
+          "pss": 63873
+        },
+        {
+          "batch": 20,
+          "pss": 68897
+        },
+        {
+          "batch": 30,
+          "pss": 73901
+        },
+        {
+          "batch": 40,
+          "pss": 78881
+        },
+        {
+          "batch": 50,
+          "pss": 83809
+        },
+        {
+          "batch": 60,
+          "pss": 88609
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "bitmap",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 173368
+        },
+        {
+          "batch": 10,
+          "pss": 187704
+        },
+        {
+          "batch": 20,
+          "pss": 203156
+        },
+        {
+          "batch": 30,
+          "pss": 218579
+        },
+        {
+          "batch": 40,
+          "pss": 234043
+        },
+        {
+          "batch": 50,
+          "pss": 249443
+        },
+        {
+          "batch": 60,
+          "pss": 264923
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "image",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 269284
+        },
+        {
+          "batch": 10,
+          "pss": 284176
+        },
+        {
+          "batch": 20,
+          "pss": 300652
+        },
+        {
+          "batch": 30,
+          "pss": 317115
+        },
+        {
+          "batch": 40,
+          "pss": 322516
+        },
+        {
+          "batch": 50,
+          "pss": 326908
+        },
+        {
+          "batch": 60,
+          "pss": 327204
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "instance",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 330099
+        },
+        {
+          "batch": 10,
+          "pss": 252395
+        },
+        {
+          "batch": 20,
+          "pss": 266967
+        },
+        {
+          "batch": 30,
+          "pss": 250775
+        },
+        {
+          "batch": 40,
+          "pss": 266103
+        },
+        {
+          "batch": 50,
+          "pss": 249763
+        },
+        {
+          "batch": 60,
+          "pss": 265135
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "import",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 266471
+        },
+        {
+          "batch": 10,
+          "pss": 244383
+        },
+        {
+          "batch": 20,
+          "pss": 254635
+        },
+        {
+          "batch": 30,
+          "pss": 264835
+        },
+        {
+          "batch": 40,
+          "pss": 243427
+        },
+        {
+          "batch": 50,
+          "pss": 253687
+        },
+        {
+          "batch": 60,
+          "pss": 263935
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "shared",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 265388
+        },
+        {
+          "batch": 10,
+          "pss": 242884
+        },
+        {
+          "batch": 20,
+          "pss": 253124
+        },
+        {
+          "batch": 30,
+          "pss": 263368
+        },
+        {
+          "batch": 40,
+          "pss": 241908
+        },
+        {
+          "batch": 50,
+          "pss": 252148
+        },
+        {
+          "batch": 60,
+          "pss": 262388
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "callback",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 263800
+        },
+        {
+          "batch": 10,
+          "pss": 241300
+        },
+        {
+          "batch": 20,
+          "pss": 251552
+        },
+        {
+          "batch": 30,
+          "pss": 261804
+        },
+        {
+          "batch": 40,
+          "pss": 240403
+        },
+        {
+          "batch": 50,
+          "pss": 250655
+        },
+        {
+          "batch": 60,
+          "pss": 260903
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "background",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 265902
+        },
+        {
+          "batch": 10,
+          "pss": 264781
+        },
+        {
+          "batch": 20,
+          "pss": 242672
+        },
+        {
+          "batch": 30,
+          "pss": 242956
+        },
+        {
+          "batch": 40,
+          "pss": 243104
+        },
+        {
+          "batch": 50,
+          "pss": 243476
+        },
+        {
+          "batch": 60,
+          "pss": 245420
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "resources",
+      "stage": "pixels",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 246560
+        },
+        {
+          "batch": 10,
+          "pss": 247388
+        },
+        {
+          "batch": 20,
+          "pss": 247952
+        },
+        {
+          "batch": 30,
+          "pss": 248588
+        },
+        {
+          "batch": 40,
+          "pss": 249180
+        },
+        {
+          "batch": 50,
+          "pss": 249772
+        },
+        {
+          "batch": 60,
+          "pss": 250046
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "bitmap",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 448684
+        },
+        {
+          "batch": 10,
+          "pss": 495596
+        },
+        {
+          "batch": 20,
+          "pss": 543680
+        },
+        {
+          "batch": 30,
+          "pss": 592900
+        },
+        {
+          "batch": 40,
+          "pss": 644356
+        },
+        {
+          "batch": 50,
+          "pss": 691744
+        },
+        {
+          "batch": 60,
+          "pss": 738320
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "image",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 481624
+        },
+        {
+          "batch": 10,
+          "pss": 482128
+        },
+        {
+          "batch": 20,
+          "pss": 482624
+        },
+        {
+          "batch": 30,
+          "pss": 483100
+        },
+        {
+          "batch": 40,
+          "pss": 483496
+        },
+        {
+          "batch": 50,
+          "pss": 484036
+        },
+        {
+          "batch": 60,
+          "pss": 484516
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "instance",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 471948
+        },
+        {
+          "batch": 10,
+          "pss": 485860
+        },
+        {
+          "batch": 20,
+          "pss": 501248
+        },
+        {
+          "batch": 30,
+          "pss": 516628
+        },
+        {
+          "batch": 40,
+          "pss": 486228
+        },
+        {
+          "batch": 50,
+          "pss": 501588
+        },
+        {
+          "batch": 60,
+          "pss": 516952
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "import",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 472484
+        },
+        {
+          "batch": 10,
+          "pss": 481784
+        },
+        {
+          "batch": 20,
+          "pss": 492056
+        },
+        {
+          "batch": 30,
+          "pss": 502316
+        },
+        {
+          "batch": 40,
+          "pss": 512600
+        },
+        {
+          "batch": 50,
+          "pss": 522856
+        },
+        {
+          "batch": 60,
+          "pss": 533188
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "shared",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 473836
+        },
+        {
+          "batch": 10,
+          "pss": 483144
+        },
+        {
+          "batch": 20,
+          "pss": 493412
+        },
+        {
+          "batch": 30,
+          "pss": 503736
+        },
+        {
+          "batch": 40,
+          "pss": 514156
+        },
+        {
+          "batch": 50,
+          "pss": 524400
+        },
+        {
+          "batch": 60,
+          "pss": 534672
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "callback",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 475412
+        },
+        {
+          "batch": 10,
+          "pss": 484800
+        },
+        {
+          "batch": 20,
+          "pss": 495128
+        },
+        {
+          "batch": 30,
+          "pss": 505404
+        },
+        {
+          "batch": 40,
+          "pss": 515744
+        },
+        {
+          "batch": 50,
+          "pss": 526024
+        },
+        {
+          "batch": 60,
+          "pss": 536296
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "background",
+      "unit": "KiB",
+      "data": [
+        {
+          "batch": 1,
+          "pss": 497956
+        },
+        {
+          "batch": 10,
+          "pss": 499672
+        },
+        {
+          "batch": 20,
+          "pss": 501272
+        },
+        {
+          "batch": 30,
+          "pss": 501816
+        },
+        {
+          "batch": 40,
+          "pss": 502448
+        },
+        {
+          "batch": 50,
+          "pss": 503508
+        },
+        {
+          "batch": 60,
+          "pss": 504084
+        }
+      ]
+    }
+  ],
+  "unscored": [
+    {
+      "kind": "kitesurf",
+      "workload": "resources",
+      "stage": "pixels",
+      "reason": "White center (0xffffff), expected 0x13579b after up to five captures. No memory comparison."
+    }
+  ],
+  "releaseCheck": {
+    "goose": "531c607",
+    "baseline": "f1d1848",
+    "host": "531c607",
+    "chromium": "159.0.8154.6",
+    "comparisons": [
+      {
+        "kind": "baseline",
+        "workload": "cards",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 60.13676049999958,
+          "p90CaptureMs": 81.5552119999993,
+          "medianSeekMs": 2.6793829999987793,
+          "medianScreenshotMs": 57.09096050000153,
+          "pss": 96835
+        },
+        "peakSampleKiB": 97385,
+        "data": [
+          {
+            "medianCaptureMs": 53.44669350000004,
+            "p90CaptureMs": 61.067463999999745,
+            "medianSeekMs": 2.6104680000007647,
+            "medianScreenshotMs": 50.17670950000047,
+            "pss": 96560
+          },
+          {
+            "medianCaptureMs": 52.036707500000375,
+            "p90CaptureMs": 85.69816499999979,
+            "medianSeekMs": 2.4181989999997313,
+            "medianScreenshotMs": 44.72449550000056,
+            "pss": 96713
+          },
+          {
+            "medianCaptureMs": 67.42894799999976,
+            "p90CaptureMs": 121.43943299999955,
+            "medianSeekMs": 4.092463500000122,
+            "medianScreenshotMs": 63.19652550000046,
+            "pss": 96835
+          },
+          {
+            "medianCaptureMs": 61.40977699999894,
+            "p90CaptureMs": 96.22068700000091,
+            "medianSeekMs": 2.742957499998738,
+            "medianScreenshotMs": 58.291276999998445,
+            "pss": 96832
+          },
+          {
+            "medianCaptureMs": 60.247489499999574,
+            "p90CaptureMs": 74.89429500000188,
+            "medianSeekMs": 2.367159999999785,
+            "medianScreenshotMs": 57.848870499999975,
+            "pss": 96978
+          },
+          {
+            "medianCaptureMs": 60.13676049999958,
+            "p90CaptureMs": 81.5552119999993,
+            "medianSeekMs": 2.7213969999993424,
+            "medianScreenshotMs": 57.09096050000153,
+            "pss": 97129
+          },
+          {
+            "medianCaptureMs": 53.81921650000004,
+            "p90CaptureMs": 59.13657699999749,
+            "medianSeekMs": 2.6793829999987793,
+            "medianScreenshotMs": 50.85519000000204,
+            "pss": 97254
+          }
+        ]
+      },
+      {
+        "kind": "goose",
+        "workload": "cards",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 37.5639465000022,
+          "p90CaptureMs": 44.91425900000104,
+          "medianSeekMs": 2.902186499999516,
+          "medianScreenshotMs": 33.71002150000095,
+          "pss": 98520
+        },
+        "peakSampleKiB": 99123,
+        "data": [
+          {
+            "medianCaptureMs": 53.762031500000376,
+            "p90CaptureMs": 85.95756300000085,
+            "medianSeekMs": 5.001922500000546,
+            "medianScreenshotMs": 47.92033900000024,
+            "pss": 99123
+          },
+          {
+            "medianCaptureMs": 33.57217750000018,
+            "p90CaptureMs": 58.95720799999981,
+            "medianSeekMs": 2.875751499999751,
+            "medianScreenshotMs": 30.662606500000038,
+            "pss": 98280
+          },
+          {
+            "medianCaptureMs": 64.67448150000018,
+            "p90CaptureMs": 91.01231999999982,
+            "medianSeekMs": 3.8244800000002215,
+            "medianScreenshotMs": 60.94114549999995,
+            "pss": 98372
+          },
+          {
+            "medianCaptureMs": 37.5639465000022,
+            "p90CaptureMs": 39.94398100000035,
+            "medianSeekMs": 2.902186499999516,
+            "medianScreenshotMs": 33.71002150000095,
+            "pss": 98336
+          },
+          {
+            "medianCaptureMs": 33.40594300000157,
+            "p90CaptureMs": 39.37084500000128,
+            "medianSeekMs": 2.3962795000006736,
+            "medianScreenshotMs": 30.78252049999901,
+            "pss": 98520
+          },
+          {
+            "medianCaptureMs": 29.564413500002047,
+            "p90CaptureMs": 43.98229500000161,
+            "medianSeekMs": 2.4818839999988995,
+            "medianScreenshotMs": 26.917680000000473,
+            "pss": 98676
+          },
+          {
+            "medianCaptureMs": 38.9607974999999,
+            "p90CaptureMs": 44.91425900000104,
+            "medianSeekMs": 3.0715204999996786,
+            "medianScreenshotMs": 35.54246450000028,
+            "pss": 98749
+          }
+        ]
+      },
+      {
+        "kind": "chromium",
+        "workload": "cards",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 105.97304799999984,
+          "p90CaptureMs": 146.13223300000027,
+          "medianSeekMs": 2.3407695000005333,
+          "medianScreenshotMs": 101.82716049999908,
+          "pss": 189939
+        },
+        "peakSampleKiB": 197889,
+        "data": [
+          {
+            "medianCaptureMs": 133.21698199999946,
+            "p90CaptureMs": 157.21644200000082,
+            "medianSeekMs": 4.709609,
+            "medianScreenshotMs": 128.26994900000045,
+            "pss": 188265
+          },
+          {
+            "medianCaptureMs": 123.94225149999966,
+            "p90CaptureMs": 148.43359899999996,
+            "medianSeekMs": 2.3407695000005333,
+            "medianScreenshotMs": 114.74738649999927,
+            "pss": 188070
+          },
+          {
+            "medianCaptureMs": 67.31489349999902,
+            "p90CaptureMs": 78.99288800000068,
+            "medianSeekMs": 1.4783599999991566,
+            "medianScreenshotMs": 65.4758905000017,
+            "pss": 188705
+          },
+          {
+            "medianCaptureMs": 71.1060594999999,
+            "p90CaptureMs": 131.6197370000009,
+            "medianSeekMs": 1.3165815000011207,
+            "medianScreenshotMs": 69.82284749999963,
+            "pss": 189939
+          },
+          {
+            "medianCaptureMs": 101.41186300000118,
+            "p90CaptureMs": 124.9581500000022,
+            "medianSeekMs": 2.5262485000002926,
+            "medianScreenshotMs": 98.25819299999966,
+            "pss": 190730
+          },
+          {
+            "medianCaptureMs": 105.97304799999984,
+            "p90CaptureMs": 146.13223300000027,
+            "medianSeekMs": 2.206890499999645,
+            "medianScreenshotMs": 101.82716049999908,
+            "pss": 190767
+          },
+          {
+            "medianCaptureMs": 136.66462449999926,
+            "p90CaptureMs": 188.8203459999968,
+            "medianSeekMs": 2.4781439999987924,
+            "medianScreenshotMs": 134.7064420000006,
+            "pss": 190819
+          }
+        ]
+      },
+      {
+        "kind": "baseline",
+        "workload": "mixed",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 14.437526000000616,
+          "p90CaptureMs": 16.070435999999972,
+          "medianSeekMs": 1.7140989999998055,
+          "medianScreenshotMs": 12.792472000000089,
+          "pss": 78008
+        },
+        "peakSampleKiB": 79449,
+        "data": [
+          {
+            "medianCaptureMs": 13.387248,
+            "p90CaptureMs": 14.100648000000092,
+            "medianSeekMs": 1.6743945000000622,
+            "medianScreenshotMs": 11.573300000000017,
+            "pss": 77715
+          },
+          {
+            "medianCaptureMs": 15.409845500000301,
+            "p90CaptureMs": 16.070435999999972,
+            "medianSeekMs": 1.7888589999997748,
+            "medianScreenshotMs": 13.273573999999826,
+            "pss": 77941
+          },
+          {
+            "medianCaptureMs": 14.248692500000288,
+            "p90CaptureMs": 15.682518999999957,
+            "medianSeekMs": 1.7140989999998055,
+            "medianScreenshotMs": 12.093296500000179,
+            "pss": 78008
+          },
+          {
+            "medianCaptureMs": 15.34860049999952,
+            "p90CaptureMs": 20.58348599999954,
+            "medianSeekMs": 1.884743000000526,
+            "medianScreenshotMs": 13.650816499999564,
+            "pss": 77975
+          },
+          {
+            "medianCaptureMs": 14.437526000000616,
+            "p90CaptureMs": 16.935139999999592,
+            "medianSeekMs": 1.5822895000010249,
+            "medianScreenshotMs": 12.792472000000089,
+            "pss": 78243
+          },
+          {
+            "medianCaptureMs": 16.669936999999663,
+            "p90CaptureMs": 18.490520000001197,
+            "medianSeekMs": 1.8858079999999973,
+            "medianScreenshotMs": 13.96264500000052,
+            "pss": 78280
+          },
+          {
+            "medianCaptureMs": 12.466479499999878,
+            "p90CaptureMs": 14.721675000000687,
+            "medianSeekMs": 1.4318304999997054,
+            "medianScreenshotMs": 10.73560549999911,
+            "pss": 79449
+          }
+        ]
+      },
+      {
+        "kind": "goose",
+        "workload": "mixed",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 15.245046500000171,
+          "p90CaptureMs": 17.848073999999542,
+          "medianSeekMs": 1.9484974999995757,
+          "medianScreenshotMs": 13.356249000000389,
+          "pss": 78221
+        },
+        "peakSampleKiB": 78771,
+        "data": [
+          {
+            "medianCaptureMs": 14.676839499999915,
+            "p90CaptureMs": 17.41913700000032,
+            "medianSeekMs": 1.8723175000000083,
+            "medianScreenshotMs": 12.973805499999798,
+            "pss": 77947
+          },
+          {
+            "medianCaptureMs": 14.497451500000352,
+            "p90CaptureMs": 16.513622999999825,
+            "medianSeekMs": 1.7843830000001617,
+            "medianScreenshotMs": 12.781482499999584,
+            "pss": 78167
+          },
+          {
+            "medianCaptureMs": 17.331833000000188,
+            "p90CaptureMs": 26.235250000000633,
+            "medianSeekMs": 2.0678815000001123,
+            "medianScreenshotMs": 15.18148199999996,
+            "pss": 78121
+          },
+          {
+            "medianCaptureMs": 17.991788499999984,
+            "p90CaptureMs": 20.454627000000073,
+            "medianSeekMs": 2.173761000000013,
+            "medianScreenshotMs": 15.866217500000403,
+            "pss": 78221
+          },
+          {
+            "medianCaptureMs": 12.748876999999993,
+            "p90CaptureMs": 14.731864000001224,
+            "medianSeekMs": 1.5370950000005905,
+            "medianScreenshotMs": 11.284566500000437,
+            "pss": 78452
+          },
+          {
+            "medianCaptureMs": 17.974193500000183,
+            "p90CaptureMs": 26.12185099999988,
+            "medianSeekMs": 2.0707814999996117,
+            "medianScreenshotMs": 15.983741000000009,
+            "pss": 78609
+          },
+          {
+            "medianCaptureMs": 15.245046500000171,
+            "p90CaptureMs": 17.848073999999542,
+            "medianSeekMs": 1.9484974999995757,
+            "medianScreenshotMs": 13.356249000000389,
+            "pss": 78676
+          }
+        ]
+      },
+      {
+        "kind": "chromium",
+        "workload": "mixed",
+        "runs": 7,
+        "median": {
+          "medianCaptureMs": 45.55090449999989,
+          "p90CaptureMs": 66.14035100000001,
+          "medianSeekMs": 0.7819849999998496,
+          "medianScreenshotMs": 44.76891950000004,
+          "pss": 188239
+        },
+        "peakSampleKiB": 193205,
+        "data": [
+          {
+            "medianCaptureMs": 35.89357200000018,
+            "p90CaptureMs": 44.795950000000175,
+            "medianSeekMs": 0.7502150000000256,
+            "medianScreenshotMs": 35.13644199999999,
+            "pss": 187598
+          },
+          {
+            "medianCaptureMs": 45.55090449999989,
+            "p90CaptureMs": 66.14035100000001,
+            "medianSeekMs": 0.7819849999998496,
+            "medianScreenshotMs": 44.76891950000004,
+            "pss": 187495
+          },
+          {
+            "medianCaptureMs": 54.45189650000066,
+            "p90CaptureMs": 69.30422099999942,
+            "medianSeekMs": 1.0539879999996629,
+            "medianScreenshotMs": 52.825942500000565,
+            "pss": 187913
+          },
+          {
+            "medianCaptureMs": 64.47918699999991,
+            "p90CaptureMs": 76.61486299999888,
+            "medianSeekMs": 1.4606160000003001,
+            "medianScreenshotMs": 61.773484499999995,
+            "pss": 188239
+          },
+          {
+            "medianCaptureMs": 33.87035050000031,
+            "p90CaptureMs": 38.27803200000017,
+            "medianSeekMs": 0.6140709999990577,
+            "medianScreenshotMs": 33.26621450000039,
+            "pss": 188643
+          },
+          {
+            "medianCaptureMs": 106.67267800000081,
+            "p90CaptureMs": 136.73435299999983,
+            "medianSeekMs": 3.8748700000005556,
+            "medianScreenshotMs": 99.28582600000027,
+            "pss": 188540
+          },
+          {
+            "medianCaptureMs": 40.1115149999996,
+            "p90CaptureMs": 52.6317880000006,
+            "medianSeekMs": 0.7554355000002033,
+            "medianScreenshotMs": 38.43479050000042,
+            "pss": 188688
+          }
+        ]
+      },
+      {
+        "kind": "baseline",
+        "workload": "script",
+        "runs": 7,
+        "median": {
+          "load": 12.498809000000165,
+          "updates": 1.7385889999998199,
+          "screenshot": 13.139454999999998,
+          "total": 27.288313000000016,
+          "pss": 44868
+        },
+        "peakSampleKiB": 45459,
+        "data": [
+          {
+            "load": 18.650419000000056,
+            "updates": 1.8635580000000118,
+            "screenshot": 14.039428999999927,
+            "total": 34.553405999999995,
+            "pss": 44064
+          },
+          {
+            "load": 15.776576999999861,
+            "updates": 2.095307000000048,
+            "screenshot": 19.2968350000001,
+            "total": 37.16871900000001,
+            "pss": 44472
+          },
+          {
+            "load": 15.27831100000003,
+            "updates": 1.608899000000065,
+            "screenshot": 13.139454999999998,
+            "total": 30.026665000000094,
+            "pss": 44868
+          },
+          {
+            "load": 11.415105999999923,
+            "updates": 1.478010999999924,
+            "screenshot": 10.012705000000096,
+            "total": 22.905821999999944,
+            "pss": 44767
+          },
+          {
+            "load": 12.498809000000165,
+            "updates": 1.617919000000029,
+            "screenshot": 10.949698999999782,
+            "total": 25.066426999999976,
+            "pss": 44915
+          },
+          {
+            "load": 11.416416000000027,
+            "updates": 1.7385889999998199,
+            "screenshot": 14.104028000000199,
+            "total": 27.259033000000045,
+            "pss": 45235
+          },
+          {
+            "load": 12.44620900000018,
+            "updates": 1.8555679999999484,
+            "screenshot": 12.986535999999887,
+            "total": 27.288313000000016,
+            "pss": 45459
+          }
+        ]
+      },
+      {
+        "kind": "goose",
+        "workload": "script",
+        "runs": 7,
+        "median": {
+          "load": 15.313511000000062,
+          "updates": 1.6298189999999977,
+          "screenshot": 12.803127000000131,
+          "total": 29.977595000000065,
+          "pss": 45132
+        },
+        "peakSampleKiB": 45668,
+        "data": [
+          {
+            "load": 15.313511000000062,
+            "updates": 2.0057369999999537,
+            "screenshot": 15.130132000000003,
+            "total": 32.44938000000002,
+            "pss": 44316
+          },
+          {
+            "load": 17.33223799999996,
+            "updates": 2.0784759999999096,
+            "screenshot": 13.659841000000142,
+            "total": 33.07055500000001,
+            "pss": 44740
+          },
+          {
+            "load": 15.69048799999996,
+            "updates": 1.6298189999999977,
+            "screenshot": 12.657288000000108,
+            "total": 29.977595000000065,
+            "pss": 45132
+          },
+          {
+            "load": 11.837562999999818,
+            "updates": 1.5814700000000812,
+            "screenshot": 10.886629000000084,
+            "total": 24.305661999999984,
+            "pss": 45028
+          },
+          {
+            "load": 11.48778500000003,
+            "updates": 1.4381109999999353,
+            "screenshot": 12.803127000000131,
+            "total": 25.729023000000097,
+            "pss": 45180
+          },
+          {
+            "load": 10.84539000000018,
+            "updates": 1.5358899999998812,
+            "screenshot": 11.87447300000008,
+            "total": 24.25575300000014,
+            "pss": 45496
+          },
+          {
+            "load": 16.231234999999742,
+            "updates": 1.890027000000373,
+            "screenshot": 13.874559999999747,
+            "total": 31.995821999999862,
+            "pss": 45668
+          }
+        ]
+      },
+      {
+        "kind": "chromium",
+        "workload": "script",
+        "runs": 7,
+        "median": {
+          "load": 15.232580999999982,
+          "updates": 3.8275650000000496,
+          "screenshot": 45.12709799999993,
+          "total": 67.23218400000019,
+          "pss": 188557
+        },
+        "peakSampleKiB": 195554,
+        "data": [
+          {
+            "load": 23.27808899999991,
+            "updates": 3.8275650000000496,
+            "screenshot": 49.619367999999895,
+            "total": 76.72502199999985,
+            "pss": 188533
+          },
+          {
+            "load": 23.771716000000197,
+            "updates": 4.114382999999862,
+            "screenshot": 39.34608500000013,
+            "total": 67.23218400000019,
+            "pss": 188557
+          },
+          {
+            "load": 17.584945999999945,
+            "updates": 3.8441049999998995,
+            "screenshot": 46.02289200000018,
+            "total": 67.45194300000003,
+            "pss": 188578
+          },
+          {
+            "load": 14.076479000000063,
+            "updates": 3.7552160000000185,
+            "screenshot": 38.13119299999994,
+            "total": 55.96288800000002,
+            "pss": 188286
+          },
+          {
+            "load": 15.232580999999982,
+            "updates": 7.652780000000121,
+            "screenshot": 51.59587599999986,
+            "total": 74.48123699999996,
+            "pss": 188702
+          },
+          {
+            "load": 12.329799999999977,
+            "updates": 2.7475429999999506,
+            "screenshot": 29.943186000000196,
+            "total": 45.020529000000124,
+            "pss": 188814
+          },
+          {
+            "load": 12.829416999999921,
+            "updates": 3.1475690000002032,
+            "screenshot": 45.12709799999993,
+            "total": 61.10408400000006,
+            "pss": 188346
+          }
+        ]
+      },
+      {
+        "kind": "baseline",
+        "workload": "script",
+        "runs": 21,
+        "median": {
+          "load": 14.504805999999917,
+          "updates": 1.8381979999999203,
+          "screenshot": 14.232938000000104,
+          "total": 32.595698000000084,
+          "pss": 45551
+        },
+        "peakSampleKiB": 45851,
+        "data": [
+          {
+            "load": 13.373823000000016,
+            "updates": 2.031456999999932,
+            "screenshot": 13.965010000000007,
+            "total": 29.370289999999954,
+            "pss": 44119
+          },
+          {
+            "load": 12.26916099999994,
+            "updates": 1.615319999999997,
+            "screenshot": 13.593811000000073,
+            "total": 27.47829200000001,
+            "pss": 44527
+          },
+          {
+            "load": 12.6366680000001,
+            "updates": 1.6575390000000425,
+            "screenshot": 12.503128999999944,
+            "total": 26.797336000000087,
+            "pss": 44923
+          },
+          {
+            "load": 10.398112999999967,
+            "updates": 1.74980800000003,
+            "screenshot": 14.748984999999948,
+            "total": 26.896905999999944,
+            "pss": 44823
+          },
+          {
+            "load": 19.545502999999826,
+            "updates": 3.1869990000000143,
+            "screenshot": 16.22552500000006,
+            "total": 38.9580269999999,
+            "pss": 44971
+          },
+          {
+            "load": 15.335209999999961,
+            "updates": 1.8133690000001934,
+            "screenshot": 16.487612999999783,
+            "total": 33.63619199999994,
+            "pss": 45291
+          },
+          {
+            "load": 18.59368900000004,
+            "updates": 2.9630010000000766,
+            "screenshot": 17.101850000000013,
+            "total": 38.65854000000013,
+            "pss": 45515
+          },
+          {
+            "load": 12.20973099999992,
+            "updates": 1.6687689999998838,
+            "screenshot": 10.48167199999989,
+            "total": 24.360171999999693,
+            "pss": 45411
+          },
+          {
+            "load": 16.473762999999963,
+            "updates": 2.5448730000002797,
+            "screenshot": 13.577061999999842,
+            "total": 32.595698000000084,
+            "pss": 45551
+          },
+          {
+            "load": 11.281097000000045,
+            "updates": 1.284621000000243,
+            "screenshot": 9.613738000000012,
+            "total": 22.1794560000003,
+            "pss": 45467
+          },
+          {
+            "load": 13.748861000000034,
+            "updates": 1.3535109999997985,
+            "screenshot": 11.604315000000042,
+            "total": 26.706686999999874,
+            "pss": 45627
+          },
+          {
+            "load": 14.504805999999917,
+            "updates": 3.6119370000001254,
+            "screenshot": 15.51984900000025,
+            "total": 33.63659200000029,
+            "pss": 45523
+          },
+          {
+            "load": 20.697145999999975,
+            "updates": 1.8381979999999203,
+            "screenshot": 13.473653000000013,
+            "total": 36.00899699999991,
+            "pss": 45659
+          },
+          {
+            "load": 12.668508000000202,
+            "updates": 1.7457789999998568,
+            "screenshot": 13.821420000000217,
+            "total": 28.235707000000275,
+            "pss": 45575
+          },
+          {
+            "load": 16.017465999999786,
+            "updates": 2.3826850000000377,
+            "screenshot": 17.128629000000274,
+            "total": 35.5287800000001,
+            "pss": 45730
+          },
+          {
+            "load": 16.937770999999884,
+            "updates": 2.018195999999989,
+            "screenshot": 16.51411300000018,
+            "total": 35.47008000000005,
+            "pss": 45622
+          },
+          {
+            "load": 14.03657000000021,
+            "updates": 1.8156679999992775,
+            "screenshot": 11.261336999999912,
+            "total": 27.1135749999994,
+            "pss": 45751
+          },
+          {
+            "load": 11.594284999999218,
+            "updates": 1.303831000000173,
+            "screenshot": 14.232938000000104,
+            "total": 27.131053999999494,
+            "pss": 45663
+          },
+          {
+            "load": 16.875191000000086,
+            "updates": 2.2004449999994904,
+            "screenshot": 19.15246600000046,
+            "total": 38.228102000000035,
+            "pss": 45813
+          },
+          {
+            "load": 16.22289499999988,
+            "updates": 6.2324790000002395,
+            "screenshot": 16.267605000000003,
+            "total": 38.72297900000012,
+            "pss": 45705
+          },
+          {
+            "load": 18.041612999999415,
+            "updates": 3.3696680000002743,
+            "screenshot": 17.520306000000346,
+            "total": 38.931587000000036,
+            "pss": 45851
+          }
+        ]
+      },
+      {
+        "kind": "goose",
+        "workload": "script",
+        "runs": 21,
+        "median": {
+          "load": 14.741575000000012,
+          "updates": 1.7251280000000406,
+          "screenshot": 14.83263399999987,
+          "total": 29.552418000000216,
+          "pss": 45748
+        },
+        "peakSampleKiB": 46080,
+        "data": [
+          {
+            "load": 14.007788999999889,
+            "updates": 1.8809180000000651,
+            "screenshot": 12.394220000000018,
+            "total": 28.282926999999972,
+            "pss": 44357
+          },
+          {
+            "load": 11.180286999999907,
+            "updates": 1.777268999999933,
+            "screenshot": 12.167911000000004,
+            "total": 25.125466999999844,
+            "pss": 44784
+          },
+          {
+            "load": 17.513686000000007,
+            "updates": 1.9584270000000288,
+            "screenshot": 15.950926999999865,
+            "total": 35.4230399999999,
+            "pss": 45176
+          },
+          {
+            "load": 15.169791999999916,
+            "updates": 1.8738769999999931,
+            "screenshot": 17.605745999999954,
+            "total": 34.64941499999986,
+            "pss": 45072
+          },
+          {
+            "load": 15.575828999999885,
+            "updates": 1.7029580000000806,
+            "screenshot": 14.032400000000052,
+            "total": 31.311187000000018,
+            "pss": 45224
+          },
+          {
+            "load": 16.35715399999981,
+            "updates": 1.6377790000001369,
+            "screenshot": 11.087628999999879,
+            "total": 29.082561999999825,
+            "pss": 45540
+          },
+          {
+            "load": 11.078997999999956,
+            "updates": 1.8710880000000998,
+            "screenshot": 16.50343299999986,
+            "total": 29.453518999999915,
+            "pss": 45712
+          },
+          {
+            "load": 19.20346500000005,
+            "updates": 1.615179999999782,
+            "screenshot": 11.896893000000091,
+            "total": 32.715537999999924,
+            "pss": 45612
+          },
+          {
+            "load": 14.741575000000012,
+            "updates": 1.4671499999999469,
+            "screenshot": 10.959798999999748,
+            "total": 27.168523999999707,
+            "pss": 45748
+          },
+          {
+            "load": 12.19595100000015,
+            "updates": 1.7129390000000058,
+            "screenshot": 15.576129000000037,
+            "total": 29.485019000000193,
+            "pss": 45712
+          },
+          {
+            "load": 19.536862999999812,
+            "updates": 2.4080550000003313,
+            "screenshot": 16.69791099999975,
+            "total": 38.64282899999989,
+            "pss": 45848
+          },
+          {
+            "load": 15.829557000000023,
+            "updates": 1.4917500000001382,
+            "screenshot": 12.231111000000055,
+            "total": 29.552418000000216,
+            "pss": 45740
+          },
+          {
+            "load": 12.301441000000068,
+            "updates": 1.7251280000000406,
+            "screenshot": 18.700369000000137,
+            "total": 32.726938000000246,
+            "pss": 45877
+          },
+          {
+            "load": 11.894193000000087,
+            "updates": 1.5720499999997628,
+            "screenshot": 13.148795000000064,
+            "total": 26.615037999999913,
+            "pss": 45821
+          },
+          {
+            "load": 15.639568999999938,
+            "updates": 1.939108000000033,
+            "screenshot": 14.83263399999987,
+            "total": 32.41131099999984,
+            "pss": 45957
+          },
+          {
+            "load": 14.272306999999728,
+            "updates": 1.355211000000054,
+            "screenshot": 13.707621000000017,
+            "total": 29.3351389999998,
+            "pss": 45853
+          },
+          {
+            "load": 14.184256999999889,
+            "updates": 1.5973199999998542,
+            "screenshot": 11.953542999999627,
+            "total": 27.73511999999937,
+            "pss": 45978
+          },
+          {
+            "load": 10.940569000000323,
+            "updates": 1.6834389999994528,
+            "screenshot": 15.363401000000522,
+            "total": 27.987409000000298,
+            "pss": 45922
+          },
+          {
+            "load": 20.473587000000407,
+            "updates": 4.64679999999953,
+            "screenshot": 18.93978700000025,
+            "total": 44.06017400000019,
+            "pss": 46062
+          },
+          {
+            "load": 15.823868000000402,
+            "updates": 3.2605189999994764,
+            "screenshot": 15.707948000000215,
+            "total": 34.792335000000094,
+            "pss": 45945
+          },
+          {
+            "load": 14.171088000000054,
+            "updates": 1.8783179999991262,
+            "screenshot": 15.043652000000293,
+            "total": 31.093057999999473,
+            "pss": 46080
+          }
+        ]
+      },
+      {
+        "kind": "chromium",
+        "workload": "script",
+        "runs": 21,
+        "median": {
+          "load": 23.67399599999999,
+          "updates": 4.96741799999927,
+          "screenshot": 46.81785600000012,
+          "total": 77.08740000000034,
+          "pss": 190773
+        },
+        "peakSampleKiB": 195488,
+        "data": [
+          {
+            "load": 15.18900199999996,
+            "updates": 4.574320000000057,
+            "screenshot": 38.29960099999994,
+            "total": 58.062922999999955,
+            "pss": 189768
+          },
+          {
+            "load": 25.295196000000033,
+            "updates": 4.118284000000017,
+            "screenshot": 32.22115099999996,
+            "total": 61.63463100000001,
+            "pss": 190197
+          },
+          {
+            "load": 21.35679200000004,
+            "updates": 7.485380999999961,
+            "screenshot": 39.83820199999991,
+            "total": 68.68037499999991,
+            "pss": 190261
+          },
+          {
+            "load": 23.410558000000037,
+            "updates": 7.287702000000081,
+            "screenshot": 30.408972999999833,
+            "total": 61.10723299999995,
+            "pss": 190269
+          },
+          {
+            "load": 16.991259999999784,
+            "updates": 3.950134000000162,
+            "screenshot": 49.125631999999996,
+            "total": 70.06702599999994,
+            "pss": 190293
+          },
+          {
+            "load": 15.698018000000047,
+            "updates": 2.701953000000003,
+            "screenshot": 43.801855999999816,
+            "total": 62.20182699999987,
+            "pss": 190417
+          },
+          {
+            "load": 30.560711999999967,
+            "updates": 6.729136000000153,
+            "screenshot": 42.27767599999993,
+            "total": 79.56752400000005,
+            "pss": 190509
+          },
+          {
+            "load": 19.89193099999966,
+            "updates": 5.54988400000002,
+            "screenshot": 50.76393099999996,
+            "total": 76.20574599999964,
+            "pss": 190529
+          },
+          {
+            "load": 20.175999000000047,
+            "updates": 5.09848699999975,
+            "screenshot": 46.81785600000012,
+            "total": 72.09234199999992,
+            "pss": 190628
+          },
+          {
+            "load": 23.520956999999726,
+            "updates": 3.121849999999995,
+            "screenshot": 55.25125100000014,
+            "total": 81.89405799999986,
+            "pss": 190689
+          },
+          {
+            "load": 16.42939299999989,
+            "updates": 4.422361000000365,
+            "screenshot": 57.14980999999989,
+            "total": 78.00156400000014,
+            "pss": 190773
+          },
+          {
+            "load": 36.3183439999998,
+            "updates": 4.845538999999917,
+            "screenshot": 39.28424500000028,
+            "total": 80.448128,
+            "pss": 190862
+          },
+          {
+            "load": 29.17457099999956,
+            "updates": 4.535170000000107,
+            "screenshot": 49.91940700000032,
+            "total": 83.62914799999999,
+            "pss": 190850
+          },
+          {
+            "load": 20.826254000000063,
+            "updates": 4.805218999999852,
+            "screenshot": 40.83135600000014,
+            "total": 66.46282900000006,
+            "pss": 190874
+          },
+          {
+            "load": 33.59663300000011,
+            "updates": 9.880205999999816,
+            "screenshot": 59.3264250000002,
+            "total": 102.80326400000013,
+            "pss": 190801
+          },
+          {
+            "load": 27.626320000000305,
+            "updates": 10.953678999999738,
+            "screenshot": 44.99636899999996,
+            "total": 83.576368,
+            "pss": 190999
+          },
+          {
+            "load": 23.67399599999999,
+            "updates": 5.791073000000324,
+            "screenshot": 47.62233100000003,
+            "total": 77.08740000000034,
+            "pss": 190948
+          },
+          {
+            "load": 26.33802899999955,
+            "updates": 8.492035000000214,
+            "screenshot": 47.39720200000011,
+            "total": 82.22726599999987,
+            "pss": 190912
+          },
+          {
+            "load": 44.79087900000013,
+            "updates": 4.96741799999927,
+            "screenshot": 53.860351000000264,
+            "total": 103.61864799999967,
+            "pss": 190840
+          },
+          {
+            "load": 36.31196499999987,
+            "updates": 5.7265430000006745,
+            "screenshot": 62.74337299999934,
+            "total": 104.78188099999988,
+            "pss": 190837
+          },
+          {
+            "load": 24.116234000000077,
+            "updates": 4.9410780000007435,
+            "screenshot": 40.23049899999933,
+            "total": 69.28781100000015,
+            "pss": 190928
+          }
+        ]
+      }
+    ]
+  }
+}

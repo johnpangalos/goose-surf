@@ -20,6 +20,7 @@ node tools/bench-browser.mjs goose script
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
+node tools/bench-browser.mjs goose cards
 node tools/bench-browser.mjs goose resources
 node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
@@ -55,7 +56,11 @@ warmups. The timer starts before setting the animation times and stops
 when the PNG reaches the client. The report also gives separate medians
 for the seek and screenshot calls. Both workloads run headlessly. They measure callback intervals and capture latency.
 The `mixed` variant keeps the same timing and box count, alternating
-six widths and corner radii. Use `BASE_ENGINE=path/to/old/ks-engine node
+six widths and corner radii. The `cards` variant adds white 14 px Arial
+text to every box. Compare the [paired results](layer-measurements.json)
+with `RUNS=7`. For a baseline, supply `BASE_ENGINE`, `BASE_ASSETS` and
+`BASE_HOST` together so both Goose builds run through the native host.
+Use `BASE_ENGINE=path/to/old/ks-engine node
 test/retained.mjs` to check cache invalidation against ordinary painting
 and a previous build.
 
@@ -101,7 +106,9 @@ paints a unique 2 × 2 corner before encoding each PNG. Allow up to five
 captures for asynchronous decodes. Read PSS in KiB
 at the first batch and every tenth batch. Compare growth within a stage.
 A browser can keep its previous process or replace it during navigation.
-See [raw data and versions](roadmap-measurements.json).
+The [60-batch results](layer-measurements.json) use `BATCHES=60`.
+The last Kitesurf stage failed pixel verification. The results omit its
+memory samples. See also the [earlier measurements](roadmap-measurements.json).
 
 ## Removing same-origin frames
 
