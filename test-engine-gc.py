@@ -66,7 +66,9 @@ let stable = {value: 20};
     return [a[2].self.value, 1 in a, a[3], Object.keys(a[0]).join(','),
             map.get(a[2]).value, gen.next().value.n, proxy.value, document.title];
   };
-  return {get secret() {return this.items[0].x}, items:[{x:101}]};
+  // Leave holes before both halves of a retained accessor descriptor.
+  for (let i=0; i<128; ++i) Object.defineProperty({}, 'gap', {get: () => i});
+  return {get secret() {return this.items[0].x}, set secret(x) {this.items[0].x=x}, items:[{x:101}]};
 })()
 """
 churn = """(() => {
@@ -167,8 +169,8 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     assert resumed_maps['value'] == [['c', 3], ['b', 4], 9, True, 1, 4], resumed_maps
     secret = exchange(page, t='cdp', id=63, method='Runtime.callFunctionOn',
                       params={'objectId':remote['objectId'], 'returnByValue':True,
-                              'functionDeclaration':'function(){ return this.secret; }'})
-    assert secret['value'] == 101, secret
+                              'functionDeclaration':'function(){ const a = this.secret; this.secret = 42; return [a, this.secret]; }'})
+    assert secret['value'] == [101, 42], secret
     print(f'240,000 cyclic objects in {elapsed*1000:.1f} ms, RSS (KiB) every ten batches: {samples}')
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'heap continued growing after warmup'

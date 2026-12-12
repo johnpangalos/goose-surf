@@ -550,6 +550,7 @@ root struct Es {
     reactions: Reaction[>..] = [],
     jobs: Job[>..] = [],
     bytes: u8[>..] = [],      // contents of all array buffers
+    loading_prelude: bool = false,
     quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces
     // The documents of one process. Code belongs to world 2r, the page's own,
     // or 2r+1, the isolated world, of realm r.
@@ -1248,6 +1249,13 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     if lo == 0 && hi == s.len { return id; }
     let nid = es.strs.len;
     es.strs.push(Str { start: s.start + lo, len: hi - lo });
+    // Every child realm splits the same built-in CSS and DOM tables.
+    // Reuse equal slices of that fixed data without interning page input.
+    if es.loading_prelude {
+        let shared = intern(es, nid);
+        if shared != nid { es.strs.pop(); }
+        return shared;
+    }
     // The host runs fixed modules and has no DOM side tables that
     // can retain an untracked substring across dispatches.
     if es.gc_host && es.gc_floor > 0 { return manage_result(es, nid); }

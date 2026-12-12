@@ -300,6 +300,23 @@ changed little, from 13.14 to 13.02 ms. All 14 PNGs matched byte for byte.
 Goose and Kitesurf were close on this one scene. Kitesurf had the lower
 90th percentile and both reference browsers handled seeks faster.
 
+A later seven-run check at `5350d70` used the same 48-box scene. Each
+column reports the median of the seven per-run statistics. Capture includes
+both seeking and PNG output, so the component medians need not add up.
+
+| Browser | Seek | PNG | Capture | Capture p90 | Tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose Surf | 1.61 ms | 9.59 ms | 11.43 ms | 12.68 ms | 71.9 MiB |
+| Chromium 159 | 0.62 ms | 32.74 ms | 33.50 ms | 35.10 ms | 185.7 MiB |
+| Kitesurf | 0.64 ms | 10.59 ms | 11.42 ms | 12.22 ms | 522.1 MiB |
+
+A separate prototype passed numeric transform and opacity values to
+the style engine. In 11 alternating runs, median seek time fell from
+1.39 to 1.23 ms and combined capture fell from 10.15 to 9.65 ms. The
+90th percentile changed from 11.27 to 11.18 ms. PSS increased from 70.6
+to 72.8 MiB and the prototype needed a separate cascade path. Reusing the
+temporary objects slowed capture, so neither version shipped.
+
 ### Storage under repeated allocation
 
 Run `KS_HOST=out/ks-serve node tools/bench-browser.mjs goose churn`.
@@ -372,7 +389,13 @@ prototypes brought both runs to 113 MiB. Total batch times fell from
 and took 0.084 seconds on this fixture. Timing excludes memory sampling.
 
 [Reproduce the test](docs/benchmarks.md#removing-same-origin-frames).
-The longer 120-frame run still reached 165 MiB. Removed frames stay alive
+At 120 removals, reusing built-in CSS strings and collecting unused
+getter/setter pairs reduced PSS from 168 to 111 MiB in both paired runs.
+Time varied from 2.87 to 3.66 seconds before and 2.99 to 3.10 seconds
+after. A separate 240-frame run grew from 108 MiB at 120 removals to
+126 MiB at 240. The two encoding files still passed all 654 assertions.
+
+Removed frames stay alive
 when code retains their windows, callbacks, documents or remote handles.
 The test for those references also checks separate consoles. The VM still
 shares built-in JavaScript prototypes across same-origin frames.
@@ -392,14 +415,15 @@ shares built-in JavaScript prototypes across same-origin frames.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
 2. **Long-running pages.** Detached wrappers, canvas pixels, typed arrays and
-   standalone Wasm memory now participate in collection. DOM records,
-   generated code, native images and Wasm instances can still accumulate.
-3. **Rendering and timing.** Kitesurf still leads at the 90th percentile.
-   Seeking took 0.84 ms longer than Kitesurf on the 48-box scene.
-   Next, try passing numeric animation values directly to the style engine.
-   This would avoid parsing CSS on each seek but requires a second path
-   through the cascade. Check transforms and opacity on multiple scenes
-   before extending it to more properties.
+   standalone Wasm memory now participate in collection. The collector
+   reuses detached DOM records, trims whole discarded scripts at the end
+   of the code store and releases unreachable frame globals. Retained
+   metadata, native images and Wasm instances can still accumulate.
+3. **Rendering and timing.** On the 48-box scene Goose and Kitesurf are
+   within 0.01 ms at the median. Kitesurf still leads on seeks and p90.
+   The next experiment is to reuse rasterized layers between captures.
+   This needs invalidation checks for clipping, overlapping content and
+   changes to opacity. Compare every frame against a full repaint.
 4. **Broader compatibility.** Close the remaining CDP, Web Crypto and Intl
    gaps. Track each client subset and WPT group by host and revision.
    The local measurements do not establish tenfold improvements in size,

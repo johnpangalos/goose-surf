@@ -505,6 +505,25 @@ fn gc_sweep(es: Es&) {
             p = es.props[p].next;
         }
     }
+    // Remap live accessor pairs before the next collection reuses
+    // getter and setter object slots. Index zero denotes a data property.
+    if es.accessors.len > 1 {
+        es.gc_index.clear();
+        es.gc_index.resize(es.accessors.len, -1);
+        for p in es.props { if p.access > 0 { es.gc_index[p.access] = 0; } }
+        var keep: i64 = 1;
+        for i in 1..es.accessors.len {
+            if es.gc_index[i] < 0 { continue; }
+            es.gc_index[i] = keep;
+            es.accessors[keep] = es.accessors[i];
+            keep += 1;
+        }
+        es.accessors.resize(keep);
+        for i in es.props.len {
+            let a = es.props[i].access;
+            if a > 0 { es.props[i].access = es.gc_index[a]; }
+        }
+    }
     // Array storage can include abandoned blocks after growth. Copy only
     // occupied ranges in ascending order, always toward lower addresses.
     es.gc_index.resize(0);

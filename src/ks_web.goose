@@ -483,7 +483,10 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.global = held;
     // Instantiate fresh closures and globals over the shared prelude.
     let f = closure_in_world(es, es.prelude, -1, r * 2);
+    let prior = es.loading_prelude;
+    es.loading_prelude = true;
     let v, ok = call0(es, v_obj(f), v_obj(g));
+    es.loading_prelude = prior;
     if !ok { let e = es.exc; page_error(es, e); }
     world_init(es, r);
     return r;
