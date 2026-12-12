@@ -70,6 +70,27 @@ engine requires Landlock and seccomp. If either fails to install, the
 engine exits before accepting page commands. Use only trusted fixtures.
 An independent review is still required before public browsing.
 
+### Hard limits on Linux
+
+On systems with a systemd user manager and delegated cgroup v2 controllers,
+run `tools/limited-browser --port 0` from the repository. This optional
+launcher starts the host, factory and page processes in one transient
+scope. It checks the kernel memory, swap, task and CPU settings before
+starting the browser. Startup fails if those checks fail.
+
+| Setting | Default | Scope |
+| --- | ---: | --- |
+| `KS_SCOPE_MEMORY_MIB` | 1024 | Total memory charged to the cgroup, with swap disabled |
+| `KS_SCOPE_TASKS` | 256 | Processes and threads |
+| `KS_SCOPE_CPU_PERCENT` | 400 | CPU quota, with 100 equal to one logical CPU |
+| `KS_SCOPE_SECONDS` | 3600 | Elapsed lifetime, including idle time |
+
+A scope limit can terminate the entire session. A lower sampled page
+budget can stop one tab earlier. See the [loading policy](loading-policy.md)
+for the remaining isolation requirements.
+
+### Sampled limits
+
 Both hosts pass four optional positive integer settings to the Linux
 engine factory. `KS_PAGE_CPU_SECONDS` defaults to 600 CPU seconds and
 `KS_PAGE_WALL_SECONDS` to 3600 elapsed seconds per child, including idle

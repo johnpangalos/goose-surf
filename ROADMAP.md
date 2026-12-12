@@ -24,7 +24,7 @@ the verified boundary.
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
 With the Node adapter and compiled script support, the Playwright
-`elementhandle`, `queryselector` and `page-screenshot` selection with software WebGL and popup realms
+`elementhandle`, `queryselector` and `page-screenshot` selection at `3989f2e`
 passed all 195 tests, including all 120 upstream passes. The Puppeteer
 selection at `a207faf` had 377 passes, 19 failures and 26 skips,
 including 346 of 348 upstream passes. These are client subsets.
@@ -309,8 +309,11 @@ Goose and Kitesurf were close on this one scene. Kitesurf had the lower
    time, per-child RSS, [combined child RSS](docs/native.md#processes-and-limits)
    and a simulated lack of Landlock. Usage can exceed the budget between
    samples. The native host now supports an optional whole-browser RSS
-   budget, including when idle. Hard resource limits, a public loading
-   policy and independent isolation review remain open.
+   budget, including when idle. The [Linux launcher](tools/limited-browser)
+   enforces hard limits in a systemd scope. It passed the engine limits
+   and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
+   The [loading policy](docs/loading-policy.md) excludes public browsing.
+   An independent isolation review remains open.
 2. **Long-running pages.** Check sustained growth with larger scripts and varied payloads.
    The next larger project is lifetime management for DOM, bytecode, native
    and Wasm storage. It needs tests for suspended work and references that

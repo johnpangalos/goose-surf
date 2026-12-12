@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Keep the entire native browser tree inside one user scope. The host still
+# applies its own sampled budgets and per-page deadlines inside that scope.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${KS_SCOPE_MEMORY_MIB:=1024}" "${KS_SCOPE_TASKS:=256}" "${KS_SCOPE_CPU_PERCENT:=400}" "${KS_SCOPE_SECONDS:=3600}"
+for key in KS_SCOPE_MEMORY_MIB KS_SCOPE_TASKS KS_SCOPE_CPU_PERCENT KS_SCOPE_SECONDS; do
+  if [[ ! ${!key} =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "$key must be a positive integer of at most nine digits" >&2
+    exit 64
+  fi
+done
+exec systemd-run --user --scope --quiet \
+  -p "MemoryMax=${KS_SCOPE_MEMORY_MIB}M" -p MemorySwapMax=0 \
+  -p "TasksMax=$KS_SCOPE_TASKS" -p "CPUQuota=${KS_SCOPE_CPU_PERCENT}%" \
+  -p "RuntimeMaxSec=${KS_SCOPE_SECONDS}s" -- \
+  bash -euc '
+    # A user manager can accept settings for controllers it does not own.
+    # Check the effective limits before starting any browser processes.
+    scope=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    read -r quota period < "$scope/cpu.max"
+    if [[ $(<"$scope/memory.max") != "$(($1 * 1048576))" ||
+          $(<"$scope/memory.swap.max") != 0 ||
+          $(<"$scope/pids.max") != "$2" || $quota == max ]] ||
+          ((quota * 100 > period * $3)); then
+      echo "The user scope did not apply the requested resource limits" >&2
+      exit 70
+    fi
+    shift 3
+    exec ./out/ks-serve "$@"
+  ' limited-browser "$KS_SCOPE_MEMORY_MIB" "$KS_SCOPE_TASKS" "$KS_SCOPE_CPU_PERCENT" "$@"
