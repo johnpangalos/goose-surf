@@ -90,12 +90,12 @@ CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium fr
 
 ## Chart data
 
-[The checked-in measurements](measurements.json) include all seven runs
-for each workload and browser. The baseline uses the native build at
-`2eb1d4c` with its matching assets. The other three series are Goose Surf
-at `6e18bab`, Chromium headless shell 159.0.8154.6 and the pinned Kitesurf
-container. The benchmark rotates which browser goes first and measures
-page work after startup. CPU load varied during the run.
+[The current measurements](current-measurements.json) include seven runs
+for each chart at `b9b9bba` with Chromium headless shell 159.0.8154.6 and the
+pinned Kitesurf container. The benchmark rotates which browser goes first
+and measures page work after startup. CPU load varied during the run.
+[Earlier measurements](measurements.json) include the `6e18bab` builds
+and a baseline at `2eb1d4c` with its matching assets.
 
 The README uses `script.median.total` for page time and `script.median.pss`
 divided by 1,024 for memory in MiB. The animation chart shows the median

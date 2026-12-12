@@ -10,37 +10,38 @@ and has not been independently reviewed for public browsing.
 
 ## Benchmark highlights
 
-### From JavaScript to a PNG in 24.6 ms
+### From JavaScript to a PNG in 24.4 ms
 
 We built 500 rows in JavaScript, changed the first row’s height 20 times,
 read layout after each change and captured a 1280 × 800 PNG. Goose Surf
-finished in **57% less time than Chromium** and used **under a tenth of
-Kitesurf’s time** on this workload.
+finished in **45% less time than Chromium**. Kitesurf took 9.3 times as
+long on this workload.
 
-![Time to build, update and capture a page in milliseconds. Goose Surf 24.6, Chromium 57.6, Kitesurf 268.7.](docs/charts/page-time.svg)
+![Time to build, update and capture a page in milliseconds. Goose Surf 24.4, Chromium 44.3, Kitesurf 228.2.](docs/charts/page-time.svg)
 
-### 44.6 MiB for the whole browser
+### 45.4 MiB for the whole browser
 
 In the same test, Goose Surf used **76% less memory than Chromium**. That leaves
 more room for the rest of your test suite on a small CI runner.
 We measured proportional set size (PSS) across the browser’s processes
 after capture.
 
-![Browser process tree memory in MiB. Goose Surf 44.6, Chromium 189.4, Kitesurf 527.4.](docs/charts/page-memory.svg)
+![Browser process tree memory in MiB. Goose Surf 45.4, Chromium 191.0, Kitesurf 581.3.](docs/charts/page-memory.svg)
 
-### Seek and capture an animation in 22.1 ms
+### Seek and capture an animation in 10.9 ms
 
 We paused 48 rotating, fading boxes and set their playheads before each
 screenshot. The timer stops when Playwright receives the PNG.
-Goose Surf cut capture time from [65.7 ms](ROADMAP.md#paired-experiments)
-to **22.1 ms**. Kitesurf was fastest at 20.0 ms.
+Goose Surf took **10.9 ms per frame**, including the seek. Chromium took
+33.4 ms and Kitesurf took 10.6 ms. These timings measure screenshot
+throughput. They don’t predict how smoothly a page plays live.
 
-![Time to seek and capture one PNG in milliseconds. Goose Surf 22.1, Chromium 59.1, Kitesurf 20.0.](docs/charts/animation.svg)
+![Time to seek and capture one PNG in milliseconds. Goose Surf 10.9, Chromium 33.4, Kitesurf 10.6.](docs/charts/animation.svg)
 
 Lower is better in all three charts. Values are medians of seven local runs
 with warm browsers. They exclude startup and page creation.
 
-[See the raw results](docs/measurements.json) · [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
+[See the raw results](docs/current-measurements.json) · [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
 
 ## Get started
 
@@ -97,8 +98,8 @@ exercise both clients, including form submission, screenshots and PDF output.
 Goose Surf is an independent browser inspired by
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf).
 GooseW compiles the browser through C to two native executables.
-With packed assets they occupy **9.39 MiB**. Including the shared libraries
-on the benchmark machine brings that to 78.50 MiB.
+With packed assets they occupy **9.49 MiB**. Including the shared libraries
+on the benchmark machine brings that to 78.61 MiB.
 
 - **Host.** [`ks-serve`](src/ks_host.goose) accepts CDP over WebSockets.
   Its JavaScript modules manage tabs, frames, cookies and network requests.

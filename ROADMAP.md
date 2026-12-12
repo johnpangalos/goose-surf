@@ -98,7 +98,13 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 ## Measured performance
 
-These are local medians from seven measured runs per browser at `6e18bab`.
+The [current README measurements](docs/current-measurements.json) at
+`b9b9bba` put the scripted page at 24.4 ms and 45.4 MiB of browser-tree
+PSS. Seeking and capturing a PNG took 10.9 ms on the 48-box scene.
+The Linux executables and packed assets occupy 9.49 MiB, or 78.61 MiB
+including the distinct shared libraries reported by `ldd`.
+
+The table below gives local medians from seven measured runs at `6e18bab`.
 [Raw measurements](docs/measurements.json) include the starting build as a fourth series.
 The columns give elapsed time in milliseconds and browser process tree
 PSS in MiB. The [benchmark](tools/bench-browser.mjs) rotates browser
@@ -253,7 +259,7 @@ All 14 PNGs matched the previous build byte for byte. The
 through changes to size, clip, content, opacity and styling.
 The single mask has a 256 KiB cap. Complex content uses the regular painter.
 
-The README comparison rotated four builds, including `2eb1d4c` as a baseline.
+The earlier README comparison rotated four builds, including `2eb1d4c` as a baseline.
 On the 48-box scene the median seek and PNG time fell from 65.7 to 22.1 ms.
 Holding the sampled values of paused effects reduced full sampling passes
 from 198 to 15 over the 14 captures. Blending fully covered pixels and
@@ -419,8 +425,9 @@ shares built-in JavaScript prototypes across same-origin frames.
    reuses detached DOM records, trims whole discarded scripts at the end
    of the code store and releases unreachable frame globals. Retained
    metadata, native images and Wasm instances can still accumulate.
-3. **Rendering and timing.** On the 48-box scene Goose and Kitesurf are
-   within 0.01 ms at the median. Kitesurf still leads on seeks and p90.
+3. **Rendering and timing.** At `b9b9bba`, median capture took 10.90 ms
+   for Goose and 10.63 ms for Kitesurf on the 48-box scene. Kitesurf
+   still leads on seeks (0.56 vs 1.57 ms) and p90 (12.01 vs 12.46 ms).
    The next experiment is to reuse rasterized layers between captures.
    This needs invalidation checks for clipping, overlapping content and
    changes to opacity. Compare every frame against a full repaint.
