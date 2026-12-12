@@ -24,7 +24,8 @@ For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
 development packages for libsoup 3 and json-c. Install the Fontconfig
 and ICU development packages for system font fallback and locale support.
-The build detects both through pkg-config. Run from the repository root.
+Install OpenSSL development files for AES-GCM and HMAC. The build
+detects these optional libraries through pkg-config. Run from the repository root.
 
 ```sh
 KS_NATIVE_HOST=1 bash build.sh
@@ -82,7 +83,14 @@ the host itself, or a standalone pipe invocation.
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter
 in `src/native/host.c` uses GLib, libsoup and json-c for sockets, HTTP,
 file operations and the engine factory. It only connects to loopback
-fixtures. The native adapter delivers headers before reading the body and
+fixtures. To limit this host to specific fixtures, set
+`KS_FIXTURE_ORIGINS=http://127.0.0.1:8080,http://localhost:9000`.
+Use a comma-separated list of exact loopback HTTP or HTTPS origins.
+The native transport checks redirect destinations and worker requests.
+It matches WebSocket connections against the corresponding HTTP or
+HTTPS origin. The Node adapter does not enforce this setting.
+
+The native adapter delivers headers before reading the body and
 pulls up to 64 KiB at a time. Fetch and XHR can consume chunks as they
 arrive. The network module retains completed bodies for CDP inspection
 and limits each response to 64 MiB. HTTP content decoding uses libsoup,
@@ -100,16 +108,20 @@ These settings do not cap total page memory. Both hosts restart the
 answered. Queuing another command leaves the current deadline intact.
 
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
-and SHA-512 digests. With Fontconfig it can match fallback typefaces
+and SHA-512 digests. With libcrypto it supports raw key import and
+export, generation, AES-GCM encryption and decryption, and HMAC signing
+and verification. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
 percent and date formats, collation, segmentation and plural selection.
 The native locale adapter implements a subset of options and methods.
-Use the Node adapter for key operations, format ranges, formatting to
-parts and other Intl services.
+It supports localized lists and separate number, date and list parts.
+Use the Node adapter for additional key formats, algorithms and Intl
+services such as format ranges.
 
 The page and host collectors run between top-level messages. They trace
 cycles, recycle plain objects, arrays, functions and iterators, and compact
-property, collection, array and lexical environment storage. Live map and
+property, collection, array and lexical environment storage. They recycle
+unreachable promises and release settled reactions after queueing jobs. Live map and
 set iterators retain their entries. A bounded cache reuses short strings
 and their UTF-16 data across page updates. Weak collections still retain their keys
 while the collection is reachable. Live closures, suspended generators
@@ -133,6 +145,8 @@ node test-engine-resource.mjs       # offline XHR response and cancellation
 node test/playwright-features.mjs    # needs playwright-core
 KS_HOST=out/ks-serve node test/playwright-features.mjs
 node test/native-limits.mjs
+node test/native-origins.mjs
+node test/retained.mjs
 python3 test/process-budgets.py
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```
@@ -182,10 +196,15 @@ node tools/bench-browser.mjs goose static
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose script
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose motion
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose paint
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
 KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
   node tools/bench-browser.mjs kitesurf static
 ```
+
+The `lifetime` workload records process tree PSS in KiB in one tab
+after every 100,000 padded values, then after every 20 navigations.
+It runs once per browser and checks each result along the way.
 
 For upstream Kitesurf, supply the running local endpoint and the host PID
 of its `workerd` process. With `CHROMIUM`, `KITESURF_WS` and `KITESURF_PID`
