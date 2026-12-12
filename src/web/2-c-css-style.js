@@ -93,7 +93,15 @@ const declare = (map, name, text, imp, append) => {
     for (const l of sh.longs) put(l, { v: '', imp, from });
     return true;
   }
-  for (const l in r) put(l, { v: r[l], imp, from: null });
+  for (const l in r) {
+    const e = { v: r[l], imp, from: null };
+    // A rounded control point can change which side of an integer or
+    // discrete boundary a sample falls on. Keep the validated curve for
+    // the cascade while exposing its usual CSSOM serialization.
+    if (l === p && (p === 'transition-timing-function' || p === 'animation-timing-function') &&
+        /^cubic-bezier\([-+.0-9eE,\s]+\)$/i.test(text)) e.curve = text;
+    put(l, e);
+  }
   return true;
 };
 const read = (text, map = new Map()) => { split(text, (n, v, imp) => declare(map, n, v, imp, true)); return map; };
@@ -130,7 +138,7 @@ const remove = (map, name) => {
   return did;
 };
 const none = [];
-const lines = map => {
+const lines = (map, cascade) => {
   const done = new Set(), out = [];
   if (map.size > 300) { const v = shortText(map, SHORTS.get('all')); if (v) { out.push(`all: ${v}${map.get('color').imp ? ' !important' : ''};`); for (const l of SHORTS.get('all').longs) done.add(l); } }
   for (const [l, e] of map) {
@@ -148,7 +156,7 @@ const lines = map => {
       break;
     }
     if (hit || e.from) continue;
-    out.push(`${l}: ${e.v}${e.imp ? ' !important' : ''};`);
+    out.push(`${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`);
   }
   return out;
 };
@@ -222,7 +230,7 @@ const blockData = (load, save, extra) => ({
 const inlineBlock = el => {
   let src = null, map = new Map();
   const load = () => { const a = $.attr(el, 'style') || ''; if (a !== src) { src = a; map = DECLS.read(a); } return map; };
-  return [load, m => { const t = blockText(m); src = t; map = m; el.setAttribute('style', t); }];
+  return [load, m => { const t = DECLS.lines(m, true).join(' '); src = t; map = m; el.setAttribute('style', t); }];
 };
 const inlineStyle = el => makeStyle(blockData(...inlineBlock(el)));
 
@@ -480,9 +488,14 @@ const get = (el, name, pe, plain) => {
 };
 // The matrix of a transform that leaves the plane.
 const solid = (el, pe, text) => {
-  const t = (compute(contextOf(el, pe), 'transform', text) || text).replace(/translate(x|y|3d)?\(([^()]*%[^()]*)\)/gi, (m, k, args) => `translate${k || ''}(${args.split(',').map((x, i) => (x.trim().endsWith('%') ? parseFloat(x) / 100 * el[lc(k || '') === 'y' || i === 1 ? 'offsetHeight' : 'offsetWidth'] + 'px' : x)).join(', ')})`);
+  // Keep the original precision until after matrix multiplication. Only
+  // relative lengths and CSS math need the style resolution pass.
   let m;
-  try { m = new DOMMatrix(t).toFloat64Array(); } catch { return null; }
+  try { m = parseTransform(text).m; } catch {
+    const resolved = compute(contextOf(el, pe), 'transform', text) || text;
+    const t = resolved.replace(/translate(x|y|3d)?\(([^()]*%[^()]*)\)/gi, (m, k, args) => `translate${k || ''}(${args.split(',').map((x, i) => (x.trim().endsWith('%') ? parseFloat(x) / 100 * el[lc(k || '') === 'y' || i === 1 ? 'offsetHeight' : 'offsetWidth'] + 'px' : x)).join(', ')})`);
+    try { m = parseTransform(t).m; } catch { return null; }
+  }
   const l = [...m].map(x => str(+(+x.toPrecision(6)) + 0)), flat = [2, 3, 6, 7, 8, 9, 11, 14].every(i => +l[i] === 0) && l[10] === '1' && l[15] === '1';
   return flat ? `matrix(${[0, 1, 4, 5, 12, 13].map(i => l[i]).join(', ')})` : `matrix3d(${l.join(', ')})`;
 };

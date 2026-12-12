@@ -17,7 +17,11 @@ const bezier = (x1, y1, x2, y2) => x => {
   if (x >= 1) return x2 < 1 ? 1 + ((x - 1) * (y2 - 1)) / (x2 - 1) : 1;
   const at = (a, b, t) => ((1 - t) * 3 * a * t + 3 * b * t * t) * (1 - t) + t * t * t;
   let lo = 0, hi = 1;
-  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (at(x1, x2, m) < x) lo = m; else hi = m; }
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2, value = at(x1, x2, m);
+    if (value === x) return at(y1, y2, m);
+    if (value < x) lo = m; else hi = m;
+  }
   return at(y1, y2, (lo + hi) / 2);
 };
 const steps = (n, where) => (x, before) => {
@@ -113,17 +117,82 @@ const argumentPlan = (kind, a, b) => {
   if (!kind.startsWith('translate')) return null;
   return p => `calc(${round(u * (1 - p), 6)}${x[1]} + ${round(v * p, 6)}${y[1]})`;
 };
-const decompose2D = ops => {
-  let parsed;
-  try { parsed = parseTransform(ops.map(op => op.text).join(' ')); } catch { return null; }
-  if (!parsed.is2D) return null;
-  const m = parsed.m, a = m[0], b = m[1], c = m[4], d = m[5], det = a * d - b * c;
+// Split a homogeneous matrix into perspective, translation, rotation,
+// shear and scale. The columns of the affine part form the local axes.
+const decompose3D = matrix => {
+  if (!matrix[15]) return null;
+  const m = matrix.map(v => v / matrix[15]);
+  const perspective = [m[3], m[7], m[11], 1];
+  m[3] = m[7] = m[11] = 0;
+  if (perspective[0] || perspective[1] || perspective[2]) {
+    const inv = inverse(m);
+    if (!inv) return null;
+    const row = perspective.slice();
+    for (let i = 0; i < 4; i++) perspective[i] = row.reduce((sum, v, j) => sum + v * inv[4*i+j], 0);
+  }
+  const axes = [], scale = [], shear = [];
+  for (let i = 0; i < 3; i++) {
+    const col = m.slice(4*i, 4*i+3);
+    for (const axis of axes) {
+      const projection = axis.reduce((sum, v, j) => sum + v * col[j], 0);
+      shear.push(projection);
+      for (let j = 0; j < 3; j++) col[j] -= projection * axis[j];
+    }
+    const length = Math.hypot(...col);
+    if (!length) return null;
+    axes.push(col.map(v => v / length));
+    scale.push(length);
+  }
+  shear[0] /= scale[1]; shear[1] /= scale[2]; shear[2] /= scale[2];
+  const [a,b,c] = axes;
+  const det = a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2]) + a[2]*(b[0]*c[1]-b[1]*c[0]);
+  if (det < 0) for (let i = 0; i < 3; i++) {
+    scale[i] *= -1;
+    for (let j = 0; j < 3; j++) axes[i][j] *= -1;
+  }
+  // Start with the largest quaternion component to stay stable near 180°.
+  const trace = a[0] + b[1] + c[2];
+  const terms = [2*a[0]-trace, 2*b[1]-trace, 2*c[2]-trace, trace];
+  const i = terms.indexOf(Math.max(...terms)), q = [];
+  q[i] = Math.sqrt(1 + terms[i]) / 2;
+  const d = 4*q[i];
+  if (i === 3) {
+    q[0] = (b[2]-c[1])/d; q[1] = (c[0]-a[2])/d; q[2] = (a[1]-b[0])/d;
+  } else {
+    const j = (i+1)%3, k = (i+2)%3;
+    q[j] = (axes[i][j]+axes[j][i])/d;
+    q[k] = (axes[i][k]+axes[k][i])/d;
+    q[3] = (axes[j][k]-axes[k][j])/d;
+  }
+  return { perspective, offset:m.slice(12,15), q, scale, shear };
+};
+const matrix3DPlan = (from, to) => {
+  const a = decompose3D(from), b = decompose3D(to);
+  if (!a || !b) return null;
+  const turn = quaternionPlan(a.q, b.q);
+  return p => {
+    const blend = key => a[key].map((v, i) => lerp(v, b[key][i], p));
+    const [x,y,z,w] = turn(p);
+    const skew = IDENTITY.slice(), depth = IDENTITY.slice();
+    [skew[4], skew[8], skew[9]] = blend('shear');
+    [depth[3], depth[7], depth[11], depth[15]] = blend('perspective');
+    const r = rotation(x,y,z, Math.atan2(Math.hypot(x,y,z), w) * 360 / Math.PI);
+    const m = multiply(multiply(depth, translation(...blend('offset'))), multiply(r, multiply(skew, scaling(...blend('scale')))));
+    return 'matrix3d(' + m.map(v => round(v, 12)).join(', ') + ')';
+  };
+};
+const decompose2D = m => {
+  const a = m[0], b = m[1], c = m[4], d = m[5], det = a * d - b * c;
   if (!det) return null;
   const sx = Math.hypot(a, b) * (det < 0 && a < d ? -1 : 1);
   return { x:m[12], y:m[13], angle:Math.atan2(b / sx, a / sx), sx, sy:det / sx, skew:(a*c + b*d) / det };
 };
 const matrixPlan = (from, to) => {
-  const a = decompose2D(from), b = decompose2D(to);
+  const parse = ops => parseTransform(ops.map(op => op.text).join(' '));
+  let x, y;
+  try { x = parse(from); y = parse(to); } catch { return null; }
+  if (!x.is2D || !y.is2D) return matrix3DPlan(x.m, y.m);
+  const a = decompose2D(x.m), b = decompose2D(y.m);
   if (!a || !b) return null;
   if (a.sx * b.sx < 0 && a.sy * b.sy < 0) {
     a.sx *= -1; a.sy *= -1;
@@ -169,16 +238,21 @@ const rotationPlan = (left, right) => {
     const half = v[3] * Math.PI / 360;
     return [...v.slice(0, 3).map(x => x * Math.sin(half)), Math.cos(half)];
   };
-  const x = quaternion(a), y = quaternion(b);
+  const turn = quaternionPlan(quaternion(a), quaternion(b));
+  return p => {
+    const [i,j,k,w] = turn(p);
+    const length = Math.hypot(i, j, k);
+    if (length < 1e-12) return 'rotate(0deg)';
+    return `rotate3d(${i/length}, ${j/length}, ${k/length}, ${2 * Math.atan2(length, w)}rad)`;
+  };
+};
+const quaternionPlan = (x, y) => {
   const cos = x.reduce((sum, n, i) => sum + n * y[i], 0);
   const arc = Math.acos(Math.min(1, Math.abs(cos))), sin = Math.sin(arc);
   return p => {
     const u = sin ? Math.sin((1 - p) * arc) / sin : 1;
     const v = sin ? Math.sin(p * arc) / sin * (cos < 0 ? -1 : 1) : 0;
-    const [i,j,k,w] = x.map((n, idx) => u * n + v * y[idx]);
-    const length = Math.hypot(i, j, k);
-    if (length < 1e-12) return 'rotate(0deg)';
-    return `rotate3d(${i/length}, ${j/length}, ${k/length}, ${2 * Math.atan2(length, w)}rad)`;
+    return x.map((n, idx) => u * n + v * y[idx]);
   };
 };
 const transformPlan = (from, to) => {
@@ -203,7 +277,7 @@ const transformPlan = (from, to) => {
       parts.push(turn);
       continue;
     }
-    if (kind === 'matrix' || mismatch) {
+    if (kind === 'matrix' || kind === 'matrix3d' || mismatch) {
       const suffix = matrixPlan(a.slice(i), b.slice(i));
       if (!suffix) return null;
       parts.push(suffix);
@@ -277,6 +351,7 @@ const mixed = (prop, a, b, p) => {
   if (prop === 'font-style') { const deg = t => (t === 'normal' ? 0 : t === 'oblique' ? 14 : /^oblique (-?[\d.]+)deg$/.test(t) ? parseFloat(t.slice(8)) : null), x = deg(a), y = deg(b); return x === null || y === null ? null : `oblique ${round(x + (y - x) * p, 6)}deg`; }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
   if (/^counter-|^math-depth$|^font-(?:feature|variant)|^font-palette$|^quotes$|^content$/.test(prop)) return null;
+  if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
@@ -295,7 +370,7 @@ const mixed = (prop, a, b, p) => {
     return `calc(${round(la[1] + (lb[1] - la[1]) * p, 4)}% + ${round(la[0] + (lb[0] - la[0]) * p, 4)}px)`;
   }
   if (!sa.includes('#')) return null;
-  if (prop === 'z-index' || prop === 'order') return str(Math.round(+a + (+b - +a) * p));
+  if (prop === 'z-index' || prop === 'order') return str(Math.round(round(lerp(+a, +b, p), 10)));
   const nums = b.match(NUMBER).map(Number);
   let i = 0;
   const colours = [...a.matchAll(/rgba?\([^)]*\)/g)].map(m => [m.index, m.index + m[0].length]);
@@ -304,7 +379,16 @@ const mixed = (prop, a, b, p) => {
     return colours.some(([s, e]) => at > s && at < e) && v > 1 ? Math.round(v) : round(v, 6);
   });
 };
-const discrete = (prop, a, b, p) => { const m = mix(prop, a, b, p); return m === null ? (p < 0.5 ? a : b) : m; };
+const discrete = (prop, a, b, p) => {
+  // Keep the box visible for the full duration of an entry or exit.
+  // This is still discrete for deciding whether to start a transition.
+  if (prop === 'display') {
+    if (b === 'none') return p < 1 ? a : b;
+    if (a === 'none') return p > 0 ? b : a;
+  }
+  const m = mix(prop, a, b, p);
+  return m === null ? (p < 0.5 ? a : b) : m;
+};
 
 // -- timing
 const DIRECTIONS = ['normal', 'reverse', 'alternate', 'alternate-reverse'], FILLS = ['none', 'forwards', 'backwards', 'both', 'auto'];
@@ -630,7 +714,7 @@ const startCss = (n, names) => {
   let by = cssAnims.get(n);
   if (!by) cssAnims.set(n, (by = new Map()));
   const get = p => motionList(COMPUTED.get(n, p, ''));
-  const durations = get('animation-duration'), eases = get('animation-timing-function'), delays = get('animation-delay'), counts = get('animation-iteration-count'), directions = get('animation-direction'), fills = get('animation-fill-mode'), plays = get('animation-play-state');
+  const durations = get('animation-duration'), eases = motionList($.style(n, 'animation-timing-function')), delays = get('animation-delay'), counts = get('animation-iteration-count'), directions = get('animation-direction'), fills = get('animation-fill-mode'), plays = get('animation-play-state');
   names.forEach((name, i) => {
     if (name === 'none') return;
     const paused = cyclic(plays, i) === 'paused';
@@ -659,7 +743,7 @@ const stopCss = a => {
 };
 const startTransition = (n, prop, was, now) => {
   const props = motionList($.style(n, 'transition-property')).map(p => p === 'all' || p === 'none' || p.startsWith('--') ? p : CSSP.resolveName(p));
-  if (/^(animation|transition)-|^(will-change|direction|unicode-bidi|writing-mode|text-orientation|display|contain|container-type|container-name)$/.test(prop)) return;
+  if (/^(animation|transition)-|^(will-change|direction|unicode-bidi|writing-mode|text-orientation|contain|container-type|container-name)$/.test(prop)) return;
   let i = -1;
   props.forEach((p, k) => { if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(top|right|bottom|left)$/.test(prop))) i = k; });
   let by = transitions.get(n);

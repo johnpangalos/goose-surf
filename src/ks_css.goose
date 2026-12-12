@@ -3251,7 +3251,11 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
     }
     let d = sv(es, st, X_TRANSITION_DURATION);
     var on = false;
-    if d.k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE {
+    // A discrete exit can keep the old box visible until the transition
+    // finishes. The animation layer checks the per-property behavior list.
+    let hidden = s_kw(es, st, X_DISPLAY) == W_NONE;
+    let behavior = sv(es, st, X_TRANSITION_BEHAVIOR);
+    if d.k == CV_STR && (!hidden || behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal")) {
         let s = es.strs[d.s];
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
     }
@@ -3274,7 +3278,8 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
             for p in NX { let v = es.css_prev[prev + p]; es.css_base[slot * NX + p] = v; }
             held = true;
         }
-        if held {
+        // display:none has no before-change style for an entrance.
+        if held && es.css_base[slot * NX + X_DISPLAY].s != W_NONE {
             for p in NX {
                 let a = es.css_base[slot * NX + p];
                 let b = es.cvals[es.styles[st].values + p];

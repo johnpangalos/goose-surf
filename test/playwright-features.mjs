@@ -120,6 +120,28 @@ T.motionTransforms = async ({ page }) => {
   assert.deepEqual(result, [[1,0,0,1,5,30], [.7071,.7071,-.7071,.7071,0,0],
     [0,-1,1,0,0,0], [1,0,0,1.5,0,0], [1.5,0,0,1.5,49,0], [0,1,-1,0,25,0]]);
 };
+T.motionDepth = async ({ page }) => {
+  await page.setContent('<div style="width:80px;height:40px"></div>');
+  const frames = await page.evaluate(() => {
+    const e = document.querySelector('div'), style = getComputedStyle(e);
+    const t = e.animate({transform:['rotateX(90deg)', 'translateZ(30px)']}, 1000);
+    t.pause();
+    t.currentTime = 500;
+    const m = new DOMMatrix(style.transform);
+    const pose = [m.m22, m.m23, m.m32, m.m33, m.m43].map(v => Math.round(v * 10000) / 10000);
+    t.cancel();
+    const before = e.offsetWidth;
+    e.style.transition = 'display 10s linear allow-discrete';
+    e.style.display = 'none';
+    const exit = e.getAnimations()[0];
+    exit.pause();
+    exit.currentTime = 9500;
+    const during = e.offsetWidth;
+    exit.finish();
+    return [pose, before, during, e.offsetWidth];
+  });
+  assert.deepEqual(frames, [[.7071,.7071,-.7071,.7071,15], 80, 80, 0]);
+};
 T.motionSeek = async ({ page }) => {
   await page.setContent('<style>div{width:80px;height:40px}</style><div></div><div></div>');
   const frames = await page.evaluate(() => {
