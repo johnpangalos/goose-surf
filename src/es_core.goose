@@ -1982,9 +1982,11 @@ fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
     put_prop(es, obj, atom(es, name), v, PF_HIDDEN);
 }
 
-// Large arrays of holes or one repeated value store a single element.
-// Logical length exceeds physical capacity only in this representation.
-// Individual writes expand it before exposing a dense range to the VM.
+// Large arrays of holes or one repeated value store a shared entry.
+// When length exceeds capacity the arena holds the default, optionally
+// followed by a used count, page offsets, and copies of changed pages.
+// Offsets are relative to el_start so collection can move the whole span.
+const EL_PAGE: i64 = 256;
 const EL_REPEAT_MIN: i64 = 4096;
 fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
     if es.objs[obj].el_cap == 0 {
@@ -1996,23 +1998,81 @@ fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
     es.objs[obj].el_cap = 1;
     es.objs[obj].el_len = n;
 }
-fn el_repeated(es: const Es&, obj: i64) -> bool {
+fn el_compact(es: const Es&, obj: i64) -> bool {
     return es.objs[obj].el_len > es.objs[obj].el_cap;
+}
+fn el_uniform(es: const Es&, obj: i64) -> bool {
+    return es.objs[obj].el_cap == 1 && es.objs[obj].el_len > 1;
 }
 fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
     let o = es.objs[obj];
     if i < 0 || i >= o.el_len { return v_hole(); }
-    return es.els[o.el_start + (if i >= o.el_cap { 0 } else { i })];
+    if o.el_len <= o.el_cap { return es.els[o.el_start + i]; }
+    if o.el_cap > 1 {
+        let page = es.els[o.el_start + 2 + i / EL_PAGE].r;
+        if page > 0 { return es.els[o.el_start + page + i % EL_PAGE]; }
+    }
+    return es.els[o.el_start];
+}
+// A growing run of writes eventually becomes cheaper as a dense array.
+// Limit the directory and pages together to an eighth of dense storage.
+fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
+    let o = es.objs[obj];
+    var start = o.el_start;
+    let entry = 2 + i / EL_PAGE;
+    let page = if o.el_cap > 1 { es.els[start + entry].r } else { 0 };
+    if page > 0 {
+        es.els[start + page + i % EL_PAGE] = v;
+        return true;
+    }
+    let used = if o.el_cap > 1 { es.els[start + 1].r } else { 2 + (o.el_len + EL_PAGE - 1) / EL_PAGE };
+    let end = used + EL_PAGE;
+    if end > o.el_len / 8 { return false; }
+    let fill = es.els[start];
+    if end > o.el_cap {
+        var cap = end;
+        if start + o.el_cap == es.els.len {
+            es.els.resize(start + cap, v_hole());
+        } else {
+            cap = min(o.el_len / 8, max(cap, o.el_cap * 2));
+            start = es.els.len;
+            es.els.resize(start + cap, v_hole());
+            let count = min(used, o.el_cap);
+            es.els[start..start + count].copy_from(es.els[o.el_start..o.el_start + count]);
+            es.objs[obj].el_start = start;
+        }
+        es.objs[obj].el_cap = cap;
+    }
+    // Directory entries are never JS references. An absent page has r=0.
+    es.els[start + 1] = Val { r: end };
+    es.els[start + entry] = Val { r: used };
+    for j in used..end { es.els[start + j] = fill; }
+    es.els[start + used + i % EL_PAGE] = v;
+    return true;
+}
+fn el_expand(es: Es&, obj: i64, n: i64) {
+    let o = es.objs[obj];
+    let at = es.els.len;
+    let fill = es.els[o.el_start];
+    es.els.resize(at + n, fill);
+    if o.el_cap > 1 {
+        let keep = min(o.el_len, n);
+        for i in (keep + EL_PAGE - 1) / EL_PAGE {
+            let page = es.els[o.el_start + 2 + i].r;
+            if page == 0 { continue; }
+            let from = o.el_start + page;
+            let to = at + i * EL_PAGE;
+            let len = min(keep - i * EL_PAGE, EL_PAGE);
+            es.els[to..to + len].copy_from(es.els[from..from + len]);
+        }
+    }
+    es.objs[obj].el_start = at;
+    es.objs[obj].el_cap = n;
 }
 fn el_reserve(es: Es&, obj: i64, n: i64) {
     let o = es.objs[obj];
     if o.el_len > o.el_cap {
-        let v = es.els[o.el_start];
-        let cap = max(o.el_len, n);
-        let at = es.els.len;
-        es.els.resize(at + cap, v);
-        es.objs[obj].el_start = at;
-        es.objs[obj].el_cap = cap;
+        el_expand(es, obj, max(o.el_len, n));
         return;
     }
     if n <= o.el_cap { return; }
@@ -2032,7 +2092,10 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
 }
 fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
     let o = es.objs[obj];
-    if i < o.el_len && o.el_len > o.el_cap { el_reserve(es, obj, o.el_len); }
+    if i < o.el_len && o.el_len > o.el_cap {
+        if el_patch(es, obj, i, v) { return; }
+        el_expand(es, obj, o.el_len);
+    }
     if i >= o.el_len {
         el_reserve(es, obj, i + 1);
         let s = es.objs[obj].el_start;
@@ -2045,7 +2108,24 @@ fn el_push(es: Es&, obj: i64, v: Val) {
     el_set(es, obj, es.objs[obj].el_len, v);
 }
 fn el_truncate(es: Es&, obj: i64, n: i64) {
-    if n < es.objs[obj].el_len { es.objs[obj].el_len = n; }
+    let o = es.objs[obj];
+    if n >= o.el_len { return; }
+    if o.el_len > o.el_cap && o.el_cap > 1 {
+        if n == 0 { es.objs[obj].el_cap = 1; }
+        else if n <= o.el_cap { el_expand(es, obj, n); }
+        else {
+            // Release truncated references even if the remaining array
+            // stays compact. Later growth always creates new holes.
+            for i in n / EL_PAGE..(o.el_len + EL_PAGE - 1) / EL_PAGE {
+                let page = es.els[o.el_start + 2 + i].r;
+                if page == 0 { continue; }
+                let from = max(0, n - i * EL_PAGE);
+                let to = min(EL_PAGE, o.el_len - i * EL_PAGE);
+                for j in from..to { es.els[o.el_start + page + j] = v_hole(); }
+            }
+        }
+    }
+    es.objs[obj].el_len = n;
 }
 fn array_new(es: Es&) -> i64 { return obj_new(es, P_ARRAY, OC_ARRAY); }
 fn array_from_vals(es: Es&, vals: const Val[:]) -> i64 {

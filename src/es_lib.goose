@@ -1577,7 +1577,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                     let x, ok = get_index(es, o, (n - 1) as f64);
                     v = x;
                 }
-                es.objs[o.r].el_len = n - 1;
+                el_truncate(es, o.r, n - 1);
                 return v, true;
             }
             let len, ok = len_of(es, o);
@@ -1593,13 +1593,14 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if fast {
                 let n = es.objs[o.r].el_len;
                 if n == 0 { return v_undef(), true; }
+                if el_compact(es, o.r) && !el_uniform(es, o.r) { el_reserve(es, o.r, n); }
                 let s = es.objs[o.r].el_start;
                 var v = es.els[s];
                 if v.k == VK_HOLE { v = v_undef(); }
-                if !el_repeated(es, o.r) {
+                if !el_uniform(es, o.r) {
                     for i in 1..n { es.els[s + i - 1] = es.els[s + i]; }
                 }
-                es.objs[o.r].el_len = n - 1;
+                el_truncate(es, o.r, n - 1);
                 return v, true;
             }
             let len, ok = len_of(es, o);
@@ -1752,7 +1753,8 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
             if fast {
-                if el_repeated(es, o.r) { return o, true; }
+                if el_uniform(es, o.r) { return o, true; }
+                el_reserve(es, o.r, len);
                 let s = es.objs[o.r].el_start;
                 var i = 0;
                 var j = len - 1;

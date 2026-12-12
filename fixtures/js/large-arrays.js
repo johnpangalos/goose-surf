@@ -48,3 +48,38 @@ T(() => {
   a.fill(undefined);
   return [first, a.length, 4096 in a, a[4096]];
 });
+T(() => {
+  const a = new Array(300003);
+  for (const i of [0, 3, 255, 256, 511, 512, 20011, 300002]) a[i] = {i};
+  const b = [...a];
+  delete a[3];
+  delete a[20011];
+  const before = [Object.keys(a), a.pop().i, 1 in a, 1 in b, b[3].i, a[256] === b[256]];
+  a.length = 10500;
+  a.length = 256;
+  a.length = 62000;
+  return [before, Object.keys(a), a[255].i, 256 in a, b[300002].i];
+});
+T(() => {
+  const a = Array(70003).fill('empty');
+  a[0] = 'first';
+  a[3] = 'a';
+  a.fill('b', 249,261);
+  a[70002] = 'last';
+  delete a[70000];
+  const b = [...a];
+  const end = a.reverse().shift();
+  return [end,a[0],1 in a,a.at(-4),a.at(-1),b[248],b[249],b[260],b[261],b.at(-1)];
+});
+T(() => {
+  const a = Array(40000).fill(2);
+  const b = Array(35000).fill(1);
+  for (let i=0; i<190; i++) {
+    a[i*199] = i;
+    b[i*167] = i;
+  }
+  a.length = 11003;
+  a.length = 15000;
+  const sum = (arr) => arr.reduce((n,x) => n+x,0);
+  return [a[199],b[334],b[34999],a.at(-1),sum(a),sum(b)];
+});

@@ -485,7 +485,7 @@ recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
     else if len > es.objs[o].el_len {
         if len - es.objs[o].el_len > 10000000 { return throw_range(es, "Invalid array length"); }
         if es.objs[o].cls == OC_ARRAY && len >= EL_REPEAT_MIN &&
-            (es.objs[o].el_len == 0 || (el_repeated(es, o) && el_get(es, o, 0).k == VK_HOLE)) {
+            (es.objs[o].el_len == 0 || (el_uniform(es, o) && el_get(es, o, 0).k == VK_HOLE)) {
             el_repeat(es, o, len, v_hole());
             return true;
         }
@@ -734,7 +734,7 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
     if cls == OC_PROXY { proxy_own_keys(es, obj, strings, symbols, enum_only); return; }
     if strings {
         if cls == OC_ARRAY || cls == OC_ARGUMENTS {
-            let n = if el_repeated(es, obj) && el_get(es, obj, 0).k == VK_HOLE { 0 } else { es.objs[obj].el_len };
+            let n = if el_uniform(es, obj) && el_get(es, obj, 0).k == VK_HOLE { 0 } else { es.objs[obj].el_len };
             let start = es.ktmp.len;
             for i in n {
                 if el_get(es, obj, i).k == VK_HOLE { continue; }
@@ -1695,15 +1695,14 @@ recursive fn iterable_to_array(es: Es&, v: Val) -> i64, bool {
         let src = v.r;
         let a = array_new(es);
         let n = es.objs[src].el_len;
-        if el_repeated(es, src) {
-            let v = el_get(es, src, 0);
-            el_repeat(es, a, n, if v.k == VK_HOLE { v_undef() } else { v });
-            return a, true;
-        }
-        el_reserve(es, a, n);
+        // Copy the physical span, including relative page offsets. Array
+        // iteration converts missing elements to explicit undefined.
+        let count = min(n, es.objs[src].el_cap);
+        el_reserve(es, a, count);
+        if count < n { es.objs[a].el_cap = count; }
         let ds = es.objs[a].el_start;
         let ss = es.objs[src].el_start;
-        for i in n {
+        for i in count {
             var x = es.els[ss + i];
             if x.k == VK_HOLE { x = v_undef(); }
             es.els[ds + i] = x;

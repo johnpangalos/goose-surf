@@ -23,7 +23,7 @@ fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
     if !(es.code[pc + 3] == OP_GET_VAR && es.code[pc + 6] == OP_GET_ELEM) {
         return invariant_term(a);
     }
-    if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_repeated(es, a.r) { return Series { start: 0 }; }
+    if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
     var key: i64 = -1;
     if es.code[pc + 7] == OP_GET_PROP { key = es.code[pc + 8]; }
     return Series { start: es.objs[a.r].el_start, len: es.objs[a.r].el_len, field: key, site: pc };
