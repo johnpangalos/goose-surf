@@ -45,6 +45,14 @@ executable and matching asset directory. During a comparison,
 and `BASE_HOST=/path/to/previous/ks-serve` selects the native host for
 the baseline. Each defaults to the Node host when omitted.
 
+Use `RUNS=12 CPU_TIME=1 node tools/bench-browser.mjs paired cards` with
+those variables to alternate two local builds. For the row and animation
+workloads, `CPU_TIME=1` also reports Linux scheduler runtime in milliseconds
+across the browser process tree. This includes page setup after viewport
+selection and all captures in one iteration. It omits threads that exit
+before the second sample, so use it with long-lived processes. Elapsed
+times exclude both reads of `/proc`.
+
 The `motion` workload runs 48 simultaneous transform and opacity animations.
 It reads geometry on every callback and checks that the document timeline
 matches the callback timestamp. It reports the median and 90th percentile

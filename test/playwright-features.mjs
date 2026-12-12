@@ -565,6 +565,8 @@ T.domConstruction = async ({ page }) => {
 };
 T.compression = async ({ page }) => {
   const raw = Buffer.from(Array.from({length: 4096}, (_, i) => (i * 13 + (i >> 5)) & 255));
+  // Long opaque white scanlines maximize the running sums in Adler-32.
+  raw.fill(255, 0, 512);
   for (const [format, pack, unpack] of [
     ['gzip', gzipSync, gunzipSync], ['deflate', deflateSync, inflateSync],
     ['deflate-raw', deflateRawSync, inflateRawSync],

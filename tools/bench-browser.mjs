@@ -50,18 +50,31 @@ function processKiB(dir) {
 }
 
 // Linux proportional set size counts shared pages only once across processes.
-function treeKiB(pid, seen = new Set()) {
+const treeKiB = pid => treeSample(pid, null);
+
+// With a CPU snapshot, total the runtime deltas of surviving threads.
+// A prior page may exit during this iteration. Subtracting tree totals
+// would incorrectly subtract all the work done by that earlier page.
+function treeSample(pid, cpu, seen = new Set()) {
   if (seen.has(pid)) return 0;
   seen.add(pid);
   const dir = '/proc/' + pid;
   let sum = 0;
   try {
-    sum = processKiB(dir);
+    if (!cpu) sum = processKiB(dir);
     for (const tid of readdirSync(dir + '/task')) {
       let children;
-      try { children = readFileSync(dir + '/task/' + tid + '/children', 'utf8'); }
+      try {
+        const task = dir + '/task/' + tid;
+        if (cpu) {
+          const ms = Number(readFileSync(task + '/schedstat', 'utf8').split(' ')[0]) / 1e6;
+          sum += ms - (cpu.get(tid) ?? 0);
+          cpu.set(tid, ms);
+        }
+        children = readFileSync(task + '/children', 'utf8');
+      }
       catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; throw e; }
-      for (const child of children.trim().split(/\s+/)) if (child) sum += treeKiB(Number(child), seen);
+      for (const child of children.trim().split(/\s+/)) if (child) sum += treeSample(Number(child), cpu, seen);
     }
   } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e; }
   return sum;
@@ -238,7 +251,10 @@ async function measure(lane, i) {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, static:measureRows, script:measureRows}[workload];
+    const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
+    if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);
+    if (cpu) times.cpuMs = treeSample(pid, cpu);
     assert.deepEqual(errors, []);
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');
@@ -544,7 +560,8 @@ function report({kind, data, peak}) {
 }
 
 try {
-  const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf'] : [target];
+  const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf']
+    : target === 'paired' ? ['baseline', 'goose'] : [target];
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
   const lanes = [];
   for (const kind of kinds) lanes.push(await launch(kind));

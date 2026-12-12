@@ -2172,20 +2172,42 @@ fn put_lit(es: Es&, b: Bits&, v: i64) {
     else { put_bits(es, b, bit_reverse(0xC0 + v - 280, 8), 8); }
 }
 fn put_match(es: Es&, b: Bits&, len: i64, dist: i64) {
-    // length code
-    if len == 258 { put_lit(es, b, 285); }
-    else {
-        var l = len - 3;
-        var eb: i64 = 0;
-        while l >= (8 << eb) { eb += 1; }
-        if l < 8 { put_lit(es, b, 257 + l); }
-        else { let code = 257 + eb * 4 + (l >> eb); put_lit(es, b, code); put_bits(es, b, l & ((1 << eb) - 1), eb); }
-    }
+    // Emit the length and distance together. A fixed-Huffman match uses
+    // at most 8+5 bits for the length and 5+13 bits for the distance.
+    // Extra bits follow the highest set bit of length-3 and distance-1.
+    // Code 285 encodes length 258 with no extra bits.
+    let l = len - 3;
+    let eb = if len == 258 { 0 } else { max(0, 61 - clz((l | 1) as! u64)) };
+    let code = if len == 258 { 285 } else { 257 + eb * 4 + (l >> eb) };
+    let bits = if code < 280 { 7 } else { 8 };
+    let prefix = if code < 280 { bit_reverse(code - 256, 7) } else { bit_reverse(0xC0 + code - 280, 8) };
+    let length = prefix | ((l & ((1 << eb) - 1)) << bits);
     let d = dist - 1;
-    var de: i64 = 0;
-    while d >= (4 << de) { de += 1; }
-    if d < 4 { put_bits(es, b, bit_reverse(d, 5), 5); }
-    else { let code = de * 2 + (d >> de); put_bits(es, b, bit_reverse(code, 5), 5); put_bits(es, b, d & ((1 << de) - 1), de); }
+    let de = max(0, 62 - clz((d | 1) as! u64));
+    let distance = bit_reverse(de * 2 + (d >> de), 5) | ((d & ((1 << de) - 1)) << 5);
+    put_bits(es, b, length | (distance << (bits + eb)), bits + eb + 5 + de);
+}
+// Fixed slices let the compiler check a whole run once. A nonzero
+// little-endian XOR identifies the first different byte directly.
+fn match_length(data: const u8[:], at: i64, pos: i64, limit: i64) -> i64 {
+    var l: i64 = 0;
+    while l + 32 <= limit {
+        let x = data[at + l..at + l + 32];
+        let y = data[pos + l..pos + l + 32];
+        for i in 4 {
+            let diff = binary::u64le(x, 8 * i) ^ binary::u64le(y, 8 * i);
+            if diff != 0 { return l + 8 * i + ctz(diff) / 8; }
+        }
+        l += 32;
+    }
+    while l + 8 <= limit {
+        let x = binary::u64le(data[at + l..at + l + 8], 0);
+        let y = binary::u64le(data[pos + l..pos + l + 8], 0);
+        if x != y { return l + ctz(x ^ y) / 8; }
+        l += 8;
+    }
+    while l < limit && data[at + l] == data[pos + l] { l += 1; }
+    return l;
 }
 // Hash positions are absolute so a sliding window and a contiguous
 // input produce identical matches. A match can extend past stop.
@@ -2197,26 +2219,7 @@ fn fixed_span(es: Es&, b: Bits&, base: i64, start: i64, stop: i64, n: i64) -> i6
             let at = es.zhash[h] - base;
             es.zhash[h] = base + i;
             if at >= 0 && i - at <= 32768 {
-                var l: i64 = 0;
-                let lim = min(258, n - i);
-                // Fixed-size slices let the native compiler check a whole run
-                // once and combine adjacent byte reads into wide loads.
-                while l + 32 <= lim {
-                    let x = es.zin[at + l..at + l + 32];
-                    let y = es.zin[i + l..i + l + 32];
-                    if binary::u64le(x, 0) != binary::u64le(y, 0) { break; }
-                    if binary::u64le(x, 8) != binary::u64le(y, 8) { l += 8; break; }
-                    if binary::u64le(x, 16) != binary::u64le(y, 16) { l += 16; break; }
-                    if binary::u64le(x, 24) != binary::u64le(y, 24) { l += 24; break; }
-                    l += 32;
-                }
-                while l + 8 <= lim {
-                    let x = binary::u64le(es.zin[at + l..at + l + 8], 0);
-                    let y = binary::u64le(es.zin[i + l..i + l + 8], 0);
-                    if x != y { break; }
-                    l += 8;
-                }
-                while l < lim && es.zin[at + l] == es.zin[i + l] { l += 1; }
+                let l = match_length(es.zin[..], at, i, min(258, n - i));
                 if l >= 4 {
                     put_match(es, b, l, i - at);
                     i += l;
@@ -2283,6 +2286,31 @@ fn adler_update(data: const u8[:], state: i64) -> i64 {
     var k: i64 = 0;
     while k < n {
         let e = min(n, k + 3800);
+        // Treat each word as four even and four odd 16-bit lanes.
+        // Over eight words the sum of all earlier bytes across groups
+        // is at most 28*8*255 = 57120, so it fits in one lane.
+        while k + 64 <= e {
+            let group = data[k..k + 64];
+            var even: u64 = 0;
+            var odd: u64 = 0;
+            var prefix: u64 = 0;
+            for j in 8 {
+                let v = binary::u64le(group, j * 8);
+                prefix += even + odd;
+                even += v & 0x00FF00FF00FF00FF;
+                odd += (v >> 8) & 0x00FF00FF00FF00FF;
+            }
+            // The high lane of the product is the dot product, with
+            // weights 8,7,...,1 for the bytes of each little-endian word.
+            // Each product fits (at most 40800). Add the high lanes
+            // separately since their sum can exceed 65535 on light pixels.
+            let weighted = ((even * 0x0008000600040002) >> 48) + ((odd * 0x0007000500030001) >> 48);
+            let prior = prefix * 0x0001000100010001;
+            let total = (even + odd) * 0x0001000100010001;
+            s2 += 64 * s1 + 8 * ((prior >> 48) as! i64) + (weighted as! i64);
+            s1 += (total >> 48) as! i64;
+            k += 64;
+        }
         // Eight Adler-32 steps at once. The first byte contributes eight
         // times to the running sum, the last just once.
         while k + 8 <= e {
@@ -2314,7 +2342,25 @@ fn crc_of(b: const u8[:]) -> i64 {
         table[i] = c;
     }
     var c: i64 = 0xFFFFFFFF;
-    for x in b { c = table[(c ^ (x as i64)) & 255] ^ (c >> 8); }
+    var at: i64 = 0;
+    // Slice four bytes at once for large chunks. Avoid the table setup
+    // on short chunks such as the PNG header and end marker.
+    if b.len >= 4096 {
+        var t1: i64[256] = [0; 256];
+        var t2: i64[256] = [0; 256];
+        var t3: i64[256] = [0; 256];
+        for i in 256 {
+            t1[i] = table[table[i] & 255] ^ (table[i] >> 8);
+            t2[i] = table[t1[i] & 255] ^ (t1[i] >> 8);
+            t3[i] = table[t2[i] & 255] ^ (t2[i] >> 8);
+        }
+        while at + 4 <= b.len {
+            let v = c ^ (binary::u32le(b[at..at + 4], 0) as i64);
+            c = t3[v & 255] ^ t2[(v >> 8) & 255] ^ t1[(v >> 16) & 255] ^ table[(v >> 24) & 255];
+            at += 4;
+        }
+    }
+    for x in b[at..] { c = table[(c ^ (x as i64)) & 255] ^ (c >> 8); }
     return c ^ 0xFFFFFFFF;
 }
 fn png_chunk(out_: u8[>..]&, tag: const u8[:], body: const u8[:]) {
@@ -2351,7 +2397,7 @@ fn png_deflate(es: Es&) {
         if n < 196608 || y + 1 == es.ph { continue; }
         next = fixed_span(es, b, base, next, n - 257, n);
         let drop = next - 32768;
-        for i in (n - drop) { es.zin[i] = es.zin[drop + i]; }
+        es.zin[0..n - drop].copy_from(es.zin[drop..n]);
         es.zin.resize(n - drop);
         next -= drop;
         base += drop;
