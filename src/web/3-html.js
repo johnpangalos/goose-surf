@@ -158,8 +158,9 @@ const namedChild = (d, t) => { const h = d.documentElement; if (!h || $.name(h) 
 const plainDoc = d => (d === G.document ? !K.mainXML : !isXML(d));
 const makeElement = (d, n, o, parsed = false) => {
   if (customs.size && d === G.document) {
-    const is = o && typeof o === 'object' && o.is !== undefined ? str(o.is) : typeof o === 'string' ? o : null, def = customs.get(is || n);
-    if (def && ctorNames.get(def.ctor).tag === n) {
+    const is = n.includes('-') ? null : o && typeof o === 'object' && o.is !== undefined ? str(o.is) : typeof o === 'string' ? o : null;
+    const def = customs.get(is || n);
+    if (def && def.tag === n) {
       if (is) { const e = $.create(1, n); $.setAttr(e, 'is', is); upgrade(e, false); return e; }
       try {
         const e = new def.ctor();
@@ -205,6 +206,7 @@ class CaretPosition {
 }
 tag(CaretPosition, 'CaretPosition');
 class Document extends Node {
+  get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
   caretPositionFromPoint(x, y, options = {}) {
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");
     x = Math.fround(+x); y = Math.fround(+y);
@@ -273,7 +275,7 @@ class Document extends Node {
   createComment(d) { need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
   createProcessingInstruction(t, d) { need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
   importNode(n, deep = false) { need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
-  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); if ($.kind(n) === 11 && n[THOST]) return n; const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { hide(n, OWNER, this); if (customs.size) for (const e of inclusive(n)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, this)); } return n; }
+  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); if ($.kind(n) === 11 && n[THOST]) return n; const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
   createAttribute(n) { need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
   createAttributeNS(ns, n) { need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
   createEvent(t) { need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = new C(''); e[EV].ready = false; return e; }

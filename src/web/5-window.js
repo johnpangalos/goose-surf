@@ -264,7 +264,7 @@ class XMLSerializer {
   }
 }
 tag(XMLSerializer, 'XMLSerializer');
-expose('customElements', new CustomElementRegistry());
+expose('customElements', defaultRegistry);
 const ctorFor = (name, as, make) => { const f = function (...a) { if (!new.target) throw new TypeError(`Failed to construct '${as}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`); return make(...a); }; Object.defineProperty(f, 'prototype', { value: G[name].prototype, writable: false, enumerable: false, configurable: false }); Object.defineProperty(f, 'name', { value: as, configurable: true }); Object.defineProperty(f, 'length', { value: 0, configurable: true }); return f; };
 expose('Image', ctorFor('HTMLImageElement', 'Image', (w, h) => { const i = document.createElement('img'); if (w !== undefined) i.width = w; if (h !== undefined) i.height = h; return i; }));
 expose('Option', ctorFor('HTMLOptionElement', 'Option', (t, v, d, s) => { const o = document.createElement('option'); if (t !== undefined) o.textContent = t; if (v !== undefined) o.value = v; if (d) o.defaultSelected = true; const st = $.state(o); $.setState(o, s ? st | 4 : st & ~4); return o; }));

@@ -784,6 +784,42 @@ T.parsedElements = async ({page}) => {
     true,'ready','slot',false]);
 };
 
+T.customUpgrades = async ({page}) => {
+  await page.setContent('<x-late title="before"></x-late><x-broken id="old"></x-broken>');
+  const result = await page.evaluate(async () => {
+    const calls = [];
+    const late = document.querySelector('x-late');
+    class Late extends HTMLElement {
+      static get observedAttributes() { return ['title']; }
+      constructor() {
+        super();
+        this.title = 'during';
+        calls.push('construct');
+      }
+      attributeChangedCallback(name,old,value) { calls.push([name,old,value]); }
+      connectedCallback() { calls.push('connect ' + this.title); }
+    }
+    const waiting = customElements.whenDefined('x-late');
+    customElements.define('x-late', Late);
+    Late.prototype.attributeChangedCallback = () => calls.push('changed prototype');
+    late.title = 'after';
+    const errors = [];
+    window.addEventListener('error', event => { errors.push(event.error.name); event.preventDefault(); });
+    class Broken extends HTMLElement {
+      static get observedAttributes() { return ['id']; }
+      constructor() { super(); new Broken(); }
+      attributeChangedCallback() { calls.push('broken attribute'); }
+      connectedCallback() { calls.push('broken connection'); }
+    }
+    customElements.define('x-broken', Broken);
+    document.querySelector('x-broken').id = 'new';
+    return [calls,errors,(await waiting) === Late,
+      await customElements.whenDefined('font-face').then(() => false,e => e.name)];
+  });
+  assert.deepEqual(result,[['construct',['title',null,'before'],'connect during',
+    ['title','during','after']],['TypeError'],true,'SyntaxError']);
+};
+
 T.parsedForms = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   try {

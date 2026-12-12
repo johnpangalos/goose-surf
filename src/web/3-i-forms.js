@@ -9,7 +9,7 @@ const formOf = n => {
 const OWNER_FORM = $.symbol('form owner');
 const labelControl = l => { const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*'; if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return c && labelable(c) ? c : null; } return $.query(l, any, true).find(labelable) || null; };
 const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(c) !== 'input' || c.type !== 'hidden' : !!(customs.size && formAssociated(c)));
-const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.ctor.formAssociated); };
+const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.formAssociated); };
 const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => (labelable(n) ? $.query($.root(n), 'label', true).filter(l => $.ns(l) === 0 && labelControl(l) === n) : []))) : null);
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'];
 const SELR = $.symbol('selection range'), FOCUSV = $.symbol('value at focus'), VALID = $.symbol('custom validity'), FILES = $.symbol('files'), DIRTY = $.symbol('dirty');

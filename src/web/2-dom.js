@@ -112,7 +112,7 @@ const insertInto = (parent, node, before, quiet) => {
   if (K.shadows) slotsAfterInsert(parent, list);
   if (from && from !== docOf(parent)) for (const c of list) {
     clearForeignSheets(c,docOf(parent));
-    if (customs.size) for (const e of inclusive(c)) if (e[UP] && typeof e.adoptedCallback === 'function') guarded(() => e.adoptedCallback(from, docOf(parent)));
+    if (customs.size) for (const e of customTree(c)) ceCallback(e, 'adoptedCallback', from, docOf(parent));
   }
   const name = $.kind(parent) === 1 ? $.name(parent) : '';
   if (name === 'script' && $.connected(parent)) K.script(parent);
@@ -136,7 +136,7 @@ const removeNode = (node, quiet) => {
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
   if (wasConnected && customs.size) {
-    for (const el of inclusive(node)) if (el[UP] && typeof el.disconnectedCallback === 'function') guarded(() => el.disconnectedCallback());
+    for (const el of customTree(node)) ceCallback(el, 'disconnectedCallback');
   }
 };
 const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', true)] : []);
@@ -146,12 +146,15 @@ const inserted = list => {
   let last = null;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
-    const all = $.first(node) ? [node, ...$.query(node, customs.size ? '*' : 'script,style,link,img,iframe,frame', true)] : [node];
+    const all = customs.size ? customTree(node) :
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame', true)] : [node];
+    const pending = customs.size ? new Set(all.filter(el => el[UP] === undefined)) : null;
     for (const el of all) {
       const n = $.name(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame') (last ||= []).push(el);
       else nowIn(el, n);
+      if (pending && !(pending.has(el) && el[UP] !== undefined)) upgrade(el, true);
     }
   }
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
@@ -160,7 +163,6 @@ const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
     else if (n === 'img') K.image(el);
     else if (n === 'style') K.style(el);
-    else if (customs.size && customs.has(customName(el))) upgrade(el, true);
 };
 const customName = el => { const n = $.name(el); return n.includes('-') ? n : $.attr(el, 'is') || n; };
 const replaceAll = (parent, node) => {
@@ -514,6 +516,7 @@ const DocumentOrShadow = {
 };
 const SROOT = $.symbol('shadow options');
 class ShadowRoot extends DocumentFragment {
+  get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
   get host() { return $.hostOf(this); }
   get mode() { return $.hostOf(this)[SMODE] || 'open'; }
@@ -739,6 +742,7 @@ const adjacent = (el, where, node, m) => {
 };
 const nullStr = v => (v === null ? '' : str(v));
 class Element extends Node {
+  get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
   get namespaceURI() { return NS[$.ns(this)]; }
   get prefix() { return (K.prefixes && this[PREFIX]) || null; }
@@ -929,10 +933,8 @@ const attrChanged = (el, n, old, v, ns) => {
       if (arr) { const i = arr.findIndex(l => l.handler); if (v === null) { if (i >= 0) { arr[i].gone = true; arr.splice(i, 1); } } else if (i < 0) arr.push({ handler: true, capture: false }); }
     }
   }
-  if (el[UP] && typeof el.attributeChangedCallback === 'function') {
-    const def = customs.get(customName(el));
-    if (def && def.observed.includes(n)) guarded(() => el.attributeChangedCallback(n, old, v, ns === undefined ? null : ns));
-  }
+  const def = el[UP];
+  if (def && def.observed.includes(n)) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
 };
 
 // --------------------------------------------------------------- shadows
@@ -981,48 +983,138 @@ const slotsAfterRemove = (parent, node, slot) => {
 };
 
 // ------------------------------------------------------- custom elements
-const customs = new Map(), ctorNames = new Map(), waiting = new Map();
-let upgrading = [];
-const upgrade = (el, connected) => {
-  const def = customs.get(customName(el));
-  if (!el[UP] && K.docs && docOf(el) !== G.document) return;
-  if (!def || el[UP] === false || ctorNames.get(def.ctor).tag !== $.name(el) || $.ns(el) !== 0) return;
-  if (!el[UP]) {
-    hide(el, UP, true);
-    Object.setPrototypeOf(el, def.ctor.prototype);
-    upgrading.push(el);
-    try { new def.ctor(); } catch (e) { report(e); } finally { const i = upgrading.indexOf(el); if (i >= 0) upgrading.splice(i, 1); }
-    if (typeof el.attributeChangedCallback === 'function') for (const n of $.attrNames(el)) if (def.observed.includes(n)) guarded(() => el.attributeChangedCallback(n, null, $.attr(el, n), null));
-  }
-  if (connected && $.connected(el) && typeof el.connectedCallback === 'function') guarded(() => el.connectedCallback());
+const CE_DATA = $.symbol('custom element definitions'), CE_REG = $.symbol('registry');
+const ctorNames = new Map();
+const reservedNames = new Set(['annotation-xml','color-profile','font-face','font-face-src',
+  'font-face-uri','font-face-format','font-face-name','missing-glyph']);
+const ceValid = name => /^[a-z]/.test(name) && name.includes('-') &&
+  !/[A-Z]/.test(name) && okElementName(name) && !reservedNames.has(name);
+const ceInvalid = name => new DOMException(`"${name}" is not a valid custom element name`, 'SyntaxError');
+const ceStrings = seq => {
+  if (seq === undefined) return [];
+  if (seq === null || typeof seq !== 'object' && typeof seq !== 'function') throw new TypeError('Expected a sequence of strings');
+  const list = [];
+  for (const v of seq) list.push(str(v));
+  return list;
 };
-const upgradeTree = root => {
-  const k = $.kind(root);
-  const list = k === 1 ? [root, ...$.query(root, '*', true)] : k === 11 || k === 9 ? $.query(root, '*', true) : [];
-  for (const el of list) if (customs.has(customName(el)) && !el[UP]) upgrade(el, false);
+// The upgrade candidates are a snapshot in shadow-including tree order.
+// Iterating with a stack also handles deeply nested shadow trees.
+const customTree = root => {
+  const elements = [], stack = [root];
+  while (stack.length) {
+    const n = stack.pop();
+    if ($.kind(n) === 1) elements.push(n);
+    const kids = $.kids(n, true);
+    for (let i=kids.length-1; i>=0; i--) stack.push(kids[i]);
+    if (K.shadows && $.kind(n) === 1) {
+      const shadow = $.shadow(n, false);
+      if (shadow) stack.push(shadow);
+    }
+  }
+  return elements;
+};
+const registryFor = el => {
+  if (el[CE_REG] !== undefined) return el[CE_REG];
+  const d = docOf(el);
+  return d === G.document ? defaultRegistry : d[CE_REG] || d.defaultView?.customElements || null;
+};
+const ceCallback = (el, method, ...args) => {
+  const cb = el[UP]?.[method];
+  if (cb) guarded(() => Reflect.apply(cb, el, args));
+};
+const upgrade = (el, connected, registry = registryFor(el)) => {
+  if (el[UP] === false || $.ns(el) !== 0) return;
+  if (!el[UP]) {
+    const def = registry?.[CE_DATA]?.defs.get(customName(el));
+    if (!def || def.tag !== $.name(el)) return;
+    // Save the reactions before construction. Changes inside the constructor
+    // cannot enqueue another upgrade or alter this list.
+    const attrs = [];
+    if (def.observed.length) for (const n of $.attrNames(el)) {
+      if (def.observed.includes(n)) attrs.push([n, null, $.attr(el,n), null]);
+    }
+    hide(el, UP, false);
+    def.stack.push(el);
+    try {
+      if (new def.ctor() !== el) throw new TypeError('A custom element upgrade must return the original element');
+    } catch (e) {
+      report(e);
+      return;
+    } finally { def.stack.pop(); }
+    hide(el, UP, def);
+    for (const args of attrs) ceCallback(el, 'attributeChangedCallback', ...args);
+  }
+  if (connected) ceCallback(el, 'connectedCallback');
+};
+const upgradeTree = (root, registry = defaultRegistry) => {
+  for (const el of customTree(root)) if (el[UP] === undefined && registryFor(el) === registry) upgrade(el, $.connected(el), registry);
 };
 class CustomElementRegistry {
-  define(name, ctor, opts) {
-    name = str(name);
-    if (!/^[a-z][^A-Z\s]*-[^A-Z\s]*$/.test(name)) fail('SyntaxError', `Failed to execute 'define' on 'CustomElementRegistry': "${name}" is not a valid custom element name`);
-    if (customs.has(name)) fail('NotSupportedError', `Failed to execute 'define' on 'CustomElementRegistry': the name "${name}" has already been used with this registry`);
-    const observed = ctor.observedAttributes ? [...ctor.observedAttributes] : [];
-    customs.set(name, { ctor, observed });
-    ctorNames.set(ctor, opts && opts.extends ? { tag: opts.extends, is: name } : { tag: name });
-    // A definition enables the parser hook. Only construction or a
-    // successful upgrade installs the custom prototype on a node.
-    $.proto(name, HTMLElement.prototype);
-    const sel = opts && opts.extends ? `${opts.extends}[is="${name}"]` : CSS.escape(name);
-    const visit = root => { for (const el of $.query(root, sel, true)) upgrade(el, true); for (const el of $.query(root, '*', true)) { const s = $.shadow(el, false); if (s) visit(s); } };
-    visit(G.document);
-    const w = waiting.get(name);
-    if (w) { waiting.delete(name); w.resolve(ctor); }
+  constructor() {
+    hide(this, CE_DATA, {defs:new Map(), waiting:new Map(), running:false});
   }
-  get(name) { const d = customs.get(str(name)); return d && d.ctor; }
-  getName(ctor) { const d = ctorNames.get(ctor); return d ? d.is || d.tag : null; }
-  whenDefined(name) { if (customs.has(name)) return Promise.resolve(customs.get(name).ctor); let w = waiting.get(name); if (!w) { w = {}; w.promise = new Promise(r => w.resolve = r); waiting.set(name, w); } return w.promise; }
-  upgrade(root) { upgradeTree(root); }
+  define(name, ctor, opts) {
+    need(2, arguments, "'define' on 'CustomElementRegistry'");
+    name = str(name);
+    if (!$.isConstructor(ctor)) throw new TypeError('The element constructor is not constructible');
+    const extend = opts?.extends, is = extend === undefined ? null : name;
+    const tag = is ? str(extend) : name;
+    if (!ceValid(name)) throw ceInvalid(name);
+    const data = this[CE_DATA];
+    if (data.defs.has(name) || ctorNames.has(ctor)) fail('NotSupportedError', 'This name or constructor has already been registered');
+    if (is && (ceValid(tag) || !tag || $.create(1, tag) instanceof G.HTMLUnknownElement)) fail('NotSupportedError', 'Expected a built-in HTML element');
+    if (data.running) fail('NotSupportedError', 'A custom element definition is already in progress');
+    const def = { name, tag, is, ctor, stack: [], registry: this };
+    data.running = true;
+    try {
+      const proto = ctor.prototype;
+      if (!proto || typeof proto !== 'object' && typeof proto !== 'function') throw new TypeError('A custom element must have an object prototype');
+      def.proto = proto;
+      const callback = key => {
+        const cb = proto[key];
+        if (cb !== undefined && typeof cb !== 'function') throw new TypeError(key+' must be callable');
+        def[key] = cb;
+      };
+      for (const key of ['connectedCallback','disconnectedCallback','connectedMoveCallback','adoptedCallback','attributeChangedCallback']) callback(key);
+      def.observed = def.attributeChangedCallback ? ceStrings(ctor.observedAttributes) : [];
+      const disabled = ceStrings(ctor.disabledFeatures);
+      def.noShadow = disabled.includes('shadow');
+      def.formAssociated = !!ctor.formAssociated;
+      if (def.formAssociated) for (const key of ['formAssociatedCallback','formResetCallback','formDisabledCallback','formStateRestoreCallback']) callback(key);
+    } finally { data.running = false; }
+    data.defs.set(name, def);
+    ctorNames.set(ctor, def);
+    if (this === defaultRegistry) {
+      // Only a successful constructor installs the custom prototype.
+      $.proto(name, HTMLElement.prototype);
+      const candidates = K.shadows ? customTree(G.document) : $.query(G.document, '*', true);
+      for (const el of candidates) if (el[UP] === undefined && $.name(el) === tag &&
+          customName(el) === name && registryFor(el) === this) upgrade(el, $.connected(el), this);
+    }
+    const w = data.waiting.get(name);
+    if (w) { data.waiting.delete(name); w.resolve(ctor); }
+  }
+  get(name) { need(1, arguments, "'get' on 'CustomElementRegistry'"); return this[CE_DATA].defs.get(str(name))?.ctor; }
+  getName(ctor) {
+    if (typeof ctor !== 'function') throw new TypeError('Expected a constructor');
+    const d = ctorNames.get(ctor);
+    return d?.registry === this ? d.name : null;
+  }
+  whenDefined(name) {
+    try {
+      need(1, arguments, "'whenDefined' on 'CustomElementRegistry'");
+      name = str(name);
+      if (!ceValid(name)) return Promise.reject(ceInvalid(name));
+      const data = this[CE_DATA];
+      if (data.defs.has(name)) return Promise.resolve(data.defs.get(name).ctor);
+      let w = data.waiting.get(name);
+      if (!w) { w = {}; w.promise = new Promise(r => w.resolve = r); data.waiting.set(name, w); }
+      return w.promise;
+    } catch (e) { return Promise.reject(e); }
+  }
+  upgrade(root) { isNode(root,'upgrade'); upgradeTree(root, this); }
 }
+const defaultRegistry = new CustomElementRegistry(), customs = defaultRegistry[CE_DATA].defs;
 tag(CustomElementRegistry, 'CustomElementRegistry');
 
 // The scroll methods, of an element or (without one) the window.
@@ -1063,13 +1155,20 @@ const datasetOf = el => cached(el, 'dataset', () => {
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
-    for (let i = upgrading.length - 1; i >= 0; i--) if (Object.getPrototypeOf(upgrading[i]) === t.prototype) return upgrading.splice(i, 1)[0];
     const d = ctorNames.get(t);
     if (!d) throw new TypeError('Illegal constructor');
+    const stack = d.stack;
+    if (stack.length) {
+      const current = stack[stack.length-1];
+      if (!current) throw new TypeError('This element has already been constructed');
+      stack[stack.length-1] = null;
+      return Object.setPrototypeOf(current, d.proto);
+    }
     const el = $.create(1, d.tag);
     if (d.is) $.setAttr(el, 'is', d.is);
-    hide(el, UP, true);
-    return Object.setPrototypeOf(el, t.prototype);
+    hide(el, UP, d);
+    if (d.registry !== defaultRegistry) hide(el, CE_REG, d.registry);
+    return Object.setPrototypeOf(el, d.proto);
   }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
