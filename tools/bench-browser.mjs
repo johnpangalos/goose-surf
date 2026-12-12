@@ -146,13 +146,19 @@ async function measurePaint(page) {
       return a;
     });
   });
-  const times = [];
+  const times = [], seeks = [], screenshots = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
     const start = performance.now();
     await page.evaluate(t => window.anims.forEach((a, i) => a.currentTime = t + 10 * i), frame * 50);
+    const sought = performance.now();
     last = await page.screenshot();
-    if (frame >= 2) times.push(performance.now() - start);
+    const end = performance.now();
+    if (frame >= 2) {
+      times.push(end - start);
+      seeks.push(sought - start);
+      screenshots.push(end - sought);
+    }
     if (!frame) first = last;
   }
   // Check decoded pixels outside the timed section. The left edge of the
@@ -162,8 +168,10 @@ async function measurePaint(page) {
   assert.notEqual(pixel(before, 65), 0x112139);
   assert.equal(pixel(after, 65), 0x112139);
   assert.notEqual(pixel(after, 110), 0x112139);
-  times.sort((a,b) => a-b);
-  return {medianCaptureMs:(times[5]+times[6])/2, p90CaptureMs:times[10]};
+  for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
+  const mid = samples => (samples[5] + samples[6]) / 2;
+  return {medianCaptureMs:mid(times), p90CaptureMs:times[10],
+          medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots)};
 }
 
 async function measureRows(page, i) {

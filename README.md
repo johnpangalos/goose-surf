@@ -195,7 +195,9 @@ of 60 callback intervals in milliseconds, plus process tree PSS in KiB.
 The `paint` workload measures the cost of seeking and capturing 48 moving
 boxes in a 1280 × 800 PNG. It checks decoded pixels at two positions and
 reports median and 90th percentile capture times for 12 frames after two
-warmups. Both workloads run headlessly. Neither measures display refresh.
+warmups. The timer starts before setting the animation times and stops
+when the PNG reaches the client. The report also gives separate medians
+for the seek and screenshot calls. Both workloads run headlessly. Neither measures display refresh.
 For recording, see [CDP screencasts](CDP.md#screencast-behavior).
 
 Each row benchmark uses a fresh page in a warm browser,

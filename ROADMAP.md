@@ -14,10 +14,11 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 44 local Playwright cases pass on the native host with ICU, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 47 local Playwright cases pass on the native host with ICU, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, localized numbers and dates, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](README.md#run-the-experimental-browser) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
-| CDP coverage | Of 197 pinned commands, 88 have handlers, 28 are acknowledged without the requested behavior and 81 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
+| CDP coverage | Of 197 pinned commands, 95 have handlers, 26 are acknowledged without the requested behavior and 76 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
@@ -38,6 +39,7 @@ npm install --prefix "$KITESURF_TEST_DEPS" --ignore-scripts --no-audit --no-fund
   @playwright/test@1.65.1 puppeteer-core@25.17.0
 node test/upstream-todo.mjs
 KS_HOST=out/ks-serve node test/playwright-features.mjs
+node test/native-limits.mjs
 python3 test-engine-gc.py
 ```
 
@@ -74,23 +76,68 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 ## Measured performance
 
-These are local medians from seven measured runs per browser at `031973b`.
+These are local medians from seven measured runs per browser at `e452ad0`.
 The columns give elapsed time in milliseconds and browser process tree
 PSS in MiB. The [benchmark](tools/bench-browser.mjs) rotates browser
 order. Machine load varied, so use the results to prioritize work.
 
 | Workload | Goose native | Chromium 159.0.8154.6 | Kitesurf |
 | --- | ---: | ---: | ---: |
-| Static HTML, 500 rows including updates and PNG | 28.4 ms / 43.8 MiB | 51.5 ms / 190.7 MiB | 207.9 ms / 527.9 MiB |
-| Same page built in JavaScript | 33.2 ms / 42.1 MiB | 68.8 ms / 189.6 MiB | 320.2 ms / 513.9 MiB |
-| Animation callback interval with layout | 16.0 ms / 76.4 MiB | 16.7 ms / 174.3 MiB | 18.0 ms / 503.7 MiB |
-| Seek and capture a 1280 × 800 PNG of 48 animated boxes | 72.1 ms / 94.3 MiB | 52.7 ms / 187.1 MiB | 19.1 ms / 509.9 MiB |
+| Static HTML, 500 rows including updates and PNG | 22.4 ms / 44.5 MiB | 55.6 ms / 189.9 MiB | 186.5 ms / 527.6 MiB |
+| Same page built in JavaScript | 23.1 ms / 45.0 MiB | 56.3 ms / 185.8 MiB | 245.3 ms / 526.0 MiB |
+| Animation callback interval with layout | 16.0 ms / 62.0 MiB | 16.7 ms / 169.7 MiB | 18.0 ms / 527.7 MiB |
+| Seek and capture a 1280 × 800 PNG of 48 animated boxes | 53.8 ms / 83.8 MiB | 33.5 ms / 190.2 MiB | 12.1 ms / 524.2 MiB |
 
 Use the [comparison instructions](README.md#benchmark-a-local-page) with
 `static`, `script`, `motion` and `paint`. The timing reference used
 `ghcr.io/cloudflare/kitesurf@sha256:a2933d7a4f7491203095d300c3dc4b7dff59fda7976df443aed0afc54381e503`.
 The source revision for the client and API checks is pinned separately.
 Callback timing cannot establish how many frames reach a display.
+In the JavaScript row test, the median setup and first layout took
+11.4 ms in Goose and 12.4 ms in Chromium. The largest difference was
+the final PNG capture at 10.6 ms and 39.5 ms respectively. The total
+time ratio is specific to the workload, which includes this capture.
+
+### What an animated screenshot measures
+
+The test pauses 48 Web Animations, sets their times, then asks Playwright
+for one PNG. The boxes translate, rotate and change opacity. After two
+warmups the benchmark measures 12 captures. All times below are in milliseconds.
+
+| Median across seven runs | Goose native | Chromium | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Seek | 3.5 | 0.7 | 0.7 |
+| Screenshot including PNG transfer | 50.1 | 32.9 | 11.3 |
+| 90th percentile of combined seek and capture | 57.4 | 37.6 | 13.8 |
+| 90th percentile of callback interval on the separate motion test | 17.0 | 16.7 | 19.0 |
+
+Seek and screenshot medians can come from different frames. A separate comparison
+decoded all 14 images and counted pixels with a green channel above 44.
+Mean intersection over union of that mask with Chromium was 99.77% for
+Goose and 98.72% for Kitesurf. This tests shape placement and coverage.
+It does not check every color or establish accuracy on other scenes.
+
+In a focused probe before the opacity change, adding rotation to the
+moving boxes raised the screenshot median by 45.8 ms in Goose and
+10.4 ms in Kitesurf. The latter uses [Vello CPU in its scene replay
+code](https://github.com/cloudflare/kitesurf/blob/7c050cb21480ae52cc9a811806bcdf9bc76f69be/packages/core/src/paint/scene_replay.rs).
+Goose painted a separate opacity layer inside a transformed layer and
+then resampled the result. In an instrumented Goose run, painting took
+69 ms and PNG encoding took 8 ms per screenshot. The comparison localizes
+the gap to painting, but does not isolate a particular Vello optimization.
+
+### Distribution size
+
+The two Linux x86-64 executables and packed assets at `e452ad0` occupy
+9.32 MiB, compared with 280.23 MiB for the Chromium headless shell
+directory. Adding the distinct external library files listed by `ldd`
+on this machine gives 70.81 MiB and 298.49 MiB respectively. This count
+excludes runtime-loaded modules, external fonts and system data. Shared
+libraries may already be installed. The pinned Kitesurf container image
+is 362.76 MiB including its OS files, so it cannot establish a like-for-like
+runtime size ratio.
+
+### Paired experiments
 
 Focused experiments measured the impact of the engine changes.
 
@@ -115,24 +162,26 @@ Focused experiments measured the impact of the engine changes.
 
 A follow-up experiment skipped bilinear interpolation on uniform pixels.
 Both builds used 60 ms of browser CPU per capture on a less busy machine.
-The extra branch was dropped. For comparison, the first five-run sample on
-the busier machine took 153 ms, 104 ms and 27 ms per capture respectively
-for Goose, Chromium and Kitesurf. Those figures measure elapsed time.
+The extra branch was dropped. In a separate seven-run series under heavy
+load at `fea9e4e`, the combined capture medians rose to 131.1, 112.5 and
+28.7 ms. Changes in elapsed time across series cannot establish a gain.
 
-The next small experiment is to measure rasterization, PNG encoding and
-transfer separately on the same scenes. This takes a few timing probes
-and should identify which work is worth reducing. A larger change would
-retain painted layers between frames. Transform-only updates could then
-reuse the source pixels. It requires invalidation on content, style, clip
-and size changes, plus a memory budget. Neither idea has a measured speedup.
+The small change to reuse the existing transform surface saved about
+18% of capture CPU in its paired test. A larger project would keep
+painted layers across frames. Transform-only updates could then reuse
+source pixels. This needs a memory budget and invalidation on content,
+style, clip and size changes. The potential gain is limited by the time
+spent resampling and encoding, and remains unmeasured.
 
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep the host on loopback and use trusted
    local fixtures. Define origin, redirect and resource policies for
-   documents, workers and subresources. Enforce byte, output, wall-time
-   and process budgets outside the page VM. Verify the OS boundary and
-   failure paths independently, including systems without Landlock.
+   documents, workers and subresources. The native host now limits page
+   connections, queued input and individual replies. Both hosts have a
+   stalled-command watchdog. Add independent memory, CPU and wall-time
+   budgets for each process. Verify the OS boundary and failure paths
+   independently, including systems without Landlock.
    Until these checks pass, arbitrary scripts and sites are unsupported.
 2. **Long-running pages.** Measure memory over longer animation loops and
    repeated navigation. Reclaim transient string metadata, DOM and remaining
@@ -731,13 +780,14 @@ spacing case allows a 1/64 CSS px difference per edge; other rectangles must
 match exactly. This is not a full CSS table conformance suite.
 
 `node test-engine-filter.mjs <playwright-package> <chrome-headless-shell>`
-compares fourteen trusted offline CSS and SVG filter fixtures at 1×. It checks
+compares sixteen trusted offline CSS and SVG filter fixtures at 1×. It checks
 SVG offsets and filter-region clipping, SourceAlpha compositing, named
 results and merge order, color matrices, morphology, component transfer and
 zero-deviation blur. It also checks backdrop reads in transformed parents,
 nested layers, sibling painting, CSS brightness, inversion and chain
-order. Every viewport RGB pixel must match Chromium except in the
-fractional brightness case, which allows one level per 8-bit channel.
+order. The fractional brightness and filtered opacity cases allow one
+level per 8-bit channel. The overlapping opacity case allows two levels.
+Other cases require exact viewport RGB equality.
 Nonzero blur and general filter conformance are not covered by this suite.
 
 `node test-engine-fieldset.mjs <playwright-package> <chrome-headless-shell>`
