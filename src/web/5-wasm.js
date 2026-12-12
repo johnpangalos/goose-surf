@@ -11,9 +11,10 @@ const wasmError = name => {
   };
   Object.defineProperty(C, 'name', { value: name, configurable: true });
   Object.defineProperty(C, 'length', { value: 1, configurable: true });
-  // callable without new, as the errors of the language are
-  const F = { [name](message, options) { return Reflect.construct(C, options === undefined ? [message] : [message, options], new.target || F); } };
-  const E = new G.Function('C', 'R', `return function ${name}(message) { return R(C, arguments, new.target || ${name}); }`)(C, (c, l, t) => Reflect.construct(c, l, t));
+  // Keep the callable constructor in the shared prelude. Each realm
+  // still gets its own function, prototype and subclass constructor.
+  const E = function(message) { return Reflect.construct(C, arguments, new.target || E); };
+  Object.defineProperty(E, 'name', { value: name, configurable: true });
   E.prototype = C.prototype;
   Object.defineProperty(E, 'prototype', { writable: false });
   hide(C.prototype, 'constructor', E);

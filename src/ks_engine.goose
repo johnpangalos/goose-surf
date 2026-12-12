@@ -231,7 +231,6 @@ fn main() {
     es.doc_realm.insert(es.doc, 0);
     es.realms[0].doc = es.doc;
     web_init(es);
-    page_natives(es);
     let start = es.src.len;
     // Load the built-ins straight into the source store. The compiler
     // keeps byte offsets here for stack traces and function bodies.

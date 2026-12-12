@@ -233,9 +233,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         _ => { return v_undef(), true; },
     }
 }
-fn page_natives(es: Es&) {
-    let p = own_prop(es, es.global, atom(es, "__ks"));
-    let o = es.props[p].v.r;
+fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "report", 1490);
     web_fn(es, o, "dialog", 1491);
     web_fn(es, o, "fileChooser", 1492);

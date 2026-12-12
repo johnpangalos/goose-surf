@@ -267,9 +267,17 @@ fn text_of_utf8(es: Es&, t: i64) -> i64 {
     }
     return str_new(es, b[..]);
 }
+// These native functions read the calling realm. Allocate them once
+// before gc_init, alongside the shared language builtins. The prelude
+// adds its own JS helpers to a private object for each document.
+fn install_web(es: Es&, global: i64) {
+    let o = plain_obj(es);
+    copy_props(es, es.web_methods, o);
+    put_prop(es, global, atom(es, "__ks"), v_obj(o), PF_HIDDEN);
+}
 fn web_init(es: Es&) {
     let o = plain_obj(es);
-    put_prop(es, es.global, atom(es, "__ks"), v_obj(o), PF_HIDDEN);
+    es.web_methods = o;
     web_fn(es, o, "proto", 1400);
     web_fn(es, o, "create", 1401);
     web_fn(es, o, "kind", 1402);
@@ -376,6 +384,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "utf8", 1462);
     web_fn(es, o, "unutf8", 1463);
     native_bytes_install(es, o);
+    page_natives(es, o);
+    install_web(es, es.global);
 }
 
 // String argument as an id (already a string in every prelude call).
@@ -484,11 +494,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.objs[eval_fn].pv.r = r * 2;
     put_prop(es, g, atom(es, "eval"), v_obj(eval_fn), PF_HIDDEN);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
-    let held = es.global;
-    es.global = g;
-    web_init(es);
-    page_natives(es);
-    es.global = held;
+    install_web(es, g);
     // Instantiate fresh closures and globals over the shared prelude.
     let f = closure_in_world(es, es.prelude, -1, r * 2);
     let prior = es.loading_prelude;

@@ -2191,7 +2191,31 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
-T.detachedFrames = async ({page}) => {
+T.frameConstructors = async ({page}) => {
+  await page.goto(base + '/');
+  const results = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    const loaded = new Promise(resolve => { frame.onload = resolve; });
+    frame.srcdoc = '<title>Child</title>';
+    document.body.append(frame);
+    await loaded;
+    const wasm = frame.contentWindow.WebAssembly;
+    // A subclass, an ordinary call and a constructor call all need the
+    // child's own prototype even when the frame has since been removed.
+    frame.remove();
+    return ['CompileError','LinkError','RuntimeError'].map(name => {
+      const C = wasm[name];
+      class Derived extends C {}
+      const a = C('bad'), b = new C('wrong'), c = new Derived('child');
+      return [C.name, C.length, C !== WebAssembly[name], C.prototype !== WebAssembly[name].prototype,
+        a.name, a.message, Object.getPrototypeOf(a) === C.prototype,
+        b instanceof C, b.message, c instanceof Derived, c instanceof C, c.message];
+    });
+  });
+  assert.deepEqual(results, ['CompileError','LinkError','RuntimeError'].map(name =>
+    [name,1,true,true,name,'bad',true,true,'wrong',true,true,'child']));
+};
+T.detachedFrames = async ({page,context}) => {
   await page.goto(base + '/');
   await page.evaluate(async () => {
     const load = title => new Promise(resolve => {
@@ -2211,13 +2235,27 @@ T.detachedFrames = async ({page}) => {
     window.bound = second.contentWindow.sample.bind(window);
     for (const f of [first,second,third]) f.remove();
   });
-  // Each command gives the engine a collection point between batches.
-  for (let i=0;i<4;i++) await page.evaluate(() => Promise.all(Array.from({length:3},() => new Promise(resolve => {
-    const frame = document.createElement('iframe');
-    frame.onload = () => { frame.remove(); resolve(); };
-    frame.srcdoc = '<title>other</title>';
-    document.body.append(frame);
-  }))));
+  // Keep the first group alive while repeatedly collecting unrelated
+  // child documents. Include the native methods and JS prelude in the cost.
+  const c = real ? null : await context.newCDPSession(page);
+  const targetId = c && (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const samples = [];
+  for (let i=0;i<12;i++) {
+    await page.evaluate(() => Promise.all(Array.from({length:3}, () => new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.onload = () => { frame.remove(); resolve(); };
+      frame.srcdoc = '<title>other</title>';
+      document.body.append(frame);
+    }))));
+    if (c && (i === 1 || i === 11)) {
+      await c.send('Kitesurf.boaForceCollect', {targetId});
+      samples.push((await c.send('Kitesurf.getMemoryStats', {targetId})).usedSize);
+    }
+  }
+  if (c) {
+    await c.detach();
+    assert(samples[1] - samples[0] < 1024*1024, 'heap after 6 and 36 removals ' + samples);
+  }
   assert.deepEqual(await page.evaluate(() => {
     const [node,fn,win] = window.held;
     const result = [node.textContent,node.ownerDocument.title,fn(),win.document.title,

@@ -577,6 +577,7 @@ root struct Es {
     out_slot: i64 = 0,        // the place that the last line of output was about
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
+    web_methods: i64 = -1,    // private stateless bindings shared by all page realms
     basics: i64 = -1,         // the globals of the language, as they were at first
     // Bound once by the trusted prelude before the first page command.
     dom_watch: i64 = -1, dom_document: i64 = -1,
@@ -1211,6 +1212,7 @@ fn fresh_text_result(es: Es&, id: i64) -> Val {
 }
 // Reuse a dead slot before publishing a freshly created JS string.
 fn manage_result(es: Es&, id: i64) -> i64 {
+    if es.strs[id].atom == id { return id; }
     var slot = id;
     if id == es.strs.len - 1 && es.gc_text_free.len > 0 {
         slot = es.gc_text_free[es.gc_text_free.len - 1];
@@ -1279,9 +1281,16 @@ fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
             return old;
         }
     }
+    // The prelude builds identical names for every child document.
+    // Use the canonical lookup even when a short-cache entry collided.
+    if es.loading_prelude {
+        let shared = existing_atom(es, text, hash);
+        if shared >= 0 { es.recent_text[slot] = shared; return shared; }
+    }
     let id = es.strs.len;
     es.recent_text[slot] = id;
     es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
+    if es.loading_prelude { return intern(es, id); }
     return id;
 }
 fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
@@ -1504,8 +1513,7 @@ fn atom(es: Es&, b: const u8[:]) -> i64 {
     }
     return intern(es, str_new(es, b));
 }
-fn atom_units(es: Es&, u: const u16[:]) -> i64 {
-    let h = str_hash_units(u);
+fn existing_atom(es: const Es&, u: const u16[:], h: u64) -> i64 {
     let found = es.atoms.get(h);
     if found {
         var cur: i64 = found;
@@ -1517,6 +1525,11 @@ fn atom_units(es: Es&, u: const u16[:]) -> i64 {
             cur = es.strs[cur].chain;
         }
     }
+    return -1;
+}
+fn atom_units(es: Es&, u: const u16[:]) -> i64 {
+    let id = existing_atom(es, u, str_hash_units(u));
+    if id >= 0 { return id; }
     return intern(es, str_new_units(es, u));
 }
 
