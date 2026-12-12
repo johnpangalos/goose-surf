@@ -292,8 +292,14 @@ struct Hs {
 
 struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
-// One document of a process, with its own global object.
+struct PngBand { at: i64, end: i64, sum: i64 }
+struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
+struct FrameLayer {
+    node: i64 = -1, key: f64[15] = [0.0;15],
+    ink: InkRect = InkRect {}, item: i64 = -1,
+}
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
+// One document of a process, with its own global object.
 struct Realm {
     damage_mark: i64 = 0,
     layout_off: bool = false,
@@ -934,6 +940,10 @@ root struct Es {
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
     fill_inner: i64[4] = [0; 4],
+    frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
+    frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
+    frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
+    png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_patches: u8[>..] = [],
     fill_mask: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,

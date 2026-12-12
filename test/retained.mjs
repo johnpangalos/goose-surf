@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 
 // A baseline engine must load the web bindings from its own revision.
 const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
@@ -163,3 +164,66 @@ for(const css of ['', 'main[style*="380"] b{font-size:24px;color:blue}', '.plain
   if(process.env.BASE_ENGINE) assert.deepEqual(result,resize(process.env.BASE_ENGINE,false,css));
 }
 console.log('30 resized frames and element rectangles match fresh layout');
+
+// Some transformed layers stand still while others move across them.
+// The forced variant invalidates the whole scene without changing it.
+function partial(engine, fresh, scale) {
+  const commands = [{t:'commit',url:'https://fixture.invalid/',metrics:{width:536,height:418,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body{margin:0;height:850px;background:#ffe}
+      div{position:absolute;background:teal;border-radius:20%;width:112px;height:68px}
+      div:nth-child(even){background:orange}span{font:18px Arial;color:white}
+    </style><body><script>
+      window.moves=Array.from({length:12},(_,i)=>{
+        const el=document.body.appendChild(document.createElement('div'));
+        el.style.top=12+98*Math.floor(i/3)+'px';
+        el.style.left=65+106*(i%3)+'px';
+        if(i!==5) el.innerHTML='<span>frame '+i+'</span>';
+        const a=el.animate({transform:['translate(0px,0px) rotate(0deg)','translate(30px,40px) rotate(180deg)'],
+          opacity:[.3,1]},2000);
+        a.pause();a.currentTime=i*81;return a;
+      });
+    </script>`}];
+  const steps=[
+    '', 'moves[0].currentTime=420', 'moves[0].currentTime=1320', '',
+    'moves[4].currentTime=1410', 'moves[5].currentTime=800', 'moves[11].currentTime=1530',
+    'moves[1].effect.target.textContent="replacement"', 'moves[0].currentTime=810',
+    'scrollTo(0,81)', 'moves[4].currentTime=615', 'scrollTo(0,0)',
+    'moves[2].effect.target.style.clipPath="inset(5px)"', 'moves[2].currentTime=1700',
+    'moves[2].effect.target.style.clipPath=""', 'moves[2].currentTime=1200',
+    'const canvas=document.createElement("canvas");canvas.toDataURL()', 'moves[0].currentTime=400',
+    'moves[0].currentTime=20', 'moves[0].currentTime=420',
+    'moves[0].currentTime=870;moves[11].currentTime=1910',
+    'moves[1].currentTime=1480;moves[2].currentTime=760;moves[0].currentTime=660',
+    'moves[2].currentTime=1210;moves[4].currentTime=1210;moves[6].currentTime=1210',
+    'moves.forEach((v,i)=>v.currentTime=1480-i*112)'
+  ];
+  for (const [i,change] of steps.entries()) {
+    commands.push({t:'cdp',id:i*2+1,method:'Runtime.evaluate',params:{expression:
+      '(()=>{'+change+';'+(fresh?'document.documentElement.toggleAttribute("data-force");':'')+'})()'}});
+    const clip=i===17 || i===18 ? {x:9,y:11,width:488,height:390,scale:.9}:undefined;
+    commands.push({t:'cdp',id:i*2+2,method:'Page.captureScreenshot',params:{format:'png',clip}});
+  }
+  const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+    timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
+  const images=[];
+  for(const line of lines){
+    assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
+    if(!line.result?.data)continue;
+    const png=Buffer.from(line.result.data,'base64');
+    assert.equal(png.toString('ascii',37,41),'IDAT');
+    const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+    assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));
+    images.push(createHash('sha256').update(rgb).digest('hex'));
+  }
+  assert.equal(images.length,steps.length);
+  assert.equal(images[2],images[3]);
+  assert.ok(new Set(images).size>=15);
+  return images;
+}
+for(const scale of [1,1.25,2]){
+  const live=partial('out/ks-engine',false,scale);
+  assert.deepEqual(live,partial('out/ks-engine',true,scale));
+  if(process.env.BASE_ENGINE) assert.deepEqual(live,partial(process.env.BASE_ENGINE,false,scale));
+}
+console.log('72 frames match full redraws through overlaps, scrolling, clips and device scales');

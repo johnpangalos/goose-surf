@@ -14,11 +14,11 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 97 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 98 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 151 have handlers, 11 are acknowledged without the requested behavior and 35 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 154 have handlers, 11 are acknowledged without the requested behavior and 32 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
@@ -879,14 +879,16 @@ See the [image](docs/benchmarks.md#resource-lifetimes) and
    85.50 MiB in use. The estimated heap grew by about 96 bytes per
    removal after warmup. Longer runs with distinct pages can determine
    whether any pools still grow in proportion to page activity.
-3. **Rendering and timing.** Mixed corners remain slower. A focused timing
-   trace of mask generation, blending and PNG encoding would cost less
-   than another cache experiment and could isolate the remaining delay.
-   Tracking changes across the entire display list could skip more work
-   on mostly static pages. It would also require invalidation and overlap
-   tests for masks, nested effects, scrolling and mutable canvases.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 151
-   handlers, 11 acknowledgments and 35 missing commands, including 13
+3. **Rendering and timing.** Flat animated layers on a solid canvas can
+   reuse untouched pixels and compressed PNG bands. The [192-frame
+   comparison](test/retained.mjs) includes separate changes in opposite
+   corners, overlap, scrolling and clips. In a separate timing trace,
+   projecting mixed corners used 5.48 ms of 12.69 ms of CPU per frame.
+   Mask generation took 0.05 ms. The next gains depend on reducing
+   projection cost and extending reuse to more display lists. Nested
+   effects and mutable canvases still require full repaints.
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 154
+   handlers, 11 acknowledgments and 32 missing commands, including 10
    Kitesurf extensions. The page now reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf

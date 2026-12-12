@@ -800,6 +800,8 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     }
     if id == 1537 { // encodeImage(bitmap, 0 PNG | 1 JPEG | 2 WebP, quality): the file's bytes
         let m = es.imgs[a0.n as! i64];
+        es.frame_ready = false;
+        es.frame_partial = false;
         es.fb.clear(); es.fa.clear();
         es.pw = m.w; es.ph = m.h;
         for i in m.w * m.h {

@@ -40,6 +40,8 @@ class Context {
 
 export class Browser {
   layoutMode = 'full';
+  renderer = {enabled:true, active:false, framesRendered:0, partialFramesRendered:0,
+    relaunchCount:0, rendererWasmBytes:null, rendererWasmDeltaBytes:null, initialRes:null, partialRaster:true};
   #pages = new Map();
   #connectionId = newId();
   #contexts = new Map();
@@ -307,12 +309,42 @@ export class Browser {
     for (const q of this.#pages.values()) byTarget[q.id] = await ask(q.main);
     return {byTarget};
   }
+  rendered(partial, size) {
+    const r = this.renderer;
+    if (!r.active) {
+      if (r.framesRendered) r.relaunchCount++;
+      r.initialRes = size;
+      r.active = true;
+    }
+    r.framesRendered++;
+    if (partial) r.partialFramesRendered++;
+  }
+
+  async #disposeRenderer() {
+    const disposed = this.renderer.active;
+    if (disposed) {
+      const tasks = [];
+      for (const q of this.#pages.values()) {
+        for (const f of q.main.tree()) if (f.engine && f.base) tasks.push(f.call('Kitesurf.disposeRenderer', {}));
+      }
+      await Promise.all(tasks);
+      this.renderer.active = false;
+      this.renderer.initialRes = null;
+    }
+    return {disposed};
+  }
+
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.getRendererInfo': return {...this.renderer};
+      case 'Kitesurf.setPartialRaster':
+        this.renderer.partialRaster = p.enabled !== false;
+        return {enabled:this.renderer.partialRaster};
+      case 'Kitesurf.disposeRenderer': return this.#disposeRenderer();
       case 'Kitesurf.setLayoutMode': case 'Kitesurf.getLayoutMode': return this.#layout(method, p);
       case 'Kitesurf.getSessionInfo':
         return {sessionId:this.#connectionId, entrypoint:'cdp', connectionMode:'browser',

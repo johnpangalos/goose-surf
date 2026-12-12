@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|resize|motion|paint|mixed|cards|sparse|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -169,7 +169,7 @@ async function measurePaint(page) {
         el.style.width = 80 + (i % 6) * 3 + 'px';
         el.style.borderRadius = 6 + (i % 6) * 7 + '%';
       }
-      if (scene === 'cards' || scene === 'sparse') el.innerHTML = '<span style="font:14px Arial;color:white">Snapshots</span>';
+      if (scene === 'cards' || scene === 'sparse' || scene === 'separated') el.innerHTML = '<span style="font:14px Arial;color:white">Snapshots</span>';
       document.body.append(el);
       const a = el.animate({
         transform:['translateX(10px) rotate(0deg)', 'translateX(50px) rotate(360deg)'],
@@ -178,10 +178,11 @@ async function measurePaint(page) {
       a.pause();
       return a;
     });
-    if (scene === 'sparse') {
-      // Keep 46 transformed cards visible. Seek only the other two.
-      for (const a of window.anims.slice(2)) a.currentTime = 340;
-      window.anims.length = 2;
+    if (scene === 'sparse' || scene === 'separated') {
+      // Keep 46 cards fixed. Move two neighbours or two opposite corners.
+      const second = scene === 'sparse' ? 1 : window.anims.length - 1;
+      for (let i=1; i<window.anims.length; i++) if (i !== second) window.anims[i].currentTime = 340;
+      window.anims = [window.anims[0], window.anims[second]];
     }
   }, workload);
   const times = [], seeks = [], screenshots = [];
@@ -264,7 +265,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, static:measureRows, script:measureRows, resize:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);

@@ -1495,6 +1495,63 @@ T.userControl = async ({page,context}) => {
   assert.equal(await page.frames()[1].locator('input').inputValue(), 'nested');
 };
 
+T.renderer = async ({page,context}) => {
+  if (real) return;
+  await page.setViewportSize({width:640,height:480});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;background:#f8e}div{position:absolute;background:teal;border-radius:20%;
+    width:120px;height:76px;font:18px Arial;color:white}#a{top:22px}#b{top:300px}
+    </style><div id=a>North</div><div id=b>South</div>
+    <script>
+      window.moves=Array.from(document.querySelectorAll('div'),el=>{
+        const anim=el.animate({transform:['translateX(10px) rotate(0deg)','translateX(220px) rotate(120deg)'],opacity:[.5,1]},2000);
+        anim.pause();anim.currentTime=340;return anim;
+      });
+    </script>`);
+  const c = await context.newCDPSession(page);
+  const info = () => c.send('Kitesurf.getRendererInfo');
+  const capture = () => c.send('Page.captureScreenshot',{format:'png'});
+  const toggle = enabled => c.send('Kitesurf.setPartialRaster',{enabled});
+  const drop = () => c.send('Kitesurf.disposeRenderer');
+  try {
+    await drop();
+    const before = await info();
+    assert.equal(before.active,false);
+    assert.equal(before.partialRaster,true);
+    const first = await capture();
+    assert.deepEqual(Object.keys(first), ['data']);
+    await page.evaluate(() => {moves[0].currentTime=680;moves[1].currentTime=1260;});
+    const second = await capture();
+    assert.notEqual(first.data,second.data);
+    const partial = await info();
+    assert.ok(partial.active && partial.enabled);
+    assert.equal(partial.initialRes,'640x480');
+    assert.equal(partial.framesRendered,before.framesRendered+2);
+    assert.equal(partial.partialFramesRendered,before.partialFramesRendered+1);
+    assert.deepEqual(await toggle(false),{enabled:false});
+    assert.equal((await info()).partialRaster,false);
+    assert.deepEqual(await capture(),second);
+    assert.equal((await info()).partialFramesRendered,partial.partialFramesRendered);
+    assert.deepEqual(await toggle(true),{enabled:true});
+    assert.deepEqual(await drop(),{disposed:true});
+    assert.equal((await info()).active,false);
+    assert.deepEqual(await capture(),second);
+    const again = await info();
+    assert.equal(again.relaunchCount,partial.relaunchCount+1);
+    assert.equal(again.framesRendered,partial.framesRendered+2);
+    assert.equal(again.rendererWasmBytes,null);
+    await page.evaluate(() => {document.querySelector('#b').style.filter='blur(2px)'});
+    const complex = await capture();
+    assert.notEqual(complex.data,second.data);
+    await page.evaluate(() => {moves[0].currentTime=1280;});
+    await capture();
+    assert.equal((await info()).partialFramesRendered,partial.partialFramesRendered);
+  } finally {
+    await toggle(true);
+    await c.detach();
+  }
+};
+
 T.paintDamage = async ({page,context}) => {
   if (real) return;
   await page.setContent(`<!doctype html><style>.on { background:red }div {width:140px;height:24px}</style>

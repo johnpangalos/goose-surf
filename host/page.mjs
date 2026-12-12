@@ -333,7 +333,7 @@ export class Page {
       try {
         await this.#drawFrames(c);
         await c.imagesLoaded();
-        const { data } = await c.call('Page.captureScreenshot', { format: 'png' });
+        const { data } = await c.call('Page.captureScreenshot', { format: 'png', skipPartial:!this.browser.renderer.partialRaster });
         await frame.hook('frameImage', { key: c.key, data });
       } catch {}
     }));
@@ -342,7 +342,10 @@ export class Page {
   async #capture(options) {
     await this.#drawFrames(this.main);
     await this.main.imagesLoaded();
-    return this.main.call('Page.captureScreenshot', options);
+    const result = await this.main.call('Page.captureScreenshot',
+      {...options, reportRaster:true, skipPartial:!this.browser.renderer.partialRaster});
+    this.browser.rendered(result.raster?.partial, result.raster?.size);
+    return result;
   }
 
   #tools = new Map();

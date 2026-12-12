@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 151 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 154 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 35 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 32 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode | — | disposeRenderer, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setPartialRaster | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setStorageState, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -266,6 +266,26 @@ form state and image pixels. It samples completed layouts, captures
 and reads. Changes reversed between samples can go unseen. A reported
 element may be covered by another element. Use the screenshot for
 pixel comparisons. The diagnostic runs independently of paint reuse.
+
+## Renderer controls
+
+`Kitesurf.getRendererInfo` reports the number of completed page captures,
+including screencast frames, across the connection. Child images used for
+compositing do not count as separate captures. The first capture sets
+`active` and `initialRes` (in device pixels). The native renderer has no
+Wasm heap, so `rendererWasmBytes` and `rendererWasmDeltaBytes` are null.
+
+`partialFramesRendered` counts frames that reused the previous RGB buffer.
+For eligible PNG captures with a solid background and flat animated layers,
+the engine clears the rectangles touched by the old and new ink and
+repaints intersecting layers in order. Other captures use a full repaint. Pass
+`{enabled: false}` to `Kitesurf.setPartialRaster` to force full repaints.
+Both paths may reuse cached shapes and source layers.
+
+`Kitesurf.disposeRenderer` discards cached raster data and requests memory
+trimming. It returns `{disposed: false}` if the renderer was already idle.
+Counters persist. The next capture increments `relaunchCount`. The native
+renderer runs in the page process, which stays open.
 
 ## Local page commands
 

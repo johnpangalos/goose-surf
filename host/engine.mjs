@@ -153,12 +153,22 @@ export class Engine {
       if (m.idle >= 0 && this.#owed <= 0) this.#timer = setTimeout(() => this.#send({ t: 'tick' }), Math.min(Math.max(m.idle, 1), 2 ** 31 - 1));
       return;
     }
+    // Associate the small raster report with its request. The native driver
+    // can still forward a large image without reading its base64 into JS.
+    if (m.raster !== undefined) {
+      const p = this.#pending.get(m.raster);
+      if (p) p.raster = m;
+      return;
+    }
     if (m.id !== undefined) {
       const p = this.#pending.get(m.id);
       if (!p) return;
       this.#pending.delete(m.id);
       if (m.error) p.reject(Object.assign(new Error(m.error.message), { code: m.error.code }));
-      else p.resolve(m.result);
+      else {
+        if (p.raster) Object.defineProperty(m.result, 'raster', {value:p.raster});
+        p.resolve(m.result);
+      }
       return;
     }
     if (m.realm !== undefined) { this.#about = m.realm; return; }

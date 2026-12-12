@@ -23,6 +23,7 @@ node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
 node tools/bench-browser.mjs goose cards
 node tools/bench-browser.mjs goose sparse
+node tools/bench-browser.mjs goose separated
 node tools/bench-browser.mjs goose resources
 node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
@@ -76,7 +77,10 @@ for the seek and screenshot calls. Both workloads run headlessly. They measure c
 The `mixed` variant keeps the same timing and box count, alternating
 six widths and corner radii. The `cards` variant adds white 14 px Arial
 text to every box. The `sparse` scene uses the same text cards, freezes 46
-at 340 ms and seeks the first two. To reproduce the [incremental rendering
+at 340 ms and seeks the first two. The `separated` scene moves the first
+and last cards, covering opposite corners of the viewport. The two
+cases exercise the cost of repainting between unrelated changes.
+To reproduce the [incremental rendering
 measurements](incremental-rendering.json), use `RUNS=9 CPU_TIME=1` with
 `paired` or `RUNS=8 CPU_TIME=1` with `compare` and all four browsers.
 The runs rotate the starting browser on every iteration. For the earlier

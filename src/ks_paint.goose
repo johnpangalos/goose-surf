@@ -2047,8 +2047,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     es.tforms[ti].parent = -1;
     let o = tf_bounds(es, ti, x0, y0, x1 - x0, y1 - y0);
     es.tforms[ti].parent = t.parent;
-    let ox0 = max(kx0, floor(dev_x(es, o.x)) as! i64); let oy0 = max(ky0, floor(dev_y(es, o.y)) as! i64);
-    let ox1 = min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64); let oy1 = min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64);
+    var ox0 = max(kx0, floor(dev_x(es, o.x)) as! i64); var oy0 = max(ky0, floor(dev_y(es, o.y)) as! i64);
+    var ox1 = min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64); var oy1 = min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64);
+    if es.frame_partial && !es.in_layer {
+        let clip = es.frame_clip;
+        ox0 = max(ox0, clip.x); ox1 = min(ox1, clip.end);
+        oy0 = max(oy0, clip.y); oy1 = min(oy1, clip.bottom);
+        if ox1 <= ox0 || oy1 <= oy0 { return; }
+    }
     if solid >= 0 {
         // Match the intermediate alpha rounding of a composited group.
         var alpha: f64[256] = [0.0; 256];
@@ -2125,7 +2131,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let direct = !es.in_layer && !es.cm_on;
     var patch: i64 = -1;
     if retained >= 0 {
-        if direct {
+        if direct && !es.frame_partial {
             let hit, write = reuse_projection(es, retained, t, opacity, ox0, oy0, ox1-ox0, oy1-oy0);
             if hit { return; }
             patch = write;
@@ -2224,6 +2230,154 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         es.raster_layers[retained].ready = true;
     }
 }
+fn release_raster(es: Es&) {
+    es.frame_ready = false;
+    es.frame_partial = false;
+    es.frame_layers.clear(); es.frame_damage.clear();
+    es.fb.clear(); es.fa.clear(); es.lay.clear(); es.la.clear();
+    es.capture_peak = 0;
+    es.png_bands.clear(); es.png_saved.clear();
+    es.zin.clear(); es.zout.clear(); es.zhash.clear();
+    es.fill_cache.clear(); es.fill_mask.clear();
+    es.raster_ver = -1;
+    es.raster_layers.clear(); es.raster_rgba.clear(); es.raster_patches.clear();
+    es.dl.clear(); es.dl_ver = -1;
+    let _trimmed = trim_memory();
+}
+
+// A partial capture retains only the original RGB buffer. Recompute the
+// union of old and new ink, then replay intersecting groups in order.
+// Restrict this path to a solid canvas and flat animated layers.
+fn plain_canvas(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    let st = q.st;
+    if q.kind != BX_BLOCK || q.anon || q.node < 0 || q.marker >= 0 || q.cr_n > 0 || q.sl_n > 0 ||
+        q.bt != 0.0 || q.bl != 0.0 || q.br != 0.0 || q.bb != 0.0 ||
+        (es.nodes[q.node].name != A_HTML && es.nodes[q.node].name != A_BODY) ||
+        s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
+        sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR || sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR { return false; }
+    return b == es.canvas_box || (s_color(es, st, X_BACKGROUND_COLOR) & 255) == 0;
+}
+
+fn ink_overlap(a: InkRect, b: InkRect) -> bool {
+    return a.x < b.end && b.x < a.end && a.y < b.bottom && b.y < a.bottom;
+}
+// Join overlapping rectangles, including any newly covered in the process.
+// The list is bounded by the number of layers. For dense motion fall back
+// to one full paint instead of repeatedly visiting the display list.
+fn frame_invalidate(es: Es&, box: InkRect) {
+    if box.x >= box.end || box.y >= box.bottom || es.frame_damage.len > 16 { return; }
+    var r = box;
+    var i: i64 = 0;
+    while i < es.frame_damage.len {
+        let q = es.frame_damage[i];
+        if !ink_overlap(q, r) { i += 1; continue; }
+        r.x = min(q.x, r.x); r.y = min(q.y, r.y);
+        r.end = max(q.end, r.end); r.bottom = max(q.bottom, r.bottom);
+        es.frame_damage[i] = es.frame_damage[es.frame_damage.len - 1];
+        es.frame_damage.resize(es.frame_damage.len - 1);
+        i = 0;
+    }
+    es.frame_damage.push(r);
+}
+fn rows_changed(es: Es&, start: i64, end: i64) -> bool {
+    for k in es.frame_damage.len {
+        let r = es.frame_damage[k];
+        if start < r.bottom && end > r.y { return true; }
+    }
+    return false;
+}
+fn capture_regions(es: Es&, bg: i64) -> bool {
+    es.frame_partial = false;
+    if !es.frame_allow || es.dl.len < 2 || es.dl.len > 4096 || es.print || es.any_blend ||
+        es.pw * es.ph > 1398101 || es.sel_lo.len > 0 { return false; }
+    let key: f64[6] = [es.p_x, es.p_y, es.p_s, es.pw as f64, es.ph as f64, bg as f64];
+    var same = es.frame_ready && es.raster_ver == es.dom_ver && es.frame_key == key && es.fb.len == es.pw * es.ph * 3;
+    es.frame_key = key;
+    es.frame_damage.clear();
+    var i: i64 = 0;
+    var count: i64 = 0;
+    while i < es.dl.len {
+        let d = es.dl[i];
+        if d.k == 1 && plain_canvas(es, d.box) { i += 1; continue; }
+        if d.k != 3 || count >= 128 { return false; }
+        let b = d.box;
+        let q = es.boxes[b];
+        if q.tf < 0 || q.st < 0 || other_effects(es, q.st) { return false; }
+        let t = es.tforms[q.tf];
+        if t.parent >= 0 || t.g != 0.0 || t.h != 0.0 || t.w != 1.0 || t.clip > 0 ||
+            (t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d) { return false; }
+        var lo = i + 1;
+        if lo < d.f && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == d.f { lo += 1; }
+        if !raster_candidate(es, b, lo, d.f) { return false; }
+        let opacity = s_num(es, q.st, X_OPACITY, 1.0);
+        let x, y, x1, y1 = items_bounds(es, i + 1, d.f, q.tf);
+        if x1 <= x || y1 <= y { return false; }
+        let sig: f64[15] = [t.a,t.b,t.c,t.d,t.e,t.f,opacity,q.ax,q.ay,q.w,q.h,x,y,x1,y1];
+        if count == es.frame_layers.len {
+            same = false;
+            es.frame_layers.push(FrameLayer {});
+        }
+        let old = es.frame_layers[count];
+        if !same || old.node != q.node || old.key != sig {
+            let r = tf_bounds(es, q.tf, floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
+            let ink = InkRect {
+                x: max(0, (floor(dev_x(es, r.x)) as! i64) - 1),
+                y: max(0, (floor(dev_y(es, r.y)) as! i64) - 1),
+                end: min(es.pw, (ceil_f(dev_x(es, r.x + r.w)) as! i64) + 1),
+                bottom: min(es.ph, (ceil_f(dev_y(es, r.y + r.h)) as! i64) + 1),
+            };
+            if same { frame_invalidate(es, old.ink); frame_invalidate(es, ink); }
+            es.frame_layers[count] = FrameLayer { node: q.node, key: sig, ink: ink };
+        }
+        es.frame_layers[count].item = i;
+        count += 1;
+        i = d.f;
+    }
+    if count == 0 { return false; }
+    if es.frame_layers.len != count { same = false; es.frame_layers.resize(count); }
+    if same && es.frame_damage.len <= 16 {
+        var area: i64 = 0;
+        for k in es.frame_damage.len {
+            let r = es.frame_damage[k];
+            area += (r.end - r.x) * (r.bottom - r.y);
+        }
+        es.frame_partial = area < es.ph * es.pw * 3 / 4;
+    }
+    if es.raster_ver != es.dom_ver {
+        es.raster_layers.clear();
+        es.raster_rgba.clear();
+        es.raster_patches.clear();
+        es.raster_ver = es.dom_ver;
+    }
+    return true;
+}
+
+fn paint_regions(es: Es&, r: u8, g: u8, b: u8) {
+    for i in es.frame_damage.len {
+        let rect = es.frame_damage[i];
+        let at = (rect.y * es.pw + rect.x) * 3;
+        let size = (rect.end - rect.x) * 3;
+        es.fb[at] = r; es.fb[at + 1] = g; es.fb[at + 2] = b;
+        var filled: i64 = 3;
+        while filled < size {
+            let len = min(filled, size - filled);
+            es.fb[at + filled..at + filled + len].copy_from(es.fb[at..at + len]);
+            filled += len;
+        }
+        for y in rect.y+1..rect.bottom {
+            let row = (y * es.pw + rect.x) * 3;
+            es.fb[row..row+size].copy_from(es.fb[at..at+size]);
+        }
+        es.frame_clip = rect;
+        for k in es.frame_layers.len {
+            let f = es.frame_layers[k];
+            if !ink_overlap(f.ink, rect) { continue; }
+            let d = es.dl[f.item];
+            paint_group(es, d.box, f.item + 1, d.f);
+        }
+    }
+}
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);
     es.p_x = x;
@@ -2231,7 +2385,6 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.p_s = scale;
     es.pw = w;
     es.ph = h;
-    es.fb.clear();
     var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
     let under = es.under as f64;
     es.canvas_box = -1;
@@ -2255,6 +2408,10 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let r = ((bg >> 24) & 255) as! u8;
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
+    es.frame_ready = capture_regions(es, bg);
+    es.cm_for = -1;
+    if es.frame_partial { paint_regions(es, r, g, b); return; }
+    es.fb.clear();
     if g == r && b == r { es.fb.resize(w * h * 3, r); }
     else {
         var stripe: u8[768] = [0; 768];
@@ -2490,9 +2647,73 @@ fn png_chunk(out_: u8[>..]&, tag: const u8[:], body: const u8[:]) {
     let c = crc_of(out_[at..]);
     for i in 4 { out_.push(((c >> (24 - i * 8)) & 255) as! u8); }
 }
+// Independently encoded bands allow replay even when an earlier band
+// changes length. Absolute hash offsets limit each dictionary to its band.
+// End nonfinal blocks with an empty stored block for byte alignment.
+fn png_bands(es: Es&) {
+    let stride = 3 * es.pw;
+    let rows = max(1, min(48, 196608 / (stride + 1)));
+    let count = (es.ph + rows - 1) / rows;
+    let keep = es.frame_ready;
+    let prev = keep && es.frame_partial && es.png_bands.len == count;
+    if !prev {
+        es.png_bands.clear();
+        es.png_saved.clear();
+    }
+    zlib_start(es);
+    var sum: i64 = 1;
+    var base: i64 = 0;
+    for i in count {
+        let start = i * rows;
+        let end = min(start + rows, es.ph);
+        let n = (end - start) * (stride + 1);
+        let at = es.zout.len;
+        var local: i64 = 1;
+        if prev && !rows_changed(es, start, end) {
+            let item = es.png_bands[i];
+            local = item.sum;
+            es.zout.append(es.png_saved[item.at..item.end]);
+        } else {
+            es.zin.clear();
+            for y in start..end {
+                es.zin.push(0);
+                es.zin.append(es.fb[y*stride..(y+1)*stride]);
+            }
+            local = adler32(es.zin[..]);
+            var b = Bits {};
+            put_bits(es, b, if end == es.ph { 3 } else { 2 }, 3);
+            let _end = fixed_span(es, b, base, 0, n, n);
+            put_lit(es, b, 256);
+            if end != es.ph { put_bits(es, b, 0, 3); }
+            if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
+            if end != es.ph { put_bits(es, b, 0xFFFF0000, 32); }
+        }
+        // Combine Adler-32 sums, accounting for the initial 1 in each
+        // band and the length over which the preceding sum contributes.
+        let s1 = ((sum & 65535) + (local & 65535) + 65520) % 65521;
+        let s2 = ((sum >> 16) + (local >> 16) + n * ((sum & 65535) + 65520)) % 65521;
+        sum = (s2 << 16) | s1;
+        if keep {
+            let item = PngBand { at: at, end: es.zout.len, sum: local };
+            if prev { es.png_bands[i] = item; }
+            else { es.png_bands.push(item); }
+        }
+        base += n;
+    }
+    put32(es, sum);
+    if keep {
+        es.png_saved.clear();
+        if es.zout.len <= 524288 { es.png_saved.append(es.zout[..]); }
+        else { es.png_bands.clear(); }
+    }
+}
 // Feed rows to one fixed-code block. Keep a 32 KiB dictionary and
 // enough lookahead for a maximum-length match between batches.
 fn png_deflate(es: Es&) {
+    if es.fa.len == 0 && es.fb.len >= 524288 && es.fb.len <= 4194304 && es.pw <= 8192 {
+        png_bands(es);
+        return;
+    }
     zlib_start(es);
     var b = Bits {};
     put_bits(es, b, 3, 3);
@@ -2589,6 +2810,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let ph = r0(h * s);
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
+    es.frame_allow = !param_true(es, p, "skipPartial") && !es.clear_back && !jpeg && !webp && caret.k != VK_OBJ;
     es.under = 255;
     if es.clear_back && !jpeg {
         // what differs between a black and a white canvas is transparent
@@ -2620,6 +2842,13 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         bytes.append(es.zout[..]);
     }
     else { png_bytes(es, bytes); }
+    // Keep the image response data-only for the native transport.
+    if param_true(es, p, "reportRaster") {
+        out(es, "{\"raster\":"); out_int(es, id);
+        out(es, ",\"partial\":"); out_bool(es, es.frame_partial);
+        out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
+        out(es, "\"}\n");
+    }
     reply_open(es, id);
     out(es, "{\"data\":\"");
     out_base64(es, bytes[..]);
@@ -2636,5 +2865,5 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         let _trimmed = trim_memory();
         es.capture_peak = es.fb.len;
     }
-    es.fb.clear();
+    if !es.frame_ready { es.fb.clear(); }
 }
