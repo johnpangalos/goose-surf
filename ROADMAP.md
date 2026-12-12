@@ -19,7 +19,7 @@ the verified boundary.
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 160 have handlers, 11 are acknowledged without the requested behavior and 26 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
-| Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
+| Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -892,6 +892,21 @@ the painter also skips transparent margins and blends uniform stretches
 of the source image without sampling four texels for each output pixel.
 [Renderer controls](CDP.md#renderer-controls) expose the counters and
 can force a full repaint.
+
+### Shaped corners
+
+The [corner comparison](test-engine-corners.mjs) renders 60 examples of
+borders and shadows, including notches, scoops, bevels and intermediate
+curves. It uses a 960 × 1450 image and counts pixels where at least one
+color channel differs from Chromium 159 by more than 100 levels. The
+count fell from **156,629 to 526**. The images still differ at edges.
+The renderer now projects each endpoint along the corner normal, clips
+overlapping contours and extends shallow concave shadows to the edge.
+
+In the 146-file CSS borders and corner-shape selection, 10 additional
+files passed and every previous pass held. Goose Surf passed 114 of the
+116 files marked passing upstream. The misses were the computed value
+of `border-shape` and a dynamic backdrop-filter case.
 
 ### Large arrays and the console
 

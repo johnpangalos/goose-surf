@@ -510,7 +510,7 @@ struct RasterLayer {
     ink: i64[4] = [0; 4], field: i64[4] = [0; 4],
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
-struct FillMask { key: f64[23], at: i64, inner: i64[4] }
+struct FillMask { key: f64[31], at: i64, inner: i64[4] }
 struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }

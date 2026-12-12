@@ -13,6 +13,9 @@ struct Shape {
     x0: f64, y0: f64, x1: f64, y1: f64, tl: f64 = 0.0, tr: f64 = 0.0, br: f64 = 0.0, bl: f64 = 0.0,
     tlv: f64 = -1.0, trv: f64 = -1.0, brv: f64 = -1.0, blv: f64 = -1.0,
     tlk: f64 = 1.0, trk: f64 = 1.0, brk: f64 = 1.0, blk: f64 = 1.0,
+    // Distance from the clipping edges to each arc's local origin.
+    tl_dx: f64 = 0.0, tl_dy: f64 = 0.0, tr_dx: f64 = 0.0, tr_dy: f64 = 0.0,
+    br_dx: f64 = 0.0, br_dy: f64 = 0.0, bl_dx: f64 = 0.0, bl_dy: f64 = 0.0,
 }
 
 // ------------------------------------------------------------------ glyphs
@@ -356,7 +359,33 @@ fn set_clip(es: Es&, c: i64) {
 }
 // How much of the pixel at (dx, dy) past the middle of a corner with radii rx
 // and ry is inside it.
-fn corner_cov(dx: f64, dy: f64, rx: f64, ry: f64, k: f64) -> f64 {
+fn corner_control(k: f64) -> f64 {
+    let half = m_pow(0.5, 1.0 / m_pow(2.0, abs_f(k)));
+    return (if k > 0.0 { half } else { 1.0-half }) / (sqrt(2.0)-1.0) - 1.0/sqrt(2.0);
+}
+fn corner_cov(dx: f64, dy: f64, w: f64, h: f64, k: f64, ix: f64, iy: f64) -> f64 {
+    // A scoop curves around the original corner. Insetting the box
+    // increases its radius, then clips it against the new edges.
+    var rx = w; var ry = h;
+    if k < 1.0 {
+        rx += ix; ry += iy;
+        // Past the end of the arc, the two edge extensions meet.
+        if rx <= 0.0 || ry <= 0.0 { return if dx > 0.0 && dy > 0.0 { 0.0 } else { 1.0 }; }
+        // A shallow concave spread continues along its tangent from the
+        // arc endpoint to the outside edge. Approximate the aspect ratio
+        // with that of the offset arc.
+        if k < 0.0 && k > -1.0 && (dx > rx || dy > ry) {
+            let c = corner_control(k);
+            var slope = c*rx / ((1.0-c)*ry);
+            var distance = dx + (dy-ry)*slope;
+            if dx > rx {
+                slope = c*ry / ((1.0-c)*rx);
+                distance = dy + (dx-rx)*slope;
+            }
+            return max(0.0, min(1.0, 0.5 - distance/sqrt(1.0+slope*slope)));
+        }
+        if dx <= 0.0 || dy <= 0.0 { return 1.0; }
+    }
     if k == 1.0 {
         if rx == ry { return corner(dx, dy, rx); }
         let u = dx / rx; let v = dy / ry;
@@ -366,6 +395,11 @@ fn corner_cov(dx: f64, dy: f64, rx: f64, ry: f64, k: f64) -> f64 {
         return max(0.0, min(1.0, 0.5 - (u * u + v * v - 1.0) / g));
     }
     if k >= 8.0 { return 1.0; }
+    if k == 0.0 {
+        let span = sqrt(rx * rx + ry * ry);
+        if span <= 0.0 { return 1.0; }
+        return max(0.0, min(1.0, 0.5 + (rx * ry - dx * ry - dy * rx) / span));
+    }
     var u = dx / rx; var v = dy / ry;
     if k <= -8.0 { if u > 0.0 && v > 0.0 { return 0.0; } return 1.0; }
     if k < 0.0 { u = 1.0 - u; v = 1.0 - v; if u <= 0.0 || v <= 0.0 { u = max(u, 0.0); v = max(v, 0.0); } }
@@ -383,27 +417,73 @@ fn corner_cov(dx: f64, dy: f64, rx: f64, ry: f64, k: f64) -> f64 {
 fn is_round(s: const Shape&) -> bool { return s.tl > 0.0 || s.tr > 0.0 || s.br > 0.0 || s.bl > 0.0; }
 // The vertical radius of a corner with this horizontal and vertical one.
 fn down_of(h: f64, v: f64) -> f64 { if v < 0.0 { return h; } return v; }
-// A shape made smaller by what its sides take.
+// Project the endpoints of a corner along its normals. A quarter
+// ellipse has axis-aligned normals, a bevel has a single normal, and
+// a scoop or notch moves in the opposite direction to a round corner.
+// The result is the bounding extent plus the offset of the arc origin.
+fn offset_corner(x: f64, y: f64, k: f64, d: f64, e: f64) -> f64, f64, f64, f64 {
+    if x <= 0.0 || y <= 0.0 { return 0.0, 0.0, 0.0, 0.0; }
+    if k >= 1.0 {
+        if x <= d || y <= e { return 0.0, 0.0, 0.0, 0.0; }
+        return x-d, y-e, 0.0, 0.0;
+    }
+    let dif = max(-y, min(x, d-e));
+    if k <= 0.0 && (dif == x || dif == -y) { return 0.0, 0.0, 0.0, 0.0; }
+    if k <= -1.0 { return x+e-d, y+d-e, d, e; }
+
+    // The diagonal of the unit superellipse fixes the tangent angle
+    // between a scoop and a round corner. Adjust it for unequal insets.
+    let c = if k == 0.0 { 0.5 } else { corner_control(k) };
+    var a = c;
+    if dif != 0.0 {
+        let norm = sqrt(max(0.0, x*x + y*y - dif*dif));
+        let nx = y*norm + x*dif; let ny = x*norm - y*dif;
+        let f = y*ny / (y*ny + x*nx);
+        a = if k < 0.0 { 2.0*c*f } else { 1.0-2.0*(1.0-c)*(1.0-f) };
+    }
+    let b = 2.0*c - a;
+    let ax = (1.0-a)*y; let ay = a*x;
+    let bx = b*y; let by = (1.0-b)*x;
+    let an = sqrt(ax*ax + ay*ay); let bn = sqrt(bx*bx + by*by);
+    var w = x-d + e*ax/an; var h = y-e + d*by/bn;
+    var dx = d*(1.0-bx/bn); var dy = e*(1.0-ay/an);
+    // A convex spread meets the extended sides at a miter. For a bevel
+    // the same line also intersects the inside edges of the border.
+    if k == 0.0 || (e < 0.0 && k > 0.0) { w = x-d + e*ax/(an+ay); dy = 0.0; }
+    if k == 0.0 || (d < 0.0 && k > 0.0) { h = y-e + d*by/(bn+bx); dx = 0.0; }
+    if w <= 0.0 || h <= 0.0 { return 0.0, 0.0, 0.0, 0.0; }
+    return w, h, dx, dy;
+}
 fn shape_inset(s: const Shape&, whole: f64, t: f64, r: f64, b: f64, l: f64) -> Shape {
     let _w = whole;
-    return Shape { x0: s.x0 + l, y0: s.y0 + t, x1: s.x1 - r, y1: s.y1 - b,
-        tl: inset_r(s.tl, down_of(s.tl, s.tlv), l, t), tr: inset_r(s.tr, down_of(s.tr, s.trv), r, t), br: inset_r(s.br, down_of(s.br, s.brv), r, b), bl: inset_r(s.bl, down_of(s.bl, s.blv), l, b),
-        tlv: inset_r(down_of(s.tl, s.tlv), s.tl, t, l), trv: inset_r(down_of(s.tr, s.trv), s.tr, t, r), brv: inset_r(down_of(s.br, s.brv), s.br, b, r), blv: inset_r(down_of(s.bl, s.blv), s.bl, b, l),
-        tlk: s.tlk, trk: s.trk, brk: s.brk, blk: s.blk };
+    var o = s;
+    o.x0 += l; o.y0 += t; o.x1 -= r; o.y1 -= b;
+    if !is_round(s) { return o; }
+    o.tl, o.tlv, o.tl_dx, o.tl_dy = offset_corner(s.tl, down_of(s.tl, s.tlv), s.tlk, l, t);
+    o.tr, o.trv, o.tr_dx, o.tr_dy = offset_corner(s.tr, down_of(s.tr, s.trv), s.trk, r, t);
+    o.br, o.brv, o.br_dx, o.br_dy = offset_corner(s.br, down_of(s.br, s.brv), s.brk, r, b);
+    o.bl, o.blv, o.bl_dx, o.bl_dy = offset_corner(s.bl, down_of(s.bl, s.blv), s.blk, l, b);
+    return o;
 }
-// A radius less an inset; none when either of the corner's is gone.
-fn inset_r(r: f64, o: f64, d: f64, e: f64) -> f64 { if r <= d || o <= e { return 0.0; } return r - d; }
-// A shape made larger all around, as shadows and outlines are.
+fn spread_corner(x: f64, y: f64, k: f64, d: f64, w: f64, h: f64) -> f64, f64, f64, f64 {
+    let cover = 2.0 * min(x / w, y / h);
+    let rx = outset_r(x, cover, d);
+    let ry = outset_r(y, cover, d);
+    if k >= 1.0 { return rx, ry, 0.0, 0.0; }
+    return offset_corner(x, y, k, x-rx, y-ry);
+}
 fn shape_outset(s: const Shape&, d: f64) -> Shape {
     if d == 0.0 { return s; }
-    if d < 0.0 { return shape_inset(s, 0.0, 0.0 - d, 0.0 - d, 0.0 - d, 0.0 - d); }
+    if d < 0.0 { return shape_inset(s, 0.0, -d, -d, -d, -d); }
     let w = s.x1 - s.x0; let h = s.y1 - s.y0;
-    let c0 = 2.0 * min(s.tl / w, down_of(s.tl, s.tlv) / h); let c1 = 2.0 * min(s.tr / w, down_of(s.tr, s.trv) / h);
-    let c2 = 2.0 * min(s.br / w, down_of(s.br, s.brv) / h); let c3 = 2.0 * min(s.bl / w, down_of(s.bl, s.blv) / h);
-    return Shape { x0: s.x0 - d, y0: s.y0 - d, x1: s.x1 + d, y1: s.y1 + d,
-        tl: outset_r(s.tl, c0, d), tr: outset_r(s.tr, c1, d), br: outset_r(s.br, c2, d), bl: outset_r(s.bl, c3, d),
-        tlv: outset_r(down_of(s.tl, s.tlv), c0, d), trv: outset_r(down_of(s.tr, s.trv), c1, d), brv: outset_r(down_of(s.br, s.brv), c2, d), blv: outset_r(down_of(s.bl, s.blv), c3, d),
-        tlk: s.tlk, trk: s.trk, brk: s.brk, blk: s.blk };
+    var o = s;
+    o.x0 -= d; o.y0 -= d; o.x1 += d; o.y1 += d;
+    if !is_round(s) || w <= 0.0 || h <= 0.0 { return o; }
+    o.tl, o.tlv, o.tl_dx, o.tl_dy = spread_corner(s.tl, down_of(s.tl, s.tlv), s.tlk, d, w, h);
+    o.tr, o.trv, o.tr_dx, o.tr_dy = spread_corner(s.tr, down_of(s.tr, s.trv), s.trk, d, w, h);
+    o.br, o.brv, o.br_dx, o.br_dy = spread_corner(s.br, down_of(s.br, s.brv), s.brk, d, w, h);
+    o.bl, o.blv, o.bl_dx, o.bl_dy = spread_corner(s.bl, down_of(s.bl, s.blv), s.blk, d, w, h);
+    return o;
 }
 fn outset_r(r: f64, cover: f64, d: f64) -> f64 {
     if r <= 0.0 { return 0.0; }
@@ -418,10 +498,24 @@ fn corner(dx: f64, dy: f64, r: f64) -> f64 {
 fn shape_cov(s: const Shape&, x: f64, y: f64) -> f64 {
     if x < s.x0 - 0.5 || y < s.y0 - 0.5 || x > s.x1 + 0.5 || y > s.y1 + 0.5 { return 0.0; }
     let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv); let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
-    if s.tl > 0.0 && x < s.x0 + s.tl && y < s.y0 + lv { return corner_cov(s.x0 + s.tl - x, s.y0 + lv - y, s.tl, lv, s.tlk); }
-    if s.tr > 0.0 && x > s.x1 - s.tr && y < s.y0 + rv { return corner_cov(x - s.x1 + s.tr, s.y0 + rv - y, s.tr, rv, s.trk); }
-    if s.br > 0.0 && x > s.x1 - s.br && y > s.y1 - bv { return corner_cov(x - s.x1 + s.br, y - s.y1 + bv, s.br, bv, s.brk); }
-    if s.bl > 0.0 && x < s.x0 + s.bl && y > s.y1 - kv { return corner_cov(s.x0 + s.bl - x, y - s.y1 + kv, s.bl, kv, s.blk); }
+    // Inside a thick border the corner cutouts can overlap. A pixel
+    // must be inside every contour that reaches it.
+    var coverage = 1.0;
+    if s.tl > 0.0 && ((x < s.x0 + s.tl && y < s.y0 + lv) || (s.tl_dx < 0.0 && s.tlk > -1.0)) {
+        coverage = min(coverage, corner_cov(s.x0 + s.tl - x, s.y0 + lv - y, s.tl, lv, s.tlk, s.tl_dx, s.tl_dy));
+    }
+    if s.tr > 0.0 && ((x > s.x1 - s.tr && y < s.y0 + rv) || (s.tr_dx < 0.0 && s.trk > -1.0)) {
+        coverage = min(coverage, corner_cov(x - s.x1 + s.tr, s.y0 + rv - y, s.tr, rv, s.trk, s.tr_dx, s.tr_dy));
+    }
+    if s.br > 0.0 && ((x > s.x1 - s.br && y > s.y1 - bv) || (s.br_dx < 0.0 && s.brk > -1.0)) {
+        coverage = min(coverage, corner_cov(x - s.x1 + s.br, y - s.y1 + bv, s.br, bv, s.brk, s.br_dx, s.br_dy));
+    }
+    if s.bl > 0.0 && ((x < s.x0 + s.bl && y > s.y1 - kv) || (s.bl_dx < 0.0 && s.blk > -1.0)) {
+        coverage = min(coverage, corner_cov(s.x0 + s.bl - x, y - s.y1 + kv, s.bl, kv, s.blk, s.bl_dx, s.bl_dy));
+    }
+    // A subpixel sample just outside an edge can still partly cover
+    // a curved corner. Use hard edges only on the straight sections.
+    if coverage < 1.0 { return coverage; }
     if x < s.x0 || y < s.y0 || x >= s.x1 || y >= s.y1 { return 0.0; }
     return 1.0;
 }
@@ -1868,13 +1962,13 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let s = shape_part(es, b, shape, how);
     let x0 = max(es.cx0, floor(s.x0) as! i64); let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
     let y0 = max(es.cy0, floor(s.y0) as! i64); let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
-    let key: f64[23] = [w as f64, h as f64, x0 as f64, y0 as f64, x1 as f64, y1 as f64,
+    let key: f64[31] = [w as f64, h as f64, x0 as f64, y0 as f64, x1 as f64, y1 as f64,
         s.x0, s.y0, s.x1, s.y1, s.tl, s.tr, s.br, s.bl, s.tlv, s.trv, s.brv, s.blv,
-        s.tlk, s.trk, s.brk, s.blk, (color & 255) as f64];
+        s.tlk, s.trk, s.brk, s.blk, s.tl_dx, s.tl_dy, s.tr_dx, s.tr_dy, s.br_dx, s.br_dy, s.bl_dx, s.bl_dy, (color & 255) as f64];
     for j in es.fill_cache.len {
         let k = es.fill_cache.len - j - 1;
         var hit = true;
-        for i in 23 { if key[i] != es.fill_cache[k].key[i] { hit = false; break; } }
+        for i in key.len { if key[i] != es.fill_cache[k].key[i] { hit = false; break; } }
         if hit {
             es.fill_at = es.fill_cache[k].at;
             es.fill_inner = es.fill_cache[k].inner;
