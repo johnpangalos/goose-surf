@@ -1712,6 +1712,46 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
     }
     return x0, y0, x1, y1;
 }
+// Expand outward from the centre of a mask, intersecting opaque runs.
+// Save the largest rectangle encountered. This only affects how much
+// work we can skip. All samples outside it still use the original mask.
+fn mask_interior(es: Es&, w: i64, h: i64) {
+    var left: i64 = 0;
+    var right = w;
+    var area: i64 = 0;
+    es.fill_inner = [0; 4];
+    for j in h {
+        let y = if j % 2 == 0 { (h - 1 - j) / 2 } else { (h + j) / 2 };
+        let row = (y + 1) * (w + 2) + 1;
+        var l = w / 2;
+        var r = l;
+        while l > left && es.fill_mask[row + l - 1] == 255 { l -= 1; }
+        while r < right && es.fill_mask[row + r] == 255 { r += 1; }
+        left = l; right = r;
+        if r - l < 2 { break; }
+        let size = (r - l - 1) * j;
+        if size > area {
+            area = size;
+            let top = (h - 1) / 2 - j / 2;
+            es.fill_inner = [l, top, r - 1, top + j];
+        }
+    }
+}
+// Map an interval of fully covered source samples to destination columns.
+// Stay inside both ends so boundary pixels use the original projection.
+fn inner_columns(u: f64, step: f64, a: i64, b: i64, lo: i64, hi: i64) -> i64, i64 {
+    let l = (a as f64) + 0.0001; let r = (b as f64) - 0.0001;
+    if step == 0.0 {
+        if u >= l && u <= r { return lo, hi; }
+        return lo, lo;
+    }
+    let p = (l - u) / step; let q = (r - u) / step;
+    let x = max(lo as f64, min(p, q));
+    let end = min(hi as f64, max(p, q));
+    if !(x < end) { return lo, lo; }
+    return (x as! i64) + 1, end as! i64;
+}
+
 // A transformed solid background needs only a coverage mask. Keep one
 // resolved device-space shape (up to 256 KiB) across frames. No node or
 // style identities survive a layout. Colour and opacity are sampled anew.
@@ -1750,6 +1790,7 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
             let cov = if is_round(s) { shape_cov(s, (x as f64) + 0.5, (y as f64) + 0.5) } else { 1.0 };
             es.fill_mask[(y + 1) * (w + 2) + x + 1] = (a * cov * 255.0 + 0.5) as! u8;
         } }
+        mask_interior(es, w, h);
     }
     return color;
 }
@@ -1846,9 +1887,32 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let red = ((solid >> 24) & 255) * weight + 127;
         let green = ((solid >> 16) & 255) * weight + 127;
         let blue = ((solid >> 8) & 255) * weight + 127;
+        let inner = es.fill_inner;
+        let dx0 = 0.5 / ps + pdx - t.e;
+        let du = t.d / ps / det * k; let dv = -t.b / ps / det * k;
+        // Bound cancellation in the inverse for extreme coordinates and
+        // nearly singular transforms. Those use per-pixel mapping throughout.
+        let spans = direct && inner[2] > inner[0] && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
+            max(abs_f(du), abs_f(dv)) * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
         for y in oy0..oy1 {
             let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
-            for x in ox0..ox1 {
+            var first = ox1;
+            var last = ox1;
+            if spans && max(abs_f(t.c), abs_f(t.a)) * abs_f(dy / det * k) < 1.0e8 {
+                let u0 = ((t.d * dx0 - t.c * dy) / det - x0) * k - 0.5;
+                let v0 = ((t.a * dy - t.b * dx0) / det - y0) * k - 0.5;
+                let l, r = inner_columns(u0, du, inner[0], inner[2], ox0, ox1);
+                first, last = inner_columns(v0, dv, inner[1], inner[3], l, r);
+                if first >= last { first = ox1; last = ox1; }
+                for x in first..last {
+                    let pos = es.fb_at + (y * es.pw + x) * 3;
+                    es.fb[pos] = ((red + (es.fb[pos] as i64) * under) / 255) as! u8;
+                    es.fb[pos + 1] = ((green + (es.fb[pos + 1] as i64) * under) / 255) as! u8;
+                    es.fb[pos + 2] = ((blue + (es.fb[pos + 2] as i64) * under) / 255) as! u8;
+                }
+            }
+            for index in ox0..(ox1 - (last - first)) {
+                let x = if index < first { index } else { index + last - first };
                 let dx = ((x as f64) + 0.5) / ps + pdx - t.e;
                 let u = ((t.d * dx - t.c * dy) / det - x0) * k - 0.5;
                 let v = ((t.a * dy - t.b * dx) / det - y0) * k - 0.5;
@@ -1935,9 +1999,12 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let r = ((bg >> 24) & 255) as! u8;
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
-    es.fb.resize(w * h * 3, r);
-    if g != r || b != r {
-        for i in w * h { es.fb[i * 3 + 1] = g; es.fb[i * 3 + 2] = b; }
+    if g == r && b == r { es.fb.resize(w * h * 3, r); }
+    else {
+        var stripe: u8[768] = [0; 768];
+        for i in 256 { stripe[i * 3] = r; stripe[i * 3 + 1] = g; stripe[i * 3 + 2] = b; }
+        for i in (w * h / 256) { es.fb.append(stripe[..]); }
+        es.fb.append(stripe[..(w * h % 256) * 3]);
     }
     es.cm_for = -1;
     if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {

@@ -885,6 +885,7 @@ root struct Es {
     fb_at: i64 = 0,    // start of the active layer in the RGB stack
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
+    fill_inner: i64[4] = [0; 4],
     fill_mask: u8[>..] = [], fill_key: f64[23] = [0.0; 23],
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
     in_layer: bool = false,
