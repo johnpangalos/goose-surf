@@ -1209,7 +1209,7 @@ fn inert_at(es: Es&, b: i64) -> bool {
     }
     return modal >= 0 && es.nodes[modal].box >= 0;
 }
-fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
+fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     display_list(es);
     var x = vx + es.doc_sx;
     var y = vy + es.doc_sy;
@@ -1255,7 +1255,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
         if inert_at(es, b) { continue; }
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
-            if s >= 0 { return s; }
+            if s >= 0 { return s, 0; }
         }
         if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
         while (n < 0 || es.nodes[n].kind != NK_ELEMENT) && p >= 0 {
@@ -1267,9 +1267,17 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64 {
             n = es.boxes[p].node;
             p = es.boxes[p].parent;
         }
-        if n >= 0 { return n; }
+        if n >= 0 {
+            let st = es.nodes[n].style;
+            if st >= 0 {
+                if es.styles[st].before == q.st { return n, 1; }
+                if es.styles[st].after == q.st { return n, 2; }
+                if es.styles[st].marker == q.st { return n, 3; }
+            }
+            return n, 0;
+        }
     }
-    return doc_element(es);
+    return doc_element(es), 0;
 }
 
 // ------------------------------------------------------------------ queries
@@ -2047,7 +2055,13 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_undef(), true;
     }
     if id == 1451 {
-        let n = hit_test(es, a0.n, a1.n);
+        let n, pseudo = hit_test(es, a0.n, a1.n);
+        if a2.k == VK_BOOL && truthy(es, a2) && pseudo != 0 {
+            let pair = array_new(es);
+            el_push(es, pair, v_node(es, n));
+            el_push(es, pair, v_int(pseudo));
+            return v_obj(pair), true;
+        }
         return v_node(es, n), true;
     }
     if id == 1476 {

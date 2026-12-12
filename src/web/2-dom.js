@@ -805,6 +805,35 @@ class Element extends Node {
 }
 tokens(Element, 'classList', 'class');
 tokens(Element, 'part', 'part');
+// Pseudo-element identity belongs to the originating element, even while
+// a style change removes its generated box from the display list.
+const PSEUDOS = $.symbol('pseudo elements'), PSEUDO = $.symbol('pseudo');
+class CSSPseudoElement {
+  constructor() { illegal(); }
+  get type() { return this[PSEUDO].type; }
+  get element() { return this[PSEUDO].element; }
+  get parent() { return this[PSEUDO].parent; }
+  pseudo(type) { return getPseudo(this,str(type)); }
+}
+tag(CSSPseudoElement,'CSSPseudoElement');
+const getPseudo = (parent,name) => {
+  const match = /^:{1,2}(before|after|marker)$/i.exec(name);
+  if (!match || (match[1].toLowerCase() === 'marker' && name[1] !== ':')) return null;
+  const type = '::' + match[1].toLowerCase();
+  const element = parent instanceof CSSPseudoElement ? parent.element : parent;
+  if (parent !== element && (type !== '::marker' || parent.type === '::marker')) return null;
+  const by = parent[PSEUDOS] || hide(parent,PSEUDOS,{});
+  if (!by[type]) {
+    const p = Object.create(CSSPseudoElement.prototype);
+    hide(p,PSEUDO,{type,element,parent});
+    by[type] = p;
+  }
+  return by[type];
+};
+mixin(Element,{pseudo(type) {
+  need(1,arguments,"'pseudo' on 'Element'");
+  return getPseudo(this,str(type));
+}});
 mixin(Element, ParentNode);
 mixin(Element, ChildNode);
 mixin(Element, Siblings);

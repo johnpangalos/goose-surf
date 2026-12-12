@@ -1237,6 +1237,23 @@ T.downloads = async ({ page }) => {
   assert.equal(d.suggestedFilename(), 'report.txt');
   assert.equal(await readFile(await d.path(), 'utf8'), 'file body');
 };
+T.pseudoTargets = async ({page}) => {
+  await page.setContent(`<style>body{margin:0}div,div::after{display:block;width:60px;height:60px}
+    div::after{content:"";background:green}div.hide::after{content:none}</style><div></div>`);
+  await page.evaluate(() => {
+    const target = document.querySelector('div');
+    const after = target.pseudo('::after');
+    window.clickLog = [];
+    target.addEventListener('mousedown',e => {
+      clickLog.push(e.target === target,e.pseudoTarget === after,after.parent === target,
+        after.element === target,after.type);
+      target.className = 'hide';
+    });
+    target.addEventListener('click',e => clickLog.push(e.target === target,e.pseudoTarget === null));
+  });
+  await page.mouse.click(15,15);
+  assert.deepEqual(await page.evaluate(() => clickLog),[true,true,true,true,'::after',true,true]);
+};
 T.composition = async ({page,context}) => {
   await page.setContent('<input value="abcd"><div style="width:200px;height:60px;overflow:auto"><section style="height:600px"></section></div>');
   const client = await context.newCDPSession(page);

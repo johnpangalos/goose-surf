@@ -69,6 +69,7 @@ const fail = (name, msg) => { throw new DOMException(msg, name); };
 const LIST = $.symbol('listeners'), HAND = $.symbol('handlers'), EV = $.symbol('event');
 const trustGetter = { get isTrusted() { return this[EV].trusted; } };
 const isTrusted = { get: Object.getOwnPropertyDescriptor(trustGetter, 'isTrusted').get, enumerable: true, configurable: false };
+const HIT_PSEUDO = $.symbol('hit pseudo');
 class Event {
   constructor(type, init) {
     if (arguments.length === 0) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
@@ -81,6 +82,7 @@ class Event {
   }
   get type() { return this[EV].type; }
   get target() { return this[EV].target; }
+  get pseudoTarget() { return this[EV].pseudo || null; }
   get srcElement() { return this[EV].target; }
   get currentTarget() { return this[EV].current; }
   composedPath() {
@@ -153,6 +155,7 @@ const subEvent = (name, Base, fields, extra) => {
       for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
+      if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
       if (init && keys.includes('ctrlKey')) { const on = MODIFIERS.filter(m => init['modifier' + m]); if (on.length) hide(this, MODIFIER, on); }
     }
   } })[name];

@@ -1,5 +1,5 @@
 // -------------------------------------------------------------- scrolling
-K.hitTest = (x, y) => (x < 0 || y < 0 || x >= G.innerWidth || y >= G.innerHeight ? null : $.hit(+x, +y));
+K.hitTest = (x, y, pseudo = false) => (x < 0 || y < 0 || x >= G.innerWidth || y >= G.innerHeight ? null : $.hit(+x, +y, pseudo));
 const scrollPending = new Set();
 K.scroll = (n, x, y) => {
   const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
@@ -558,7 +558,7 @@ K.key = p => {
 let over = null, overChain = [], downAt = null, dragging = null;
 K.mx = 0; K.my = 0;
 const chain = n => { const out = []; while (n) { if ($.kind(n) === 1) out.push(n); n = $.kind(n) === 11 ? $.hostOf(n) : $.parent(n); } return out; };
-const mouseInit = (p, o) => ({ bubbles: true, cancelable: true, composed: true, view: G, clientX: p.x, clientY: p.y, screenX: p.x, screenY: p.y, button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
+const mouseInit = (p, o) => ({ [HIT_PSEUDO]:p[HIT_PSEUDO], bubbles: true, cancelable: true, composed: true, view: G, clientX: p.x, clientY: p.y, screenX: p.x, screenY: p.y, button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
 const pointer = (type, p, o) => new PointerEvent(type, { ...mouseInit(p), pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: p.buttons ? 0.5 : 0, ...o });
 const hover = (t, p) => {
   if (over === t) return;
@@ -758,7 +758,9 @@ const scrollFrom = (t, dx, dy) => {
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
 };
 K.mouse = p => {
-  const t = (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y) || document.documentElement;
+  const hit = (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
+  const t = Array.isArray(hit) ? hit[0] : hit;
+  if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
     if (dragging) { dragMove(t, p); K.mx = p.x; K.my = p.y; return; }
     if (downAt && (p.buttons & 1) && Math.abs(p.x - downAt.x) + Math.abs(p.y - downAt.y) > 3 && !downAt.tried) {
