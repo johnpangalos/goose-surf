@@ -19,6 +19,8 @@ node tools/bench-browser.mjs goose static
 node tools/bench-browser.mjs goose script
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
+node tools/bench-browser.mjs goose mixed
+node tools/bench-browser.mjs goose resources
 node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
 KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
@@ -52,6 +54,11 @@ reports median and 90th percentile capture times for 12 frames after two
 warmups. The timer starts before setting the animation times and stops
 when the PNG reaches the client. The report also gives separate medians
 for the seek and screenshot calls. Both workloads run headlessly. They measure callback intervals and capture latency.
+The `mixed` variant keeps the same timing and box count, alternating
+six widths and corner radii. Use `BASE_ENGINE=path/to/old/ks-engine node
+test/retained.mjs` to check cache invalidation against ordinary painting
+and a previous build.
+
 For recording, see [CDP screencasts](../CDP.md#screencast-behavior).
 
 Each row benchmark uses a fresh page in a warm browser,
@@ -74,6 +81,21 @@ including the host (`pss`), both in KiB. The fixture server runs separately.
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose http
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium http
 ```
+
+## Resource lifetimes
+
+Run `KS_HOST=out/ks-serve node tools/bench-browser.mjs goose resources`
+to measure bitmap, image and WebAssembly instance churn. Set
+`KS_ENGINE` and `KS_ASSETS` to a matching binary and asset directory
+for comparison with another revision. Use the same host executable.
+For the reference run, set `CHROMIUM` and pass `chromium resources`.
+
+Each stage navigates to a fresh document and runs 30 batches of six
+objects. Set `BATCHES` to change the run length. A pixel readback or a
+byte check on the first object tests that it survives. Read PSS in KiB
+at the first batch and every tenth batch. Compare growth within a stage.
+A browser can keep its previous process or replace it during navigation.
+See [raw data and versions](roadmap-measurements.json).
 
 ## Removing same-origin frames
 

@@ -24,7 +24,7 @@ the verified boundary.
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
 With the Node adapter and compiled script support, the Playwright
-`elementhandle`, `queryselector` and `page-screenshot` selection at `3989f2e`
+`elementhandle`, `queryselector` and `page-screenshot` selection at `60ba571`
 passed all 195 tests, including all 120 upstream passes. The Puppeteer
 selection with multi-touch and scoped bindings had 384 passes, 12 failures and 26 skips,
 including 346 of 348 upstream passes. The two misses involve a circular
@@ -411,6 +411,75 @@ when code retains their windows, callbacks, documents or remote handles.
 The test for those references also checks separate consoles. The VM still
 shares built-in JavaScript prototypes across same-origin frames.
 
+### Decoded images and isolated WebAssembly instances
+
+The [resources benchmark](docs/benchmarks.md#resource-lifetimes) creates
+180 objects per stage. The first object stays reachable and the test checks
+its contents after every batch. These are increases in process tree PSS
+from batch 1 to batch 30. Both builds used the same native host executable.
+
+| Resource | 99fc6b1 | 60ba571 |
+| --- | ---: | ---: |
+| 320 × 200 bitmaps from a Blob | 54.2 MiB | 11.5 MiB |
+| 320 × 200 images with distinct data URLs | 158.3 MiB | 35.2 MiB |
+| Instances with 256 KiB exported memory | 55.5 MiB | 12.4 MiB |
+
+Completed image entries share a 4 MiB estimate and a 64-entry limit per
+document. Eviction can cause another fetch or decode. Live elements,
+patterns, frames and CSS can still hold pixels. The image stage grew
+another 6.5 MiB over the final ten batches. Bitmap and Wasm growth over
+those batches was below 0.3 MiB each. This short run cannot establish a
+steady limit. The [collector test](test-engine-gc.py) also checks an
+exported function kept only by a Wasm table and independently retained
+buffers across collection.
+
+### Repeating and mixed animation shapes
+
+The renderer keeps up to 16 resolved coverage masks in 256 KiB. It samples
+color and opacity at paint time. In three pairs of 48-frame runs, median
+renderer CPU per frame with six different shapes fell from 21.52 to
+17.00 ms. With one shape it went from 15.57 to 15.18 ms. All 42
+[overlap and invalidation cases](test/retained.mjs) matched forced
+repainting, including cache eviction and changes to clip and opacity.
+
+A separate change shares samples of identical linear opacity and transform
+tracks. In nine alternating runs on the original 48 boxes, median seek
+fell from 2.90 to 2.22 ms and combined capture from 20.11 to 17.46 ms.
+The 48 frames from each of the two scenes matched the prior renderer.
+
+The [seven-run comparison](docs/roadmap-measurements.json) at
+`9d2d534` ran under variable load. Compare browsers within each row.
+The README retains its earlier series and revision.
+
+| Median client time | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| 500 rows, updates and PNG | 42.11 ms | 146.37 ms | 550.85 ms |
+| Capture with one shape | 29.56 ms | 120.09 ms | 28.79 ms |
+| Capture with six shapes | 20.63 ms | 51.33 ms | 14.78 ms |
+
+The 500-row run used 45.0 MiB of tree PSS for Goose, 190.9 MiB for
+Chromium and 568.3 MiB for Kitesurf. Goose cleared 10× on speed and
+memory against Kitesurf for this particular workload. The capture
+results and Chromium comparisons show the limits of that result.
+
+### Client and compatibility checks
+
+At `60ba571`, the native and Node adapters passed all 76 feature cases.
+The Node adapter passed 195 of 195 selected Playwright tests. Puppeteer
+recorded 384 passes, 12 failures and 26 skips. The two misses relative
+to upstream were unchanged.
+
+The Node adapter passed 55 of 62 URL files, including 51 of the 52
+recorded as passing upstream. Preserving literal ASCII labels fixed
+13 files. The animation selection at `9d2d534` passed 122 of 124 with
+the same two misses as before. The separate DOM event case in the
+same run also passed.
+
+Seven initial timeouts were retried side by side at `99fc6b1` and
+`60ba571` with one worker per build. Both passed four and timed out
+on `/url/failure.html` and the Wasm SIMD `f32x4` and `f64x2`
+`pmin_pmax` suites. Sequential retries varied with machine load.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -425,21 +494,21 @@ shares built-in JavaScript prototypes across same-origin frames.
    and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
-2. **Long-running pages.** Detached wrappers, canvas pixels, typed arrays and
-   standalone Wasm memory now participate in collection. The collector
-   reuses detached DOM records, trims whole discarded scripts at the end
-   of the code store and releases unreachable frame globals. Retained
-   metadata, native images and Wasm instances can still accumulate.
-3. **Rendering and timing.** At `b9b9bba`, median capture took 10.90 ms
-   for Goose and 10.63 ms for Kitesurf on the 48-box scene. Kitesurf
-   still leads on seeks (0.56 vs 1.57 ms) and p90 (12.01 vs 12.46 ms).
-   The next experiment is to reuse rasterized layers between captures.
-   This needs invalidation checks for clipping, overlapping content and
-   changes to opacity. Compare every frame against a full repaint.
-4. **Broader compatibility.** Close the remaining CDP, Web Crypto and Intl
-   gaps. Track each client subset and WPT group by host and revision.
-   The local measurements do not establish tenfold improvements in size,
-   memory and speed across Chromium and upstream Kitesurf.
+2. **Long-running pages.** The collector now releases decoded pixels and
+   linear memory for isolated numeric modules. Native descriptors, CSS
+   resources, shared memory and modules with cross-instance references
+   can still accumulate. The next step is to trace those references in
+   the VM and measure longer runs with unique URLs.
+3. **Rendering and timing.** Reuse now covers transformed solid backgrounds
+   and repeated animation samples. The next larger change would reuse
+   whole composited layers containing text and images. That requires
+   tracking content changes, clip boundaries and overlap, plus a separate
+   memory budget. Kitesurf still leads on capture and seek in both scenes.
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 125
+   handlers, 19 acknowledgments and 53 missing commands, including 27
+   Kitesurf extensions. The native adapters support a subset of Web
+   Crypto and Intl. The local measurements do not establish tenfold
+   improvements in size, memory and speed across both reference browsers.
 
 ## Original renderer and protocol history
 
