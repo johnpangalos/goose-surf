@@ -30,12 +30,17 @@ const DOC = $.symbol('document'), OWNER = $.symbol('owner document'), THOST = $.
 const docOf = n => {
   if ($.kind(n) === 2) { const o = n[AOWNER]; if (o) return docOf(o); return n[OWNER] || G.document; }
   if (!K.docs) return G.document;
+  let inert = false;
   for (;;) {
     const r = $.root(n);
-    if ($.kind(r) === 9) return r;
-    const h = $.hostOf(r);
-    if (!h) return r[OWNER] || G.document;
-    n = h;
+    const kind = $.kind(r);
+    // Follow the template itself so adoption also updates the document
+    // of existing descendants, including nested templates and shadow trees.
+    if (kind === 11 && r[THOST]) { inert = true; n = r[THOST]; continue; }
+    const host = kind === 11 && $.hostOf(r);
+    if (host) { n = host; continue; }
+    const doc = kind === 9 ? r : r[OWNER] || G.document;
+    return inert ? K.templateOwner(doc) : doc;
   }
 };
 const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document && !!K.mainXML);
@@ -93,7 +98,9 @@ const insertInto = (parent, node, before, quiet) => {
   const frag = $.kind(node) === 11;
   const list = frag ? $.kids(node, false) : [node];
   if (!list.length) return node;
-  const from = K.docs && (customs.size || K.shadows) ? docOf(node) : null;
+  // A node arriving from another realm can bring its own shadow trees
+  // even when nothing in this realm has called attachShadow yet.
+  const from = K.docs && (customs.size || K.shadows || !(node instanceof Node)) ? docOf(node) : null;
   if (frag) {
     if (ranges.length || iterators.length) for (const c of list) rangesRemove(c, node);
     if (observers.length) record('childList', node, { removed: nodeList(list) });

@@ -106,7 +106,18 @@ el('HTMLTableRowElement', 'tr', 'align ch:s:char chOff:s:charoff vAlign:s:valign
 el('HTMLTableCellElement', 'td th', 'headers scope abbr align axis height width ch:s:char chOff:s:charoff noWrap:b vAlign:s:valign bgColor:S:bgcolor', { get colSpan() { const v = parseInt($.attr(this, 'colspan')); return v >= 1 && v <= 1000 ? v : v > 1000 ? 1000 : 1; }, set colSpan(v) { this.setAttribute('colspan', toULong(v)); }, get rowSpan() { const v = parseInt($.attr(this, 'rowspan')); return v >= 0 && v <= 65534 ? v : v > 65534 ? 65534 : 1; }, set rowSpan(v) { this.setAttribute('rowspan', toULong(v)); }, get cellIndex() { const p = $.parent(this); return p && $.name(p) === 'tr' && $.ns(p) === 0 ? kidsNamed(p, 'td', 'th').indexOf(this) : -1; } });
 el('HTMLTableCaptionElement', 'caption');
 el('HTMLTableColElement', 'col colgroup', 'span:n');
-el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b', { get content() { const c = $.content(this); if (!c[THOST]) hide(c, THOST, this); return c; } });
+// All templates in one document share a separate, inert contents document.
+// Nested templates in that document reuse it.
+K.templateOwner = doc => {
+  if (doc[DOC]?.template) return doc;
+  return cached(doc, 'templateOwner', () => {
+    const xml = isXML(doc);
+    return newDocument(xml ? Document.prototype : HTMLDocument.prototype, {
+      template: true, xml, type: xml ? 'application/xml' : 'text/html', url: 'about:blank'
+    });
+  });
+};
+el('HTMLTemplateElement', 'template', 'shadowRootMode shadowRootDelegatesFocus:b shadowRootClonable:b shadowRootSerializable:b', { get content() { const c = $.content(this); if (!c[THOST]) { K.docs = domWatch[4] = true; hide(c, THOST, this); } return c; } });
 el('HTMLSlotElement', 'slot', 'name', {
   assignedNodes(o) { return o && o.flatten ? flattened(this) : slotted(this); },
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
