@@ -45,7 +45,7 @@ export class Page {
     Object.assign(this, opening, { browser, context });
     this.network = new PageNetwork(this);
     this.main = this.focused = new Frame(this);
-    this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId });
+    this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId, keep: !!this.popup });
   }
 
   get id() { return this.main.id; }

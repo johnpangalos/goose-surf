@@ -30,7 +30,8 @@ getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); gette
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
 getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => (K.opener && !K.gone.has('opener') ? windowFor('opener', K.opener) : null));
+getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
+  (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
 expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
@@ -157,7 +158,20 @@ K.gone = new Set(); // windows that have closed
 const windows = new Map();
 const windowFor = (id, url, w) => { if (w || !windows.has(id)) windows.set(id, otherWindow(id, url, w)); return windows.get(id); };
 const windowNamed = id => { const f = id.startsWith('frame:') && K.frameElement(Number(id.slice(6))); return f ? K.frameWindow(f) : windowFor(id, ''); };
+const popupPlaces = new Map();
+K.popupPlace = slot => popupPlaces.has(slot);
+const localPopup = !!embedder && embedder.popupPlace(place);
 K.windowEvent = m => {
+  if (m.from && (m.type === 'remote' || m.type === 'closed')) {
+    for (const [slot,id] of popupPlaces) if (id === m.from) {
+      const w = windows.get(id);
+      $.realmGone(slot);
+      $.wipe(w);
+      windowFor(id,m.url || '',w);
+      popupPlaces.delete(slot);
+      break;
+    }
+  }
   if (m.type === 'closed') { if (m.from) K.gone.add(m.from); }
   else if (m.type === 'message' && (m.targetOrigin === '*' || m.targetOrigin === K.originHere())) deliver(G, unwire(m.data), { origin: m.origin, source: m.from ? windowNamed(m.from) : null });
 };
@@ -176,7 +190,25 @@ expose('open', (u, t, f) => {
   if (!K.may('popups')) return null;
   const id = `popup:${++windowSeq}`;
   if (t !== '_blank' && t !== '') named.set(t, id);
-  $.post('open', JSON.stringify({ url, id: noopener ? 0 : windowSeq, noopener }));
+  // A same-origin auxiliary window shares JavaScript objects with the
+  // opener. Reserve a place before returning so even the initial blank
+  // document is synchronously accessible. The host checks the final URL.
+  let slot = 0, win;
+  if (!noopener && !embedder && !K.sandbox && /^https?:/.test(K.url) &&
+      (url === 'about:blank' || new URL(url).origin === K.originHere())) {
+    [slot,win] = $.place();
+    windows.set(id,win);
+    popupPlaces.set(slot,id);
+    K.realms = K.docs = true;
+  }
+  $.post('open', JSON.stringify({ url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
+  if (slot) {
+    const inner = $.realm(slot, G.innerWidth, G.innerHeight);
+    inner.start('about:blank','',{opener:K.url});
+    inner.boot();
+    inner.readyState = 'complete';
+    return win;
+  }
   return noopener ? null : windowFor(id, url);
 });
 expose('moveTo', () => {}); expose('resizeTo', () => {});
@@ -237,7 +269,8 @@ expose('Audio', ctorFor('HTMLAudioElement', 'Audio', s => { const a = document.c
 
 // ------------------------------------------------- storage and cookies
 const makeStorage = kind => {
-  const m = embedder ? embedder.stores[kind] : new Map();
+  const m = localPopup && kind === 'sessionStorage' ? new Map(embedder.stores[kind]) :
+    embedder ? embedder.stores[kind] : new Map();
   K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
@@ -839,7 +872,14 @@ K.start = (url, html, o) => {
   hist[0] = historyEntry(url, null);
   if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
-  for (const kind of ['localStorage', 'sessionStorage']) { const s = G[kind]; if (!embedder) for (const [k, v] of (o[kind] || [])) s._m.set(k, v); hide(s, '_local', kind); Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true }); }
+  for (const kind of ['localStorage', 'sessionStorage']) {
+    const s = G[kind];
+    const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
+    if (restore) s._m.clear();
+    if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
+    hide(s, '_local', kind);
+    Object.defineProperty(Object.getPrototypeOf(s), '_local', { value: '', writable: true, configurable: true });
+  }
   if (!K.may('same-origin') && !embedder) seal();
   parser.on = true;
   K.contentType = o.type || 'text/html';

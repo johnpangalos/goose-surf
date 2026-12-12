@@ -20,6 +20,8 @@ export class Engine {
   #exited = false;
   #dialogOpen = false;
   #commits = []; // {last, slot, keep}: the last call sent before each commit under way
+  #released = false;
+  #popups = new Set();
   #seats = new Map(); // place -> Seat
   #about = 0; // the place that the lines coming in are about
   onevent = () => {};
@@ -40,7 +42,8 @@ export class Engine {
   #crashed() {
     if (this.#exited) return;
     this.#end('Target crashed');
-    this.onexit();
+    for (const seat of this.#seats.values()) seat.onexit();
+    if (!this.#released) this.onexit();
   }
   #end(why) {
     this.#exited = true;
@@ -75,10 +78,16 @@ export class Engine {
     for (const message of after) this.#send(message);
   }
   // A document in a frame of the engine's page. `place` in a line says which.
-  seat(place) {
+  get hasPopups() { return this.#popups.size > 0; }
+  seat(place, popup = false) {
+    if (popup) this.#popups.add(place);
     const seat = new Seat(this, place, message => {
       if (message.t === 'enter') this.#commits.push({ last: this.#nextId, slot: place });
       if (message.t === 'leave') { this.#drop(p => p.r === place, 'Cannot find context with specified id'); if (this.#seats.get(place) === seat) this.#seats.delete(place); }
+      if (message.t === 'leave' && this.#popups.delete(place) && this.#released && !this.hasPopups) {
+        this.#end('Target closed');
+        return;
+      }
       if (!this.#exited) this.#send(message);
     });
     this.#seats.set(place, seat);
@@ -91,7 +100,15 @@ export class Engine {
     this.#write(accept ? { t: 'dialog', accept: true, text: text ?? '' } : { t: 'dialog', accept: false });
     this.#guard();
   }
-  kill() { this.#end('Cannot find context with specified id'); }
+  kill() {
+    // A popup can outlive its opener. Retire only the primary realm and
+    // release the process when the last independent top-level seat leaves.
+    if (!this.hasPopups || this.#exited) { this.#end('Cannot find context with specified id'); return; }
+    this.#released = true;
+    this.#drop(p => !p.r, 'Inspected target navigated or closed');
+    this.onevent = () => {};
+    this.#send({t:'leave',place:0});
+  }
 
   #send(message) {
     if (this.#after || message.t === 'commit' && this.#used) { (this.#after ??= []).push(message); this.#turn(); return; }

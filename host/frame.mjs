@@ -50,7 +50,7 @@ export class Frame {
   get main() { return !this.parent; }
   get closed() { return this.#closed; }
   // The document whose origin this one has.
-  get site() { return /^about:/.test(this.url) && this.parent ? this.parent.site : this.url; }
+  get site() { return /^about:/.test(this.url) ? this.parent?.site ?? this.page.popup?.site ?? this.url : this.url; }
   allows(what) { return !this.sandbox || this.sandbox.includes('allow-' + what); }
   // Is its document of an origin of its own?
   get opaque() { return !this.allows('same-origin'); }
@@ -60,17 +60,25 @@ export class Frame {
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
-  get storageOwner() { return this.engine instanceof Seat ? this.parent.storageOwner : this; }
+  get storageOwner() { return this.parent && this.engine instanceof Seat ? this.parent.storageOwner : this; }
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
   // Gets the engine for the document about to come.
   #start() {
     const { browser } = this.page;
-    const shared = !!this.place && this.#sharesOrigin();
-    if (this.engine && this.engine instanceof Seat === shared) return;
+    const popup = this.main && this.page.popup;
+    const owner = popup && browser.page(this.page.opener)?.main;
+    const localPopup = !!popup && owner?.engine === popup.engine && this.origin === popup.origin && !this.opaque;
+    const shared = localPopup || (!!this.place && this.#sharesOrigin());
+    if (this.engine && !this.engine.hasPopups && (this.engine instanceof Seat) === shared) return;
+    if (popup && !localPopup) {
+      if (owner?.engine === popup.engine) owner.windowEvent(this, {type:'remote', url:this.url});
+      this.page.popup = null;
+    }
     this.engine?.kill();
     if (!shared && this.place) this.parent.engine?.fetched(-1, { frameRemote: this.key });
-    const engine = this.engine = shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
+    const engine = this.engine = localPopup ? popup.engine.seat(popup.place,true) :
+      shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
       if (this.#closed || engine !== this.engine) return;
@@ -366,6 +374,7 @@ export class Frame {
     const { page } = this;
     page.dropDialog(this);
     this.#leave('navigated');
+    this.#windows.clear();
     if (!this.main && this.base) page.dropContexts(this);
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '' });
     // a frame's first document is in whatever sandbox its element says

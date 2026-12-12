@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 58 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 60 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, localized numbers, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -24,18 +24,19 @@ the verified boundary.
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
 With the Node adapter and compiled script support, the Playwright
-`elementhandle`, `queryselector` and `page-screenshot` selection at `2af7908`
-passed 193 of 195 tests, including all 120 upstream passes. The Puppeteer
+`elementhandle`, `queryselector` and `page-screenshot` selection with software WebGL and popup realms
+passed all 195 tests, including all 120 upstream passes. The Puppeteer
 selection at `a207faf` had 377 passes, 19 failures and 26 skips,
 including 346 of 348 upstream passes. These are client subsets.
 The [DOM and CSS checks](test/playwright-features.mjs) cover node
 inspection, child events, hit testing and style changes on both hosts.
 A command with a handler may still lack options or events.
 
-The Playwright page screenshot selection passed 66 of 67, up from 64.
-Blinking caret and box-shadow capture now pass. WebGL rendering and
-adopting an element into a popup window are the two remaining failures
-across the three groups.
+The Playwright page screenshot selection passed all 67 tests, up from 64.
+Blinking caret, box shadows and a WebGL triangle strip now pass. The
+[software WebGL subset](docs/native.md#software-webgl) has no textures
+or multisampling. Same-origin popup adoption preserves DOM handles and
+listeners in the shared VM.
 
 A separate comparison with Chromium checked 50 × 50 px rectangular shadows
 at nine blur radii from 2 to 48 px. The largest absolute difference in a

@@ -1049,6 +1049,45 @@ T.initScripts = async ({ page }) => {
   await page.goto(base + '/');
   assert.deepEqual(await page.evaluate(() => [early, arg.x]), ['loading', 1]);
 };
+T.popupAdoption = async ({page}) => {
+  await page.goto(base);
+  const [popup, initial] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => {
+    sessionStorage.setItem('test','parent');
+    window.aux = open('/two');
+    return [!!aux.document.body,aux.opener===window,aux.parent===aux,aux.top===aux];
+  })]);
+  try {
+    assert.deepEqual(initial,[true,true,true,true]);
+    await popup.waitForURL('**/two');
+    const before = await page.evaluate(() => {
+      const button = document.createElement('button');
+      button.textContent = 'before';
+      button.onclick = () => {button.textContent = 'after';};
+      document.body.append(button);
+      window.moved = button;
+      aux.document.body.append(button);
+      return [button.ownerDocument===aux.document,aux.document.querySelector('button')===button,
+        document.querySelector('button')===null,aux.document.title];
+    });
+    assert.deepEqual(before,[true,true,true,'Two']);
+    assert.deepEqual(await popup.evaluate(() => {
+      const button = document.querySelector('button');
+      button.click();
+      const original = sessionStorage.getItem('test');
+      sessionStorage.setItem('test','popup');
+      return [button===opener.moved,button.textContent,original,opener.sessionStorage.getItem('test')];
+    }),[true,'after','parent','parent']);
+    assert.equal(await page.evaluate(()=>moved.textContent),'after');
+    await popup.reload();
+    assert.equal(await popup.evaluate(()=>sessionStorage.getItem('test')),'popup');
+    await page.goto(base+'/two');
+    assert.equal(await popup.evaluate(()=>document.title),'Two');
+    await page.close();
+    assert.equal(await popup.evaluate(()=>sessionStorage.getItem('test')),'popup');
+    await popup.goto(base+'/');
+    assert.equal(await popup.title(),'Home');
+  } finally { await popup.close(); }
+};
 T.popups = async ({ page }) => {
   await page.goto(base + '/');
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('#blank')]);

@@ -56,7 +56,16 @@ const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/brow
 
 `src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
 layout, fonts and painting, and `src/web/` the web APIs on top of them in
-JavaScript. Same-origin frames can share a page process. On Linux the
+JavaScript. Same-origin frames can share a page process. An HTTP(S)
+top-level document can also share its VM with a same-origin popup.
+Each window has a separate document and session storage. Moving a node
+between these windows preserves identity and listeners. The popup can
+keep the process alive after the opener navigates or closes. Nested
+popups, sandboxed documents and windows that switch to a different
+origin use separate processes. Live DOM access is unavailable across
+those processes.
+
+On Linux the
 engine requires Landlock and seccomp. If either fails to install, the
 engine exits before accepting page commands. Use only trusted fixtures.
 An independent review is still required before public browsing.

@@ -1,3 +1,4 @@
+import { Engine } from './engine.mjs';
 // The browser of one CDP connection: its contexts, targets and sessions.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -95,7 +96,15 @@ export class Browser {
     return page;
   }
   page(id) { return this.#pages.get(id); }
-  openPopup(page, { url, noopener }, sandboxFlags = null) { return this.#create(page.context, url, { opener: page.id, openerReachable: !noopener, sandboxFlags }); }
+  openPopup(page, { url, noopener, place }, sandboxFlags = null) {
+    const opening = {opener:page.id, openerReachable:!noopener, sandboxFlags};
+    if (!noopener) {
+      opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
+      if (place && !sandboxFlags && page.main.origin !== 'null' && page.main.engine instanceof Engine)
+        opening.popup = {place, engine:page.main.engine, origin:page.main.origin, site:page.main.site};
+    }
+    return this.#create(page.context, url, opening);
+  }
   closePage(page) {
     if (!this.#pages.delete(page.id)) return false;
     page.close();
