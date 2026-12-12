@@ -611,9 +611,9 @@ class Animation extends EventTarget {
       // Seeking and retiming do not change the DOM version. Invalidate
       // the sample so a synchronous style or geometry read sees the change.
       changed() { checked = sampledVersion = -1; live.add(self); K.motionSoon(); },
-      settle() {
+      settle(explicit = false) {
         // hold at the edges, and say when it is over
-        if (st.start !== null && st.timeline && !st.paused) {
+        if (st.start !== null && st.timeline && !st.paused && st.rate !== 0) {
           const now = (st.clock() - st.start) * st.rate, end = st.end();
           if (st.rate > 0 && now >= end) st.hold = end;
           else if (st.rate < 0 && now <= 0) st.hold = 0;
@@ -624,7 +624,10 @@ class Animation extends EventTarget {
         st.told = true;
         st.finished.resolve(self);
         const at = self.currentTime;
-        queueMicrotask(() => setTimeout(() => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: st.clock() })), 0));
+        // Explicit finish queues its event before the next CSS phase
+        // change. At the natural endpoint the CSS event is queued first.
+        const notify = () => setTimeout(() => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: st.clock() })), 0);
+        if (explicit) notify(); else queueMicrotask(notify);
       },
     };
     hide(this, MOTION, st);
@@ -694,7 +697,7 @@ class Animation extends EventTarget {
     if (!st.rate || (st.rate > 0 && end === Infinity)) fail('InvalidStateError', "Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.");
     const t = st.rate > 0 ? end : 0;
     st.paused = false; st.start = st.clock() - t / st.rate; st.hold = t;
-    st.changed(); st.settle();
+    st.changed(); st.settle(true);
     K.motionNow();
   }
   cancel() {
@@ -782,16 +785,26 @@ const startCss = (n, names) => {
   names.forEach((name, i) => {
     if (name === 'none') return;
     const paused = cyclic(plays, i) === 'paused';
+    const count = cyclic(counts, i);
+    const timing = { duration: millis(cyclic(durations, i)), delay: millis(cyclic(delays, i)), iterations: count === 'infinite' ? Infinity : parseFloat(count), direction: cyclic(directions, i), fill: cyclic(fills, i) };
     const had = by.get(name);
-    if (had) { const st = had[MOTION]; if (st.css !== paused) { st.css = paused; if (paused) had.pause(); else had.play(); } return; }
+    if (had) {
+      // Preserve current time and script changes to unrelated properties.
+      const st = had[MOTION], delta = {};
+      for (const k of Object.keys(timing)) if (st.cssTiming[k] !== timing[k]) delta[k] = timing[k];
+      st.cssTiming = timing;
+      if (had.effect && Object.keys(delta).length) had.effect.updateTiming(delta);
+      if (st.css !== paused) { st.css = paused; if (paused) had.pause(); else had.play(); }
+      return;
+    }
     const body = $.keyframes(name);
     if (body === null) return;
-    const ease = cyclic(eases, i), raw = readKeyframes(body), count = cyclic(counts, i);
+    const ease = cyclic(eases, i), raw = readKeyframes(body);
     const frames = raw.map(f => ({ ...f.props, offset: f.at, easing: f.ease && easing(f.ease) ? f.ease : easing(ease) ? ease : 'ease' }));
-    const e = new KeyframeEffect(n, frames, { duration: millis(cyclic(durations, i)), delay: millis(cyclic(delays, i)), iterations: count === 'infinite' ? Infinity : parseFloat(count), direction: cyclic(directions, i), fill: cyclic(fills, i) });
+    const e = new KeyframeEffect(n, frames, timing);
     e[MOTION].rest = easing(ease) || EASINGS.ease;
     const a = new CSSAnimation(e), st = a[MOTION];
-    st.kind = 'css'; st.name = name; st.css = paused; st.target = n;
+    st.kind = 'css'; st.cssTiming = timing; st.name = name; st.css = paused; st.target = n;
     by.set(name, a);
     a.play();
     if (paused) a.pause();
