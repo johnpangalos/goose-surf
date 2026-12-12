@@ -226,7 +226,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_open(es, "Runtime.bindingCalled");
             out(es, "{\"name\":"); out_q(es, es.objs[f].b);
             out(es, ",\"payload\":"); out_q(es, web_str(es, a0));
-            out(es, ",\"executionContextId\":"); out_int(es, es.objs[f].pv.r); out(es, "}");
+            out(es, ",\"executionContextId\":"); out_int(es, es.objs[f].c); out(es, "}");
             event_close(es);
             return v_undef(), true;
         },
@@ -1370,7 +1370,7 @@ fn str_ends_ascii(es: const Es&, s: i64, p: const u8[:]) -> bool {
 recursive fn add_binding(es: Es&, binding: Val) {
     // Older pipe clients send only a name. CDP can request a particular
     // isolated context, which must own the binding and receive its events.
-    var name = binding.r;
+    var name: i64 = binding.r;
     var offset: i64 = 0;
     if binding.k != VK_STR {
         name = param_str(es, binding, "name");
@@ -1381,7 +1381,7 @@ recursive fn add_binding(es: Es&, binding: Val) {
     let f = make_native_anon(es, 1499, 1);
     es.objs[f].b = k;
     let r = es.realms[es.realm];
-    es.objs[f].pv.r = r.ctx + offset;
+    es.objs[f].c = r.ctx + offset;
     let target = if offset > 0 { r.alone } else { r.global };
     put_prop(es, target, k, v_obj(f), PF_DEFAULT);
 }

@@ -9,27 +9,29 @@ import math;
 import es_math;
 
 // Value kinds.
-const VK_UNDEF: i64 = 0;
-const VK_NULL: i64 = 1;
-const VK_BOOL: i64 = 2;
-const VK_NUM: i64 = 3;
-const VK_STR: i64 = 4;
-const VK_SYM: i64 = 5;
-const VK_OBJ: i64 = 6;
-const VK_HOLE: i64 = 7;   // array hole / missing
-const VK_RETSIG: i64 = 50;  // generator return() completion unwinding as es.exc
-const VK_TDZ: i64 = 8;    // uninitialized lexical binding
+const VK_UNDEF: i32 = 0;
+const VK_NULL: i32 = 1;
+const VK_BOOL: i32 = 2;
+const VK_NUM: i32 = 3;
+const VK_STR: i32 = 4;
+const VK_SYM: i32 = 5;
+const VK_OBJ: i32 = 6;
+const VK_HOLE: i32 = 7;   // array hole / missing
+const VK_RETSIG: i32 = 50;  // generator return() completion unwinding as es.exc
+const VK_TDZ: i32 = 8;    // uninitialized lexical binding
 
-struct Val { k: i64 = 0, r: i64 = 0, n: f64 = 0.0 }
+// A 16-byte value holds a tag, a checked arena index and a full JS Number.
+// The VM keeps logical lengths and arithmetic on offsets in i64.
+struct Val { k: i32 = 0, r: i32 = 0, n: f64 = 0.0 }
 
 fn v_undef() -> Val { return Val { k: VK_UNDEF, r: 0, n: 0.0 }; }
 fn v_null() -> Val { return Val { k: VK_NULL, r: 0, n: 0.0 }; }
 fn v_bool(b: bool) -> Val { if b { return Val { k: VK_BOOL, r: 1, n: 0.0 }; } return Val { k: VK_BOOL, r: 0, n: 0.0 }; }
 fn v_num(n: f64) -> Val { return Val { k: VK_NUM, r: 0, n: n }; }
 fn v_int(n: i64) -> Val { return Val { k: VK_NUM, r: 0, n: n as f64 }; }
-fn v_str(id: i64) -> Val { return Val { k: VK_STR, r: id, n: 0.0 }; }
-fn v_sym(id: i64) -> Val { return Val { k: VK_SYM, r: id, n: 0.0 }; }
-fn v_obj(id: i64) -> Val { return Val { k: VK_OBJ, r: id, n: 0.0 }; }
+fn v_str(id: i64) -> Val { return Val { k: VK_STR, r: id as i32, n: 0.0 }; }
+fn v_sym(id: i64) -> Val { return Val { k: VK_SYM, r: id as i32, n: 0.0 }; }
+fn v_obj(id: i64) -> Val { return Val { k: VK_OBJ, r: id as i32, n: 0.0 }; }
 fn v_hole() -> Val { return Val { k: VK_HOLE, r: 0, n: 0.0 }; }
 fn v_tdz() -> Val { return Val { k: VK_TDZ, r: 0, n: 0.0 }; }
 fn is_obj(v: Val) -> bool { return v.k == VK_OBJ; }
@@ -61,15 +63,15 @@ const OC_PROXY: i64 = 21;
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
-    proto: i64 = -1,
+    proto: i32 = -1,
     cls: i32 = 0,
     extensible: bool = true,
     callable: bool = false,
     ctor: bool = false,
     indexed: bool = false, // named properties have entries in pmap
-    first: i64 = -1,
-    last: i64 = -1,
-    count: i64 = 0,
+    first: i32 = -1,
+    last: i32 = -1,
+    count: i32 = 0,
     el_start: i64 = 0,
     el_len: i64 = 0,
     el_cap: i64 = 0,
@@ -94,17 +96,17 @@ const PF_DELETED: i64 = 16;
 const PF_DEFAULT: i64 = 7;
 const PF_HIDDEN: i64 = 6; // writable + configurable, not enumerable
 
-// Keep the common data-property record to 64 bytes. Only accessors
+// Keep the common data-property record to 40 bytes. Only accessors
 // need a getter/setter pair, owned by a single property and reused on
 // redefinition. Slot zero is the empty pair.
 struct Accessor { getter: i64 = -1, setter: i64 = -1 }
 struct Prop {
     key: i64,
     v: Val,
-    access: i64 = 0,
-    flags: i64 = 7,
-    next: i64 = -1,
-    prev: i64 = -1,
+    access: i32 = 0,
+    flags: i32 = 7,
+    next: i32 = -1,
+    prev: i32 = -1,
 }
 
 struct Str {
@@ -149,7 +151,6 @@ struct Tmpl {
     name: i64 = -1,       // atom
     src_start: i64 = 0,
     src_end: i64 = 0,
-    src_id: i64 = 0,
     this_slot: i64 = -1,
     args_slot: i64 = -1,
     newtarget_slot: i64 = -1,
@@ -157,7 +158,6 @@ struct Tmpl {
     self_slot: i64 = -1,   // self binding for named function expressions
     home_slot: i64 = -1,
     tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, -1 for generic, below -1 for host specializations
-    line: i64 = 0,
     world: i64 = 0,       // whose globals it sees, see Es.realms
 }
 const TF_ARROW: i64 = 1;
@@ -1816,11 +1816,11 @@ fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
     if es.gc_free >= 0 {
         let id = es.gc_free;
         es.gc_free = es.objs[id].a;
-        es.objs[id] = Obj { proto: proto, cls: cls as! i32 };
+        es.objs[id] = Obj { proto: proto as i32, cls: cls as! i32 };
         return id;
     }
     let id = es.objs.len;
-    es.objs.push(Obj { proto: proto, cls: cls as! i32 });
+    es.objs.push(Obj { proto: proto as i32, cls: cls as! i32 });
     return id;
 }
 fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
@@ -1922,9 +1922,9 @@ fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
     return p;
 }
 fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
-    let id = es.props.len;
+    let id = es.props.len as i32;
     let last = es.objs[obj].last;
-    es.props.push(Prop { key: key, v: v, flags: flags, prev: last });
+    es.props.push(Prop { key: key, v: v, flags: flags as i32, prev: last });
     if last >= 0 { es.props[last].next = id; } else { es.objs[obj].first = id; }
     es.objs[obj].last = id;
     es.objs[obj].count += 1;
@@ -1944,7 +1944,7 @@ fn remove_prop(es: Es&, obj: i64, p: i64) {
     let pr = es.props[p];
     if pr.prev >= 0 { es.props[pr.prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
     if pr.next >= 0 { es.props[pr.next].prev = pr.prev; } else { es.objs[obj].last = pr.prev; }
-    es.props[p].flags = PF_DELETED;
+    es.props[p].flags = PF_DELETED as i32;
     es.objs[obj].count -= 1;
     if es.objs[obj].indexed { es.pmap.remove(pkey(obj, pr.key)); }
 }
@@ -1953,7 +1953,7 @@ fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
     let p = own_prop(es, obj, key);
     if p >= 0 {
         es.props[p].v = v;
-        es.props[p].flags = flags;
+        es.props[p].flags = flags as i32;
         clear_access(es, p);
         return;
     }
@@ -1968,7 +1968,7 @@ fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
     let pair = Accessor { getter: getter, setter: setter };
     if a != 0 { es.accessors[a] = pair; }
     else {
-        es.props[p].access = es.accessors.len;
+        es.props[p].access = es.accessors.len as i32;
         es.accessors.push(pair);
     }
 }
@@ -1983,7 +1983,7 @@ fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i6
         if s < 0 { s = es.accessors[old.access].setter; }
     }
     es.props[p].v = v_undef();
-    es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
+    es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
     set_access(es, p, g, s);
 }
 fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
@@ -2052,8 +2052,8 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
         es.objs[obj].el_cap = cap;
     }
     // Directory entries are never JS references. An absent page has r=0.
-    es.els[start + 1] = Val { r: end };
-    es.els[start + entry] = Val { r: used };
+    es.els[start + 1] = Val { r: end as i32 };
+    es.els[start + entry] = Val { r: used as i32 };
     for j in used..end { es.els[start + j] = fill; }
     es.els[start + used + i % EL_PAGE] = v;
     return true;

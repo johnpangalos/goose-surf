@@ -2841,6 +2841,9 @@ T.frameConstructors = async ({page}) => {
     [name,1,true,true,name,'bad',true,true,'wrong',true,true,'child']));
 };
 T.detachedFrames = async ({page,context}) => {
+  // Each frame receives this binding. An execution context ID can coincide
+  // with an unrelated heap slot without keeping that object alive.
+  await page.exposeFunction('frameCounter', x => x + 1);
   await page.goto(base + '/');
   await page.evaluate(async () => {
     const load = title => new Promise(resolve => {
@@ -2892,6 +2895,7 @@ T.detachedFrames = async ({page,context}) => {
     assert(end.realmSlots <= warm.realmSlots + 12 && end.liveRealms <= warm.liveRealms + 3, JSON.stringify(samples));
     assert(end.domNodes <= warm.domNodes + 24, JSON.stringify(samples));
   }
+  assert.equal(await page.evaluate(() => frameCounter(41)), 42);
   assert.deepEqual(await page.evaluate(() => {
     const [node,fn,win] = window.held;
     const result = [node.textContent,node.ownerDocument.title,fn(),win.document.title,

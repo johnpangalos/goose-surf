@@ -270,6 +270,7 @@ fn gc_callback(o: const Obj&) -> bool {
         922, 923, 924 => { return true; }, // finally
         926, 927, 928, 929 => { return true; }, // all, allSettled, any
         1152 => { return true; }, // Proxy.revocable
+        1499 => { return true; }, // CDP binding owned by its execution context
         _ => { return false; },
     }
 }
@@ -573,6 +574,7 @@ fn gc_drain(es: Es&) {
                 NATIVE_RESOLVE_FN, NATIVE_REJECT_FN => { gc_mark(es, o.b); gc_mark(es, o.d); },
                 922, 924, 1152 => { gc_mark(es, o.b); },
                 926, 927, 928, 929 => { gc_mark(es, o.c); },
+                1499 => {}, // name atom and context ID, neither is an object
                 _ => {},
             }
         }
@@ -748,14 +750,14 @@ fn gc_sweep(es: Es&) {
         // Properties append monotonically. If the last slot stayed put,
         // none of this object's links moved.
         if o.last == last { continue; }
-        es.objs[i].first = es.gc_index[o.first];
-        es.objs[i].last = last;
+        es.objs[i].first = es.gc_index[o.first] as i32;
+        es.objs[i].last = last as i32;
         var old = o.first;
         while old >= 0 {
             let p = es.gc_index[old];
             let item = es.props[p];
-            if item.prev >= 0 && es.gc_index[item.prev] != item.prev { es.props[p].prev = es.gc_index[item.prev]; }
-            if item.next >= 0 && es.gc_index[item.next] != item.next { es.props[p].next = es.gc_index[item.next]; }
+            if item.prev >= 0 && es.gc_index[item.prev] != item.prev { es.props[p].prev = es.gc_index[item.prev] as i32; }
+            if item.next >= 0 && es.gc_index[item.next] != item.next { es.props[p].next = es.gc_index[item.next] as i32; }
             if o.indexed && p != old { es.pmap.update(pkey(i, item.key), p) { it = p; }; }
             old = item.next;
         }
@@ -776,7 +778,7 @@ fn gc_sweep(es: Es&) {
         es.accessors.resize(keep);
         for i in es.props.len {
             let a = es.props[i].access;
-            if a > 0 && es.gc_index[a] != a { es.props[i].access = es.gc_index[a]; }
+            if a > 0 && es.gc_index[a] != a { es.props[i].access = es.gc_index[a] as i32; }
         }
     }
     // Array storage can include abandoned blocks after growth. Copy only

@@ -891,7 +891,7 @@ fn closure_in_world(es: Es&, t: i64, env: i64, world: i64) -> i64 {
     else if (f & TF_ASYNC) != 0 { proto = P_ASYNC_FUNCTION; }
     let o = obj_new(es, proto, OC_FUNC);
     es.objs[o].a = t;
-    es.objs[o].pv.r = world;
+    es.objs[o].pv.r = world as i32;
     es.objs[o].b = env;
     es.objs[o].callable = true;
     es.objs[o].ctor = (f & (TF_ARROW | TF_METHOD | TF_ASYNC | TF_GEN)) == 0;
@@ -1245,7 +1245,7 @@ recursive fn gen_resume(es: Es&, sid: i64, mode: i64, v: Val) -> i64 {
         } else {
             // return: unwind through finally blocks only
             es.susp[sid].ret = v;
-            es.exc = Val { k: VK_RETSIG, r: sid, n: 0.0 };
+            es.exc = Val { k: VK_RETSIG, r: sid as i32, n: 0.0 };
             es.frames[fi].pc = -1 - es.frames[fi].pc;
         }
     }
@@ -3062,7 +3062,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if ok {
                     let proto = obj_new(es, proto_parent, OC_PLAIN);
                     let ctor = closure_in_world(es, t, env, es.frames[fi].world);
-                    es.objs[ctor].proto = ctor_parent;
+                    es.objs[ctor].proto = ctor_parent as i32;
                     es.objs[ctor].ctor = true;
                     es.objs[ctor].c = proto;
                     add_prop(es, ctor, A_LENGTH, v_int(es.tmpls[t].nparams), PF_CONF);

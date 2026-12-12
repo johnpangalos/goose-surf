@@ -488,7 +488,7 @@ fn es_init(es: Es&) {
 fn error_subclass(es: Es&, name: const u8[:], id: i64, parent: i64) -> i64 {
     let proto = obj_new(es, P_ERROR, OC_PLAIN);
     let c = def_ctor(es, name, id, 1, proto);
-    es.objs[c].proto = parent;
+    es.objs[c].proto = parent as i32;
     put_prop(es, proto, A_NAME, v_str(atom(es, name)), PF_HIDDEN);
     put_prop(es, proto, A_MESSAGE, v_str(A_EMPTY), PF_HIDDEN);
     return proto;
@@ -733,8 +733,8 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         if truthy(es, d[1]) { flags = flags | PF_CONF; } else { flags = flags & ~PF_CONF; }
     }
     if has_get || has_set {
-        var gf = if d[4].k == VK_OBJ { d[4].r } else { -1 };
-        var sf = if d[5].k == VK_OBJ { d[5].r } else { -1 };
+        var gf: i64 = if d[4].k == VK_OBJ { d[4].r } else { -1 };
+        var sf: i64 = if d[5].k == VK_OBJ { d[5].r } else { -1 };
         if el_existing {
             // convert element into a named accessor: rare; store as named prop
             el_set(es, o, str_index(es, key), v_hole());
@@ -746,7 +746,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             if !has_get { gf = es.accessors[old.access].getter; }
             if !has_set { sf = es.accessors[old.access].setter; }
         }
-        es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
+        es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
         set_access(es, p, gf, sf);
         es.props[p].v = v_undef();
         return true, true;
@@ -776,7 +776,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     if p >= 0 {
         if (es.props[p].flags & PF_ACCESSOR) != 0 && !has_value && !has_w {
             // a generic descriptor keeps the accessor, changing only its flags
-            es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
+            es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
             return true, true;
         }
         if (es.props[p].flags & PF_ACCESSOR) != 0 {
@@ -784,7 +784,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             flags = flags & ~PF_ACCESSOR;
             es.props[p].v = v;
         } else if has_value { es.props[p].v = v; }
-        es.props[p].flags = flags & ~PF_ACCESSOR;
+        es.props[p].flags = (flags & ~PF_ACCESSOR) as i32;
         return true, true;
     }
     add_prop(es, o, key, v, flags & ~PF_ACCESSOR);
@@ -799,7 +799,7 @@ fn freeze_obj(es: Es&, o: i64, freeze: bool) {
     while p >= 0 {
         var fl = es.props[p].flags & ~PF_CONF;
         if freeze && (fl & PF_ACCESSOR) == 0 { fl = fl & ~PF_WRITE; }
-        es.props[p].flags = fl;
+        es.props[p].flags = fl as i32;
         p = es.props[p].next;
     }
     if freeze && has_elements(es, o) { es.objs[o].pv = Val { k: 2, r: 0, n: 0.0 }; }
@@ -1150,7 +1150,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         138 => {
             let key, ok = to_key(es, a0);
             if !ok || this.k != VK_OBJ { return v_undef(), ok; }
-            var o = this.r;
+            var o: i64 = this.r;
             while o >= 0 {
                 let p = own(es, o, key);
                 if p >= 0 {
@@ -1680,7 +1680,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             }
             let removed = array_new(es);
             for i in start..start + del { el_push(es, removed, es.stack[vb + i]); }
-            var target = o.r;
+            var target: i64 = o.r;
             if id == 345 { target = array_new(es); }
             if es.objs[target].cls == OC_ARRAY {
                 es.objs[target].el_len = 0;
@@ -1741,12 +1741,12 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             }
             if JOIN_DEPTH > 100 { return v_str(A_EMPTY), true; }
             // cycle guard
-            if o.k == VK_OBJ && es.host_obj_cache.contains(o.r + 9000000000000) { return v_str(A_EMPTY), true; }
-            if o.k == VK_OBJ { es.host_obj_cache.insert(o.r + 9000000000000, 1); }
+            if o.k == VK_OBJ && es.host_obj_cache.contains((o.r as i64) + 9000000000000) { return v_str(A_EMPTY), true; }
+            if o.k == VK_OBJ { es.host_obj_cache.insert((o.r as i64) + 9000000000000, 1); }
             JOIN_DEPTH += 1;
             let r, ok = join_array(es, o, sep, jlen);
             JOIN_DEPTH -= 1;
-            if o.k == VK_OBJ { es.host_obj_cache.remove(o.r + 9000000000000); }
+            if o.k == VK_OBJ { es.host_obj_cache.remove((o.r as i64) + 9000000000000); }
             return r, ok;
         },
         318 => {

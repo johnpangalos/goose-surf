@@ -442,7 +442,7 @@ fn wipe_object(es: Es&, o: i64) {
     es.objs[o].first = -1;
     es.objs[o].last = -1;
     es.objs[o].count = 0;
-    es.objs[o].proto = P_OBJECT;
+    es.objs[o].proto = P_OBJECT as i32;
     es.objs[o].extensible = true;
 }
 fn copy_props(es: Es&, from: i64, to: i64) {
@@ -488,7 +488,7 @@ fn world_init(es: Es&, r: i64) {
             add_prop(es, w, pr.key, v_obj(ns), PF_DEFAULT);
         } else if cls == OC_NATIVE && es.objs[pr.v.r].a == 718 {
             let eval_fn = make_native(es, 718, "eval", 1);
-            es.objs[eval_fn].pv.r = r * 2 + 1;
+            es.objs[eval_fn].pv.r = (r * 2 + 1) as i32;
             add_prop(es, w, pr.key, v_obj(eval_fn), PF_DEFAULT);
         } else if es.objs[pr.v.r].callable || cls == OC_PLAIN {
             add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
@@ -535,7 +535,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.doc_realm.insert(d, r);
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);
-    es.objs[eval_fn].pv.r = r * 2;
+    es.objs[eval_fn].pv.r = (r * 2) as i32;
     put_prop(es, g, atom(es, "eval"), v_obj(eval_fn), PF_HIDDEN);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
     install_web(es, g);
@@ -872,7 +872,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // A callback defined in another document reports exceptions there.
         // Follow bound functions and proxies without invoking JS getters.
         if a0.k != VK_OBJ { return v_undef(), true; }
-        var target = a0.r;
+        var target: i64 = a0.r;
         while target >= 0 {
             let cls = es.objs[target].cls;
             if cls == OC_FUNC { return hook_at(es, es.objs[target].pv.r >> 1, "report"), true; }

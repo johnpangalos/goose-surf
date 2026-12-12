@@ -123,16 +123,16 @@ recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { ret
 // es_core's native records. These exclude allocator slack, hash indexes,
 // rendering buffers and the process hosting CDP.
 fn heap_slots(es: const Es&) -> i64 {
-    return es.objs.len * 120 + es.props.len * 64 + es.accessors.len * 16 +
-        (es.els.len + es.env_vals.len + es.consts.len) * 24 + es.envs.len * 32 +
-        es.maptabs.len * 24 + es.mapents.len * 88 + es.strs.len * 64 +
+    return es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 16 +
+        (es.els.len + es.env_vals.len + es.consts.len) * 16 + es.envs.len * 32 +
+        es.maptabs.len * 24 + es.mapents.len * 72 + es.strs.len * 64 +
         es.units.len * 2 + es.bytes.len + es.code.len * 4 + es.src.len;
 }
 fn heap_used(es: const Es&) -> i64 {
     var free: i64 = 0;
     var o = es.gc_free;
     while o >= 0 { free += 1; o = es.objs[o].a; }
-    return heap_slots(es) - free * 120 - es.gc_text_free.len * 64;
+    return heap_slots(es) - free * 96 - es.gc_text_free.len * 64;
 }
 fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     let used = heap_used(es);
@@ -237,8 +237,7 @@ fn main() {
     web_init(es);
     let roots = es.objs.len;
     let start = es.src.len;
-    // Load the built-ins straight into the source store. The compiler
-    // keeps byte offsets here for stack traces and function bodies.
+    let files = es.srcs.len;
     es.src.append("(() => {\n");
     var path: u8[>..] = [];
     arg(arg_count() - 1, path);
@@ -249,6 +248,11 @@ fn main() {
     es.prelude = compile_source(es, start, es.src.len, false);
     es.quiet_tmpls = es.tmpls.len;
     if es.prelude >= 0 {
+        // Built-ins have native toString results and no script positions.
+        // Keep their bytecode for new realms. Only user scripts need the
+        // source text and its matching entry in the source position table.
+        es.src.resize(start);
+        es.srcs.resize(files);
         let f = make_closure(es, es.prelude, -1);
         let v, ok = call0(es, v_obj(f), v_obj(es.global));
         if !ok { let e = es.exc; page_error(es, e); out_flush(es); }

@@ -4,10 +4,10 @@
 // in es.bc (and remainders in es.bd).
 import es_core;
 
-const VK_BIG: i64 = 9;
+const VK_BIG: i32 = 9;
 const MIX_ERROR = "Cannot mix BigInt and other types, use explicit conversions";
 
-fn v_big(a: i64) -> Val { return Val { k: VK_BIG, r: a, n: 0.0 }; }
+fn v_big(a: i64) -> Val { return Val { k: VK_BIG, r: a as i32, n: 0.0 }; }
 fn big_hex(c: i64) -> i64 { if c <= '9' { return c - '0'; } return (c | 32) - 'a' + 10; }
 fn big_neg(es: const Es&, a: i64) -> bool { return es.units[es.strs[a].start] as i64 == '-'; }
 fn big_zero(es: const Es&, a: i64) -> bool { let s = es.strs[a]; return s.len == 1 && es.units[s.start] as i64 == '0'; }
