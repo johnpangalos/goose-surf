@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|http]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'lifetime', 'http'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -267,6 +267,82 @@ async function measureHTTP({kind, context, pid}) {
 }
 
 // Take samples in a single tab, keeping the browser and the client alive.
+// Navigate between workloads so the next series starts in a fresh document.
+// Each batch keeps one object from the first batch and drops the rest.
+async function measureChurn({kind, context, pid}) {
+  assert(pid, 'Churn measurements require a browser PID');
+  const page = await context.newPage();
+  const batches = Number(env.BATCHES ?? 30);
+  assert(Number.isSafeInteger(batches) && batches > 0);
+  try {
+    for (const stage of ['bytes', 'dom', 'code', 'wasm', 'canvas']) {
+      await page.goto('data:text/html,<main></main>');
+      const data = [];
+      for (let i=0; i<batches; ++i) {
+        const result = await page.evaluate(([stage,i]) => {
+          let count = 0;
+          const keep = (j,obj) => { if (!i && !j) window.firstItem = obj; };
+          if (stage === 'bytes') {
+            for (let j=0; j<20; j++) {
+              const v = new Uint8Array(65536+((i*3+j)%7)*1024);
+              v[17] = j; v[1024] = j;
+              count += v[17];
+              keep(j,v);
+            }
+            return count === 190 && window.firstItem[1024] === 0;
+          }
+          if (stage === 'dom') {
+            const root = document.querySelector('main');
+            root.replaceChildren();
+            for (let j=0; j<300; j++) {
+              const e = document.createElement('span');
+              e.className = 'item'; e.textContent = 'row '+j;
+              root.appendChild(e);
+              keep(j,e);
+            }
+            return root.childElementCount === 300 && window.firstItem.textContent === 'row 0';
+          }
+          if (stage === 'code') {
+            for (let j=0; j<40; j++) {
+              const f = new Function('v','return v + '+(i*40+j));
+              count += f(j);
+              keep(j,f);
+            }
+            return count === 1600*i+1560 && window.firstItem(42) === 42;
+          }
+          if (stage === 'wasm') {
+            if (typeof WebAssembly !== 'object') return 'unavailable';
+            for (let j=0; j<12; j++) {
+              const m = new WebAssembly.Memory({initial:1});
+              const v = new Uint8Array(m.buffer);
+              v[17] = j; v[1024] = j;
+              count += v[1024];
+              keep(j,m);
+            }
+            return count === 66 && window.firstItem.buffer.byteLength === 65536;
+          }
+          for (let j=0; j<5; j++) {
+            const c = document.createElement('canvas');
+            c.width = 320; c.height = 200;
+            c.getContext('2d').fillRect(0,0,320,200);
+            count += c.height;
+            keep(j,c);
+          }
+          return count === 1000 && window.firstItem.getContext('2d').getImageData(0,0,1,1).data[3] === 255;
+        }, [stage,i]);
+        if (result === 'unavailable') break;
+        assert.equal(result,true,stage);
+        if (!i || (i+1)%10 === 0 || i+1 === batches) {
+          const pss = treeKiB(pid);
+          assert(pss > 0);
+          data.push({batch:i+1,pss});
+        }
+      }
+      console.log(JSON.stringify({kind, workload:'churn', stage, unit:'KiB', data}));
+    }
+  } finally { await page.close(); }
+}
+
 async function measureLifetime({kind, context, pid}) {
   assert(pid, 'Lifetime measurements require a browser PID');
   const page = await context.newPage();
@@ -318,6 +394,8 @@ try {
   for (const kind of kinds) lanes.push(await launch(kind));
   if (workload === 'http') {
     for (const lane of lanes) await measureHTTP(lane);
+  } else if (workload === 'churn') {
+    for (const lane of lanes) await measureChurn(lane);
   } else if (workload === 'lifetime') {
     for (const lane of lanes) await measureLifetime(lane);
   } else {

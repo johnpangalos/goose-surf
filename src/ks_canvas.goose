@@ -761,7 +761,9 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     if id == 1530 { // bitmap(width, height, bitmap to write over): its number
         var reuse: i64 = -1;
         if a2.k == VK_NUM { reuse = a2.n as! i64; }
-        return v_int(img_new(es, a0.n as! i64, a1.n as! i64, reuse)), true;
+        let n = img_new(es, a0.n as! i64, a1.n as! i64, reuse);
+        if a3.k == VK_OBJ { es.imgs[n].owner = a3.r; }
+        return v_int(n), true;
     }
     if id == 1531 { // draw(bitmap, path, paint, stops, clips, shadow)
         cv_draw(es, a0.n as! i64, a1, a2, a3, arg(es, ab, argc, 4), arg(es, ab, argc, 5));
@@ -825,6 +827,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     if id == 1538 { // copyBitmap(bitmap): another just like it
         let m = es.imgs[a0.n as! i64];
         let n = img_new(es, m.w, m.h, -1);
+        if a1.k == VK_OBJ { es.imgs[n].owner = a1.r; }
         let to = es.imgs[n].at;
         for i in m.w * m.h * 4 { let v = es.ipix[m.at + i]; es.ipix[to + i] = v; }
         return v_int(n), true;

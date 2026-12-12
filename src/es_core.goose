@@ -480,7 +480,7 @@ struct ColShare { c: Col, w: f64 }
 struct CssImg { url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
-struct Img { w: i64, h: i64, at: i64, room: i64 }
+struct Img { w: i64, h: i64, at: i64, room: i64, owner: i64 = -1 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
 struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
@@ -496,7 +496,8 @@ root struct Es {
     atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
-    gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
+    gc_nodes: bool[>..] = [], gc_tree: i64[>..] = [], gc_pixel_next: i64 = 0,
+    gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
@@ -1011,7 +1012,7 @@ struct WMod {
 struct WInst { mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
 struct WFn { ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
 struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
-struct WMem { start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
+struct WMem { owner: i64 = -1, pinned: bool = false, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
 struct WGlo { t: i64 = 0, mutable: bool = false, lo: u64 = 0, hi: u64 = 0 }
 struct WObj { t: i64 = 0, start: i64 = 0, n: i64 = 0, js: i64 = -1 }
 struct WExn { tag: i64 = 0, start: i64 = 0, n: i64 = 0, js: Val = Val {}, has: bool = false }

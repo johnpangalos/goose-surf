@@ -36,7 +36,7 @@ const wasmThis = (v, kind, what) => { if (!wasmIs(v, kind)) throw new TypeError(
 // The objects there are for tables, memories, globals and tags, by number.
 const THINGS = { Table: new Map(), Memory: new Map(), Global: new Map(), Tag: new Map() };
 const wasmMark = (o, kind, id) => { hide(o, WASM, { kind, id }); THINGS[kind].set(id, o); return o; };
-const wasmThing = (kind, id) => THINGS[kind].get(id) || wasmMark(Object.create(wasmClasses[kind].prototype), kind, id);
+const wasmThing = (kind, id) => (kind === 'Memory' && $.wasmInfo(2,id,4)) || THINGS[kind].get(id) || wasmMark(Object.create(wasmClasses[kind].prototype), kind, id);
 
 const bufferSource = (v, what) => {
   if (G.ArrayBuffer.isView(v)) return [v.buffer, v.byteOffset, v.byteLength];
@@ -173,7 +173,10 @@ const Memory = class Memory {
     if (maximum >= 0 && maximum < initial) throw new RangeError(`${what}: Property 'maximum': value ${maximum} is below the lower bound ${initial}`);
     if (shared && maximum < 0) throw new TypeError(`${what}: If shared is true, maximum property should be specified.`);
     if (initial > 32768) throw new RangeError(`${what}: could not allocate memory`);
-    return wasmMark(Object.create(new.target.prototype), 'Memory', $.wasmMemory(initial, maximum, address, shared));
+    const memory = Object.create(new.target.prototype);
+    const id = $.wasmMemory(initial, maximum, address, shared, memory);
+    hide(memory, WASM, {kind:'Memory',id});
+    return memory;
   }
   get buffer() { return wasmBuffer(wasmThis(this, 'Memory', 'buffer')); }
   grow(delta) {
@@ -190,14 +193,17 @@ const Memory = class Memory {
     return wasmBuffer(id, Math.min(most, 65536) * 65536);
   }
 };
+const MEMORY_ID = $.symbol('memory id');
 const wasmBuffer = (id, most) => {
   const shared = $.wasmInfo(2, id, 3), b = $.wasmBuffer(id, (shared ? G.SharedArrayBuffer : G.ArrayBuffer).prototype, most);
+  if (!hasOwn(b,MEMORY_ID)) hide(b,MEMORY_ID,id);
   if (shared && !Object.isFrozen(b)) Object.freeze(b);
   return b;
 };
 // A buffer that follows a memory is resized by growing the memory.
 $.resizeMemory = (b, n) => {
-  for (const [id] of THINGS.Memory) if (wasmBuffer(id) === b) {
+  const id = b[MEMORY_ID];
+  if (id !== undefined && wasmBuffer(id) === b) {
     const now = $.bufferLength(b);
     if (n < now || n % 65536 || $.wasmMemoryGrow(id, (n - now) / 65536) < 0) throw new RangeError('ArrayBuffer.prototype.resize: Invalid length parameter');
   }

@@ -283,6 +283,85 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('128,000 cyclic objects beside a live Wasm instance, RSS (KiB)', wasm_rss)
     if len(sys.argv) == 1:
         assert max(wasm_rss) - min(wasm_rss) < 8 * 1024, 'WebAssembly instance blocked collection'
+    # Leave gaps before each live range. Preserve a view across suspension,
+    # an imported memory, a transferred canvas and two detached DOM trees.
+    exchange(page, t='cdp', id=350, method='Runtime.evaluate', params={'expression':"""
+      (async () => {
+        new Uint8Array(10003).fill(19);
+        const suspended = new Uint16Array([41,42]);
+        await new Promise(resolve => window.resumeView = resolve);
+        window.viewResult = suspended[1];
+      })();
+      (() => {
+        const buf = new ArrayBuffer(17, {maxByteLength:1024});
+        const data = new DataView(buf,3);
+        const view = new Uint8Array(buf,3);
+        view.fill(38,1,7);
+        buf.resize(9);
+        const copy = new Uint8Array(new Uint8Array([37]).buffer.transfer(5));
+        const m = new WebAssembly.Memory({initial:1, maximum:3});
+        const mod = new WebAssembly.Module(new Uint8Array([
+          0,97,115,109,1,0,0,0,2,10,1,3,101,110,118,1,109,2,0,1,7,5,1,1,109,2,0]));
+        const inst = new WebAssembly.Instance(mod,{env:{m}});
+        new Uint8Array(m.buffer)[128]=39;
+        const standalone = new WebAssembly.Memory({initial:1}).buffer;
+        new Uint8Array(standalone)[512]=40;
+        window.byteCheck = () => {
+          buf.resize(514);
+          const old = m.grow(1);
+          return [view[0], data.getUint8(1), view[6], view[510], copy[0], copy[4],
+                  inst.exports.m === m, old, new Uint8Array(m.buffer)[128],
+                  new Uint8Array(m.buffer)[65536],new Uint8Array(standalone)[512]];
+        };
+      })();
+      (() => {
+        const box = document.createElement('div');
+        box.innerHTML = '<canvas></canvas><span></span>';
+        box.note = 7;
+        box.firstChild.getContext('2d').fillRect(0,0,1,1);
+        window.childOnly = box.lastChild;
+        const c = new OffscreenCanvas(2,2);
+        const x = c.getContext('2d');
+        x.fillStyle='red'; x.fillRect(0,0,1,1);
+        window.snapshot = c.transferToImageBitmap();
+        c.width=30;
+      })()
+    """})
+    samples = []
+    for i in range(24):
+        result = exchange(page, t='cdp', id=351+i, method='Runtime.evaluate',
+                          params={'expression':"""
+          (() => {
+            let count = 0;
+            for (let j=0; j<8; ++j) {
+              const v = new Uint8Array(65537+j);
+              if (v[17] || v[65536]) throw Error('uncleared bytes');
+              v[17] = j;
+              const m = new WebAssembly.Memory({initial:1});
+              new Uint8Array(m.buffer)[0]=j;
+              const c = document.createElement('canvas');
+              c.getContext('2d').fillRect(0,0,1,1);
+              count += v[17] + new Uint8Array(m.buffer)[0];
+            }
+            return count;
+          })()
+        """, 'returnByValue':True})
+        assert result['value'] == 56, result
+        if i % 4 == 3:
+            samples.append(rss_kib(page))
+    exchange(page, t='cdp', id=380, method='Runtime.evaluate', params={'expression':'resumeView()'})
+    result = exchange(page, t='cdp', id=381, method='Runtime.evaluate', params={'expression':"""
+      (() => {
+        const x=childOnly.previousSibling.getContext('2d');
+        const alpha=x.getImageData(0,0,1,1).data[3];
+        x.drawImage(snapshot,0,0);
+        return [byteCheck(),viewResult,childOnly.parentNode.note,alpha,x.getImageData(0,0,1,1).data[0]];
+      })()
+    """, 'returnByValue':True})
+    assert result['value'] == [[0,38,0,0,37,0,True,1,39,0,40],42,7,255,255], result
+    print('Temporary buffers, Wasm memories and canvases, RSS (KiB)', samples)
+    if len(sys.argv) == 1:
+        assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'native storage retained'
     # Keep both a resolver and a settled result across many collections.
     # Dropped chains must release their handlers and any captured values.
     exchange(page, t='cdp', id=550, method='Runtime.evaluate', params={'expression':"""

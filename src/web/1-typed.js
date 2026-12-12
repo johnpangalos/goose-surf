@@ -126,7 +126,22 @@ class TypedArray {
     if (n) out.set(this.subarray(from, from + n));
     return out;
   }
-  fill(v, a, b) { const len = this.length, from = relative(a, len, 0), to = relative(b, len, len); v = Number(v); for (let i = from; i < to; i++) this[i] = v; return this; }
+  fill(v, a, b) {
+    const len = $.typedInfo(usable(this),3), kind = $.typedInfo(this,0);
+    if (kind === 9 || kind === 10) {
+      if (typeof v === 'number') throw new TypeError('Expected a BigInt');
+      v = G.BigInt(v);
+    } else v = +v;
+    const from = relative(a,len,0), end = relative(b,len,len);
+    // Argument conversion can detach or resize the backing buffer.
+    const count = Math.min(end,$.typedInfo(usable(this),3)) - from;
+    if (count < 1) return this;
+    this[from] = v;
+    const size = KINDS[kind][1], buf = $.typedInfo(this,1), at = $.typedInfo(this,2) + from*size;
+    // Convert once, then double the initialized byte range on each copy.
+    for (let n = size; n < count*size; n *= 2) $.bytesCopy(buf,at,buf,at+n,Math.min(n,count*size-n));
+    return this;
+  }
   map(f, t) { const n = this.length, out = new this.constructor(n); for (let i = 0; i < n; i++) out[i] = f.call(t, this[i], i, this); return out; }
   filter(f, t) { const out = []; for (let i = 0; i < this.length; i++) { const v = this[i]; if (f.call(t, v, i, this)) out.push(v); } return new this.constructor(out); }
   sort(f) {

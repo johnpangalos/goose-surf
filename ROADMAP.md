@@ -300,6 +300,28 @@ changed little, from 13.14 to 13.02 ms. All 14 PNGs matched byte for byte.
 Goose and Kitesurf were close on this one scene. Kitesurf had the lower
 90th percentile and both reference browsers handled seeks faster.
 
+### Storage under repeated allocation
+
+Run `KS_HOST=out/ks-serve node tools/bench-browser.mjs goose churn`.
+Each stage starts a new document and retains one object from the first
+batch. The table shows Linux browser-tree PSS in MiB at batch 30. The
+baseline uses the page engine and assets from `5f90507` with the same
+native host. Each column is one run. Collection schedules differ.
+
+| Work in each batch | Baseline | Goose | Chromium | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| 20 typed arrays, 64–70 KiB each | 71.9 | 45.5 | 167.1 | 429.3 |
+| Replace 300 DOM rows | 52.3 | 51.4 | 181.1 | 457.2 |
+| Compile 40 functions | 33.8 | 35.3 | 183.6 | 464.1 |
+| 12 standalone Wasm memories | 57.8 | 47.0 | 188.5 | 457.4 |
+| 5 canvases, 320 × 200 | 83.7 | 48.7 | 194.8 | 464.3 |
+
+Between batches 10 and 30, Goose grew by under 1 MiB in each of the
+typed array, Wasm and canvas workloads. DOM replacement grew by 5.5 MiB
+and new functions by 1.3 MiB. The [collector test](test-engine-gc.py)
+also checks suspended typed views, memory imports, detached DOM relatives
+and transferred canvas pixels across collections.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -314,10 +336,9 @@ Goose and Kitesurf were close on this one scene. Kitesurf had the lower
    and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
-2. **Long-running pages.** Check sustained growth with larger scripts and varied payloads.
-   The next larger project is lifetime management for DOM, bytecode, native
-   and Wasm storage. It needs tests for suspended work and references that
-   cross the VM boundary.
+2. **Long-running pages.** Detached wrappers, canvas pixels, typed arrays and
+   standalone Wasm memory now participate in collection. DOM records,
+   generated code, native images and Wasm instances can still accumulate.
 3. **Rendering and timing.** Kitesurf still leads at the 90th percentile.
    Seeking took 0.84 ms longer than Kitesurf on the 48-box scene.
    Next, try passing numeric animation values directly to the style engine.

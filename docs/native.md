@@ -205,11 +205,17 @@ and their UTF-16 data across page updates. Weak collections still retain their k
 while the collection is reachable. Live closures, suspended generators
 and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization
-can release UTF-16 storage. Interned strings, native references, surviving
-strings, string metadata, bytecode, DOM nodes and other arenas can still
-grow, especially in a long-lived host. WebAssembly host references,
-imported callbacks, memory buffers and exported wrappers stay live.
-Unrelated JavaScript garbage can be collected once both VMs are idle.
+can release UTF-16 storage.
+
+The collector follows typed views, standalone Wasm memories and their
+buffers. At idle it compacts live ranges in 256-byte blocks. It follows DOM
+links from documents and reachable wrappers, so a detached child keeps its
+siblings and parent alive. It also recovers pixels from discarded canvases,
+copies and transferred bitmaps after the last owner disappears.
+
+Interned strings, bytecode, DOM records, image and memory metadata can still
+grow. Native images, shared Wasm memory, instance imports and exports, and
+Wasm host references remain conservatively retained.
 A single long script runs to completion before this collector can reclaim memory.
 
 ## Checking the build

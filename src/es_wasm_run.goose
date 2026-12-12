@@ -1671,6 +1671,7 @@ fn w_link(es: Es&, inst: i64, k: i64, id: i64) -> bool {
             let t = es.w_mems[id];
             let w = es.w_mmems[p.idx];
             if t.big != w.big || t.shared != w.shared || ((t.len / 65536) as! u64) < w.lo || (w.has && (!t.has || t.hi > w.hi)) { return false; }
+            es.w_mems[id].pinned = true;
             es.w_links[i.mems + p.idx - m.mems] = id;
         },
         3 => {
@@ -1902,6 +1903,8 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
                 },
                 2 => {
                     let m = es.w_mems[k];
+                    if w == 4 && m.owner >= 0 { return v_obj(m.owner), true; }
+                    if w == 4 { return v_undef(), true; }
                     if w == 0 { return v_int(m.len), true; }
                     if w == 1 { if m.has { return v_num(m.hi as f64), true; } return v_int(-1), true; }
                     if w == 2 { return v_bool(m.big), true; }
@@ -1923,6 +1926,8 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         },
         1557 => { // wasmMemory(least, most or -1, big, shared)
             let m = w_mem_new(es, WLim { lo: a0.n as! u64, hi: max(0.0, a1.n) as! u64, has: a1.n >= 0.0, big: truthy(es, a2), shared: truthy(es, a3) });
+            let owner = arg(es, ab, argc, 4);
+            if owner.k == VK_OBJ && m >= 0 { es.w_mems[m].owner = owner.r; }
             return v_int(m), true;
         },
         1558 => { // wasmBuffer(memory, prototype, resizable: the most bytes or -1, undefined for what there is): a buffer of it

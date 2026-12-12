@@ -8,6 +8,8 @@ import es_lib;
 fn gc_budget(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     es.gc_next = used + max(16384, used / 4);
+    es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
+    es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
 }
 fn gc_init(es: Es&) {
     es.gc_floor = es.objs.len;
@@ -137,7 +139,7 @@ fn gc_roots(es: Es&) {
         let cls = es.objs[i].cls;
         // The resolver and its promise form an ordinary reachable graph.
         // Host regexp programs cache the interned pattern, not the wrapper.
-        if i >= es.gc_floor && (cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
+        if i >= es.gc_floor && (cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
             (cls == OC_NATIVE &&
              (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -153,7 +155,10 @@ fn gc_roots(es: Es&) {
         gc_val(es, f.host);
         gc_mark(es, f.js);
     }
-    for i in es.w_mems.len { gc_mark(es, es.w_mems[i].buf); }
+    for i in es.w_mems.len {
+        let m = es.w_mems[i];
+        if m.owner < 0 || m.pinned || m.shared { gc_mark(es, m.owner); gc_mark(es, m.buf); }
+    }
     for i in es.w_objs.len { gc_mark(es, es.w_objs[i].js); }
     for i in es.w_exns.len {
         if es.w_exns[i].has { gc_val(es, es.w_exns[i].js); }
@@ -273,8 +278,44 @@ fn gc_trace(es: Es&) {
             es.gc_strings[id] = s.managed && s.atom != id;
         }
     }
+    es.gc_nodes.clear();
+    es.gc_nodes.resize(es.nodes.len, false);
+    for i in es.nodes.len {
+        if es.nodes[i].kind == NK_DOCUMENT { gc_node(es, i); }
+    }
     gc_roots(es);
-    while es.gc_work.len > 0 {
+    gc_drain(es);
+    // Standalone WebAssembly.Memory and its current buffer are aliases.
+    // Either may be kept by script. A property on one may keep another pair.
+    var changed = true;
+    while changed {
+        changed = false;
+        for i in es.w_mems.len {
+            let m = es.w_mems[i];
+            if m.owner < 0 || m.buf < 0 || es.gc_live[m.owner] == es.gc_live[m.buf] { continue; }
+            gc_mark(es, m.owner); gc_mark(es, m.buf);
+            changed = true;
+        }
+        if changed { gc_drain(es); }
+    }
+}
+// Retain the entire tree for any reachable wrapper, including a detached
+// child whose parent or siblings carry listeners. Backend IDs stay stable.
+fn gc_node(es: Es&, n: i64) {
+    if n < 0 || es.gc_nodes[n] { return; }
+    es.gc_nodes[n] = true;
+    es.gc_tree.push(n);
+}
+fn gc_drain(es: Es&) {
+    while es.gc_work.len > 0 || es.gc_tree.len > 0 {
+        if es.gc_tree.len > 0 {
+            let d = es.nodes[es.gc_tree[es.gc_tree.len - 1]];
+            es.gc_tree.pop();
+            gc_mark(es, d.wrap);
+            gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
+            gc_node(es, d.content); gc_node(es, d.shadow); gc_node(es, d.host);
+            continue;
+        }
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
@@ -298,10 +339,13 @@ fn gc_trace(es: Es&) {
                 r = item.next;
             }
         }
+        else if o.cls == OC_NODE { gc_node(es, o.a); }
+        else if o.cls == OC_HOST { gc_mark(es, o.b); }
+        else if o.cls == OC_BUFFER { } // offsets and flags, no object IDs
         else if gc_is_collection(o.cls) { gc_collection(es, o.a); }
         else if gc_collection_iterator(o) { gc_collection(es, o.b); }
         else {
-            if o.cls != OC_FUNC && o.cls != OC_NODE { gc_mark(es, o.a); gc_mark(es, o.b); }
+            if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);
         }
         for i in o.el_len { gc_val(es, es.els[o.el_start + i]); }
@@ -364,6 +408,7 @@ fn gc_sweep(es: Es&) {
     es.gc_free = -1;
     for i in es.objs.len {
         if !es.gc_live[i] {
+            if es.objs[i].cls == OC_NODE { es.nodes[es.objs[i].a].wrap = -1; }
             if es.objs[i].cls == OC_PROMISE {
                 let rec = es.objs[i].a;
                 release_reactions(es, rec);
@@ -422,13 +467,84 @@ fn gc_sweep(es: Es&) {
     }
     es.els.resize(n);
 }
+// Buffers and Wasm memories share a byte arena. At an idle point there are
+// no borrowed addresses on either VM stack. Compact in 256-byte blocks so
+// overlapping views only need one move and metadata costs 1/32 of the arena.
+fn gc_byte_range(es: Es&, start: i64, size: i64) {
+    if size <= 0 { return; }
+    for i in (start / 256)..((start + size + 255) / 256) { es.gc_index[i] = 1; }
+}
+fn gc_buffer_size(o: Obj) -> i64 {
+    // A resizable JS buffer reserves its limit up front. Wasm buffers only
+    // expose current storage, and the memory owns its reserved capacity.
+    if o.d >= 0 && (o.d & 1) != 0 { return 0; }
+    if o.d >= 0 && (o.d & 4) != 0 { return o.b; }
+    return max(o.b, o.c);
+}
+fn gc_bytes(es: Es&) {
+    if es.bytes.len == 0 && es.w_mems.len == 0 { return; }
+    es.gc_index.clear();
+    es.gc_index.resize((es.bytes.len + 255) / 256, 0);
+    for i in es.w_mems.len {
+        let m = es.w_mems[i];
+        if m.owner >= 0 && !es.gc_live[m.owner] {
+            es.w_mems[i] = WMem {};
+        } else { gc_byte_range(es, m.start, m.cap); }
+    }
+    for i in es.objs.len {
+        if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
+            let o = es.objs[i];
+            gc_byte_range(es, o.a, gc_buffer_size(o));
+        }
+    }
+    var n: i64 = 0;
+    for i in es.gc_index.len {
+        if es.gc_index[i] == 0 { continue; }
+        let start = i * 256;
+        let size = min(256, es.bytes.len - start);
+        es.gc_index[i] = n;
+        if n != start { for j in size { es.bytes[n + j] = es.bytes[start + j]; } }
+        n += size;
+    }
+    if n == es.bytes.len { return; }
+    for i in es.w_mems.len {
+        let m = es.w_mems[i];
+        es.w_mems[i].start = if m.cap > 0 { es.gc_index[m.start / 256] + m.start % 256 } else { n };
+    }
+    for i in es.objs.len {
+        if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
+            let o = es.objs[i];
+            es.objs[i].a = if gc_buffer_size(o) > 0 { es.gc_index[o.a / 256] + o.a % 256 } else { n };
+        }
+    }
+    es.bytes.resize(n);
+}
+
+// Canvas snapshots can outlive their source. A JS owner follows the pixels
+// through transfers. Native images have no owner and keep their storage.
+fn gc_images(es: Es&) {
+    var n: i64 = 0;
+    for i in es.imgs.len {
+        let m = es.imgs[i];
+        if m.owner >= 0 && !es.gc_live[m.owner] {
+            es.imgs[i] = Img { w: 0, h: 0, at: 0, room: 0 };
+            continue;
+        }
+        if n != m.at {
+            for j in m.room { es.ipix[n + j] = es.ipix[m.at + j]; }
+            es.imgs[i].at = n;
+        }
+        n += m.room;
+    }
+    es.ipix.resize(n);
+}
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
-    if used < es.gc_next && es.gc_text_size < 1048576 { return; }
+    if used < es.gc_next && es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next && es.ipix.len < es.gc_pixel_next { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
     // budget. The long-lived host and large text bursts collect promptly.
-    if !es.gc_started && !es.gc_host && es.gc_text_size < 1048576 {
+    if !es.gc_started && !es.gc_host && es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next && es.ipix.len < es.gc_pixel_next {
         es.gc_started = true;
         es.gc_next = used + 8192;
         return;
@@ -438,6 +554,8 @@ fn gc_idle(es: Es&) {
     gc_trace(es);
     gc_compact_maps(es);
     gc_text(es);
+    gc_bytes(es);
+    gc_images(es);
     gc_scopes(es);
     gc_sweep(es);
     gc_budget(es);
