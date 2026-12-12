@@ -1280,6 +1280,43 @@ T.cookies = async ({ page, context }) => {
   await page.reload();
   assert.equal(await page.textContent('#o'), '');
 };
+T.heapUsage = async ({page,context}) => {
+  await page.setContent('<main>memory</main><iframe srcdoc="<p>child</p>"></iframe>');
+  const c = await context.newCDPSession(page);
+  const usage = () => c.send('Runtime.getHeapUsage');
+  await c.send('HeapProfiler.collectGarbage');
+  const start = await usage();
+  const handle = await page.evaluateHandle(() => {
+    const bytes = new Uint8Array(4 * 1024 * 1024);
+    bytes[bytes.length-1] = 71;
+    return bytes;
+  });
+  const held = await usage();
+  assert.ok(held.usedSize > 0 && held.totalSize >= held.usedSize);
+  assert.ok(held.backingStorageSize >= start.backingStorageSize + 4000000);
+  await c.send('HeapProfiler.collectGarbage');
+  assert.equal(await handle.evaluate(a => a[a.length-1]),71);
+  await handle.dispose();
+  await c.send('HeapProfiler.collectGarbage');
+  const end = await usage();
+  assert.ok(end.backingStorageSize < held.backingStorageSize - 4000000);
+  if (!real) {
+    const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+    const stats = () => c.send('Kitesurf.getMemoryStats', {targetId,resetPeak:true});
+    const before = await stats();
+    assert.ok(before.peakSize >= held.totalSize && before.domNodes > 4);
+    assert.ok(!before.frames,'shared engine was counted twice');
+    const collection = await c.send('Kitesurf.boaForceCollect', {targetId});
+    assert.ok(collection.beforeBytes >= collection.afterBytes && collection.afterBytes > 0);
+    const after = await stats();
+    assert.ok(after.collections > before.collections && after.peakSize < before.peakSize);
+    const all = await c.send('Kitesurf.getMemoryStats');
+    assert.ok(all.total.bytes >= all.byTarget[targetId].totalSize);
+    assert.equal((await c.send('Kitesurf.getMemoryStats',{targetId:'missing'})).error,'target not found');
+  }
+  await c.detach();
+};
+
 T.allDeclaration = async ({page}) => {
   await page.setContent('<style>div {color:red;width:71px}</style><div></div>');
   const states = await page.evaluate(() => {

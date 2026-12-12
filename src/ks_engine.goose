@@ -118,6 +118,55 @@ recursive fn enter(es: Es&, msg: Val) {
 }
 recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { return call3(es, hook_fn(es, "start"), v_undef(), url, html, o); }
 
+// Logical byte counts of the main VM arenas. Element widths follow
+// es_core's native records. These exclude allocator slack, hash indexes,
+// rendering buffers and the process hosting CDP.
+fn heap_slots(es: const Es&) -> i64 {
+    return es.objs.len * 120 + es.props.len * 64 + es.accessors.len * 16 +
+        (es.els.len + es.env_vals.len + es.consts.len) * 24 + es.envs.len * 32 +
+        es.maptabs.len * 24 + es.mapents.len * 88 + es.strs.len * 64 +
+        es.units.len * 2 + es.bytes.len + es.code.len * 4 + es.src.len;
+}
+fn heap_used(es: const Es&) -> i64 {
+    var free: i64 = 0;
+    var o = es.gc_free;
+    while o >= 0 { free += 1; o = es.objs[o].a; }
+    return heap_slots(es) - free * 120 - es.gc_text_free.len * 64;
+}
+fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
+    let used = heap_used(es);
+    let total = heap_slots(es);
+    es.heap_peak = max(es.heap_peak, total);
+    let peak = es.heap_peak;
+    if reset { es.heap_peak = total; }
+    let text = es.units.len * 2;
+    let buffers = es.bytes.len;
+    if details {
+        var count: i64 = 0;
+        for node in es.nodes { if node.kind != 0 { count += 1; } }
+        var active: i64 = 0;
+        for image in es.cssi { if image.how != 4 { active += 1; } }
+        reply_open(es, id);
+        out(es, "{\"domNodes\":"); out_int(es, count);
+        out(es, ",\"collections\":"); out_int(es, es.collections);
+        out(es, ",\"textBytes\":"); out_int(es, text);
+        out(es, ",\"bufferBytes\":"); out_int(es, buffers);
+        out(es, ",\"imageBytes\":"); out_int(es, es.ipix.len);
+        out(es, ",\"cssImageSlots\":"); out_int(es, es.cssi.len);
+        out(es, ",\"activeCSSImages\":"); out_int(es, active);
+        out(es, ",\"usedSize\":"); out_int(es, used);
+        out(es, ",\"totalSize\":"); out_int(es, total);
+        out(es, ",\"peakSize\":"); out_int(es, peak);
+        out(es, ",\"initialSize\":"); out_int(es, es.heap_initial);
+    } else {
+        reply_open(es, id);
+        out(es, "{\"usedSize\":"); out_int(es, used);
+        out(es, ",\"totalSize\":"); out_int(es, total);
+        out(es, ",\"embedderHeapUsedSize\":0,\"backingStorageSize\":"); out_int(es, buffers);
+    }
+    out(es, "}"); reply_close(es);
+}
+
 recursive fn handle(es: Es&, line: const u8[:]) {
     let msg = parse_line(es, line);
     let t = param_str(es, msg, "t");
@@ -136,6 +185,24 @@ recursive fn handle(es: Es&, line: const u8[:]) {
         let m = param_str(es, msg, "method");
         let id = param_num(es, msg, "id", 0.0) as! i64;
         if m < 0 { return; }
+        if str_eq_ascii(es, m, "Runtime.getHeapUsage") { heap_report(es, id, false, false); return; }
+        if str_eq_ascii(es, m, "Kitesurf.getMemoryStats") {
+            heap_report(es, id, true, param_true(es, param(es, msg, "params"), "resetPeak"));
+            return;
+        }
+        let stats = str_eq_ascii(es, m, "Kitesurf.boaForceCollect");
+        if stats || str_eq_ascii(es, m, "HeapProfiler.collectGarbage") {
+            // Nothing from the parsed message may be read past this point.
+            let before = heap_used(es);
+            if !gc_collect(es) { reply_error(es, id, "Cannot collect while running script"); return; }
+            if !stats { reply_empty(es, id); return; }
+            let after = heap_used(es);
+            reply_open(es, id);
+            out(es, "{\"beforeBytes\":"); out_int(es, before);
+            out(es, ",\"afterBytes\":"); out_int(es, after);
+            out(es, "}"); reply_close(es);
+            return;
+        }
         cdp_call(es, id, m, param(es, msg, "params"));
     } else if str_eq_ascii(es, t, "fetched") {
         hook2(es, "fetched", param(es, msg, "id"), param(es, msg, "r"));
@@ -180,6 +247,7 @@ fn main() {
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
     gc_init(es);
+    es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.
     let _trimmed = trim_memory();
@@ -191,6 +259,7 @@ fn main() {
         clock_tick(es);
         handle(es, line[..]);
         settle(es);
+        es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);
         if !next_line(es, line) { return; }
     }

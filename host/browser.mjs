@@ -205,12 +205,43 @@ export class Browser {
       if (!replied) this.send({ ...base, error: { code: e.code && Number.isInteger(e.code) ? e.code : -32000, message: e.message } });
     }
   }
+  // Same-origin frames and some popups share one engine. Query it once
+  // per request and count it only once in the browser total.
+  async #memory(method, p) {
+    const named = typeof p.targetId === 'string';
+    const pages = named ? [this.#pages.get(p.targetId)] : [...this.#pages.values()];
+    if (named && !pages[0]) return {error:'target not found'};
+    const reports = new Map(), byTarget = {};
+    for (const q of pages) {
+      const frames = method === 'Kitesurf.boaForceCollect' ? [q.main] : [...q.main.tree()];
+      const owners = new Set();
+      for (const f of frames) {
+        const owner = f.engine?.owner;
+        if (!owner || owners.has(owner)) continue;
+        owners.add(owner);
+        if (!reports.has(owner)) reports.set(owner, f.call(method, {resetPeak:p.resetPeak === true})
+          .catch(e => ({error:e.message})));
+      }
+      const [own,...children] = await Promise.all([...owners].map(o => reports.get(o)));
+      const value = own || {error:'no page engine'};
+      byTarget[q.id] = children.length ? {...value,frames:children} : value;
+    }
+    if (named) return byTarget[p.targetId];
+    if (method === 'Kitesurf.boaForceCollect') return {byTarget};
+    let bytes = 0, deltaBytes = 0;
+    for (const report of reports.values()) {
+      const r = await report;
+      if (!r.error) { bytes += r.totalSize; deltaBytes += r.totalSize - r.initialSize; }
+    }
+    return {byTarget, total:{bytes, deltaBytes, pageScriptBytes:bytes}};
+  }
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.getMemoryStats': case 'Kitesurf.boaForceCollect': return this.#memory(method,p);
       case 'Kitesurf.getConnectionInfo': return {connectionId:this.#connectionId};
       case 'Kitesurf.getScreencastStatus': {
         const q = p.targetId ? this.#pages.get(p.targetId) : page || this.#pages.values().next().value;

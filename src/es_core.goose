@@ -514,6 +514,7 @@ root struct Es {
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
     gc_nodes: bool[>..] = [], gc_tree: i64[>..] = [], gc_pixel_next: i64 = 0,
+    collections: i64 = 0, heap_peak: i64 = 0, heap_initial: i64 = 0,
     gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
     gc_units_at: i64 = 0,

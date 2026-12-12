@@ -7,6 +7,7 @@ import { Process } from './process.mjs';
 const STUCK_MS = 60_000;
 
 export class Engine {
+  get owner() { return this; }
   #process;
   #renew;
   #used = false; // has the process had a document?
@@ -174,6 +175,7 @@ export class Engine {
 
 // A document that shares the engine of the document its frame is in.
 class Seat {
+  get owner() { return this.#engine; }
   #engine;
   #place;
   #send;

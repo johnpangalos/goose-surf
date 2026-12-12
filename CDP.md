@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 131 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 134 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 15 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 51 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 48 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,11 +32,11 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | getConnectionInfo, getScreencastStatus, hasPendingCriticalResources | — | boaForceCollect, disposeRenderer, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getSessionInfo, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, getConnectionInfo, getMemoryStats, getScreencastStatus, hasPendingCriticalResources | — | disposeRenderer, getFontFaces, getLayoutMode, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getSessionInfo, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | — | clear, disable, enable, startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
-| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | getHeapUsage, setCustomObjectFormatterEnabled |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | setCustomObjectFormatterEnabled |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
@@ -98,6 +98,28 @@ and persisted compilations. The host keeps at most 256 records and
 omitted. Navigation drops the old document’s records. Inline start
 columns are approximate. Worker, dynamic eval and failed script
 notifications are incomplete.
+
+## Heap measurements
+
+`Runtime.getHeapUsage` measures logical storage in the main page VM.
+`totalSize` sums object and string slots, property and accessor records,
+elements, environments, map entries, constants, code, source, UTF-16
+text and byte buffers. `usedSize` subtracts reusable object and string
+slots. `backingStorageSize` reports byte buffers, already included in
+the total. The estimate excludes allocator capacity, lookup tables,
+the host and painting. Use process tree PSS for physical memory.
+`HeapProfiler.collectGarbage` requests collection between script calls.
+
+`Kitesurf.getMemoryStats` reports the same sizes plus DOM node counts,
+text and pixel bytes, CSS image slots, collections and peak logical bytes.
+`resetPeak` returns the previous peak and restarts sampling. The peak
+is sampled at command boundaries. The native engine has no Wasm runtime
+footprint to report. Separate frame processes appear under `frames`.
+The browser-wide total counts each shared process once.
+
+`Kitesurf.boaForceCollect` runs the Goose collector and returns
+`beforeBytes` and `afterBytes`. Both extensions take an optional
+`targetId`. Omitting it returns a `byTarget` report.
 
 ## Runtime bindings
 

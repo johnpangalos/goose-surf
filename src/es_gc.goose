@@ -790,8 +790,11 @@ fn gc_idle(es: Es&) {
         es.gc_next = used + 8192;
         return;
     }
+    let _collected = gc_collect(es);
+}
+fn gc_collect(es: Es&) -> bool {
+    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
     es.gc_started = true;
-    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return; }
     gc_trace(es);
     gc_scripts(es);
     gc_compact_maps(es);
@@ -802,4 +805,6 @@ fn gc_idle(es: Es&) {
     gc_sweep(es);
     gc_dom(es);
     gc_budget(es);
+    es.collections += 1;
+    return true;
 }

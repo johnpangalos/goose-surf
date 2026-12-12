@@ -545,6 +545,8 @@ export class Page {
         return {};
       }
       case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
+      case 'Runtime.getHeapUsage': case 'HeapProfiler.collectGarbage':
+        return this.main.call(method, p);
       case 'Runtime.runIfWaitingForDebugger': return {};
       case 'CSS.getStyleSheetText': {
         if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
