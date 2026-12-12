@@ -2358,8 +2358,8 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if ok2 { push(es, v_obj(r)); } else { ok = false; }
             },
             OP_TEMPLATE_OBJ => {
-                let site = es.code[pc];
-                pc += 1;
+                // The instruction itself is unique across compiled scripts.
+                let site = pc - 1;
                 let raw = pop(es);
                 let cooked = es.stack[es.sp - 1];
                 let cached = es.host_obj_cache.get(site + 7000000000000);

@@ -46,7 +46,7 @@ const OP_ARRAY_HOLE: i64 = 39;
 const OP_ARRAY_SPREAD: i64 = 40;
 const OP_CLOSURE: i64 = 41;      // tmpl
 const OP_REGEX: i64 = 42;        // src atom, flags atom
-const OP_TEMPLATE_OBJ: i64 = 43; // site id
+const OP_TEMPLATE_OBJ: i64 = 43; // site identified by this instruction’s address
 const OP_ADD: i64 = 44;
 const OP_SUB: i64 = 45;
 const OP_MUL: i64 = 46;
@@ -206,10 +206,8 @@ root struct Cs {
     cur_scope: i64 = -1,
     chain_lists: i64[>..] = [],
     names: i64[>..] = [],
-    tpl_sites: i64 = 0,
     err: bool = false,
     err_msg: u8[>..] = [],
-    src_id: i64 = 0,
     global_code: bool = true,
     fin_stack: i64[>..] = [],
     withs: i64 = 0,          // with statements around
@@ -235,7 +233,7 @@ fn mark_at(c: Cs&, pos: i64) {
 // A function's code, from mark on, is done: move it and its places to es.
 fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     let start = es.code.len;
-    for i in mark..c.code.len { es.code.push(c.code[i]); }
+    for i in mark..c.code.len { es.code.push(c.code[i] as i32); }
     c.code.resize(mark, 0);
     for i in marks..c.mark_pc.len {
         if es.quiet_tmpls == 0 { break; }
@@ -744,8 +742,6 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             compile_callee(c, p, es, n.a);
             let t = p.nodes[n.b];
             // first argument: template object
-            let site = c.tpl_sites;
-            c.tpl_sites += 1;
             // encode strings: push cooked/raw atoms list via template object op
             emit(c, OP_NEW_ARRAY);
             for i in t.b {
@@ -759,7 +755,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
                 emit1(c, OP_STR, p.nodes[q].b);
                 emit(c, OP_ARRAY_PUSH);
             }
-            emit1(c, OP_TEMPLATE_OBJ, id + c.src_id * 1000000000);
+            emit(c, OP_TEMPLATE_OBJ);
             for i in t.d { compile_expr(c, p, es, p.lists[t.c + i]); }
             emit1(c, OP_CALL, t.d + 1);
         },
@@ -2263,13 +2259,13 @@ fn default_ctor(c: Cs&, es: Es&, derived: bool, has_fields: bool) -> i64 {
     es.tmpls[t].func_slot = 3;
     es.tmpls[t].nslots = 4;
     if derived {
-        es.code.push(OP_DEFAULT_SUPER);
+        es.code.push(OP_DEFAULT_SUPER as i32);
     } else {
-        es.code.push(OP_GET_VAR); es.code.push(0); es.code.push(3);
-        es.code.push(OP_GET_VAR); es.code.push(0); es.code.push(0);
-        es.code.push(OP_INIT_FIELDS);
+        es.code.push(OP_GET_VAR as i32); es.code.push(0); es.code.push(3);
+        es.code.push(OP_GET_VAR as i32); es.code.push(0); es.code.push(0);
+        es.code.push(OP_INIT_FIELDS as i32);
     }
-    es.code.push(OP_RET_UNDEF);
+    es.code.push(OP_RET_UNDEF as i32);
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
     return t;

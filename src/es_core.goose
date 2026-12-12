@@ -509,7 +509,8 @@ root struct Es {
     envs: Env[>..] = [],
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
-    code: i64[>..] = [],
+    // Final opcodes, slot indices and jump offsets. Keep compiler arithmetic wide.
+    code: i32[>..] = [],
     reductions: Reduction[>..] = [],
     leaves: Leaf[>..] = [],
     consts: Val[>..] = [],
