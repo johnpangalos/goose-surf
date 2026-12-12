@@ -1838,15 +1838,22 @@ T.diagnosticReplay = async ({page,context}) => {
   },label);
   const c = await context.newCDPSession(page);
   const messages = [], errors = [];
+  const typed = [];
   c.on('Runtime.consoleAPICalled',m => {
-    if (m.args[0]?.value?.startsWith('replay-')) messages.push(m.args[0].value);
+    if (typeof m.args[0]?.value === 'string' && m.args[0].value.startsWith('replay-')) messages.push(m.args[0].value);
+    if (m.args[1]?.value === 'console-types') typed.push(m.args[0].type);
   });
   c.on('Log.entryAdded',({entry}) => {
     if (entry.url?.includes('/404?replay-')) errors.push(entry);
   });
   try {
     await log('early');
+    await page.evaluate(() => {
+      console.log();
+      for (const v of [undefined, null, 47, Symbol('sample'), {x: 1}]) console.log(v, 'console-types');
+    });
     await c.send('Runtime.enable');
+    assert.deepEqual(typed,['undefined','object','number','symbol','object']);
     await c.send('Log.enable');
     await log('live');
     await c.send('Runtime.disable');
@@ -1862,6 +1869,7 @@ T.diagnosticReplay = async ({page,context}) => {
     await c.send('Runtime.discardConsoleEntries');
     await c.send('Log.clear');
     await log('late');
+    if (!real) await page.evaluate(() => console.log('replay-large', 'x'.repeat(70000)));
     await c.send('Runtime.enable');
     await c.send('Log.enable');
     assert.deepEqual(messages,['replay-early','replay-live','replay-late']);

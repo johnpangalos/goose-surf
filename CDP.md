@@ -59,9 +59,11 @@ Enabling `Runtime` replays console messages and enabling `Log` replays
 network failures, including HTTP errors. Each domain has its own clear
 command, `Runtime.discardConsoleEntries` or `Log.clear`. History is shared
 by clients of a page and resets on main document commit. Together the
-two domains keep at most 200 messages and 131,072 UTF-16 units of text
-and URLs. Messages over 65,536 units go to live subscribers only.
-Console arguments are flattened to text. Violation reporting is unavailable.
+two domains keep at most 200 messages and 131,072 UTF-16 units of
+serialized event parameters. Messages over 65,536 units go to live
+subscribers only. Console calls retain argument types and object previews.
+Object handles depend on the originating execution context and their
+object group. Violation reporting is unavailable.
 The [replay check](test/playwright-features.mjs) verifies messages before,
 during and after a subscription against Chromium.
 

@@ -96,8 +96,12 @@ export class Page {
   }
   // Sends an event to the sessions that enabled `domain` ('' for all).
   emit(domain, method, params) {
-    if (method === 'Runtime.consoleAPICalled') this.#record(domain,method,params,params.args[0].value.length);
-    if (method === 'Log.entryAdded') this.#record(domain,method,params,params.entry.text.length + params.entry.url.length);
+    if (method === 'Runtime.consoleAPICalled' || method === 'Log.entryAdded') {
+      // Arguments are CDP RemoteObjects. A call can have no arguments,
+      // and symbols, undefined and object previews have no string value.
+      // Charge the whole event, including later arguments and stack frames.
+      this.#record(domain,method,params,JSON.stringify(params).length);
+    }
     for (const [id, domains] of this.sessions) {
       if (domain && !domains.has(domain)) continue;
       if (method === 'Runtime.bindingCalled') {
