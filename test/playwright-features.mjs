@@ -400,6 +400,40 @@ T.canvasCodec = async ({page}) => {
   });
   assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
 };
+T.inlineStyleLifetime = async ({page,context}) => {
+  await page.setContent('<div id="moving"></div><div style="width:37px" id="fixed"></div>');
+  await page.evaluate(() => {
+    window.saved = document.getElementById('fixed');
+    void saved.offsetWidth;
+    saved.remove();
+    const moving = document.getElementById('moving');
+    for (let i=1; i<=600; ++i) {
+      if (i===301) {
+        const rule = document.head.appendChild(document.createElement('style'));
+        rule.textContent = '.new,.alt{height:23px}.new::before{content:"ok"}';
+      }
+      moving.style.width = i+'px';
+      if (moving.offsetWidth!==i) throw Error('width mismatch at '+i);
+    }
+  });
+  if (!real) {
+    const c = await context.newCDPSession(page);
+    const {targetId} = (await c.send('Target.getTargetInfo')).targetInfo;
+    await c.send('Kitesurf.boaForceCollect',{targetId});
+    const {inlineStyles} = await c.send('Kitesurf.getMemoryStats',{targetId});
+    await c.detach();
+    assert.ok(inlineStyles < 260, 'retained inline blocks '+inlineStyles);
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    document.body.appendChild(saved);
+    const moving = document.getElementById('moving');
+    moving.className = 'new';
+    saved.className = 'alt';
+    return [moving.offsetWidth, moving.offsetHeight, saved.offsetWidth, saved.offsetHeight,
+      getComputedStyle(moving,'::before').content];
+  }),[600,23,37,23,'"ok"']);
+};
+
 T.cssImageLifetime = async ({page,context}) => {
   await page.setViewportSize({width:96,height:32});
   await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');

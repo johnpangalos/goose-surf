@@ -1613,7 +1613,11 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if a0.k != VK_STR { return a0, true; }
             let start = es.src.len;
             append_str_utf8_src(es, a0.r);
-            return eval_source(es, start, es.src.len, 1);
+            // Indirect eval runs in the world that supplied the builtin,
+            // even if the caller borrowed it from another window.
+            let script, world = compile_global_in(es, start, es.src.len, es.objs[f].pv.r);
+            if script < 0 { return v_undef(), false; }
+            return call0(es, v_obj(script), v_obj(realm_this(es, world)));
         },
         _ => { return v_undef(), true; },
     }

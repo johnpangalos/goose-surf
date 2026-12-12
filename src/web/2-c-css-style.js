@@ -263,11 +263,62 @@ const blockData = (load, save, extra) => ({
   setText(v) { const map = load(); map.clear(); DECLS.read(v, map); save(map); },
   ...extra,
 });
-const inlineBlock = el => {
-  let src = null, map = new Map();
-  const load = () => { const a = $.attr(el, 'style') || ''; if (a !== src) { src = a; map = DECLS.read(a); } return map; };
-  return [load, m => { const t = DECLS.lines(m, true).join(' '); src = t; map = m; el.setAttribute('style', t); }];
+// Keep the CSSOM spelling separate from the URL used by the cascade.
+// Replacing a longhand creates a new entry, so unrelated writes retain
+// the base that applied when that URL was assigned.
+const resolveInlineURLs = value => {
+  const tokens = CSSV.tokenize(value);
+  let changed = false;
+  const visit = list => {
+    for (const token of list) {
+      const url = token.t === 'u' ? token :
+        token.t === 'f' && token.l === 'url' && token.a[0]?.t === 's' ? token.a[0] : null;
+      if (url) {
+        if (!url.v || url.v.startsWith('#') || /^[a-z][-+.a-z0-9]*:/i.test(url.v)) continue;
+        try { url.v = new URL(url.v, K.baseURL()).href; changed = true; } catch {}
+      } else if (token.t === 'f') visit(token.a);
+    }
+  };
+  visit(tokens);
+  return changed ? CSSV.rawText(tokens) : value;
 };
+const inlineBlock = el => cached(el, 'inlineBlock', () => {
+  let src = null, map = new Map();
+  const resolve = (m, text) => {
+    if (!text.includes('url(')) return;
+    let resolved;
+    for (const [name,e] of m) {
+      if (!e.v.includes('url(') || (e.v.startsWith('url("data:') && e.v.indexOf('url(', 4) < 0)) continue;
+      if (e.absolute === undefined) e.absolute = resolveInlineURLs(e.v);
+      if (e.absolute !== e.v) {
+        if (!resolved) resolved = new Map(m);
+        resolved.set(name, { ...e, v: e.absolute });
+      }
+    }
+    return resolved;
+  };
+  const load = () => {
+    const a = $.attr(el, 'style') || '';
+    if (a !== src) {
+      src = a;
+      map = DECLS.read(a);
+      resolve(map, a);
+    }
+    return map;
+  };
+  // Capture URLs already present in markup when exposing the declaration
+  // block. Its first write can occur after a change to the document base.
+  load();
+  return [load, m => {
+    const t = DECLS.lines(m, true).join(' ');
+    src = t; map = m;
+    const resolved = resolve(m, t);
+    if (!resolved) { el.setAttribute('style', t); return; }
+    const old = $.attr(el, 'style');
+    $.setAttr(el, 'style', t, DECLS.lines(resolved, true).join(' '));
+    attrChanged(el, 'style', old, t, null);
+  }];
+});
 const inlineStyle = el => makeStyle(blockData(...inlineBlock(el)));
 
 // -------------------------------------------------------- computed style

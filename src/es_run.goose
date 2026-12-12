@@ -108,6 +108,9 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
 fn compile_global(es: Es&, start: i64, end: i64) -> i64, i64 {
     var world = es.realm * 2;
     if es.fp > 0 { world = es.frames[es.fp - 1].world; }
+    return compile_global_in(es, start, end, world);
+}
+fn compile_global_in(es: Es&, start: i64, end: i64, world: i64) -> i64, i64 {
     es.compile_world = world;
     let t = compile_source(es, start, end, false);
     es.compile_world = 0;

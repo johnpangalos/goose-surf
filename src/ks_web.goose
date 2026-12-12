@@ -445,6 +445,10 @@ fn world_init(es: Es&, r: i64) {
             let ns = plain_obj(es);
             copy_props(es, pr.v.r, ns);
             add_prop(es, w, pr.key, v_obj(ns), PF_DEFAULT);
+        } else if cls == OC_NATIVE && es.objs[pr.v.r].a == 718 {
+            let eval_fn = make_native(es, 718, "eval", 1);
+            es.objs[eval_fn].pv.r = r * 2 + 1;
+            add_prop(es, w, pr.key, v_obj(eval_fn), PF_DEFAULT);
         } else if es.objs[pr.v.r].callable || cls == OC_PLAIN {
             add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
         }
@@ -476,6 +480,9 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.realms.push(Realm { global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark });
     es.doc_realm.insert(d, r);
     copy_props(es, es.basics, g);
+    let eval_fn = make_native(es, 718, "eval", 1);
+    es.objs[eval_fn].pv.r = r * 2;
+    put_prop(es, g, atom(es, "eval"), v_obj(eval_fn), PF_HIDDEN);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
     let held = es.global;
     es.global = g;
@@ -1195,7 +1202,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         1413 => { node_detach(es, n); return v_undef(), true; },
         1414 => { return v_str_or_null(attr_get(es, n, intern(es, web_str(es, a1)))), true; },
-        1415 => { let nm = intern(es, web_str(es, a1)); let vl = web_str(es, a2); attr_set(es, n, nm, vl); return v_undef(), true; },
+        1415 => {
+            let nm = intern(es, web_str(es, a1));
+            let vl = web_str(es, a2);
+            attr_set(es, n, nm, vl);
+            if nm == A_STYLE && argc > 3 {
+                let resolved = arg(es, ab, argc, 3);
+                if resolved.k == VK_STR {
+                    let i = attr_find(es, n, nm);
+                    es.attrs[i].resolved = resolved.r;
+                }
+            }
+            return v_undef(), true;
+        },
         1416 => { attr_del(es, n, intern(es, web_str(es, a1))); return v_undef(), true; },
         1417 => {
             let out = array_new(es);

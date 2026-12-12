@@ -319,7 +319,7 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     var last: i64 = -1;
     var a = es.nodes[n].attr;
     while a >= 0 {
-        if es.attrs[a].name == name { es.attrs[a].val = val; return; }
+        if es.attrs[a].name == name { es.attrs[a].val = val; es.attrs[a].resolved = -1; return; }
         last = a;
         a = es.attrs[a].next;
     }
@@ -341,7 +341,7 @@ fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
     var last: i64 = -1;
     var a = es.nodes[n].attr;
     while a >= 0 {
-        if attr_is(es, a, ns, local) { es.attrs[a].val = val; return; }
+        if attr_is(es, a, ns, local) { es.attrs[a].val = val; es.attrs[a].resolved = -1; return; }
         last = a;
         a = es.attrs[a].next;
     }

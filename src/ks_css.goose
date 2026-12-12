@@ -2173,8 +2173,9 @@ fn css_inline(es: Es&, text: i64) -> i64 {
     let st = es.strs[text];
     let d0 = es.decls.len;
     css_decl_list(es, st.start, st.start + st.len);
-    let r = d0 * 65536 + (es.decls.len - d0);
+    let r = d0 * 65536 + min(65535, es.decls.len - d0);
     es.inline_by_str.insert(text, r);
+    es.inline_count += 1;
     return r;
 }
 
@@ -3253,8 +3254,11 @@ fn style_under(es: Es&, n: i64, parent: i64) {
     es.hints.clear();
     style_hints(es, n);
     var inl: i64 = 0;
-    let sa = attr_get(es, n, A_STYLE);
-    if sa >= 0 { inl = css_inline(es, sa); }
+    let sa = attr_find(es, n, A_STYLE);
+    if sa >= 0 {
+        let attr = es.attrs[sa];
+        inl = css_inline(es, if attr.resolved >= 0 { attr.resolved } else { attr.val });
+    }
     let key = shared_key(es, n, parent, inl);
     let slot = shared_find(es, key, n, parent);
     let st = es.styles.len;

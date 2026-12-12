@@ -84,7 +84,7 @@ fn gc_text(es: Es&) {
         let node = es.nodes[i];
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
     }
-    for i in es.attrs.len { gc_keep_text(es, es.attrs[i].val); }
+    for a in es.attrs { gc_keep_text(es, a.val); gc_keep_text(es, a.resolved); }
     es.gc_drop.clear();
     es.gc_drop.resize((es.units.len + 63) / 64, 0);
     for id in es.gc_candidates {
@@ -220,7 +220,7 @@ fn gc_roots(es: Es&) {
         // Regexp programs cache the interned pattern, not the wrapper.
         if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             (cls == OC_NATIVE &&
-             (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
+             (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN || es.objs[i].a == 718))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
@@ -483,6 +483,9 @@ fn gc_drain(es: Es&) {
                 gc_val(es, item.handler);
                 r = item.next;
             }
+        }
+        else if o.cls == OC_NATIVE && o.a == 718 {
+            if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
         }
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }
@@ -784,6 +787,47 @@ fn gc_dom(es: Es&) {
         if d.sdirty != 0 { es.sd_full = true; }
     }
 }
+// Inline declarations and permanent stylesheet rules share the same
+// arena. Trace ranges from rules and current attributes, including those
+// on detached nodes. Computed styles own copies, never arena offsets.
+fn gc_declarations(es: Es&) {
+    if es.inline_count < es.inline_next { return; }
+    es.gc_index.clear();
+    es.gc_index.resize(es.decls.len + 1, -1);
+    for r in es.rules {
+        for j in r.dn { es.gc_index[r.d0 + j] = 0; }
+    }
+    var live: i64[>..] = [];
+    for a in es.attrs {
+        let text = if a.resolved >= 0 { a.resolved } else { a.val };
+        let hit = es.inline_by_str.get(text);
+        if hit {
+            live.push(text); live.push(hit);
+            for j in (hit & 65535) { es.gc_index[(hit >> 16) + j] = 0; }
+            // get borrows the dictionary slot until the last use of hit.
+            es.inline_by_str.remove(text);
+        }
+    }
+    var n: i64 = 0;
+    for i in es.decls.len {
+        let keep = es.gc_index[i] == 0;
+        es.gc_index[i] = n;
+        if keep {
+            if n != i { es.decls[n] = es.decls[i]; }
+            n += 1;
+        }
+    }
+    es.gc_index[es.decls.len] = n;
+    es.decls.resize(n);
+    for i in es.rules.len { es.rules[i].d0 = es.gc_index[es.rules[i].d0]; }
+    es.inline_by_str.clear();
+    es.inline_count = live.len / 2;
+    for i in es.inline_count {
+        let span = live[2*i+1];
+        es.inline_by_str.insert(live[2*i], (es.gc_index[span >> 16] << 16) | (span & 65535));
+    }
+    es.inline_next = es.inline_count + max(256, es.inline_count / 2);
+}
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     let within = es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
@@ -812,6 +856,7 @@ fn gc_collect(es: Es&) -> bool {
     gc_scopes(es);
     gc_sweep(es);
     gc_dom(es);
+    gc_declarations(es);
     gc_budget(es);
     es.collections += 1;
     return true;

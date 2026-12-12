@@ -271,7 +271,7 @@ const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
-struct DAttr { name: i64, val: i64, next: i64 = -1, ns: i64 = 0, local: i64 = -1 }
+struct DAttr { name: i64, val: i64, resolved: i64 = -1, next: i64 = -1, ns: i64 = 0, local: i64 = -1 }
 // An HTML parse under way (ks_html).
 struct Hs {
     base: i64 = 0, fbase: i64 = 0, tbase: i64 = 0, // its parts of hp_stack, hp_fmt and hp_tmodes
@@ -782,6 +782,7 @@ root struct Es {
     rules: CssRule[>..] = [],
     sheets: CssSheet[>..] = [],
     sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
+    inline_count: i64 = 0, inline_next: i64 = 256,
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     layers: CssLayer[>..] = [],
     layer_uses: CssLayerUse[>..] = [],
