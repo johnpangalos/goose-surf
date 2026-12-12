@@ -3,7 +3,7 @@
 // first asks for them; when the page changes them, their text becomes the
 // sheet's text.
 
-const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText } = (() => {
+const { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, inspectSheets } = (() => {
 // ---------------------------------------------------------- selectors
 const SELECT = (() => {
 const { tokenize, idText, strText, rawText, splitComma, low } = CSSV;
@@ -671,7 +671,7 @@ const writeSheet = (s, text) => {
   readFonts(n || s, text, K.baseURL());
   $.touch();
 };
-const sheetChanged = s => { const d = s[SH]; if (d.locked) return; d.src = d.rules.map(r => r.cssText).join('\n'); if (!d.disabled) writeSheet(s, d.src); };
+const sheetChanged = s => { const d = s[SH]; if (d.locked) return; d.revision = (d.revision || 0) + 1; d.src = d.rules.map(r => r.cssText).join('\n'); if (!d.disabled) writeSheet(s, d.src); };
 const mutable = (s, m) => { if (s[SH].replacing) fail('NotAllowedError', `Failed to execute '${m}' on 'CSSStyleSheet': Can't modify a stylesheet while it's being replaced.`); };
 class CSSStyleSheet extends StyleSheet {
   constructor(o) {
@@ -732,5 +732,50 @@ const sheetLists = $.symbol('sheets');
 const styleSheetsOf = root => { if (root[sheetLists]) return root[sheetLists]; const items = () => $.query(root, 'style,link[rel~="stylesheet" i]', true).map(sheetOf).filter(Boolean), o = Object.create(StyleSheetList.prototype); hide(o, RU, items); return hide(root, sheetLists, indexed(o, items)); };
 // Constructed sheets are mirrored into one hidden <style> holder.
 const syncAdopted = () => { for (const r of K.adopters) $.adopted(r[ADOPTED].filter(s => s && !s.disabled).map(s => { const m = s.media.mediaText; const t = lowered(s[SH].text); return m ? `@media ${m} {\n${t}\n}` : t; }).join('\n'), r); };
-return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText };
+// Inspect the authored text. A CSSOM edit can change the rule tree
+// without changing the source text of a style element.
+let observed = null, serial = 0;
+const inspectSheets = {
+  watch(enabled) {
+    observed = enabled ? new Map() : null;
+    if (enabled) this.refresh();
+  },
+  text(id) {
+    if (observed) for (const entry of observed.values()) if (entry.id === id) return entry.text;
+    return null;
+  },
+  refresh() {
+    if (!observed) return;
+    const sheets = new Set([...styleSheetsOf(document), ...(document[ADOPTED] || [])]);
+    const remove = (s,entry) => {
+      observed.delete(s);
+      $.post('sheet', JSON.stringify({event:'Removed',id:entry.id}));
+    };
+    for (const [s,entry] of observed) if (!sheets.has(s)) remove(s,entry);
+    for (const s of sheets) {
+      const d = s[SH], n = d.owner, inline = n && $.name(n) === 'style';
+      const text = inline ? $.text(n) : sheetSource(s);
+      const old = observed.get(s);
+      if (old && (old.current === text || (!inline && old.revision !== d.revision))) {
+        old.current = text;
+        if (old.revision !== d.revision) {
+          old.revision = d.revision;
+          $.post('sheet', JSON.stringify({event:'Changed',id:old.id}));
+        }
+        continue;
+      }
+      if (old) remove(s,old);
+      const id = ++serial;
+      observed.set(s,{id,text,current:text,revision:d.revision});
+      const lines = text.split(/\r\n?|\n/);
+      const header = {sourceURL:s.href || (inline && K.url !== 'about:blank' ? K.url : ''),
+        origin:'regular', title:s.title || '', disabled:s.disabled, isInline:!!inline && K.url !== 'about:blank',
+        isMutable:!n, isConstructed:!n, startLine:0, startColumn:0, length:text.length,
+        endLine:lines.length-1, endColumn:lines[lines.length-1].length};
+      if (n) header.ownerNode = $.backendId(n);
+      $.post('sheet', JSON.stringify({event:'Added',id,header}));
+    }
+  }
+};
+return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, inspectSheets };
 })();

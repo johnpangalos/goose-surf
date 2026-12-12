@@ -34,6 +34,8 @@ export class Page {
   #scripts = new Map();
   #nextScript = 1;
   #compiled = new Map(); // Runtime session -> one-shot scripts
+  #styleClients = new Set();
+  #sheets = new Map();
   #debuggers = new Set();
   #sources = new Map();
   #sourceUnits = 0;
@@ -112,6 +114,27 @@ export class Page {
     }
     return { media: this.#media, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
   }
+  watchStyles(frame) {
+    if (this.#styleClients.size && frame.base) return frame.hook('watchStyles',true).catch(() => {});
+  }
+  sheetEvent(frame,{event,id,header}) {
+    if (!this.#styleClients.size) return;
+    const styleSheetId = 'style-sheet-' + frame.base + '-' + id;
+    if (event === 'Added') {
+      if (header.ownerNode) header.ownerNode += frame.number * NODE_STEP;
+      Object.assign(header,{frameId:frame.id,styleSheetId});
+      this.#sheets.set(styleSheetId,{frame,id,header});
+      this.emit('CSS','CSS.styleSheetAdded',{header});
+    } else if (this.#sheets.has(styleSheetId)) {
+      if (event === 'Removed') this.#sheets.delete(styleSheetId);
+      this.emit('CSS','CSS.styleSheet'+event,{styleSheetId});
+    }
+  }
+  #stopStyles(sessionId) {
+    if (!this.#styleClients.delete(sessionId) || this.#styleClients.size) return;
+    this.#sheets.clear();
+    for (const f of this.main.tree()) if (f.base) f.hook('watchStyles',false).catch(() => {});
+  }
   #forgetSource(id) {
     this.#sourceUnits -= this.#sources.get(id).text.length;
     this.#sources.delete(id);
@@ -149,11 +172,15 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
-    if (frame.main) { this.#sources.clear(); this.#sourceUnits = 0; }
+    if (frame.main) { this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0; }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    for (const [styleSheetId,entry] of this.#sheets) if (entry.frame === frame) {
+      this.#sheets.delete(styleSheetId);
+      this.emit('CSS','CSS.styleSheetRemoved',{styleSheetId});
+    }
     for (const [id, entry] of this.#sources) if (entry.frame === frame) this.#forgetSource(id);
     for (const scripts of this.#compiled.values()) {
       for (const [id, entry] of scripts) if (entry.frame === frame) scripts.delete(id);
@@ -346,7 +373,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopStyles(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -411,6 +438,11 @@ export class Page {
             this.browser.send({sessionId,method:'WebMCP.toolsAdded',params:{tools:[...tools.values()]}});
         } else await Promise.all([...this.main.tree()].map(f => this.watchTools(f,true)));
       }
+      if (domain === 'CSS' && fresh) {
+        this.#styleClients.add(sessionId);
+        for (const {header} of this.#sheets.values()) this.browser.send({sessionId,method:'CSS.styleSheetAdded',params:{header}});
+        if (this.#styleClients.size === 1) await Promise.all([...this.main.tree()].map(f => this.watchStyles(f)));
+      }
       if (domain === 'Debugger') {
         if (fresh) {
           this.#debuggers.add(sessionId);
@@ -432,6 +464,7 @@ export class Page {
         this.network.disableBodies(sessionId);
         await this.cacheOverride(sessionId,false);
       }
+      if (domain === 'CSS') this.#stopStyles(sessionId);
       if (domain === 'Debugger') this.#stopDebugger(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
@@ -513,6 +546,13 @@ export class Page {
       }
       case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
       case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'CSS.getStyleSheetText': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const entry = this.#sheets.get(p.styleSheetId);
+        const text = entry && await entry.frame.hook('styleText',entry.id);
+        if (text == null) throw new Error('No style sheet with given id found');
+        return {text};
+      }
       case 'Debugger.getScriptSource': {
         if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
         const entry = this.#sources.get(p.scriptId);

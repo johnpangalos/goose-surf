@@ -125,11 +125,12 @@ K.frameNamed = (name, url, o) => {
   return n || null;
 };
 // Nothing more to run for now: tell the host of frames that changed size.
-let settledVersion = -1;
+let settledVersion = -1, inspectingStyles = false;
 K.settled = () => {
   // Every document gets this hook after every reply. Measuring an idle
   // frame would evict the other document's style and layout.
   const version = $.renderVersion();
+  if (inspectingStyles && version !== settledVersion) inspectSheets.refresh();
   if (!live.size && !painted.size && !fireSoon.length) {
     if (version === settledVersion || (K.sheets && !frames.size)) return;
   }
@@ -145,6 +146,8 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  watchStyles(enabled) { inspectingStyles = enabled; inspectSheets.watch(enabled); },
+  styleText(id) { return inspectSheets.text(id); },
   watchScripts(enabled) { watchingScripts = enabled; return enabled ? recentScripts : []; },
   composition: K.composition,
   clearImageCache: K.clearImageCache,

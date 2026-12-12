@@ -1280,6 +1280,41 @@ T.cookies = async ({ page, context }) => {
   await page.reload();
   assert.equal(await page.textContent('#o'), '');
 };
+T.styleSources = async ({page,context}) => {
+  const text = '/* 🟡 theme */ h1 { color: red; }';
+  await page.setContent('<style>'+text+'</style><h1>Hi</h1>');
+  const client = await context.newCDPSession(page);
+  const added = [], removed = [], changed = [];
+  client.on('CSS.styleSheetAdded',({header}) => added.push(header));
+  client.on('CSS.styleSheetRemoved',({styleSheetId}) => removed.push(styleSheetId));
+  client.on('CSS.styleSheetChanged',({styleSheetId}) => changed.push(styleSheetId));
+  const read = styleSheetId => client.send('CSS.getStyleSheetText',{styleSheetId}).then(r => r.text);
+  const until = async predicate => {
+    for(let i=0; i<80 && !predicate(); i++) await new Promise(resolve=>setTimeout(resolve,10));
+    assert(predicate(), JSON.stringify({added,removed,changed}));
+  };
+  try {
+    await client.send('DOM.enable');
+    await client.send('CSS.enable');
+    await until(()=>added.length===1);
+    const sheet = added[0];
+    assert.equal(sheet.length,text.length);
+    assert.equal(await read(sheet.styleSheetId),text);
+    await page.evaluate(()=>document.styleSheets[0].insertRule('body { margin: 20px; }',0));
+    await until(()=>changed.includes(sheet.styleSheetId));
+    assert.equal(await read(sheet.styleSheetId),text);
+    const replacement = 'h1 {color: blue}';
+    await page.evaluate(t=>{document.querySelector('style').textContent=t;},replacement);
+    await until(()=>removed.includes(sheet.styleSheetId) && added.length===2);
+    assert.equal(await read(added[1].styleSheetId),replacement);
+    await assert.rejects(read(sheet.styleSheetId));
+    await page.evaluate(()=>document.querySelector('style').remove());
+    await until(()=>removed.includes(added[1].styleSheetId));
+    await client.send('CSS.disable');
+    await page.addStyleTag({content:'p {color:green}'});
+    assert.equal(added.length,2);
+  } finally { await client.detach(); }
+};
 T.inspect = async ({page, context}) => {
   await page.setContent('<!doctype html><section><div style="width:60px;height:40px;color:red!important">Hi</div></section>');
   const client = await context.newCDPSession(page);
