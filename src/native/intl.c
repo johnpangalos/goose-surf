@@ -19,6 +19,7 @@
 #include <unicode/ureldatefmt.h>
 #include <unicode/udateintervalformat.h>
 #include <unicode/unumberrangeformatter.h>
+#include <unicode/unumberformatter.h>
 #endif
 
 static const char *field(json_object *obj, const char *name) {
@@ -65,6 +66,7 @@ static const char *number_part(int32_t id) {
         case UNUM_DECIMAL_SEPARATOR_FIELD: return "decimal";
         case UNUM_GROUPING_SEPARATOR_FIELD: return "group";
         case UNUM_CURRENCY_FIELD: return "currency";
+        case UNUM_MEASURE_UNIT_FIELD: return "unit";
         case UNUM_PERCENT_FIELD: return "percentSign";
         case UNUM_SIGN_FIELD: return "minusSign";
         default: return "literal";
@@ -260,7 +262,7 @@ static json_object *value_parts(const UFormattedValue *v, json_object *o,
         if (!unit) {
             const char *origin = source[i] == 1 ? "startRange" : source[i] == 2 ? "endRange" : "shared";
             json_object_object_add(part, "source", json_object_new_string(origin));
-        } else if (fields[i] >= 0) json_object_object_add(part, "unit", json_object_new_string(unit));
+        } else if (*unit && fields[i] >= 0) json_object_object_add(part, "unit", json_object_new_string(unit));
         i = j;
     }
     return out;
@@ -306,6 +308,23 @@ static json_object *date_range(const char *loc, json_object *o, double a, double
         udtitvfmt_closeResult(res);
     }
     udtitvfmt_close(fmt);
+    return out;
+}
+
+static json_object *unit_number(const char *loc, json_object *o, const char *input) {
+    g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+    UErrorCode status = U_ZERO_ERROR;
+    UNumberFormatter *fmt = unumf_openForSkeletonAndLocale(skeleton, -1, loc, &status);
+    if (!fmt) return NULL;
+    UFormattedNumber *res = unumf_openResult(&status);
+    json_object *out = NULL;
+    if (res) {
+        unumf_formatDecimal(fmt, input, -1, res, &status);
+        const UFormattedValue *v = unumf_resultAsValue(res, &status);
+        out = value_parts(v, o, FALSE, "", status);
+        unumf_closeResult(res);
+    }
+    unumf_close(fmt);
     return out;
 }
 
@@ -423,6 +442,7 @@ static json_object *operate(json_object *req) {
 #if U_ICU_VERSION_MAJOR_NUM >= 71
     const char *end = field(req, "b");
     if (!strcmp(method, "relative")) return relative_time(loc, o, g_ascii_strtod(input, NULL), end);
+    if (!strcmp(method, "unitNumber")) return unit_number(loc, o, input);
     if (!strcmp(method, "dateRange")) return date_range(loc, o, g_ascii_strtod(input, NULL), g_ascii_strtod(end, NULL));
     if (!strcmp(method, "numberRange") || !strcmp(method, "pluralRange"))
         return number_range(loc, o, input, end, !strcmp(method, "pluralRange"));

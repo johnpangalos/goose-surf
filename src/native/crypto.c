@@ -5,6 +5,7 @@
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
+#include <openssl/kdf.h>
 #include <openssl/rand.h>
 
 static GBytes *binary_result(const unsigned char *data, gsize n) {
@@ -104,6 +105,32 @@ end:
     return result;
 }
 
+static GBytes *hkdf(json_object *obj, const guchar *key, gsize k) {
+    int bits = json_object_get_int(json_object_object_get(obj, "bits"));
+    const EVP_MD *hash = bits == 256 ? EVP_sha256() : bits == 384 ? EVP_sha384() :
+                         bits == 512 ? EVP_sha512() : bits == 1 ? EVP_sha1() : NULL;
+    int bytes = json_object_get_int(json_object_object_get(obj, "bytes"));
+    if (!hash || bytes <= 0 || bytes > 255 * EVP_MD_size(hash) || k > G_MAXINT) return NULL;
+    gsize sn, in;
+    g_autofree guchar *salt = decode(obj, "salt", &sn);
+    g_autofree guchar *info = decode(obj, "info", &in);
+    if (sn > G_MAXINT || in > G_MAXINT) return NULL;
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, NULL);
+    if (!ctx) return NULL;
+    g_autofree guchar *out = g_malloc(bytes);
+    size_t size = bytes;
+    GBytes *result = NULL;
+    if (EVP_PKEY_derive_init(ctx) > 0 && EVP_PKEY_CTX_set_hkdf_md(ctx, hash) > 0 &&
+        (!sn || EVP_PKEY_CTX_set1_hkdf_salt(ctx, salt, (int)sn) > 0) &&
+        EVP_PKEY_CTX_set1_hkdf_key(ctx, k ? key : (const guchar *)"", (int)k) > 0 &&
+        (!in || EVP_PKEY_CTX_add1_hkdf_info(ctx, info, (int)in) > 0) &&
+        EVP_PKEY_derive(ctx, out, &size) > 0 && size == (size_t)bytes)
+        result = binary_result(out, size);
+    OPENSSL_cleanse(out, bytes);
+    EVP_PKEY_CTX_free(ctx);
+    return result;
+}
+
 GBytes *ks_crypto(const char *data, gsize len) {
     if (len >= G_MAXINT) return NULL;
     g_autofree char *text = g_strndup(data, len);
@@ -114,7 +141,9 @@ GBytes *ks_crypto(const char *data, gsize len) {
     gsize k, n;
     g_autofree guchar *key = decode(obj, "key", &k);
     g_autofree guchar *input = decode(obj, "input", &n);
-    if (!g_strcmp0(method, "generateKey")) {
+    if (!g_strcmp0(method, "deriveBits") || !g_strcmp0(method, "deriveKey")) {
+        result = hkdf(obj, key, k);
+    } else if (!g_strcmp0(method, "generateKey")) {
         int bytes = json_object_get_int(json_object_object_get(obj, "bytes"));
         if (bytes > 0 && bytes <= 65536) {
             g_autofree guchar *buf = g_malloc(bytes);

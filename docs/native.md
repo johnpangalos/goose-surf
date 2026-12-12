@@ -152,11 +152,14 @@ answered. Queuing another command leaves the current deadline intact.
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
 and SHA-512 digests. With libcrypto it supports raw and symmetric JWK import and
 export, generation, AES-GCM, AES-CTR and AES-CBC encryption and decryption, and HMAC signing
-and verification. With Fontconfig it can match fallback typefaces
+and verification. Non-extractable raw HKDF keys support deriveBits and
+deriveKey with the SHA hashes above and AES or HMAC targets. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
-percent and date formats, collation, segmentation and plural selection.
+percent, unit and date formats, collation, segmentation and plural selection.
 The native locale adapter implements a subset of options and methods.
 It supports localized lists and separate number, date and list parts.
+NumberFormat accepts simple units and per-unit pairs with long, short
+and narrow labels, including ranges.
 With ICU 71 or newer it also handles relative time, plural ranges, and
 number and date ranges with source labels on their parts. Range formatting
 uses the common options above. Plural ranges use default digit settings.

@@ -55,8 +55,16 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
         return {value:label || (o.fallback === 'code' ? original : null)};
       }
     } else if (cls === 'NumberFormat') {
-      o.style = choice('style', ['decimal','percent','currency'], 'decimal');
+      o.style = choice('style', ['decimal','percent','currency','unit'], 'decimal');
       if (resolved) o.numberingSystem = call('digits', locale);
+      if (o.style === 'unit') {
+        if (options.unit === undefined) throw new TypeError('Unit is required');
+        const units = 'acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon gigabit gigabyte gram hectare hour inch kilobit kilobyte kilogram kilometer liter megabit megabyte meter microsecond mile mile-scandinavian milliliter millimeter millisecond minute month nanosecond ounce percent petabyte pound second stone terabit terabyte week yard year'.split(' ');
+        const parts = String(options.unit).split('-per-');
+        if (parts.length > 2 || parts.some(p => !units.includes(p))) throw new RangeError('Invalid unit');
+        o.unit = options.unit;
+        o.unitDisplay = choice('unitDisplay', ['long','short','narrow'], 'short');
+      }
       if (o.style === 'currency') {
         if (options.currency === undefined) throw new TypeError('Currency code is required');
         o.currency = String(options.currency).toUpperCase();
@@ -72,15 +80,21 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       o.minimumIntegerDigits = digits('minimumIntegerDigits',1,21,1);
       o.minimumFractionDigits = digits('minimumFractionDigits',0,100,Math.min(fraction, options.maximumFractionDigits ?? fraction));
       o.maximumFractionDigits = digits('maximumFractionDigits',o.minimumFractionDigits,100,
-        Math.max(o.minimumFractionDigits, o.style === 'decimal' ? 3 : fraction));
+        Math.max(o.minimumFractionDigits, o.style === 'decimal' || o.style === 'unit' ? 3 : fraction));
       o.useGrouping = options.useGrouping ?? 'auto';
-      if (range) {
+      if (range || (o.unit && !resolved)) {
         const min = o.minimumFractionDigits, max = o.maximumFractionDigits;
         o.skeleton = ['rounding-mode-half-up', max ? '.'+'0'.repeat(min)+'#'.repeat(max-min) : 'precision-integer',
           'integer-width/+'+'0'.repeat(o.minimumIntegerDigits), o.useGrouping ? '' : 'group-off',
+          o.unit ? 'unit/'+o.unit+' unit-width-'+(o.unitDisplay === 'long' ? 'full-name' : o.unitDisplay) :
           o.currency ? 'currency/'+o.currency : o.style === 'percent' ? 'percent scale/100' : ''
         ].filter(Boolean).join(' ');
-        return interval('numberRange');
+        const result = range ? interval('numberRange') : run('unitNumber');
+        // ICU marks a short percent unit as a percent sign. ECMA-402
+        // distinguishes unit formatting from scaling a decimal by 100.
+        if (o.unit === 'percent' && o.parts)
+          for (const part of result.value) if (part.type === 'percentSign') part.type = 'unit';
+        return result;
       }
       if (method === 'format' || o.parts) return run('number');
     } else if (cls === 'DateTimeFormat' || cls === 'Date') {

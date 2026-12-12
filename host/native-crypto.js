@@ -15,6 +15,14 @@ function nativeKeyOperation(context, {method, args}) {
     if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
     const [alg, extractable, usages] = importing ? args.slice(2) : args;
     const name = nameOf(alg);
+    if (importing && name === 'HKDF') {
+      if (args[0] !== 'raw') return unsupported;
+      if (extractable || !usages.length || usages.some(u => !['deriveBits','deriveKey'].includes(u)))
+        return fail('SyntaxError','HKDF requires a non-extractable derivation key');
+      const k = keys.size + 1, algorithm = {name};
+      keys.set(k, {bytes:btoa(args[1].b), usages, algorithm, extractable});
+      return {value:{k, type:'secret', algorithm, usages, extractable}};
+    }
     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(name)) return unsupported;
     const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt'];
     if (!usages.length || usages.some(u => !allowed.includes(u))) return fail('SyntaxError','Invalid key usages');
@@ -53,7 +61,7 @@ function nativeKeyOperation(context, {method, args}) {
     keys.set(k, {bytes:encoded.slice(1), usages, algorithm, extractable});
     return {value:{k, type:'secret', algorithm, usages, extractable}};
   }
-  if (!['exportKey','encrypt','decrypt','sign','verify'].includes(method)) return unsupported;
+  if (!['exportKey','encrypt','decrypt','sign','verify','deriveKey','deriveBits'].includes(method)) return unsupported;
   const [alg, handle, data, message] = args;
   const key = keys.get(handle.k);
   if (!key) return fail('InvalidStateError','Unknown key');
@@ -68,6 +76,30 @@ function nativeKeyOperation(context, {method, args}) {
   }
   if (nameOf(alg) !== key.algorithm.name || !key.usages.includes(method))
     return fail('InvalidAccessError','Key does not permit this operation');
+  if (method === 'deriveBits' || method === 'deriveKey') {
+    if (key.algorithm.name !== 'HKDF') return unsupported;
+    if (!alg.hash || typeof alg.info?.b !== 'string' || typeof alg.salt?.b !== 'string')
+      return fail('TypeError','HKDF requires hash, info and salt');
+    const hash = nameOf(alg.hash);
+    if (!/^SHA-(1|256|384|512)$/.test(hash)) return unsupported;
+    const bits = Number(hash.slice(4));
+    let length = data;
+    if (method === 'deriveKey') {
+      const target = nameOf(data);
+      if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return unsupported;
+      if (target === 'HMAC' && !data.hash) return fail('TypeError','Missing hash');
+      length = target === 'HMAC' && data.length === undefined ?
+        (['SHA-384','SHA-512'].includes(nameOf(data.hash)) ? 1024 : 512) : Number(data.length);
+      if (target !== 'HMAC' && ![128,192,256].includes(length)) return operation;
+    }
+    if (!Number.isInteger(length) || length <= 0 || length % 8 || length > 255 * (bits === 1 ? 160 : bits))
+      return operation;
+    const encoded = run({key:key.bytes, bits, bytes:length/8, salt:btoa(alg.salt.b), info:btoa(alg.info.b)});
+    if (!encoded || encoded[0] !== '+') return operation;
+    const raw = {b:atob(encoded.slice(1))};
+    if (method === 'deriveBits') return {value:raw};
+    return nativeKeyOperation(context, {method:'importKey', args:['raw', raw, data, args[3], args[4]]});
+  }
   const params = {key:key.bytes, input:btoa((method === 'verify' ? message : data).b)};
   if (key.algorithm.name === 'HMAC') {
     params.bits = Number(key.algorithm.hash.name.slice(4));

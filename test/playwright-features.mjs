@@ -1015,6 +1015,48 @@ T.aesModes = async ({page}) => {
   if (real || process.env.KS_HOST) expected[expected.length - 2] = 'DataError';
   assert.deepEqual(await page.evaluate(vectors), expected);
 };
+T.intlUnits = async ({page}) => {
+  await page.goto(base);
+  const values = await page.evaluate(() => {
+    const make = (unit,unitDisplay='long',locale='en-US') =>
+      new Intl.NumberFormat(locale,{style:'unit',unit,unitDisplay});
+    const rate = make('kilometer-per-hour');
+    const parts = rate.formatToParts(1.25);
+    const range = rate.formatRangeToParts(1,2);
+    let invalid;
+    try { make('meter-per-second-per-hour'); } catch(e) { invalid = e.name; }
+    return [rate.format(1.25),parts.map(p=>p.type),parts.map(p=>p.value).join(''),
+      make('minute').format(1),make('kilogram','short','de-DE').format(3.5),
+      range.some(p=>p.type==='unit'),range.map(p=>p.value).join('')===rate.formatRange(1,2),
+      invalid,rate.resolvedOptions().unitDisplay,make('percent','short').formatToParts(12.5).at(-1).type];
+  });
+  assert.deepEqual(values,['1.25 kilometers per hour',['integer','decimal','fraction','literal','unit'],
+    '1.25 kilometers per hour','1 minute','3,5 kg',true,true,'RangeError','long','unit']);
+};
+
+T.hkdf = async ({page}) => {
+  await page.goto(base);
+  const values = await page.evaluate(async () => {
+    // Public test vector from RFC 5869, appendix A.1.
+    const c = crypto.subtle;
+    const hex = b => Array.from(new Uint8Array(b), v => v.toString(16).padStart(2,'0')).join('');
+    const error = async task => { try { await task(); } catch (e) { return e.name; } };
+    const ikm = new Uint8Array(22).fill(11);
+    const key = await c.importKey('raw',ikm,'HKDF',false,['deriveKey','deriveBits']);
+    const params = {name:'HKDF',hash:'SHA-256',salt:Uint8Array.from({length:13},(_,i)=>i),
+      info:Uint8Array.from({length:10},(_,i)=>240+i)};
+    const bits = await c.deriveBits(params,key,336);
+    const aes = await c.deriveKey(params,key,{name:'AES-GCM',length:128},true,['encrypt']);
+    const restricted = await c.importKey('raw',ikm,'HKDF',false,['deriveKey']);
+    return [hex(bits),hex(await c.exportKey('raw',aes)),aes.algorithm.name,
+      await error(()=>c.deriveBits(params,restricted,128)),
+      await error(()=>c.deriveBits(params,key,17)),
+      await error(()=>c.importKey('raw',ikm,'HKDF',true,['deriveKey']))];
+  });
+  const expected = '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865';
+  assert.deepEqual(values,[expected,expected.slice(0,32),'AES-GCM','InvalidAccessError','OperationError','SyntaxError']);
+};
+
 T.symmetricCrypto = async ({page}) => {
   await page.goto(base);
   const values = await page.evaluate(async () => {
