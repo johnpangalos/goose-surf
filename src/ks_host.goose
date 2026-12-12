@@ -68,6 +68,10 @@ fn main() {
     let dispatch, found = get(es, v_obj(es.global), atom(es, "dispatch"));
     if !found || dispatch.k != VK_OBJ { return; }
     gc_init(es);
+    // The VM owns its copy of host.js. Return the input buffer and the
+    // compiler's temporary pages before accepting the first connection.
+    src.clear();
+    let _trimmed = trim_memory();
     let _listening = transport(1, 0, "");
     loop {
         var due: i64 = -1;
