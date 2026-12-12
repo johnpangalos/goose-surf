@@ -33,6 +33,7 @@ export class Page {
   #worlds = [];
   #scripts = new Map();
   #nextScript = 1;
+  #inspected = new Map(); // CDP session -> last five selected nodes, newest first
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #styleClients = new Set();
   #sheets = new Map();
@@ -423,7 +424,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopStyles(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -650,9 +651,23 @@ export class Page {
         scripts.delete(p.scriptId);
         return entry.frame.call(method, {...p, scriptId: entry.template, executionContextId: entry.context});
       }
+      case 'DOM.setInspectedNode': {
+        const {nodeId} = p;
+        const frame = this.#frameOf({nodeId}), base = frame.base;
+        const result = await this.#call(frame, 'DOM.requestNode', {nodeId});
+        const list = this.#inspected.get(sessionId) ?? [];
+        list.unshift({base,id:result.nodeId % NODE_STEP});
+        if (list.length > 5) list.pop();
+        this.#inspected.set(sessionId,list);
+        return {};
+      }
       case 'Runtime.evaluate': case 'Runtime.callFunctionOn': {
         if (p.uniqueContextId) { const { uniqueContextId, ...rest } = p; p = { ...rest, [method === 'Runtime.evaluate' ? 'contextId' : 'executionContextId']: parseInt(uniqueContextId, 10) }; }
         const frame = this.#frameOf(p);
+        if (method === 'Runtime.evaluate' && p.includeCommandLineAPI) {
+          const list = this.#inspected.get(sessionId) ?? [];
+          p = {...p, inspectedNodes:list.map(item => item.base === frame.base ? item.id : 0)};
+        }
         if (!this.#debuggers.size) return frame.call(method,p);
         const base = frame.base, result = await frame.call(method,p);
         const text = method === 'Runtime.evaluate' ? p.expression : p.functionDeclaration;

@@ -1916,6 +1916,38 @@ T.arrayPreview = async ({page,context}) => {
   } finally { await c.detach(); }
 };
 
+T.inspectedNodes = async ({page,context}) => {
+  await page.setContent('<!doctype html><main><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b></main>');
+  const c = await context.newCDPSession(page);
+  const other = await context.newCDPSession(page);
+  const read = async (expression,session=c) => {
+    const {result,exceptionDetails} = await session.send('Runtime.evaluate',
+      {expression,includeCommandLineAPI:true,returnByValue:true});
+    assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
+    return result.value;
+  };
+  try {
+    await c.send('DOM.enable');
+    const {root} = await c.send('DOM.getDocument',{depth:-1});
+    const {nodeIds} = await c.send('DOM.querySelectorAll',{nodeId:root.nodeId,selector:'b'});
+    assert.equal(nodeIds.length,5);
+    assert.deepEqual(await read('[$0,$4]'),[null,null]);
+    for (const nodeId of [...nodeIds,nodeIds[4]]) await c.send('DOM.setInspectedNode',{nodeId});
+    assert.deepEqual(await read('[$0,$1,$2,$3,$4].map(n=>n.textContent)'),['5','5','4','3','2']);
+    assert.deepEqual(await read('[window.$0 === $1,typeof $3,typeof $5,Object.keys(window).includes("$0")]'),
+      [true,'object','undefined',false]);
+    assert.equal(await read('typeof $0',other),'undefined');
+    await c.send('Runtime.evaluate',{expression:'throw new Error("test")',includeCommandLineAPI:true});
+    assert.equal(await page.evaluate(() => '$0' in window),false);
+    await page.evaluate(() => {window.$0 = 12;document.querySelector('b:last-child').remove();});
+    assert.equal(await read('$0'),12);
+    await page.evaluate(() => {delete window.$0;});
+    assert.deepEqual(await read('[$0.textContent,$0.isConnected]'),['5',false]);
+    await page.goto(base+'/');
+    assert.equal(await read('typeof $0'),'undefined');
+  } finally { await other.detach(); await c.detach(); }
+};
+
 T.inspectFonts = async ({page,context}) => {
   await page.goto(base+'/');
   await page.setContent('<!doctype html><style>'+

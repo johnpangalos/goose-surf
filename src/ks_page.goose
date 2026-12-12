@@ -780,6 +780,29 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     if src < 0 { reply_error(es, id, "expression expected"); return; }
     var v = v_undef();
     var ok = true;
+    // Inspector selections are non-enumerable globals only during this
+    // evaluation. Leave page bindings alone, including fresh assignments.
+    let target = realm_this(es, es.world);
+    var keys: i64[5] = [-1; 5];
+    var picks: Val[5] = [v_undef(); 5];
+    if param_true(es, p, "includeCommandLineAPI") && es.objs[target].extensible {
+        let list = param(es, p, "inspectedNodes");
+        let labels: const u8[:][5] = ["$0", "$1", "$2", "$3", "$4"];
+        for i in labels.len {
+            let key = atom(es, labels[i]);
+            let found, checked = has_property(es, target, key);
+            if !checked || found { continue; }
+            if list.k == VK_OBJ {
+                let item = el_get(es, list.r, i);
+                if item.k == VK_NUM {
+                    let n = (item.n as! i64) - 1;
+                    if n >= 0 && n < es.nodes.len && es.nodes[n].exposed { picks[i] = v_node(es, n); }
+                }
+            }
+            keys[i] = key;
+            add_prop(es, target, key, picks[i], PF_HIDDEN);
+        }
+    }
     // An object literal expression is tried as an expression first, as DevTools does.
     let st = es.strs[src];
     var k: i64 = 0;
@@ -788,6 +811,13 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
         v, ok = eval_str(es, src, "(", ")");
         if !ok { v, ok = eval_str(es, src, "", ""); }
     } else { v, ok = eval_str(es, src, "", ""); }
+    for i in keys.len {
+        if keys[i] < 0 { continue; }
+        let slot = own_prop(es, target, keys[i]);
+        if slot >= 0 && es.props[slot].flags == PF_HIDDEN && same_value(es, picks[i], es.props[slot].v) {
+            remove_prop(es, target, slot);
+        }
+    }
     reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
 }
 recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
