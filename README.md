@@ -64,11 +64,19 @@ const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/brow
 
 `src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
 layout, fonts and painting, and `src/web/` the web APIs on top of them in
-JavaScript. Frames and workers run in separate engine processes. On supported
-Linux builds, the engine applies a seccomp filter and attempts to restrict
-file reads with Landlock (`src/native/sandbox.c`). If Landlock is unavailable
-or fails to install, do not assume file reads are confined to the asset
-directory. This is not a verified boundary for untrusted pages.
+JavaScript. Same-origin frames can share a page process. On Linux the
+engine requires Landlock and seccomp. If either fails to install, the
+engine exits before accepting page commands. Use only trusted fixtures.
+An independent review is still required before public browsing.
+
+Both hosts pass three optional positive integer settings to the Linux
+engine factory. `KS_PAGE_CPU_SECONDS` defaults to 600 CPU seconds and
+`KS_PAGE_WALL_SECONDS` to 3600 elapsed seconds per child, including idle
+time. `KS_PAGE_RSS_MIB` defaults to 1024 MiB. The factory checks resident
+memory in Linux procfs roughly every 100 ms and stops a child over its
+budget. Memory can exceed the threshold between checks. All three budgets
+apply per factory child. They do not bound aggregate browser memory,
+the host itself, or a standalone pipe invocation.
 
 `src/ks_host.goose` drives the host VM and timers. The shared modules in
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter
@@ -125,6 +133,7 @@ node test-engine-resource.mjs       # offline XHR response and cancellation
 node test/playwright-features.mjs    # needs playwright-core
 KS_HOST=out/ks-serve node test/playwright-features.mjs
 node test/native-limits.mjs
+python3 test/process-budgets.py
 node test/playwright-suite.mjs       # Playwright's own page tests
 ```
 

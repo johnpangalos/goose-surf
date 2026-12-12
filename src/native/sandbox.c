@@ -14,6 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -37,26 +40,30 @@ struct __attribute__((packed)) landlock_path { uint64_t allowed; int32_t parent;
 #define LL_READ_DIR (1ull << 3)
 #define LL_ALL ((1ull << 13) - 1)
 
-static void only_files_under(const char *dir) {
+static int only_files_under(const char *dir) {
 #ifdef __NR_landlock_create_ruleset
   struct landlock_fs all = { LL_ALL };
   int set = (int)syscall(__NR_landlock_create_ruleset, &all, sizeof all, 0);
-  if (set < 0) return; /* a kernel without it: the system call filter stands */
+  if (set < 0) return -1;
   /* the Goose runtime looks up its own stack in maps as it starts, and takes
      the random numbers of crypto.getRandomValues from the kernel; the
      system's fonts are for the characters that those of the assets lack */
   const char *paths[] = { dir, "/proc/self/maps", "/dev/urandom", "/usr/share/fonts", "/usr/local/share/fonts" };
   for (int i = 0; i < 5; i++) {
     int at = open(paths[i], O_PATH | O_CLOEXEC);
-    if (at < 0) continue;
+    if (at < 0 && i >= 3 && errno == ENOENT) continue;
+    if (at < 0) return -1;
     struct landlock_path rule = { i ? LL_READ_FILE : LL_READ_FILE | LL_READ_DIR, at };
-    syscall(__NR_landlock_add_rule, set, 1, &rule, 0);
+    if (syscall(__NR_landlock_add_rule, set, 1, &rule, 0)) return -1;
     close(at);
   }
-  syscall(__NR_landlock_restrict_self, set, 0);
+  if (syscall(__NR_landlock_restrict_self, set, 0)) return -1;
   close(set);
+  return 0;
 #else
   (void)dir;
+  errno = ENOSYS;
+  return -1;
 #endif
 }
 
@@ -97,8 +104,11 @@ static int only_these_calls(void) {
 static void confine(const char *assets) {
 #ifdef ARCH
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) { perror("ks-engine: no_new_privs"); _exit(70); }
-  only_files_under(assets);
+  if (only_files_under(assets)) { perror("ks-engine: Landlock required"); _exit(70); }
   if (only_these_calls()) { perror("ks-engine: seccomp"); _exit(70); }
+#else
+  fprintf(stderr, "ks-engine: unsupported Linux sandbox architecture\n");
+  _exit(70);
 #endif
 }
 
@@ -111,12 +121,69 @@ static char *socket_path;
 static const char *assets_dir;
 static int listener = -1;
 
+/* Engine children reserve large sparse arenas. Monitor resident pages
+   from the factory, which runs independently of the page's event loop.
+   Do not reap a PID until it has been removed from the watch list. */
+static unsigned long ram_pages, cpu_seconds, wall_seconds;
+static unsigned long limit_value(const char *key, unsigned long fallback) {
+  const char *s = getenv(key);
+  if (!s) return fallback;
+  char *end;
+  unsigned long n = strtoul(s, &end, 10);
+  if (*s < '0' || *s > '9' || *end || !n || n > INT32_MAX) {
+    fprintf(stderr, "ks-engine: invalid %s\n", key);
+    _exit(70);
+  }
+  return n;
+}
+static void page_limits(void) {
+  struct rlimit cpu;
+  if (getrlimit(RLIMIT_CPU, &cpu)) { perror("ks-engine: CPU limit"); _exit(70); }
+  if (cpu.rlim_max > cpu_seconds) cpu.rlim_max = cpu_seconds;
+  if (cpu.rlim_cur > cpu.rlim_max) cpu.rlim_cur = cpu.rlim_max;
+  if (setrlimit(RLIMIT_CPU, &cpu)) { perror("ks-engine: CPU limit"); _exit(70); }
+  signal(SIGALRM, SIG_DFL);
+  alarm((unsigned)wall_seconds);
+}
+static int within_budget(pid_t pid) {
+  char name[64];
+  snprintf(name, sizeof name, "/proc/%d/statm", pid);
+  FILE *in = fopen(name, "r");
+  if (!in) return 0;
+  unsigned long total, resident;
+  int ok = fscanf(in, "%lu %lu", &total, &resident) == 2 && resident <= ram_pages;
+  fclose(in);
+  return ok;
+}
+static int64_t monotonic_ms(void) {
+  struct timespec t;
+  if (clock_gettime(CLOCK_MONOTONIC, &t)) _exit(70);
+  return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void serve(void) {
   pid_t self = getpid();
-  signal(SIGCHLD, SIG_IGN);
+  signal(SIGCHLD, SIG_DFL);
+  pid_t *children = NULL;
+  size_t used = 0, capacity = 0;
+  int64_t next_check = 0;
   for (;;) {
     struct pollfd ends[2] = { { 0, POLLIN, 0 }, { listener, POLLIN, 0 } };
-    if (poll(ends, 2, -1) < 0) continue;
+    int64_t now = monotonic_ms();
+    if (now >= next_check) {
+      for (size_t i = 0; i < used; ) {
+        pid_t pid = children[i];
+        pid_t done = waitpid(pid, NULL, WNOHANG);
+        if (done == pid || (done < 0 && errno == ECHILD)) {
+          children[i] = children[--used];
+          continue;
+        }
+        if (!done && !within_budget(pid)) kill(pid, SIGKILL);
+        i++;
+      }
+      next_check = now + 100;
+    }
+    if (poll(ends, 2, used ? (int)(next_check - now) : -1) <= 0) continue;
     if (ends[0].revents) { /* and the directory made for it */
       unlink(socket_path);
       char *name = strrchr(socket_path, '/');
@@ -125,11 +192,18 @@ static void serve(void) {
     }
     int to = accept(listener, 0, 0);
     if (to < 0) continue;
+    if (used == capacity) {
+      size_t count = capacity ? capacity * 2 : 16;
+      pid_t *more = reallocarray(children, count, sizeof *children);
+      if (!more) { close(to); continue; }
+      children = more;
+      capacity = count;
+    }
     pid_t child = fork();
     if (!child) {
       prctl(PR_SET_PDEATHSIG, SIGKILL);
       if (getppid() != self) _exit(0);
-      signal(SIGCHLD, SIG_DFL);
+      page_limits();
       if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
       close(to);
       close(listener);
@@ -138,6 +212,7 @@ static void serve(void) {
       return;
     }
     if (child < 0) perror("ks-engine: fork");
+    else children[used++] = child;
     close(to);
   }
 }
@@ -147,6 +222,11 @@ static ssize_t read_input(void *waiting, char *to, size_t n) {
 }
 static void listen_at(char *path) {
   static int waiting = 1;
+  long pagesize = sysconf(_SC_PAGESIZE);
+  if (pagesize <= 0) _exit(70);
+  ram_pages = limit_value("KS_PAGE_RSS_MIB", 1024) * 1048576 / (unsigned long)pagesize;
+  cpu_seconds = limit_value("KS_PAGE_CPU_SECONDS", 600);
+  wall_seconds = limit_value("KS_PAGE_WALL_SECONDS", 3600);
   struct sockaddr_un at = { .sun_family = AF_UNIX };
   if (strlen(path) >= sizeof at.sun_path) { fprintf(stderr, "ks-engine: %s is too long\n", path); _exit(70); }
   strcpy(at.sun_path, path);

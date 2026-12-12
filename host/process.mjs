@@ -13,7 +13,11 @@ const source = (program, assets) => {
   if (!sources.has(key)) sources.set(key, new Promise((resolve, reject) => {
     const dir = mkdtempSync(join(tmpdir(), 'ks-engine-'));
     const path = join(dir, 'engine');
-    const child = spawn(program, ['--from', path, assets], { stdio: ['pipe', 'pipe', 'inherit'], env: {} });
+    const env = {};
+    for (const key of ['KS_PAGE_RSS_MIB', 'KS_PAGE_CPU_SECONDS', 'KS_PAGE_WALL_SECONDS']) {
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    }
+    const child = spawn(program, ['--from', path, assets], { stdio: ['pipe', 'pipe', 'inherit'], env });
     const gone = () => { sources.delete(key); rmSync(dir, { recursive: true, force: true }); reject(new Error('The engine does not start')); };
     child.on('error', gone);
     child.on('exit', gone);
