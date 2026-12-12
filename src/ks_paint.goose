@@ -1,5 +1,6 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
 import ks_place;
+import os;
 import ks_image;
 import ks_draw;
 import ks_border;
@@ -2147,8 +2148,16 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val) {
     out_base64(es, bytes[..]);
     out(es, "\"}");
     reply_close(es);
-    es.fb.clear();
     es.fa.clear();
     es.zin.clear();
     es.zout.clear();
+    // A thumbnail after a full-page capture should not keep the full-page
+    // buffers resident. Preserve the active RGB area for the next frame and
+    // avoid repeated page faults when capturing the same size in a loop.
+    es.capture_peak = max(es.capture_peak, es.fb.len);
+    if es.capture_peak - es.fb.len >= 4194304 && es.fb.len * 2 <= es.capture_peak {
+        let _trimmed = trim_memory();
+        es.capture_peak = es.fb.len;
+    }
+    es.fb.clear();
 }

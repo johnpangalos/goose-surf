@@ -877,6 +877,7 @@ root struct Es {
     sh_tmp: f64[>..] = [],
     gaps: f64[>..] = [],   // where an underline makes room for letters, in pairs
     gstops: GStop[>..] = [],
+    capture_peak: i64 = 0, // RGB bytes since the last screenshot trim
     fb: u8[>..] = [],
     fb_held: u8[>..] = [],    // framebuffers under the layer being painted
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
