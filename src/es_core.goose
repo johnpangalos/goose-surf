@@ -1021,10 +1021,10 @@ struct WMod {
     tags: i64 = 0, ntags: i64 = 0, itags: i64 = 0, exps: i64 = 0, nexps: i64 = 0, start: i64 = -1, elems: i64 = 0, nelems: i64 = 0,
     datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
 }
-struct WInst { mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
-struct WFn { ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
+struct WInst { owner: i64 = -1, mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
+struct WFn { escaped: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
 struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
-struct WMem { owner: i64 = -1, pinned: bool = false, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
+struct WMem { instance: i64 = -1, owner: i64 = -1, pinned: bool = false, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false, shared: bool = false, buf: i64 = -1 }
 struct WGlo { t: i64 = 0, mutable: bool = false, lo: u64 = 0, hi: u64 = 0 }
 struct WObj { t: i64 = 0, start: i64 = 0, n: i64 = 0, js: i64 = -1 }
 struct WExn { tag: i64 = 0, start: i64 = 0, n: i64 = 0, js: Val = Val {}, has: bool = false }

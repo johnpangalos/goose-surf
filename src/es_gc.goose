@@ -166,11 +166,11 @@ fn gc_roots(es: Es&) {
     for i in es.w_fns.len {
         let f = es.w_fns[i];
         gc_val(es, f.host);
-        gc_mark(es, f.js);
+        if f.escaped || f.inst < 0 || es.w_insts[f.inst].owner < 0 { gc_mark(es, f.js); }
     }
     for i in es.w_mems.len {
         let m = es.w_mems[i];
-        if m.owner < 0 || m.pinned || m.shared { gc_mark(es, m.owner); gc_mark(es, m.buf); }
+        if (m.owner < 0 && m.instance < 0) || m.pinned || m.shared { gc_mark(es, m.owner); gc_mark(es, m.buf); }
     }
     for i in es.w_objs.len { gc_mark(es, es.w_objs[i].js); }
     for i in es.w_exns.len {
@@ -308,6 +308,11 @@ fn gc_trace(es: Es&) {
             gc_node(es, i);
         }
     }
+    // CSS holds image IDs independently of the document's URL cache.
+    for c in es.cssi {
+        if c.img >= 0 { gc_mark(es, es.imgs[c.img].owner); }
+        gc_node(es, c.node);
+    }
     gc_node(es, es.focus); gc_node(es, es.hover);
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
@@ -364,8 +369,14 @@ fn gc_node(es: Es&, n: i64) {
 fn gc_drain(es: Es&) {
     while es.gc_work.len > 0 || es.gc_tree.len > 0 {
         if es.gc_tree.len > 0 {
-            let d = es.nodes[es.gc_tree[es.gc_tree.len - 1]];
+            let node = es.gc_tree[es.gc_tree.len - 1];
+            let d = es.nodes[node];
             es.gc_tree.pop();
+            // Keep the displayed frame alive during a replacement load.
+            let img = es.node_img.get(node);
+            if img { gc_mark(es, es.imgs[img].owner); }
+            let svg = es.node_svg.get(node);
+            if svg { gc_node(es, svg); }
             gc_mark(es, d.wrap);
             gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
             gc_node(es, d.content); gc_node(es, d.shadow); gc_node(es, d.host);
@@ -375,6 +386,13 @@ fn gc_drain(es: Es&) {
         es.gc_work.pop();
         let o = es.objs[id];
         if o.cls == OC_FUNC {
+            if es.w_fns.len > 0 {
+                let fnid = es.w_fn_of.get(id);
+                if fnid {
+                    let inst = es.w_fns[fnid].inst;
+                    if inst >= 0 { gc_mark(es, es.w_insts[inst].owner); }
+                }
+            }
             gc_scope(es, o.b);
             if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
         }
@@ -559,12 +577,27 @@ fn gc_buffer_size(o: Obj) -> i64 {
     return max(o.b, o.c);
 }
 fn gc_bytes(es: Es&) {
+    // Remove reverse entries before the collector reuses wrapper IDs.
+    for i in es.w_fns.len {
+        let f = es.w_fns[i];
+        if f.js >= 0 && !es.gc_live[f.js] {
+            es.w_fn_of.remove(f.js);
+            es.w_fns[i].js = -1;
+        }
+    }
+    for i in es.w_insts.len {
+        let owner = es.w_insts[i].owner;
+        if owner >= 0 && !es.gc_live[owner] { es.w_insts[i].owner = -1; }
+    }
     if es.bytes.len == 0 && es.w_mems.len == 0 { return; }
     es.gc_index.clear();
     es.gc_index.resize((es.bytes.len + 255) / 256, 0);
     for i in es.w_mems.len {
         let m = es.w_mems[i];
-        if m.owner >= 0 && !es.gc_live[m.owner] {
+        // An exported memory is reachable via the instance's exports,
+        // or independently via a retained Memory or its current buffer.
+        let owner = if m.owner >= 0 { m.owner } else { m.instance };
+        if owner >= 0 && !es.gc_live[owner] && !m.shared && !m.pinned {
             es.w_mems[i] = WMem {};
         } else { gc_byte_range(es, m.start, m.cap); }
     }
@@ -598,7 +631,7 @@ fn gc_bytes(es: Es&) {
 }
 
 // Canvas snapshots can outlive their source. A JS owner follows the pixels
-// through transfers. Native images have no owner and keep their storage.
+// through transfers. Decoded images use their JS descriptor as the owner.
 fn gc_images(es: Es&) {
     var n: i64 = 0;
     for i in es.imgs.len {

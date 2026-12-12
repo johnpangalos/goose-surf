@@ -268,7 +268,7 @@ recursive fn w_from_js(es: Es&, t: i64, v: Val) -> u64, bool {
         let hit = es.w_fn_of.get(v.r);
         if hit {
             let r = WR_FUNC | (hit as! u64);
-            if w_is(es, r, h, false) { return r, true; }
+            if w_is(es, r, h, false) { es.w_fns[hit].escaped = true; return r, true; }
         }
         return w_no(es);
     }
@@ -1706,6 +1706,7 @@ recursive fn w_start(es: Es&, inst: i64) -> bool {
         let l = es.w_mmems[m.mems + m.imems + k];
         if l.lo > 32768 { throw_range(es, "WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance"); return false; }
         let id = w_mem_new(es, l);
+        es.w_mems[id].instance = i.owner;
         es.w_links[i.mems + m.imems + k] = id;
     }
     for k in m.nglobs - m.iglobs {
@@ -1822,7 +1823,21 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             for i in n { es.bytes[at + i] = es.w_src[(a0.n as! i64) + i]; }
             return v_obj(b), true;
         },
-        1543 => { let i = w_inst_new(es, a0.n as! i64); return v_int(i), true; }, // wasmInstance(module)
+        1543 => { // wasmInstance(module, wrapper)
+            let i = w_inst_new(es, a0.n as! i64);
+            let m = es.w_mods[es.w_insts[i].mod];
+            // Isolated numeric modules cannot publish internal function
+            // references through tables, globals, tags or imported callbacks.
+            if a1.k == VK_OBJ && m.nimps + m.ntabs + m.nglobs + m.ntags + m.nelems == 0 {
+                var isolated = true;
+                for k in m.nfuncs {
+                    let t = es.w_types[es.w_ftypes[m.funcs + k]];
+                    for j in t.np + t.nr { if es.w_pool[t.start + j] >= 16 { isolated = false; } }
+                }
+                if isolated { es.w_insts[i].owner = a1.r; }
+            }
+            return v_int(i), true;
+        },
         1544 => { return v_bool(w_link(es, a0.n as! i64, a1.n as! i64, a2.n as! i64)), true; }, // wasmLink(instance, import, thing)
         1545 => { // wasmStart(instance)
             let ok = w_start(es, a0.n as! i64);
@@ -1847,7 +1862,7 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             return v_int(es.w_fns.len - 1), true;
         },
         1548 => { // wasmFuncOf(value): the number of an exported function, or -1
-            if a0.k == VK_OBJ { let hit = es.w_fn_of.get(a0.r); if hit { return v_int(hit), true; } }
+            if a0.k == VK_OBJ { let hit = es.w_fn_of.get(a0.r); if hit { es.w_fns[hit].escaped = true; return v_int(hit), true; } }
             return v_int(-1), true;
         },
         1549 => { return w_fn_js(es, a0.n as! i64); }, // wasmFuncObject(function)
@@ -1904,7 +1919,14 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
                 2 => {
                     let m = es.w_mems[k];
                     if w == 4 && m.owner >= 0 { return v_obj(m.owner), true; }
-                    if w == 4 { return v_undef(), true; }
+                    if w == 4 {
+                        if a3.k == VK_OBJ {
+                            es.w_mems[k].owner = a3.r;
+                            if m.instance < 0 { es.w_mems[k].pinned = true; }
+                            return a3, true;
+                        }
+                        return v_undef(), true;
+                    }
                     if w == 0 { return v_int(m.len), true; }
                     if w == 1 { if m.has { return v_num(m.hi as f64), true; } return v_int(-1), true; }
                     if w == 2 { return v_bool(m.big), true; }

@@ -318,7 +318,7 @@ const sourceOf = (image, what) => {
     if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
-    return { id: i.image, w: i.w, h: i.h, clean };
+    return { id: i.image, pixels: i.pixels, w: i.w, h: i.h, clean };
   }
   if (image instanceof G.HTMLCanvasElement || image instanceof OffscreenCanvas) {
     const c = image instanceof OffscreenCanvas ? image[CV] : canvasOf(image);
@@ -338,6 +338,7 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
   if (image instanceof Blob) {
     const d = $.decodeImage(image._d, -1);
     if (!d) fail('InvalidStateError', 'The source image could not be decoded.');
+    if (!part && !opts) return newBitmap(d[0], d[1], d[2], d);
     s = { id: d[0], w: d[1], h: d[2], clean: true };
   } else if (image instanceof ImageData) {
     s = { id: $.bitmap(image.width, image.height, undefined, {}), w: image.width, h: image.height, clean: true };
@@ -537,7 +538,7 @@ const methods = {
     if (!['', 'repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(r)) fail('SyntaxError', `${what}: The provided type ('${r}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
     if (!s) return null;
     const p = Object.create(CanvasPattern.prototype);
-    hide(p, PAINT, { source: image instanceof G.HTMLImageElement ? s.id : $.copyBitmap(s.id, p), x: r === '' || r === 'repeat' || r === 'repeat-x' ? 1 : 0, y: r === '' || r === 'repeat' || r === 'repeat-y' ? 1 : 0, m: UNIT, tainted: !s.clean });
+    hide(p, PAINT, { pixels: image instanceof G.HTMLImageElement ? s.pixels : null, source: image instanceof G.HTMLImageElement ? s.id : $.copyBitmap(s.id, p), x: r === '' || r === 'repeat' || r === 'repeat-x' ? 1 : 0, y: r === '' || r === 'repeat' || r === 'repeat-y' ? 1 : 0, m: UNIT, tainted: !s.clean });
     return p;
   },
   drawImage(image, ...l) {

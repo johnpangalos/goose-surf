@@ -34,9 +34,16 @@ const wasmIs = (v, kind) => v !== null && (typeof v === 'object' || typeof v ===
 const wasmOf = (v, kind) => { if (!wasmIs(v, kind)) throw new TypeError(`WebAssembly: Argument 0 must be a WebAssembly.${kind}`); return v[WASM]; };
 const wasmThis = (v, kind, what) => { if (!wasmIs(v, kind)) throw new TypeError(`WebAssembly.${kind}.${what}: Receiver is not a WebAssembly.${kind}`); return v[WASM].id; };
 // The objects there are for tables, memories, globals and tags, by number.
-const THINGS = { Table: new Map(), Memory: new Map(), Global: new Map(), Tag: new Map() };
+const THINGS = { Table: new Map(), Global: new Map(), Tag: new Map() };
 const wasmMark = (o, kind, id) => { hide(o, WASM, { kind, id }); THINGS[kind].set(id, o); return o; };
-const wasmThing = (kind, id) => (kind === 'Memory' && $.wasmInfo(2,id,4)) || THINGS[kind].get(id) || wasmMark(Object.create(wasmClasses[kind].prototype), kind, id);
+const wasmThing = (kind, id) => {
+  if (kind === 'Memory') {
+    const memory = Object.create(wasmClasses.Memory.prototype);
+    hide(memory, WASM, { kind, id });
+    return $.wasmInfo(2, id, 4, memory);
+  }
+  return THINGS[kind].get(id) || wasmMark(Object.create(wasmClasses[kind].prototype), kind, id);
+};
 
 const bufferSource = (v, what) => {
   if (G.ArrayBuffer.isView(v)) return [v.buffer, v.byteOffset, v.byteLength];
@@ -122,7 +129,7 @@ const wasmExports = (module, inst) => {
   return Object.freeze(out);
 };
 const wasmInstance = (module, given, o) => {
-  const l = wasmImports(module, given), inst = $.wasmInstance(module);
+  const l = wasmImports(module, given), inst = $.wasmInstance(module, o);
   l.forEach(([id, what], i) => { if (!$.wasmLink(inst, i, id)) throw new LinkError(`${what()}: imported thing does not match the expected type`); });
   // what is exported is there before the start function runs
   $.wasmStart(inst);

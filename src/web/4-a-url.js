@@ -270,8 +270,8 @@ const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = nu
         } else buf += c;
         break;
       case 'opaque path': {
-        let j = i;
-        while (j < input.length && input[j] !== '?' && input[j] !== '#') j++;
+        const query = input.indexOf('?', i), hash = input.indexOf('#', i);
+        const j = Math.min(query < 0 ? input.length : query, hash < 0 ? input.length : hash);
         let t = input.slice(i, j);
         if (j < input.length && t.endsWith(' ')) t = t.slice(0, -1) + '%20';
         u.path += pct(t, C0SET);

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|frames|http]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -317,11 +317,54 @@ async function measureChurn({kind, context, pid}) {
   const batches = Number(env.BATCHES ?? 30);
   assert(Number.isSafeInteger(batches) && batches > 0);
   try {
-    for (const stage of ['bytes', 'dom', 'code', 'wasm', 'canvas']) {
+    const stages = workload === 'resources' ? ['bitmap', 'image', 'instance'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
+    for (const stage of stages) {
       await page.goto('data:text/html,<main></main>');
+      if (workload === 'resources') {
+        const ready = await page.evaluate(async stage => {
+          if (stage === 'instance') {
+            if (typeof WebAssembly !== 'object') return false;
+            window.moduleUnderTest = new WebAssembly.Module(new Uint8Array([
+              0,97,115,109,1,0,0,0,5,3,1,0,4,7,5,1,1,109,2,0]));
+          } else {
+            if (stage === 'bitmap' && typeof createImageBitmap !== 'function') return false;
+            const c = document.createElement('canvas');
+            c.width = 320; c.height = 200;
+            const ctx = window.testContext = c.getContext('2d');
+            ctx.fillStyle = '#13579b'; ctx.fillRect(0,0,320,200);
+            window.imageURL = c.toDataURL();
+            window.imageBlob = await new Promise(resolve => c.toBlob(resolve));
+          }
+          return true;
+        }, stage);
+        if (!ready) {
+          console.log(JSON.stringify({kind, workload, stage, unavailable:true}));
+          continue;
+        }
+      }
       const data = [];
       for (let i=0; i<batches; ++i) {
-        const result = await page.evaluate(([stage,i]) => {
+        const result = workload === 'resources' ? await page.evaluate(async ([stage,i]) => {
+          for (let j=0; j<6; j++) {
+            let item;
+            if (stage === 'instance') {
+              item = new WebAssembly.Instance(window.moduleUnderTest);
+              new Uint8Array(item.exports.m.buffer).fill(42);
+            } else if (stage === 'bitmap') {
+              item = await createImageBitmap(window.imageBlob);
+            } else {
+              item = new Image();
+              item.src = window.imageURL + '#' + (6*i+j);
+              await item.decode();
+            }
+            if (!i && !j) window.firstItem = item;
+          }
+          if (stage === 'instance') return new Uint8Array(window.firstItem.exports.m.buffer)[239000] === 42;
+          const ctx = window.testContext;
+          ctx.clearRect(0,0,320,200);
+          ctx.drawImage(window.firstItem,0,0);
+          return ctx.getImageData(22,31,1,1).data[0] === 19;
+        }, [stage,i]) : await page.evaluate(([stage,i]) => {
           let count = 0;
           const keep = (j,obj) => { if (!i && !j) window.firstItem = obj; };
           if (stage === 'bytes') {
@@ -380,7 +423,7 @@ async function measureChurn({kind, context, pid}) {
           data.push({batch:i+1,pss});
         }
       }
-      console.log(JSON.stringify({kind, workload:'churn', stage, unit:'KiB', data}));
+      console.log(JSON.stringify({kind, workload, stage, unit:'KiB', data}));
     }
   } finally { await page.close(); }
 }
@@ -438,7 +481,7 @@ try {
     for (const lane of lanes) await measureHTTP(lane);
   } else if (workload === 'frames') {
     for (const lane of lanes) await measureFrames(lane);
-  } else if (workload === 'churn') {
+  } else if (workload === 'churn' || workload === 'resources') {
     for (const lane of lanes) await measureChurn(lane);
   } else if (workload === 'lifetime') {
     for (const lane of lanes) await measureLifetime(lane);

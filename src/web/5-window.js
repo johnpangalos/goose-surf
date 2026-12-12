@@ -490,10 +490,10 @@ const imageSource = n => {
   const set = $.attr(n, 'srcset');
   return (set && pickSet(set)) || $.attr(n, 'src');
 };
-const images = new Map(); // URL -> [image, width, height]
-const decoded = (url, bytes) => { if (!images.has(url)) images.set(url, $.decodeImage(bytes || '', -1)); return images.get(url); };
-// A document loads each image URL once.
-const imageLoads = new Map(); // URL -> {result} or {waiting: [callbacks]}
+// Coalesce in-flight requests. Bound only completed entries, without
+// evicting pending callbacks or dropping pixels still in use by the page.
+const imageLoads = new Map(), imageQueue = [];
+let imageBytes = 0;
 const loadImage = (url, cb) => {
   const l = imageLoads.get(url);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
@@ -501,8 +501,22 @@ const loadImage = (url, cb) => {
   const load = { result: null, waiting: [cb] };
   imageLoads.set(url, load);
   loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null }, r => {
-    if (r.error) imageLoads.delete(url); else { decoded(url, r.body); load.result = r; }
-    for (const f of load.waiting) f(r);
+    const waiting = load.waiting;
+    load.waiting = null;
+    if (r.error || r.status >= 400) imageLoads.delete(url);
+    else {
+      const image = $.decodeImage(r.body || '', -1);
+      r = load.result = { status: r.status, width: r.width, height: r.height, image, body: image ? '' : r.body };
+      const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
+      imageQueue.push({ url, bytes });
+      imageBytes += bytes;
+      while (imageQueue.length > 64 || imageBytes > 4194304) {
+        const old = imageQueue.shift();
+        imageLoads.delete(old.url);
+        imageBytes -= old.bytes;
+      }
+    }
+    for (const f of waiting) f(r);
   });
 };
 // A drawing's natural size: how large it's drawn, its ratio, and which of its
@@ -520,16 +534,15 @@ const sizeOfSVG = s => {
   return { r, has: (w ? 1 : 0) + (h ? 2 : 0), w: w || (r ? Math.min(300, 150 * r) : 300), h: h || (r ? Math.min(150, 300 / r) : 150) };
 };
 // The root of an SVG image.
-const drawings = new Map();
-const drawingOf = (url, r) => {
-  if (drawings.has(url)) return drawings.get(url);
+const drawingOf = r => {
+  if (r.drawing !== undefined) return r.drawing;
   let root = null;
   if (/<svg\b/.test(r.body || '')) {
     let text = r.body;
     try { text = new TextDecoder().decode(Uint8Array.from(text, c => c.charCodeAt(0) & 255)); } catch {}
     try { const d = new DOMParser().parseFromString(text, 'image/svg+xml'); if ($.name(d.documentElement) === 'svg') root = d.documentElement; } catch {}
   }
-  drawings.set(url, root);
+  r.drawing = root;
   return root;
 };
 // Fetches the images the styles ask for.
@@ -544,7 +557,7 @@ K.cssImages = now => {
     K.pending++;
     K.cssPending++;
     loadImage(url, r => {
-      const image = !r.error && r.status < 400 ? decoded(url, r.body) : null, drawing = image || r.error || r.status >= 400 ? null : drawingOf(url, r);
+      const image = !r.error && r.status < 400 ? r.image : null, drawing = image || r.error || r.status >= 400 ? null : drawingOf(r);
       $.imageGot(i, image ? image[0] : -1, drawing);
       K.cssPending--;
       K.settle();
@@ -565,12 +578,13 @@ K.image = n => {
     info.ok = !r.error && r.status < 400;
     info.cors = $.attr(n, 'crossorigin') !== null;
     if (info.ok) {
-      const image = decoded(info.url, r.body);
+      const image = r.image;
       const svg = image ? null : sizeOfSVG(r.body);
       [info.w, info.h] = image ? image.slice(1) : svg ? [Math.round(svg.w), Math.round(svg.h)] : [r.width || 0, r.height || 0];
       if (svg) $.natural(n, info.w, info.h, svg.r, svg.has); else $.natural(n, info.w, info.h);
+      info.pixels = image;
       info.image = image ? image[0] : -1;
-      if (image) $.showImage(n, image[0]); else { const d = drawingOf(url, r); if (d) $.showImage(n, d); }
+      if (image) $.showImage(n, image[0]); else { const d = drawingOf(r); if (d) $.showImage(n, d); }
       if (!info.w && !image) info.ok = false;
     }
   };

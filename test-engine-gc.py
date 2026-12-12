@@ -308,6 +308,21 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         new Uint8Array(m.buffer)[128]=39;
         const standalone = new WebAssembly.Memory({initial:1}).buffer;
         new Uint8Array(standalone)[512]=40;
+        // Each instance exports a memory and a function reading byte zero.
+        // Retain distinct paths, including a function stored only in a table.
+        window.readerModule = new WebAssembly.Module(new Uint8Array([
+          0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,5,3,1,0,4,
+          7,9,2,1,109,2,0,1,102,0,0,10,9,1,7,0,65,0,45,0,0,11]));
+        const seed = v => {
+          const e = new WebAssembly.Instance(readerModule).exports;
+          new Uint8Array(e.m.buffer)[0] = v;
+          return e;
+        };
+        window.readFirst = seed(21).f;
+        window.keptBuffer = seed(22).m.buffer;
+        window.keptMemory = seed(23).m;
+        window.keptTable = new WebAssembly.Table({element:'anyfunc', initial:1});
+        keptTable.set(0, seed(24).f);
         window.byteCheck = () => {
           buf.resize(514);
           const old = m.grow(1);
@@ -336,6 +351,9 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
           (() => {
             let count = 0;
             for (let j=0; j<8; ++j) {
+              const e = new WebAssembly.Instance(readerModule).exports;
+              new Uint8Array(e.m.buffer)[0] = j;
+              if (e.f() !== j) throw Error('stale function');
               const v = new Uint8Array(65537+j);
               if (v[17] || v[65536]) throw Error('uncleared bytes');
               v[17] = j;
@@ -357,10 +375,11 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         const x=childOnly.previousSibling.getContext('2d');
         const alpha=x.getImageData(0,0,1,1).data[3];
         x.drawImage(snapshot,0,0);
-        return [byteCheck(),viewResult,childOnly.parentNode.note,alpha,x.getImageData(0,0,1,1).data[0]];
+        return [readFirst(),new Uint8Array(keptBuffer)[0],new Uint8Array(keptMemory.buffer)[0],
+                keptTable.get(0)(),byteCheck(),viewResult,childOnly.parentNode.note,alpha,x.getImageData(0,0,1,1).data[0]];
       })()
     """, 'returnByValue':True})
-    assert result['value'] == [[0,38,0,0,37,0,True,1,39,0,40],42,7,255,255], result
+    assert result['value'] == [21,22,23,24,[0,38,0,0,37,0,True,1,39,0,40],42,7,255,255], result
     print('Temporary buffers, Wasm memories and canvases, RSS (KiB)', samples)
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'native storage retained'
