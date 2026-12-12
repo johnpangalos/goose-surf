@@ -226,7 +226,9 @@ fn leaf_math(op: i64, x: f64, y: f64) -> f64 {
 // Only ordinary calls, with [callee, receiver, arguments...] on the stack.
 fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
     var tier = es.tmpls[t].tier;
-    if tier < 0 || es.fp >= 2000 { return false; }
+    if tier == -1 || es.fp >= 2000 { return false; }
+    // Only the host can register these precompiled implementations.
+    if tier < -1 { return host_leaf(es, -tier - 2, base, argc); }
     if tier < HOT_CALLS {
         tier += 1;
         if tier == HOT_CALLS { tier = lower_leaf(es, t); }

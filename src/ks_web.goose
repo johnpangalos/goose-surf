@@ -281,6 +281,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "data", 1410);
     web_fn(es, o, "setData", 1411);
     web_fn(es, o, "insert", 1412);
+    web_fn(es, o, "lowerDOM", 1587);
     web_fn(es, o, "tryAppend", 1579);
     web_fn(es, o, "argumentCount", 1584);
     web_fn(es, o, "asciiLower", 1585);
@@ -573,11 +574,13 @@ fn try_append(es: Es&, parent: i64, child: i64) -> bool {
 // the ordinary temporary DocumentFragment and its adoption semantics.
 fn append_many(es: Es&, parent: i64, list: Val) -> bool {
     if es.realms.len != 1 || list.k != VK_OBJ || es.objs[list.r].cls != OC_ARRAY { return false; }
-    let n = es.objs[list.r].el_len;
+    return append_batch(es, parent, list.r, 0, es.objs[list.r].el_len);
+}
+fn append_batch(es: Es&, parent: i64, list: i64, base: i64, n: i64) -> bool {
     if n < 1 || n > 32 { return false; }
     var kids: i64[32] = [0; 32];
     for i in n {
-        let c = node_of(es, el_get(es, list.r, i));
+        let c = node_of(es, if list < 0 { es.stack[base + i] } else { el_get(es, list, i) });
         if c < 0 || es.nodes[c].kind == NK_FRAGMENT || !can_append(es, parent, c) { return false; }
         for j in i { if kids[j] == c { return false; } }
         kids[i] = c;
@@ -621,6 +624,57 @@ fn attr_name_valid(es: const Es&, id: i64) -> bool {
     }
     return true;
 }
+fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
+    if parent < 0 || es.realms.len != 1 || text.k != VK_STR ||
+        es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].parent >= 0 ||
+        es.nodes[parent].first >= 0 { return false; }
+    if es.strs[text.r].len > 0 {
+        text_escape(es, text);
+        let child = text_new(es, text.r);
+        node_append(es, parent, child);
+    }
+    return true;
+}
+// Only original prelude templates can reach this tier. Method lookup and
+// argument evaluation have already run. A guard miss resumes at the JS
+// entry point without invoking any getter or mutating the tree.
+fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
+    let w = es.dom_watch;
+    if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || truthy(es, el_get(es, w, 4)) { return false; }
+    let parent = node_of(es, es.stack[base - 1]);
+    if parent < 0 { return false; }
+    let map = el_get(es, w, 3);
+    if map.k != VK_OBJ || es.objs[map.r].cls != OC_MAP || es.maptabs[es.objs[map.r].a].size != 0 { return false; }
+    // A user-defined Map.size getter must still run in the slow path.
+    let p = own_prop(es, P_MAP, A_SIZE);
+    if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
+    let g = es.accessors[es.props[p].access].getter;
+    if g < 0 || es.objs[g].cls != OC_NATIVE || es.objs[g].a != 806 { return false; }
+    let v = arg(es, base, argc, 0);
+    var result = v_undef();
+    if op == 0 {
+        if parent != es.doc || v.k != VK_STR || arg(es, base, argc, 1).k != VK_UNDEF || !ordinary_tag(es, v.r) { return false; }
+        let d = own_prop(es, es.global, es.dom_document);
+        if d < 0 || (es.props[d].flags & PF_ACCESSOR) != 0 || node_of(es, es.props[d].v) != parent { return false; }
+        text_escape(es, v);
+        let name = intern(es, v.r);
+        result = v_node(es, node_new(es, NK_ELEMENT, name));
+    } else {
+        for i in 3 {
+            let a = el_get(es, w, i);
+            if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || es.objs[a.r].el_len != 0 { return false; }
+        }
+        if op == 1 {
+            if !try_append(es, parent, node_of(es, v)) { return false; }
+            result = v;
+        } else if op == 2 {
+            if !append_batch(es, parent, -1, base, argc) { return false; }
+        } else if !initial_text(es, parent, v) { return false; }
+    }
+    es.stack[base - 2] = result;
+    es.sp = base - 1;
+    return true;
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_text_size > 0 {
         for i in argc { text_escape(es, es.stack[ab+i]); }
@@ -642,6 +696,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
+    if id == 1587 {
+        if !es.hosted && es.dom_watch < 0 && argc == 5 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+            es.dom_watch = a0.r;
+            es.dom_document = atom(es, "document");
+            for i in 4 {
+                let v = es.stack[ab + 1 + i];
+                if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpls[es.objs[v.r].a].tier = -2 - i; }
+            }
+        }
+        return v_undef(), true;
+    }
     if id == 1584 { return v_int(if es.fp > 0 { es.frames[es.fp - 1].argc } else { 0 }), true; }
     if id == 1585 && a0.k == VK_STR { return v_str(web_lower(es, a0.r)), true; }
     if id == 1586 { return v_bool(a0.k == VK_STR && attr_name_valid(es, a0.r)), true; }
@@ -654,17 +719,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_bool(append_many(es, node_of(es, a0), arg(es, ab, argc, 1))), true;
     }
     if id == 1583 {
-        // No JS wrapper is needed until someone observes the new node.
-        let parent = node_of(es, a0);
-        let text = arg(es, ab, argc, 1);
-        if parent < 0 || es.realms.len != 1 || text.k != VK_STR ||
-            es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].parent >= 0 ||
-            es.nodes[parent].first >= 0 { return v_bool(false), true; }
-        if es.strs[text.r].len > 0 {
-            let child = text_new(es, text.r);
-            node_append(es, parent, child);
-        }
-        return v_bool(true), true;
+        return v_bool(initial_text(es, node_of(es, a0), arg(es, ab, argc, 1))), true;
     }
     if id == 1579 {
         return v_bool(try_append(es, node_of(es, a0), node_of(es, arg(es, ab, argc, 1)))), true;

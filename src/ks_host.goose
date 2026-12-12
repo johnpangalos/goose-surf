@@ -14,6 +14,7 @@ extern fn payload_size() -> i64;
 extern fn event_id() -> i64;
 extern fn monotonic_ms() -> i64;
 
+fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool { return false; }
 fn host_init(es: Es&) {
     let _f = def_fn(es, es.global, "bridge", 2000, 3);
 }

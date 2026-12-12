@@ -13,6 +13,11 @@ onHandlers(G, [...ON, ...WINDOW_EVENTS]);
 // With a touch screen, what it does has handlers too.
 const touchHandlers = () => { for (const p of [G, Document.prototype, HTMLElement.prototype, SVGElement.prototype, MathMLElement.prototype]) onHandlers(p, ON_TOUCH); onHandlers(G, ['orientationchange']); };
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
+// The VM checks these private live collections before entering a native
+// DOM method. A replaced ranges array always leaves the old one nonempty.
+const domWatch = [observers, ranges, iterators, customs, false];
+$.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
+  Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set);
 const document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
@@ -778,7 +783,7 @@ K.start = (url, html, o) => {
   K.contentType = o.type || 'text/html';
   K.charset = o.charset || 'UTF-8';
   if (XML_TYPES.test(K.contentType)) {
-    K.xmlDocs = K.mainXML = true;
+    domWatch[4] = true; K.xmlDocs = K.mainXML = true;
     Object.setPrototypeOf(document, XMLDocument.prototype);
     parser.rest = '';
     $.quirks(false);

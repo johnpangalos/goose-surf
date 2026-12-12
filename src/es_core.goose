@@ -156,7 +156,7 @@ struct Tmpl {
     func_slot: i64 = -1,
     self_slot: i64 = -1,   // self binding for named function expressions
     home_slot: i64 = -1,
-    tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, or -1 for generic
+    tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, -1 for generic, below -1 for host specializations
     line: i64 = 0,
     world: i64 = 0,       // whose globals it sees, see Es.realms
     delta: i64 = 0,       // how far the templates that its code names are from the ones it means
@@ -546,6 +546,8 @@ root struct Es {
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
     basics: i64 = -1,         // the globals of the language, as they were at first
+    // Bound once by the trusted prelude before the first page command.
+    dom_watch: i64 = -1, dom_document: i64 = -1,
     prelude: i64 = -1,        // template of the prelude
     parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,

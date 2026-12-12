@@ -40,7 +40,7 @@ const docOf = n => {
 };
 const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document && !!K.mainXML);
 const own2 = (n, d) => { if (d !== G.document) hide(n, OWNER, d); return n; };
-const newDocument = (proto, info) => { K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
+const newDocument = (proto, info) => { domWatch[4] = true; K.docs = true; if (info.xml) K.xmlDocs = true; const d = $.create(9); Object.setPrototypeOf(d, proto); hide(d, DOC, info); if (K.located) K.located(d); return d; };
 // Does an element go by HTML's rules for names?
 const htmlNames = n => $.ns(n) === 0 && !(K.xmlDocs && isXML(docOf(n)));
 const textIn = (d, s) => { const t = $.create(3); if (s !== '') $.setData(t, s); return d === G.document ? t : own2(t, d); };
@@ -847,7 +847,7 @@ const attrChanged = (el, n, old, v, ns) => {
 // --------------------------------------------------------------- shadows
 const ASSIGNED = $.symbol('assigned'), MANUAL = $.symbol('manual');
 const makeShadow = (host, mode, options) => {
-  K.shadows = true;
+  domWatch[4] = true; K.shadows = true;
   hide(host, SMODE, mode);
   const s = $.shadow(host, true);
   hide(s, SROOT, options);

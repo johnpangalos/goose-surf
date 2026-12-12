@@ -548,7 +548,7 @@ class MutationObserver {
     if (old) { this._regs = this._regs.filter(r => r.source !== old); old.opts = o; } else this._regs.push({ node, opts: o });
     if (!observers.includes(this)) observers.push(this);
   }
-  disconnect() { this._regs = []; this._queue = []; observers = observers.filter(o => o !== this); }
+  disconnect() { this._regs = []; this._queue = []; domWatch[0] = observers = observers.filter(o => o !== this); }
   takeRecords() { const q = this._queue; this._queue = []; return q; }
 }
 tag(MutationObserver, 'MutationObserver');

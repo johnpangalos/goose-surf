@@ -2,6 +2,7 @@
 import es_vm;
 import es_run;
 
+fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool { return false; }
 fn host_init(es: Es&) { let _g = es.global; }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     let _x = id;

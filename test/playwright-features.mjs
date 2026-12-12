@@ -83,6 +83,32 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.domNativeFallback = async ({ page }) => {
+  const values = await page.evaluate(() => {
+    const parent = document.createElement('main');
+    const attach = Node.prototype.appendChild.bind(parent);
+    for (let i = 0; i < 40; i++) attach(document.createElement('span'));
+    let calls = 0;
+    const tag = {toString() { calls++; return 'DIV'; }};
+    const a = document.createElement(tag);
+    const b = document.createElement('b');
+    a.textContent = {toString() { calls++; return 'hello'; }};
+    parent.append(a, b, a);
+    let error;
+    try { a.appendChild(parent); } catch (e) { error = e.name; }
+    const observer = new MutationObserver(() => {});
+    observer.observe(parent, {childList:true, subtree:true});
+    const c = attach(document.createElement('i'));
+    c.textContent = 'test';
+    const records = observer.takeRecords().map(r => r.target.localName);
+    observer.disconnect();
+    const shadow = document.createElement('div').attachShadow({mode:'open'});
+    shadow.append(c);
+    return [calls, error, parent.childNodes.length, parent.lastChild === a,
+      a.previousSibling === b, a.textContent, records, shadow.textContent];
+  });
+  assert.deepEqual(values, [2, 'HierarchyRequestError', 42, true, true, 'hello', ['main', 'i'], 'test']);
+};
 T.domArguments = async ({ page }) => {
   const values = await page.evaluate(() => {
     const el = document.createElement('DiV');
