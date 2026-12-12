@@ -115,6 +115,36 @@ const boxlessCases = [
   ['block',false,[110,110]],
 ];
 
+// Keep each case in the same trusted fixture document with enough space
+// for the viewport to align to either candidate without clamping.
+const fragmentCase = (hash, items) => `(() => {
+  const box=document.createElement('div');
+  box.style.cssText='position:absolute;left:0;top:0;width:90px;height:560px';
+  const items=${JSON.stringify(items)};
+  for(let i=0;i<items.length;i++){
+    const [kind,value,y]=items[i], t=document.createElement(kind==='name'?'a':'div');
+    t.setAttribute(kind,value);
+    t.style.cssText='position:absolute;left:0;top:'+y+'px;width:20px;height:12px';
+    box.appendChild(t);
+  }
+  document.body.appendChild(box);
+  window.scrollTo(0,40);
+  location.hash=${JSON.stringify(hash)};
+  const pos=scrollY;
+  box.remove();
+  return pos;
+})()`;
+const fragmentCases = [
+  ['%52aw',[['id','%52aw',110],['id','Raw',150]],110],
+  ['%4eame',[['name','%4eame',112],['id','Name',155]],112],
+  ['legacy',[['name','legacy',114],['id','legacy',157]],157],
+  ['za%C5%BC%C3%B3%C5%82%C4%87',[['id','zażółć',173]],173],
+  ['ToP',[],0],
+  ['%74Op',[],0],
+  ['TOP',[['id','TOP',181]],181],
+  ['absent',[],40],
+];
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -266,6 +296,8 @@ try{
     assert.deepEqual(await eval_(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
   for (const [display,detach,offsets] of boxlessCases)
     assert.deepEqual(await eval_(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
+  for (const [hash,items,y] of fragmentCases)
+    assert.equal(await eval_(fragmentCase(hash,items)),y,'Fragment '+hash);
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -321,6 +353,8 @@ if (packageDir || chromePath) {
       assert.deepEqual(await page.evaluate(nestedScroll(container,overflow,near)),offsets,`container=${container} overflow=${overflow} near=${near}`);
     for (const [display,detach,offsets] of boxlessCases)
       assert.deepEqual(await page.evaluate(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
+    for (const [hash,items,y] of fragmentCases)
+      assert.equal(await page.evaluate(fragmentCase(hash,items)),y,'Fragment '+hash);
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment precedence and Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));

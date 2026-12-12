@@ -40,6 +40,8 @@ usable and publish only tested changes.
   behavior with Chromium, including a non-scrollable overflow: clip box.
   Elements without a layout box do not move a scrollport; a genuine
   zero-sized box still aligns normally.
+  Same-document fragment scrolling checks raw IDs and legacy names before
+  percent-decoded values, then recognizes a case-insensitive Top fallback.
 
 
 ## First upstream browser acceptance test

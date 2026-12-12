@@ -263,15 +263,19 @@ const goTo = (u, replace) => {
   if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace); return; }
   navigate(t.href, { replace: !!replace });
 };
-K.targetNow = () => { let id = new URL(K.url).hash.slice(1); if (id && !document.getElementById(id)) try { id = decodeURIComponent(id); } catch {} $.target(id || null); };
+// HTML fragment matching tries IDs then legacy names for the raw value
+// before repeating that lookup with its percent-decoded value.
+const indicated = id => id && (document.getElementById(id) ||
+  $.query(document, 'a[name]', true).find(a => $.attr(a, 'name') === id));
 const hashTo = (href, replace) => {
   const old = K.url;
   if (href !== old) sameDoc(href, null, !replace);
-  let id = new URL(href).hash.slice(1);
-  try { id = decodeURIComponent(id); } catch {}
-  K.targetNow();
-  const n = id && (document.getElementById(id) || $.query(document, 'a[name]', true).find(a => $.attr(a, 'name') === id));
-  if (n) K.reveal(n, { block: 'start' }); else if (!id || id === 'top') K.scroll(document, 0, 0);
+  const raw = new URL(href).hash.slice(1);
+  let id = raw;
+  try { id = decodeURIComponent(raw); } catch {}
+  const n = indicated(raw) || (id !== raw && indicated(id));
+  $.target(n ? $.attr(n, 'id') || null : null);
+  if (n) K.reveal(n, { block: 'start' }); else if (!id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
