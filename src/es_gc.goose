@@ -165,12 +165,14 @@ fn gc_roots(es: Es&) {
     for v in es.w_hooks { gc_val(es, v); }
     for i in es.w_fns.len {
         let f = es.w_fns[i];
-        gc_val(es, f.host);
-        if f.escaped || f.inst < 0 || es.w_insts[f.inst].owner < 0 { gc_mark(es, f.js); }
+        if f.escaped || (f.inst >= 0 && es.w_insts[f.inst].owner < 0) {
+            gc_val(es, f.host);
+            gc_mark(es, f.js);
+        }
     }
     for i in es.w_mems.len {
         let m = es.w_mems[i];
-        if (m.owner < 0 && m.instance < 0) || m.pinned || m.shared { gc_mark(es, m.owner); gc_mark(es, m.buf); }
+        if (m.owner < 0 && m.instance < 0) || m.pinned { gc_mark(es, m.owner); gc_mark(es, m.buf); }
     }
     for i in es.w_objs.len { gc_mark(es, es.w_objs[i].js); }
     for i in es.w_exns.len {
@@ -391,6 +393,7 @@ fn gc_drain(es: Es&) {
                 if fnid {
                     let inst = es.w_fns[fnid].inst;
                     if inst >= 0 { gc_mark(es, es.w_insts[inst].owner); }
+                    else { gc_val(es, es.w_fns[fnid].host); }
                 }
             }
             gc_scope(es, o.b);
@@ -580,6 +583,7 @@ fn gc_bytes(es: Es&) {
     // Remove reverse entries before the collector reuses wrapper IDs.
     for i in es.w_fns.len {
         let f = es.w_fns[i];
+        if f.host.k == VK_OBJ && !es.gc_live[f.host.r] { es.w_fns[i].host = v_undef(); }
         if f.js >= 0 && !es.gc_live[f.js] {
             es.w_fn_of.remove(f.js);
             es.w_fns[i].js = -1;
@@ -589,6 +593,15 @@ fn gc_bytes(es: Es&) {
         let owner = es.w_insts[i].owner;
         if owner >= 0 && !es.gc_live[owner] { es.w_insts[i].owner = -1; }
     }
+    var views: i64 = 0;
+    for i in es.w_shared_views.len {
+        let v = es.w_shared_views[i];
+        if es.gc_live[v.buffer] {
+            es.w_shared_views[views] = v;
+            views += 1;
+        }
+    }
+    es.w_shared_views.resize(views);
     if es.bytes.len == 0 && es.w_mems.len == 0 { return; }
     es.gc_index.clear();
     es.gc_index.resize((es.bytes.len + 255) / 256, 0);
@@ -597,7 +610,7 @@ fn gc_bytes(es: Es&) {
         // An exported memory is reachable via the instance's exports,
         // or independently via a retained Memory or its current buffer.
         let owner = if m.owner >= 0 { m.owner } else { m.instance };
-        if owner >= 0 && !es.gc_live[owner] && !m.shared && !m.pinned {
+        if owner >= 0 && !es.gc_live[owner] && !m.pinned {
             es.w_mems[i] = WMem {};
         } else { gc_byte_range(es, m.start, m.cap); }
     }

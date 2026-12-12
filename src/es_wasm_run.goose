@@ -148,6 +148,13 @@ fn w_mem_grow(es: Es&, x: i64, n: u64) -> i64 {
 // was one that follows.
 fn w_mem_buffers(es: Es&, x: i64) {
     let m = es.w_mems[x];
+    // Shared fixed-length views retain their size across growth, but
+    // must continue to alias the first bytes even after relocation.
+    if m.shared {
+        for v in es.w_shared_views {
+            if v.memory == x { es.objs[v.buffer].a = m.start; }
+        }
+    }
     if m.buf < 0 { return; }
     if es.objs[m.buf].c >= 0 {
         es.objs[m.buf].a = m.start;
@@ -1659,6 +1666,7 @@ fn w_link(es: Es&, inst: i64, k: i64, id: i64) -> bool {
     match p.kind {
         0 => {
             if !w_type_under(es, es.w_fns[id].ty, es.w_ftypes[p.idx]) { return false; }
+            if i.owner < 0 { es.w_fns[id].escaped = true; }
             es.w_links[i.funcs + p.idx - m.funcs] = id;
         },
         1 => {
@@ -1671,7 +1679,7 @@ fn w_link(es: Es&, inst: i64, k: i64, id: i64) -> bool {
             let t = es.w_mems[id];
             let w = es.w_mmems[p.idx];
             if t.big != w.big || t.shared != w.shared || ((t.len / 65536) as! u64) < w.lo || (w.has && (!t.has || t.hi > w.hi)) { return false; }
-            es.w_mems[id].pinned = true;
+            if i.owner < 0 { es.w_mems[id].pinned = true; }
             es.w_links[i.mems + p.idx - m.mems] = id;
         },
         3 => {
@@ -1826,14 +1834,15 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         1543 => { // wasmInstance(module, wrapper)
             let i = w_inst_new(es, a0.n as! i64);
             let m = es.w_mods[es.w_insts[i].mod];
-            // Isolated numeric modules cannot publish internal function
-            // references through tables, globals, tags or imported callbacks.
-            if a1.k == VK_OBJ && m.nimps + m.ntabs + m.nglobs + m.ntags + m.nelems == 0 {
+            // Numeric calls cannot transfer internal function references.
+            // Tables, reference globals and tags still need native roots.
+            if a1.k == VK_OBJ && m.ntabs + m.ntags + m.nelems == 0 {
                 var isolated = true;
                 for k in m.nfuncs {
                     let t = es.w_types[es.w_ftypes[m.funcs + k]];
                     for j in t.np + t.nr { if es.w_pool[t.start + j] >= 16 { isolated = false; } }
                 }
+                for k in m.nglobs { if es.w_mglobs[m.globs + k].t >= 16 { isolated = false; } }
                 if isolated { es.w_insts[i].owner = a1.r; }
             }
             return v_int(i), true;
@@ -1862,7 +1871,7 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             return v_int(es.w_fns.len - 1), true;
         },
         1548 => { // wasmFuncOf(value): the number of an exported function, or -1
-            if a0.k == VK_OBJ { let hit = es.w_fn_of.get(a0.r); if hit { es.w_fns[hit].escaped = true; return v_int(hit), true; } }
+            if a0.k == VK_OBJ { let hit = es.w_fn_of.get(a0.r); if hit { return v_int(hit), true; } }
             return v_int(-1), true;
         },
         1549 => { return w_fn_js(es, a0.n as! i64); }, // wasmFuncObject(function)
@@ -1966,7 +1975,10 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             es.objs[o].c = -1;
             if a2.k != VK_UNDEF { es.objs[o].c = a2.n as! i64; }
             es.objs[o].d = BF_KEEP;
-            if x.shared { es.objs[o].d = BF_KEEP | BF_SHARED; }
+            if x.shared {
+                es.objs[o].d = BF_KEEP | BF_SHARED;
+                es.w_shared_views.push(WSharedView { memory: m, buffer: o });
+            }
             es.w_mems[m].buf = o;
             return v_obj(o), true;
         },

@@ -323,10 +323,30 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         window.keptMemory = seed(23).m;
         window.keptTable = new WebAssembly.Table({element:'anyfunc', initial:1});
         keptTable.set(0, seed(24).f);
+        window.readerImport = new WebAssembly.Module(new Uint8Array([
+          0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,2,10,1,3,101,110,118,1,109,2,0,1,
+          3,2,1,0,7,5,1,1,102,0,0,10,9,1,7,0,65,0,45,0,0,11]));
+        const caller = new WebAssembly.Module(new Uint8Array([
+          0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,2,9,1,3,101,110,118,1,102,0,0,
+          3,2,1,0,7,5,1,1,103,0,1,10,6,1,4,0,16,0,11]));
+        const call = f => new WebAssembly.Instance(caller,{env:{f}}).exports.g;
+        window.indirect = (() => {
+          const m = new WebAssembly.Memory({initial:1});
+          new Uint8Array(m.buffer)[0]=25;
+          return call(new WebAssembly.Instance(readerImport,{env:{m}}).exports.f);
+        })();
+        window.hostCall = call(() => 26);
+        const shared = new WebAssembly.Memory({initial:1, maximum:3, shared:true});
+        const prefix = new Uint8Array(shared.buffer);
+        new Uint8Array(10003);
+        shared.grow(1);
         window.byteCheck = () => {
+          prefix[1]=27;
+          const grown = new Uint8Array(shared.buffer);
+          grown[2]=28;
           buf.resize(514);
           const old = m.grow(1);
-          return [view[0], data.getUint8(1), view[6], view[510], copy[0], copy[4],
+          return [indirect(),hostCall(),prefix.length,grown[1],prefix[2],view[0], data.getUint8(1), view[6], view[510], copy[0], copy[4],
                   inst.exports.m === m, old, new Uint8Array(m.buffer)[128],
                   new Uint8Array(m.buffer)[65536],new Uint8Array(standalone)[512]];
         };
@@ -359,6 +379,10 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
               v[17] = j;
               const m = new WebAssembly.Memory({initial:1});
               new Uint8Array(m.buffer)[0]=j;
+              const reader = new WebAssembly.Instance(readerImport,{env:{m}});
+              if (reader.exports.f() !== j) throw Error('imported memory');
+              const shared = new WebAssembly.Memory({initial:1,maximum:3,shared:true});
+              new Uint8Array(shared.buffer)[0]=j;
               const c = document.createElement('canvas');
               c.getContext('2d').fillRect(0,0,1,1);
               count += v[17] + new Uint8Array(m.buffer)[0];
@@ -379,7 +403,7 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
                 keptTable.get(0)(),byteCheck(),viewResult,childOnly.parentNode.note,alpha,x.getImageData(0,0,1,1).data[0]];
       })()
     """, 'returnByValue':True})
-    assert result['value'] == [21,22,23,24,[0,38,0,0,37,0,True,1,39,0,40],42,7,255,255], result
+    assert result['value'] == [21,22,23,24,[25,26,65536,27,28,0,38,0,0,37,0,True,1,39,0,40],42,7,255,255], result
     print('Temporary buffers, Wasm memories and canvases, RSS (KiB)', samples)
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'native storage retained'

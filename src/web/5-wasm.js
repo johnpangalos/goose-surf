@@ -98,11 +98,11 @@ const wasmImports = (module, given) => {
       case 0: {
         if (typeof v !== 'function') no('function import requires a callable');
         const f = $.wasmFuncOf(v);
-        out.push([f >= 0 ? f : $.wasmFunc(v, $.wasmInfo(5, x, 0)), what]);
+        out.push([f >= 0 ? f : $.wasmFunc(v, $.wasmInfo(5, x, 0)), what, v]);
         break;
       }
       case 3: {
-        if (wasmIs(v, 'Global')) { out.push([v[WASM].id, what]); break; }
+        if (wasmIs(v, 'Global')) { out.push([v[WASM].id, what, v]); break; }
         const t = $.wasmInfo(5, x, 1);
         if ($.wasmInfo(5, x, 2)) no('imported mutable global must be a WebAssembly.Global object');
         if (t === 2 ? typeof v !== 'bigint' : t < 5 ? typeof v !== 'number' : t === 5) no(`global import must be a ${t === 2 ? 'BigInt' : 'number'}, valid Wasm reference, or WebAssembly.Global object`);
@@ -114,7 +114,7 @@ const wasmImports = (module, given) => {
       default: {
         const kind = ['', 'Table', 'Memory', '', 'Tag'][l[i + 2]];
         if (!wasmIs(v, kind)) no(`${lc(kind)} import must be a WebAssembly.${kind} object`);
-        out.push([v[WASM].id, what]);
+        out.push([v[WASM].id, what, v]);
       }
     }
   }
@@ -133,7 +133,11 @@ const wasmInstance = (module, given, o) => {
   l.forEach(([id, what], i) => { if (!$.wasmLink(inst, i, id)) throw new LinkError(`${what()}: imported thing does not match the expected type`); });
   // what is exported is there before the start function runs
   $.wasmStart(inst);
-  hide(o, WASM, { kind: 'Instance', id: inst, exports: wasmExports(module, inst) });
+  // A reachable export keeps its defining instance alive. Follow the
+  // imported wrappers too, including a function from another instance.
+  const imports = l.length ? [] : null;
+  for (let i = 0; i < l.length; ++i) imports[i] = l[i][2];
+  hide(o, WASM, { kind: 'Instance', id: inst, imports, exports: wasmExports(module, inst) });
   return o;
 };
 const Instance = class Instance {
