@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -274,6 +274,33 @@ async function measureArray(page) {
   return {total};
 }
 
+// Compare a fixed NodeList and a live one over the same elements.
+// Moving the first item changes every live index and leaves the snapshot alone.
+async function measureCollections(page) {
+  await page.setContent('<!doctype html><main>' + '<b></b>'.repeat(500) + '</main>');
+  const start = performance.now();
+  const result = await page.evaluate(() => {
+    const parent = document.querySelector('main');
+    const fixed = parent.querySelectorAll('b'), live = parent.childNodes;
+    function find(nodes, node) {
+      for (let i=0; i<nodes.length; i++) if (nodes[i] === node) return i;
+      return -1;
+    }
+    let moves = 0, sum = 0;
+    for (let i=0; i<2000; i++) {
+      if (i%100 === 0) { parent.appendChild(parent.firstChild); moves++; }
+      const index = i*47%500, target = fixed[index];
+      const a = find(fixed, target), b = find(live, target);
+      if (a !== index || b !== (index+500-moves)%500) throw Error('Incorrect collection index');
+      sum += a;
+    }
+    return [fixed.length,live.length,moves,sum];
+  });
+  const total = performance.now()-start;
+  assert.deepEqual(result,[500,500,20,499000]);
+  return {total};
+}
+
 async function measure(lane, i) {
   const { context, pid, data } = lane;
   const sample = () => pid ? treeKiB(pid) : null;
@@ -285,7 +312,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, resize:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);

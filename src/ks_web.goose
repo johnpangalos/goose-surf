@@ -358,6 +358,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "inspectedElement", 1590);
     web_fn(es, o, "isConstructor", 1591);
     web_fn(es, o, "callbackReporter", 1592);
+    web_fn(es, o, "listSnapshot", 1593);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -728,6 +729,7 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
         es.sp = base - 1;
         return true;
     }
+    if op == 5 { return false; } // the HTMLCollection getter is guarded by scan_items
     let w = es.dom_watch;
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || truthy(es, el_get(es, w, 4)) { return false; }
     let parent = node_of(es, es.stack[base - 1]);
@@ -799,7 +801,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593 => { return; }, // append and prelude setup
         1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
@@ -837,10 +839,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
     if id == 1587 {
-        if !es.hosted && es.dom_watch < 0 && argc == 6 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+        if !es.hosted && es.dom_watch < 0 && argc == 7 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");
-            for i in 5 {
+            for i in 6 {
                 let v = es.stack[ab + 1 + i];
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpls[es.objs[v.r].a].tier = -2 - i; }
             }
@@ -848,6 +850,23 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1593 {
+        // Only the prelude can attach a snapshot. The proxy already
+        // retains the JS array through the closure, and GC traces pv.
+        let a1 = arg(es, ab, argc, 1);
+        let a2 = arg(es, ab, argc, 2);
+        let handler = arg(es, ab, argc, 3);
+        let version = arg(es, ab, argc, 4);
+        if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_PROXY &&
+           a1.k == VK_OBJ && es.objs[a1.r].cls == OC_ARRAY &&
+           a2.k == VK_OBJ && es.objs[a2.r].cls == OC_PLAIN &&
+           handler.k == VK_OBJ && es.objs[a0.r].a == a2.r && es.objs[a0.r].b == handler.r &&
+           version.k == VK_NUM && version.n == es.dom_ver as f64 {
+            es.objs[a0.r].pv = a1;
+            es.objs[a0.r].d = es.dom_ver;
+        }
+        return v_undef(), true;
+    }
     if id == 1591 { return v_bool(is_ctor(es, a0)), true; }
     if id == 1592 {
         // A callback defined in another document reports exceptions there.

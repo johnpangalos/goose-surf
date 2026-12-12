@@ -592,7 +592,16 @@ const liveHandler = {
 const liveList = (proto, compute, names) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
-  hide(t, ITEMS, () => { const v = $.version(); if (v !== seen) { items = compute(); seen = v; } return items; });
+  hide(t, ITEMS, () => {
+    const v = $.version();
+    if (v !== seen) {
+      items = compute();
+      seen = v;
+      if (proto === NodeList.prototype || proto === HTMLCollection.prototype)
+        $.listSnapshot(t[SELF_LIST], items, t, liveHandler, v);
+    }
+    return items;
+  });
   hide(t, NAMES, names || null);
   return hide(t, SELF_LIST, new Proxy(t, liveHandler));
 };

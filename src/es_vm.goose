@@ -298,33 +298,52 @@ fn strict_eq(es: Es&, a: Val, b: Val) -> bool {
         _ => a.r == b.r,
     }
 }
-// A list length is stable only while the original getter is visible
-// directly on its prototype. The ordinary VM handles replacements, own
-// properties, proxies, live collections, and inherited indexed values.
-fn can_scan(es: Es&, o: i64) -> bool {
-    if es.objs[o].cls == OC_ARRAY { return true; }
-    if es.objs[o].cls != OC_ARGUMENTS || es.objs[o].d != 1 || own_prop(es, o, A_LENGTH) >= 0 { return false; }
-    let proto = es.objs[o].proto;
-    if proto < 0 || es.objs[proto].cls != OC_PLAIN { return false; }
+// A live collection only keeps its dense snapshot until the DOM
+// version changes. Ordinary proxies do not have a snapshot.
+fn live_snapshot(es: const Es&, o: i64) -> i64 {
+    let v = es.objs[o].pv;
+    if v.k == VK_OBJ && es.objs[o].d == es.dom_ver && es.objs[o].b >= 0 { return v.r; }
+    return -1;
+}
+// The length is stable only while the original getter is visible
+// directly on the prototype. Guard both it and the proxy's target.
+fn scan_items(es: Es&, o: i64) -> i64 {
+    let cls = es.objs[o].cls;
+    if cls == OC_ARRAY { return o; }
+    var items = o;
+    var target = o;
+    if cls == OC_PROXY {
+        items = live_snapshot(es, o);
+        if items < 0 { return -1; }
+        target = es.objs[o].a;
+    } else if cls != OC_ARGUMENTS || es.objs[o].d != 1 { return -1; }
+    if own_prop(es, target, A_LENGTH) >= 0 { return -1; }
+    let proto = es.objs[target].proto;
+    if proto < 0 || es.objs[proto].cls != OC_PLAIN { return -1; }
     let p = own_prop(es, proto, A_LENGTH);
-    if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
+    if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return -1; }
     let getter = es.accessors[es.props[p].access].getter;
-    return getter >= 0 && es.objs[getter].cls == OC_FUNC && es.tmpls[es.objs[getter].a].tier == -6;
+    if getter < 0 || es.objs[getter].cls != OC_FUNC { return -1; }
+    let tier = es.tmpls[es.objs[getter].a].tier;
+    if tier == -6 || (tier == -7 && cls == OC_PROXY) { return items; }
+    return -1;
 }
 // Skip only dense, unequal entries. Resume at the ordinary test before
 // any hole, match, or potential user code, with the index up to date.
 fn scan_loop(es: Es&, env: i64, top: i64, operand: i64) {
     let array = es.env_vals[local_slot(es, env, top + 4)];
-    if array.k != VK_OBJ || !can_scan(es, array.r) { return; }
+    if array.k != VK_OBJ { return; }
+    let items = scan_items(es, array.r);
+    if items < 0 { return; }
     let at = local_slot(es, env, top + 1);
     let start = es.env_vals[at];
-    let len = es.objs[array.r].el_len;
+    let len = es.objs[items].el_len;
     if start.k != VK_NUM || !(start.n >= 0.0 && start.n < len as f64) || floor(start.n) != start.n { return; }
     let needle = if es.code[operand] == OP_CONST { es.consts[es.code[operand + 1]] } else { es.env_vals[local_slot(es, env, operand + 1)] };
     var i = start.n as! i64;
     let limit = min(len, i + 4096);
     while i < limit {
-        let v = el_get(es, array.r, i);
+        let v = el_get(es, items, i);
         if v.k == VK_HOLE || strict_eq(es, v, needle) { break; }
         i += 1;
     }
@@ -435,6 +454,10 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
                 if idx >= 0 && idx < es.strs[s].len { return v_str(str_slice(es, s, idx, idx + 1)), true; }
             }
         } else if cls == OC_PROXY {
+            if key == A_LENGTH && receiver.k == VK_OBJ && receiver.r == o {
+                let items = scan_items(es, o);
+                if items >= 0 { return v_int(es.objs[items].el_len), true; }
+            }
             return proxy_get(es, o, key, receiver);
         } else if cls == OC_HOST {
             let hv, handled, ok = host_get(es, o, key, receiver);
@@ -496,6 +519,12 @@ recursive fn get_index(es: Es&, base: Val, n: f64) -> Val, bool {
         if has_elements(es, o) {
             let v = el_get(es, o, n as! i64);
             if v.k != VK_HOLE { return v, true; }
+        } else if es.objs[o].cls == OC_PROXY {
+            let items = live_snapshot(es, o);
+            if items >= 0 {
+                let v = el_get(es, items, n as! i64);
+                if v.k != VK_HOLE { return v, true; }
+            }
         } else if es.objs[o].cls == OC_HOST { return typed_get(es, o, n as! i64), true; }
     }
     if base.k == VK_STR && n >= 0.0 && n == floor(n) {
