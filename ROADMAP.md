@@ -786,6 +786,32 @@ include the remaining failures. Both hosts passed 92 local feature tests.
 The 195 selected Playwright tests, 26 layout suites, 90 retained frame
 comparisons and 261 standalone JavaScript comparisons passed.
 
+### Long sessions
+
+One tab changed four background images per batch, read layout after each
+change and checked the center and corner of each screenshot. The table
+shows process tree PSS in MiB with normal collection, once per build.
+
+| Build | 80 images | 1,040 | 2,080 | 4,160 |
+| --- | ---: | ---: | ---: | ---: |
+| Goose Surf `e79bdb8` | 59.46 | 62.00 | 66.28 | 73.36 |
+| Goose Surf `a812f4e` | 59.24 | 59.83 | 59.82 | 59.84 |
+| Chrome for Testing 159 | 185.91 | 268.85 | 354.20 | 512.58 |
+
+Between images 80 and 4,160, memory grew by 0.61 MiB, down from
+13.90 MiB. In a separate run with explicit collection, growth of the
+page’s live heap estimate fell from 3,513,048 to 108,344 bytes. The VM
+now releases completed generators and async calls. It keeps short strings
+as long as JavaScript or a traced native owner can read them. Repeated
+protocol scripts share storage after a full text comparison. After those
+changes most remaining growth was in the native host, which now collects
+short messages and parsed values too.
+
+After 500 data URL navigations the browser used 36.1 MiB, down from
+38.0 MiB. The same change had little effect on removing 300 same-origin
+frames, which still left 120.4 MiB in use. See the [samples](docs/long-session.json)
+and [reproduction steps](docs/benchmarks.md#resource-lifetimes).
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -800,12 +826,12 @@ comparisons and 261 standalone JavaScript comparisons passed.
    and recovery test with a 256 MiB cap, two CPUs, no swap and 64 tasks.
    The [loading policy](docs/loading-policy.md) excludes public browsing.
    An independent isolation review remains open.
-2. **Long-running pages.** Memory still grew by 2.5 MiB from image 80
-   to 1,040. A small follow-up would measure retained storage by allocation
-   type and the cost of scanning CSS values. That could identify the next
-   source of growth with little implementation work. Tracing every native
-   string owner could reclaim more memory on pages that pass objects to
-   the DOM. It requires a larger audit of object lifetimes and GC pauses.
+2. **Long-running pages.** The [image test](#long-sessions) added just
+   11 KiB between images 1,040 and 4,160. Detached frame memory remains
+   high. Measuring each VM pool after frame removal can identify the
+   owners cheaply. Separating immutable prelude data from each frame’s
+   globals could cut peak usage as well, at the cost of auditing
+   cross-frame references and testing the lifetime of retained windows.
 3. **Rendering and timing.** Mixed corners remain slower. A focused timing
    trace of mask generation, blending and PNG encoding would cost less
    than another cache experiment and could isolate the remaining delay.

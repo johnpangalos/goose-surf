@@ -28,10 +28,10 @@ after capture.
 
 ![Browser process tree memory in MiB. Goose Surf 44.0, Chromium 185.8, Kitesurf 579.5.](docs/charts/page-memory.svg)
 
-On a longer test, the page replaced 1,040 background images without
-reloading. The browser used **63.2 MiB** at the end, compared with
-264.8 MiB for Chromium. See the [memory samples](ROADMAP.md#replacing-images-without-reloading)
-and the tradeoff on smaller pages.
+One tab replaced **4,160 background images** without reloading. Goose Surf
+used 59.8 MiB at the end, compared with 512.6 MiB for Chromium. Each batch
+of four replacements ended with a pixel check.
+[See how memory changed over time](ROADMAP.md#long-sessions).
 
 ### Seek and capture an animation in 10.8 ms
 

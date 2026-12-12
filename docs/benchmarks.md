@@ -141,12 +141,17 @@ stage in the selected `churn` or `resources` workload. `HEAP_STATS=1`
 requires the Goose target. Pass `BASE_ASSETS` with `BASE_ENGINE` to
 `node test/retained.mjs` when comparing revisions with different bindings.
 
-For the [1,040-image comparison](image-url-collection.json), use
-`BATCHES=260` in all three commands. Run each build with its matching
+For the [4,160-image run](long-session.json), use `BATCHES=1040`
+in all three commands. The [earlier run](image-url-collection.json)
+used `BATCHES=260`. Run each build with its matching
 host, engine and assets in a fresh browser. The first two commands use
 normal collection. The third is a separate diagnostic run. The two
 [regression checks](../test/playwright-features.mjs) `imageTextLifetime`
 and `cssImageLifetime` also exercise saved references and decoded pixels.
+
+The other samples in the [long session measurements](long-session.json)
+use `NAVIGATIONS=500` for `lifetime`, `BATCHES=50` for `frames` and the
+default 80 navigations for `http`. Run each workload in a fresh browser.
 
 ## Removing same-origin frames
 
