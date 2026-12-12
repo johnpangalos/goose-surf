@@ -5,3 +5,4 @@
 /utf8_chunks.goose
 /utf8_chunks.wasm
 __pycache__/
+/examples/node_modules/
