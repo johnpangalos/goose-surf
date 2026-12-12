@@ -3,6 +3,27 @@
 // before each animation frame, and laid over the cascade as declarations.
 const MOTION = $.symbol('animation');
 const live = new Set();       // animations in effect or still to come
+// Composite order and sharing change when effects enter, leave or move
+// between targets. A seek alone changes neither.
+let composition = null;
+const activate = a => {
+  if (!live.has(a)) { live.add(a); composition = null; }
+};
+const deactivate = a => {
+  if (live.delete(a)) composition = null;
+};
+const compose = () => {
+  if (composition) return composition;
+  const order = { transition: 0, css: 1, script: 2 };
+  const sorted = [...live].sort((a, b) => order[a[MOTION].kind] - order[b[MOTION].kind] || a[MOTION].seq - b[MOTION].seq);
+  const seen = new Set(), shared = new Set();
+  for (const a of sorted) {
+    const effect = a[MOTION].effect, target = effect && effect[MOTION].target;
+    if (seen.has(target)) shared.add(target);
+    seen.add(target);
+  }
+  return composition = { sorted, shared };
+};
 const cssAnims = new Map();   // element -> Map(name -> Animation)
 const transitions = new Map(); // element -> Map(property -> Animation)
 const painted = new Map();    // element -> the declarations laid over it
@@ -112,8 +133,7 @@ const argumentPlan = (kind, a, b) => {
   const u = x[0], v = y[0];
   if (x[1] === y[1] || !u || !v) {
     const unit = u ? x[1] : y[1] || x[1];
-    const delta = v - u;
-    return p => Math.round((u + delta * p) * 1e6) / 1e6 + unit;
+    return {start:u, delta:v-u, unit};
   }
   if (!kind.startsWith('translate')) return null;
   return p => `calc(${round(u * (1 - p), 6)}${x[1]} + ${round(v * p, 6)}${y[1]})`;
@@ -259,14 +279,26 @@ const quaternionPlan = (x, y) => {
 const transformPlan = (from, to) => {
   const a = transformOps(from), b = transformOps(to);
   if (!a || !b) return null;
-  const parts = [];
+  // Combine punctuation, units and constant arguments once per keyframe
+  // pair. Only changing numeric slots or more complex plans run per frame.
+  const slots = [];
+  let text = '';
+  const slot = plan => {
+    if (typeof plan === 'function') { slots.push({prefix:text, sample:plan}); text = ''; }
+    else if (!plan.delta) text += Math.round(plan.start * 1e6) / 1e6 + plan.unit;
+    else {
+      slots.push({prefix:text, start:plan.start, delta:plan.delta});
+      text = plan.unit;
+    }
+  };
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (i) text += ' ';
     const left = a[i], right = b[i], { kind, args } = left || right;
     const mismatch = left && right && left.kind !== right.kind;
     if (kind === 'perspective' && !mismatch) {
       const u = inverseDepth(left), v = inverseDepth(right);
       if (u === null || v === null) return null;
-      parts.push(p => {
+      slot(p => {
         const d = lerp(u, v, p);
         return d > 0 ? `perspective(${1/d}px)` : 'perspective(none)';
       });
@@ -275,32 +307,34 @@ const transformPlan = (from, to) => {
     if (kind === 'rotate3d' && !mismatch || mismatch && left.kind.startsWith('rotate') && right.kind.startsWith('rotate')) {
       const turn = rotationPlan(left, right);
       if (!turn) return null;
-      parts.push(turn);
+      slot(turn);
       continue;
     }
     if (kind === 'matrix' || kind === 'matrix3d' || mismatch) {
       const suffix = matrixPlan(a.slice(i), b.slice(i));
       if (!suffix) return null;
-      parts.push(suffix);
+      slot(suffix);
       break;
     }
     if (!/^(?:translate(?:3d|z)?|scale(?:3d|z)?|rotate[xy]?|skew[xy]?)$/.test(kind)) return null;
     if (left && right && left.args.length !== right.args.length) return null;
-    const values = args.map((_, j) => argumentPlan(kind, left && left.args[j], right && right.args[j]));
-    if (values.some(v => !v)) return null;
-    const prefix = kind + '(';
-    parts.push(p => {
-      let text = prefix + values[0](p);
-      for (let j = 1; j < values.length; ++j) text += ', ' + values[j](p);
-      return text + ')';
-    });
+    text += kind + '(';
+    for (let j = 0; j < args.length; j++) {
+      const arg = argumentPlan(kind, left && left.args[j], right && right.args[j]);
+      if (!arg) return null;
+      if (j) text += ', ';
+      slot(arg);
+    }
+    text += ')';
   }
-  if (!parts.length) return () => 'none';
-  if (parts.length === 1) return parts[0];
+  if (!slots.length) return () => text || 'none';
   return p => {
-    let text = parts[0](p);
-    for (let i = 1; i < parts.length; ++i) text += ' ' + parts[i](p);
-    return text;
+    let result = '';
+    for (let i = 0; i < slots.length; i++) {
+      const v = slots[i];
+      result += v.prefix + (v.sample ? v.sample(p) : Math.round((v.start + v.delta * p) * 1e6) / 1e6);
+    }
+    return result + text;
   };
 };
 // The transform list that does nothing but matches t's functions.
@@ -427,6 +461,8 @@ const setEffectTiming = (s, t) => {
   s.ease = easing(t.easing);
   s.active = t.duration !== 'auto' && t.duration && t.iterations ? t.duration * t.iterations : 0;
   s.end = Math.max(0, t.delay + s.active + t.endDelay);
+  s.beforeEdge = Math.max(0, Math.min(t.delay, s.end));
+  s.afterEdge = Math.max(0, Math.min(t.delay + s.active, s.end));
 };
 class AnimationEffect {
   constructor() { if (new.target === AnimationEffect) illegal(); }
@@ -492,18 +528,17 @@ class KeyframeEffect extends AnimationEffect {
     // where the animation stands
     state.now = () => {
       const t = state.timing, local = state.owner ? state.owner.currentTime : null;
-      const none = { local, progress: null, iteration: null, phase: 'idle' };
-      if (local === null) return none;
-      const d = t.duration === 'auto' ? 0 : t.duration, active = state.active, end = state.end;
+      if (local === null) return { local, progress: null, iteration: null, phase: 'idle' };
+      const d = t.duration === 'auto' ? 0 : t.duration, active = state.active;
       const backward = state.owner.playbackRate < 0;
-      const beforeEdge = Math.max(0, Math.min(t.delay, end)), afterEdge = Math.max(0, Math.min(t.delay + active, end));
+      const beforeEdge = state.beforeEdge, afterEdge = state.afterEdge;
       const phase = local < beforeEdge || (backward && local === beforeEdge) ? 'before' : local > afterEdge || (!backward && local === afterEdge) ? 'after' : 'active';
       const fill = t.fill === 'auto' ? 'none' : t.fill;
       let at = null;
       if (phase === 'active') at = local - t.delay;
       else if (phase === 'before') { if (fill === 'backwards' || fill === 'both') at = Math.max(local - t.delay, 0); }
       else if (fill === 'forwards' || fill === 'both') at = Math.max(Math.min(local - t.delay, active), 0);
-      if (at === null) return { ...none, phase };
+      if (at === null) return { local, progress: null, iteration: null, phase };
       const overall = (d === 0 ? (phase === 'before' ? 0 : t.iterations) : at / d) + t.iterationStart;
       let simple = overall === Infinity ? t.iterationStart % 1 : overall % 1;
       if (simple === 0 && (phase === 'active' || phase === 'after') && at === active && t.iterations !== 0) simple = 1;
@@ -518,6 +553,7 @@ class KeyframeEffect extends AnimationEffect {
   set target(t) {
     const s = this[MOTION];
     if (t === s.target) return;
+    composition = null;
     s.target = t;
     s.tracks = null;
     if (s.owner) s.owner[MOTION].changed();
@@ -561,10 +597,13 @@ const tracksOf = s => {
 };
 const sampleInto = (a, out, sample) => {
   const s = a.effect && a.effect[MOTION];
-  if (!s || !s.target || s.pseudo) return;
+  if (!s || !s.target || s.pseudo) return '';
   const { progress } = sample || s.now();
-  if (progress === null) return;
-  for (const [k, l] of tracksOf(s)) {
+  if (progress === null) return '';
+  let text = '';
+  const tracks = tracksOf(s);
+  for (let j = 0; j < tracks.length; j++) {
+    const k = tracks[j][0], l = tracks[j][1];
     let i = 0;
     while (i < l.length - 2 && progress >= l[i + 1].at) i++;
     const x = l[i], y = l[i + 1] || x;
@@ -577,8 +616,11 @@ const sampleInto = (a, out, sample) => {
       } else x.plan = null;
     }
     const at = x.ease(p);
-    out.set(k, x.plan ? x.plan(at) : discrete(k, x.value, y.value, at));
+    const value = x.plan ? x.plan(at) : discrete(k, x.value, y.value, at);
+    if (out) out.set(k, value);
+    else text += (text ? ';' : '') + k + ':' + value;
   }
+  return text;
 };
 
 // -- animations
@@ -624,7 +666,7 @@ class Animation extends EventTarget {
       // the sample so a synchronous style or geometry read sees the change.
       changed() {
         checked = sampledVersion = -1;
-        live.add(self);
+        activate(self);
         // A paused seek cannot introduce an earlier deadline. Reconcile
         // the timer once when the pending effects are sampled together.
         if (!st.paused) K.motionSoon();
@@ -637,7 +679,7 @@ class Animation extends EventTarget {
           else if (st.rate < 0 && now <= 0) st.hold = 0;
           else st.hold = null;
         }
-        if (self.playState !== 'finished') { if (st.told) { st.told = false; st.finished = deferred(); } return; }
+        if (st.paused || self.playState !== 'finished') { if (st.told) { st.told = false; st.finished = deferred(); } return; }
         if (st.told) return;
         st.told = true;
         st.finished.resolve(self);
@@ -656,7 +698,7 @@ class Animation extends EventTarget {
   get id() { return this[MOTION].id; }
   set id(value) { this[MOTION].id = str(value); }
   get effect() { return this[MOTION].effect; }
-  set effect(e) { const st = this[MOTION]; if (st.effect) st.effect[MOTION].owner = null; st.effect = e || null; if (e) { if (e[MOTION].owner && e[MOTION].owner !== this) e[MOTION].owner[MOTION].effect = null; e[MOTION].owner = this; } if (st.start !== null || st.hold !== null) st.changed(); }
+  set effect(e) { composition = null; const st = this[MOTION]; if (st.effect) st.effect[MOTION].owner = null; st.effect = e || null; if (e) { if (e[MOTION].owner && e[MOTION].owner !== this) e[MOTION].owner[MOTION].effect = null; e[MOTION].owner = this; } if (st.start !== null || st.hold !== null) st.changed(); }
   get timeline() { return this[MOTION].timeline; }
   set timeline(t) { this[MOTION].timeline = t; }
   get startTime() { return this[MOTION].start; }
@@ -728,7 +770,7 @@ class Animation extends EventTarget {
     }
     st.start = st.hold = null; st.paused = false; st.told = false;
     if (st.dropped) st.dropped();
-    live.add(this);
+    activate(this);
     K.motionNow();
   }
   reverse() {
@@ -834,7 +876,7 @@ const stopCss = a => {
   const at = st.now();
   st.start = st.hold = null;
   if (was !== 'idle' && was !== 'after' && st.target.isConnected) fireMotion(AnimationEvent, 'animationcancel', st.target, { animationName: st.name, elapsedTime: Math.max(0, at || 0) / 1000 });
-  live.delete(a);
+  deactivate(a);
 };
 const startTransition = (n, prop, was, now) => {
   const props = motionList($.style(n, 'transition-property')).map(p => p === 'all' || p === 'none' || p.startsWith('--') ? p : CSSP.resolveName(p));
@@ -864,7 +906,7 @@ const endTransition = a => {
   const st = a[MOTION];
   if (st.phase !== 'after' && st.start !== null) { st.gone = true; const n = st.target, at = Math.max(0, st.now() || 0) / 1000; fireSoon.push(() => fireMotion(TransitionEvent, 'transitioncancel', n, { propertyName: st.name, elapsedTime: at })); }
   st.start = st.hold = null;
-  live.delete(a);
+  deactivate(a);
 };
 let fireSoon = [];
 // What changed in an animation since last time: events to fire.
@@ -890,21 +932,27 @@ let moving = false;
 // Bring animations up to now.
 K.motionNow = () => {
   const over = new Map();
-  const order = { transition: 0, css: 1, script: 2 };
   for (const a of live) a[MOTION].settle();
-  for (const a of [...live].sort((a, b) => order[a[MOTION].kind] - order[b[MOTION].kind] || a[MOTION].seq - b[MOTION].seq)) {
+  const {sorted, shared} = compose();
+  for (const a of sorted) {
     const effect = a[MOTION].effect, s = effect && effect[MOTION], t = s && s.target;
     const sample = s && s.now();
     passPhase(a, sample);
-    if (t) { let m = over.get(t); if (!m) over.set(t, (m = new Map())); sampleInto(a, m, sample); }
+    if (t && !shared.has(t)) over.set(t, sampleInto(a, null, sample));
+    else if (t) {
+      let m = over.get(t);
+      if (!m) over.set(t, (m = new Map()));
+      sampleInto(a, m, sample);
+    }
     if (!relevant(a, sample) && a.playState !== 'paused') {
-      live.delete(a);
+      deactivate(a);
       if (a[MOTION].kind === 'transition') { const by = transitions.get(a[MOTION].target); if (by && by.get(a[MOTION].name) === a) by.delete(a[MOTION].name); }
     }
   }
   for (const [n, m] of over) {
     let text = '';
-    for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v;
+    if (typeof m === 'string') text = m;
+    else for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v;
     if ((painted.get(n) || '') === text) continue;
     if (text) { painted.set(n, text); $.animate(n, text); } else { painted.delete(n); $.animate(n, null); }
   }

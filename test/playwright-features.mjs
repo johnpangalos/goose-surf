@@ -201,6 +201,32 @@ T.motionSeek = async ({ page }) => {
   });
   assert.deepEqual(frames, [['0',20,80], ['0.25',40,80], ['0.75',80,80], ['0.5',60,80],
     ['1',80,60], ['0.5',20,80], ['1',80,80]]);
+  const overlapping = await page.evaluate(() => {
+    const [a, b] = document.querySelectorAll('div');
+    const animate = (target, props) => {
+      const t = target.animate(props, {duration:1000,fill:'both'});
+      t.pause();
+      t.currentTime = 500;
+      return t;
+    };
+    const first = animate(a, {opacity:[0,1],width:['20px','80px']});
+    const second = animate(b, {opacity:[0,0.5]});
+    const sample = () => [getComputedStyle(a).opacity, a.offsetWidth, getComputedStyle(b).opacity];
+    const out = [sample()];
+    second.effect.target = a;
+    out.push(sample());
+    first.currentTime = 750;
+    out.push(sample());
+    second.cancel();
+    out.push(sample());
+    second.currentTime = 250;
+    out.push(sample());
+    second.effect = new KeyframeEffect(b, {opacity:[1,0]}, 1000);
+    out.push(sample());
+    return out;
+  });
+  assert.deepEqual(overlapping, [['0.5',50,'0.25'], ['0.25',50,'1'], ['0.25',65,'1'],
+    ['0.75',65,'1'], ['0.125',65,'1'], ['0.75',65,'0.75']]);
   const reverse = await page.evaluate(async () => {
     const a = document.body.animate({opacity:[0,1]}, 100000);
     await a.ready;

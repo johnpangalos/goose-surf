@@ -273,6 +273,25 @@ Each column reports its own median. Compare rows within this run. Machine
 load differed from the earlier README series. A separate 11-run comparison
 of just the sampler change reduced combined time from 14.22 to 13.63 ms.
 
+### Reusing animation composition
+
+When a seek leaves the effects and their targets unchanged, Goose reuses
+their order. Single effects build declarations directly. Overlapping
+effects still merge by property. Transform plans keep their static text
+between samples. In 15 alternating runs against the prior sampler at
+`27c26fa`, the median seek fell from 2.10 to 1.78 ms. Combined capture
+changed little, from 13.14 to 13.02 ms. All 14 PNGs matched byte for byte.
+
+| Separate seven-run comparison | Seek | PNG capture | Combined | Combined p90 |
+| --- | ---: | ---: | ---: | ---: |
+| Native at 2664ff2 | 1.61 ms | 9.73 ms | 11.54 ms | 12.75 ms |
+| Native with composition reuse | 1.45 ms | 9.22 ms | 11.09 ms | 12.86 ms |
+| Chromium 159 | 0.59 ms | 32.62 ms | 33.22 ms | 35.89 ms |
+| Kitesurf | 0.61 ms | 10.62 ms | 11.31 ms | 12.14 ms |
+
+Goose and Kitesurf were close on this one scene. Kitesurf had the lower
+90th percentile and both reference browsers handled seeks faster.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -288,8 +307,8 @@ of just the sampler change reduced combined time from 14.22 to 13.63 ms.
    The next larger project is lifetime management for DOM, bytecode, native
    and Wasm storage. It needs tests for suspended work and references that
    cross the VM boundary.
-3. **Rendering and timing.** Kitesurf still leads the animated PNG test.
-   Seeking took 1.47 ms longer than Kitesurf on the 48-box scene.
+3. **Rendering and timing.** Kitesurf still leads at the 90th percentile.
+   Seeking took 0.84 ms longer than Kitesurf on the 48-box scene.
    Next, try passing numeric animation values directly to the style engine.
    This would avoid parsing CSS on each seek but requires a second path
    through the cascade. Check transforms and opacity on multiple scenes
