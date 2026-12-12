@@ -29,6 +29,23 @@ let stable = {value: 20};
   const cyclic = {value: 42, a:1, b:2, c:3, d:4, e:5, f:6, g:7};
   delete cyclic.d;
   cyclic.self = cyclic;
+  // Keep the head of an indexed property list, then append across a gap
+  // left by dead indexed objects. Their keys must die with their owners.
+  const token = Symbol('tail');
+  for (let i=0; i<512; i++) {
+    const dead = {a:1,b:2,c:3,d:4,e:5,f:6,g:7,formerOwner:i};
+    dead.self = dead;
+  }
+  cyclic[token] = 19;
+  window.checkIndex = () => {
+    for (let i=0; i<4000; i++) {
+      const fresh = {a:1,b:2,c:3,d:4,e:5,f:6,g:7};
+      if (Object.hasOwn(fresh, 'formerOwner')) return false;
+    }
+    const tail = cyclic[token];
+    delete cyclic[token];
+    return [cyclic.value, tail, token in cyclic, cyclic.self === cyclic];
+  };
   const list = [cyclic,,cyclic];
   const map = new Map([[cyclic, {value: 'mapped'}]]);
   // Walk past deleted entries even when collection moves the cursor.
@@ -161,6 +178,9 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     check = exchange(page, t='cdp', id=62, method='Runtime.evaluate',
                      params={'expression':'check()', 'returnByValue':True})
     assert check['value'] == [42, False, 2, 'value,a,b,c,e,f,g,self', 'mapped', 25, 38, 'preserved'], check
+    index = exchange(page, t='cdp', id=145, method='Runtime.evaluate',
+                     params={'expression':'checkIndex()', 'returnByValue':True})
+    assert index['value'] == [42, 19, False, True], index
     iterators = exchange(page, t='cdp', id=143, method='Runtime.evaluate',
                          params={'expression':'iterate()', 'returnByValue':True})
     assert iterators['value'] == [42, 21, '🪿'], iterators

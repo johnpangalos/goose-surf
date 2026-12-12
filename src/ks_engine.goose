@@ -235,6 +235,7 @@ fn main() {
     es.doc_realm.insert(es.doc, 0);
     es.realms[0].doc = es.doc;
     web_init(es);
+    let roots = es.objs.len;
     let start = es.src.len;
     // Load the built-ins straight into the source store. The compiler
     // keeps byte offsets here for stack traces and function bodies.
@@ -253,7 +254,7 @@ fn main() {
         if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
-    gc_init(es);
+    gc_init(es, roots);
     es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.

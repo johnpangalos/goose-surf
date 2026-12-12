@@ -13,11 +13,20 @@ fn gc_budget(es: Es&) {
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
 }
-fn gc_init(es: Es&) {
+fn gc_init(es: Es&, roots: i64) {
     es.scripts.clear();
-    es.gc_floor = es.objs.len;
+    es.gc_floor = roots;
     es.gc_candidates.clear();
     es.gc_text_size = 0;
+    // The page installs its API with ordinary JavaScript. Keep the native
+    // roots, then trace from the window and its hooks before forking. The
+    // descriptor objects and scopes used during installation can go away.
+    if roots < es.objs.len && gc_reclaim(es) {
+        es.gc_index.clear();
+        es.gc_live.clear();
+        es.gc_env.clear();
+        es.gc_tables.clear();
+    }
     gc_budget(es);
 }
 fn gc_mark(es: Es&, id: i64) {
@@ -602,7 +611,8 @@ fn gc_scopes(es: Es&) {
             if es.envs[i].global_key >= 0 { es.global_lex.remove(es.envs[i].global_key); }
             continue;
         }
-        var e = es.envs[i];
+        let old = es.envs[i];
+        var e = old;
         es.gc_env[i] = n;
         if e.parent >= 0 { e.parent = es.gc_env[e.parent]; }
         if e.start != at {
@@ -610,7 +620,7 @@ fn gc_scopes(es: Es&) {
             if e.global_key >= 0 { es.global_lex.update(e.global_key, at) { it = at; }; }
             e.start = at;
         }
-        es.envs[n] = e;
+        if n != i || old.start != e.start || old.parent != e.parent { es.envs[n] = e; }
         at += e.len;
         n += 1;
     }
@@ -700,7 +710,16 @@ fn gc_sweep(es: Es&) {
                 es.promises[rec] = PromiseRec { first: es.free_promise };
                 es.free_promise = rec;
             }
-            es.objs[i] = Obj { cls: -1, a: es.gc_free };
+            if es.objs[i].indexed {
+                var p = es.objs[i].first;
+                while p >= 0 {
+                    es.pmap.remove(pkey(i, es.props[p].key));
+                    p = es.props[p].next;
+                }
+            }
+            if es.objs[i].cls != -1 || es.objs[i].a != es.gc_free {
+                es.objs[i] = Obj { cls: -1, a: es.gc_free };
+            }
             es.gc_free = i;
             continue;
         }
@@ -713,25 +732,32 @@ fn gc_sweep(es: Es&) {
     for i in es.props.len {
         if es.gc_index[i] < 0 { continue; }
         es.gc_index[i] = n;
-        es.props[n] = es.props[i];
+        if i != n { es.props[n] = es.props[i]; }
         n += 1;
     }
     es.props.resize(n);
-    es.pmap.clear();
+    // Keep shared pages read-only while their slots stay put. Dead
+    // objects have already lost their index entries above. Only moved
+    // properties need a new index value, even on a partially moved list.
     es.field_ic.resize(0);
     es.field_ic.resize(FIELD_SITES, FieldCache {});
     for i in es.objs.len {
         let o = es.objs[i];
         if o.first < 0 { continue; }
+        let last = es.gc_index[o.last];
+        // Properties append monotonically. If the last slot stayed put,
+        // none of this object's links moved.
+        if o.last == last { continue; }
         es.objs[i].first = es.gc_index[o.first];
-        es.objs[i].last = es.gc_index[o.last];
-        var p = es.objs[i].first;
-        while p >= 0 {
+        es.objs[i].last = last;
+        var old = o.first;
+        while old >= 0 {
+            let p = es.gc_index[old];
             let item = es.props[p];
-            if item.prev >= 0 { es.props[p].prev = es.gc_index[item.prev]; }
-            if item.next >= 0 { es.props[p].next = es.gc_index[item.next]; }
-            if o.indexed { es.pmap.insert(pkey(i, item.key), p); }
-            p = es.props[p].next;
+            if item.prev >= 0 && es.gc_index[item.prev] != item.prev { es.props[p].prev = es.gc_index[item.prev]; }
+            if item.next >= 0 && es.gc_index[item.next] != item.next { es.props[p].next = es.gc_index[item.next]; }
+            if o.indexed && p != old { es.pmap.update(pkey(i, item.key), p) { it = p; }; }
+            old = item.next;
         }
     }
     // Remap live accessor pairs before the next collection reuses
@@ -744,13 +770,13 @@ fn gc_sweep(es: Es&) {
         for i in 1..es.accessors.len {
             if es.gc_index[i] < 0 { continue; }
             es.gc_index[i] = keep;
-            es.accessors[keep] = es.accessors[i];
+            if keep != i { es.accessors[keep] = es.accessors[i]; }
             keep += 1;
         }
         es.accessors.resize(keep);
         for i in es.props.len {
             let a = es.props[i].access;
-            if a > 0 { es.props[i].access = es.gc_index[a]; }
+            if a > 0 && es.gc_index[a] != a { es.props[i].access = es.gc_index[a]; }
         }
     }
     // Array storage can include abandoned blocks after growth. Copy only
@@ -766,9 +792,11 @@ fn gc_sweep(es: Es&) {
         let id = es.gc_index[start];
         if id < 0 { continue; }
         let len = min(es.objs[id].el_len, es.objs[id].el_cap);
-        es.objs[id].el_start = n;
-        es.objs[id].el_cap = len;
-        for i in len { es.els[n + i] = es.els[start + i]; }
+        if n != start {
+            es.objs[id].el_start = n;
+            for i in len { es.els[n + i] = es.els[start + i]; }
+        }
+        if es.objs[id].el_cap != len { es.objs[id].el_cap = len; }
         n += len;
     }
     es.els.resize(n);
@@ -994,8 +1022,14 @@ fn gc_idle(es: Es&) {
     let _collected = gc_collect(es);
 }
 fn gc_collect(es: Es&) -> bool {
-    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
+    if !gc_reclaim(es) { return false; }
     es.gc_started = true;
+    gc_budget(es);
+    es.collections += 1;
+    return true;
+}
+fn gc_reclaim(es: Es&) -> bool {
+    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
     gc_trace(es);
     gc_suspensions(es);
     gc_scripts(es);
@@ -1007,7 +1041,5 @@ fn gc_collect(es: Es&) -> bool {
     gc_scopes(es);
     gc_sweep(es);
     gc_dom(es);
-    gc_budget(es);
-    es.collections += 1;
     return true;
 }
