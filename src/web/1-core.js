@@ -316,9 +316,11 @@ const runListeners = (ev, t, capture, type, inShadow) => {
         }
       } catch (x) { report(x); }
     }
+    // Finish a standalone listener's queued jobs while its event is
+    // still current. Nested dispatch defers jobs to the calling script.
+    $.checkpoint();
     e.passive = false;
     K.currentEvent = before;
-    $.checkpoint();
     if (e.now) break;
   }
   return found;

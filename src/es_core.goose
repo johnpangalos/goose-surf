@@ -713,6 +713,7 @@ root struct Es {
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
     hp_observe: bool = false,
+    hp_slots: bool = false,
     hp_custom: bool = false, // registered elements may run constructors during this feed
     hp_tag: i64 = -1,
     hp_prebuilt: i64 = -1,

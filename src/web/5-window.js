@@ -816,7 +816,11 @@ const parseHTML = (html, final, prepared) => {
     // Avoid allocating wrappers for every parsed node in that case.
     if (observers.length !== 1 || !K.batchForms(observers[0])) records = [];
   }
-  const script = html === null ? $.parseEnd(records) : $.feed(html, final, records, customs.size, prepared);
+  // A constructor can attach its shadow tree before the parser has
+  // inserted any light children. Reassign only roots whose host changed.
+  const slots = K.shadows ? [] : null;
+  const script = html === null ? $.parseEnd(records, slots) : $.feed(html, final, records, customs.size, prepared, slots);
+  if (slots?.length) for (const root of new Set(slots)) assignSlots(root);
   if (records) for (let i=0; i<records.length; i+=5) {
     const parent=records[i], n=records[i+1], prev=records[i+2], next=records[i+3];
     if (records[i+4]) record('childList', parent, {added:nodeList([n]), prev, next});

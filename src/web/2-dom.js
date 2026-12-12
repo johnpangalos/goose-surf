@@ -1105,7 +1105,7 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
     try {
       if (new def.ctor() !== el) throw new TypeError('A custom element upgrade must return the original element');
     } catch (e) {
-      report(e);
+      def.report(e);
       return;
     } finally { def.stack.pop(); }
     hide(el, UP, def);
@@ -1134,7 +1134,8 @@ class CustomElementRegistry {
     if (data.defs.has(name) || ctorNames.has(ctor)) fail('NotSupportedError', 'This name or constructor has already been registered');
     if (is && (ceValid(tag) || !tag || $.create(1, tag) instanceof G.HTMLUnknownElement)) fail('NotSupportedError', 'Expected a built-in HTML element');
     if (data.running) fail('NotSupportedError', 'A custom element definition is already in progress');
-    const def = { name, tag, is, ctor, stack: [], registry: this };
+    const def = { name, tag, is, ctor, stack: [], registry: this,
+      report: K.realms && $.callbackReporter(ctor) || report };
     data.running = true;
     try {
       const proto = ctor.prototype;

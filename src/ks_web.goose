@@ -117,12 +117,22 @@ fn node_of(es: const Es&, v: Val) -> i64 {
 // Only the synchronous HTML parser writes this buffer. Deliver the
 // changes in tree-edit order before the parser runs another script.
 // The JS layer routes each record through the normal observer queue.
-fn finish_parse_changes(es: Es&, list: Val) {
-    if !es.hp_observe { return; }
+fn finish_parse_changes(es: Es&, list: Val, slots: Val) {
+    if !es.hp_observe && !es.hp_slots { return; }
     es.hp_observe = false;
-    el_reserve(es, list.r, es.hp_changes.len * 5);
+    es.hp_slots = false;
+    if list.k == VK_OBJ { el_reserve(es, list.r, es.hp_changes.len * 5); }
+    var last: i64 = -1;
     for i in es.hp_changes.len {
         let c = es.hp_changes[i];
+        if slots.k == VK_OBJ {
+            let root = es.nodes[c.parent].shadow;
+            if root >= 0 && root != last {
+                el_push(es, slots.r, v_node(es, root));
+                last = root;
+            }
+        }
+        if list.k != VK_OBJ { continue; }
         el_push(es, list.r, v_node(es, c.parent));
         el_push(es, list.r, v_node(es, c.node));
         el_push(es, list.r, v_node(es, c.prev));
@@ -347,6 +357,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "backendId", 1588);
     web_fn(es, o, "inspectedElement", 1590);
     web_fn(es, o, "isConstructor", 1591);
+    web_fn(es, o, "callbackReporter", 1592);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -779,7 +790,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592 => { return; }, // append and prelude setup
         1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
@@ -829,6 +840,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
     if id == 1591 { return v_bool(is_ctor(es, a0)), true; }
+    if id == 1592 {
+        // A callback defined in another document reports exceptions there.
+        // Follow bound functions and proxies without invoking JS getters.
+        if a0.k != VK_OBJ { return v_undef(), true; }
+        var target = a0.r;
+        while target >= 0 {
+            let cls = es.objs[target].cls;
+            if cls == OC_FUNC { return hook_at(es, es.objs[target].pv.r >> 1, "report"), true; }
+            if cls != OC_PROXY && cls != OC_BOUND { break; }
+            target = es.objs[target].a;
+        }
+        return v_undef(), true;
+    }
     if id == 1590 {
         if a0.k == VK_NUM && a0.n >= 1.0 && a0.n <= es.nodes.len as f64 {
             let n = (a0.n as! i64) - 1;
@@ -1093,15 +1117,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
-    if id == 1446 { // feed(html, final, records, hasDefinitions, prepared)
+    if id == 1446 { // feed(html, final, records, hasDefinitions, prepared, slots)
         let records = arg(es, ab, argc, 2);
+        let slots = arg(es, ab, argc, 5);
+        es.hp_slots = slots.k == VK_OBJ;
         es.hp_observe = records.k == VK_OBJ;
         es.hp_custom = truthy(es, arg(es, ab, argc, 3));
         es.hp_prebuilt = node_of(es, arg(es, ab, argc, 4));
         let s = html_feed(es, web_str(es, a0), truthy(es, a1));
         es.hp_custom = false;
         es.hp_prebuilt = -1;
-        finish_parse_changes(es, records);
+        finish_parse_changes(es, records, slots);
         if s == HP_CONSTRUCT {
             let tag = array_new(es);
             el_push(es, tag, v_str(es.hp_tag));
@@ -1121,9 +1147,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_str(id2), true;
     }
     if id == 1448 {
+        es.hp_slots = a1.k == VK_OBJ;
         es.hp_observe = a0.k == VK_OBJ;
         h_eof(es); h_close(es);
-        finish_parse_changes(es, a0);
+        finish_parse_changes(es, a0, a1);
         return v_undef(), true;
     }
     if id == 1449 {

@@ -180,7 +180,7 @@ const makeElement = (d, n, o, parsed = false) => {
         if ($.name(e) !== n) fail('NotSupportedError', 'The result must have the same localName');
         return own2(e, d);
       } catch (x) {
-        report(x);
+        def.report(x);
         const e = create();
         hide(e, UP, false);
         return Object.setPrototypeOf(e, G.HTMLUnknownElement.prototype);

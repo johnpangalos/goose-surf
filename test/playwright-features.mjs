@@ -767,6 +767,9 @@ T.parsedElements = async ({page}) => {
         calls.push(['new',this.attributes.length,this.isConnected,
                     !!document.querySelector('x-readout')]);
         this.attachShadow({mode:'open'}).innerHTML = '<slot></slot>';
+        this.shadowRoot.addEventListener('slotchange',e => {
+          window.slotted = e.target.assignedNodes().map(node => node.textContent);
+        });
       }
       attributeChangedCallback(name,old,value) {
         calls.push([name,value,this.id,this.isConnected]);
@@ -778,10 +781,10 @@ T.parsedElements = async ({page}) => {
   <template><x-readout></x-readout></template>`);
   assert.deepEqual(await page.evaluate(() => [
     calls, document.getElementById('now') === chosen, chosen.textContent,
-    chosen.shadowRoot.firstChild.localName,
+    chosen.shadowRoot.firstChild.localName,window.slotted,
     document.querySelector('template').content.firstChild instanceof customElements.get('x-readout')
   ]),[[['new',0,false,false],['title','a&b','now',false],['connected',0]],
-    true,'ready','slot',false]);
+    true,'ready','slot',['ready'],false]);
 };
 
 T.customUpgrades = async ({page}) => {

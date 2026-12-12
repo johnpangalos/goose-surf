@@ -203,7 +203,7 @@ fn touch_text(es: Es&, n: i64) {
 fn node_detach(es: Es&, n: i64) {
     let d = es.nodes[n];
     if d.parent < 0 { return; }
-    if es.hp_observe {
+    if es.hp_observe || (es.hp_slots && es.nodes[d.parent].shadow >= 0) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }
     touch_tree(es, d.parent, n, true);
@@ -217,7 +217,7 @@ fn node_detach(es: Es&, n: i64) {
 fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     var prev: i64 = -1;
     if before >= 0 { prev = es.nodes[before].prev; } else { prev = es.nodes[parent].last; }
-    if es.hp_observe {
+    if es.hp_observe || (es.hp_slots && es.nodes[parent].shadow >= 0) {
         es.hp_changes.push(ParseChange { parent: parent, node: n, prev: prev, next: before, added: true });
     }
     es.nodes[n].parent = parent;
