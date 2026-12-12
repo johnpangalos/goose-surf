@@ -106,6 +106,21 @@ fn gc_roots(es: Es&) {
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
+    // Wasm tables, globals and stack slots use indices into the host
+    // value pool. Keep the pool and wrappers stable for the page lifetime
+    // while allowing unrelated JavaScript garbage to be collected.
+    for v in es.w_hosts { gc_val(es, v); }
+    for v in es.w_hooks { gc_val(es, v); }
+    for i in es.w_fns.len {
+        let f = es.w_fns[i];
+        gc_val(es, f.host);
+        gc_mark(es, f.js);
+    }
+    for i in es.w_mems.len { gc_mark(es, es.w_mems[i].buf); }
+    for i in es.w_objs.len { gc_mark(es, es.w_objs[i].js); }
+    for i in es.w_exns.len {
+        if es.w_exns[i].has { gc_val(es, es.w_exns[i].js); }
+    }
     for i in es.realms.len {
         let r = es.realms[i];
         gc_mark(es, r.global); gc_mark(es, r.alone); gc_mark(es, r.hooks);
@@ -369,7 +384,7 @@ fn gc_idle(es: Es&) {
         return;
     }
     es.gc_started = true;
-    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_insts.len > 0 { return; }
+    if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return; }
     gc_trace(es);
     gc_compact_maps(es);
     gc_text(es);

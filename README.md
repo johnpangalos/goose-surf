@@ -101,8 +101,10 @@ and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization
 can release UTF-16 storage. Interned strings, native references, surviving
 strings, string metadata, bytecode, DOM nodes and other arenas can still
-grow, especially in a long-lived host. Collection
-is deferred in pages with WebAssembly instances. A single long script
+grow, especially in a long-lived host. WebAssembly host references,
+imported callbacks, memory buffers and exported wrappers stay live.
+Unrelated JavaScript garbage can be collected once both VMs are idle.
+A single long script
 runs to completion before this collector can reclaim memory.
 
 ```sh

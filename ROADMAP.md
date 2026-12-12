@@ -108,6 +108,10 @@ Focused experiments measured the impact of the engine changes.
   153.8 to 60.5 MiB after 360 animation callbacks. A longer run at
   1,080 callbacks used 64.3 MiB on the native host and 90.2 MiB on Node.
   The cache uses 8,192 slots. Unique strings still accumulate.
+- With a live WebAssembly module, the JavaScript collector now frees
+  unrelated cycles. In a 128,000-object test, RSS grew by 36 KiB between
+  the first and last samples, down from 28 MiB. The module retained its
+  imported closure, exported function, memory and externref table.
 
 A follow-up experiment skipped bilinear interpolation on uniform pixels.
 Both builds used 60 ms of browser CPU per capture on a less busy machine.
@@ -133,7 +137,7 @@ and size changes, plus a memory budget. Neither idea has a measured speedup.
 2. **Long-running pages.** Measure memory over longer animation loops and
    repeated navigation. Reclaim transient string metadata, DOM and remaining
    native storage without discarding live JavaScript references. Check both
-   hosts. Collection is still deferred for pages with WebAssembly instances.
+   hosts. Wasm host references still live for the lifetime of the page.
 3. **Rendering and timing.** Check edge coverage on rotating shapes and the
    slowest frame intervals. Explore retaining unchanged painted layers under
    a memory cap, with pixel comparisons after content changes, resize and

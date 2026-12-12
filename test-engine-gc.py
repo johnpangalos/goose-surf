@@ -226,3 +226,35 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('160,000 recurring transforms, RSS (KiB) every eight batches', repeated)
     if len(sys.argv) == 1:
         assert max(repeated) - min(repeated) < 8 * 1024, 'recurring text kept growing'
+    # Module imports an i32 -> i32 callback and exports a forwarding
+    # function, one page of linear memory and a two-slot externref table.
+    # Run last so a regression disabling collection cannot mask other cases.
+    exchange(page, t='cdp', id=300, method='Runtime.evaluate', params={'expression':"""
+      (() => {
+        const module = new WebAssembly.Module(new Uint8Array([
+          0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,2,11,1,3,101,110,118,3,105,110,
+          99,0,0,3,2,1,0,4,4,1,111,0,2,5,3,1,0,1,7,24,3,6,105,110,118,111,107,101,
+          0,1,3,109,101,109,2,0,5,105,116,101,109,115,1,0,10,8,1,6,0,32,0,16,0,11
+        ]));
+        const inc = (delta => x => x + delta)(5);
+        const {items, mem, invoke} = new WebAssembly.Instance(module, {env:{inc}}).exports;
+        items.set(0, {n:37});
+        items.set(1, 'λ'.repeat(4096));
+        new Uint8Array(mem.buffer)[0] = 67;
+        window.wasmCheck = () => [invoke(items.get(0).n), items.get(1).length,
+                                  new Uint8Array(mem.buffer)[0]];
+      })()
+    """})
+    wasm_rss = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=301+i, method='Runtime.evaluate',
+                          params={'expression':churn, 'returnByValue':True})
+        assert result['value'] == 8006000, result
+        if i % 8 == 7:
+            wasm_rss.append(rss_kib(page))
+    result = exchange(page, t='cdp', id=340, method='Runtime.evaluate',
+                      params={'expression':'wasmCheck()', 'returnByValue':True})
+    assert result['value'] == [42,4096,67], result
+    print('128,000 cyclic objects beside a live Wasm instance, RSS (KiB)', wasm_rss)
+    if len(sys.argv) == 1:
+        assert max(wasm_rss) - min(wasm_rss) < 8 * 1024, 'WebAssembly instance blocked collection'
