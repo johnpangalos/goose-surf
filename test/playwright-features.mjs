@@ -638,6 +638,80 @@ T.storage = async ({ page, context }) => {
   assert.equal(state.origins[0]?.localStorage.find(e => e.name === 'k')?.value, 'v');
   await page.evaluate(() => localStorage.clear());
 };
+T.storageProtocol = async ({ page, context }) => {
+  await page.goto(base + '/');
+  const other = await context.newPage();
+  const client = await context.newCDPSession(page);
+  try {
+    await other.goto(base + '/two');
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await other.evaluate(() => { window.changes = []; addEventListener('storage', e => changes.push([e.key, e.oldValue, e.newValue])); });
+    const events = [];
+    for (const suffix of ['Added', 'Updated', 'Removed', 'sCleared']) {
+      client.on('DOMStorage.domStorageItem' + suffix, e => {
+        if (e.storageId.isLocalStorage) events.push([suffix, e.key, e.oldValue, e.newValue]);
+      });
+    }
+    await client.send('DOMStorage.enable');
+    const storageId = {securityOrigin: base, isLocalStorage: true};
+    const send = (method, args = {}) => client.send('DOMStorage.' + method, { storageId, ...args });
+    await page.evaluate(() => { localStorage.name = 'old'; sessionStorage.name = 'tab'; });
+    assert.deepEqual((await send('getDOMStorageItems')).entries, [['name', 'old']]);
+    await other.waitForFunction(() => changes.length === 1);
+    assert.deepEqual(await other.evaluate(() => [localStorage.name, sessionStorage.getItem('name'), changes[0]]), ['old', null, ['name', null, 'old']]);
+    await send('setDOMStorageItem', {key:'name', value:'new'});
+    await send('setDOMStorageItem', {key:'name', value:'new'});
+    assert.equal(await page.evaluate(() => localStorage.name), 'new');
+    await send('removeDOMStorageItem', {key:'name'});
+    await send('setDOMStorageItem', {key:'', value:'ü'});
+    await send('clear');
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    assert.deepEqual(events, [
+      ['Added', 'name', undefined, 'old'], ['Updated', 'name', 'old', 'new'],
+      ['Removed', 'name', undefined, undefined], ['Added', '', undefined, 'ü'],
+      ['sCleared', undefined, undefined, undefined],
+    ]);
+    await client.send('DOMStorage.disable');
+    await page.evaluate(() => { localStorage.gone = 'remove'; delete localStorage.gone; });
+    await send('setDOMStorageItem', {storageId: {storageKey: base+'/', isLocalStorage:false}, key:'name', value:'only'});
+    await page.reload();
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.name]), [0, 'only']);
+    assert.equal(events.length, 5);
+  } finally { await other.close(); await client.detach(); }
+};
+T.storageFrames = async ({ page }) => {
+  await page.goto(base + '/');
+  await page.evaluate(async () => {
+    const child = document.createElement('iframe');
+    const loaded = new Promise(done => { child.onload = done; });
+    child.src = '/two';
+    document.body.appendChild(child);
+    await loaded;
+    window.changes = [];
+    addEventListener('storage', e => changes.push([e.key, e.newValue, e.storageArea === sessionStorage, sessionStorage.frame]));
+    child.contentWindow.sessionStorage.frame = 'one';
+    child.contentWindow.sessionStorage.frame = 'two';
+  });
+  await page.waitForFunction(() => changes.length === 2);
+  assert.deepEqual(await page.evaluate(() => changes), [['frame', 'one', true, 'two'], ['frame', 'two', true, 'two']]);
+};
+T.storageContexts = async ({ browser, page, context }) => {
+  const isolated = await browser.newContext();
+  try {
+    const second = await isolated.newPage();
+    await page.goto(base + '/');
+    await second.goto(base + '/');
+    await page.evaluate(() => { localStorage.token = 'first'; });
+    await second.evaluate(() => { localStorage.token = 'second'; });
+    const client = await context.newCDPSession(page);
+    await client.send('Storage.clearDataForStorageKey', {storageKey:base+'/', storageTypes:'local_storage'});
+    await page.waitForFunction(() => localStorage.getItem('token') === null);
+    await Promise.all([page.reload(), second.reload()]);
+    assert.equal(await page.evaluate(() => localStorage.getItem('token')), null);
+    assert.equal(await second.evaluate(() => localStorage.token), 'second');
+    await client.detach();
+  } finally { await isolated.close(); }
+};
 T.initScripts = async ({ page }) => {
   await page.addInitScript(() => { window.early = document.readyState; });
   await page.addInitScript(v => { window.arg = v; }, { x: 1 });

@@ -112,6 +112,50 @@ export class Browser {
       for (const e of [f.engine, ...[...f.workers.values()].map(w => w.engine)]) if (e && e !== from) e.fetched(-1, { broadcast: message });
     }
   }
+  // Keep the persistent copy here. Pages send one operation per mutation,
+  // so concurrent changes to different keys cannot overwrite one another.
+  changeStorage(context, tab, origin, {key = null, value = null}, source) {
+    const local = !tab;
+    const stores = local ? context.localStorage : tab.sessionStorage;
+    const items = stores.get(origin) ?? new Map();
+    const oldValue = items.get(key) ?? null;
+    let suffix, fields;
+    if (key === null) {
+      if (!items.size) return;
+      items.clear();
+      suffix = 'domStorageItemsCleared';
+      fields = {};
+    } else {
+      if (value === oldValue) return;
+      if (value === null) {
+        items.delete(key);
+        suffix = 'domStorageItemRemoved';
+        fields = {key};
+      } else {
+        items.set(key, value);
+        suffix = oldValue === null ? 'domStorageItemAdded' : 'domStorageItemUpdated';
+        fields = oldValue === null ? {key, newValue:value} : {key, oldValue, newValue:value};
+      }
+    }
+    if (items.size) stores.set(origin, items);
+    else stores.delete(origin);
+    const storageId = {securityOrigin: origin, storageKey: origin + '/', isLocalStorage: local};
+    const storage = {kind: local ? 'localStorage' : 'sessionStorage', key, oldValue, newValue:value, url:source?.url ?? ''};
+    for (const page of this.#pages.values()) {
+      if (page.context !== context || (tab && tab !== page)) continue;
+      let seen = false;
+      for (const frame of page.main.tree()) {
+        if (frame.origin !== origin || frame.opaque || (origin === 'null' && source !== frame)) continue;
+        seen = true;
+        if (frame === source) continue;
+        // A shared map needs one update, but every other document in
+        // the group must receive its own event, including sibling frames.
+        const apply = frame.storageOwner === frame && frame !== source?.storageOwner;
+        if (apply || source) frame.engine?.fetched(-1, {storage: {...storage, apply}});
+      }
+      if (seen) page.emit('DOMStorage', 'DOMStorage.' + suffix, {storageId, ...fields});
+    }
+  }
   cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
   setCookies(context, cookies) {
     for (const c of cookies) if (!context.cookies.setParam(c)) throw Object.assign(new Error('Invalid cookie fields'), { code: -32602 });
@@ -190,7 +234,14 @@ export class Browser {
       case 'Storage.getCookies': return { cookies: this.#context(p.browserContextId ?? page?.context.id).cookies.list() };
       case 'Storage.setCookies': return this.setCookies(this.#context(p.browserContextId ?? page?.context.id), p.cookies);
       case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
-      case 'Storage.clearDataForOrigin': for (const c of this.#contexts.values()) c.localStorage.delete(p.origin); return {};
+      case 'Storage.clearDataForOrigin':
+      case 'Storage.clearDataForStorageKey': {
+        const origin = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey.replace(/\/$/, '');
+        if (p.storageTypes.split(',').some(t => ['all', 'local_storage'].includes(t.trim()))) {
+          this.changeStorage(this.#context(page?.context.id), null, origin, {});
+        }
+        return {};
+      }
       case 'Security.setIgnoreCertificateErrors': return {};
       case 'SystemInfo.getInfo': return { gpu: { devices: [], featureStatus: {}, driverBugWorkarounds: [], videoDecoding: [], videoEncoding: [] }, modelName: '', modelVersion: '', commandLine: '' };
     }

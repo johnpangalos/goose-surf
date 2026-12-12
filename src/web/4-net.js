@@ -735,7 +735,7 @@ const hostFetch = (o, cb) => { const id = ++fetchSeq; inflight.set(id, cb); $.po
 // Asks the host something, for a promise.
 K.hostAsk = (what, o) => new Promise((res, rej) => { const id = ++fetchSeq; inflight.set(id, r => res(r.answer)); $.post('ask', JSON.stringify({ id, what, ...o })); });
 const cancelLoad = id => { if (id && inflight.delete(id)) $.post('cancel', JSON.stringify({ id })); };
-K.fetched = (id, r) => { if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
+K.fetched = (id, r) => { if (r.storage) K.storageNow(r.storage); if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
 // A data: URL as a response, or null.
 const dataURL = u => {
   const m = /^data:([^,]*),([^#]*)/.exec(u);

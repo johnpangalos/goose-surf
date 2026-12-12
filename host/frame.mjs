@@ -59,6 +59,8 @@ export class Frame {
     try { return new URL(this.site).origin; } catch { return 'null'; }
   }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
+  // Same-origin seats share their parent’s in-memory Storage maps.
+  get storageOwner() { return this.engine instanceof Seat ? this.parent.storageOwner : this; }
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
   // Gets the engine for the document about to come.
@@ -179,7 +181,7 @@ export class Frame {
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) page.browser.closePage(page); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
-      case 'storage': if (this.opaque) break; (data.kind === 'localStorage' ? page.context.localStorage : page.sessionStorage).set(this.origin, data.items); break;
+      case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
       case 'frameGone': { const c = this.children.get(data.key); if (c) this.#remove(c, 'remove'); break; }
@@ -381,7 +383,8 @@ export class Frame {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
         histLen: page.main.history.length, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
-        localStorage: (!this.opaque && page.context.localStorage.get(this.origin)) || [], sessionStorage: (!this.opaque && page.sessionStorage.get(this.origin)) || [],
+        localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
+        sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(),

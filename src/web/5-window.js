@@ -241,9 +241,31 @@ const makeStorage = kind => {
   K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
-  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { m.delete(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
+  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { t.removeItem(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
 };
-class Storage { get length() { return this._m.size; } key(i) { return [...this._m.keys()][i] ?? null; } getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; } setItem(k, v) { this._m.set(str(k), str(v)); this._save(); } removeItem(k) { this._m.delete(str(k)); this._save(); } clear() { this._m.clear(); this._save(); } _save() { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, items: [...this._m] })); } }
+class Storage {
+  get length() { return this._m.size; }
+  key(i) { return [...this._m.keys()][i] ?? null; }
+  getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; }
+  setItem(k, v) {
+    k = str(k); v = str(v);
+    if (this._m.get(k) === v) return;
+    this._m.set(k, v);
+    this._save(k, v);
+  }
+  removeItem(k) { k = str(k); if (this._m.delete(k)) this._save(k, null); }
+  clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
+  _save(key, value) { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, key, value })); }
+}
+K.storageNow = ({kind, key, oldValue, newValue, url, apply}) => {
+  if (apply) {
+    const items = K.stores[kind];
+    if (key === null) items.clear();
+    else if (newValue === null) items.delete(key);
+    else items.set(key, newValue);
+  }
+  if (url) G.dispatchEvent(new StorageEvent('storage', {key, oldValue, newValue, url, storageArea:G[kind]}));
+};
 tag(Storage, 'Storage');
 K.stores = {};
 expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', makeStorage('sessionStorage'));

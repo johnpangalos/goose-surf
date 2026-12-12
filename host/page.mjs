@@ -270,6 +270,23 @@ export class Page {
       return {};
     }
     switch (method) {
+      case 'DOMStorage.getDOMStorageItems':
+      case 'DOMStorage.setDOMStorageItem':
+      case 'DOMStorage.removeDOMStorageItem':
+      case 'DOMStorage.clear': {
+        const {securityOrigin, storageKey, isLocalStorage} = p.storageId;
+        const origin = storageKey?.replace(/\/$/, '') ?? securityOrigin;
+        if (!origin || origin === 'null' || ![...this.main.tree()].some(f => f.origin === origin))
+          throw new Error('Frame not found for the given storage id');
+        const stores = isLocalStorage ? this.context.localStorage : this.sessionStorage;
+        if (name === 'getDOMStorageItems') return {entries: [...(stores.get(origin) ?? [])]};
+        const key = name === 'clear' ? null : p.key;
+        const value = name === 'setDOMStorageItem' ? p.value : null;
+        if ((name !== 'clear' && typeof key !== 'string') ||
+            (name === 'setDOMStorageItem' && typeof value !== 'string')) throw new Error('Invalid storage item');
+        this.browser.changeStorage(this.context, isLocalStorage ? null : this, origin, {key, value});
+        return {};
+      }
       case 'Page.getFrameTree': return { frameTree: this.main.describeTree() };
       case 'Page.getResourceTree': return { frameTree: this.main.describeTree({ resources: [] }) };
       case 'Page.setLifecycleEventsEnabled': {

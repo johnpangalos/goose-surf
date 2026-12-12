@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 88 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 28 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 81 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 95 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 26 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 76 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -27,7 +27,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Browser | close, getVersion | — | — |
 | CSS | — | disable, enable | getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
 | DOM | describeNode, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFrameOwner, getOuterHTML, querySelector, querySelectorAll, requestNode, resolveNode, scrollIntoViewIfNeeded | disable, enable | discardSearchResults, getFlattenedDocument, getNodeForLocation, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, redo, requestChildNodes, setInspectedNode, setNodeStackTracesEnabled, undo |
-| DOMStorage | — | disable, enable | clear, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem |
+| DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | — | disable, enable, setAsyncCallStackDepth, setSkipAllPauses | getScriptSource, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setUserAgentOverride | setScriptExecutionDisabled | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
@@ -37,9 +37,22 @@ The table describes page sessions for that method. Browser dispatch handles
 | Network | clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker, setCacheDisabled | clearBrowserCache |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
 | Runtime | addBinding, callFunctionOn, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | compileScript, getHeapUsage, runScript, setCustomObjectFormatterEnabled |
-| Storage | clearCookies, clearDataForOrigin, getCookies, setCookies | — | clearDataForStorageKey |
+| Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | — | disable, enable | cancelInvocation, invokeTool |
+
+## Storage behavior
+
+The host keeps local storage per origin and browser context. Session
+storage also belongs to one tab. Page writes send individual changes to
+the host. Other same-origin documents receive storage events. Enabled
+CDP sessions receive add, update, remove and clear notifications.
+
+DOMStorage accepts a security origin or an unpartitioned origin storage
+key for a frame in the page. Both Storage clearing commands handle the
+`local_storage` part of the requested types. The host does not implement
+partitioned storage keys or persistent profiles. See the [storage, frame
+and context checks](test/playwright-features.mjs).
 
 ## Screencast behavior
 
