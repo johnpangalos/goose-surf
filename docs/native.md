@@ -1,0 +1,205 @@
+# Native browser guide
+
+Use [the quick start](../README.md#get-started) for a first screenshot.
+Keep the host on loopback and use trusted content only.
+
+## Build requirements
+
+For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
+tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
+development packages for libsoup 3 and json-c. Install the Fontconfig
+and ICU development packages for system font fallback and locale support.
+Install OpenSSL development files for AES-GCM and HMAC. The build
+detects these optional libraries through pkg-config. Run from the repository root.
+
+```sh
+bash build.sh --browser
+./out/ks-serve --port 8787
+```
+
+## Running and packaging
+
+The native runtime consists of `out/ks-serve`, `out/ks-engine` and
+`out/assets/` plus the system shared libraries. It listens on 127.0.0.1.
+Use `--port 0` for an automatically chosen port, or override the default
+engine and asset paths with `--engine` and `--assets`. The assets include
+the trusted control script `host.js`.
+
+For a smaller distribution, pack the engine prelude and fonts after the
+build. This optional step needs Python 3 and `liblz4.so.1` on the build
+machine. The Goose decoder runs without liblz4. Use a new output directory.
+
+```sh
+python3 tools/pack-assets.py out/assets out/packed
+./out/ks-serve --assets out/packed --port 0
+```
+
+Ship only the selected assets directory with the two executables and
+licenses. The packer keeps regular and bold Liberation Sans ready for
+first paint. Add `--all-fonts` for the smallest directory at the cost of
+decoding those two faces on first use. Both formats preserve all font data.
+The default build optimizes the host for speed. Set `KS_COMPACT_HOST=1`
+when building to optimize the host executable for size instead.
+
+`bash build.sh --browser` builds only the native browser and requires
+the host dependencies. Plain `bash build.sh` also builds the original
+renderer and standalone JavaScript VM, with the native host included
+when its dependencies are installed. Set `KS_NATIVE_HOST=0` to skip it. The original host runs with
+`node host/ks-serve.mjs --port 8787`. Connect Playwright or Puppeteer to
+the URL printed by the host.
+
+```js
+const browser = await chromium.connectOverCDP('ws://127.0.0.1:8787/devtools/browser');
+```
+
+## Processes and limits
+
+`src/es_*.goose` is the JavaScript engine, `src/ks_*.goose` the DOM, CSS,
+layout, fonts and painting, and `src/web/` the web APIs on top of them in
+JavaScript. Same-origin frames can share a page process. On Linux the
+engine requires Landlock and seccomp. If either fails to install, the
+engine exits before accepting page commands. Use only trusted fixtures.
+An independent review is still required before public browsing.
+
+Both hosts pass three optional positive integer settings to the Linux
+engine factory. `KS_PAGE_CPU_SECONDS` defaults to 600 CPU seconds and
+`KS_PAGE_WALL_SECONDS` to 3600 elapsed seconds per child, including idle
+time. `KS_PAGE_RSS_MIB` defaults to 1024 MiB. The factory checks resident
+memory in Linux procfs roughly every 100 ms and stops a child over its
+budget. Memory can exceed the threshold between checks. All three budgets
+apply per factory child. They do not bound aggregate browser memory,
+the host itself, or a standalone pipe invocation.
+
+`src/ks_host.goose` drives the host VM and timers. The shared modules in
+`host/` handle CDP, navigation, cookies, frames and workers. A C adapter
+in `src/native/host.c` uses GLib, libsoup and json-c for sockets, HTTP,
+file operations and the engine factory. It only connects to loopback
+fixtures. To limit this host to specific fixtures, set
+`KS_FIXTURE_ORIGINS=http://127.0.0.1:8080,http://localhost:9000`.
+Use a comma-separated list of exact loopback HTTP or HTTPS origins.
+The native transport checks redirect destinations and worker requests.
+It matches WebSocket connections against the corresponding HTTP or
+HTTPS origin. The Node adapter does not enforce this setting.
+
+## Networking and platform APIs
+
+The native adapter delivers headers before reading the body and
+pulls up to 64 KiB at a time. Fetch and XHR can consume chunks as they
+arrive. The network module retains completed bodies for CDP inspection
+and limits each response to 64 MiB. HTTP content decoding uses libsoup,
+including Brotli on builds with that decoder. Character decoding is limited.
+Both hosts use the page engine’s Goose codec for gzip, deflate and
+deflate-raw in CompressionStream and DecompressionStream. Compression
+buffers the input until close. Decompression reprocesses the accumulated
+input on each write, which can be expensive for many small chunks.
+The native host admits up to 128 simultaneous page engines by default.
+Set `KS_MAX_ENGINES` to change this. `KS_MAX_PAGE_BYTES` defaults to
+134217728 (128 MiB). It limits each reply line and the pending write
+buffer per engine. An overflow closes that engine and frees its slot.
+These settings do not cap total page memory. Both hosts restart the
+60-second watchdog when the engine reports completion or a dialog is
+answered. Queuing another command leaves the current deadline intact.
+
+The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
+and SHA-512 digests. With libcrypto it supports raw key import and
+export, generation, AES-GCM encryption and decryption, and HMAC signing
+and verification. With Fontconfig it can match fallback typefaces
+under the system font roots. With ICU it handles common decimal, currency,
+percent and date formats, collation, segmentation and plural selection.
+The native locale adapter implements a subset of options and methods.
+It supports localized lists and separate number, date and list parts.
+Use the Node adapter for additional key formats, algorithms and Intl
+services such as format ranges.
+
+## Screenshots and animation
+
+A seek changes an animation’s local time. Goose samples held effects again
+when their inputs change. A running clock still advances on wakeup, even
+for an infinite animation with no end event. For a solid transformed box,
+the painter keeps one coverage mask of up to 256 KiB. It blends the opaque
+interior in horizontal spans and samples the mask at fractional edges.
+The regular painter handles more complex content.
+
+PNG uses the engine’s DEFLATE codec. WebP defaults to lossless VP8L,
+including explicit quality 100. Lower qualities request a VP8 key frame
+with 4:2:0 chroma and a separate alpha plane when needed. The encoder
+uses DC prediction and a single token partition. Quality controls
+quantization, so file sizes and pixels can differ from Chromium. If a
+frame exceeds VP8 dimension or partition limits, Goose uses VP8L when
+possible. See [the encoder](../src/ks_vp8enc.goose).
+
+## Garbage collection
+
+The page and host collectors run between top-level messages. They trace
+cycles, recycle plain objects, arrays, functions and iterators, and compact
+property, collection, array and lexical environment storage. They recycle
+unreachable promises and release settled reactions after queueing jobs.
+Live map and set iterators retain their entries. A bounded cache reuses short strings
+and their UTF-16 data across page updates. Weak collections still retain their keys
+while the collection is reachable. Live closures, suspended generators
+and async functions keep their scopes. Large temporary strings from
+operations such as repeat, padding, case conversion and JSON serialization
+can release UTF-16 storage. Interned strings, native references, surviving
+strings, string metadata, bytecode, DOM nodes and other arenas can still
+grow, especially in a long-lived host. WebAssembly host references,
+imported callbacks, memory buffers and exported wrappers stay live.
+Unrelated JavaScript garbage can be collected once both VMs are idle.
+A single long script runs to completion before this collector can reclaim memory.
+
+## Checking the build
+
+Run the commands from the repository root. The Playwright feature tests
+can use the example's dependencies. For the upstream suites, follow the
+[runner instructions](../test/playwright-suite.mjs).
+
+```sh
+export KITESURF_TEST_DEPS="$PWD/examples"
+python3 test-js-engine.py            # standalone VM against Node after the full build
+python3 test-engine-offline.py       # native engine over pipes
+python3 test-engine-webp.py          # WebP quality and transparency with Pillow and libwebp
+python3 test-engine-gc.py            # cycle reclamation and live references on Linux
+node test-engine-input.mjs          # native input over pipes, no network host
+node test-engine-navigation.mjs     # bundled links, fragment history, and restored screenshots
+node test-engine-resource.mjs       # offline XHR response and cancellation
+node test/playwright-features.mjs    # needs playwright-core
+KS_HOST=out/ks-serve node test/playwright-features.mjs
+node test/native-limits.mjs
+node test/native-origins.mjs
+node test/retained.mjs
+python3 test/process-budgets.py
+node test/playwright-suite.mjs       # Playwright's own page tests
+```
+
+## Run and benchmark standalone JavaScript
+
+Use the full `bash build.sh` build for this section.
+`out/es` runs a script from standard input with the same JavaScript VM
+as the browser. The standalone driver has no DOM.
+
+```sh
+printf '%s\n' 'console.log(6 * 7)' | out/es
+python3 tools/bench-js.py out/es
+python3 tools/bench-js.py /path/to/previous/es out/es --runs 7
+```
+
+The benchmark checks each result against Node and reports median process
+CPU milliseconds including startup. It rotates the executable order.
+
+The compiler stores bytecode in 32-bit words. In the page process, the
+trusted prelude binds its original createElement, appendChild, append and
+textContent setter functions to compiled Goose routines. They check the
+receiver, arguments and DOM state before making a change. Calls requiring
+coercion or observable hooks run the original JavaScript.
+
+After 16 calls the VM checks short functions
+for direct returns, arithmetic, numeric comparisons and ordinary field
+operations it can run without a frame. A comparison can select between
+two simple return values using a ternary or an early return. Only the
+chosen branch is evaluated. It also recognizes counted loops
+that accumulate numbers, array entries or fields using addition,
+subtraction, multiplication or division. A term can include an invariant
+number such as a rate or weight. These use native routines compiled into the binary
+from `src/es_tier.goose`. If a value needs coercion, a getter, or a prototype
+lookup, execution falls back to bytecode at the first unprocessed iteration
+or before the function has any observable effect. No executable memory is
+created at runtime.

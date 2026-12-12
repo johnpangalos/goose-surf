@@ -1,0 +1,74 @@
+# Reproduce the benchmarks
+
+Run from the repository root after the [quick start](../README.md#get-started).
+Use the same viewport, host, workload and browser versions when comparing
+results. See [the measurements](../ROADMAP.md#measured-performance).
+
+## Benchmark a local page
+
+On Linux, build the engine and install `playwright-core` under
+`~/.cache/kitesurf-goose-deps` or set `KITESURF_TEST_DEPS` to its package
+root. Run each command with `static` for parsed HTML and again with
+`script` for the same page built through DOM calls.
+
+```sh
+export KITESURF_TEST_DEPS="$PWD/examples"
+export RUNS=7
+export KS_HOST=out/ks-serve
+node tools/bench-browser.mjs goose static
+node tools/bench-browser.mjs goose script
+node tools/bench-browser.mjs goose motion
+node tools/bench-browser.mjs goose paint
+node tools/bench-browser.mjs goose lifetime
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
+KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
+  node tools/bench-browser.mjs kitesurf static
+```
+
+The `lifetime` workload records process tree PSS in KiB in one tab
+after every 100,000 padded values, then after every 20 navigations.
+It runs once per browser and checks each result along the way.
+
+For upstream Kitesurf, supply the running local endpoint and the host PID
+of its `workerd` process. With `CHROMIUM`, `KITESURF_WS` and `KITESURF_PID`
+exported, run `node tools/bench-browser.mjs compare static` or
+`node tools/bench-browser.mjs compare script` to rotate browser order each
+round. Export `BASE_ENGINE` and `BASE_ASSETS` to include an earlier build's
+executable and matching asset directory. During a comparison,
+`KS_HOST=out/ks-serve` selects the native host for the current build
+and `BASE_HOST=/path/to/previous/ks-serve` selects the native host for
+the baseline. Each defaults to the Node host when omitted.
+
+The `motion` workload runs 48 simultaneous transform and opacity animations.
+It reads geometry on every callback and checks that the document timeline
+matches the callback timestamp. It reports the median and 90th percentile
+of 60 callback intervals in milliseconds, plus process tree PSS in KiB.
+The `paint` workload measures the cost of seeking and capturing 48 moving
+boxes in a 1280 × 800 PNG. It checks decoded pixels at two positions and
+reports median and 90th percentile capture times for 12 frames after two
+warmups. The timer starts before setting the animation times and stops
+when the PNG reaches the client. The report also gives separate medians
+for the seek and screenshot calls. Both workloads run headlessly. They measure callback intervals and capture latency.
+For recording, see [CDP screencasts](../CDP.md#screencast-behavior).
+
+Each row benchmark uses a fresh page in a warm browser,
+loads 500 rows, changes the first row's height 20 times while reading
+layout, and takes a 1280 × 800 PNG. It checks geometry, content and sample
+pixels. Timings in milliseconds exclude browser startup and page creation.
+Set `RUNS` to change the five measured iterations. Memory figures are
+proportional set size in KiB across the browser process tree. The peak is
+sampled after each capture and every 10 ms in a separate untimed iteration.
+
+## Chart data
+
+[The checked-in measurements](measurements.json) include all seven runs
+for each workload and browser. The baseline uses the native build at
+`2eb1d4c` with its matching assets. The other three series are Goose Surf
+at `6e18bab`, Chromium headless shell 159.0.8154.6 and the pinned Kitesurf
+container. The benchmark rotates which browser goes first and measures
+page work after startup. CPU load varied during the run.
+
+The README uses `script.median.total` for page time and `script.median.pss`
+divided by 1,024 for memory in MiB. The animation chart shows the median
+of each run’s `medianCaptureMs` for `paint`. Each chart starts at zero
+and scales the bars to the largest value in that chart.

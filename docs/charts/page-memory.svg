@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="132" viewBox="0 0 720 132" role="img">
+  <title>Browser process tree memory after capture in MiB</title>
+  <style>
+    text { font: 600 18px system-ui, sans-serif; fill: #263445; font-variant-numeric: tabular-nums }
+    @media (prefers-color-scheme: dark) { text { fill: #EBF2FF } }
+  </style>
+  <text x="0" y="28">Goose Surf</text>
+  <rect x="134" y="9" width="38.57" height="26" rx="6" fill="#12CDA3"/>
+  <text x="185.57" y="28">44.6 MiB</text>
+  <text x="0" y="72">Chromium</text>
+  <rect x="134" y="53" width="163.76" height="26" rx="6" fill="#569DFF"/>
+  <text x="310.76" y="72">189.4 MiB</text>
+  <text x="0" y="116">Kitesurf</text>
+  <rect x="134" y="97" width="456.00" height="26" rx="6" fill="#FF9954"/>
+  <text x="603.00" y="116">527.4 MiB</text>
+</svg>
