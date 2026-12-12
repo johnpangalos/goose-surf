@@ -691,3 +691,12 @@ of travel. Interleaved controls stay in the normal sequence. The fixtures
 verify selection, checked/disabled/hidden states, arrow-key handoff, separate
 forms and nameless controls, plus the final focus indicator pixels.
 This is native local behavior, not an ARIA or accessibility conformance audit.
+
+`node test-engine-tab-anchor.mjs <playwright-package> <chrome-headless-shell>`
+compares keyboard focus after a script or pointer focuses a local element
+with negative `tabindex`. The first Tab or Shift+Tab searches from that
+element in tree order; subsequent ordinary focus moves use sequential
+tab order. Twelve Chromium fixtures compare focus and screenshots,
+including positive tabindex neighbors, nested controls, skipped hidden or
+disabled nodes, and radio groups. The headless wrap remains unchanged.
+See the [HTML focus navigation algorithm](https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation).

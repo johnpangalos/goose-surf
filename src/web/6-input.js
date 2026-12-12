@@ -90,18 +90,33 @@ K.focus = (n, o) => {
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
-const focusOrder = () => { const all = $.query(document, '*', true).filter(n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0)); const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; }; return all.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]); };
+const isTabStop = n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
+const orderedTabStops = stops => {
+  const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };
+  return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
+};
 
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
-  const order = focusOrder(), available = new Set(order), groupTarget = new Map();
-  const delta = backward ? -1 : 1;
-  let i = order.indexOf(current);
-  if (i < 0) i = backward ? 0 : order.length - 1;
+  const tree = $.query(document, '*', true), stops = tree.filter(isTabStop);
+  const available = new Set(stops), groupTarget = new Map();
+  let order = orderedTabStops(stops);
+  if (backward) order.reverse();
+  let start = order.indexOf(current);
+  // A programmatically or pointer-focused negative tabindex is not in the
+  // sequential order. Search from its DOM position before any headless wrap.
+  if (start < 0 && current && parseInt($.attr(current, 'tabindex')) < 0) {
+    const at = tree.indexOf(current);
+    if (at >= 0) {
+      const near = (backward ? tree.slice(0, at).reverse() : tree.slice(at + 1)).filter(n => available.has(n));
+      const first = new Set(near);
+      order = near.concat(order.filter(n => !first.has(n)));
+    }
+  }
   for (let scanned = 0; scanned < order.length; scanned++) {
-    i = (i + delta + order.length) % order.length;
-    const candidate = order[i];
+    start = (start + 1) % order.length;
+    const candidate = order[start];
     if (!isRadio(candidate) || !$.attr(candidate, 'name')) return candidate;
     if (!groupTarget.has(candidate)) {
       const group = radioGroup(candidate).filter(r => available.has(r));
