@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 119 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 21 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 120 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 20 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 57 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -29,7 +29,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setInspectedNode, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | — | disable, enable, setAsyncCallStackDepth, setSkipAllPauses | getScriptSource, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
-| Emulation | setDeviceMetricsOverride, setEmulatedMedia, setUserAgentOverride | setScriptExecutionDisabled | — |
+| Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
 | Kitesurf | — | — | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
@@ -134,3 +134,8 @@ detaches. Direct text insertion still works while events are suppressed.
 engine tracks each identifier and its original hit target through movement,
 release and cancellation. A single contact can scroll or tap. Multi-touch
 delivers events without synthesizing pinch zoom.
+
+[Script emulation](test/playwright-features.mjs) covers parser scripts,
+dynamic script elements, inline event attributes, noscript markup and
+the scripting media query. Automation can still evaluate expressions.
+The setting does not suspend existing timers or worker execution.

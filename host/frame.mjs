@@ -402,6 +402,7 @@ export class Frame {
     this.engine.commit({
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
+        scriptsDisabled: page.scriptsDisabled,
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
         histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),

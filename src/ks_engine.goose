@@ -81,6 +81,7 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     let opts = param(es, msg, "opts");
     var ov = v_obj(o);
     if opts.k == VK_OBJ { ov = opts; }
+    es.hp_scripting = !param_true(es, ov, "scriptsDisabled");
     if !keep {
         let s, ok = hook_start(es, param(es, msg, "url"), param(es, msg, "html"), ov);
         if !ok { let e = es.exc; page_error(es, e); }

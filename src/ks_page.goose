@@ -1108,6 +1108,12 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     if str_eq_ascii(es, m, "Emulation.setDeviceMetricsOverride") { set_viewport(es, p); hook0(es, "resized"); reply_empty(es, id); return; }
+    if str_eq_ascii(es, m, "Emulation.setScriptExecutionDisabled") {
+        es.hp_scripting = !param_true(es, p, "value");
+        hook1(es, "disableScripts", v_bool(!es.hp_scripting));
+        dom_touch(es);
+        reply_empty(es, id); return;
+    }
     if str_eq_ascii(es, m, "Emulation.setEmulatedMedia") { set_media(es, p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Emulation.setDefaultBackgroundColorOverride") {
         let c = param(es, p, "color");

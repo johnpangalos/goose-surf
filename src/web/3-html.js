@@ -763,7 +763,7 @@ const selectFrom = (s, a, ao, b, bo) => {
 };
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
-const UNSEEN = ['script', 'style', 'head', 'template', 'noscript', 'title', 'textarea', 'select', 'option'];
+const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
 const textRun = () => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';

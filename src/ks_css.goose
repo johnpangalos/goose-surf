@@ -64,7 +64,7 @@ fn ns_index(es: Es&, uri: i64) -> i64 {
 fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\n*|style,*|script,*|title,*|desc,*|metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
-    b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,noscript,source,track{display:none}\n");
+    b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title,source,track{display:none}@media (scripting:enabled){noscript{display:none}}\n");
     b.append("[hidden]{display:none}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
     b.append("address,blockquote,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
@@ -2360,7 +2360,10 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
         if str_eq_ascii(es, t.s, "pointer") || str_eq_ascii(es, t.s, "any-pointer") { if v < 0 { return 1; } return css_yes((str_eq_ascii(es, v, "fine") && !es.mobile) || (str_eq_ascii(es, v, "coarse") && es.mobile)); }
         if str_eq_ascii(es, t.s, "prefers-contrast") || str_eq_ascii(es, t.s, "prefers-reduced-transparency") || str_eq_ascii(es, t.s, "prefers-reduced-data") { return css_yes(v >= 0 && str_eq_ascii(es, v, "no-preference")); }
         if str_eq_ascii(es, t.s, "forced-colors") || str_eq_ascii(es, t.s, "inverted-colors") { return css_yes(v >= 0 && str_eq_ascii(es, v, "none")); }
-        if str_eq_ascii(es, t.s, "scripting") { return css_yes(v < 0 || str_eq_ascii(es, v, "enabled")); }
+        if str_eq_ascii(es, t.s, "scripting") {
+            if !es.hp_scripting { return css_yes(v >= 0 && str_eq_ascii(es, v, "none")); }
+            return css_yes(v < 0 || str_eq_ascii(es, v, "enabled"));
+        }
         if str_eq_ascii(es, t.s, "update") { return css_yes(v < 0 || str_eq_ascii(es, v, "fast")); }
         if str_eq_ascii(es, t.s, "overflow-block") || str_eq_ascii(es, t.s, "overflow-inline") { return css_yes(v < 0 || str_eq_ascii(es, v, "scroll")); }
         if str_eq_ascii(es, t.s, "display-mode") { return css_yes(v < 0 || str_eq_ascii(es, v, "browser")); }

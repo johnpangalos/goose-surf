@@ -659,7 +659,7 @@ const LINE = $.symbol('line');
 const isClassic = n => { const t = lc(($.attr(n, 'type') || '').split(';')[0].trim()); return t === '' || t === 'text/javascript' || t === 'application/javascript' || t === 'text/ecmascript' || t === 'application/x-javascript' || t === 'application/ecmascript'; };
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
-const runScript = (n, text, quiet) => { const src = $.attr(n, 'src'); let url = K.url; if (src) try { url = new URL(src, K.baseURL()).href; } catch {} const prev = K.currentScript, q = K.quiet; K.currentScript = $.kind($.root(n)) === 11 ? null : n; K.quiet = quiet; try { $.run(text, url, src ? 1 : n[LINE] || 1); } catch (e) { report(e); } finally { K.currentScript = prev; K.quiet = q; } };
+const runScript = (n, text, quiet) => { if (K.scriptsDisabled) return; const src = $.attr(n, 'src'); let url = K.url; if (src) try { url = new URL(src, K.baseURL()).href; } catch {} const prev = K.currentScript, q = K.quiet; K.currentScript = $.kind($.root(n)) === 11 ? null : n; K.quiet = quiet; try { $.run(text, url, src ? 1 : n[LINE] || 1); } catch (e) { report(e); } finally { K.currentScript = prev; K.quiet = q; } };
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
   const src = $.attr(n, 'src');
@@ -683,6 +683,7 @@ const moduleScript = (n, run) => {
 const fetchScript = (n, cb) => { let url; try { url = new URL($.attr(n, 'src'), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, done); };
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
+  if (K.scriptsDisabled) return;
   const st = $.state(n);
   if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
   if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
@@ -726,6 +727,7 @@ const settleParsed = () => {
 };
 // A script element the parser came to: run it, or note what it waits for.
 const parsedScript = n => {
+  if (K.scriptsDisabled) return;
   if ($.state(n) & 16 || !$.connected(n)) return;
   if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
@@ -823,6 +825,7 @@ K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
 // Scripts the page is sure to ask for are fetched side by side.
 const early = new Map(); // URL -> {result} or {then}
 const fetchAhead = html => {
+  if (K.scriptsDisabled) return;
   if (policies.length || /<base\b|<meta[^>]*security-policy/i.test(html)) return;
   const urls = new Set();
   for (const m of html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b([^>]*)>|<(template|noscript|textarea|style|xmp)\b[^]*?<\/\2\s*>/gi)) {
@@ -884,6 +887,7 @@ const seal = () => {
 };
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
+  K.disableScripts(!!o.scriptsDisabled);
   o = o || {};
   K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);

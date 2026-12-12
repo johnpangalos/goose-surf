@@ -99,6 +99,27 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.scriptExecution = async ({page,context}) => {
+  const session = await context.newCDPSession(page);
+  const html = '<!doctype html><body><noscript><b>hello</b></noscript>' +
+    '<button onclick="this.textContent=123">GO</button><script>window.ran=7</script>';
+  for (const value of [true,false]) {
+    await session.send('Emulation.setScriptExecutionDisabled', {value});
+    await page.goto('data:text/html,' + encodeURIComponent(html));
+    const result = await page.evaluate(() => {
+      const button = document.querySelector('button');
+      button.click();
+      const script = document.createElement('script');
+      script.textContent = 'window.added=true';
+      document.body.append(script);
+      return [window.ran || 0, !!window.added, button.textContent, document.body.innerText,
+        document.querySelector('noscript').childElementCount, matchMedia('(scripting:none)').matches];
+    });
+    assert.deepEqual(result, value ? [0,false,'GO','helloGO',1,true] : [7,true,'123','123',0,false]);
+  }
+  await session.detach();
+};
+
 T.motionTransforms = async ({ page }) => {
   await page.setContent(`<style>
     div { width:80px; height:40px }

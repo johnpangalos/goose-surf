@@ -10,7 +10,8 @@ if (!$.embedder()) for (const [k, f] of [['__defineSetter__', { __defineSetter__
 const K = {}; // hooks called by the host, and shared internals
 $.hooks(K);
 K.sandbox = null; // what the sandbox the document is in allows
-K.may = what => !K.sandbox || K.sandbox.includes('allow-' + what);
+K.disableScripts = value => { K.scriptsDisabled = value; };
+K.may = what => !(what === 'scripts' && K.scriptsDisabled) && (!K.sandbox || K.sandbox.includes('allow-' + what));
 // The hooks of the document that this one is in a frame of, if they share the
 // process, and the number of the frame's place there.
 const [embedder, place] = $.embedder() || [null, 0];
