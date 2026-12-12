@@ -506,6 +506,7 @@ struct ColShare { c: Col, w: f64 }
 // either pixels or the root of an SVG.
 struct RasterLayer {
     node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64,
+    ink: i64[4] = [0; 4], field: i64[4] = [0; 4],
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
 struct FillMask { key: f64[23], at: i64, inner: i64[4] }

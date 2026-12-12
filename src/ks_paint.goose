@@ -1820,6 +1820,32 @@ fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
     return x as! i64, min(hi, (end as! i64) + 1);
 }
 
+// Clip one projected row to its nontransparent source. The middle
+// interval maps to one colour in all four bilinear samples. Keep
+// boundary pixels on the per-pixel path to preserve their rounding.
+struct ScanMap {
+    ink: i64[4], inner: i64[4], du: f64, dv: f64,
+    red: i64, green: i64, blue: i64, under: i64,
+}
+fn mapped_row(es: Es&, scan: ScanMap, y: i64, u0: f64, v0: f64, x0: i64, x1: i64) -> i64, i64, i64, i64 {
+    let ink = scan.ink;
+    let left, right = outer_columns(u0 - (ink[0] as f64), scan.du, ink[2] - ink[0], x0, x1);
+    let start, stop = outer_columns(v0 - (ink[1] as f64), scan.dv, ink[3] - ink[1], left, right);
+    let inner = scan.inner;
+    if start >= stop || inner[2] <= inner[0] { return start, stop, stop, stop; }
+    let l, r = inner_columns(u0, scan.du, inner[0], inner[2], start, stop);
+    let first, last = inner_columns(v0, scan.dv, inner[1], inner[3], l, r);
+    if first >= last { return start, stop, stop, stop; }
+    let row = es.fb_at + y * es.pw * 3;
+    for x in first..last {
+        let pos = row + x * 3;
+        es.fb[pos] = ((scan.red + (es.fb[pos] as i64) * scan.under) / 255) as! u8;
+        es.fb[pos+1] = ((scan.green + (es.fb[pos+1] as i64) * scan.under) / 255) as! u8;
+        es.fb[pos+2] = ((scan.blue + (es.fb[pos+2] as i64) * scan.under) / 255) as! u8;
+    }
+    return start, stop, first, last;
+}
+
 // A transformed solid background needs only a coverage mask. Keep up to
 // 16 resolved device-space shapes (256 KiB total) across frames. No node or
 // style identities survive a layout. Colour and opacity are sampled anew.
@@ -1872,6 +1898,54 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     mask_interior(es, w, h);
     es.fill_cache.push(FillMask { key: key, at: es.fill_at, inner: es.fill_inner });
     return color;
+}
+
+// Measure the nontransparent bounds, and a rectangle of identical RGBA
+// samples around the centre of a retained layer. Every pixel outside this
+// rectangle still uses the original sampler and coverage rounding.
+fn texture_bounds(es: Es&, w: i64, h: i64) -> i64[4], i64[4] {
+    var ink: i64[4] = [w,h,0,0];
+    var field: i64[4] = [0;4];
+    var area: i64 = 0;
+    let centre = (h / 2 * w + w / 2) * 4;
+    let sample = binary::u32le(es.lay[centre..centre+4], 0);
+    var left: i64 = 0;
+    var right = w;
+    var top = h;
+    var bottom: i64 = 0;
+    for j in h {
+        let y = if j % 2 == 0 { (h - 1 - j) / 2 } else { (h + j) / 2 };
+        let row = y * w * 4;
+        var l: i64 = 0;
+        var r = w;
+        while l < r && es.lay[row + l * 4 + 3] == 0 { l += 1; }
+        if l < r {
+            while r > l && es.lay[row + r * 4 - 1] == 0 { r -= 1; }
+            ink[0] = min(ink[0], l); ink[1] = min(ink[1], y);
+            ink[2] = max(ink[2], r); ink[3] = max(ink[3], y+1);
+        }
+        if right <= left { continue; }
+        var x = w / 2;
+        var end = x;
+        while x > left {
+            let at = row + x * 4;
+            if binary::u32le(es.lay[at-4..at], 0) != sample { break; }
+            x -= 1;
+        }
+        while end < right {
+            let at = row + end * 4;
+            if binary::u32le(es.lay[at..at+4], 0) != sample { break; }
+            end += 1;
+        }
+        left = x; right = end;
+        top = min(top,y); bottom = max(bottom,y);
+        let size = (right - left - 1) * (bottom - top);
+        if size > area {
+            field = [left,top,right-1,bottom];
+            area = size;
+        }
+    }
+    return ink, field;
 }
 
 // Paint items lo..hi, the contents of the transformed box b: upright into a
@@ -2038,8 +2112,9 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if solid < 0 && retained < 0 { paint_range(es, start, hi); }
     es.p_exact = exact;
     if solid >= 0 || retained >= 0 { layer_restore(es, view); } else { layer_close(es, view); }
-    if keep {
-        es.raster_layers.push(RasterLayer { node: node, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
+    if keep && w > 0 && h > 0 {
+        let ink, field = texture_bounds(es, w, h);
+        es.raster_layers.push(RasterLayer { node: node, ink: ink, field: field, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
         es.raster_rgba.append(es.lay[..]);
     }
     set_clip(es, t.clip);
@@ -2069,6 +2144,8 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let inner = es.fill_inner;
         let dx0 = 0.5 / ps + pdx - t.e;
         let du = t.d / ps / det * k; let dv = -t.b / ps / det * k;
+        let scan = ScanMap { ink: [0,0,w,h], inner: inner, du: du, dv: dv,
+            red: red, green: green, blue: blue, under: under };
         // Bound cancellation in the inverse for extreme coordinates and
         // nearly singular transforms. Those use per-pixel mapping throughout.
         let spans = direct && inner[2] > inner[0] && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
@@ -2082,18 +2159,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             if spans && max(abs_f(t.c), abs_f(t.a)) * abs_f(dy / det * k) < 1.0e8 {
                 let u0 = ((t.d * dx0 - t.c * dy) / det - x0) * k - 0.5;
                 let v0 = ((t.a * dy - t.b * dx0) / det - y0) * k - 0.5;
-                let left, right = outer_columns(u0, du, w, ox0, ox1);
-                start, stop = outer_columns(v0, dv, h, left, right);
-                if start >= stop { continue; }
-                let l, r = inner_columns(u0, du, inner[0], inner[2], start, stop);
-                first, last = inner_columns(v0, dv, inner[1], inner[3], l, r);
-                if first >= last { first = ox1; last = ox1; }
-                for x in first..last {
-                    let pos = es.fb_at + (y * es.pw + x) * 3;
-                    es.fb[pos] = ((red + (es.fb[pos] as i64) * under) / 255) as! u8;
-                    es.fb[pos + 1] = ((green + (es.fb[pos + 1] as i64) * under) / 255) as! u8;
-                    es.fb[pos + 2] = ((blue + (es.fb[pos + 2] as i64) * under) / 255) as! u8;
-                }
+                start, stop, first, last = mapped_row(es, scan, y, u0, v0, ox0, ox1);
             }
             for index in start..(stop - (last - first)) {
                 let x = if index < first { index } else { index + last - first };
@@ -2148,78 +2214,114 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             es.lay[at] = alpha[es.lay[at] as i64];
         }
     }
-    for y in oy0..oy1 { for x in ox0..ox1 {
-        let px = ((x as f64) + 0.5) / ps + pdx;
-        let py = ((y as f64) + 0.5) / ps + pdy;
-        var mx = 0.0; var my = 0.0;
-        if flat {
-            let dx = px - t.e; let dy = py - t.f;
-            mx = (t.d * dx - t.c * dy) / det;
-            my = (t.a * dy - t.b * dx) / det;
-        } else {
-            let tx, ty, seen = tf_back(t, px, py);
-            if !seen { continue; }
-            mx = tx; my = ty;
+    let dx0 = 0.5 / ps + pdx - t.e;
+    let du = if flat { t.d / ps / det * k } else { 0.0 };
+    let dv = if flat { -t.b / ps / det * k } else { 0.0 };
+    let spans = direct && retained >= 0 && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
+        max(abs_f(du), abs_f(dv)) * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
+    var inner: i64[4] = [0;4];
+    var ink: i64[4] = [0;4];
+    var weight: i64 = 0;
+    var red: i64 = 0;
+    var green: i64 = 0;
+    var blue: i64 = 0;
+    if spans {
+        inner = es.raster_layers[retained].field;
+        ink = es.raster_layers[retained].ink;
+        if ink[2] <= ink[0] { return; }
+        let at = (inner[1] * w + inner[0]) * 4;
+        weight = es.lay[at+3] as i64;
+        red = (es.lay[at] as i64) * weight + 127;
+        green = (es.lay[at+1] as i64) * weight + 127;
+        blue = (es.lay[at+2] as i64) * weight + 127;
+    }
+    let scan = ScanMap { ink: ink, inner: inner, du: du, dv: dv,
+        red: red, green: green, blue: blue, under: 255 - weight };
+    for y in oy0..oy1 {
+        let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
+        var startx = ox0;
+        var stop = ox1;
+        var first = ox1;
+        var last = ox1;
+        if spans && max(abs_f(t.c), abs_f(t.a)) * abs_f(dy / det * k) < 1.0e8 {
+            let u0 = ((t.d * dx0 - t.c * dy) / det - x0) * k - 0.5;
+            let v0 = ((t.a * dy - t.b * dx0) / det - y0) * k - 0.5;
+            startx, stop, first, last = mapped_row(es, scan, y, u0, v0, ox0, ox1);
         }
-        let u = (mx - x0) * k - 0.5;
-        let v = (my - y0) * k - 0.5;
-        if u < -1.0 || v < -1.0 || u > w as f64 || v > h as f64 { continue; }
-        let iu = if u < 0.0 { -1 } else { u as! i64 };
-        let iv = if v < 0.0 { -1 } else { v as! i64 };
-        // Most samples inside a card cover a uniform background. Four
-        // identical texels interpolate to that texel, including its alpha.
-        let fu = u - (iu as f64); let fv = v - (iv as f64);
-        if direct && iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h {
-            let at = (iv * w + iu) * 4;
-            let below = at + w * 4;
-            let top = binary::u64le(es.lay[at..at + 8], 0);
-            if top == binary::u64le(es.lay[below..below + 8], 0) && top >> 32 == (top & 4294967295) {
-                let alpha = es.lay[at + 3] as i64;
-                if alpha == 0 { continue; }
-                let pos = es.fb_at + (y * es.pw + x) * 3;
-                for c in 3 {
-                    let src = es.lay[at + c] as i64;
-                    let dest = es.fb[pos + c] as i64;
-                    es.fb[pos + c] = ((src * alpha + dest * (255 - alpha) + 127) / 255) as! u8;
+        for index in startx..(stop - (last - first)) {
+            let x = if index < first { index } else { index + last - first };
+            let px = ((x as f64) + 0.5) / ps + pdx;
+            let py = ((y as f64) + 0.5) / ps + pdy;
+            var mx = 0.0; var my = 0.0;
+            if flat {
+                let dx = px - t.e; let dy = py - t.f;
+                mx = (t.d * dx - t.c * dy) / det;
+                my = (t.a * dy - t.b * dx) / det;
+            } else {
+                let tx, ty, seen = tf_back(t, px, py);
+                if !seen { continue; }
+                mx = tx; my = ty;
+            }
+            let u = (mx - x0) * k - 0.5;
+            let v = (my - y0) * k - 0.5;
+            if u < -1.0 || v < -1.0 || u > w as f64 || v > h as f64 { continue; }
+            let iu = if u < 0.0 { -1 } else { u as! i64 };
+            let iv = if v < 0.0 { -1 } else { v as! i64 };
+            // Most samples inside a card cover a uniform background. Four
+            // identical texels interpolate to that texel, including its alpha.
+            let fu = u - (iu as f64); let fv = v - (iv as f64);
+            if direct && iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h {
+                let at = (iv * w + iu) * 4;
+                let below = at + w * 4;
+                let top = binary::u64le(es.lay[at..at + 8], 0);
+                if top == binary::u64le(es.lay[below..below + 8], 0) && top >> 32 == (top & 4294967295) {
+                    let alpha = es.lay[at + 3] as i64;
+                    if alpha == 0 { continue; }
+                    let pos = es.fb_at + (y * es.pw + x) * 3;
+                    for c in 3 {
+                        let src = es.lay[at + c] as i64;
+                        let dest = es.fb[pos + c] as i64;
+                        es.fb[pos + c] = ((src * alpha + dest * (255 - alpha) + 127) / 255) as! u8;
+                    }
+                    continue;
+                }
+                // The four samples are in bounds. Decode two adjacent RGBA
+                // pairs once and keep the original interpolation order, including
+                // alpha rounding at translucent text and antialiased edges.
+                let wa = (es.lay[at+3] as f64) * ((1.0-fu)*(1.0-fv));
+                let wb = (es.lay[at+7] as f64) * (fu*(1.0-fv));
+                let wc = (es.lay[below+3] as f64) * ((1.0-fu)*fv);
+                let wd = (es.lay[below+7] as f64) * (fu*fv);
+                let sum = wa + wb + wc + wd;
+                if sum > 0.0 {
+                    let pos = es.fb_at + (y * es.pw + x) * 3;
+                    let coverage = min(1.0, sum / 255.0);
+                    for c in 3 {
+                        let value = (es.lay[at+c] as f64) * wa + (es.lay[at+4+c] as f64) * wb +
+                            (es.lay[below+c] as f64) * wc + (es.lay[below+4+c] as f64) * wd;
+                        let src = (value / sum + 0.5) as! i64;
+                        let dst = es.fb[pos+c] as f64;
+                        es.fb[pos+c] = (dst + ((src as f64) - dst) * coverage + 0.5) as! u8;
+                    }
                 }
                 continue;
             }
-            // The four samples are in bounds. Decode two adjacent RGBA
-            // pairs once and keep the original interpolation order, including
-            // alpha rounding at translucent text and antialiased edges.
-            let wa = (es.lay[at+3] as f64) * ((1.0-fu)*(1.0-fv));
-            let wb = (es.lay[at+7] as f64) * (fu*(1.0-fv));
-            let wc = (es.lay[below+3] as f64) * ((1.0-fu)*fv);
-            let wd = (es.lay[below+7] as f64) * (fu*fv);
-            let sum = wa + wb + wc + wd;
-            if sum > 0.0 {
-                let pos = es.fb_at + (y * es.pw + x) * 3;
-                let coverage = min(1.0, sum / 255.0);
-                for c in 3 {
-                    let value = (es.lay[at+c] as f64) * wa + (es.lay[at+4+c] as f64) * wb +
-                        (es.lay[below+c] as f64) * wc + (es.lay[below+4+c] as f64) * wd;
-                    let src = (value / sum + 0.5) as! i64;
-                    let dst = es.fb[pos+c] as f64;
-                    es.fb[pos+c] = (dst + ((src as f64) - dst) * coverage + 0.5) as! u8;
-                }
+            var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
+            for c in 4 {
+                let cx = iu + (c & 1); let cy = iv + (c >> 1);
+                if cx < 0 || cy < 0 || cx >= w || cy >= h { continue; }
+                var m = fu;
+                if (c & 1) == 0 { m = 1.0 - fu; }
+                if (c >> 1) == 0 { m = m * (1.0 - fv); } else { m = m * fv; }
+                let at = (cy * w + cx) * 4;
+                let al = (es.lay[at + 3] as f64) * m;
+                r += (es.lay[at] as f64) * al; g += (es.lay[at + 1] as f64) * al; bl += (es.lay[at + 2] as f64) * al; a += al;
             }
-            continue;
+            if a <= 0.0 { continue; }
+            let col = (((r / a + 0.5) as! i64) << 24) | (((g / a + 0.5) as! i64) << 16) | (((bl / a + 0.5) as! i64) << 8) | 255;
+            blend(es, x, y, col, min(1.0, a / 255.0));
         }
-        var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
-        for c in 4 {
-            let cx = iu + (c & 1); let cy = iv + (c >> 1);
-            if cx < 0 || cy < 0 || cx >= w || cy >= h { continue; }
-            var m = fu;
-            if (c & 1) == 0 { m = 1.0 - fu; }
-            if (c >> 1) == 0 { m = m * (1.0 - fv); } else { m = m * fv; }
-            let at = (cy * w + cx) * 4;
-            let al = (es.lay[at + 3] as f64) * m;
-            r += (es.lay[at] as f64) * al; g += (es.lay[at + 1] as f64) * al; bl += (es.lay[at + 2] as f64) * al; a += al;
-        }
-        if a <= 0.0 { continue; }
-        let col = (((r / a + 0.5) as! i64) << 24) | (((g / a + 0.5) as! i64) << 16) | (((bl / a + 0.5) as! i64) << 8) | 255;
-        blend(es, x, y, col, min(1.0, a / 255.0));
-    } }
+    }
     if patch >= 0 {
         let stride = (ox1 - ox0) * 3;
         for row in oy0..oy1 {
