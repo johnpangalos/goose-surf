@@ -653,3 +653,13 @@ and `formdata` ordering and mutation. Detached forms can still produce
 `FormData`, but `requestSubmit()` does not validate or fire a submit event
 until reconnected. Removing the form during submission prevents navigation.
 This suite does not send requests or start the optional network host.
+
+`node test-engine-form-intents.mjs <playwright-package> <chrome-headless-shell>`
+compares seven trusted form navigation intents with intercepted Chromium
+requests. Checks GET query replacement, submitter overrides, UTF-8 and
+CRLF in URL-encoded and text/plain bodies, multipart field and empty-file
+serialization, default action, and validation bypass. Two extra fixtures
+document Chromium divergences when a formdata listener changes submission
+attributes. The engine follows the HTML Standard and reads method, action
+and encoding type after that event. All Chromium requests are fulfilled
+locally or blocked; no engine network host is launched.

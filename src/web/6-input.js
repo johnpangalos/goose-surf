@@ -191,13 +191,14 @@ K.submitForm = (form, btn) => {
   if (!$.connected(form) || !K.may('forms')) return;
   K.formSent(form);
   const at = (n, d) => (btn && $.attr(btn, 'form' + n) !== null ? $.attr(btn, 'form' + n) : $.attr(form, n)) ?? d;
-  const method = lc(at('method', 'get'));
   let encoding = outEncoding();
   const accept = $.attr(form, 'accept-charset');
   if (accept !== null) { encoding = 'UTF-8'; for (const l of accept.split(/[\t\n\f\r ]+/)) { const e = l && encodingNamed(l); if (e) { encoding = e.startsWith('UTF-16') || e === 'replacement' ? 'UTF-8' : e; break; } } }
-  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) closeDialog(d, btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value')) : null, null); return; }
   const list = K.formEntries(form, btn, encoding);
   if (list === null || !$.connected(form)) return;
+  // The HTML submission algorithm reads these after firing formdata.
+  const method = lc(at('method', 'get'));
+  if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) closeDialog(d, btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value')) : null, null); return; }
   const u = resolveURL(at('action', '') || K.url);
   if (!u) return;
   const target = at('target', '') || '', go = o => formTo(target, hrefOf(u), o, form);
