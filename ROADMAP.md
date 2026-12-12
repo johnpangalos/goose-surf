@@ -1,34 +1,147 @@
 # Kitesurf replacement roadmap
 
-The checked-in renderer starts locally and emits SVG or a fixed-size bitmap.
-That is an engine milestone, not a finished headless browser.
+The native Goose browser passes the original local acceptance milestone.
+The app loads through HTTP on loopback, executes its own JavaScript, and
+accepts input through Playwright and Puppeteer over WebSocket CDP. Use
+[the native build instructions](README.md#run-the-experimental-browser)
+with trusted fixtures. Public browsing and untrusted input remain outside
+the verified boundary.
 
-- **Static rendering:** reference-test tree construction, cascade, inline and
-  block layout, text metrics, images, scrolling, and paint order. Keep the
-  deterministic native snapshot tests.
-  The CSS cascade now supports bounded descendant and direct-child chains,
-  including matching across repeated ancestor classes. The same rules
-  drive paint and control visibility in the trusted local browser.
-- **Local browsing (first slice complete):** bounded in-memory bundle sessions
-  with ID-based link following, relative paths, back/forward, and deterministic
-  final PNG and PPM screenshots. The live pipe protocol supports repeated
-  navigation, title reads, simple selector-based text queries, and screenshots
-  in one process. Plain text inputs support read, fill, and snapshots with
-  the new value. One explicit local POST form shape reports a length-framed
-  intent on button activation; nothing is sent. Form events, richer selectors,
-  and transport-level compatibility are still open.
-- **Isolation and loading:** define origins, request and redirect policy,
-  time/byte budgets, and process boundaries before enabling network input.
-- **Page execution:** build the script/DOM and event integration against
-  fixtures. Do not execute arbitrary sites until the isolation gates pass.
-- **Kitesurf compatibility:** use [upstream commit 7c050cb](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be) as the reference. Inventory the
-  public APIs and supported scenarios, and run equivalent end-to-end tests
-  for navigation, evaluation, input and screenshots as applicable. Report
-  unsupported APIs explicitly; a passing static demo is not completion.
+## Acceptance record
 
-The first renderer uses GooseW → Wasm → Wtime AOT. The newer browser
-engine uses GooseW → C → native on Linux. Keep both trusted local paths
-usable and publish only tested changes.
+| Area | Verified result | Evidence |
+| --- | --- | --- |
+| Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
+| State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
+| JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
+| Browser APIs | 40 local Playwright cases pass on the native host, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| CDP coverage | Of 197 pinned commands, 88 have handlers, 28 are acknowledged without the requested behavior and 81 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
+| Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
+| Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
+
+## First upstream browser acceptance test
+
+The reference is [Cloudflare Kitesurf 7c050cb](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples).
+The runner reads files directly from that Git object. It replaces the app's
+listen call to use an ephemeral loopback port and keeps its handler, HTML,
+script, and both client suites unchanged. No container or external website is
+needed. With Node 24, Git, a local checkout containing that object and the
+native browser built, run from this repository's root.
+
+```sh
+export KITESURF_SRC=/path/to/cloudflare/kitesurf
+export KITESURF_TEST_DEPS="$HOME/.cache/kitesurf-goose-deps"
+npm install --prefix "$KITESURF_TEST_DEPS" --ignore-scripts --no-audit --no-fund \
+  @playwright/test@1.65.1 puppeteer-core@25.17.0
+node test/upstream-todo.mjs
+KS_HOST=out/ks-serve node test/playwright-features.mjs
+python3 test-engine-gc.py
+```
+
+The runner prints its unique directory under `out/`. Compare `before.png`
+and `after.png` there. The upstream Puppeteer case saves its PNG and inline
+PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
+`IO.read` chunks. These checks cover one application and a subset of CDP.
+
+## Animation checks
+
+Set `WPT_SRC` to a checkout of web-platform-tests at
+`ed5a113c628a2fe255aad1861b2b6e6c230b1817`. With the pinned Kitesurf
+checkout and [runner dependencies](test/wpt-suite.mjs), run the six
+groups together.
+
+```sh
+ONCE=1 WORKERS=4 TIMEOUT=35000 RESULTS=out/motion-wpt.json node test/wpt-suite.mjs --groups \
+  /web-animations/ /css/css-animations/ /css/css-transitions/ /css/css-transforms/ \
+  /css/css-easing/ /animation-frames/
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose motion
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium motion
+```
+
+The WPT runner uses the Node adapter and the same page engine. The two
+remaining files are `/web-animations/idlharness.window.html` (52 failures)
+and `/css/css-transforms/parsing/transform-valid.html` (10). The former
+includes APIs such as grouped effects. The latter expects lowercase
+function names where both browsers serialize names such as `scaleX`.
+The comparison used the failing test names in those two files. The
+benchmark measures callback intervals with synchronous geometry reads.
+The [screencast check](test/playwright-features.mjs) verifies moving
+pixels in a scaled PNG on both hosts and Chromium. It also checks that
+the Goose host ignores stale acknowledgements and stops sending frames.
+
+## Measured performance
+
+These are local medians from seven measured runs per browser at `031973b`.
+The columns give elapsed time in milliseconds and browser process tree
+PSS in MiB. The [benchmark](tools/bench-browser.mjs) rotates browser
+order. Machine load varied, so use the results to prioritize work.
+
+| Workload | Goose native | Chromium 159.0.8154.6 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Static HTML, 500 rows including updates and PNG | 28.4 ms / 43.8 MiB | 51.5 ms / 190.7 MiB | 207.9 ms / 527.9 MiB |
+| Same page built in JavaScript | 33.2 ms / 42.1 MiB | 68.8 ms / 189.6 MiB | 320.2 ms / 513.9 MiB |
+| Animation callback interval with layout | 16.0 ms / 76.4 MiB | 16.7 ms / 174.3 MiB | 18.0 ms / 503.7 MiB |
+| Seek and capture a 1280 × 800 PNG of 48 animated boxes | 72.1 ms / 94.3 MiB | 52.7 ms / 187.1 MiB | 19.1 ms / 509.9 MiB |
+
+Use the [comparison instructions](README.md#benchmark-a-local-page) with
+`static`, `script`, `motion` and `paint`. The timing reference used
+`ghcr.io/cloudflare/kitesurf@sha256:a2933d7a4f7491203095d300c3dc4b7dff59fda7976df443aed0afc54381e503`.
+The source revision for the client and API checks is pinned separately.
+Callback timing cannot establish how many frames reach a display.
+
+Two focused experiments measured the impact of the engine changes.
+
+- Tracing map and set entries reduced PSS at 360 animation callbacks
+  from 179.3 to 153.5 MiB. Memory still grew during the run.
+- Keeping the parent viewport in place when painting transformed layers
+  reduced mean browser CPU time per capture from 92.5 to 84.2 ms across
+  two runs per build, with two warmups and 12 measured frames per run.
+  All 14 PNGs matched the previous build byte for byte. Browser PSS after
+  the captures fell by about 8 MiB. CPU time excludes time waiting to run.
+
+A follow-up experiment skipped bilinear interpolation on uniform pixels.
+Both builds used 60 ms of browser CPU per capture on a less busy machine.
+The extra branch was dropped. For comparison, the first five-run sample on
+the busier machine took 153 ms, 104 ms and 27 ms per capture respectively
+for Goose, Chromium and Kitesurf. Those figures measure elapsed time.
+
+The next small experiment is to measure rasterization, PNG encoding and
+transfer separately on the same scenes. This takes a few timing probes
+and should identify which work is worth reducing. A larger change would
+retain painted layers between frames. Transform-only updates could then
+reuse the source pixels. It requires invalidation on content, style, clip
+and size changes, plus a memory budget. Neither idea has a measured speedup.
+
+## Remaining release gates
+
+1. **Isolation and loading.** Keep the host on loopback and use trusted
+   local fixtures. Define origin, redirect and resource policies for
+   documents, workers and subresources. Enforce byte, output, wall-time
+   and process budgets outside the page VM. Verify the OS boundary and
+   failure paths independently, including systems without Landlock.
+   Until these checks pass, arbitrary scripts and sites are unsupported.
+2. **Long-running pages.** Measure memory over longer animation loops and
+   repeated navigation. Reclaim transient string metadata, DOM and remaining
+   native storage without discarding live JavaScript references. Check both
+   hosts. Collection is still deferred for pages with WebAssembly instances.
+3. **Rendering and timing.** Check edge coverage on rotating shapes and the
+   slowest frame intervals. Explore retaining unchanged painted layers under
+   a memory cap, with pixel comparisons after content changes, resize and
+   clipping. Reuse must justify the extra resident memory.
+4. **Broader compatibility.** Track Playwright, Puppeteer and WPT results
+   by pinned revision and host. The native adapter still lacks services
+   available through the Node adapter, including HTTP streaming, Brotli,
+   cryptography, internationalization and system font services. The target
+   of tenfold improvements in size, memory and speed needs comparable
+   measurements against both Chromium and upstream Kitesurf.
+
+## Original renderer and protocol history
+
+The following checkpoints describe the first GooseW → Wasm → Wtime AOT
+renderer and its bounded pipe clients. Statements about their scripting
+and transport limits refer to those fixtures. The native browser uses
+GooseW → C and a separate VM for each page process.
 
 - **Scroll alignment:** the trusted local engine combines target scroll margins
   with scrollport padding when aligning `scrollIntoView()` and fragment targets.
@@ -51,19 +164,7 @@ usable and publish only tested changes.
   history paths, and viewport paint.
 
 
-## First upstream browser acceptance test
-
-Use the [upstream todo fixture and suites](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples)
-at the pinned revision in isolated local test infrastructure, not a moving
-Docker tag. Through a CDP client, navigate, verify the seeded tasks and count,
-fill the labeled input, submit one POST, verify the newly visible third task
-and cleared input, and capture PNG screenshots. Upstream's screenshot case
-covers the seeded state; also capture the post-submit state. This is one
-working browser flow, not complete upstream or Chromium parity. The separate
-PDF and broader CDP cases are tracked separately below. The unmodified
-upstream client suite is not yet passing.
-
-## Page execution: trusted-script slice
+### Page execution in the trusted-script fixture
 
 An opt-in fixture mode parses a bounded inline JavaScript syntax subset:
 leaf text assignment, string concatenation, and explicit button click
@@ -81,12 +182,9 @@ changed-source control, an inert no-script control, and exactly two POSTs.
 Explicit root/relative classic script sources now resolve to separate bounded
 script frames, with no external I/O. The offline broker test also runs from
 a separate script resource. The narrow lexical/async subset now runs the
-pinned HTML and JavaScript unchanged in the offline test. The next acceptance
-gate is real browser-client compatibility: inventory the exact CDP methods
-used by the pinned client and implement the bounded endpoint and isolation
-needed to test them. CDN loading and arbitrary sites remain disabled.
+pinned HTML and JavaScript unchanged in the offline test. The native host now runs the pinned clients over loopback. CDN loading and arbitrary sites remain disabled.
 
-## Loading and execution gates
+### Offline loading and execution gates
 
 A test-only Goose broker now implements the seeded todo route on local pipes.
 The renderer's actual button intent drives one state change in the broker.
@@ -108,7 +206,7 @@ isolation boundary. Test the broker and OS boundary separately before adding
 live loading or arbitrary script execution.
 
 
-## Client protocol checkpoints
+### Client protocol checkpoints
 
 The offline fixture now exercises actual CDP JSON commands for one target,
 flat sessions, a synthetic page, and a base64 PNG. The native test checks the
@@ -171,8 +269,8 @@ ID on every navigation. The tests replay the pinned client's parameter shapes,
 not the client itself. The test-only two-tab mode now starts with an existing
 blank page and allows one more. Tests interleave two sessions of the pinned
 app and demonstrate independent DOM, inputs, broker replies and pixels.
-This is fixture state isolation, not a process or content sandbox. The
-transport and real JavaScript execution remain unimplemented.
+These pipe tests exercise separate fixture state. The native browser uses a
+separate process for each page and supplies the WebSocket transport.
 
 ### Real Playwright navigation over private pipes
 
@@ -496,9 +594,9 @@ fixtures and Chrome verify the difference, including reverse traversal,
 page bounds, tab isolation, and layout after navigation. There is still no
 scroll animation or generic focus styling.
 
-### New engine offline checkpoint
+## New engine offline checkpoint
 
-The new Goose engine has a separate host-free regression test:
+The native Goose engine also has a host-free regression test.
 `python3 test-engine-offline.py` drives the native executable directly
 over stdin/stdout with a synthetic document and no network broker. It
 asserts DOM state after a JavaScript microtask, embedded PNG dimensions,
@@ -519,8 +617,8 @@ Fragment navigation and explicit `scrollIntoView` honor the physical
 CSS `scroll-margin-*` longhands. Tests cover start, center, end, signed top
 margins, viewport clamping, and two-axis alignment inside a scroll box.
 The focus-reveal policy is unchanged.
-The added Node CDP network adapter is experimental; its presence does
-not satisfy the isolation or full upstream acceptance gates.
+Both CDP adapters remain experimental. The local acceptance checks above
+leave the isolation gates open.
 
 `node test-engine-resource.mjs` verifies XHR completion and abort timing
 against an in-memory fixture response. Aborting before send or after
@@ -621,10 +719,11 @@ spacing case allows a 1/64 CSS px difference per edge; other rectangles must
 match exactly. This is not a full CSS table conformance suite.
 
 `node test-engine-filter.mjs <playwright-package> <chrome-headless-shell>`
-compares twelve trusted offline CSS and SVG filter fixtures at 1×. It checks
+compares fourteen trusted offline CSS and SVG filter fixtures at 1×. It checks
 SVG offsets and filter-region clipping, SourceAlpha compositing, named
 results and merge order, color matrices, morphology, component transfer and
-zero-deviation blur. It also checks CSS brightness, inversion and chain
+zero-deviation blur. It also checks backdrop reads in transformed parents,
+nested layers, sibling painting, CSS brightness, inversion and chain
 order. Every viewport RGB pixel must match Chromium except in the
 fractional brightness case, which allows one level per 8-bit channel.
 Nonzero blur and general filter conformance are not covered by this suite.

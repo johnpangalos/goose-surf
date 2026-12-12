@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion]
+// node tools/bench-browser.mjs goose [static|script|motion|paint]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion'].includes(workload));
+assert(['static', 'script', 'motion', 'paint'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -128,6 +128,44 @@ async function measureMotion(page) {
   return {medianIntervalMs:(gaps[29]+gaps[30])/2, p90IntervalMs:gaps[53]};
 }
 
+// Seek rather than race a live clock. Every browser paints the same 14
+// frames. The first two warm up the renderer and PNG encoder.
+async function measurePaint(page) {
+  await page.setContent('<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}</style>');
+  await page.evaluate(() => {
+    window.anims = Array.from({length:48}, (_, i) => {
+      const el = document.createElement('div');
+      el.style.left = 50 + 155 * (i % 8) + 'px';
+      el.style.top = 42 + 125 * Math.floor(i / 8) + 'px';
+      document.body.append(el);
+      const a = el.animate({
+        transform:['translateX(10px) rotate(0deg)', 'translateX(50px) rotate(360deg)'],
+        opacity:[0.5, 1],
+      }, {duration:2000, fill:'both', iterations:Infinity});
+      a.pause();
+      return a;
+    });
+  });
+  const times = [];
+  let first, last;
+  for (let frame = 0; frame < 14; frame++) {
+    const start = performance.now();
+    await page.evaluate(t => window.anims.forEach((a, i) => a.currentTime = t + 10 * i), frame * 50);
+    last = await page.screenshot();
+    if (frame >= 2) times.push(performance.now() - start);
+    if (!frame) first = last;
+  }
+  // Check decoded pixels outside the timed section. The left edge of the
+  // first box moves away from x=65 and its centre remains visible.
+  const pixel = (rgb, x) => rgb.readUIntBE(3 * (1280 * 72 + x), 3);
+  const before = colors(first, 1280, 800), after = colors(last, 1280, 800);
+  assert.notEqual(pixel(before, 65), 0x112139);
+  assert.equal(pixel(after, 65), 0x112139);
+  assert.notEqual(pixel(after, 110), 0x112139);
+  times.sort((a,b) => a-b);
+  return {medianCaptureMs:(times[5]+times[6])/2, p90CaptureMs:times[10]};
+}
+
 async function measureRows(page, i) {
   const start = performance.now();
   await page.setContent(html);
@@ -171,7 +209,8 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const times = workload === 'motion' ? await measureMotion(page) : await measureRows(page, i);
+    const run = {motion:measureMotion, paint:measurePaint, static:measureRows, script:measureRows}[workload];
+    const times = await run(page, i);
     assert.deepEqual(errors, []);
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');

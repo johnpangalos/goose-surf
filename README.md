@@ -9,6 +9,11 @@ and each page run separate instances of the Goose JavaScript VM. Node
 is optional at runtime and remains useful for tests and the more complete
 network adapter.
 
+The [roadmap and acceptance record](ROADMAP.md) covers the pinned
+Playwright and Puppeteer examples, rendering tests, and remaining release
+gates. [Run both client suites](ROADMAP.md#first-upstream-browser-acceptance-test)
+against the local native host.
+
 ## Run the experimental browser
 
 For trusted local fixtures only. Do not bind the CDP host beyond loopback
@@ -76,8 +81,10 @@ Use the original host for Brotli, HTTP streaming, cryptography,
 internationalization and system font services.
 
 The page and host collectors run between top-level messages. They trace
-cycles, recycle plain objects, arrays and functions, and compact property,
-array and lexical environment storage. Live closures, suspended generators
+cycles, recycle plain objects, arrays, functions and iterators, and compact
+property, collection, array and lexical environment storage. Live map and
+set iterators retain their entries. Weak collections still retain their keys
+while the collection is reachable. Live closures, suspended generators
 and async functions keep their scopes. Large temporary strings from
 operations such as repeat, padding, case conversion and JSON serialization
 can release UTF-16 storage. Interned strings, native references, surviving
@@ -142,6 +149,7 @@ root. Run each command with `static` for parsed HTML and again with
 node tools/bench-browser.mjs goose static
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose script
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose motion
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose paint
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
 KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
   node tools/bench-browser.mjs kitesurf static
@@ -161,8 +169,11 @@ The `motion` workload runs 48 simultaneous transform and opacity animations.
 It reads geometry on every callback and checks that the document timeline
 matches the callback timestamp. It reports the median and 90th percentile
 of 60 callback intervals in milliseconds, plus process tree PSS in KiB.
-This measures callback timing under layout work. Measuring presented frames
-requires a separate rendering benchmark.
+The `paint` workload measures the cost of seeking and capturing 48 moving
+boxes in a 1280 × 800 PNG. It checks decoded pixels at two positions and
+reports median and 90th percentile capture times for 12 frames after two
+warmups. Both workloads run headlessly. Neither measures display refresh.
+For recording, see [CDP screencasts](CDP.md#screencast-behavior).
 
 Each row benchmark uses a fresh page in a warm browser,
 loads 500 rows, changes the first row's height 20 times while reading
@@ -258,7 +269,10 @@ are capped at 2 MiB, 32 pages, 256 KiB per page, and 128 commands.
 `python3 test-navigation.py` runs example sessions and compares the resulting
 screenshots byte-for-byte against direct rendering.
 
-### What isn't built yet
+### Limits of the first renderer
+
+These limits apply to the offline fixture. The [native browser](#run-the-experimental-browser)
+has a separate [CDP command inventory](CDP.md).
 
 - Spec-compatible HTML tree construction, external stylesheet loading,
   full CSS selectors and layout (tables, flex and grid), text shaping,
