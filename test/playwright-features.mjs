@@ -297,6 +297,23 @@ T.domArguments = async ({ page }) => {
     'div', 'undefined', 'undefined', null, 'new', ['old'], [['id', null, 'one']]
   ]);
 };
+T.fractionalBoxes = async ({page}) => {
+  await page.setViewportSize({width:320,height:200});
+  await page.setContent('<style>body{margin:0}div{position:absolute;border:1px solid black}</style>');
+  const rects = await page.evaluate(() => {
+    const rect = style => {
+      const el = document.createElement('div');
+      el.style.cssText = style;
+      document.body.append(el);
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return [x,y,width,height];
+    };
+    return [rect('top:10.3px;left:20.4px;width:50.3px;height:20.2px'),
+      rect('top:-10.3px;left:10.2px;width:3.3%;height:calc(2% + 1.3px);margin:0.1px;padding:0.1px')];
+  });
+  assert.deepEqual(rects, [[20.390625,10.296875,52.296875,22.1875],
+    [10.28125,-10.203125,12.734375,7.484375]]);
+};
 T.flowGeometry = async ({ page }) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0 } main { width: 200px; padding: 1px }

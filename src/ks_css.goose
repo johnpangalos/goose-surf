@@ -2653,9 +2653,17 @@ fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[s
 // Length with percentages of `base`; keywords are 0.
 fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     let v = es.cvals[es.styles[st].values + p];
-    if v.k == CV_LEN { return v.a + v.b * base / 100.0; }
-    if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = es.styles[st].zoom; es.cx_node = es.styles[st].node; let r = css_calc(es, v.s, v.a, base); return r; }
-    return 0.0;
+    var r = 0.0;
+    if v.k == CV_LEN { r = v.a + v.b * base / 100.0; }
+    else if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = es.styles[st].zoom; es.cx_node = es.styles[st].node; r = css_calc(es, v.s, v.a, base); }
+    else { return 0.0; }
+    // LayoutUnit truncates each margin, padding, size and inset toward
+    // zero before box edges are added. Keep paint and font values precise.
+    if p >= X_MARGIN_TOP && p <= X_LEFT {
+        if r < 0.0 { return ceil(r * 64.0) / 64.0; }
+        return floor(r * 64.0) / 64.0;
+    }
+    return r;
 }
 fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0); }
 // The font size of a style whose lengths are about to be told.
