@@ -345,6 +345,14 @@ originating element. Those three results are focused reruns.
 TIMEOUT=60000 node test/wpt-suite.mjs --groups /dom/nodes/ /dom/ranges/ /dom/traversal/ /dom/events/
 ```
 
+Counting new compilation units instead of every template avoids triggering
+a full collection when an iframe copies the page prelude. With one worker,
+the two encoding tests fell from 25.0 and 29.0 seconds to 6.3 and 5.9
+seconds. In the 36-frame local comparison that change cut elapsed time
+from 6.56 to 3.21 seconds. Browser-tree PSS rose from 272 to 285 MiB.
+Chromium took 0.26 seconds and used 215 MiB in a separate run of this
+fixture. Sharing immutable prelude data across realms remains an opportunity.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native

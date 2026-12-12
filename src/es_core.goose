@@ -516,7 +516,7 @@ root struct Es {
     envs: Env[>..] = [],
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
-    scripts: ScriptMark[>..] = [], gc_tmpl_next: i64 = 0,
+    scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
     // Final opcodes, slot indices and jump offsets. Keep compiler arithmetic wide.
     code: i32[>..] = [],
     reductions: Reduction[>..] = [],

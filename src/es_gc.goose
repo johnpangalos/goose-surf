@@ -9,7 +9,7 @@ fn gc_budget(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     es.gc_next = used + max(16384, used / 4);
     es.gc_node_next = es.nodes.len + 4096;
-    es.gc_tmpl_next = es.tmpls.len + 4096;
+    es.gc_script_next = es.scripts.len + 2048;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
 }
@@ -596,7 +596,7 @@ fn gc_dom(es: Es&) {
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     let within = es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next &&
-        es.ipix.len < es.gc_pixel_next && es.tmpls.len < es.gc_tmpl_next && es.nodes.len < es.gc_node_next;
+        es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
