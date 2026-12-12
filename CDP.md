@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 157 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 160 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 29 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 26 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -25,7 +25,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | --- | --- | --- | --- |
 | Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
 | Browser | close, getVersion | — | — |
-| CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText | — | takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
+| CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
 | DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
@@ -79,6 +79,21 @@ may have empty names. Hidden text contributes no glyphs.
 `env()`. Insets for the safe area and keyboard are zero and the
 preferred text scale is one. The browser does not emulate a cutout
 or a software keyboard.
+
+## Computed style changes
+
+`CSS.trackComputedStyleUpdates` watches property and value pairs on
+elements returned to that session through DOM queries and tree requests.
+A node enters the next batch if a computed value changes to or from
+a watched value. `CSS.takeComputedStyleUpdates` waits for a batch.
+Stopping tracking resolves a pending request with an empty list.
+`CSS.trackComputedStyleUpdatesForNode` watches one element and emits
+`CSS.computedStyleUpdated` with a 50 ms throttle.
+
+The page compares snapshots when rendering state settles. Changes
+reversed within one script may be coalesced. Cost grows with the number
+of observed elements and properties. [The test](test/playwright-features.mjs)
+checks inherited values, independent sessions and pending requests.
 
 ## Stylesheet sources
 

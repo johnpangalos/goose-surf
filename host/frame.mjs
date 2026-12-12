@@ -182,6 +182,7 @@ export class Frame {
   #post(type, data) {
     const { page } = this;
     switch (type) {
+      case 'styleUpdate': page.styleUpdate(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
       case 'tools': page.toolsChanged(this,data); break;

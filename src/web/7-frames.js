@@ -124,13 +124,58 @@ K.frameNamed = (name, url, o) => {
   if (n && url !== undefined) loadFrame(n, url, null, o);
   return n || null;
 };
+// Each DevTools session sees just the DOM nodes pushed to its client.
+// Keep the previous computed values so entering and leaving a requested
+// value both produce an update, including changes due to inheritance.
+const styleObservers = new Map();
+const observedValues = (element, filters) => filters.map(p => COMPUTED.get(element, p.name, ''));
+function observeStyles({session, selected, properties, ids}) {
+  styleObservers.delete(session);
+  if (!selected && !ids.length) return;
+  const target = selected && $.inspectedElement(selected);
+  const snapshot = target && K.inspectStyle(target, false);
+  const rows = new Map();
+  if (properties.length) for (const id of ids) {
+    const element = $.inspectedElement(id);
+    if (element) rows.set(id, {element, values:observedValues(element, properties)});
+  }
+  styleObservers.set(session, {selected, target, snapshot, properties, rows});
+}
+function styleChanges() {
+  for (const [session, observer] of styleObservers) {
+    const {target, properties, rows} = observer;
+    let selected = 0;
+    const ids = [];
+    if (target) {
+      const current = K.inspectStyle(target, false);
+      if (current !== observer.snapshot) selected = observer.selected;
+      observer.snapshot = current;
+    }
+    for (const [id, row] of rows) {
+      const next = observedValues(row.element, properties);
+      for (let i=0; i<properties.length; i++) {
+        const wanted = properties[i].value;
+        if (next[i] !== row.values[i] && (next[i] === wanted || row.values[i] === wanted)) {
+          ids.push(id);
+          break;
+        }
+      }
+      row.values = next;
+    }
+    if (selected || ids.length) $.post('styleUpdate', JSON.stringify({session,selected,ids}));
+  }
+}
 // Nothing more to run for now: tell the host of frames that changed size.
-let settledVersion = -1, inspectingStyles = false;
+let settledVersion = -1, inspectingStyles = false, inspectedVersion = -1;
 K.settled = () => {
   // Every document gets this hook after every reply. Measuring an idle
   // frame would evict the other document's style and layout.
   const version = $.renderVersion();
-  if (inspectingStyles && version !== settledVersion) inspectSheets.refresh();
+  if (inspectingStyles && version !== inspectedVersion) {
+    inspectedVersion = version;
+    inspectSheets.refresh();
+    if (styleObservers.size) styleChanges();
+  }
   if (!live.size && !painted.size && !fireSoon.length) {
     if (version === settledVersion || (K.sheets && !frames.size)) return;
   }
@@ -151,7 +196,12 @@ const forHost = {
     return {seq:$.version(), scrollX:v[2], scrollY:v[3], href:G.location.href, title:document.title};
   },
   fontFamilies() { return registeredFonts(); },
-  watchStyles(enabled) { inspectingStyles = enabled; inspectSheets.watch(enabled); },
+  observeStyles,
+  watchStyles(enabled) {
+    inspectingStyles = enabled;
+    inspectSheets.watch(enabled);
+    if (!enabled) styleObservers.clear();
+  },
   styleText(id) { return inspectSheets.text(id); },
   watchScripts(enabled) { watchingScripts = enabled; return enabled ? recentScripts : []; },
   composition: K.composition,

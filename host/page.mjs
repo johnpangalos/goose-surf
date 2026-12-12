@@ -1,6 +1,7 @@
 // A page target: its frames, and the CDP methods of its sessions.
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
+import { StyleUpdates } from './style-updates.mjs';
 import { Frame } from './frame.mjs';
 import { PageNetwork } from './network.mjs';
 import { scriptHash } from './encoding.mjs';
@@ -35,6 +36,7 @@ export class Page {
   #nextScript = 1;
   #inspected = new Map(); // CDP session -> last five selected nodes, newest first
   #compiled = new Map(); // Runtime session -> one-shot scripts
+  #styleUpdates = new Map();
   #styleClients = new Set();
   #sheets = new Map();
   #debuggers = new Set();
@@ -71,6 +73,8 @@ export class Page {
     if (this.#closed) return;
     this.#closed = true;
     this.#stopCast();
+    for (const state of this.#styleUpdates.values()) state.stop(true);
+    this.#styleUpdates.clear();
     this.main.close('page closed');
   }
 
@@ -145,6 +149,15 @@ export class Page {
     }
     return { media: this.#media, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
   }
+  #updates(sessionId) {
+    if (!this.#styleUpdates.has(sessionId)) {
+      this.#styleUpdates.set(sessionId, new StyleUpdates(sessionId, NODE_STEP, nodeId => {
+        this.browser.send({sessionId,method:'CSS.computedStyleUpdated',params:{nodeId}});
+      }));
+    }
+    return this.#styleUpdates.get(sessionId);
+  }
+  styleUpdate(frame,data) { this.#styleUpdates.get(data.session)?.changed(frame,data); }
   watchStyles(frame) {
     if (this.#styleClients.size && frame.base) return frame.hook('watchStyles',true).catch(() => {});
   }
@@ -162,6 +175,7 @@ export class Page {
     }
   }
   #stopStyles(sessionId) {
+    this.#styleUpdates.get(sessionId)?.stop(false);
     if (!this.#styleClients.delete(sessionId) || this.#styleClients.size) return;
     this.#sheets.clear();
     for (const f of this.main.tree()) if (f.base) f.hook('watchStyles',false).catch(() => {});
@@ -203,12 +217,14 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
+    if (frame.main) for (const state of this.#styleUpdates.values()) state.forget(frame);
     if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) { this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0; }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    for (const state of this.#styleUpdates.values()) state.forget(frame);
     this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
     for (const [styleSheetId,entry] of this.#sheets) if (entry.frame === frame) {
       this.#sheets.delete(styleSheetId);
@@ -424,7 +440,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -519,6 +535,10 @@ export class Page {
         this.network.disableBodies(sessionId);
         await this.cacheOverride(sessionId,false);
       }
+      if (domain === 'DOM') {
+        this.#styleUpdates.get(sessionId)?.stop(true);
+        this.#styleUpdates.delete(sessionId);
+      }
       if (domain === 'CSS') this.#stopStyles(sessionId);
       if (domain === 'Debugger') this.#stopDebugger(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
@@ -611,6 +631,15 @@ export class Page {
         if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
         const frame = this.#frameOf(p);
         return this.#call(frame,method,{...p, prefix:'style-sheet-' + frame.base + '-'});
+      }
+      case 'CSS.trackComputedStyleUpdates':
+      case 'CSS.trackComputedStyleUpdatesForNode':
+      case 'CSS.takeComputedStyleUpdates': {
+        if (!this.#styleClients.has(sessionId)) throw Error('CSS agent is not enabled');
+        const state = this.#updates(sessionId);
+        if (name === 'takeComputedStyleUpdates') return state.take();
+        if (name === 'trackComputedStyleUpdates') return state.track(p.propertiesToTrack);
+        return state.select(p.nodeId ? this.#frameOf(p) : null, p.nodeId);
       }
       case 'CSS.getStyleSheetText': {
         if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
@@ -745,6 +774,13 @@ export class Page {
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
         return this.#call(this.#frameOf(p), method, { ...p, data });
       }
+      case 'DOM.getDocument':
+      case 'DOM.querySelector': case 'DOM.querySelectorAll': case 'DOM.requestNode': {
+        const frame = this.#frameOf(p);
+        const result = await this.#call(frame, method, p);
+        await this.#updates(sessionId).expose(frame,result.nodeIds ?? [result.root ?? result.nodeId]);
+        return result;
+      }
       case 'DOM.getNodeForLocation': {
         const {frame, x, y} = await this.main.hit(p.x, p.y);
         return {...await this.#call(frame, method, {...p, x, y}), frameId:frame.id};
@@ -752,7 +788,9 @@ export class Page {
       case 'DOM.requestChildNodes': {
         const depth = p.depth ?? 1;
         if (!Number.isInteger(depth) || depth === 0 || depth < -1) throw new Error('Invalid depth');
-        const {node} = await this.#call(this.#frameOf(p), 'DOM.describeNode', {...p, depth});
+        const frame = this.#frameOf(p);
+        const {node} = await this.#call(frame, 'DOM.describeNode', {...p, depth});
+        await this.#updates(sessionId).expose(frame,[node]);
         this.browser.send({sessionId, method:'DOM.setChildNodes', params:{parentId:node.nodeId, nodes:node.children ?? []}});
         return {};
       }
@@ -780,6 +818,7 @@ export class Page {
       }
       case 'DOM.getFlattenedDocument': {
         const {root} = await this.#call(this.main, 'DOM.getDocument', p);
+        await this.#updates(sessionId).expose(this.main,[root]);
         // CDP lists descendants before their parent, in tree order.
         const nodes = [], stack = [root];
         while (stack.length) {
@@ -803,6 +842,7 @@ export class Page {
           node = children[Number(path[i])];
           if (!node || node.nodeName !== path[i+1]) throw new Error('No node found for given path');
         }
+        await this.#updates(sessionId).expose(this.main,[node.nodeId]);
         return {nodeId:node.nodeId};
       }
       case 'DOM.pushNodesByBackendIdsToFrontend': {
@@ -810,6 +850,7 @@ export class Page {
         for (const backendNodeId of p.backendNodeIds) {
           try {
             const {nodeId} = await this.#call(this.#frameOf({backendNodeId}), 'DOM.requestNode', {backendNodeId});
+            await this.#updates(sessionId).expose(this.#frameOf({nodeId}),[nodeId]);
             nodeIds.push(nodeId);
           } catch (error) {
             if (!/find node|No node/.test(error.message)) throw error;

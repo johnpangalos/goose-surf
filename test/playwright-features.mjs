@@ -1916,6 +1916,51 @@ T.arrayPreview = async ({page,context}) => {
   } finally { await c.detach(); }
 };
 
+T.styleTracking = async ({page,context}) => {
+  await page.setContent('<!doctype html><main><b>Text</b></main><aside>Notes</aside>');
+  const c = await context.newCDPSession(page);
+  const other = await context.newCDPSession(page);
+  const track = (client,propertiesToTrack) => client.send('CSS.trackComputedStyleUpdates',{propertiesToTrack});
+  const take = client => client.send('CSS.takeComputedStyleUpdates');
+  const change = (selector,prop,value) => page.evaluate(([selector,prop,value]) => {
+    document.querySelector(selector).style.setProperty(prop,value);
+    return document.body.offsetWidth;
+  },[selector,prop,value]);
+  try {
+    for (const client of [c,other]) {
+      await client.send('DOM.enable');
+      await client.send('CSS.enable');
+    }
+    const {root} = await c.send('DOM.getDocument',{depth:-1});
+    const find = async selector => (await c.send('DOM.querySelector',{nodeId:root.nodeId,selector})).nodeId;
+    const main = await find('main'), b = await find('b'), aside = await find('aside');
+    await assert.rejects(take(c),/No computed styles/);
+    const blue = {name:'color',value:'rgb(0, 0, 255)'};
+    await track(c,[blue,{name:'display',value:'flex'}]);
+    await track(other,[blue]);
+    const invisible = take(other);
+    const entering = take(c);
+    await assert.rejects(take(c),/previous request/);
+    const update = new Promise(resolve => c.once('CSS.computedStyleUpdated',resolve));
+    await c.send('CSS.trackComputedStyleUpdatesForNode',{nodeId:main});
+    await change('aside','color','red');
+    await change('main','color','blue');
+    assert.deepEqual(new Set((await entering).nodeIds),new Set([main,b]));
+    assert.equal((await update).nodeId,main);
+    await c.send('CSS.trackComputedStyleUpdatesForNode',{});
+    await change('main','color','red');
+    assert.deepEqual(new Set((await take(c)).nodeIds),new Set([main,b]));
+    await change('aside','display','flex');
+    assert.deepEqual((await take(c)).nodeIds,[aside]);
+    const pending = take(c);
+    await track(c,[]);
+    await track(other,[]);
+    assert.deepEqual(await pending,{nodeIds:[]});
+    assert.deepEqual(await invisible,{nodeIds:[]});
+    await assert.rejects(take(c),/No computed styles/);
+  } finally { await other.detach(); await c.detach(); }
+};
+
 T.inspectedNodes = async ({page,context}) => {
   await page.setContent('<!doctype html><main><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b></main>');
   const c = await context.newCDPSession(page);

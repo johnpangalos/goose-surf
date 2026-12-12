@@ -328,6 +328,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "document", 1437);
     web_fn(es, o, "isNode", 1438);
     web_fn(es, o, "backendId", 1588);
+    web_fn(es, o, "inspectedElement", 1590);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -760,7 +761,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590 => { return; }, // append and prelude setup
         1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
@@ -809,6 +810,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1590 {
+        if a0.k == VK_NUM && a0.n >= 1.0 && a0.n <= es.nodes.len as f64 {
+            let n = (a0.n as! i64) - 1;
+            if es.nodes[n].exposed && es.nodes[n].kind == NK_ELEMENT && node_realm(es, n) == realm_now(es) {
+                return v_node(es, n), true;
+            }
+        }
+        return v_null(), true;
+    }
     if id == 1584 { return v_int(if es.fp > 0 { es.frames[es.fp - 1].argc } else { 0 }), true; }
     if id == 1585 && a0.k == VK_STR { return v_str(web_lower(es, a0.r)), true; }
     if id == 1586 { return v_bool(a0.k == VK_STR && attr_name_valid(es, a0.r)), true; }
