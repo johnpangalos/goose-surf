@@ -673,3 +673,12 @@ the rectangular cases tested, even with padding and borders. See
 [CSS Images Level 3](https://www.w3.org/TR/css-images-3/#the-object-position).
 The fixtures use solid-color images to isolate placement from resampling;
 rounded SVG clipping and device-pixel-ratio variants are not covered.
+
+`node test-engine-overflow-scroll.mjs <playwright-package> <chrome-headless-shell>`
+compares local scroll state, computed overflow values, child geometry and
+screenshot pixels against Chromium. `overflow: clip` prevents programmatic
+scrolling, including on only one axis while the other can scroll. Changing a
+scrolling box to `clip` clears the disabled axes’ offsets; `hidden` stays
+programmatically scrollable. These are rectangular element fixtures, not a
+claim about viewport overflow, scrollbar UI or all overflow paint behavior.
+See the [CSS Overflow editor's draft](https://drafts.csswg.org/css-overflow-3/).

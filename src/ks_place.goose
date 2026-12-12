@@ -568,6 +568,10 @@ fn clips_content(es: const Es&, b: i64) -> bool {
     if x.node >= 0 && es.nodes[x.node].name == A_BODY && es.boxes[x.parent].st >= 0 { return s_kw(es, es.boxes[x.parent].st, X_OVERFLOW_Y) != W_VISIBLE; }
     return true;
 }
+fn scroll_axis(es: const Es&, st: i64, prop: i64) -> bool {
+    let v = s_kw(es, st, prop);
+    return v != W_VISIBLE && v != W_CLIP;
+}
 // Give b and everything below it absolute (document) positions. (ox, oy) is
 // the parent's content origin; clip applies here, aclip to absolute
 // descendants of the containing block cb.
@@ -640,8 +644,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         es.boxes[b].iclip = kclip;
         if kcb == b { kac = kclip; }
         if x.kind != BX_INLINE {
-            if s_kw(es, x.st, X_OVERFLOW_X) != W_CLIP { es.stx = b; }
-            if s_kw(es, x.st, X_OVERFLOW_Y) != W_CLIP { es.sty = b; }
+            if scroll_axis(es, x.st, X_OVERFLOW_X) { es.stx = b; }
+            if scroll_axis(es, x.st, X_OVERFLOW_Y) { es.sty = b; }
         }
     }
     if own && holds_fixed(es, b) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
@@ -664,7 +668,12 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     }
     var sx = 0.0;
     var sy = 0.0;
-    if clips && x.node >= 0 { sx = es.nodes[x.node].sx; sy = es.nodes[x.node].sy; }
+    let scroll_x = clips && scroll_axis(es, x.st, X_OVERFLOW_X);
+    let scroll_y = clips && scroll_axis(es, x.st, X_OVERFLOW_Y);
+    if x.node >= 0 && !x.anon {
+        if scroll_x { sx = es.nodes[x.node].sx; } else { es.nodes[x.node].sx = 0.0; }
+        if scroll_y { sy = es.nodes[x.node].sy; } else { es.nodes[x.node].sy = 0.0; }
+    }
     var mr = ax + x.w;
     var mb = ay + x.h;
     let saw = es.saw_sticky;
@@ -721,8 +730,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         if round == 0 { es.boxes[b].sw = sw; es.boxes[b].sh = sh; }
         let again = round == 0 && es.unstuck == 1 && es.saw_sticky;
         if round == 0 { es.unstuck -= 1; es.saw_sticky = es.saw_sticky || saw; }
-        let x0, x1 = scroll_span(sw - cwid, (back & 1) != 0);
-        let y0, y1 = scroll_span(sh - chei, (back & 2) != 0);
+        let x0, x1 = scroll_span(if scroll_x { sw - cwid } else { 0.0 }, (back & 1) != 0);
+        let y0, y1 = scroll_span(if scroll_y { sh - chei } else { 0.0 }, (back & 2) != 0);
         if x.node < 0 || (!again && sx >= x0 - 0.01 && sx <= x1 + 0.01 && sy >= y0 - 0.01 && sy <= y1 + 0.01) { break; }
         sx = max(x0, min(sx, x1));
         sy = max(y0, min(sy, y1));
@@ -1382,7 +1391,9 @@ fn scrolls_back(es: Es&, b: i64) -> i64 {
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     if !clips_content(es, b) || x.kind == BX_REPL { return 0.0, 0.0; }
-    return max(0.0, x.sw - (x.w - x.bl - x.br)), max(0.0, x.sh - (x.h - x.bt - x.bb));
+    let dx = if scroll_axis(es, x.st, X_OVERFLOW_X) { max(0.0, x.sw - (x.w - x.bl - x.br)) } else { 0.0 };
+    let dy = if scroll_axis(es, x.st, X_OVERFLOW_Y) { max(0.0, x.sh - (x.h - x.bt - x.bb)) } else { 0.0 };
+    return dx, dy;
 }
 // The element standing for the viewport's scrolling: body in quirks mode.
 fn scroll_node(es: Es&) -> i64 {
