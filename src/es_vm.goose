@@ -909,7 +909,7 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
                 thisv = v_obj(o);
             }
         } else if (tm.flags & TF_STRICT) == 0 && is_nullish(thisv) {
-            thisv = v_obj(realm_global(es, tm.world));
+            thisv = v_obj(realm_this(es, tm.world));
         }
         if tm.this_slot >= 0 { es.env_vals[ev + tm.this_slot] = thisv; }
         if tm.newtarget_slot >= 0 {
@@ -2180,7 +2180,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 env = e.parent;
             },
             OP_COPY_ENV => { env = env_copy(es, env); },
-            OP_THIS_GLOBAL => { push(es, v_obj(realm_global(es, es.tmpls[es.frames[fi].tmpl].world))); },
+            OP_THIS_GLOBAL => { push(es, v_obj(realm_this(es, es.tmpls[es.frames[fi].tmpl].world))); },
             OP_GET_PROP, OP_GET_METHOD, OP_GET_PROP_KEEP => {
                 let key = es.code[pc];
                 pc += 1;

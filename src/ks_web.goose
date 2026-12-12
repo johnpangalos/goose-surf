@@ -420,15 +420,23 @@ fn realm_end(es: Es&, r: i64) {
 // The isolated world of a realm: the standard globals as they are before the
 // page can touch them, and whatever the world's own scripts define.
 fn world_init(es: Es&, r: i64) {
-    let w = plain_obj(es);
     let g = es.realms[r].global;
+    // Keep globalThis writes on the same overlay as isolated declarations.
+    // Inherit DOM accessors and the current document from the page.
+    let w = obj_new(es, g, OC_PLAIN);
     var p = es.objs[g].first;
     while p >= 0 {
         let pr = es.props[p];
         p = pr.next;
         if (pr.flags & PF_ACCESSOR) != 0 || pr.v.k != VK_OBJ { continue; }
         let cls = es.objs[pr.v.r].cls;
-        if pr.v.r == g || !(es.objs[pr.v.r].callable || cls == OC_PLAIN) { continue; }
+        if pr.v.r == g {
+            if es.realms[r].slot == 0 || !(str_eq_ascii(es, pr.key, "parent") || str_eq_ascii(es, pr.key, "top")) {
+                add_prop(es, w, pr.key, v_obj(w), PF_DEFAULT);
+            }
+            continue;
+        }
+        if !(es.objs[pr.v.r].callable || cls == OC_PLAIN) { continue; }
         add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
     }
     es.realms[r].alone = w;

@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 104 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 106 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 24 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 69 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 67 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -36,10 +36,25 @@ The table describes page sessions for that method. Browser dispatch handles
 | Log | — | clear, disable, enable, startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker, setCacheDisabled | clearBrowserCache |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
-| Runtime | addBinding, callFunctionOn, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | compileScript, getHeapUsage, runScript, setCustomObjectFormatterEnabled |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | getHeapUsage, setCustomObjectFormatterEnabled |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | — | disable, enable | cancelInvocation, invokeTool |
+
+## Compiled scripts
+
+Enable `Runtime` before using `Runtime.compileScript`. With
+`persistScript: false`, the client can check syntax without running the
+script. With persistence enabled, `Runtime.runScript` consumes the ID
+even if execution throws. IDs belong to one client session and document.
+Disabling Runtime clears the session’s pending IDs. Bytecode still lives
+in the engine’s template storage for the lifetime of the process.
+
+The [compiledScripts check](test/playwright-features.mjs) covers exceptions,
+promise results, session boundaries, navigation and writes to the isolated
+global object. Use the same execution context for compilation and execution.
+Named isolated worlds share one overlay per document in Goose. This test
+does not establish full isolation between worlds.
 
 ## Inspector behavior
 

@@ -14,18 +14,18 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 50 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 52 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, HMAC, localized numbers, dates and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 104 have handlers, 24 are acknowledged without the requested behavior and 69 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 106 have handlers, 24 are acknowledged without the requested behavior and 67 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
-With the Node adapter at `4b480f5`, the Playwright `elementhandle`,
-`queryselector` and `page-screenshot` selection at `e3950d9` passed
-186 of 195 tests, including all 120 upstream passes. The Puppeteer
+With the Node adapter and compiled script support, the Playwright
+`elementhandle`, `queryselector` and `page-screenshot` selection at `e3950d9`
+passed 188 of 195 tests, including all 120 upstream passes. The Puppeteer
 selection at `a207faf` had 377 passes, 19 failures and 26 skips,
 including 346 of 348 upstream passes. These are client subsets.
 The [DOM and CSS checks](test/playwright-features.mjs) cover node
@@ -230,7 +230,7 @@ All 14 PNGs matched the previous build byte for byte. The
 through changes to size, clip, content, opacity and styling.
 The single mask has a 256 KiB cap. Complex content uses the regular painter.
 
-The latest comparison rotated four builds, including `2eb1d4c` as a baseline.
+The README comparison rotated four builds, including `2eb1d4c` as a baseline.
 On the 48-box scene the median seek and PNG time fell from 65.7 to 22.1 ms.
 Holding the sampled values of paused effects reduced full sampling passes
 from 198 to 15 over the 14 captures. Blending fully covered pixels and
@@ -238,6 +238,25 @@ projecting the interior of a mask onto each scanline reduced the work
 per frame. In separate paired CPU tests the first change to blending
 saved 5 ms and the scanline and background changes saved 4.6 ms.
 CPU times from different runs cannot be added to predict elapsed time.
+
+### Follow-up on animation cost
+
+At `53d1e09`, the painter skips the transparent corners of rotated solid
+boxes. The animation sampler also reuses keyframe tracks and builds
+transform text without intermediate arrays. The [retained rendering test](test/retained.mjs)
+now covers 17 frames, including a reflection and a skew. All 14 benchmark
+PNGs matched the earlier engine byte for byte.
+
+| Seven rotating runs on the same machine | Seek | PNG capture | Combined | Combined p90 |
+| --- | ---: | ---: | ---: | ---: |
+| Native at 9c3d88e | 2.29 ms | 11.67 ms | 14.02 ms | 17.82 ms |
+| Native at 53d1e09 | 2.14 ms | 10.13 ms | 12.28 ms | 13.67 ms |
+| Chromium | 0.63 ms | 33.19 ms | 33.97 ms | 36.68 ms |
+| Kitesurf | 0.67 ms | 10.77 ms | 11.50 ms | 13.13 ms |
+
+Each column reports its own median. Compare rows within this run. Machine
+load differed from the earlier README series. A separate 11-run comparison
+of just the sampler change reduced combined time from 14.22 to 13.63 ms.
 
 ## Remaining release gates
 
@@ -254,10 +273,11 @@ CPU times from different runs cannot be added to predict elapsed time.
    and Wasm storage. It needs tests for suspended work and references that
    cross the VM boundary.
 3. **Rendering and timing.** Kitesurf still leads the animated PNG test.
-   Next, measure the cost of interpolating and serializing styles on seek.
-   Reusing typed values could cut repeated parsing. Retaining full layers
-   could also help complex content at a higher memory cost. Both estimates
-   need measurements on more than one scene.
+   Seeking took 1.47 ms longer than Kitesurf on the 48-box scene.
+   Next, try passing numeric animation values directly to the style engine.
+   This would avoid parsing CSS on each seek but requires a second path
+   through the cascade. Check transforms and opacity on multiple scenes
+   before extending it to more properties.
 4. **Broader compatibility.** Close the remaining CDP, Web Crypto and Intl
    gaps. Track each client subset and WPT group by host and revision.
    The local measurements do not establish tenfold improvements in size,

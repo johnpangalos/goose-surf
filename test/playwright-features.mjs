@@ -398,6 +398,55 @@ T.fragments = async ({ page }) => {
   await page.goBack();
   assert.equal(page.url(), base + '/');
 };
+T.compiledScripts = async ({page, context}) => {
+  const client = await context.newCDPSession(page);
+  const other = await context.newCDPSession(page);
+  const compile = (expression, persistScript = true) => client.send('Runtime.compileScript', {
+    expression, sourceURL: 'fixture.js', persistScript
+  });
+  const run = script => client.send('Runtime.runScript', {...script, returnByValue: true, awaitPromise: true});
+  const missing = /No script with given id/;
+  await assert.rejects(compile('0'), /Runtime agent is not enabled/);
+  await client.send('Runtime.enable');
+  await other.send('Runtime.enable');
+  assert.deepEqual(await compile('globalThis.saved = 1', false), {});
+  const bad = await compile('const = ;');
+  assert.equal(bad.exceptionDetails.exception.className, 'SyntaxError');
+  assert.equal(bad.scriptId, undefined);
+  const script = await compile('globalThis.saved = 42; Promise.resolve({n: saved})');
+  assert.equal(typeof script.scriptId, 'string');
+  assert.equal(await page.evaluate(() => typeof globalThis.saved), 'undefined');
+  await assert.rejects(other.send('Runtime.runScript', script), missing);
+  assert.deepEqual((await run(script)).result.value, {n: 42});
+  await assert.rejects(run(script), missing);
+  const throws = await compile('throw new Error("failed on purpose")');
+  assert.match((await run(throws)).exceptionDetails.exception.description, /failed on purpose/);
+  await assert.rejects(run(throws), missing);
+  const {frameTree} = await client.send('Page.getFrameTree');
+  const {executionContextId} = await client.send('Page.createIsolatedWorld', {
+    frameId: frameTree.frame.id, worldName: 'compiled-test'
+  });
+  await assert.rejects(client.send('Runtime.compileScript', {
+    expression: '1', sourceURL: 'missing.js', persistScript: true, executionContextId: executionContextId + 500
+  }), /Cannot find context/);
+  const isolated = await client.send('Runtime.compileScript', {
+    expression: 'globalThis.isolatedValue = 15; isolatedValue + 2',
+    sourceURL: 'world.js', persistScript: true, executionContextId
+  });
+  assert.equal((await run({...isolated, executionContextId})).result.value, 17);
+  const {result} = await client.send('Runtime.evaluate', {
+    contextId: executionContextId, expression: 'this === window && self === globalThis && window.isolatedValue === 15'
+  });
+  assert.equal(result.value, true);
+  assert.equal(await page.evaluate(() => typeof globalThis.isolatedValue), 'undefined');
+  const disabled = await compile('1');
+  await client.send('Runtime.disable');
+  await client.send('Runtime.enable');
+  await assert.rejects(run(disabled), missing);
+  const stale = await compile('1');
+  await page.goto(base + '/two');
+  await assert.rejects(run(stale), missing);
+};
 T.historyLimit = async ({ page, context }) => {
   const client = await context.newCDPSession(page);
   const check = async (count, first, last) => {

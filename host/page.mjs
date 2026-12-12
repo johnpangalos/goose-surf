@@ -30,6 +30,7 @@ export class Page {
   #worlds = [];
   #scripts = new Map();
   #nextScript = 1;
+  #compiled = new Map(); // Runtime session -> one-shot scripts
   #bindings = new Set();
   #media = {};
   #grab = null; // the frame the mouse button went down in
@@ -90,8 +91,14 @@ export class Page {
     const scripts = [...this.#scripts.values()];
     return { media: this.#media, bindings: [...this.#bindings], scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
   }
-  announceContexts(frame) { for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i)); }
+  announceContexts(frame) {
+    if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
+    for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
+  }
   dropContexts(frame) {
+    for (const scripts of this.#compiled.values()) {
+      for (const [id, entry] of scripts) if (entry.frame === frame) scripts.delete(id);
+    }
     if (frame.base) for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextDestroyed', { executionContextId: frame.base + i, executionContextUniqueId: `${frame.base + i}.1` });
   }
   #contextEvent(frame, i) {
@@ -205,7 +212,7 @@ export class Page {
     return this.main.call('Page.captureScreenshot', options);
   }
 
-  detached(sessionId) { this.#stopCast(sessionId); }
+  detached(sessionId) { this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -260,12 +267,14 @@ export class Page {
       const fresh = !domains.has(domain);
       domains.add(domain);
       if (domain === 'Runtime' && fresh) {
+        this.#compiled.set(sessionId, new Map());
         for (const f of this.main.tree()) if (f.base) for (let i = 0; i <= this.#worlds.length; i++) this.browser.send({ method: 'Runtime.executionContextCreated', params: this.#contextEvent(f, i), sessionId });
       }
       return {};
     }
     if (name === 'disable') {
       domains.delete(domain);
+      if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
     }
@@ -307,6 +316,31 @@ export class Page {
       case 'Runtime.addBinding': this.#bindings.add(p.name); for (const f of this.main.tree()) if (f.base) await f.call(method, p); return {};
       case 'Runtime.removeBinding': this.#bindings.delete(p.name); return {};
       case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'Runtime.compileScript': {
+        const scripts = this.#compiled.get(sessionId);
+        if (!scripts) throw new Error('Runtime agent is not enabled');
+        const frame = this.#frameOf(p), base = frame.base;
+        const context = p.executionContextId ?? base;
+        if (!Number.isInteger(context) || context < base || context > base + this.#worlds.length)
+          throw new Error('Cannot find context with specified id');
+        const result = await frame.call(method, p);
+        if (result.scriptId === undefined) return result;
+        if (base !== frame.base) throw new Error('Execution context was destroyed');
+        // A template number only identifies code inside a single engine.
+        const scriptId = String(this.#nextScript++);
+        scripts.set(scriptId, {frame, base, template: result.scriptId, context});
+        return {scriptId};
+      }
+      case 'Runtime.runScript': {
+        const scripts = this.#compiled.get(sessionId);
+        if (!scripts) throw new Error('Runtime agent is not enabled');
+        const entry = scripts.get(p.scriptId);
+        if (!entry || entry.base !== entry.frame.base) throw new Error('No script with given id');
+        if (p.executionContextId !== undefined && p.executionContextId !== entry.context)
+          throw new Error('Cannot find context with specified id');
+        scripts.delete(p.scriptId);
+        return entry.frame.call(method, {...p, scriptId: entry.template, executionContextId: entry.context});
+      }
       case 'Runtime.evaluate': case 'Runtime.callFunctionOn': {
         if (p.uniqueContextId) { const { uniqueContextId, ...rest } = p; p = { ...rest, [method === 'Runtime.evaluate' ? 'contextId' : 'executionContextId']: parseInt(uniqueContextId, 10) }; }
         return this.#frameOf(p).call(method, p);

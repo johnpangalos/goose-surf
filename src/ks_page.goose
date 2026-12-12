@@ -688,8 +688,7 @@ recursive fn call_arg(es: Es&, a: Val) -> Val, bool {
     if param_str(es, a, "objectId") >= 0 { let v, ok = handle_of(es, a); return v, ok; }
     return param(es, a, "value"), true;
 }
-// Evaluate a string in global scope.
-recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
+fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> i64 {
     let start = es.src.len;
     es.src.append(pre);
     let su = es.strs[sid];
@@ -700,10 +699,17 @@ recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) ->
     es.compile_world = es.world;
     let t = compile_source(es, start, end, false);
     es.compile_world = 0;
+    return t;
+}
+recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
+    let t = compile_str(es, sid, pre, post);
     if t < 0 { return v_undef(), false; }
+    return run_template(es, t);
+}
+recursive fn run_template(es: Es&, t: i64) -> Val, bool {
     let f = make_closure(es, t, -1);
     es.objs[f].ctor = false;
-    return call0(es, v_obj(f), v_obj(realm_global(es, es.world)));
+    return call0(es, v_obj(f), v_obj(realm_this(es, es.world)));
 }
 // Which world a call naming an execution context means.
 recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
@@ -718,6 +724,43 @@ recursive fn group_of(es: Es&, p: Val) -> i64 {
 }
 
 // ------------------------------------------------------------------ Runtime
+recursive fn cdp_compile_script(es: Es&, id: i64, p: Val) {
+    if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
+    let src = param_str(es, p, "expression");
+    let url = param_str(es, p, "sourceURL");
+    if src < 0 || url < 0 || param(es, p, "persistScript").k != VK_BOOL {
+        reply_error(es, id, "Invalid parameters"); return;
+    }
+    es.world = world_of(es, p, "executionContextId");
+    es.src_url = url;
+    let t = compile_str(es, src, "", "");
+    if t < 0 {
+        let e = es.exc;
+        reply_open(es, id);
+        out(es, "{\"exceptionDetails\":"); out_exception(es, e, A_EMPTY); out(es, "}");
+        reply_close(es);
+        return;
+    }
+    if !param_true(es, p, "persistScript") { reply_empty(es, id); return; }
+    // A template has no captured environment. Only create a closure at run time.
+    es.cdp_scripts.insert(t, es.world);
+    reply_open(es, id);
+    out(es, "{\"scriptId\":\""); out_int(es, t); out(es, "\"}");
+    reply_close(es);
+}
+recursive fn cdp_run_script(es: Es&, id: i64, p: Val) {
+    if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
+    let key = param_str(es, p, "scriptId");
+    var t: i64 = -1;
+    if key >= 0 { t = str_index(es, key); }
+    es.world = world_of(es, p, "executionContextId");
+    if t < 0 || dict_or(es.cdp_scripts, t, -1) != es.world {
+        reply_error(es, id, "No script with given id"); return;
+    }
+    es.cdp_scripts.remove(t);
+    let v, ok = run_template(es, t);
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
+}
 recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     if stale_context(es, p, "contextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
     es.world = world_of(es, p, "contextId");
@@ -740,7 +783,7 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
     if decl < 0 { reply_error(es, id, "functionDeclaration expected"); return; }
     if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
     es.world = world_of(es, p, "executionContextId");
-    var this = v_obj(realm_global(es, es.world));
+    var this = v_obj(realm_this(es, es.world));
     if param_str(es, p, "objectId") >= 0 {
         let hi = handle_index(es, param_str(es, p, "objectId"));
         if hi >= 0 { es.world = es.handle_worlds[hi]; }
@@ -1012,6 +1055,8 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
 // ----------------------------------------------------------------- dispatch
 recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.compileScript") { cdp_compile_script(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.runScript") { cdp_run_script(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.evaluate") { cdp_evaluate(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.getProperties") { cdp_get_properties(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.releaseObject") {

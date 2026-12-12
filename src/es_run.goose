@@ -110,7 +110,7 @@ recursive fn eval_source(es: Es&, start: i64, end: i64, mode: i64) -> Val, bool 
     let f = make_closure(es, t, -1);
     es.objs[f].ctor = false;
     let _m = mode;
-    return call0(es, v_obj(f), v_obj(realm_global(es, world)));
+    return call0(es, v_obj(f), v_obj(realm_this(es, world)));
 }
 
 // Format an exception value for reporting into es.ibuf.

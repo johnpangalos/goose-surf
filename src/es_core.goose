@@ -685,6 +685,7 @@ root struct Es {
     handles: Val[>..] = [],     // remote objects
     handle_group: i64[>..] = [],
     awaits: Await[>..] = [],
+    cdp_scripts: dictionary<i64, i64> = dictionary<i64, i64> {}, // pending template -> world
     fn_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
     exc_seq: i64 = 0,
     dialog_text: i64 = -1,
@@ -1716,6 +1717,10 @@ fn node_realm(es: const Es&, n: i64) -> i64 {
 fn realm_now(es: const Es&) -> i64 {
     if es.fp > 0 { return es.tmpls[es.frames[es.fp - 1].tmpl].world >> 1; }
     return es.realm;
+}
+fn realm_this(es: const Es&, world: i64) -> i64 {
+    if (world & 1) != 0 { return es.realms[world >> 1].alone; }
+    return es.realms[world >> 1].global;
 }
 fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
 // Is the function part of the prelude?
