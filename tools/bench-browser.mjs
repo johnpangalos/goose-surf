@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'lifetime'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -230,6 +230,38 @@ async function measure(lane, i) {
   } finally { clearInterval(sampler); }
 }
 
+// Take samples in a single tab, keeping the browser and the client alive.
+async function measureLifetime({kind, context, pid}) {
+  assert(pid, 'Lifetime measurements require a browser PID');
+  const page = await context.newPage();
+  const data = [];
+  const sample = (stage, count) => {
+    const pss = treeKiB(pid);
+    assert(pss > 0);
+    data.push({stage, count, pss});
+  };
+  try {
+    await page.setContent('<main></main>');
+    await page.evaluate(() => {
+      window.spin = start => {
+        let total = 0;
+        for (let i=0; i<5000; i++) total += ('' + (start+i)).padStart(512, '0').length;
+        return total;
+      };
+    });
+    for (let i=0; i<100; i++) {
+      assert.equal(await page.evaluate(start => window.spin(start), i*5000), 2560000);
+      if (i%20 === 19) sample('paddedStrings', (i+1)*5000);
+    }
+    for (let i=1; i<=100; i++) {
+      await page.goto('data:text/html,' + encodeURIComponent('<p id="step">' + i + '</p>'));
+      assert.equal(await page.evaluate(() => document.getElementById('step').textContent), String(i));
+      if (i%20 === 0) sample('navigations', i);
+    }
+    console.log(JSON.stringify({kind, workload:'lifetime', unit:'KiB', data}));
+  } finally { await page.close(); }
+}
+
 function report({kind, data, peak}) {
   const median = {};
   for (const key of Object.keys(data[0])) {
@@ -245,11 +277,15 @@ try {
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
   const lanes = [];
   for (const kind of kinds) lanes.push(await launch(kind));
-  // Rotate which browser goes first to spread out changes in machine load.
-  for (let i = 0; i <= runs + 1; i++) {
-    for (let j = 0; j < lanes.length; j++) await measure(lanes[(i + j) % lanes.length], i);
+  if (workload === 'lifetime') {
+    for (const lane of lanes) await measureLifetime(lane);
+  } else {
+    // Rotate which browser goes first to spread out changes in machine load.
+    for (let i = 0; i <= runs + 1; i++) {
+      for (let j = 0; j < lanes.length; j++) await measure(lanes[(i + j) % lanes.length], i);
+    }
+    for (const lane of lanes) report(lane);
   }
-  for (const lane of lanes) report(lane);
 } finally {
   await Promise.all(close.map(stop => stop()));
 }

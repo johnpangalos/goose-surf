@@ -535,6 +535,7 @@ root struct Es {
     mapidx: dictionary<u64, i64> = dictionary<u64, i64> {},
     // Promises & jobs
     promises: PromiseRec[>..] = [],
+    free_promise: i64 = -1, free_reaction: i64 = -1,
     reactions: Reaction[>..] = [],
     jobs: Job[>..] = [],
     bytes: u8[>..] = [],      // contents of all array buffers

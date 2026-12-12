@@ -3,6 +3,7 @@
 // it returns. Never collect inside a call, a dialog or a microtask checkpoint.
 import es_vm;
 import es_lib3;
+import es_lib;
 
 fn gc_budget(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
@@ -121,6 +122,9 @@ fn gc_roots(es: Es&) {
     // while the iterator itself is reachable (including suspended frames).
     for i in es.objs.len {
         let cls = es.objs[i].cls;
+        // The resolver and its promise form an ordinary reachable graph.
+        if i >= es.gc_floor && (cls == OC_PROMISE || (cls == OC_NATIVE &&
+            (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
@@ -168,11 +172,7 @@ fn gc_roots(es: Es&) {
         let extra = es.host_obj_cache.get(t.id + 6000000000000);
         if extra { gc_mark(es, extra); }
     }
-    for i in es.promises.len { gc_val(es, es.promises[i].value); }
-    for i in es.reactions.len {
-        let r = es.reactions[i];
-        gc_mark(es, r.cap); gc_val(es, r.handler);
-    }
+    for p in es.rejects { gc_mark(es, p); }
     for i in es.jobs.len {
         let j = es.jobs[i];
         gc_val(es, j.a); gc_val(es, j.b); gc_val(es, j.c); gc_mark(es, j.d);
@@ -272,7 +272,18 @@ fn gc_trace(es: Es&) {
         gc_mark(es, o.proto); gc_val(es, o.pv);
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
-        if gc_is_collection(o.cls) { gc_collection(es, o.a); }
+        if o.cls == OC_PROMISE {
+            let promise = es.promises[o.a];
+            gc_val(es, promise.value);
+            var r = promise.first;
+            while r >= 0 {
+                let item = es.reactions[r];
+                gc_mark(es, item.cap);
+                gc_val(es, item.handler);
+                r = item.next;
+            }
+        }
+        else if gc_is_collection(o.cls) { gc_collection(es, o.a); }
         else if gc_collection_iterator(o) { gc_collection(es, o.b); }
         else {
             if o.cls != OC_FUNC && o.cls != OC_NODE { gc_mark(es, o.a); gc_mark(es, o.b); }
@@ -338,6 +349,12 @@ fn gc_sweep(es: Es&) {
     es.gc_free = -1;
     for i in es.objs.len {
         if !es.gc_live[i] {
+            if es.objs[i].cls == OC_PROMISE {
+                let rec = es.objs[i].a;
+                release_reactions(es, rec);
+                es.promises[rec] = PromiseRec { first: es.free_promise };
+                es.free_promise = rec;
+            }
             es.objs[i] = Obj { cls: -1, a: es.gc_free };
             es.gc_free = i;
             continue;

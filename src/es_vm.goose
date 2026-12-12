@@ -1190,8 +1190,14 @@ const JOB_CALLBACK: i64 = 3;  // a fn, b arg
 
 fn promise_new(es: Es&) -> i64 {
     let o = obj_new(es, P_PROMISE, OC_PROMISE);
-    let r = es.promises.len;
-    es.promises.push(PromiseRec {});
+    var r = es.free_promise;
+    if r >= 0 {
+        es.free_promise = es.promises[r].first;
+        es.promises[r] = PromiseRec {};
+    } else {
+        r = es.promises.len;
+        es.promises.push(PromiseRec {});
+    }
     es.objs[o].a = r;
     return o;
 }
@@ -1199,6 +1205,19 @@ fn promise_state(es: const Es&, p: i64) -> i64 { return es.promises[es.objs[p].a
 
 fn enqueue(es: Es&, j: Job) { es.jobs.push(j); }
 
+// Enqueued jobs own their arguments. The old reaction list is no
+// longer reachable once the jobs have been copied to the queue.
+fn release_reactions(es: Es&, rec: i64) {
+    var r = es.promises[rec].first;
+    while r >= 0 {
+        let next = es.reactions[r].next;
+        es.reactions[r] = Reaction { kind: -1, cap: -1, handler: v_undef(), next: es.free_reaction };
+        es.free_reaction = r;
+        r = next;
+    }
+    es.promises[rec].first = -1;
+    es.promises[rec].last = -1;
+}
 fn trigger_reactions(es: Es&, p: i64) {
     let rec = es.objs[p].a;
     let st = es.promises[rec].state;
@@ -1216,8 +1235,7 @@ fn trigger_reactions(es: Es&, p: i64) {
         }
         r = re.next;
     }
-    es.promises[rec].first = -1;
-    es.promises[rec].last = -1;
+    release_reactions(es, rec);
 }
 fn promise_settle(es: Es&, p: i64, st: i64, v: Val) {
     let rec = es.objs[p].a;
@@ -1246,8 +1264,15 @@ recursive fn promise_resolve_val(es: Es&, p: i64, v: Val) {
 
 fn add_reaction(es: Es&, p: i64, kind: i64, cap: i64, handler: Val) {
     let rec = es.objs[p].a;
-    let id = es.reactions.len;
-    es.reactions.push(Reaction { kind: kind, cap: cap, handler: handler });
+    let reaction = Reaction { kind: kind, cap: cap, handler: handler };
+    var id = es.free_reaction;
+    if id >= 0 {
+        es.free_reaction = es.reactions[id].next;
+        es.reactions[id] = reaction;
+    } else {
+        id = es.reactions.len;
+        es.reactions.push(reaction);
+    }
     let last = es.promises[rec].last;
     if last >= 0 { es.reactions[last].next = id; } else { es.promises[rec].first = id; }
     es.promises[rec].last = id;

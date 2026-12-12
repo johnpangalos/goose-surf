@@ -283,3 +283,31 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('128,000 cyclic objects beside a live Wasm instance, RSS (KiB)', wasm_rss)
     if len(sys.argv) == 1:
         assert max(wasm_rss) - min(wasm_rss) < 8 * 1024, 'WebAssembly instance blocked collection'
+    # Keep both a resolver and a settled result across many collections.
+    # Dropped chains must release their handlers and any captured values.
+    exchange(page, t='cdp', id=550, method='Runtime.evaluate', params={'expression':"""
+      window.eventually = new Promise(r => window.settleLater = r).then(v => v + 7);
+      window.keptResult = Promise.resolve({value:42});
+      window.chains = () => {
+        for (let i=0; i<1500; i++) Promise.resolve(i).then(x => x+1);
+      };
+      void 0
+    """})
+    chains = []
+    for i in range(32):
+        exchange(page, t='cdp', id=551+i, method='Runtime.evaluate',
+                 params={'expression':'chains()'})
+        if i % 8 == 7:
+            chains.append(rss_kib(page))
+    exchange(page, t='cdp', id=590, method='Runtime.evaluate', params={'expression':"""
+      settleLater(35);
+      eventually.then(x => window.done = x);
+      keptResult.then(x => window.keptValue = x.value);
+      void 0
+    """})
+    result = exchange(page, t='cdp', id=591, method='Runtime.evaluate',
+                      params={'expression':'[done, keptValue]', 'returnByValue':True})
+    assert result['value'] == [42,42], result
+    print('48,000 dropped promise chains beside live promises, RSS (KiB)', chains)
+    if len(sys.argv) == 1:
+        assert max(chains) - min(chains) < 8 * 1024, 'completed promise chains kept growing'
