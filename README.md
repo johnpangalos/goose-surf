@@ -51,8 +51,13 @@ throughput. They don’t predict how smoothly a page plays live.
 
 ![Time to seek and capture one PNG in milliseconds. Goose Surf 10.8, Chromium 33.7, Kitesurf 11.1.](docs/charts/animation.svg)
 
-Text changes the result. With 48 moving text cards, Goose Surf took
-**21.5 ms** per capture. Chromium took 50.1 ms and Kitesurf took 17.5 ms.
+### Two moving cards on a mostly still page
+
+In a [separate 12-run comparison](ROADMAP.md#partial-frame-capture),
+we moved two of 48 text cards. Seeking and capturing a PNG took
+**5.50 ms** in Goose Surf, 50.89 ms in Chromium and 21.38 ms in Kitesurf.
+When all 48 cards moved, the times were 24.39, 73.57 and 30.86 ms
+respectively. The speedup depends on how much of the page changes.
 
 Lower is better in all three charts. Values are medians of seven local runs
 with warm browsers. They exclude startup and page creation.

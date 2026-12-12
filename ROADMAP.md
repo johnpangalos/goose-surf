@@ -860,6 +860,39 @@ The [samples](docs/long-session.json) cover one run per configuration.
 See the [image](docs/benchmarks.md#resource-lifetimes) and
 [iframe](docs/benchmarks.md#removing-same-origin-frames) benchmarks.
 
+### Partial frame capture
+
+Moving two of 48 cards took **5.50 ms per PNG**, including the seek.
+Chromium took 9.25 times as long and Kitesurf took 3.88 times as long
+on that workload. The advantage was smaller with all 48 cards moving.
+The table shows median times in milliseconds across 12 runs per browser.
+
+| Scene | Goose `a44d5dd` | Goose `fdfc6df` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Two neighbouring cards | 9.99 | 5.50 | 50.89 | 21.38 |
+| Two cards in opposite corners | 10.53 | 6.16 | 50.77 | 21.04 |
+| All 48 text cards | 29.44 | 24.39 | 73.57 | 30.86 |
+| Solid boxes with mixed corners | 20.63 | 18.92 | 61.24 | 22.35 |
+| Identical solid boxes | 17.56 | 17.54 | 58.30 | 21.19 |
+
+The [measurements](docs/partial-rendering.json) include every run,
+CPU times and process-tree PSS. Each round rotated which browser ran
+first. Other work on the machine varied, so compare builds within a
+row. See [the benchmark instructions](docs/benchmarks.md) to reproduce
+the five scenes. These are capture timings for paused animations.
+
+The engine tracks the old and new bounds of moving layers. One large
+rectangle was expensive when opposite corners changed. It now merges
+overlapping rectangles, replays intersecting layers in order and reuses
+compressed PNG bands that did not change. The cache keeps at most
+512 KiB of compressed data in addition to the current RGB frame. More
+than 16 regions, damage covering at least three quarters of the frame,
+or an unsupported effect triggers a full repaint. For moving text,
+the painter also skips transparent margins and blends uniform stretches
+of the source image without sampling four texels for each output pixel.
+[Renderer controls](CDP.md#renderer-controls) expose the counters and
+can force a full repaint.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native

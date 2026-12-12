@@ -80,7 +80,11 @@ text to every box. The `sparse` scene uses the same text cards, freezes 46
 at 340 ms and seeks the first two. The `separated` scene moves the first
 and last cards, covering opposite corners of the viewport. The two
 cases exercise the cost of repainting between unrelated changes.
-To reproduce the [incremental rendering
+The [partial frame comparison](partial-rendering.json) used
+`RUNS=12 CPU_TIME=1` with `compare` for `sparse`, `separated`, `cards`,
+`mixed` and `paint`. Use the host, engine and assets from `a44d5dd`
+as the baseline and those from `fdfc6df` for the newer browser.
+To reproduce the earlier [incremental rendering
 measurements](incremental-rendering.json), use `RUNS=9 CPU_TIME=1` with
 `paired` or `RUNS=8 CPU_TIME=1` with `compare` and all four browsers.
 The runs rotate the starting browser on every iteration. For the earlier
