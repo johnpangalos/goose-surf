@@ -682,3 +682,12 @@ scrolling box to `clip` clears the disabled axes’ offsets; `hidden` stays
 programmatically scrollable. These are rectangular element fixtures, not a
 claim about viewport overflow, scrollbar UI or all overflow paint behavior.
 See the [CSS Overflow editor's draft](https://drafts.csswg.org/css-overflow-3/).
+
+`node test-engine-radio-focus.mjs <playwright-package> <chrome-headless-shell>`
+compares native radio-group Tab and Shift+Tab navigation with Chromium.
+A focusable checked member is the entry point; an unchecked group remembers
+its last focused member, or uses the first eligible member in the direction
+of travel. Interleaved controls stay in the normal sequence. The fixtures
+verify selection, checked/disabled/hidden states, arrow-key handoff, separate
+forms and nameless controls, plus the final focus indicator pixels.
+This is native local behavior, not an ARIA or accessibility conformance audit.

@@ -64,6 +64,9 @@ const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !b
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
+const isRadio = n => $.name(n) === 'input' && n.type === 'radio';
+const radioFocusHistory = new WeakMap();
+let radioFocusSerial = 0;
 K.focus = (n, o) => {
   const old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
@@ -80,6 +83,7 @@ K.focus = (n, o) => {
   }
   if (!n) return;
   $.focus(n, seen);
+  if (isRadio(n)) radioFocusHistory.set(n, ++radioFocusSerial);
   if (K.inFrame || K.frameCount()) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
   if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true });
@@ -87,6 +91,32 @@ K.focus = (n, o) => {
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
 const focusOrder = () => { const all = $.query(document, '*', true).filter(n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0)); const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; }; return all.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]); };
+
+// Filter candidates while scanning the original order, so other controls
+// interleaved with a radio group keep their ordinary Tab positions.
+const nextTabFocus = (current, backward) => {
+  const order = focusOrder(), available = new Set(order), groupTarget = new Map();
+  const delta = backward ? -1 : 1;
+  let i = order.indexOf(current);
+  if (i < 0) i = backward ? 0 : order.length - 1;
+  for (let scanned = 0; scanned < order.length; scanned++) {
+    i = (i + delta + order.length) % order.length;
+    const candidate = order[i];
+    if (!isRadio(candidate) || !$.attr(candidate, 'name')) return candidate;
+    if (!groupTarget.has(candidate)) {
+      const group = radioGroup(candidate).filter(r => available.has(r));
+      let target = group.find(r => r.checked), last = 0;
+      if (!target) for (const r of group) {
+        const serial = radioFocusHistory.get(r) || 0;
+        if (serial > last) { last = serial; target = r; }
+      }
+      for (const r of group) groupTarget.set(r, target || null);
+    }
+    const target = groupTarget.get(candidate);
+    if (!target || target === candidate) return candidate;
+  }
+  return null;
+};
 
 // ------------------------------------------------------- click activation
 const activationTarget = n => {
@@ -370,7 +400,7 @@ const defaultKey = p => {
   if (mod && lc(k) === 'a') { selectAll(n); return; }
   if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else K.clip = theSelection.toString(); return; }
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
-  if (k === 'Tab') { const l = focusOrder(); if (!l.length) return; const i = l.indexOf(n); const next = p.modifiers & 8 ? (i <= 0 ? l.length - 1 : i - 1) : i + 1 >= l.length ? 0 : i + 1; K.focus(l[next]); if (isEditable(l[next])) caret(l[next], 0, l[next].value.length); return; }
+  if (k === 'Tab') { const next = nextTabFocus(n, !!(p.modifiers & 8)); if (!next) return; K.focus(next); if (isEditable(next)) caret(next, 0, next.value.length); return; }
   if (n && (k === 'Backspace' || k === 'Delete')) { deleteText(n, k === 'Backspace', !!(p.modifiers & 2)); return; }
   if (k === 'Escape') { K.escape(); return; }
   if (n && $.name(n) === 'select' && MOVE[k]) {
