@@ -866,6 +866,16 @@ fn out_quad(es: Es&, x: f64, y: f64, w: f64, h: f64) {
     out(es, ","); out_num(es, x); out(es, ","); out_num(es, y + h); out(es, "]");
 }
 recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
+    if str_eq_ascii(es, m, "DOM.getNodeForLocation") {
+        let v, ok = hook2(es, "hitTest", param(es, p, "x"), param(es, p, "y"));
+        let hit = node_of(es, v);
+        if !ok || hit < 0 { reply_error(es, id, "No node found at given location"); return true; }
+        reply_open(es, id);
+        out(es, "{\"backendNodeId\":"); out_int(es, hit + 1);
+        out(es, ",\"nodeId\":"); out_int(es, hit + 1); out(es, "}");
+        reply_close(es);
+        return true;
+    }
     if str_eq_ascii(es, m, "DOM.getDocument") {
         reply_open(es, id);
         out(es, "{\"root\":");
@@ -910,6 +920,15 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     // The rest name one node.
     let n = node_param(es, p);
     if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
+    if str_eq_ascii(es, m, "CSS.getComputedStyleForNode") || str_eq_ascii(es, m, "CSS.getInlineStylesForNode") {
+        if es.nodes[n].kind != NK_ELEMENT { reply_error(es, id, "Node is not an element"); return true; }
+        let result, ok = hook2(es, "inspectStyle", v_node(es, n), v_bool(str_eq_ascii(es, m, "CSS.getInlineStylesForNode")));
+        if !ok || result.k != VK_STR { reply_error(es, id, "Could not read style"); return true; }
+        reply_open(es, id);
+        out_raw(es, result.r);
+        reply_close(es);
+        return true;
+    }
     if str_eq_ascii(es, m, "DOM.describeNode") {
         reply_open(es, id);
         out(es, "{\"node\":");
@@ -1072,7 +1091,7 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     let st = es.strs[m];
-    if st.len > 4 && str_starts_ascii(es, m, "DOM.") { if cdp_dom(es, id, m, p) { return; } }
+    if st.len > 4 && (str_starts_ascii(es, m, "DOM.") || str_starts_ascii(es, m, "CSS.")) { if cdp_dom(es, id, m, p) { return; } }
     if st.len > 7 && str_ends_ascii(es, m, ".enable") || str_ends_ascii(es, m, ".disable") { reply_empty(es, id); return; }
     var b: u8[>..] = [];
     b.append("'");

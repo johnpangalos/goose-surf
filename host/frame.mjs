@@ -373,7 +373,10 @@ export class Frame {
     this.history[this.at] = { id: page.nextEntry(), url, title: '', doc: this.#doc };
     this.base = page.nextContext(CONTEXT_STEP);
     this.#mark('init');
-    if (this.main) page.emit('Runtime', 'Runtime.executionContextsCleared', {});
+    if (this.main) {
+      page.emit('Runtime', 'Runtime.executionContextsCleared', {});
+      page.emit('DOM', 'DOM.documentUpdated', {});
+    }
     page.emit('Page', 'Page.frameNavigated', { frame: this.describe(), type: 'Navigation' });
     page.announceContexts(this);
     this.#mark('commit');

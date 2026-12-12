@@ -513,3 +513,18 @@ const style = (el, pe) => makeStyle({
 });
 return { style, get, customs, contextOf, compute, longhands, physical, turned, keyframed, underlying, native };
 })();
+
+// Inspect the same declarations and resolved values used by the CSSOM.
+K.inspectStyle = (el, inline) => {
+  if (inline) {
+    const data = blockData(...inlineBlock(el));
+    const cssProperties = data.names().map(name => {
+      const value = data.get(name);
+      return data.priority(name) === 'important' ? {name, value:value+' !important', important:true} : {name, value};
+    });
+    return JSON.stringify({inlineStyle:{cssText:$.attr(el, 'style') || '', cssProperties, shorthandEntries:[]}});
+  }
+  K.motionCheck();
+  const names = [...COMPUTED.longhands(), ...COMPUTED.customs(el)];
+  return JSON.stringify({computedStyle:names.map(name => ({name, value:COMPUTED.get(el, name, '')}))});
+};

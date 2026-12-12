@@ -376,6 +376,57 @@ export class Page {
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
         return this.#call(this.#frameOf(p), method, { ...p, data });
       }
+      case 'DOM.getNodeForLocation': {
+        const {frame, x, y} = await this.main.hit(p.x, p.y);
+        return {...await this.#call(frame, method, {...p, x, y}), frameId:frame.id};
+      }
+      case 'DOM.requestChildNodes': {
+        const depth = p.depth ?? 1;
+        if (!Number.isInteger(depth) || depth === 0 || depth < -1) throw new Error('Invalid depth');
+        const {node} = await this.#call(this.#frameOf(p), 'DOM.describeNode', {...p, depth});
+        this.browser.send({sessionId, method:'DOM.setChildNodes', params:{parentId:node.nodeId, nodes:node.children ?? []}});
+        return {};
+      }
+      case 'DOM.getFlattenedDocument': {
+        const {root} = await this.#call(this.main, 'DOM.getDocument', p);
+        // CDP lists descendants before their parent, in tree order.
+        const nodes = [], stack = [root];
+        while (stack.length) {
+          const node = stack.pop();
+          if (node.children?.length) {
+            const children = node.children;
+            delete node.children;
+            stack.push(node);
+            for (let i=children.length-1; i>=0; i--) stack.push(children[i]);
+          } else nodes.push(node);
+        }
+        return {nodes};
+      }
+      case 'DOM.pushNodeByPathToFrontend': {
+        const path = p.path.split(',');
+        if (path.length % 2) throw new Error('No node found for given path');
+        let {root:node} = await this.#call(this.main, 'DOM.getDocument', {depth:1});
+        for (let i=0; i<path.length; i+=2) {
+          if (i) ({node} = await this.#call(this.main, 'DOM.describeNode', {nodeId:node.nodeId, depth:1}));
+          const children = (node.children ?? []).filter(n => n.nodeType !== 3 || n.nodeValue.trim());
+          node = children[Number(path[i])];
+          if (!node || node.nodeName !== path[i+1]) throw new Error('No node found for given path');
+        }
+        return {nodeId:node.nodeId};
+      }
+      case 'DOM.pushNodesByBackendIdsToFrontend': {
+        const nodeIds = [];
+        for (const backendNodeId of p.backendNodeIds) {
+          try {
+            const {nodeId} = await this.#call(this.#frameOf({backendNodeId}), 'DOM.requestNode', {backendNodeId});
+            nodeIds.push(nodeId);
+          } catch (error) {
+            if (!/find node|No node/.test(error.message)) throw error;
+            nodeIds.push(0);
+          }
+        }
+        return {nodeIds};
+      }
       case 'DOM.describeNode': {
         const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
         const { frameKey, ...node } = r.node;

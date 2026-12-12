@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 95 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 26 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 76 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 104 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 24 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 69 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -25,8 +25,8 @@ The table describes page sessions for that method. Browser dispatch handles
 | --- | --- | --- | --- |
 | Accessibility | — | disable, enable | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree |
 | Browser | close, getVersion | — | — |
-| CSS | — | disable, enable | getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
-| DOM | describeNode, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFrameOwner, getOuterHTML, querySelector, querySelectorAll, requestNode, resolveNode, scrollIntoViewIfNeeded | disable, enable | discardSearchResults, getFlattenedDocument, getNodeForLocation, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, redo, requestChildNodes, setInspectedNode, setNodeStackTracesEnabled, undo |
+| CSS | getComputedStyleForNode, getInlineStylesForNode | disable, enable | getEnvironmentVariables, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
+| DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setInspectedNode, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | — | disable, enable, setAsyncCallStackDepth, setSkipAllPauses | getScriptSource, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setUserAgentOverride | setScriptExecutionDisabled | — |
@@ -40,6 +40,16 @@ The table describes page sessions for that method. Browser dispatch handles
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | — | disable, enable | cancelInvocation, invokeTool |
+
+## Inspector behavior
+
+The [inspection check](test/playwright-features.mjs) compares child node
+events, flattened tree order, element paths, hit testing, backend IDs and
+live CSS values with Chromium. The host translates node IDs across frames
+and sends document updates on main-frame navigation. Path inspection
+handles ordinary element children. Shadow piercing, exact stylesheet
+source ranges, shorthand lists and the full set of DOM mutation events
+remain incomplete.
 
 ## Storage behavior
 

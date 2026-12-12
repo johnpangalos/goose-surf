@@ -629,6 +629,37 @@ T.cookies = async ({ page, context }) => {
   await page.reload();
   assert.equal(await page.textContent('#o'), '');
 };
+T.inspect = async ({page, context}) => {
+  await page.setContent('<!doctype html><section><div style="width:60px;height:40px;color:red!important">Hi</div></section>');
+  const client = await context.newCDPSession(page);
+  const dom = (name, args) => client.send('DOM.'+name, args);
+  try {
+    await dom('enable');
+    await client.send('CSS.enable');
+    const {root} = await dom('getDocument',{depth:1});
+    const html = root.children.find(n => n.nodeName === 'HTML');
+    const children = [];
+    client.on('DOM.setChildNodes', e => children.push(e));
+    await dom('requestChildNodes',{nodeId:html.nodeId});
+    assert.deepEqual(children.find(e=>e.parentId === html.nodeId).nodes.map(n=>n.nodeName), ['HEAD','BODY']);
+    const {nodeId} = await dom('querySelector', {nodeId:root.nodeId,selector:'div'});
+    assert.equal((await dom('pushNodeByPathToFrontend',{path:'1,HTML,1,BODY,0,SECTION,0,DIV'})).nodeId, nodeId);
+    const hit = await dom('getNodeForLocation', {x:13,y:14});
+    assert.equal(hit.nodeId, nodeId);
+    assert.equal(hit.frameId, (await client.send('Page.getFrameTree')).frameTree.frame.id);
+    assert.deepEqual((await dom('pushNodesByBackendIdsToFrontend',{backendNodeIds:[hit.backendNodeId,999999]})).nodeIds,[nodeId,0]);
+    const {inlineStyle} = await client.send('CSS.getInlineStylesForNode', {nodeId});
+    assert(inlineStyle.cssProperties.some(p => p.name === 'color' && p.important));
+    const computed = async () => Object.fromEntries((await client.send('CSS.getComputedStyleForNode',{nodeId})).computedStyle.map(p=>[p.name,p.value]));
+    const values = await computed();
+    assert.equal(values.width,'60px');
+    assert.equal(values.color,'rgb(255, 0, 0)');
+    await page.evaluate(() => {document.querySelector('div').style.width='75px';});
+    assert.equal((await computed()).width, '75px');
+    const {nodes} = await dom('getFlattenedDocument',{depth:-1});
+    assert.deepEqual(nodes.map(n=>n.nodeName),['html','HEAD','#text','DIV','SECTION','BODY','HTML','#document']);
+  } finally { await client.detach(); }
+};
 T.storage = async ({ page, context }) => {
   await page.goto(base + '/');
   await page.evaluate(() => { localStorage.setItem('k', 'v'); localStorage.other = 'x'; sessionStorage.s = '1'; });
