@@ -297,6 +297,50 @@ T.domArguments = async ({ page }) => {
     'div', 'undefined', 'undefined', null, 'new', ['old'], [['id', null, 'one']]
   ]);
 };
+T.webgl = async ({page}) => {
+  await page.setViewportSize({width:128,height:128});
+  await page.setContent('<style>body{margin:0}</style><canvas width=128 height=128></canvas>');
+  const actual = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl', {antialias:false,preserveDrawingBuffer:true});
+    const program = gl.createProgram();
+    const compile = (type,text) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader,text);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);
+    };
+    compile(gl.VERTEX_SHADER, 'attribute vec2 v; varying vec2 uv; uniform float scale; void main(){ uv=v*0.5+0.5; gl_Position=vec4(v*scale,0.0,1.0); }');
+    compile(gl.FRAGMENT_SHADER,'precision mediump float; varying vec2 uv; void main(){gl_FragColor=vec4(uv,0.25,1.0);}');
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const v = gl.getAttribLocation(program,'v');
+    gl.uniform1f(gl.getUniformLocation(program,'scale'),0.75);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    const coords = new Float32Array([-1,-1,1,-1,-1,1,1,1]);
+    gl.bufferData(gl.ARRAY_BUFFER,coords,gl.STATIC_DRAW);
+    coords.fill(0);
+    gl.enableVertexAttribArray(v);
+    gl.vertexAttribPointer(v,2,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array([0,1,2,2,1,3]),gl.STATIC_DRAW);
+    gl.clearColor(1,0,0,1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(40,88,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    const bad = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(bad,'void main(){ gl_Position = unknown; }');
+    gl.compileShader(bad);
+    return [gl.getError(),canvas.getContext('2d')===null,gl.getShaderParameter(bad,gl.COMPILE_STATUS),Array.from(pixel)];
+  });
+  assert.deepEqual(actual,[0,true,false,[65,193,64,255]]);
+  const pixels=colors(await page.screenshot(),128,128);
+  assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
+  assert.equal(pixels.readUIntBE(0,3),0xff0000);
+};
 T.boxShadows = async ({page}) => {
   await page.setViewportSize({width:200,height:200});
   // Chromium 159 coverage near both edges, the corner and the clipped interior.

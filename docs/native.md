@@ -133,6 +133,20 @@ uses the common options above. Plural ranges use default digit settings.
 Use the Node adapter for additional key formats, algorithms and Intl
 services such as display names.
 
+## Software WebGL
+
+A WebGL 1 canvas can draw triangles, triangle strips and triangle fans
+from vertex and index buffers. Goose clips in homogeneous coordinates,
+interpolates color with perspective correction and renders into the same
+bitmap used by screenshots, canvas export and pixel readback.
+
+The shader compiler accepts straight-line float and vector assignments,
+arithmetic, swizzles and uniforms. Fragment expressions must be affine in
+the varyings. Unsupported syntax fails compilation. Textures, depth
+testing, blending, multisampling, extensions and WebGL 2 are unavailable.
+The software context retains the drawing buffer and uses one sample per
+pixel, so antialiased edges can differ from Chromium.
+
 ## Screenshots and animation
 
 A seek changes an animation’s local time. Goose samples held effects again

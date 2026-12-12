@@ -241,7 +241,8 @@ const sizedCanvas = (c, w, h) => {
   c.w = w; c.h = h; c.clean = true;
   c.id = w > 0 && h > 0 && w <= 32767 && h <= 32767 && w * h <= ROOM ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined) : -1;
   if (c.el && c.id >= 0) $.showImage(c.el, c.id);
-  if (c.context) resetContext(c.context);
+  if (c.gl) K.resetGL(c);
+  else if (c.context) resetContext(c.context);
 };
 const canvasNumber = (el, k, d) => { const n = countIn($.attr(el, k)); return n === null || n < 0 ? d : n; };
 const canvasOf = el => el[CV] || hide(el, CV, { id: -1, w: canvasNumber(el, 'width', 300), h: canvasNumber(el, 'height', 150), clean: true, context: null, el });
@@ -249,8 +250,14 @@ K.canvasSized = el => { const c = el[CV]; if (c && c.context) sizedCanvas(c, can
 for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
 const contextOf = (owner, c, kind, options) => {
   kind = str(kind);
-  if (kind !== '2d') return null;
-  if (c.context) return c.context;
+  const gl = kind === 'webgl' || kind === 'experimental-webgl';
+  if (!gl && kind !== '2d') return null;
+  if (c.context) return !!c.gl === gl ? c.context : null;
+  if (gl) {
+    c.context = K.createGL(owner, c, options);
+    sizedCanvas(c, c.w, c.h);
+    return c.context;
+  }
   const x = Object.create((owner instanceof OffscreenCanvas ? OffscreenCanvasRenderingContext2D : CanvasRenderingContext2D).prototype);
   hide(x, CV, { canvas: c, owner, s: null, stack: [], opts: { alpha: !(options && options.alpha === false), desynchronized: !!(options && options.desynchronized), willReadFrequently: !!(options && options.willReadFrequently), colorSpace: (options && options.colorSpace) || 'srgb' } });
   hide(x, PEN, new Pen());

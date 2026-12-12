@@ -706,11 +706,58 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
     return l;
 }
 // ---------------------------------------------------------------- natives
+// WebGL window coordinates start at the lower left. Each clipped vertex
+// supplies x, y, reciprocal w and RGBA. Interpolate colors in perspective.
+fn cv_triangles(es: Es&, img: i64, data: Val) {
+    if img < 0 || img >= es.imgs.len { return; }
+    let m = es.imgs[img];
+    es.cv_num.clear();
+    let f, n = cv_read(es, data);
+    if n == 4 {
+        let r = clamp8(es.cv_num[f] * 255.0); let g = clamp8(es.cv_num[f + 1] * 255.0);
+        let b = clamp8(es.cv_num[f + 2] * 255.0); let a = clamp8(es.cv_num[f + 3] * 255.0);
+        for i in m.w * m.h { put_px(es, m.at + 4 * i, r, g, b, a); }
+        return;
+    }
+    for i in n / 21 {
+        let p = f + i * 21;
+        let ax = es.cv_num[p]; let ay = es.cv_num[p + 1];
+        let bx = es.cv_num[p + 7]; let by = es.cv_num[p + 8];
+        let cx = es.cv_num[p + 14]; let cy = es.cv_num[p + 15];
+        let area = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if area == 0.0 { continue; }
+        let x0 = max(0, floor(min(ax, min(bx, cx))) as! i64);
+        let x1 = min(m.w, ceil(max(ax, max(bx, cx))) as! i64);
+        let y0 = max(0, floor(min(ay, min(by, cy))) as! i64);
+        let y1 = min(m.h, ceil(max(ay, max(by, cy))) as! i64);
+        let ia = es.cv_num[p + 2]; let ib = es.cv_num[p + 9]; let ic = es.cv_num[p + 16];
+        if x1 <= x0 || y1 <= y0 { continue; }
+        for y in y0..y1 {
+            let py = (y as f64) + 0.5 - cy;
+            for x in x0..x1 {
+                let px = (x as f64) + 0.5 - cx;
+                let u = ((by - cy) * px + (cx - bx) * py) / area;
+                let v = ((cy - ay) * px + (ax - cx) * py) / area;
+                let w = 1.0 - u - v;
+                if u < -0.000000001 || v < -0.000000001 || w < -0.000000001 { continue; }
+                let a = u * ia; let b = v * ib; let c = w * ic;
+                let k = 255.0 / (a + b + c);
+                let at = m.at + ((m.h - 1 - y) * m.w + x) * 4;
+                for ch in 4 {
+                    let j = p + 3 + ch;
+                    es.ipix[at + ch] = clamp8((es.cv_num[j] * a + es.cv_num[j + 7] * b + es.cv_num[j + 14] * c) * k) as! u8;
+                }
+            }
+        }
+    }
+}
+
 fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     let a3 = arg(es, ab, argc, 3);
+    if id == 1589 { cv_triangles(es, a0.n as! i64, a1); return v_undef(), true; }
     if id == 1530 { // bitmap(width, height, bitmap to write over): its number
         var reuse: i64 = -1;
         if a2.k == VK_NUM { reuse = a2.n as! i64; }
