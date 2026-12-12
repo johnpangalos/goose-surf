@@ -1495,6 +1495,65 @@ T.userControl = async ({page,context}) => {
   assert.equal(await page.frames()[1].locator('input').inputValue(), 'nested');
 };
 
+T.paintDamage = async ({page,context}) => {
+  if (real) return;
+  await page.setContent(`<!doctype html><style>.on { background:red }div {width:140px;height:24px}</style>
+    <div id=first class=on>before</div><div id=second><span>inside</span></div><div id=still>still</div>
+    <canvas width=8 height=8></canvas>`);
+  const c = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+  const {root} = await c.send('DOM.getDocument', {depth:0});
+  const id = async selector => (await c.send('DOM.querySelector', {nodeId:root.nodeId,selector})).nodeId;
+  const [first,second,still,canvas] = await Promise.all(['#first','#second','#still','canvas'].map(id));
+  const mark = () => c.send('Kitesurf.markPaintDamage',{targetId});
+  const read = excludeNodeId => c.send('Kitesurf.getPaintDamageSince',{targetId,excludeNodeId});
+  const capture = () => c.send('Page.captureScreenshot');
+  await capture();
+  assert.deepEqual(await mark(),{});
+  await page.evaluate(() => {
+    document.querySelector('#first').classList.remove('on');
+    document.querySelector('#second').classList.add('on');
+  });
+  const image = await capture();
+  const report = await read();
+  assert.equal(report.overflow,false);
+  assert.ok(report.nodeIds.includes(first) && report.nodeIds.includes(second) && !report.nodeIds.includes(still),JSON.stringify(report));
+  assert.deepEqual(await read(),{nodeIds:[],overflow:false});
+  assert.equal((await capture()).data,image.data);
+  await mark();
+  await page.evaluate(() => {
+    document.querySelector('#first').classList.add('on');
+    document.querySelector('#second span').style.color='green';
+    document.querySelector('#second').classList.remove('on');
+  });
+  assert.equal((await read(0)).error,'bad nodeId');
+  assert.deepEqual(await read(second),{nodeIds:[first],overflow:false});
+  await page.evaluate(() => {document.querySelector('#first').textContent='after';});
+  await capture();
+  await page.evaluate(() => {document.querySelector('#first').textContent='before';});
+  assert.ok((await read()).nodeIds.includes(first));
+  await page.evaluate(() => {document.querySelector('canvas').getContext('2d').fillRect(1,1,3,3);});
+  assert.ok((await read()).nodeIds.includes(canvas));
+  await page.setContent('<iframe srcdoc="<div>child</div>"></iframe>');
+  const {frameTree} = await c.send('Page.getFrameTree');
+  const {executionContextId} = await c.send('Page.createIsolatedWorld',
+    {frameId:frameTree.childFrames[0].frame.id,worldName:'paint-test'});
+  const {result:{objectId}} = await c.send('Runtime.evaluate',
+    {contextId:executionContextId, expression:"document.querySelector('div')"});
+  const {nodeId} = await c.send('DOM.requestNode', {objectId});
+  await mark();
+  await page.frames()[1].evaluate(() => {document.querySelector('div').style.color='teal';});
+  assert.ok((await read()).nodeIds.includes(nodeId));
+  await page.setContent('<main></main>');
+  await mark();
+  await page.evaluate(() => {document.querySelector('main').innerHTML='<div>x</div>'.repeat(270);});
+  const many = await read();
+  assert.equal(many.nodeIds.length,256);
+  assert.equal(many.overflow,true);
+  assert.deepEqual(await read(),{nodeIds:[],overflow:false});
+  await c.detach();
+};
+
 T.layoutMode = async ({page,context}) => {
   if (real) return;
   const c = await context.newCDPSession(page);

@@ -2568,7 +2568,7 @@ fn paint_caret(es: Es&, caret: Val) {
     fill_rect(es, x, y, x + max(1.0, es.p_s), y + h, color, 1.0);
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
-    layout_update(es);
+    damage_resolve(es);
     let fmt = param_str(es, p, "format");
     let jpeg = fmt >= 0 && str_eq_ascii(es, fmt, "jpeg");
     let webp = fmt >= 0 && str_eq_ascii(es, fmt, "webp");

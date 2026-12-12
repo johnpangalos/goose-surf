@@ -15,6 +15,7 @@ import ks_letters;
 import ks_fallback;
 import ks_fieldset;
 import ks_approx;
+import ks_damage;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -44,18 +45,23 @@ fn layout_ensure(es: Es&, size_only: bool) {
         if es.placement_pending && !size_only { layout_place(es); }
         return;
     }
-    if es.realms[es.shown].layout_off { rough_layout(es); return; }
-    layout_pass(es, size_only);
-    if !es.cq_used { return; }
-    // containers' sizes bear on styles, and those on sizes
-    for _k in 8 {
-        if !cq_measure(es) { break; }
-        es.style_ver = -1;
-        es.cq_again = true;
-        style_update(es);
-        es.cq_again = false;
-        layout_pass(es, false);
+    let watching = es.realms[es.shown].damage_mark > 0;
+    if es.realms[es.shown].layout_off { rough_layout(es); }
+    else {
+        layout_pass(es, size_only && !watching);
+        // Containers' sizes bear on styles, and those on sizes.
+        if es.cq_used {
+            for _k in 8 {
+                if !cq_measure(es) { break; }
+                es.style_ver = -1;
+                es.cq_again = true;
+                style_update(es);
+                es.cq_again = false;
+                layout_pass(es, false);
+            }
+        }
     }
+    if watching { damage_sample(es, false); }
 }
 // Retain the box tree for a single change of block dimensions. Inherited
 // values, generated content and all box-building decisions must be unchanged.

@@ -261,11 +261,15 @@ export class Browser {
 
   async #pageCommand(method, p) {
     const control = method === 'Kitesurf.setControlValue';
-    const failure = error => control ? {changed:false, error} : {error};
+    const damage = method === 'Kitesurf.getPaintDamageSince';
+    const failure = error => control ? {changed:false, error} : damage ? {nodeIds:[], overflow:false, error} : {error};
+    if (damage && p.excludeNodeId !== undefined && (!Number.isInteger(p.excludeNodeId) || p.excludeNodeId <= 0))
+      return failure('bad nodeId');
     if (control && (!Number.isInteger(p.nodeId) || p.nodeId <= 0)) return failure('bad nodeId');
     const page = typeof p.targetId === 'string' ? this.#pages.get(p.targetId) : this.#pages.values().next().value;
     if (!page) return failure('target not found');
     try {
+      if (damage || method === 'Kitesurf.markPaintDamage') return await page.paintDamage(method, damage ? p.excludeNodeId : undefined);
       if (control) return await page.setControlValue(p.nodeId, p.value);
       return await page.main.hook('pageState');
     } catch (e) { return failure(e.message); }
@@ -313,6 +317,7 @@ export class Browser {
       case 'Kitesurf.getSessionInfo':
         return {sessionId:this.#connectionId, entrypoint:'cdp', connectionMode:'browser',
           environment:'local', buildVersion:'@kitesurf-goose', colo:'local'};
+      case 'Kitesurf.getPaintDamageSince': case 'Kitesurf.markPaintDamage':
       case 'Kitesurf.getPageState': case 'Kitesurf.setControlValue': return this.#pageCommand(method, p);
       case 'Kitesurf.getFontFaces': case 'Kitesurf.getSceneStats': case 'Kitesurf.getNavigatePhases':
       case 'Kitesurf.getMemprofDump': case 'Kitesurf.resetMemprof': return this.#diagnostics(method, p);

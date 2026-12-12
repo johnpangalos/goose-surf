@@ -247,6 +247,15 @@ export class Page {
     }
     return p.frameId !== undefined ? this.#frameById(p.frameId) : this.main;
   }
+  async paintDamage(method, excludeNodeId) {
+    const omit = excludeNodeId === undefined ? null : this.#frameOf({nodeId:excludeNodeId});
+    const frames = [...this.main.tree()].filter(f => f.engine && f.base);
+    const reports = await Promise.all(frames.map(f => this.#call(f, method, f === omit ? {nodeId:excludeNodeId} : {})));
+    if (method === 'Kitesurf.markPaintDamage') return {};
+    const ids = reports.flatMap(r => r.nodeIds);
+    return {nodeIds:ids.slice(0,256), overflow:ids.length>256 || reports.some(r => r.overflow)};
+  }
+
   setControlValue(nodeId, value) {
     let frame;
     try { frame = this.#frameOf({nodeId}); }
@@ -258,7 +267,7 @@ export class Page {
     const at = frame.number * NODE_STEP;
     if (at) for (const k of ['nodeId', 'backendNodeId']) if (p[k] >= NODE_STEP) p = { ...p, [k]: p[k] % NODE_STEP };
     const result = await frame.call(method, p);
-    if (at && method.startsWith('DOM.')) this.#shiftNodes(result, at);
+    if (at && (method.startsWith('DOM.') || method === 'Kitesurf.getPaintDamageSince')) this.#shiftNodes(result, at);
     return result;
   }
   #shiftNodes(value, at) {

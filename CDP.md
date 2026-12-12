@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 149 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 151 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 37 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 35 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
-| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, resetMemprof, setControlValue, setLayoutMode | — | disposeRenderer, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, markPaintDamage, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode | — | disposeRenderer, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -248,6 +248,22 @@ dimensions, transforms and complex layout. Hit testing uses the same
 estimates. Switch back to `{mode:"full"}` before using exact geometry,
 screenshots, screencasts or PDF output. Changing modes takes effect
 without reloading the document.
+
+## Tracking paint changes
+
+Call `Kitesurf.markPaintDamage` before an interaction and
+`Kitesurf.getPaintDamageSince` afterward. Both take an optional
+`targetId` and default to the first tab. Each read starts a new interval
+and returns up to 256 element IDs in `nodeIds`. Check `overflow` before
+assuming that list is complete. Pass `excludeNodeId` to omit a control,
+its descendants and its ancestors in the same document.
+
+Tracking starts on the first mark or read for each document. The
+diagnostic compares fingerprints of geometry, computed styles, text,
+form state and image pixels. It samples completed layouts, captures
+and reads. Changes reversed between samples can go unseen. A reported
+element may be covered by another element. Use the screenshot for
+pixel comparisons. The diagnostic runs independently of paint reuse.
 
 ## Local page commands
 

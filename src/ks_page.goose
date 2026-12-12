@@ -1194,6 +1194,16 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         return;
     }
     if str_eq_ascii(es, m, "Page.printToPDF") { cdp_pdf(es, id, p); return; }
+    if str_eq_ascii(es, m, "Kitesurf.markPaintDamage") {
+        damage_mark(es);
+        reply_empty(es, id);
+        return;
+    }
+    if str_eq_ascii(es, m, "Kitesurf.getPaintDamageSince") {
+        let skip = node_param(es, p);
+        damage_read(es, id, skip);
+        return;
+    }
     if str_eq_ascii(es, m, "Kitesurf.getSceneStats") { scene_stats(es, id); return; }
     if str_eq_ascii(es, m, "Kitesurf.setControlValue") {
         let n = node_param(es, p);

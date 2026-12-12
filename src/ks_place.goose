@@ -1318,6 +1318,9 @@ fn node_has_box(es: Es&, n: i64) -> bool {
 // Push the client rects of n (x, y, w, h in viewport coordinates).
 fn node_rects(es: Es&, n: i64) {
     layout_update(es);
+    placed_rects(es, n);
+}
+fn placed_rects(es: Es&, n: i64) {
     if n < 0 { return; }
     if es.realms[es.shown].layout_off {
         if n >= es.rough_rects.len { return; }
@@ -1374,8 +1377,12 @@ fn node_rects(es: Es&, n: i64) {
     rects_out(es, b, mark);
 }
 fn node_rect(es: Es&, n: i64) -> Rect {
+    layout_update(es);
+    return placed_rect(es, n);
+}
+fn placed_rect(es: Es&, n: i64) -> Rect {
     let mark = es.rect_out.len;
-    node_rects(es, n);
+    placed_rects(es, n);
     var r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     var i = mark;
     while i + 3 < es.rect_out.len {

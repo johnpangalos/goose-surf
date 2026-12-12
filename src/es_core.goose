@@ -293,7 +293,9 @@ struct Hs {
 struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
 // One document of a process, with its own global object.
+struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 struct Realm {
+    damage_mark: i64 = 0,
     layout_off: bool = false,
     retired: bool = false, // frame removed, slot cannot navigate again
     marked: bool = false,  // reachable in this collection
@@ -878,6 +880,7 @@ root struct Es {
     // the lines left before a box is cut short, and the last of those
     clamp: i64 = -1, clamp_box: i64 = -1, clamp_over: bool = false, clamp_f0: i64 = 0, clamp_f1: i64 = 0, clamp_x: f64 = 0.0, clamp_y: f64 = 0.0,
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
+    damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
     boxes: LBox[>..] = [],
     frags: Frag[>..] = [],

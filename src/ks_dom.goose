@@ -56,6 +56,7 @@ fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
     if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT || kind == NK_DOCUMENT || kind == NK_DOCTYPE) {
         let n = es.free_node;
         es.free_node = es.nodes[n].next;
+        if n < es.damage_samples.len { es.damage_samples[n] = PaintSample {}; }
         es.nodes[n] = DNode { kind: kind, name: name };
         return n;
     }
