@@ -815,13 +815,16 @@ per batch. The table shows whole-browser PSS in MiB with normal collection.
 | --- | ---: | ---: | ---: | ---: |
 | Goose Surf `a812f4e` | 85.35 | 104.38 | 118.95 | 138.30 |
 | Goose Surf `e3a15f9` | 83.81 | 84.50 | 85.37 | 86.25 |
+| Goose Surf `decb833` | 82.77 | 83.27 | 85.28 | 85.50 |
 | Chrome for Testing 159 | 193.51 | 244.09 | 272.96 | 274.25 |
 
 Page realms now share native method handles and precompiled constructor
 code. Each document keeps its own JavaScript objects and prototypes.
-The collector also releases unused promise callbacks. In separate runs
-with explicit collection, estimated live heap growth between removals
-36 and 360 fell from 21,407,984 to 472,864 bytes, a **97.8% reduction**.
+The collector releases unused promise callbacks and reuses slots for
+documents once all live references are gone. Repeated startup scripts
+can also share bytecode. In separate runs with explicit collection,
+estimated live heap growth between removals 36 and 360 fell from
+21,407,984 to 472,864 and then to 30,960 bytes, a **99.9% reduction**.
 The [samples](docs/long-session.json) cover one run per configuration.
 See the [image](docs/benchmarks.md#resource-lifetimes) and
 [iframe](docs/benchmarks.md#removing-same-origin-frames) benchmarks.
@@ -842,10 +845,9 @@ See the [image](docs/benchmarks.md#resource-lifetimes) and
    An independent isolation review remains open.
 2. **Long-running pages.** The [image test](#long-sessions) added
    11 KiB between images 1,040 and 4,160. Removing 600 frames now leaves
-   86.25 MiB in use. The heap still grows by about 1.4 KiB per frame
-   after warmup. Identifying live owners can reduce that growth. Sharing
-   immutable prelude data across globals could also reduce peak memory,
-   with more work to preserve references to detached documents.
+   85.50 MiB in use. The estimated heap grew by about 96 bytes per
+   removal after warmup. Longer runs with distinct pages can determine
+   whether any pools still grow in proportion to page activity.
 3. **Rendering and timing.** Mixed corners remain slower. A focused timing
    trace of mask generation, blending and PNG encoding would cost less
    than another cache experiment and could isolate the remaining delay.

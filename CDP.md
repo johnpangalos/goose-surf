@@ -132,6 +132,8 @@ the host and painting. Use process tree PSS for physical memory.
 
 `Kitesurf.getMemoryStats` reports the same sizes plus DOM node counts,
 text and pixel bytes, collections and peak logical bytes.
+`liveRealms` counts live page realms. `realmSlots` includes reusable
+slots in the same engine.
 `imageSlots` and `cssImageSlots` count allocated records, including
 reusable slots. `activeImages` counts decoded images and canvases,
 while `activeCSSImages` counts CSS image requests still tracked.
