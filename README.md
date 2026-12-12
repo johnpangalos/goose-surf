@@ -72,12 +72,16 @@ directory. This is not a verified boundary for untrusted pages.
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter
 in `src/native/host.c` uses GLib, libsoup and json-c for sockets, HTTP,
 file operations and the engine factory. It only connects to loopback
-fixtures. Responses are buffered, with limited character decoding.
+fixtures. The native adapter delivers headers before reading the body and
+pulls up to 64 KiB at a time. Fetch and XHR can consume chunks as they
+arrive. The network module retains completed bodies for CDP inspection
+and limits each response to 64 MiB. HTTP content decoding uses libsoup,
+including Brotli on builds with that decoder. Character decoding is limited.
 Both hosts use the page engine’s Goose codec for gzip, deflate and
 deflate-raw in CompressionStream and DecompressionStream. Compression
 buffers the input until close. Decompression reprocesses the accumulated
 input on each write, which can be expensive for many small chunks.
-Use the original host for Brotli, HTTP streaming, cryptography,
+Use the original host for cryptography,
 internationalization and system font services.
 
 The page and host collectors run between top-level messages. They trace

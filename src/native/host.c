@@ -230,7 +230,8 @@ typedef struct {
     SoupMessage *msg;
     GCancellable *cancel;
     GInputStream *stream;
-    GByteArray *body;
+    gsize received;
+    gboolean busy;
 } Request;
 static GHashTable *requests;
 static void header(const char *k, const char *v, gpointer list) {
@@ -241,44 +242,44 @@ static void header(const char *k, const char *v, gpointer list) {
     json_object_array_add(pair, json_object_new_string(value));
     json_object_array_add(list, pair);
 }
+// A request is either awaiting one GIO callback or waiting for the host
+// to pull the next chunk. The host never queues a second read.
 static void finish_request(Request *r, gboolean ok) {
-    if (ok) {
-        json_object *response = json_object_new_object();
-        json_object *headers = json_object_new_array();
-        soup_message_headers_foreach(soup_message_get_response_headers(r->msg), header, headers);
-        json_object_object_add(response, "headers", headers);
-        json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
-        const char *reason = soup_message_get_reason_phrase(r->msg);
-        json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
-        g_autofree char *body = g_base64_encode(r->body->data, r->body->len);
-        json_object_object_add(response, "bytes", json_object_new_string(body));
-        const char *text = json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN);
-        post(6, r->id, g_bytes_new(text, strlen(text)));
-        json_object_put(response);
-    } else post(7, r->id, NULL);
+    post(ok ? 14 : 7, r->id, NULL);
     g_hash_table_remove(requests, KEY(r->id));
     g_clear_object(&r->msg);
     g_clear_object(&r->stream);
     g_object_unref(r->cancel);
-    g_byte_array_unref(r->body);
     g_free(r);
 }
 static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
     Request *r = data;
     g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(r->stream, result, NULL);
-    if (!bytes) { finish_request(r, FALSE); return; }
+    if (!bytes || g_cancellable_is_cancelled(r->cancel)) { finish_request(r, FALSE); return; }
     gsize n;
     const guint8 *chunk = g_bytes_get_data(bytes, &n);
     if (!n) { finish_request(r, TRUE); return; }
-    if (r->body->len + n > 64 * 1024 * 1024) { finish_request(r, FALSE); return; }
-    g_byte_array_append(r->body, chunk, n);
-    g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
+    r->received += n;
+    if (r->received > 64 * 1024 * 1024) { finish_request(r, FALSE); return; }
+    r->busy = FALSE;
+    char *encoded = g_base64_encode(chunk, n);
+    post(14, r->id, g_bytes_new_take(encoded, strlen(encoded)));
 }
 static void response(GObject *session, GAsyncResult *result, gpointer data) {
     Request *r = data;
     r->stream = soup_session_send_finish(http, result, NULL);
-    if (!r->stream) { finish_request(r, FALSE); return; }
-    g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
+    if (!r->stream || g_cancellable_is_cancelled(r->cancel)) { finish_request(r, FALSE); return; }
+    r->busy = FALSE;
+    json_object *response = json_object_new_object();
+    json_object *headers = json_object_new_array();
+    soup_message_headers_foreach(soup_message_get_response_headers(r->msg), header, headers);
+    json_object_object_add(response, "headers", headers);
+    json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
+    const char *reason = soup_message_get_reason_phrase(r->msg);
+    json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
+    const char *text = json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN);
+    post(6, r->id, g_bytes_new(text, strlen(text)));
+    json_object_put(response);
 }
 static gboolean local_target(GUri *uri, const char *plain, const char *secure) {
     const char *host = g_uri_get_host(uri);
@@ -320,7 +321,7 @@ static int request(Slice data) {
     r->id = ++serial;
     r->msg = msg;
     r->cancel = g_cancellable_new();
-    r->body = g_byte_array_new();
+    r->busy = TRUE;
     if (!requests) requests = g_hash_table_new(NULL, NULL);
     g_hash_table_insert(requests, KEY(r->id), r);
     soup_session_send_async(http, msg, 0, r->cancel, response, r);
@@ -499,9 +500,18 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         return touch ? atoi(touch) : 0;
     }
     if (op == 8) return request(data);
-    if (op == 9 && requests) {
-        Request *r = g_hash_table_lookup(requests, KEY(id));
-        if (r) g_cancellable_cancel(r->cancel);
+    if (op == 9 || op == 22) {
+        Request *r = requests ? g_hash_table_lookup(requests, KEY(id)) : NULL;
+        if (!r) return -1;
+        if (op == 9) {
+            g_cancellable_cancel(r->cancel);
+            if (!r->busy) finish_request(r, FALSE);
+        } else {
+            if (r->busy || !r->stream) return -1;
+            r->busy = TRUE;
+            g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
+        }
+        return 0;
     }
     if (op == 10 || op == 11) {
         g_autofree char *path = op == 10 ? g_build_filename(assets, "editing.js", NULL) : g_strndup(data.data, data.len);

@@ -29,7 +29,7 @@ globalThis.dispatch = (kind, id, text) => {
     case 4: engines.get(id)?.data(text); break;
     case 8: engines.get(id)?.data({id:Number(text), result:new ImageReply(id)}); break;
     case 5: engines.get(id)?.exit(); engines.delete(id); break;
-    case 6: case 7: fetched(id, text); break;
+    case 6: case 7: case 14: fetched(kind, id, text); break;
     case 9: case 10: case 11: case 12: case 13: channels.get(id)?.dispatch(kind, text); break;
   }
 };

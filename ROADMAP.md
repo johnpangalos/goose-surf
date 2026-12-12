@@ -14,7 +14,8 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 40 local Playwright cases pass on the native host, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 42 local Playwright cases pass on the native host, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | CDP coverage | Of 197 pinned commands, 88 have handlers, 28 are acknowledged without the requested behavior and 81 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 26 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
@@ -131,8 +132,8 @@ and size changes, plus a memory budget. Neither idea has a measured speedup.
    clipping. Reuse must justify the extra resident memory.
 4. **Broader compatibility.** Track Playwright, Puppeteer and WPT results
    by pinned revision and host. The native adapter still lacks services
-   available through the Node adapter, including HTTP streaming, Brotli,
-   cryptography, internationalization and system font services. The target
+   available through the Node adapter, including cryptography,
+   internationalization and system font services. The target
    of tenfold improvements in size, memory and speed needs comparable
    measurements against both Chromium and upstream Kitesurf.
 

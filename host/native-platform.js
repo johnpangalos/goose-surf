@@ -98,15 +98,27 @@ function fetch(url, {method, headers, signal, body}) {
     requests.set(id, {resolve, reject});
   });
 }
-function fetched(id, text) {
-  const {resolve, reject} = requests.get(id);
+function fetched(kind, id, text) {
+  const pending = requests.get(id);
+  if (!pending) return; // cancellation between reads
+  const {resolve, reject} = pending;
   requests.delete(id);
-  if (!text) return reject(Object.assign(new Error('HTTP request failed'), {code:'ECONNREFUSED'}));
-  const {headers, bytes, status, statusText} = JSON.parse(text);
+  if (kind === 7) return reject(Object.assign(new Error('HTTP request failed'), {code:'ECONNREFUSED'}));
+  if (kind === 14) return resolve(text ? {done:false, value:Buffer.from(text, 'base64')} : {done:true});
+  const {headers, status, statusText} = JSON.parse(text);
   headers.get = k => headers.find(([key]) => key === k)?.[1];
   headers.getSetCookie = () => headers.filter(([k]) => k === 'set-cookie').map(([,v]) => v);
-  const body = [Buffer.from(bytes, 'base64')];
-  body.cancel = () => {};
+  const body = {
+    [Symbol.asyncIterator]() { return this; },
+    next() {
+      return new Promise((resolve, reject) => {
+        if (bridge(22, id) < 0) return reject(new Error('HTTP stream closed'));
+        requests.set(id, {resolve, reject});
+      });
+    },
+    cancel() { bridge(9, id); },
+    async return() { this.cancel(); return {done:true}; },
+  };
   resolve({status, statusText, headers, body, ok:status >= 200 && status < 300});
 }
 

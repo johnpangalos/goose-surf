@@ -2,7 +2,7 @@
 // Chromium's behaviour: run with --chromium to confirm the checks themselves.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
-import { gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
@@ -57,10 +57,24 @@ const MODULES = {
   '/mod/bad.js': `throw new Error('bad module')`,
   '/mod/fn.js': `export default function () {} export async function f() {}`,
 };
+let streamResponse;
 const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/brotli') return send('text/plain', brotliCompressSync('Brotli ✓'), 200, { 'content-encoding': 'br' });
+  if (pathname === '/pieces') {
+    streamResponse = r;
+    r.writeHead(200, { 'content-type': 'application/octet-stream' });
+    r.write(Buffer.from([0, 128, 255]));
+    const timer = setTimeout(() => r.end('timeout'), 3500);
+    r.on('close', () => { clearTimeout(timer); if (streamResponse === r) streamResponse = null; });
+    return;
+  }
+  if (pathname === '/finish') {
+    streamResponse?.end(Buffer.from([1, 2, 3]));
+    return send('text/plain', 'ok');
+  }
   if (pathname === '/api') return send('application/json', JSON.stringify({ a: q.headers['x-a'] ?? null, m: q.method, extra: q.headers['x-extra'] ?? null }));
   if (pathname === '/echo') return send('text/html', `<title>Echo</title><pre id=o>${q.method} ${q.headers['content-type'] ?? ''}\n${body}</pre>`);
   if (pathname === '/cookie') return send('text/html', `<title>Cookie</title><pre id=o>${q.headers.cookie ?? ''}</pre>`, 200, { 'set-cookie': ['sid=abc; HttpOnly; Path=/', 'theme=dark; Path=/'] });
@@ -506,6 +520,34 @@ T.websocket = async ({ page }) => {
     ws.onmessage = e => { resolve(e.data); ws.close(); };
   }));
   assert.equal(reply, 'hello 世界!');
+};
+T.httpStream = async ({ page }) => {
+  await page.goto(base);
+  // The server can finish only once the page has received the first bytes.
+  const bytes = await page.evaluate(async () => {
+    const reader = (await fetch('/pieces')).body.getReader();
+    const out = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return out;
+      out.push(...value);
+      if (out.length === 3) await fetch('/finish');
+    }
+  });
+  assert.deepEqual(bytes, [0, 128, 255, 1, 2, 3]);
+  // Cancel while the server is waiting for the second request.
+  await page.evaluate(async () => {
+    const reader = (await fetch('/pieces')).body.getReader();
+    await reader.read();
+    await reader.cancel();
+  });
+  const deadline = Date.now() + 2000;
+  while (streamResponse && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(!streamResponse, 'cancel should close the unfinished HTTP response');
+};
+T.brotli = async ({ page }) => {
+  await page.goto(base);
+  assert.equal(await page.evaluate(async () => (await fetch('/brotli')).text()), 'Brotli ✓');
 };
 T.network = async ({ page }) => {
   const reqs = [];
