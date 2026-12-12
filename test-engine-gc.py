@@ -617,3 +617,49 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         assert max(labels[1:]) - min(labels[1:]) < 8 * 1024, 'short labels kept growing'
     page.stdin.close()
     assert page.wait(timeout=10) == 0
+
+# Complete batches of promise combinators without losing callbacks or saved
+# values suspended on a different promise. Check both finally outcomes.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+    exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
+      const barrier = new Promise(resolve => window.resume = resolve);
+      window.pending = Promise.all([
+        Promise.all([{answer:40}, barrier]).then(([o,d]) => o.answer+d),
+        Promise.allSettled([barrier, Promise.reject('c')]).then(([a,b]) => [a.value,b.reason]),
+        Promise.any([Promise.reject('z'), barrier]),
+        Promise.resolve({label:'saved'}).finally(() => barrier).then(o => o.label),
+        Promise.reject('r').finally(() => barrier).catch(x => x),
+        barrier.finally(() => window.done = true).then(() => window.done)
+      ]);
+      window.churn = async () => {
+        let n = 0;
+        for (let i=0; i<120; i++) {
+          const a = await Promise.all([i,1,2,3]).finally(() => 1);
+          const b = await Promise.allSettled([i,4]);
+          const v = await Promise.any([a[0], b[1].value]);
+          const {proxy,revoke} = Proxy.revocable({x:1},{});
+          n += v + proxy.x;
+          revoke();
+        }
+        return n;
+      };
+      void 0
+    """})
+    callbacks = []
+    for i in range(32):
+        result = exchange(page, t='cdp', id=i+2, method='Runtime.evaluate',
+                          params={'expression':'churn()', 'returnByValue':True, 'awaitPromise':True})
+        assert result['value'] == 7260, result
+        if i % 4 == 3:
+            callbacks.append(rss_kib(page))
+    result = exchange(page, t='cdp', id=34, method='Runtime.evaluate',
+                      params={'expression':'resume(2); pending', 'returnByValue':True, 'awaitPromise':True})
+    assert result['value'] == [42, [2,'c'], 2, 'saved', 'r', True], result
+    print('3,840 sets of promise combinators and revocable proxies, RSS (KiB)', callbacks)
+    if len(sys.argv) == 1:
+        assert max(callbacks[1:]) - min(callbacks[1:]) < 8 * 1024, 'completed callbacks kept growing'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0

@@ -237,6 +237,18 @@ fn gc_suspended(es: Es&, id: i64) {
 fn gc_reply(o: const Obj&) -> bool {
     return o.cls == OC_NATIVE && (o.a == 1497 || o.a == 1498);
 }
+// These callbacks are ordinary JS references. The only possible
+// owners are a reaction, a queued job or a value still reachable from JS.
+fn gc_callback(o: const Obj&) -> bool {
+    if o.cls != OC_NATIVE { return false; }
+    match o.a {
+        NATIVE_RESOLVE_FN, NATIVE_REJECT_FN => { return true; },
+        922, 923, 924 => { return true; }, // finally
+        926, 927, 928, 929 => { return true; }, // all, allSettled, any
+        1152 => { return true; }, // Proxy.revocable
+        _ => { return false; },
+    }
+}
 fn gc_roots(es: Es&) {
     // Conservatively retain the builtins, native wrappers and specialized
     // records. Side tables can own these independently of JS reachability.
@@ -248,9 +260,9 @@ fn gc_roots(es: Es&) {
         // elements. A permanent root here would retain each frame's globals.
         // The resolver and its promise form an ordinary reachable graph.
         // Regexp programs cache the interned pattern, not the wrapper.
-        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR || gc_reply(es.objs[i]) || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
-            (cls == OC_NATIVE &&
-             (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN || es.objs[i].a == 718))) { continue; }
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR ||
+            cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
+            gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && es.objs[i].a == 718)) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
@@ -512,6 +524,16 @@ fn gc_drain(es: Es&) {
         }
         else if o.cls == OC_GENERATOR { gc_suspended(es, o.a); }
         else if gc_reply(o) { es.gc_await[o.b] = 0; }
+        else if gc_callback(o) {
+            // pv above contains the value/thrower or the paired callback.
+            // Element indexes and already-called flags are not object IDs.
+            match o.a {
+                NATIVE_RESOLVE_FN, NATIVE_REJECT_FN => { gc_mark(es, o.b); gc_mark(es, o.d); },
+                922, 924, 1152 => { gc_mark(es, o.b); },
+                926, 927, 928, 929 => { gc_mark(es, o.c); },
+                _ => {},
+            }
+        }
         else if o.cls == OC_NATIVE && o.a == 718 {
             if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
         }
