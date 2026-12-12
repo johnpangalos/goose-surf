@@ -242,11 +242,15 @@ fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     let hit = es.css_imgs.get(key);
     if hit {
         es.cssi[hit].used = true;
-        if es.cssi[hit].how == 4 { es.cssi[hit].how = 0; }
         return hit;
     }
-    let i = es.cssi.len;
-    es.cssi.push(CssImg { url: id, doc: es.doc });
+    var i = es.cssi.len;
+    let item = CssImg { url: id, doc: es.doc };
+    if es.css_free.len > 0 {
+        i = es.css_free[es.css_free.len - 1];
+        es.css_free.pop();
+        es.cssi[i] = item;
+    } else { es.cssi.push(item); }
     es.css_imgs.insert(key, i);
     return i;
 }

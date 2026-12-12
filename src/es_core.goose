@@ -490,7 +490,7 @@ struct Col { ok: bool, sp: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, al
 struct Chan { on: bool, k: i64, a: f64, b: f64, c: f64, al: f64 }
 // A colour of a mix, and its share.
 struct ColShare { c: Col, w: f64 }
-// An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken;
+// An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken, 4 free;
 // either pixels or the root of an SVG.
 struct RasterLayer { node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64 }
 struct FillMask { key: f64[23], at: i64, inner: i64[4] }
@@ -705,6 +705,7 @@ root struct Es {
     wall_ms: f64 = 1767225600000.0,
     // page
     out: u8[>..] = [],          // pending output lines
+    wire_text: u16[>..] = [], // transient input for the command parser
     inq: u8[>..] = [],          // input lines that arrived during a dialog
     handles: Val[>..] = [],     // remote objects
     handle_group: i64[>..] = [],
@@ -924,6 +925,7 @@ root struct Es {
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     any_blend: bool = false,
     css_decode_bytes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    css_free: i64[>..] = [],
     cssi: CssImg[>..] = [], css_imgs: dictionary<i64, i64> = dictionary<i64, i64> {}, css_img_seen: dictionary<i64, i64> = dictionary<i64, i64> {},
     // colours: what relative ones' letters are, the current colour, is it dark
     chan: Chan = Chan { on: false, k: 0, a: 0.0, b: 0.0, c: 0.0, al: 0.0 }, col_cur: i64 = 255, col_night: bool = false, col_any: bool = false,

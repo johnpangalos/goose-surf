@@ -2820,8 +2820,11 @@ fn style_update(es: Es&) {
         for i in es.cssi.len {
             let c = es.cssi[i];
             if c.doc == es.doc && !c.used && c.img >= 0 {
-                es.cssi[i].img = -1;
-                es.cssi[i].how = 4; // dormant until the URL is mentioned again
+                // Only completed raster loads can be recycled. Pending
+                // imageGot callbacks still own their original indices.
+                es.css_imgs.remove((c.doc << 32) | c.url);
+                es.cssi[i] = CssImg { url: -1, doc: -1, how: 4 };
+                es.css_free.push(i);
             }
         }
     }

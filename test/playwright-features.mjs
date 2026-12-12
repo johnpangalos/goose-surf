@@ -370,7 +370,7 @@ T.webgl = async ({page}) => {
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
-T.cssImageLifetime = async ({page}) => {
+T.cssImageLifetime = async ({page,context}) => {
   await page.setViewportSize({width:96,height:32});
   await page.setContent('<style>body{margin:0}div,div::before{float:left;width:32px;height:32px}</style><div></div><div></div><div></div>');
   await page.evaluate(() => {
@@ -403,6 +403,13 @@ T.cssImageLifetime = async ({page}) => {
   }
   await page.evaluate(() => { document.querySelectorAll('div')[1].style.backgroundImage = 'url("' + red + '")'; });
   await check(0xff0000);
+  if (!real) {
+    const c = await context.newCDPSession(page);
+    const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+    const {activeCSSImages,cssImageSlots} = await c.send('Kitesurf.getMemoryStats',{targetId});
+    assert.ok(activeCSSImages >= 3 && activeCSSImages <= cssImageSlots && cssImageSlots < 10,
+      JSON.stringify({activeCSSImages,cssImageSlots}));
+  }
 };
 T.boxShadows = async ({page}) => {
   await page.setViewportSize({width:200,height:200});
@@ -1291,11 +1298,19 @@ T.heapUsage = async ({page,context}) => {
     bytes[bytes.length-1] = 71;
     return bytes;
   });
+  const state = await page.evaluateHandle(() => {
+    const word = /[a-z]+/gi;
+    word.exec('One TWO');
+    return {word, iter: 'abcd'.matchAll(/[a-z]/g)};
+  });
   const held = await usage();
   assert.ok(held.usedSize > 0 && held.totalSize >= held.usedSize);
   assert.ok(held.backingStorageSize >= start.backingStorageSize + 4000000);
   await c.send('HeapProfiler.collectGarbage');
   assert.equal(await handle.evaluate(a => a[a.length-1]),71);
+  assert.deepEqual(await state.evaluate(({word, iter}) =>
+    [word.exec('One TWO')[0], ...Array.from(iter, m => m[0])]), ['TWO','a','b','c','d']);
+  await state.dispose();
   await handle.dispose();
   await c.send('HeapProfiler.collectGarbage');
   const end = await usage();

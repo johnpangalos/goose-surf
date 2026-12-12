@@ -217,8 +217,8 @@ fn gc_roots(es: Es&) {
         // Proxies and bound calls hold ordinary references in a/b and
         // elements. A permanent root here would retain each frame's globals.
         // The resolver and its promise form an ordinary reachable graph.
-        // Host regexp programs cache the interned pattern, not the wrapper.
-        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
+        // Regexp programs cache the interned pattern, not the wrapper.
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             (cls == OC_NATIVE &&
              (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -486,7 +486,7 @@ fn gc_drain(es: Es&) {
         }
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }
-        else if o.cls == OC_BUFFER { } // offsets and flags, no object IDs
+        else if o.cls == OC_BUFFER || o.cls == OC_REGEXP { } // offsets, flags and program indices
         else if gc_is_collection(o.cls) { gc_collection(es, o.a); }
         else if gc_collection_iterator(o) { gc_collection(es, o.b); }
         else {

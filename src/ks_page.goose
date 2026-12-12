@@ -260,8 +260,13 @@ recursive fn page_dialog(es: Es&, kind: i64, msg: i64, def: i64) -> Val, bool {
     return answer, true;
 }
 recursive fn parse_line(es: Es&, line: const u8[:]) -> Val {
-    let s = str_new(es, line);
-    return parse_text(es, s);
+    es.wire_text.clear();
+    utf8_to_units(es.wire_text, line);
+    var p = JsonP { s: -1, pos: 0, len: es.wire_text.len };
+    let v, ok = json_value(es, p, 0);
+    es.wire_text.clear();
+    if !ok { return v_undef(); }
+    return v;
 }
 recursive fn parse_text(es: Es&, s: i64) -> Val {
     var p = JsonP { s: s, pos: 0, len: es.strs[s].len };

@@ -952,9 +952,15 @@ fn is_neg_zero(x: f64) -> bool { return x == 0.0 && 1.0 / x < 0.0; }
 
 struct JsonP { s: i64, pos: i64, len: i64 }
 
+// A command line is transient. JSON strings decoded from it have their
+// own storage, so keep the input outside the VM's persistent text arena.
+fn json_unit(es: const Es&, s: i64, pos: i64) -> i64 {
+    if s < 0 { return es.wire_text[pos] as i64; }
+    return unit_at(es, s, pos);
+}
 fn json_ws(es: const Es&, p: JsonP&) {
     while p.pos < p.len {
-        let c = unit_at(es, p.s, p.pos);
+        let c = json_unit(es, p.s, p.pos);
         if c == 32 || c == 9 || c == 10 || c == 13 { p.pos += 1; } else { break; }
     }
 }
@@ -963,7 +969,7 @@ fn json_err(es: Es&, p: const JsonP&) -> bool {
     if p.pos >= p.len { es.buf.append("Unexpected end of JSON input"); }
     else {
         es.buf.append("Unexpected token '");
-        push_utf8_cp(es.buf, unit_at(es, p.s, p.pos));
+        push_utf8_cp(es.buf, json_unit(es, p.s, p.pos));
         es.buf.append("', ... is not valid JSON");
     }
     es.exc = make_error(es, P_SYNTAX_ERROR, es.buf[..]);
@@ -973,19 +979,19 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
     json_ws(es, p);
     if p.pos >= p.len { json_err(es, p); return v_undef(), false; }
     if depth > 5000 { throw_range(es, "Maximum call stack size exceeded"); return v_undef(), false; }
-    let c = unit_at(es, p.s, p.pos);
+    let c = json_unit(es, p.s, p.pos);
     if c == 123 {
         p.pos += 1;
         let o = plain_obj(es);
         json_ws(es, p);
-        if p.pos < p.len && unit_at(es, p.s, p.pos) == 125 { p.pos += 1; return v_obj(o), true; }
+        if p.pos < p.len && json_unit(es, p.s, p.pos) == 125 { p.pos += 1; return v_obj(o), true; }
         loop {
             json_ws(es, p);
-            if p.pos >= p.len || unit_at(es, p.s, p.pos) != 34 { json_err(es, p); return v_undef(), false; }
+            if p.pos >= p.len || json_unit(es, p.s, p.pos) != 34 { json_err(es, p); return v_undef(), false; }
             let k, ok = json_string(es, p);
             if !ok { return v_undef(), false; }
             json_ws(es, p);
-            if p.pos >= p.len || unit_at(es, p.s, p.pos) != 58 { json_err(es, p); return v_undef(), false; }
+            if p.pos >= p.len || json_unit(es, p.s, p.pos) != 58 { json_err(es, p); return v_undef(), false; }
             p.pos += 1;
             let v, ok2 = json_value(es, p, depth + 1);
             if !ok2 { return v_undef(), false; }
@@ -994,7 +1000,7 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
             else { define_own(es, o, key, v, PF_DEFAULT); }
             json_ws(es, p);
             if p.pos >= p.len { json_err(es, p); return v_undef(), false; }
-            let d = unit_at(es, p.s, p.pos);
+            let d = json_unit(es, p.s, p.pos);
             p.pos += 1;
             if d == 44 { continue; }
             if d == 125 { break; }
@@ -1008,14 +1014,14 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
         p.pos += 1;
         let a = array_new(es);
         json_ws(es, p);
-        if p.pos < p.len && unit_at(es, p.s, p.pos) == 93 { p.pos += 1; return v_obj(a), true; }
+        if p.pos < p.len && json_unit(es, p.s, p.pos) == 93 { p.pos += 1; return v_obj(a), true; }
         loop {
             let v, ok = json_value(es, p, depth + 1);
             if !ok { return v_undef(), false; }
             el_push(es, a, v);
             json_ws(es, p);
             if p.pos >= p.len { json_err(es, p); return v_undef(), false; }
-            let d = unit_at(es, p.s, p.pos);
+            let d = json_unit(es, p.s, p.pos);
             p.pos += 1;
             if d == 44 { continue; }
             if d == 93 { break; }
@@ -1036,23 +1042,23 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
         let st = p.pos;
         if c == 45 { p.pos += 1; }
         if p.pos >= p.len { json_err(es, p); return v_undef(), false; }
-        let first = unit_at(es, p.s, p.pos);
+        let first = json_unit(es, p.s, p.pos);
         if first == 48 { p.pos += 1; }
-        else if first >= 49 && first <= 57 { while p.pos < p.len && is_digit_u(unit_at(es, p.s, p.pos)) { p.pos += 1; } }
+        else if first >= 49 && first <= 57 { while p.pos < p.len && is_digit_u(json_unit(es, p.s, p.pos)) { p.pos += 1; } }
         else { json_err(es, p); return v_undef(), false; }
-        if p.pos < p.len && unit_at(es, p.s, p.pos) == 46 {
+        if p.pos < p.len && json_unit(es, p.s, p.pos) == 46 {
             p.pos += 1;
-            if p.pos >= p.len || !is_digit_u(unit_at(es, p.s, p.pos)) { json_err(es, p); return v_undef(), false; }
-            while p.pos < p.len && is_digit_u(unit_at(es, p.s, p.pos)) { p.pos += 1; }
+            if p.pos >= p.len || !is_digit_u(json_unit(es, p.s, p.pos)) { json_err(es, p); return v_undef(), false; }
+            while p.pos < p.len && is_digit_u(json_unit(es, p.s, p.pos)) { p.pos += 1; }
         }
-        if p.pos < p.len && (unit_at(es, p.s, p.pos) == 101 || unit_at(es, p.s, p.pos) == 69) {
+        if p.pos < p.len && (json_unit(es, p.s, p.pos) == 101 || json_unit(es, p.s, p.pos) == 69) {
             p.pos += 1;
-            if p.pos < p.len && (unit_at(es, p.s, p.pos) == 43 || unit_at(es, p.s, p.pos) == 45) { p.pos += 1; }
-            if p.pos >= p.len || !is_digit_u(unit_at(es, p.s, p.pos)) { json_err(es, p); return v_undef(), false; }
-            while p.pos < p.len && is_digit_u(unit_at(es, p.s, p.pos)) { p.pos += 1; }
+            if p.pos < p.len && (json_unit(es, p.s, p.pos) == 43 || json_unit(es, p.s, p.pos) == 45) { p.pos += 1; }
+            if p.pos >= p.len || !is_digit_u(json_unit(es, p.s, p.pos)) { json_err(es, p); return v_undef(), false; }
+            while p.pos < p.len && is_digit_u(json_unit(es, p.s, p.pos)) { p.pos += 1; }
         }
         es.buf.clear();
-        for i in st..p.pos { es.buf.push(unit_at(es, p.s, i) as! u8); }
+        for i in st..p.pos { es.buf.push(json_unit(es, p.s, i) as! u8); }
         var neg = false;
         var b0: i64 = 0;
         if es.buf[0] == 45 { neg = true; b0 = 1; }
@@ -1066,7 +1072,7 @@ recursive fn json_value(es: Es&, p: JsonP&, depth: i64) -> Val, bool {
 fn is_digit_u(c: i64) -> bool { return c >= 48 && c <= 57; }
 fn json_lit(es: const Es&, p: JsonP&, lit: const u8[:]) -> bool {
     if p.pos + lit.len > p.len { return false; }
-    for c, i in lit { if unit_at(es, p.s, p.pos + i) != (c as i64) { return false; } }
+    for c, i in lit { if json_unit(es, p.s, p.pos + i) != (c as i64) { return false; } }
     p.pos += lit.len;
     return true;
 }
@@ -1074,7 +1080,7 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
     p.pos += 1;
     var out: u16[>..] = [];
     while p.pos < p.len {
-        let c = unit_at(es, p.s, p.pos);
+        let c = json_unit(es, p.s, p.pos);
         if c == 34 {
             p.pos += 1;
             let id = str_new_units(es, out[..]);
@@ -1085,7 +1091,7 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
         if c == 92 {
             p.pos += 1;
             if p.pos >= p.len { break; }
-            let e = unit_at(es, p.s, p.pos);
+            let e = json_unit(es, p.s, p.pos);
             p.pos += 1;
             if e == 34 { out.push(34); }
             else if e == 92 { out.push(92); }
@@ -1099,7 +1105,7 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
                 var v: i64 = 0;
                 for k in 4 {
                     if p.pos >= p.len { json_err(es, p); return A_EMPTY, false; }
-                    let d = digit_val(unit_at(es, p.s, p.pos));
+                    let d = digit_val(json_unit(es, p.s, p.pos));
                     if d < 0 || d > 15 { json_err(es, p); return A_EMPTY, false; }
                     v = v * 16 + d;
                     p.pos += 1;
