@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|mixed|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|mixed|cards|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'mixed', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'mixed', 'cards', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -137,15 +137,16 @@ async function measureMotion(page) {
 // frames. The first two warm up the renderer and PNG encoder.
 async function measurePaint(page) {
   await page.setContent('<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}</style>');
-  await page.evaluate(mixed => {
+  await page.evaluate(scene => {
     window.anims = Array.from({length:48}, (_, i) => {
       const el = document.createElement('div');
       el.style.left = 50 + 155 * (i % 8) + 'px';
       el.style.top = 42 + 125 * Math.floor(i / 8) + 'px';
-      if (mixed) {
+      if (scene !== 'paint') {
         el.style.width = 80 + (i % 6) * 3 + 'px';
         el.style.borderRadius = 6 + (i % 6) * 7 + '%';
       }
+      if (scene === 'cards') el.innerHTML = '<span style="font:14px Arial;color:white">Snapshots</span>';
       document.body.append(el);
       const a = el.animate({
         transform:['translateX(10px) rotate(0deg)', 'translateX(50px) rotate(360deg)'],
@@ -154,7 +155,7 @@ async function measurePaint(page) {
       a.pause();
       return a;
     });
-  }, workload === 'mixed');
+  }, workload);
   const times = [], seeks = [], screenshots = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
@@ -226,7 +227,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, static:measureRows, script:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, static:measureRows, script:measureRows}[workload];
     const times = await run(page, i);
     assert.deepEqual(errors, []);
     const pss = sample();
@@ -321,15 +322,18 @@ async function measureChurn({kind, context, pid}) {
   const batches = Number(env.BATCHES ?? 30);
   assert(Number.isSafeInteger(batches) && batches > 0);
   try {
-    const stages = workload === 'resources' ? ['bitmap', 'image', 'instance'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
+    const stages = workload === 'resources' ? ['bitmap', 'image', 'instance', 'import', 'shared', 'callback', 'background'] : ['bytes', 'dom', 'code', 'wasm', 'canvas'];
     for (const stage of stages) {
+      if (stage === 'background') await page.setViewportSize({width:320,height:200});
       await page.goto('data:text/html,<main></main>');
       if (workload === 'resources') {
         const ready = await page.evaluate(async stage => {
-          if (stage === 'instance') {
+          if (['instance','import','shared','callback'].includes(stage)) {
             if (typeof WebAssembly !== 'object') return false;
+            const source = stage === 'import' ? [2,10,1,3,101,110,118,1,109,2,0,1] :
+              stage === 'callback' ? [1,4,1,96,0,0,2,9,1,3,101,110,118,1,102,0,0,5,3,1,0,4] : [5,3,1,0,4];
             window.moduleUnderTest = new WebAssembly.Module(new Uint8Array([
-              0,97,115,109,1,0,0,0,5,3,1,0,4,7,5,1,1,109,2,0]));
+              0,97,115,109,1,0,0,0,...source,7,5,1,1,109,2,0]));
           } else {
             if (stage === 'bitmap' && typeof createImageBitmap !== 'function') return false;
             const c = document.createElement('canvas');
@@ -337,6 +341,10 @@ async function measureChurn({kind, context, pid}) {
             const ctx = window.testContext = c.getContext('2d');
             ctx.fillStyle = '#13579b'; ctx.fillRect(0,0,320,200);
             window.imageURL = c.toDataURL();
+            if (stage === 'background') {
+              window.tile = document.querySelector('main');
+              tile.style.cssText = 'width:320px;height:200px';
+            }
             window.imageBlob = await new Promise(resolve => c.toBlob(resolve));
           }
           return true;
@@ -349,6 +357,23 @@ async function measureChurn({kind, context, pid}) {
       const data = [];
       for (let i=0; i<batches; ++i) {
         const result = workload === 'resources' ? await page.evaluate(async ([stage,i]) => {
+          if (stage === 'background') {
+            for (let j=0; j<4; j++) {
+              tile.style.backgroundImage = 'url("' + imageURL + '#' + (4*i+j) + '")';
+              if (tile.offsetWidth !== 320) return false;
+            }
+            return true;
+          }
+          if (['import','shared','callback'].includes(stage)) {
+            for (let j=0; j<4; j++) {
+              const m = stage === 'shared' ? new WebAssembly.Memory({initial:4,maximum:6,shared:true}) :
+                new WebAssembly.Instance(moduleUnderTest, {env: stage === 'import'
+                  ? {m:new WebAssembly.Memory({initial:4})} : {f(){}}}).exports.m;
+              new Uint8Array(m.buffer).fill(42);
+              if (!i && !j) window.firstItem = m;
+            }
+            return new Uint8Array(firstItem.buffer)[239000] === 42;
+          }
           for (let j=0; j<6; j++) {
             let item;
             if (stage === 'instance') {
@@ -421,6 +446,10 @@ async function measureChurn({kind, context, pid}) {
         }, [stage,i]);
         if (result === 'unavailable') break;
         assert.equal(result,true,stage);
+        if (stage === 'background') {
+          const rgb = colors(await page.screenshot(),320,200);
+          assert.equal(rgb.readUIntBE(3*(320*32+32),3), 0x13579b);
+        }
         if (!i || (i+1)%10 === 0 || i+1 === batches) {
           const pss = treeKiB(pid);
           assert(pss > 0);

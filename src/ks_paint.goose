@@ -1860,6 +1860,21 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
 
 // Paint items lo..hi, the contents of the transformed box b: upright into a
 // layer of their own, which is then drawn through the box's matrix.
+// Keep the local, unattenuated RGBA. Projection, opacity, parent clips
+// and overlap with other layers are evaluated afresh in display order.
+// Skip nested effects, controls and mutable drawing surfaces.
+fn raster_candidate(es: Es&, b: i64, lo: i64, hi: i64) -> bool {
+    let n = es.boxes[b].node;
+    if n < 0 || !es.raster_motion.contains(n) || es.nodes[n].box != b || es.print { return false; }
+    for i in lo..hi {
+        let d = es.dl[i];
+        if d.k != 1 && d.k != 2 { return false; }
+        let q = es.boxes[if d.k == 2 { es.frags[d.f].box } else { d.box }];
+        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) { return false; }
+        if q.kind == BX_REPL && (q.node < 0 || es.nodes[q.node].name != A_IMG || !es.node_img.contains(q.node)) { return false; }
+    }
+    return true;
+}
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ti = es.boxes[b].tf;
     if ti < 0 { return; }
@@ -1923,9 +1938,33 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
         solid = retained_fill(es, b, w, h);
     }
-    if solid < 0 { paint_range(es, start, hi); }
+    var saved = false;
+    var keep = false;
+    let node = es.boxes[b].node;
+    let bytes = w * h * 4;
+    if solid < 0 && flat && t.parent < 0 && !larger && bytes <= 524288 && raster_candidate(es, b, start, hi) {
+        if es.raster_ver != es.dom_ver {
+            es.raster_layers.clear();
+            es.raster_rgba.clear();
+            es.raster_ver = es.dom_ver;
+        }
+        for r in es.raster_layers {
+            if r.node == node && r.x == x0 && r.y == y0 && r.scale == k && r.w == w && r.h == h {
+                es.lay.clear();
+                es.lay.append(es.raster_rgba[r.at..r.at + bytes]);
+                saved = true;
+                break;
+            }
+        }
+        keep = !saved && es.raster_layers.len < 96 && es.raster_rgba.len + bytes <= 2097152;
+    }
+    if solid < 0 && !saved { paint_range(es, start, hi); }
     es.p_exact = exact;
-    if solid >= 0 { layer_restore(es, view); } else { layer_close(es, view); }
+    if solid >= 0 || saved { layer_restore(es, view); } else { layer_close(es, view); }
+    if keep {
+        es.raster_layers.push(RasterLayer { node: node, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
+        es.raster_rgba.append(es.lay[..]);
+    }
     if solid < 0 && opacity < 1.0 {
         for j in w * h {
             let at = j * 4 + 3;

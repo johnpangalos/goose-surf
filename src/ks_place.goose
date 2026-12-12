@@ -1422,6 +1422,7 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
         let nx = max(x0, min(x, x1));
         let ny = max(0.0, min(y, es.doc_h - es.vh));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
+        es.raster_ver = -1;
         es.doc_sx = nx;
         es.doc_sy = ny;
         es.layout_ver = -1;
@@ -1436,6 +1437,7 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     let nx = max(x0, min(x, x1));
     let ny = max(y0, min(y, y1));
     if nx == es.nodes[n].sx && ny == es.nodes[n].sy { return false; }
+    es.raster_ver = -1;
     es.nodes[n].sx = nx;
     es.nodes[n].sy = ny;
     es.layout_ver = -1;
@@ -2049,6 +2051,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1568 {
         // selection(node, lo, hi): that of it is selected too; of no node, nothing is
         let n = node_of(es, a0);
+        es.raster_ver = -1;
         if n < 0 { es.sel_at.clear(); es.sel_lo.clear(); es.sel_hi.clear(); }
         else { es.sel_at.insert(n, es.sel_lo.len); es.sel_lo.push(a1.n as! i64); es.sel_hi.push(a2.n as! i64); }
         es.dl_ver = -1;
@@ -2129,9 +2132,12 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // animate(element, declarations or null): what its animations say now
-        if a1.k == VK_STR { es.css_over.insert(n, a1.r); } else { es.css_over.remove(n); }
+        let reuse = es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n);
+        if a1.k == VK_STR { es.css_over.insert(n, a1.r); }
+        else { es.css_over.remove(n); es.raster_motion.remove(n); }
         es.css_motion = true;
         if touch_node(es, n) { style_mark(es, n); }
+        if reuse { es.raster_ver = es.dom_ver; }
         return v_undef(), true;
     }
     if id == 1479 {

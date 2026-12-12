@@ -58,3 +58,48 @@ const current=series('out/ks-engine',false);
 assert.deepEqual(current,series('out/ks-engine',true));
 if (process.env.BASE_ENGINE) assert.deepEqual(current,series(process.env.BASE_ENGINE,false));
 console.log(current.length,'transformed frames match through changes to content, style, clip and size');
+
+// Force a clean paint by toggling an inert attribute. The other run
+// can use cached text and image layers across opacity and transform seeks.
+function cards(engine, repaint) {
+  const commands = [{t:'commit', url:'https://fixture.invalid/', metrics:{width:280,height:200,deviceScaleFactor:1},
+    html:`<!doctype html><style>body{margin:0}section{margin:30px;width:152px;height:93px}
+    div{width:128px;height:72px;background:#ffe082;font:18px Arial;border-radius:20px}
+    img{width:30px;height:24px}#other{position:absolute;top:82px;left:77px;background:#328}</style>
+    <section><div id=card><span>First</span><img></div><div id=other>Overlap</div></section>
+    <script>
+    const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+    function image(color){ctx.fillStyle=color;ctx.fillRect(0,0,300,150);document.querySelector('img').src=canvas.toDataURL()}
+    image('red');
+    const moving=Array.from(document.querySelectorAll('div'),el=>{
+      const a=el.animate({transform:['translateX(-20px) rotate(0deg)','translateX(65px) rotate(260deg)'],opacity:[.4,1]},2000);
+      a.pause();return a;
+    });
+    </script>`}];
+  const edits = new Map([
+    [4,"document.querySelector('span').textContent='New'"],[7,"image('lime')"],
+    [10,"document.querySelector('section').style.overflow='hidden'"],
+    [13,"document.querySelector('section').style.borderRadius='26px'"],
+    [16,"document.querySelector('span').animate({color:['red','white']},2000).pause()"],
+    [19,"document.querySelector('div').style.width='155px'"]
+  ]);
+  for (let i=0; i<24; i++) {
+    commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
+      (edits.get(i) || '') + ';' + (repaint ? 'document.body.title="'+i+'";' : '') +
+      'document.getAnimations().forEach((a,j)=>a.currentTime='+i*70+'+25*j)'}});
+    commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot', params:{format:'png'}});
+  }
+  const lines=execFileSync(engine,['out/assets'],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+    timeout:20000,maxBuffer:6000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
+  const images=[];
+  for(const line of lines){
+    assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,250));
+    if(line.result?.data) images.push(createHash('sha256').update(line.result.data).digest('hex'));
+  }
+  assert.equal(new Set(images).size,24);
+  return images;
+}
+const cached=cards('out/ks-engine',false);
+assert.deepEqual(cached,cards('out/ks-engine',true));
+if(process.env.BASE_ENGINE) assert.deepEqual(cached,cards(process.env.BASE_ENGINE,false));
+console.log(cached.length,'overlapping text and image frames match a fresh paint');

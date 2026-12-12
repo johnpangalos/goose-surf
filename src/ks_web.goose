@@ -50,6 +50,7 @@ fn show_realm(es: Es&, r: i64) {
     for i in n.h_tmodes { es.hp_tmodes.push(es.parsers[at + i]); }
     if n.h_at + n.h_stack + n.h_fmt + n.h_tmodes == es.parsers.len { es.parsers.resize(n.h_at, 0); }
     es.style_ver = -1;
+    es.raster_ver = -1;
     es.sd_full = true;     // the styles there are of the other document
     es.layout_ver = -1;
     es.dl_ver = -1;
@@ -59,7 +60,7 @@ fn source_is(es: Es&, url: Val, line: Val) {
     if url.k == VK_STR { es.src_url = url.r; }
     if line.k == VK_NUM { es.src_line = line.n as! i64; }
 }
-fn fonts_changed(es: Es&) { es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
+fn fonts_changed(es: Es&) { es.raster_ver = -1; es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 fn font_from(es: Es&, t: i64) -> i64 {
     let s = es.strs[t];
     es.isrc.clear();
@@ -897,6 +898,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let i = a0.n as! i64;
         let m = arg(es, ab, argc, 1);
         let n = node_of(es, arg(es, ab, argc, 2));
+        es.raster_ver = -1;
         es.cssi[i].how = 3;
         if m.k == VK_NUM && m.n >= 0.0 {
             let img = m.n as! i64;
@@ -946,6 +948,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_obj(l), true;
     }
     if id == 1475 { // showImage(element, image)
+        es.raster_ver = -1;
         let n = node_of(es, a0);
         let g = node_of(es, a1);
         if n >= 0 && g >= 0 { es.node_img.remove(n); es.node_svg.insert(n, g); }
