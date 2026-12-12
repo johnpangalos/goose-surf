@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 98 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 99 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -892,6 +892,25 @@ the painter also skips transparent margins and blends uniform stretches
 of the source image without sampling four texels for each output pixel.
 [Renderer controls](CDP.md#renderer-controls) expose the counters and
 can force a full repaint.
+
+### Large arrays and the console
+
+The CDP inspector now stops enumerating array elements after enough
+entries to display a preview and set its overflow flag. It sends the
+original typed arguments without also building a line of terminal text
+in the page. A large array of holes or one repeated value can share
+one stored entry until an individual element changes.
+
+On Linux, logging `new Array(10000000).fill("x")` in a fresh page
+process reached **51.95 MiB peak RSS**, down from 505.56 MiB with only
+the preview limit in place. These are individual process peaks including
+startup, separate from the browser-tree PSS measurements. The two
+`/console/console-log-large-array` web-platform tests also log a
+ten-million-element typed array. Both passed on the page and in the
+worker. The [array fixtures](fixtures/js/large-arrays.js) check holes,
+values, argument lists and mutation against Node. The
+[preview test](test/playwright-features.mjs) checks collection around
+writes and deletes with both browser hosts and Chromium.
 
 ## Remaining release gates
 

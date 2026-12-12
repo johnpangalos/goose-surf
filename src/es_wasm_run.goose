@@ -366,7 +366,7 @@ recursive fn w_host(es: Es&, fid: i64) -> bool {
     slot = at;
     for i in t.nr {
         let p = es.w_pool[t.start + t.np + i];
-        let x, ok4 = w_from_js(es, p, es.els[es.objs[l.r].el_start + i]);
+        let x, ok4 = w_from_js(es, p, el_get(es, l.r, i));
         if !ok4 { es.sp = mark; return false; }
         es.w_st[slot] = x;
         slot += w_wide(p);
@@ -1985,7 +1985,7 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         1559 => { let was = w_mem_grow(es, a0.n as! i64, a1.n as! u64); return v_int(was), true; }, // wasmMemoryGrow(memory, pages)
         1560 => { // wasmTag(types)
             es.v_lt.clear();
-            for i in es.objs[a0.r].el_len { let t = es.els[es.objs[a0.r].el_start + i]; es.v_lt.push(t.n as! i64); }
+            for i in es.objs[a0.r].el_len { let t = el_get(es, a0.r, i); es.v_lt.push(t.n as! i64); }
             let t = w_make_type(es, es.v_lt.len);
             if es.w_tags.len == 0 { es.w_tags.push(t); }
             es.w_tags.push(t);
@@ -2001,7 +2001,7 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             var at = mark;
             for i in n {
                 let p = es.w_pool[t.start + i];
-                let x, ok = w_from_js(es, p, es.els[es.objs[a1.r].el_start + i]);
+                let x, ok = w_from_js(es, p, el_get(es, a1.r, i));
                 if !ok { es.w_sp = mark; return v_undef(), false; }
                 es.w_st[at] = x;
                 at += w_wide(p);
@@ -2048,7 +2048,7 @@ recursive fn w_call_js(es: Es&, fid: i64, args: i64) -> Val, bool {
     for i in t.np + t.nr { if es.w_pool[t.start + i] == T_V128 { throw_type(es, "type incompatibility when transforming from/to JS"); return v_undef(), false; } }
     for i in t.np {
         var v = v_undef();
-        if i < es.objs[args].el_len { v = es.els[es.objs[args].el_start + i]; }
+        if i < es.objs[args].el_len { v = el_get(es, args, i); }
         if v.k == VK_HOLE { v = v_undef(); }
         let x, ok = w_from_js(es, es.w_pool[t.start + i], v);
         if !ok { es.w_sp = mark; return v_undef(), false; }

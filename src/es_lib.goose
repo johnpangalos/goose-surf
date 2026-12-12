@@ -737,7 +737,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         var sf = if d[5].k == VK_OBJ { d[5].r } else { -1 };
         if el_existing {
             // convert element into a named accessor: rare; store as named prop
-            es.els[es.objs[o].el_start + str_index(es, key)] = v_hole();
+            el_set(es, o, str_index(es, key), v_hole());
         }
         var p = own(es, o, key);
         if p < 0 { p = add_prop(es, o, key, v_undef(), flags | PF_ACCESSOR); }
@@ -764,7 +764,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
                 return true, true;
             }
             if !has_value && el_existing { v = el_get(es, o, idx); }
-            if idx < es.objs[o].el_len { es.els[es.objs[o].el_start + idx] = v_hole(); }
+            if idx < es.objs[o].el_len { el_set(es, o, idx, v_hole()); }
         }
         if key == A_LENGTH && cls == OC_ARRAY {
             if has_value { if !set_length(es, o, v) { return false, false; } }
@@ -1596,7 +1596,9 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 let s = es.objs[o.r].el_start;
                 var v = es.els[s];
                 if v.k == VK_HOLE { v = v_undef(); }
-                for i in 1..n { es.els[s + i - 1] = es.els[s + i]; }
+                if !el_repeated(es, o.r) {
+                    for i in 1..n { es.els[s + i - 1] = es.els[s + i]; }
+                }
                 es.objs[o.r].el_len = n - 1;
                 return v, true;
             }
@@ -1750,6 +1752,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
             if fast {
+                if el_repeated(es, o.r) { return o, true; }
                 let s = es.objs[o.r].el_start;
                 var i = 0;
                 var j = len - 1;
@@ -1942,6 +1945,11 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             var end = len;
             if argc > 1 { let n, ok2 = to_number(es, a1); start = rel_index(n, len); }
             if argc > 2 && arg(es, ab, argc, 2).k != VK_UNDEF { let n, ok2 = to_number(es, arg(es, ab, argc, 2)); end = rel_index(n, len); }
+            if fast && len >= EL_REPEAT_MIN && start == 0 && end == len && es.objs[o.r].el_len == len &&
+                es.objs[o.r].extensible && es.objs[o.r].pv.k != 2 {
+                el_repeat(es, o.r, len, a0);
+                return o, true;
+            }
             for i in start..end { if !set_index(es, o, i as f64, a0) { return v_undef(), false; } }
             return o, true;
         },

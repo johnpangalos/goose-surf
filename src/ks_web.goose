@@ -1121,8 +1121,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let k = es.objs[a0.r].el_len;
         el_reserve(es, o, k);
         let s = es.objs[o].el_start;
-        let from = es.objs[a0.r].el_start;
-        for i in k { es.els[s + i] = es.els[from + i]; }
+        for i in k { es.els[s + i] = el_get(es, a0.r, i); }
         es.objs[o].el_len = k;
         return v_obj(o), true;
     }

@@ -1883,6 +1883,39 @@ T.resourceTiming = async ({page}) => {
   const length = 'body{color:navy}'.length;
   assert.deepEqual(actual,[[['link',true,200,length,true,true,true],['fetch',true,200,length,true,true,true]],0]);
 };
+T.arrayPreview = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('Runtime.enable');
+    const previews = [];
+    c.on('Runtime.consoleAPICalled',({args})=>{
+      if (args[0]?.value === 'items') previews.push(args[1].preview);
+    });
+    await page.evaluate(() => {
+      window.items = new Array(500000).fill({label:'same'});
+      window.gaps = new Array(24000);
+      console.log('items',items);
+    });
+    assert.equal(previews.length,1);
+    assert.ok(previews[0].overflow);
+    assert.equal(previews[0].properties.length,100);
+    assert.equal(previews[0].properties[99].name,'99');
+    await c.send('HeapProfiler.collectGarbage');
+    assert.deepEqual(await page.evaluate(() => {
+      items[0].label += '!';
+      const saved = [items.at(-1).label,items[0] === items.at(-1),0 in gaps];
+      items[123456] = false;
+      delete items[200];
+      gaps[23001] = items[0];
+      return saved;
+    }),['same!',true,false]);
+    await c.send('HeapProfiler.collectGarbage');
+    assert.deepEqual(await page.evaluate(() => [items.length, items[123456], 200 in items,
+      items[123455] === items[123457], items[1] === gaps[23001], Object.keys(gaps)]),
+      [500000,false,false,true,true,['23001']]);
+  } finally { await c.detach(); }
+};
+
 T.diagnosticReplay = async ({page,context}) => {
   await page.goto(base+'/');
   const log = async label => page.evaluate(async label => {

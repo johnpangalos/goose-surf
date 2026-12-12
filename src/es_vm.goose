@@ -484,6 +484,11 @@ recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
     if len < es.objs[o].el_len { el_truncate(es, o, len); }
     else if len > es.objs[o].el_len {
         if len - es.objs[o].el_len > 10000000 { return throw_range(es, "Invalid array length"); }
+        if es.objs[o].cls == OC_ARRAY && len >= EL_REPEAT_MIN &&
+            (es.objs[o].el_len == 0 || (el_repeated(es, o) && el_get(es, o, 0).k == VK_HOLE)) {
+            el_repeat(es, o, len, v_hole());
+            return true;
+        }
         el_reserve(es, o, len);
         let s = es.objs[o].el_start;
         for i in es.objs[o].el_len..len { es.els[s + i] = v_hole(); }
@@ -687,7 +692,7 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
             if idx < es.objs[obj].el_len {
                 if es.objs[obj].pv.k == 2 { return false; }
                 if idx == es.objs[obj].el_len - 1 && false { }
-                es.els[es.objs[obj].el_start + idx] = v_hole();
+                el_set(es, obj, idx, v_hole());
             }
             return true;
         }
@@ -719,14 +724,23 @@ recursive fn define_own(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
 // Own enumerable/all keys in spec order. include: 1 strings, 2 symbols; enum_only.
 // Appends keys to es.ktmp. Callers take a mark before and resize back after use.
 recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only: bool) {
+    own_keys_prefix(es, obj, strings, symbols, enum_only, -1);
+}
+// Dense elements already come first in index order. Inspector previews
+// only need a prefix and one more key to report overflow.
+recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only: bool, limit: i64) {
     let cls = es.objs[obj].cls;
     if es.objs[obj].callable { materialize(es, obj); }
     if cls == OC_PROXY { proxy_own_keys(es, obj, strings, symbols, enum_only); return; }
     if strings {
         if cls == OC_ARRAY || cls == OC_ARGUMENTS {
-            let n = es.objs[obj].el_len;
+            let n = if el_repeated(es, obj) && el_get(es, obj, 0).k == VK_HOLE { 0 } else { es.objs[obj].el_len };
+            let start = es.ktmp.len;
             for i in n {
-                if el_get(es, obj, i).k != VK_HOLE { let k = index_atom(es, i); es.ktmp.push(k); }
+                if el_get(es, obj, i).k == VK_HOLE { continue; }
+                let k = index_atom(es, i);
+                es.ktmp.push(k);
+                if limit >= 0 && es.ktmp.len - start >= limit { return; }
             }
         } else if cls == OC_STRING {
             let s = es.objs[obj].pv.r;
@@ -871,7 +885,7 @@ recursive fn call_with_array(es: Es&, f: Val, this: Val, arr: i64) -> Val, bool 
     push(es, f); push(es, this);
     let n = es.objs[arr].el_len;
     for i in n {
-        var v = es.els[es.objs[arr].el_start + i];
+        var v = el_get(es, arr, i);
         if v.k == VK_HOLE { v = v_undef(); }
         push(es, v);
     }
@@ -1681,6 +1695,11 @@ recursive fn iterable_to_array(es: Es&, v: Val) -> i64, bool {
         let src = v.r;
         let a = array_new(es);
         let n = es.objs[src].el_len;
+        if el_repeated(es, src) {
+            let v = el_get(es, src, 0);
+            el_repeat(es, a, n, if v.k == VK_HOLE { v_undef() } else { v });
+            return a, true;
+        }
         el_reserve(es, a, n);
         let ds = es.objs[a].el_start;
         let ss = es.objs[src].el_start;
@@ -2310,7 +2329,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_ARRAY && array_iter_pristine(es, v.r) {
                     let n = es.objs[v.r].el_len;
                     for i in n {
-                        var x = es.els[es.objs[v.r].el_start + i];
+                        var x = el_get(es, v.r, i);
                         if x.k == VK_HOLE { x = v_undef(); }
                         el_push(es, a, x);
                     }
@@ -2653,7 +2672,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if op == OP_NEW_SPREAD { push(es, v_undef()); }
                 let argbase = es.sp;
                 let n = es.objs[arr.r].el_len;
-                for i in n { push(es, es.els[es.objs[arr.r].el_start + i]); }
+                for i in n { push(es, el_get(es, arr.r, i)); }
                 let fv = es.stack[argbase - 2];
                 var nt = v_undef();
                 if op == OP_NEW_SPREAD { nt = fv; }
@@ -2666,7 +2685,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if op == OP_SUPER_CALL_SPREAD {
                     let arr = pop(es);
                     argc = es.objs[arr.r].el_len;
-                    for i in argc { push(es, es.els[es.objs[arr.r].el_start + i]); }
+                    for i in argc { push(es, el_get(es, arr.r, i)); }
                 }
                 // stack: fnself newtarget args...
                 let argbase = es.sp - argc;

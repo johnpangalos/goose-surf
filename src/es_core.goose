@@ -1982,14 +1982,39 @@ fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
     put_prop(es, obj, atom(es, name), v, PF_HIDDEN);
 }
 
-// Elements (dense array storage).
+// Large arrays of holes or one repeated value store a single element.
+// Logical length exceeds physical capacity only in this representation.
+// Individual writes expand it before exposing a dense range to the VM.
+const EL_REPEAT_MIN: i64 = 4096;
+fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
+    if es.objs[obj].el_cap == 0 {
+        es.objs[obj].el_start = es.els.len;
+        es.els.push(v);
+    } else {
+        es.els[es.objs[obj].el_start] = v;
+    }
+    es.objs[obj].el_cap = 1;
+    es.objs[obj].el_len = n;
+}
+fn el_repeated(es: const Es&, obj: i64) -> bool {
+    return es.objs[obj].el_len > es.objs[obj].el_cap;
+}
 fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
     let o = es.objs[obj];
     if i < 0 || i >= o.el_len { return v_hole(); }
-    return es.els[o.el_start + i];
+    return es.els[o.el_start + (if i >= o.el_cap { 0 } else { i })];
 }
 fn el_reserve(es: Es&, obj: i64, n: i64) {
     let o = es.objs[obj];
+    if o.el_len > o.el_cap {
+        let v = es.els[o.el_start];
+        let cap = max(o.el_len, n);
+        let at = es.els.len;
+        es.els.resize(at + cap, v);
+        es.objs[obj].el_start = at;
+        es.objs[obj].el_cap = cap;
+        return;
+    }
     if n <= o.el_cap { return; }
     var cap = max(o.el_cap * 2, 4);
     while cap < n { cap *= 2; }
@@ -2007,6 +2032,7 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
 }
 fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
     let o = es.objs[obj];
+    if i < o.el_len && o.el_len > o.el_cap { el_reserve(es, obj, o.el_len); }
     if i >= o.el_len {
         el_reserve(es, obj, i + 1);
         let s = es.objs[obj].el_start;

@@ -470,7 +470,7 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
     if cls == OC_ARRAY { out(es, ",\"subtype\":\"array\""); }
     out(es, ",\"description\":"); out_description(es, v.r);
     let mark = es.ktmp.len;
-    own_keys(es, v.r, true, false, true);
+    own_keys_prefix(es, v.r, true, false, true, limit+1);
     let n = es.ktmp.len - mark;
     out(es, ",\"overflow\":"); out_bool(es, n > limit);
     out(es, ",\"properties\":[");

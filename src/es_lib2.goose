@@ -2044,6 +2044,12 @@ fn ib_units(es: Es&, s: i64, lo: i64, hi: i64) {
 }
 
 recursive fn native_console(es: Es&, id: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
+    // A browser page sends structured arguments over CDP. Only the
+    // standalone VM and the host have a second, plain-text console sink.
+    if es.hosted {
+        console_call(es, id, ab, argc);
+        return v_undef(), true;
+    }
     let mark = es.ibuf.len;
     if id == 1202 {
         if argc > 0 && truthy(es, es.stack[ab]) { return v_undef(), true; }

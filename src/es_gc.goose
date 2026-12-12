@@ -579,7 +579,7 @@ fn gc_drain(es: Es&) {
             if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);
         }
-        for i in o.el_len { gc_val(es, es.els[o.el_start + i]); }
+        for i in min(o.el_len, o.el_cap) { gc_val(es, es.els[o.el_start + i]); }
         var p = o.first;
         while p >= 0 {
             let item = es.props[p];
@@ -765,7 +765,7 @@ fn gc_sweep(es: Es&) {
     for start in es.els.len {
         let id = es.gc_index[start];
         if id < 0 { continue; }
-        let len = es.objs[id].el_len;
+        let len = min(es.objs[id].el_len, es.objs[id].el_cap);
         es.objs[id].el_start = n;
         es.objs[id].el_cap = len;
         for i in len { es.els[n + i] = es.els[start + i]; }
