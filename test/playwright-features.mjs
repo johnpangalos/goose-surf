@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { WebSocketConnection } from '../host/websocket.mjs';
+import { colors } from '../tools/reference-png.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -602,6 +603,54 @@ T.scrolling = async ({ page }) => {
   await page.mouse.move(100, 100);
   await page.mouse.wheel(0, 250);
   await page.waitForFunction(() => scrollY === 250);
+};
+T.screencast = async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 200 });
+  await page.setContent('<div style="width:60px;height:60px;background:red"></div>');
+  await page.evaluate(() => {
+    window.motion = document.querySelector('div').animate(
+      { transform: ['translateX(0px)', 'translateX(200px)'] }, { duration: 1000, fill: 'both' });
+    motion.pause();
+    motion.currentTime = 0;
+  });
+  const cdp = await context.newCDPSession(page);
+  const frames = [];
+  cdp.on('Page.screencastFrame', frame => frames.push(frame));
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const ack = sessionId => cdp.send('Page.screencastFrameAck', { sessionId });
+  const waitForFrame = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (!frames.some(predicate) && Date.now() < deadline) await pause(10);
+    const frame = frames.find(predicate);
+    assert.ok(frame, 'expected screencast frame');
+    return colors(Buffer.from(frame.data, 'base64'), 160, 100);
+  };
+  await cdp.send('Page.startScreencast', { format: 'png', maxWidth: 160, maxHeight: 100 });
+  const before = await waitForFrame(() => true);
+  const first = frames[0];
+  const pixel = (rgb, x) => rgb.readUIntBE(3 * (160 * 15 + x), 3);
+  assert.equal(pixel(before, 15), 0xff0000);
+  assert.equal(pixel(before, 105), 0xffffff);
+  assert.equal(first.metadata.deviceWidth, 320);
+  await page.evaluate(() => motion.currentTime = 900);
+  if (!real) {
+    // Goose limits this stream to one outstanding frame. A stale ACK
+    // must not release the next one.
+    await ack(first.sessionId + 1);
+    await pause(100);
+    assert.equal(frames.length, 1);
+  }
+  await ack(first.sessionId);
+  const after = await waitForFrame(f => f.data !== first.data);
+  assert.equal(pixel(after, 15), 0xffffff);
+  assert.equal(pixel(after, 105), 0xff0000);
+  await cdp.send('Page.stopScreencast');
+  const count = frames.length;
+  await ack(frames.at(-1).sessionId);
+  await page.evaluate(() => motion.currentTime = 500);
+  await pause(100);
+  assert.equal(frames.length, count);
+  await cdp.detach();
 };
 T.screens = async ({ page }) => {
   await page.setViewportSize({ width: 500, height: 400 });

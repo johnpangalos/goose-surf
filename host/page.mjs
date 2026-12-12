@@ -35,6 +35,8 @@ export class Page {
   #grab = null; // the frame the mouse button went down in
   #dialog = null;
   #streams = new Map();
+  #cast = null;
+  #castSequence = 0;
   #chooser = false;
   #closed = false;
 
@@ -54,6 +56,7 @@ export class Page {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#stopCast();
     this.main.close('page closed');
   }
 
@@ -76,6 +79,7 @@ export class Page {
   }
   crashed(frame) {
     if (!frame.main || this.#closed) return;
+    this.#stopCast();
     this.emit('', 'Inspector.targetCrashed', {});
     this.browser.emit('Target.targetCrashed', { targetId: this.id, status: 'crashed', errorCode: 1 });
   }
@@ -193,6 +197,57 @@ export class Page {
         await frame.hook('frameImage', { key: c.key, data });
       } catch {}
     }));
+  }
+
+  async #capture(options) {
+    await this.#drawFrames(this.main);
+    await this.main.imagesLoaded();
+    return this.main.call('Page.captureScreenshot', options);
+  }
+
+  detached(sessionId) { this.#stopCast(sessionId); }
+  #stopCast(owner) {
+    if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
+    clearTimeout(this.#cast.timer);
+    this.#cast = null;
+  }
+
+  // Sample the current viewport. Only the owning session's acknowledgement
+  // schedules the next capture, so an encoder or client can fall behind safely.
+  #scheduleCast(cast, delay) {
+    cast.timer = setTimeout(async () => {
+      if (cast !== this.#cast) return;
+      try {
+        const { cssVisualViewport: v } = await this.main.call('Page.getLayoutMetrics', {});
+        if (cast !== this.#cast) return;
+        const { pageX: x, pageY: y, clientWidth: width, clientHeight: height } = v;
+        const dpr = this.metrics.deviceScaleFactor || 1;
+        const { format, quality, maxWidth, maxHeight } = cast.options;
+        const scale = Math.min(1, maxWidth > 0 ? maxWidth / (width * dpr) : 1,
+          maxHeight > 0 ? maxHeight / (height * dpr) : 1);
+        const start = Date.now();
+        const { data } = await this.#capture({ format, quality, clip: { x, y, width, height, scale } });
+        if (cast !== this.#cast) return;
+        const viewport = [x, y, width, height, dpr].join(',');
+        if (data === cast.data && viewport === cast.viewport) {
+          cast.idle = Math.min(250, cast.idle * 2);
+          this.#scheduleCast(cast, Math.max(cast.interval, cast.idle));
+          return;
+        }
+        cast.data = data;
+        cast.viewport = viewport;
+        cast.idle = 16;
+        cast.next = start + cast.interval;
+        cast.pending = ++this.#castSequence;
+        const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width,
+          deviceHeight: height, scrollOffsetX: x, scrollOffsetY: y, timestamp: start / 1000 };
+        this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
+          params: { data, metadata, sessionId: cast.pending } });
+      } catch {
+        // Navigation can replace the execution context during capture.
+        if (cast === this.#cast) this.#scheduleCast(cast, Math.max(250, cast.interval));
+      }
+    }, delay);
   }
 
   // ------------------------------------------------------- CDP methods
@@ -328,10 +383,24 @@ export class Page {
         return result;
       }
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
-      case 'Page.captureScreenshot': {
-        await this.#drawFrames(this.main);
-        await this.main.imagesLoaded();
-        return this.main.call(method, p);
+      case 'Page.captureScreenshot': return this.#capture(p);
+      case 'Page.startScreencast': {
+        this.#stopCast();
+        const options = { ...p, format: p.format === 'png' ? 'png' : 'jpeg' };
+        const interval = Math.min(60000, Math.max(16 * (p.everyNthFrame || 1), p.minFrameIntervalMs || 0, 16));
+        this.#cast = { owner: sessionId, options, interval };
+        this.browser.send({ sessionId, method: 'Page.screencastVisibilityChanged', params: { visible: true } });
+        this.#scheduleCast(this.#cast, 0);
+        return {};
+      }
+      case 'Page.stopScreencast': this.#stopCast(sessionId); return {};
+      case 'Page.screencastFrameAck': {
+        const cast = this.#cast;
+        if (cast && cast.owner === sessionId && cast.pending && cast.pending === p.sessionId) {
+          cast.pending = 0;
+          this.#scheduleCast(cast, Math.max(0, cast.next - Date.now()));
+        }
+        return {};
       }
       case 'Performance.getMetrics': return { metrics: [] };
     }
@@ -347,7 +416,7 @@ export class Page {
 
 // Methods accepted without effect.
 const STUBS = new Set([
-  'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.startScreencast', 'Page.stopScreencast', 'Page.screencastFrameAck', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
+  'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
   'Network.setCacheDisabled', 'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
   'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setScriptExecutionDisabled', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
