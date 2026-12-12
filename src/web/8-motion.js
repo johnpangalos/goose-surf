@@ -610,7 +610,13 @@ class Animation extends EventTarget {
       end() { return st.effect ? st.effect[MOTION].end : 0; },
       // Seeking and retiming do not change the DOM version. Invalidate
       // the sample so a synchronous style or geometry read sees the change.
-      changed() { checked = sampledVersion = -1; live.add(self); K.motionSoon(); },
+      changed() {
+        checked = sampledVersion = -1;
+        live.add(self);
+        // A paused seek cannot introduce an earlier deadline. Reconcile
+        // the timer once when the pending effects are sampled together.
+        if (!st.paused) K.motionSoon();
+      },
       settle(explicit = false) {
         // hold at the edges, and say when it is over
         if (st.start !== null && st.timeline && !st.paused && st.rate !== 0) {
@@ -894,12 +900,14 @@ K.motionNow = () => {
   K.motionSoon();
 };
 // Wake up when the next animation starts, turns over or ends.
-let motionTimer = 0, motionDue = Infinity;
+let motionTimer = 0, motionDue = Infinity, clockDriven = false;
 K.motionSoon = () => {
   let due = Infinity;
+  clockDriven = false;
   for (const a of live) {
     const st = a[MOTION];
     if (st.start === null || st.hold !== null || !st.effect || !st.rate) continue;
+    clockDriven = true;
     const local = st.now(), t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration, end = st.end();
     let next = st.rate > 0 ? (local < t.delay ? t.delay : st.kind === 'css' && d >= 16 ? Math.min(end, t.delay + (Math.floor((local - t.delay) / d + 1e-9) + 1) * d) : end) : 0;
     due = Math.min(due, Math.max(0, (next - local) / st.rate));
@@ -922,7 +930,11 @@ K.motion = fresh => {
   if (moving || !G.document) return;
   moving = true;
   try {
-    const found = $.motion(fresh);
+    // Script effects also use the CSS override layer. Its presence alone
+    // does not imply a CSS animation or transition needs reconciliation.
+    let found = $.motion(fresh);
+    if (found && !cssAnims.size && !transitions.size &&
+        !found[0].length && !found[1].length && !found[2].length && !found[3].length) found = null;
     if (found) {
       const on = new Set(found[0]), other = new Set(found[3]);
       for (const n of on) if (other.has(n) || !cssAnims.has(n)) startCss(n, motionList($.style(n, 'animation-name')));
@@ -956,5 +968,7 @@ K.motion = fresh => {
     }
   } finally { moving = false; }
 };
-const resetTimeline = () => { motionAt = null; sampledVersion = -1; };
+// Held effects keep the last sample until the DOM or an effect changes.
+// An infinite animation can advance even when it has no timer deadline.
+const resetTimeline = () => { motionAt = null; if (clockDriven) sampledVersion = -1; };
 K.wake = () => { resetTimeline(); if (live.size || painted.size) K.motion(); };
