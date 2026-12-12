@@ -9,7 +9,7 @@ For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
 development packages for libsoup 3 and json-c. Install the Fontconfig
 and ICU development packages for system font fallback and locale support.
-Install OpenSSL development files for AES-GCM and HMAC. The build
+Install OpenSSL development files for AES and HMAC. The build
 detects these optional libraries through pkg-config. Run from the repository root.
 
 ```sh
@@ -121,7 +121,7 @@ answered. Queuing another command leaves the current deadline intact.
 
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
 and SHA-512 digests. With libcrypto it supports raw key import and
-export, generation, AES-GCM encryption and decryption, and HMAC signing
+export, generation, AES-GCM, AES-CTR and AES-CBC encryption and decryption, and HMAC signing
 and verification. With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
 percent and date formats, collation, segmentation and plural selection.

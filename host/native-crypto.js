@@ -13,7 +13,7 @@ function nativeKeyOperation(context, {method, args}) {
     if (importing && args[0] !== 'raw') return unsupported;
     const [alg, extractable, usages] = importing ? args.slice(2) : args;
     const name = nameOf(alg);
-    if (name !== 'AES-GCM' && name !== 'HMAC') return unsupported;
+    if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(name)) return unsupported;
     const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt'];
     if (!usages.length || usages.some(u => !allowed.includes(u))) return fail('SyntaxError','Invalid key usages');
     const algorithm = {name};
@@ -27,7 +27,7 @@ function nativeKeyOperation(context, {method, args}) {
       if (importing && alg.length !== undefined && Number(alg.length) !== size) return fail('DataError','Invalid key length');
     } else if (!importing && alg.length === undefined) return fail('TypeError','Missing length');
     if (!Number.isInteger(size) || size <= 0 || size > 524288 || size % 8 ||
-        (name === 'AES-GCM' && ![128,192,256].includes(size)))
+        (name !== 'HMAC' && ![128,192,256].includes(size)))
       return fail(importing ? 'DataError' : 'OperationError', 'Invalid key length');
     algorithm.length = size;
     const encoded = importing ? '+' + btoa(args[1].b) : run({bytes:size/8});
@@ -51,6 +51,20 @@ function nativeKeyOperation(context, {method, args}) {
   if (key.algorithm.name === 'HMAC') {
     params.bits = Number(key.algorithm.hash.name.slice(4));
     if (method === 'verify') params.sig = btoa(data.b);
+  } else if (key.algorithm.name === 'AES-CBC') {
+    if (typeof alg.iv?.b !== 'string') return fail('TypeError','Missing IV');
+    if (alg.iv.b.length !== 16) return operation;
+    params.mode = 'CBC';
+    params.iv = btoa(alg.iv.b);
+  } else if (key.algorithm.name === 'AES-CTR') {
+    if (typeof alg.counter?.b !== 'string' || alg.length === undefined) return fail('TypeError','Missing counter or length');
+    const bits = Math.trunc(Number(alg.length));
+    if (!(bits >= 0 && bits <= 255)) return fail('TypeError','Invalid counter length');
+    if (!bits || bits > 128 || alg.counter.b.length !== 16) return operation;
+    if (Math.ceil(data.b.length / 16) > 2 ** bits) return fail('DataError','Counter would repeat');
+    params.mode = 'CTR';
+    params.bits = bits;
+    params.iv = btoa(alg.counter.b);
   } else {
     if (typeof alg.iv?.b !== 'string' || (alg.additionalData !== undefined && typeof alg.additionalData?.b !== 'string'))
       return fail('TypeError', 'Expected IV and optional additional data as buffer sources');

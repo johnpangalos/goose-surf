@@ -765,6 +765,41 @@ T.intl = async ({ page }) => {
     date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
   });
 };
+T.aesModes = async ({page}) => {
+  await page.goto(base);
+  const vectors = async () => {
+    const c = crypto.subtle;
+    const hex = b => Array.from(new Uint8Array(b), v => v.toString(16).padStart(2,'0')).join('');
+    const error = async task => { try { await task(); } catch (e) { return e.name; } };
+    const out = [];
+    for (const name of ['AES-CBC','AES-CTR']) {
+      const key = await c.importKey('raw', new Uint8Array(16), name, false, ['encrypt','decrypt']);
+      const iv = new Uint8Array(16).fill(255);
+      iv[14] = 0x55;
+      const alg = name === 'AES-CBC' ? {name,iv} : {name,counter:iv,length:9};
+      for (const n of [0,16,33]) {
+        const input = new Uint8Array(n).fill(42);
+        const encrypted = await c.encrypt(alg, key, input);
+        out.push(hex(encrypted), hex(await c.decrypt(alg,key,encrypted)));
+      }
+      const k = await c.generateKey({name,length:256}, true, ['encrypt']);
+      out.push((await c.exportKey('raw', k)).byteLength);
+      out.push(await error(() => c.decrypt(alg,k,new Uint8Array(16))));
+      if (name === 'AES-CBC') {
+        out.push(await error(() => c.decrypt(alg,key,new Uint8Array(15))));
+        out.push(await error(() => c.encrypt({name,iv:new Uint8Array(8)},key,new Uint8Array(1))));
+      } else {
+        out.push(await error(() => c.encrypt({...alg,length:1},key,new Uint8Array(33))));
+        out.push(await error(() => c.encrypt({...alg,length:0},key,new Uint8Array(16))));
+      }
+    }
+    return out;
+  };
+  const expected = await vectors();
+  // Chromium rejects a counter cycle with DataError. Node uses OperationError.
+  if (real || process.env.KS_HOST) expected[expected.length - 2] = 'DataError';
+  assert.deepEqual(await page.evaluate(vectors), expected);
+};
 T.symmetricCrypto = async ({page}) => {
   await page.goto(base);
   const values = await page.evaluate(async () => {

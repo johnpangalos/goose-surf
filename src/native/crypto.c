@@ -56,6 +56,54 @@ end:
     return result;
 }
 
+static GBytes *aes_blocks(json_object *obj, int encrypt, gboolean ctr,
+                          const guchar *key, gsize k, const guchar *data, gsize n) {
+    gsize ivn;
+    g_autofree guchar *iv = decode(obj, "iv", &ivn);
+    if (ivn != 16 || n > G_MAXINT - 32 || (k != 16 && k != 24 && k != 32)) return NULL;
+    const EVP_CIPHER *cipher;
+    int first = (int)n;
+    guchar restart[16];
+    if (ctr) {
+        cipher = k == 16 ? EVP_aes_128_ctr() : k == 24 ? EVP_aes_192_ctr() : EVP_aes_256_ctr();
+        int bits = json_object_get_int(json_object_object_get(obj, "bits"));
+        gsize blocks = (n + 15) / 16;
+        if (bits < 1 || bits > 128 || (bits < 32 && blocks > (1ULL << bits))) return NULL;
+        // EVP increments the entire counter. Split once at the requested
+        // bit boundary and restart with the original high bits intact.
+        memcpy(restart, iv, sizeof restart);
+        gsize remaining = 1;
+        for (int i = 0; i < bits; ++i) {
+            unsigned mask = 1u << (i % 8);
+            int byte = 15 - i / 8;
+            restart[byte] &= ~mask;
+            if (remaining < blocks && !(iv[byte] & mask))
+                remaining += i >= 32 ? blocks : (1u << i);
+        }
+        if (remaining < blocks) first = (int)(remaining * 16);
+    } else {
+        cipher = k == 16 ? EVP_aes_128_cbc() : k == 24 ? EVP_aes_192_cbc() : EVP_aes_256_cbc();
+        if (!encrypt && (!n || n % 16)) return NULL;
+    }
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return NULL;
+    g_autofree guchar *buf = g_malloc(n + 32);
+    GBytes *result = NULL;
+    int count = 0, last = 0;
+    if (!EVP_CipherInit_ex(ctx, cipher, NULL, key, iv, encrypt)) goto end;
+    if (first && !EVP_CipherUpdate(ctx, buf, &count, data, first)) goto end;
+    if (first < (int)n) {
+        if (!EVP_CipherInit_ex(ctx, cipher, NULL, key, restart, encrypt) ||
+            !EVP_CipherUpdate(ctx, buf + count, &last, data + first, (int)n - first)) goto end;
+        count += last;
+    }
+    if (EVP_CipherFinal_ex(ctx, buf + count, &last) > 0) result = binary_result(buf, count + last);
+end:
+    OPENSSL_cleanse(buf, n + 32);
+    EVP_CIPHER_CTX_free(ctx);
+    return result;
+}
+
 GBytes *ks_crypto(const char *data, gsize len) {
     if (len >= G_MAXINT) return NULL;
     g_autofree char *text = g_strndup(data, len);
@@ -90,7 +138,11 @@ GBytes *ks_crypto(const char *data, gsize len) {
         }
         OPENSSL_cleanse(mac, sizeof mac);
     } else if (!g_strcmp0(method, "encrypt") || !g_strcmp0(method, "decrypt")) {
-        result = gcm(obj, !strcmp(method, "encrypt"), key, k, input, n);
+        const char *mode = json_object_get_string(json_object_object_get(obj, "mode"));
+        int encrypt = !strcmp(method, "encrypt");
+        if (!mode) result = gcm(obj, encrypt, key, k, input, n);
+        else if (!strcmp(mode, "CBC") || !strcmp(mode, "CTR"))
+            result = aes_blocks(obj, encrypt, !strcmp(mode, "CTR"), key, k, input, n);
     }
     if (k) OPENSSL_cleanse(key, k);
     json_object_put(obj);
