@@ -43,6 +43,8 @@ Ship only the selected assets directory with the two executables and
 licenses. The packer keeps regular and bold Liberation Sans ready for
 first paint. Add `--all-fonts` for the smallest directory at the cost of
 decoding those two faces on first use. Both formats preserve all font data.
+The default build optimizes the host for speed. Set `KS_COMPACT_HOST=1`
+when building to optimize the host executable for size instead.
 
 Plain `bash build.sh` builds the native host when its dependencies are
 installed. Set `KS_NATIVE_HOST=0` to skip it. The original host runs with

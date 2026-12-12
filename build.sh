@@ -23,7 +23,9 @@ cc="${CC:-clang}"
 build_native() {
   "toolchain/$goose/bin/goosew" "src/$1.goose" --target native -O2 --stack-reserve 64G -o "out/$2.c"
   local -a opts=(-O2)
-  if [[ "$1" == ks_host ]]; then opts=(-Os -ffunction-sections -fdata-sections -Wl,--gc-sections); fi
+  if [[ "$1" == ks_host && "${KS_COMPACT_HOST:-0}" == 1 ]]; then
+    opts=(-Os -ffunction-sections -fdata-sections -Wl,--gc-sections)
+  fi
   "$cc" "${opts[@]}" -w -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "out/$2.c" "${@:3}" -o "out/$2.new" -lm
   mv "out/$2.new" "out/$2"
   rm "out/$2.c"
