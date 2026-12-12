@@ -1820,7 +1820,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let st = es.strs[text];
     let first = es.rules.len;
     let uses = es.layer_uses.len;
-    let frames = es.css_frs.len;
+    let named = es.named_rules.len;
     es.sel_ns.clear();
     es.sel_ns_any = -1;
     es.sel_ns_open = true;
@@ -1828,7 +1828,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
     es.sel_ns.clear();
     es.sel_ns_any = -1;
-    es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, frames: frames, nframes: es.css_frs.len - frames, regs: regs0, nregs: es.css_regs.len - regs0 });
+    es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0 });
     let id = es.sheets.len - 1;
     for i in layer_start..es.layers.len {
         if es.layers[i].name < 0 {
@@ -1950,7 +1950,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         if hi2 - lo > 1 && (es.units[lo] as i64 == '"' || es.units[lo] as i64 == '\'') { lo += 1; hi2 -= 1; }
         let key = atom_units(es, es.units[lo..hi2]);
         let body = css_text(es, b + 1, e);
-        es.css_frs.push(CssFrames { name: key, body: body, media: media, layer: layer });
+        es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer });
         es.css_motion = true;
     } else if str_eq_ascii(es, name, "property") && parent < 0 {
         var nsp = SelP { pos: css_skip(es, sp.pos, b), end: b };
@@ -1962,7 +1962,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         while hi2 > lo && is_css_space(es.units[hi2 - 1] as i64) { hi2 -= 1; }
         let key = atom_units(es, es.units[lo..hi2]);
         let body = css_text(es, b + 1, e);
-        es.cstyles.insert(key, body);
+        es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, counter: true });
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "container") {
             let was = es.css_cont;
@@ -2809,14 +2809,19 @@ fn style_update(es: Es&) {
     es.rule_stale = true;
     es.css_seq = 0;
     for i in es.layers.len { es.layers[i].seq = -1; }
-    es.frame_use.clear();
+    // Keep anonymous symbols() entries, but drop counter styles from the previous sheets.
+    for i in es.named_use {
+        let f = es.named_rules[i];
+        if f.counter { es.cstyles.remove(f.name); }
+    }
+    es.named_use.clear();
     es.reg_use.clear();
     if es.ua_sheet < 0 { css_init(es); }
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
     if es.layers.len > 0 { css_layer_order(es, -1, 0); }
-    css_frames(es);
+    css_named_rules(es);
     css_registered(es);
     for i in es.nodes.len { es.nodes[i].style = -1; }
     es.css_moving.clear();
@@ -2936,16 +2941,19 @@ fn match_syntax(es: const Es&, s: i64) -> i64 {
     if str_eq_ascii(es, s, "<color>") { return 7; }
     return 0;
 }
-// The strongest @keyframes rule of each name.
-fn css_frames(es: Es&) {
+// Resolve definitions after all active sheets have established layer order.
+fn css_named_rules(es: Es&) {
     es.keyframes.clear();
-    es.frame_at.clear();
-    for i in es.frame_use.len {
-        let f = es.css_frs[es.frame_use[i]];
+    es.named_at.clear();
+    for i in es.named_use.len {
+        let f = es.named_rules[es.named_use[i]];
         let l = css_layer_at(es, f.layer);
-        if l < dict_or(es.frame_at, f.name, 0) { continue; }
-        es.frame_at.insert(f.name, l);
-        es.keyframes.insert(f.name, f.body);
+        // Counter styles and keyframes have independent name spaces.
+        let key = if f.counter { -1 - f.name } else { f.name };
+        if l < dict_or(es.named_at, key, 0) { continue; }
+        es.named_at.insert(key, l);
+        if f.counter { es.cstyles.insert(f.name, f.body); }
+        else { es.keyframes.insert(f.name, f.body); }
     }
 }
 fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
@@ -2966,9 +2974,9 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
         let m = es.css_regs[sh.regs + i].media;
         if css_media(es, m) { es.reg_use.push(sh.regs + i); }
     }
-    for i in sh.nframes {
-        let m = es.css_frs[sh.frames + i].media;
-        if css_media(es, m) { es.frame_use.push(sh.frames + i); }
+    for i in sh.nnamed {
+        let m = es.named_rules[sh.named + i].media;
+        if css_media(es, m) { es.named_use.push(sh.named + i); }
     }
     for i in sh.n {
         if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: sh.first + i, origin: origin, root: root }); }

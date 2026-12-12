@@ -325,7 +325,7 @@ struct CssCont { text: i64, up: i64 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
-struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, frames: i64 = 0, nframes: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
+struct CssSheet { first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
 struct ActRule { rule: i64, origin: i64, root: i64 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -336,7 +336,7 @@ struct CssVar { name: i64, val: i64, next: i64, how: i64 = 0, lev: i64 = 0, tain
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
-struct CssFrames { name: i64, body: i64, media: i64, layer: i64 }
+struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
@@ -786,7 +786,7 @@ root struct Es {
     inline_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
     layers: CssLayer[>..] = [],
     layer_uses: CssLayerUse[>..] = [],
-    css_frs: CssFrames[>..] = [],
+    named_rules: CssNamedRule[>..] = [],
     // the rules in es.act by what they ask of an element: the first with a
     // key, and for each rule the next
     rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -797,9 +797,9 @@ root struct Es {
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, mq_style: bool = false, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
-    frame_use: i64[>..] = [],      // the @keyframes rules in effect
+    named_use: i64[>..] = [],      // active keyframes and counter styles
     css_seq: i64 = 0,
-    frame_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of the rule in keyframes
+    named_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of each active named rule
     hints: CssHint[>..] = [],      // presentational hints of the element being styled
     sel_ns: i64[>..] = [],      // the prefixes declared in the sheet being read, and their namespaces
     sel_anchor: i64 = -1, sel_ns_any: i64 = -1, sel_ns_open: bool = false,
