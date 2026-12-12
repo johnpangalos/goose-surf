@@ -751,7 +751,12 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
 // Where an absolutely positioned box would be: the start, from its parent's
 // border edge, of the space it has along an axis, the size of that, and what
 // share of the room left goes before it.
-fn static_rtl(es: const Es&, c: i64) -> bool { let b = ifc_root(es, c); return b >= 0 && es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && is_rtl(es, b); }
+fn static_rtl(es: const Es&, c: i64) -> bool {
+    let b = ifc_root(es, c);
+    if b < 0 { return false; }
+    if es.boxes[b].vertical_stack { return s_kw(es, es.boxes[b].st, X_WRITING_MODE) == W_VERTICAL_RL; }
+    return es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && is_rtl(es, b);
+}
 fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     let x = es.boxes[c];
     var at = x.suy;
@@ -759,6 +764,7 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if x.parent < 0 { return at, 0.0, 0.0; }
     let b = x.parent;
     let p = es.boxes[b];
+    if !col && p.vertical_stack && is_rtl(es, b) { return at, 0.0, 1.0; }
     if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }
@@ -927,6 +933,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         if arow { ny = y0 + x.mt + (ch - h - x.mt - x.mb) * share; }
         else { ny = oy + sy + x.mt + (sh - h - x.mt - x.mb) * share; }
     }
+    // A non-auto inset keeps its resolved length even on an
+    // overconstrained axis. Auto measures to the placed margin edge.
+    var area = own.garea;
+    if area < 0 {
+        area = es.gabs.len;
+        es.gabs.push(GAbs {});
+        es.boxes[c].garea = area;
+    }
+    es.gabs[area].left = if la { nx - x0 - x.ml } else { l };
+    es.gabs[area].right = if ra { x0 + cw - nx - w - x.mr } else { r };
+    es.gabs[area].top = if ta { ny - y0 - x.mt } else { t };
+    es.gabs[area].bottom = if ba { y0 + ch - ny - h - x.mb } else { d };
     es.boxes[c].x = 0.0;
     es.boxes[c].y = 0.0;
     let _cl = clip;
@@ -1719,6 +1737,15 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if p == X_PADDING_RIGHT { return px_text(es, (snap(x.pr)) / z); }
         if p == X_PADDING_BOTTOM { return px_text(es, (snap(x.pb)) / z); }
         if p == X_PADDING_LEFT { return px_text(es, (snap(x.pl)) / z); }
+        if p >= X_TOP && p <= X_LEFT && x.out >= 3 && x.garea >= 0 {
+            let length = sv(es, st, p);
+            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, length.a / z); }
+            let a = es.gabs[x.garea];
+            if p == X_TOP { return px_text(es, a.top / z); }
+            if p == X_RIGHT { return px_text(es, a.right / z); }
+            if p == X_BOTTOM { return px_text(es, a.bottom / z); }
+            return px_text(es, a.left / z);
+        }
         if p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STICKY && s_pct(es, st, p) {
             let col = p == X_TOP || p == X_BOTTOM;
             var span = es.vw;

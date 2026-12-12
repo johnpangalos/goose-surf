@@ -1424,6 +1424,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let ih = es.ih;
     es.ih = ch;
     var content = 0.0;
+    es.boxes[b].vertical_stack = false;
     var lines: i64 = 0;
     if x0.kind == BX_BLOCK && !x0.anon { lines = line_clamp(es, x0.st); }
     if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
@@ -1432,6 +1433,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if bfc && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
+    else if ch >= 0.0 && x0.kind == BX_BLOCK && !x0.anon && vertical_stack(es, b) {
+        es.boxes[b].vertical_stack = true;
+        content = lay_vertical_blocks(es, b, cw, ch);
+    }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
@@ -1498,6 +1503,51 @@ fn replaced_baseline(es: Es&, b: i64) {
         es.boxes[b].b0 = y;
         es.boxes[b].b1 = y;
     }
+}
+// A definite vertical block containing sized blocks and out-of-flow
+// descendants. Inline lines, floats and intrinsic sizing use the general path.
+fn vertical_stack(es: const Es&, b: i64) -> bool {
+    let mode = s_kw(es, es.boxes[b].st, X_WRITING_MODE);
+    if mode != W_VERTICAL_RL && mode != W_VERTICAL_LR { return false; }
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out < 3 && (x.out != 0 || x.anon || x.inl || x.kind != BX_BLOCK ||
+            s_auto(es, x.st, X_WIDTH) || s_auto(es, x.st, X_HEIGHT)) { return false; }
+        c = x.next;
+    }
+    return true;
+}
+recursive fn lay_vertical_blocks(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
+    let p = es.boxes[b];
+    let backward = s_kw(es, p.st, X_WRITING_MODE) == W_VERTICAL_RL;
+    let rtl = is_rtl(es, b);
+    let left = p.bl + p.pl;
+    let top = p.bt + p.pt;
+    var advance = 0.0;
+    var pending = 0.0;
+    var extent = 0.0;
+    var c = p.first;
+    while c >= 0 {
+        if es.boxes[c].out >= 3 {
+            let at = advance + pending;
+            es.boxes[c].sux = if backward { left + cw - at } else { left + at };
+            es.boxes[c].suy = if rtl { top + ch } else { top };
+        } else {
+            box_edges(es, c, cw);
+            let bw = clamp_w(es, c, width_prop(es, c, X_WIDTH, cw), cw);
+            lay(es, c, bw, -1.0, ch);
+            let x = es.boxes[c];
+            advance += margin_join(pending, if backward { x.mr } else { x.ml });
+            es.boxes[c].x = if backward { left + cw - advance - x.w } else { left + advance };
+            es.boxes[c].y = if rtl { top + ch - x.mb - x.h } else { top + x.mt };
+            advance += x.w;
+            pending = if backward { x.ml } else { x.mr };
+            extent = max(extent, x.mt + x.h + x.mb);
+        }
+        c = es.boxes[c].next;
+    }
+    return extent;
 }
 // Block children. Returns the content height.
 recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 {

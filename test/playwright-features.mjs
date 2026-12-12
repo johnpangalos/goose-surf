@@ -1327,6 +1327,37 @@ T.logicalScrollMargins = async ({page}) => {
     ['0px','17px','0px','33px'], ['0px','3px','0px','5px']]);
 };
 
+T.positionedInsets = async ({page}) => {
+  await page.setContent(`<style>body{margin:0}
+    section{width:200px;height:120px;padding:8px;position:relative}
+    article{width:40px;height:35px;margin:2px 6px}
+    aside{width:10px;height:8px;position:absolute;margin:4px}</style>
+    <section><article></article><aside></aside><article></article></section>`);
+  const actual = await page.evaluate(() => {
+    const parent = document.querySelector('section'), box = document.querySelector('aside');
+    const read = () => {
+      const s = getComputedStyle(box);
+      return [s.top,s.right,s.bottom,s.left];
+    };
+    const position = (mode,dir) => {
+      parent.style.cssText = 'writing-mode:'+mode+';direction:'+dir;
+      return [...Array.from(parent.children, el => [el.offsetLeft,el.offsetTop]), ...read()];
+    };
+    const samples = [position('vertical-rl','rtl'),position('vertical-lr','ltr'),position('horizontal-tb','ltr')];
+    box.style.cssText = 'left:25%;bottom:calc(50% - 1px);transform:translateX(10px)';
+    samples.push(read());
+    box.style.top = '20.7px';
+    samples.push(read());
+    return samples;
+  });
+  assert.deepEqual(actual, [
+    [[162,91],[142,116],[116,91],'112px','60px','8px','138px'],
+    [[14,10],[64,12],[60,10],'8px','138px','112px','60px'],
+    [[14,10],[12,51],[14,47],'47px','190px','73px','8px'],
+    ['53px','144px','67px','54px'], ['20.7px','144px','67px','54px']
+  ]);
+};
+
 T.styleSources = async ({page,context}) => {
   const text = '/* 🟡 theme */ h1 { color: red; }';
   await page.setContent('<style>'+text+'</style><h1>Hi</h1>');

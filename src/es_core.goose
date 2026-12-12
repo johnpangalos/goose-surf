@@ -408,7 +408,8 @@ struct LBox {
     quirk_h: bool = false, // its height for percentages is of something further out
     marker: i64 = -1, mkind: i64 = 0, mst: i64 = -1, // the mark of a list item, and its style
     grid: i64 = -1,           // of es.ginfo, for a grid
-    garea: i64 = -1,          // of es.gabs, for an absolutely positioned child of a grid
+    vertical_stack: bool = false,
+    garea: i64 = -1,          // of es.gabs, placement data for an out-of-flow box
     tf: i64 = -1,             // the innermost transform it sits in
     known: i64 = 0,           // 1 a height known before its contents, 2 not
     pct: bool = false,        // has percentages of a height that is not known
@@ -464,7 +465,13 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { at: i64, rat: i64, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
-struct GAbs { l: f64, r: f64, t: f64, d: f64, col: bool = false, row: bool = false, box: i64 = -1 }
+struct GAbs {
+    // Grid area offsets, if the containing block is a grid.
+    l: f64 = 0.0, r: f64 = 0.0, t: f64 = 0.0, d: f64 = 0.0,
+    col: bool = false, row: bool = false, box: i64 = -1,
+    // Insets before transforms, resolved against the actual containing block.
+    left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0
+}
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, w: f64 = 1.0 }

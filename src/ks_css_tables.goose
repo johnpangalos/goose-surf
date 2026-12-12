@@ -372,6 +372,7 @@ var W_WEBKIT_BOX: i64 = -1;
 var W_INLINE_WEBKIT_BOX: i64 = -1;
 var W_EMBED: i64 = -1;
 var W_SIDEWAYS_LR: i64 = -1;
+var W_VERTICAL_RL: i64 = -1;
 var W_VERTICAL_LR: i64 = -1;
 var W_HORIZONTAL_TB: i64 = -1;
 var W_ISOLATE: i64 = -1;
@@ -526,6 +527,7 @@ fn css_keywords(es: Es&) {
     W_INLINE_WEBKIT_BOX = atom(es, "-webkit-inline-box");
     W_EMBED = atom(es, "embed");
     W_SIDEWAYS_LR = atom(es, "sideways-lr");
+    W_VERTICAL_RL = atom(es, "vertical-rl");
     W_VERTICAL_LR = atom(es, "vertical-lr");
     W_HORIZONTAL_TB = atom(es, "horizontal-tb");
     W_ISOLATE = atom(es, "isolate");
