@@ -47,11 +47,14 @@ const SH_IBLOCK: i64 = 33; const SH_ALIAS: i64 = 34; const SH_GTEMPLATE: i64 = 3
 const SH_BBLOCK: i64 = 37; const SH_ALL: i64 = 38; const SH_GRID: i64 = 41; const SH_TRANSITION: i64 = 39; const SH_ANIMATION: i64 = 40;
 const SH_MASK: i64 = 42; const SH_CORNER: i64 = 43; const SH_BIMAGE: i64 = 44;
 const SH_PAIRS: i64 = 45; // border-block-width .. border-inline-color
-const CSS_SHORTS = "margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
+const SH_SCROLL_MARGIN: i64 = 58;
+const SH_SCROLL_BLOCK: i64 = 59;
+const SH_SCROLL_INLINE: i64 = 60;
+const CSS_SHORTS = "scroll-margin 58 scroll-margin-block 59 scroll-margin-inline 60 margin 1 padding 2 border 3 border-top 4 border-right 5 border-bottom 6 border-left 7 border-width 8 border-style 9 border-color 10 border-radius 11 background 12 font 13 flex 14 flex-flow 15 gap 16 grid-gap 16 overflow 17 inset 18 list-style 19 outline 20 text-decoration 21 grid-column 22 grid-row 23 grid-area 24 place-items 25 place-content 26 place-self 27 margin-inline 28 margin-block 29 padding-inline 30 padding-block 31 inset-inline 32 inset-block 33 grid-template 35 grid 41 border-inline 36 border-block 37 all 38 transition 39 animation 40 -webkit-transition 39 -webkit-animation 40 mask 42 -webkit-mask 42 corner-shape 43 corner-top-shape 52 corner-right-shape 53 corner-bottom-shape 54 corner-left-shape 55 corner-block-start-shape 52 corner-inline-end-shape 53 corner-block-end-shape 54 corner-inline-start-shape 55 text-wrap 56 text-wrap-mode 56 white-space-collapse 57 border-image 44 border-block-width 45 border-inline-width 46 border-block-style 47 border-inline-style 48 border-block-color 49 border-inline-color 50 container 51 border-block-start 4 border-inline-end 5 border-block-end 6 border-inline-start 7";
 const SH_WRAP: i64 = 56; const SH_COLLAPSE: i64 = 57;
 const SH_CORNERS: i64 = 52; // corner-top-shape and so on around
 // Aliases: name and the longhand it stands for.
-const CSS_ALIASES = "-webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style border-block-start-color border-top-color border-block-end-color border-bottom-color border-block-start-style border-top-style border-block-end-style border-bottom-style corner-start-start-shape corner-top-left-shape corner-start-end-shape corner-top-right-shape corner-end-start-shape corner-bottom-left-shape corner-end-end-shape corner-bottom-right-shape";
+const CSS_ALIASES = "scroll-margin-block-start scroll-margin-top scroll-margin-inline-end scroll-margin-right scroll-margin-block-end scroll-margin-bottom scroll-margin-inline-start scroll-margin-left -webkit-mask-image mask-image -webkit-mask-position mask-position -webkit-mask-size mask-size -webkit-mask-repeat mask-repeat -webkit-mask-origin mask-origin -webkit-mask-clip mask-clip -webkit-mask-composite mask-composite -webkit-mask-mode mask-mode -webkit-clip-path clip-path -webkit-filter filter -webkit-background-clip background-clip -webkit-background-size background-size -webkit-background-origin background-origin -webkit-backdrop-filter backdrop-filter word-wrap overflow-wrap grid-row-gap row-gap grid-column-gap column-gap margin-inline-start margin-left margin-inline-end margin-right margin-block-start margin-top margin-block-end margin-bottom padding-inline-start padding-left padding-inline-end padding-right padding-block-start padding-top padding-block-end padding-bottom inset-inline-start left inset-inline-end right inset-block-start top inset-block-end bottom border-inline-start-width border-left-width border-inline-end-width border-right-width border-start-start-radius border-top-left-radius border-start-end-radius border-top-right-radius border-end-start-radius border-bottom-left-radius border-end-end-radius border-bottom-right-radius inline-size width block-size height min-inline-size min-width max-inline-size max-width min-block-size min-height max-block-size max-height -webkit-user-select user-select -webkit-appearance appearance -webkit-box-shadow box-shadow -webkit-transform transform -webkit-text-fill-color color -webkit-flex-grow flex-grow overflow-inline overflow-x overflow-block overflow-y border-block-start-width border-top-width border-block-end-width border-bottom-width border-inline-start-color border-left-color border-inline-end-color border-right-color border-inline-start-style border-left-style border-inline-end-style border-right-style border-block-start-color border-top-color border-block-end-color border-bottom-color border-block-start-style border-top-style border-block-end-style border-bottom-style corner-start-start-shape corner-top-left-shape corner-start-end-shape corner-top-right-shape corner-end-start-shape corner-bottom-left-shape corner-end-end-shape corner-bottom-right-shape";
 
 // The user agent style sheet.
 // The number of a namespace beyond the known ones.
@@ -115,6 +118,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("th{text-align:center}\n");
     b.append("col{display:table-column}\n");
     b.append("colgroup{display:table-column-group}\n");
+    b.append("input,textarea,select,button,meter,progress{appearance:auto}input[type=hidden i]{appearance:none}\n");
     b.append("input,textarea,select,button{font:13.3333px sans-serif;margin:0;display:inline-block;color:fieldtext;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-align:start;cursor:default}\n");
     b.append("input,textarea{background-color:field;border:2px inset #767676;padding:1px 2px;cursor:text}\n");
     b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0 0 0 1px}\n");
@@ -252,7 +256,7 @@ fn css_init(es: Es&) {
     var ub: u8[>..] = [];
     ua_css(ub);
     let ua = str_new(es, ub[..]);
-    es.ua_sheet = css_sheet(es, ua);
+    es.ua_sheet = css_sheet(es, ua, 0);
     es.css_motion = false;
 }
 fn css_word_end(t: const u8[:], i: i64) -> i64 {
@@ -547,7 +551,8 @@ fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
 fn css_flows(es: const Es&, name: i64) -> bool {
     let z = es.strs[name];
     if z.len < 10 { return false; }
-    for i in z.len - 5 {
+    // Include a trailing five-letter "block" in logical shorthands.
+    for i in z.len - 4 {
         let c = es.units[z.start + i] as i64;
         if c != 'b' && c != 'i' && c != 's' && c != 'e' { continue; }
         if i > 0 && es.units[z.start + i - 1] as i64 != '-' { continue; }
@@ -561,6 +566,7 @@ fn decl_prop(es: const Es&, st: i64, d: CssDecl) -> i64 {
     if !d.flow { return d.prop; }
     return flow_prop(es, st, d.prop);
 }
+const SCROLL_SIDES: i64[4] = [X_SCROLL_MARGIN_TOP, X_SCROLL_MARGIN_RIGHT, X_SCROLL_MARGIN_BOTTOM, X_SCROLL_MARGIN_LEFT];
 const FLOW_GROUPS: i64[6] = [X_MARGIN_TOP, X_PADDING_TOP, X_TOP, X_BORDER_TOP_WIDTH, X_BORDER_TOP_STYLE, X_BORDER_TOP_COLOR];
 // A longhand by its place when text goes right and down, as it is.
 fn flow_prop(es: const Es&, st: i64, p: i64) -> i64 {
@@ -578,6 +584,10 @@ fn flow_prop(es: const Es&, st: i64, p: i64) -> i64 {
         if mode == W_SIDEWAYS_LR { is = 2; }
     }
     if rtl { is = (is + 2) % 4; }
+    if p == X_SCROLL_MARGIN_TOP { return SCROLL_SIDES[bs]; }
+    if p == X_SCROLL_MARGIN_BOTTOM { return SCROLL_SIDES[(bs + 2) % 4]; }
+    if p == X_SCROLL_MARGIN_LEFT { return SCROLL_SIDES[is]; }
+    if p == X_SCROLL_MARGIN_RIGHT { return SCROLL_SIDES[(is + 2) % 4]; }
     for g in FLOW_GROUPS {
         if p < g || p > g + 3 { continue; }
         let i = p - g;
@@ -1057,6 +1067,9 @@ fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
     if code == SH_WRAP { css_push(es, X_WRAP, v, imp); return; }
     if code == SH_COLLAPSE { css_push(es, X_COLLAPSE, v, imp); return; }
     var p0: i64 = -1; var n: i64 = 0;
+    if code == SH_SCROLL_MARGIN { for side in SCROLL_SIDES { css_push(es, side, v, imp); } return; }
+    if code == SH_SCROLL_BLOCK { css_push(es, X_SCROLL_MARGIN_TOP, v, imp); css_push(es, X_SCROLL_MARGIN_BOTTOM, v, imp); return; }
+    if code == SH_SCROLL_INLINE { css_push(es, X_SCROLL_MARGIN_LEFT, v, imp); css_push(es, X_SCROLL_MARGIN_RIGHT, v, imp); return; }
     if code == SH_MARGIN { p0 = X_MARGIN_TOP; n = 4; }
     else if code == SH_MBLOCK { css_push(es, X_MARGIN_TOP, v, imp); css_push(es, X_MARGIN_BOTTOM, v, imp); return; }
     else if code == SH_MINLINE { css_push(es, X_MARGIN_LEFT, v, imp); css_push(es, X_MARGIN_RIGHT, v, imp); return; }
@@ -1367,6 +1380,9 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     }
     if code == SH_TRANSITION { css_motion_parts(es, false, m, n, imp); return; }
     if code == SH_ANIMATION { css_motion_parts(es, true, m, n, imp); return; }
+    if code == SH_SCROLL_MARGIN { css_four(es, X_SCROLL_MARGIN_TOP, X_SCROLL_MARGIN_RIGHT, X_SCROLL_MARGIN_BOTTOM, X_SCROLL_MARGIN_LEFT, 'l', m, n, imp); return; }
+    if code == SH_SCROLL_BLOCK { css_two(es, X_SCROLL_MARGIN_TOP, X_SCROLL_MARGIN_BOTTOM, 'l', m, n, imp); return; }
+    if code == SH_SCROLL_INLINE { css_two(es, X_SCROLL_MARGIN_LEFT, X_SCROLL_MARGIN_RIGHT, 'l', m, n, imp); return; }
     if code == SH_MARGIN { css_four(es, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, 'l', m, n, imp); return; }
     if code == SH_PADDING { css_four(es, X_PADDING_TOP, X_PADDING_RIGHT, X_PADDING_BOTTOM, X_PADDING_LEFT, 'l', m, n, imp); return; }
     if code == SH_INSET { css_four(es, X_TOP, X_RIGHT, X_BOTTOM, X_LEFT, 'l', m, n, imp); return; }
@@ -1788,9 +1804,17 @@ fn css_scan(es: const Es&, p: i64, hi: i64, s1: i64, s2: i64, s3: i64) -> i64 {
     return hi;
 }
 // Parse the sheet text once; returns a sheet index.
-fn css_sheet(es: Es&, text: i64) -> i64 {
+fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
+    // Identical sheets normally share rules. Each anonymous layer must
+    // instead occupy the position of its owning sheet in document order.
+    let local = ((owner + 1) << 32) | text;
     let hit = es.sheet_by_str.get(text);
-    if hit { return hit; }
+    if hit {
+        if hit >= 0 { return hit; }
+        let own = es.sheet_by_str.get(local);
+        if own { return own; }
+    }
+    let layer_start = es.layers.len;
     let st = es.strs[text];
     let first = es.rules.len;
     let uses = es.layer_uses.len;
@@ -1804,6 +1828,13 @@ fn css_sheet(es: Es&, text: i64) -> i64 {
     es.sel_ns_any = -1;
     es.sheets.push(CssSheet { first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, frames: frames, nframes: es.css_frs.len - frames, regs: regs0, nregs: es.css_regs.len - regs0 });
     let id = es.sheets.len - 1;
+    for i in layer_start..es.layers.len {
+        if es.layers[i].name < 0 {
+            es.sheet_by_str.insert(text, -1);
+            es.sheet_by_str.insert(local, id);
+            return id;
+        }
+    }
     es.sheet_by_str.insert(text, id);
     return id;
 }
@@ -2775,7 +2806,7 @@ fn style_update(es: Es&) {
     if es.ua_sheet < 0 { css_init(es); }
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
-    if es.adopted >= 0 { let sh = css_sheet(es, es.adopted); css_activate(es, sh, 1, es.doc); }
+    if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
     if es.layers.len > 0 { css_layer_order(es, -1, 0); }
     css_frames(es);
     css_registered(es);
@@ -2935,7 +2966,7 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
 // Activate the sheets below root, descending into shadow trees.
 recursive fn css_collect(es: Es&, root: i64) {
     let extra = es.shadow_sheets.get(root);
-    if extra { let sh = css_sheet(es, extra); css_activate(es, sh, 1, root); }
+    if extra { let sh = css_sheet(es, extra, root); css_activate(es, sh, 1, root); }
     var n = node_next(es, root, root);
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT {
@@ -2948,7 +2979,7 @@ recursive fn css_collect(es: Es&, root: i64) {
                     else if c >= 0 { let tc = text_content(es, n); text = intern(es, tc); }
                 }
                 let m = attr_get(es, n, A_MEDIA);
-                if text >= 0 && css_media(es, m) { let sh = css_sheet(es, text); css_activate(es, sh, 1, root); }
+                if text >= 0 && css_media(es, m) { let sh = css_sheet(es, text, n); css_activate(es, sh, 1, root); }
             }
             if es.nodes[n].shadow >= 0 { css_collect(es, es.nodes[n].shadow); }
         }

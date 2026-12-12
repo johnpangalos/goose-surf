@@ -1280,6 +1280,53 @@ T.cookies = async ({ page, context }) => {
   await page.reload();
   assert.equal(await page.textContent('#o'), '');
 };
+T.allDeclaration = async ({page}) => {
+  await page.setContent('<style>div {color:red;width:71px}</style><div></div>');
+  const states = await page.evaluate(() => {
+    const el = document.querySelector('div'), s = el.style, result = [];
+    const read = () => result.push([s.length,s.item(0),s.all,s.width,s.color,s.getPropertyPriority('all'),
+      getComputedStyle(el).color,getComputedStyle(el).width]);
+    s.cssText='all:initial'; read();
+    s.width='11px'; read();
+    s.removeProperty('width'); read();
+    s.cssText='all:initial!important;color:green'; read();
+    s.color='blue'; read();
+    s.cssText='width:32px!important;all:initial'; read();
+    s.cssText='all:initial;direction:rtl;--x:1'; read();
+    return result;
+  });
+  const initial = [1,'all','initial','initial','initial','','rgb(0, 0, 0)','auto'];
+  assert.deepEqual(states,[
+    initial, [2,'all','','11px','initial','','rgb(0, 0, 0)','11px'], initial,
+    [1,'all','initial','initial','initial','important','rgb(0, 0, 0)','auto'],
+    [2,'all','','initial','blue','important','rgb(0, 0, 0)','auto'],
+    [2,'all','','32px','initial','','rgb(0, 0, 0)','32px'],
+    [3,...initial.slice(1)]
+  ]);
+};
+T.logicalScrollMargins = async ({page}) => {
+  await page.setContent('<button></button><div></div><svg><path/></svg>');
+  const actual = await page.evaluate(() => {
+    const box = document.querySelector('div'), path = document.querySelector('path');
+    const margins = text => {
+      box.style.cssText = text;
+      const s = getComputedStyle(box);
+      return [s.scrollMarginTop,s.scrollMarginRight,s.scrollMarginBottom,s.scrollMarginLeft];
+    };
+    path.style.paintOrder = 'stroke markers fill';
+    path.style.paintOrder = 'fill fill';
+    return [getComputedStyle(box).appearance, getComputedStyle(document.querySelector('button')).appearance,
+      getComputedStyle(path).paintOrder,
+      margins('scroll-margin:1px 2px 3px 4px'),
+      margins('direction:rtl;scroll-margin-inline:11px 22px'),
+      margins('writing-mode:vertical-rl;scroll-margin-block:17px 33px'),
+      margins('scroll-margin:3px;scroll-margin-inline-start:5px;scroll-margin-block:initial')];
+  });
+  assert.deepEqual(actual, ['none','auto','stroke markers',
+    ['1px','2px','3px','4px'], ['0px','11px','0px','22px'],
+    ['0px','17px','0px','33px'], ['0px','3px','0px','5px']]);
+};
+
 T.styleSources = async ({page,context}) => {
   const text = '/* 🟡 theme */ h1 { color: red; }';
   await page.setContent('<style>'+text+'</style><h1>Hi</h1>');

@@ -410,7 +410,7 @@ padding-block-end ~ <lp0> ~ 0px
 padding-inline-start ~ <lp0> ~ 0px
 padding-inline-end ~ <lp0> ~ 0px
 page ~ auto | <custom-ident> ~ auto
-paint-order ~ normal | fill || stroke || markers ~ normal ~ i
+paint-order ~ normal | [fill | stroke | markers]{1,3} ~ normal ~ i
 perspective ~ none | <length [0,∞]> ~ none
 perspective-origin ~ <position> ~ 50% 50%
 pointer-events ~ auto | none | visiblePainted | visibleFill | visibleStroke | visible | painted | fill | stroke | all | bounding-box ~ auto ~ i
@@ -674,7 +674,14 @@ SERIAL["'justify-items"] = ps => { const s = texts(ps); return s; };
 SERIAL["'grid-auto-flow"] = ps => { const s = texts(ps); return s.length === 2 && s[0] === 'row' ? ['dense'] : s; };
 SERIAL["'contain"] = ps => { const s = texts(ps).join(' '); return [s === 'size layout style paint' ? 'strict' : s === 'layout style paint' ? 'content' : s]; };
 SERIAL["'scroll-snap-type"] = ps => { const s = texts(ps); return s[1] === 'proximity' ? [s[0]] : s; };
-SERIAL["'paint-order"] = ps => { const s = texts(ps), all = ['fill', 'stroke', 'markers']; if (s[0] === 'normal') return s; const full = [...s, ...all.filter(x => !s.includes(x))]; if (full.join() === all.join()) return ['normal']; for (let n = 1; n <= 3; n++) { const head = full.slice(0, n); if ([...head, ...all.filter(x => !head.includes(x))].join() === full.join()) return head; } return full; };
+// Paint operations retain their order. Omitted operations follow in SVG default order.
+SERIAL["'paint-order"] = ps => {
+  const s = texts(ps), all = ['fill', 'stroke', 'markers'];
+  if (s[0] === 'normal') return s;
+  if (new Set(s).size !== s.length) return null;
+  const full = [...s, ...all.filter(x => !s.includes(x))];
+  return full[1] === all.find(x => x !== full[0]) ? s.slice(0, 1) : s.slice(0, 2);
+};
 SERIAL["'text-emphasis-position"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'right' ? [s[0]] : s; };
 SERIAL["'text-emphasis-style"] = ps => { const s = texts(ps); if (s.length === 2 && s[0] === 'filled') return [s[1]]; return s; };
 SERIAL["'ruby-position"] = ps => { const s = texts(ps); return s.length === 2 && s[1] === 'over' ? ['alternate'] : s; };

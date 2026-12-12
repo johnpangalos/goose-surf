@@ -80,12 +80,32 @@ const plain = (p, text) => {
   return any;
 };
 // Puts a declaration in the block; says whether it meant something.
+// "all" occupies one declaration slot. It supplies a default to
+// resettable longhands without changing their enumeration.
+const resettable = new Set(SHORTS.get('all').longs);
+const entry = (map, p) => map.get(p) || (resettable.has(p) && map.get('all'));
 const declare = (map, name, text, imp, append) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
+  if (p === 'all') {
+    const parsed = CSSP.parse(p,text);
+    if (!parsed) return false;
+    const prev = map.get('all');
+    if (append && prev && prev.imp && !imp) return true;
+    const important = [];
+    for (const [k,e] of map) {
+      if (!resettable.has(k)) continue;
+      if (append && e.imp && !imp) important.push([k,e]);
+      map.delete(k);
+    }
+    if (append) map.delete('all');
+    map.set('all',{v:parsed.raw ?? parsed.color, imp, from:null});
+    for (const [k,e] of important) map.set(k,e);
+    return true;
+  }
   if (!append && !custom && plain(p, text)) { map.set(p, { v: text, imp, from: null }); return true; }
   const r = CSSP.parse(name, text);
   if (!r) return false;
-  const put = (l, e) => { if (append) { const o = map.get(l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
+  const put = (l, e) => { if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
   if (r.raw !== undefined) {
     const sh = SHORTS.get(p);
     if (!sh) { put(p, { v: r.raw, imp, from: null }); return true; }
@@ -109,27 +129,30 @@ const WIDE = CSSV.WIDE;
 const shortText = (map, sh) => {
   let first = null, wide = 0;
   for (const l of sh.longs) {
-    const e = map.get(l);
+    const e = entry(map,l);
     if (!e) return '';
     if (!first) first = e; else if (e.imp !== first.imp || e.from !== first.from) return '';
     if (WIDE.has(e.v)) wide++;
   }
   if (first.from) return first.from.p === sh.name ? first.from.text : '';
-  if (wide) return wide === sh.longs.length && sh.longs.every(l => map.get(l).v === first.v) ? first.v : '';
-  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr)\(/i.test(map.get(l).v))) return '';
-  return sh.text(l => map.get(l).v);
+  if (wide) return wide === sh.longs.length && sh.longs.every(l => entry(map,l).v === first.v) ? first.v : '';
+  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr)\(/i.test(entry(map,l).v))) return '';
+  return sh.text(l => entry(map,l).v);
 };
 const get = (map, name) => {
   if (name.startsWith('--')) { const e = map.get(name); return e ? e.v : ''; }
-  const p = CSSP.resolveName(name), e = map.get(p);
+  const p = CSSP.resolveName(name), e = entry(map,p);
+  if (p === 'all' && e) {
+    for (const [k, item] of map) if (resettable.has(k) && item.v !== e.v) return '';
+  }
   if (e) return e.from ? '' : e.v;
   const sh = SHORTS.get(p);
   return sh ? shortText(map, sh) : '';
 };
 const priority = (map, name) => {
-  const p = name.startsWith('--') ? name : CSSP.resolveName(name), e = map.get(p), sh = SHORTS.get(p);
+  const p = name.startsWith('--') ? name : CSSP.resolveName(name), e = entry(map,p), sh = SHORTS.get(p);
   if (e) return e.imp ? 'important' : '';
-  return sh && sh.longs.every(l => map.get(l) && map.get(l).imp) ? 'important' : '';
+  return sh && sh.longs.every(l => entry(map,l)?.imp) ? 'important' : '';
 };
 const remove = (map, name) => {
   const p = name.startsWith('--') ? name : CSSP.resolveName(name), sh = SHORTS.get(p);
@@ -139,10 +162,23 @@ const remove = (map, name) => {
 };
 const none = [];
 const lines = (map, cascade) => {
+  const all = map.get('all');
+  if (all) {
+    // Serialization expands conflicting overrides. Deleting the
+    // override restores the compact declaration and its default.
+    for (const [p,e] of map) {
+      if (!resettable.has(p) || (e.v === all.v && e.imp === all.imp)) continue;
+      const expanded = new Map();
+      // Explicit physical and logical overrides must follow the reset.
+      for (const l of resettable) if (!map.has(l)) expanded.set(l,all);
+      for (const [k,v] of map) if (k !== 'all') expanded.set(k,v);
+      return lines(expanded,cascade);
+    }
+  }
   const done = new Set(), out = [];
   if (map.size > 300) { const v = shortText(map, SHORTS.get('all')); if (v) { out.push(`all: ${v}${map.get('color').imp ? ' !important' : ''};`); for (const l of SHORTS.get('all').longs) done.add(l); } }
   for (const [l, e] of map) {
-    if (done.has(l)) continue;
+    if (done.has(l) || (all && resettable.has(l))) continue;
     const d = PROPS.get(l);
     let hit = false;
     if (d) for (const s of d.in || none) {
