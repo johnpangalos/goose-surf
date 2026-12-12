@@ -145,6 +145,26 @@ const fragmentCases = [
   ['absent',[],40],
 ];
 
+const historySetup = `(() => {
+  window.historyEvents=[];
+  addEventListener('popstate', e=>historyEvents.push(['pop',e.state.key,location.pathname,location.hash]));
+  addEventListener('hashchange', e=>historyEvents.push(['hash',e.oldURL,e.newURL]));
+  history.replaceState({key:'a'},'', '/demo/history#alpha');
+  history.pushState({key:'b'},'', '/demo/history#beta');
+  history.pushState({key:'c'},'', '/demo/other#beta');
+  return historyEvents;
+})()`;
+const historyCases = [
+  ['history.go(-1.9)','b','history','beta',null],
+  ['history.go(4294967295)','a','history','alpha',['history#beta','history#alpha']],
+  ['history.go("1")','b','history','beta',['history#alpha','history#beta']],
+  ['history.forward()','c','other','beta',null],
+];
+const historyExpected = (key,path,hash,urls) => [
+  ['pop',key,'/demo/'+path,'#'+hash],
+  ...(urls ? [['hash',...urls.map(part=>origin+'/demo/'+part)]] : []),
+];
+
 const origin = 'https://fixture.invalid';
 const first = origin + '/demo/index.html';
 const second = origin + '/next.html?mode=demo';
@@ -298,6 +318,11 @@ try{
     assert.deepEqual(await eval_(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
   for (const [hash,items,y] of fragmentCases)
     assert.equal(await eval_(fragmentCase(hash,items)),y,'Fragment '+hash);
+  assert.deepEqual(await eval_(historySetup),[],'State writes do not fire traversal events');
+  for (const [step,key,path,hash,urls] of historyCases) {
+    await eval_('historyEvents.length=0; '+step);
+    assert.deepEqual(await eval_('historyEvents'),historyExpected(key,path,hash,urls),step+' to '+key);
+  }
   await stopEngine();
 } finally {
   clearTimeout(deadline);
@@ -355,6 +380,13 @@ if (packageDir || chromePath) {
       assert.deepEqual(await page.evaluate(boxlessScroll(display,detach)),offsets,`display=${display} detach=${detach}`);
     for (const [hash,items,y] of fragmentCases)
       assert.equal(await page.evaluate(fragmentCase(hash,items)),y,'Fragment '+hash);
+    assert.deepEqual(await page.evaluate(historySetup),[],'State writes do not fire traversal events');
+    for (const [step,key,path,hash,urls] of historyCases) {
+      await page.evaluate('historyEvents.length=0; '+step);
+      await page.waitForFunction(([path,hash])=>location.pathname===path&&location.hash===hash,['/demo/'+path,'#'+hash],{timeout:3000});
+      if (urls) await page.waitForFunction(()=>historyEvents.length>=2,null,{timeout:3000});
+      assert.deepEqual(await page.evaluate('historyEvents'),historyExpected(key,path,hash,urls),step+' to '+key);
+    }
   } finally { await browser.close(); }
 }
-console.log('Offline engine: canceled links, relative navigation, fragment precedence and Back/Forward, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));
+console.log('Offline engine: canceled links, relative navigation, fragment precedence, History.go coercion and traversal events, manual scroll, CSS scroll-margin/scroll-padding, nested nearest and boxless scroll, and exact restored screenshots'+(packageDir?' (Chrome behavior matched)':''));

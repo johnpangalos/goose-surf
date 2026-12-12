@@ -42,6 +42,9 @@ usable and publish only tested changes.
   zero-sized box still aligns normally.
   Same-document fragment scrolling checks raw IDs and legacy names before
   percent-decoded values, then recognizes a case-insensitive Top fallback.
+  History.go coerces deltas to signed 32-bit integers before local traversal.
+  Reference fixtures check string, fractional and wrapped deltas, event
+  order and URLs, and that state writes do not fire traversal events.
 
 
 ## First upstream browser acceptance test

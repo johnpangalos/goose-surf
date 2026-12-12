@@ -313,7 +313,8 @@ class History {
   set scrollRestoration(v) { if (v === 'auto' || v === 'manual') hist[histAt].restoration = v; }
   pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, structuredClone(s), true); }
   replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, structuredClone(s), false); }
-  go(n = 0) { if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
+  // History.go takes a Web IDL long, not an arbitrary JavaScript value.
+  go(n = 0) { n |= 0; if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
 }
 K.traverse = n => {
   const h = hist[histAt + n];
