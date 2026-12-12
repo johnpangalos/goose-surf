@@ -31,6 +31,24 @@ let stable = {value: 20};
   cyclic.self = cyclic;
   const list = [cyclic,,cyclic];
   const map = new Map([[cyclic, {value: 'mapped'}]]);
+  // Walk past deleted entries even when collection moves the cursor.
+  // An exhausted cursor stays exhausted, one on a cleared set can see adds.
+  const changing = new Map([['a',1], ['b',2], ['c',3]]);
+  const entries = changing.entries();
+  entries.next(); entries.next();
+  changing.delete('b');
+  const cleared = new Set([1, 2]);
+  const pending = cleared.values();
+  pending.next();
+  cleared.clear();
+  const exhausted = cleared.values();
+  exhausted.next();
+  window.resumeCollections = () => {
+    changing.set('b', 4);
+    cleared.add(9);
+    return [entries.next().value, entries.next().value, pending.next().value,
+            exhausted.next().done, changing.get('a'), changing.get('b')];
+  };
   const closure = () => list;
   // Each iterator is the only remaining handle to its target. Suspend
   // with a partially consumed cursor, then resume after several collections.
@@ -96,6 +114,26 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         if i % 10 == 9:
             samples.append(rss_kib(page))
     elapsed = time.monotonic() - start
+    tables = []
+    for i in range(24):
+        result = exchange(page, t='cdp', id=200+i, method='Runtime.evaluate',
+                          params={'expression':"""(() => {
+                            let total = 0;
+                            for (let i=0; i<1000; i++) {
+                              const map = new Map(), set = new Set();
+                              map.set(set, map);
+                              set.add(map);
+                              map.set('point', {x:i});
+                              total += map.get('point').x;
+                            }
+                            return total;
+                          })()""", 'returnByValue':True})
+        assert result['value'] == 499500, result
+        if i % 4 == 3:
+            tables.append(rss_kib(page))
+    print('24,000 cyclic Map/Set pairs, RSS (KiB) every four batches', tables)
+    if len(sys.argv) == 1:
+        assert max(tables[1:]) - min(tables[1:]) < 8 * 1024, 'collection storage kept growing'
     scopes = []
     for i in range(40):
         result = exchange(page, t='cdp', id=100+i, method='Runtime.evaluate',
@@ -124,6 +162,9 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     iterators = exchange(page, t='cdp', id=143, method='Runtime.evaluate',
                          params={'expression':'iterate()', 'returnByValue':True})
     assert iterators['value'] == [42, 21, '🪿'], iterators
+    resumed_maps = exchange(page, t='cdp', id=144, method='Runtime.evaluate',
+                            params={'expression':'resumeCollections()', 'returnByValue':True})
+    assert resumed_maps['value'] == [['c', 3], ['b', 4], 9, True, 1, 4], resumed_maps
     secret = exchange(page, t='cdp', id=63, method='Runtime.callFunctionOn',
                       params={'objectId':remote['objectId'], 'returnByValue':True,
                               'functionDeclaration':'function(){ return this.secret; }'})

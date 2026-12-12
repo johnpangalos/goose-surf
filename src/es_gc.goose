@@ -2,9 +2,10 @@
 // A native function can hold unregistered object and property indices until
 // it returns. Never collect inside a call, a dialog or a microtask checkpoint.
 import es_vm;
+import es_lib3;
 
 fn gc_budget(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
+    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     es.gc_next = used + max(16384, used / 4);
 }
 fn gc_init(es: Es&) {
@@ -102,7 +103,7 @@ fn gc_roots(es: Es&) {
     // while the iterator itself is reachable (including suspended frames).
     for i in es.objs.len {
         let cls = es.objs[i].cls;
-        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER) { gc_mark(es, i); }
+        if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }
     for i in es.realms.len {
@@ -134,10 +135,6 @@ fn gc_roots(es: Es&) {
         let extra = es.host_obj_cache.get(t.id + 6000000000000);
         if extra { gc_mark(es, extra); }
     }
-    for i in es.mapents.len {
-        let m = es.mapents[i];
-        if m.live { gc_val(es, m.key); gc_val(es, m.v); }
-    }
     for i in es.promises.len { gc_val(es, es.promises[i].value); }
     for i in es.reactions.len {
         let r = es.reactions[i];
@@ -148,7 +145,74 @@ fn gc_roots(es: Es&) {
         gc_val(es, j.a); gc_val(es, j.b); gc_val(es, j.c); gc_mark(es, j.d);
     }
 }
+// Collection iterators can outlive the wrapper, so trace each table once
+// from either owner. Keep weak keys conservative while their table lives.
+fn gc_collection(es: Es&, tab: i64) {
+    if tab < 0 || es.gc_tables[tab] >= 0 { return; }
+    es.gc_tables[tab] = 0;
+    var e = es.maptabs[tab].first;
+    while e >= 0 {
+        let item = es.mapents[e];
+        if item.live { gc_val(es, item.key); gc_val(es, item.v); }
+        e = item.next;
+    }
+}
+fn gc_is_collection(cls: i64) -> bool {
+    return cls == OC_MAP || cls == OC_SET || cls == OC_WEAKMAP || cls == OC_WEAKSET;
+}
+fn gc_collection_iterator(o: Obj) -> bool {
+    return o.cls == OC_ITER && o.a >= ITK_MAP_ENTRIES && o.a <= ITK_SET_ENTRIES;
+}
+// Preserve insertion order while rebuilding the hash index. A cursor on
+// a deleted entry resumes after its closest surviving predecessor, or at
+// the beginning (-2) if every earlier entry in this table was deleted.
+fn gc_compact_maps(es: Es&) {
+    var count: i64 = 0;
+    for i in es.gc_tables.len {
+        if es.gc_tables[i] < 0 { continue; }
+        es.gc_tables[i] = count;
+        es.maptabs[count] = MapTab {};
+        count += 1;
+    }
+    es.maptabs.resize(count);
+    es.gc_index.clear();
+    es.gc_index.resize(es.mapents.len, -2);
+    es.mapidx.clear();
+    var n: i64 = 0;
+    for i in es.mapents.len {
+        let item = es.mapents[i];
+        let tab = es.gc_tables[item.tab];
+        if tab < 0 { continue; }
+        let last = es.maptabs[tab].last;
+        if !item.live {
+            if last >= 0 { es.gc_index[i] = last; }
+            continue;
+        }
+        let slot = map_slot(tab, map_key_hash(es, item.key));
+        var chain: i64 = -1;
+        let head = es.mapidx.get(slot);
+        if head { chain = head; es.mapidx.update(slot, n) { it = n; }; } else { es.mapidx.insert(slot, n); }
+        es.gc_index[i] = n;
+        es.mapents[n] = MapEnt { key: item.key, v: item.v, tab: tab, prev: last, chain: chain };
+        if last >= 0 { es.mapents[last].next = n; } else { es.maptabs[tab].first = n; }
+        es.maptabs[tab].last = n;
+        es.maptabs[tab].size += 1;
+        n += 1;
+    }
+    es.mapents.resize(n);
+    for i in es.objs.len {
+        if !es.gc_live[i] { continue; }
+        let o = es.objs[i];
+        if gc_is_collection(o.cls) && o.a >= 0 { es.objs[i].a = es.gc_tables[o.a]; }
+        if gc_collection_iterator(o) {
+            es.objs[i].b = es.gc_tables[o.b];
+            if o.c >= 0 { es.objs[i].c = es.gc_index[o.c]; }
+        }
+    }
+}
 fn gc_trace(es: Es&) {
+    es.gc_tables.clear();
+    es.gc_tables.resize(es.maptabs.len, -1);
     es.gc_live.resize(0);
     es.gc_live.resize(es.objs.len, false);
     es.gc_env.resize(0);
@@ -175,8 +239,12 @@ fn gc_trace(es: Es&) {
         gc_mark(es, o.proto); gc_val(es, o.pv);
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
-        if o.cls != OC_FUNC && o.cls != OC_NODE { gc_mark(es, o.a); gc_mark(es, o.b); }
-        gc_mark(es, o.c); gc_mark(es, o.d);
+        if gc_is_collection(o.cls) { gc_collection(es, o.a); }
+        else if gc_collection_iterator(o) { gc_collection(es, o.b); }
+        else {
+            if o.cls != OC_FUNC && o.cls != OC_NODE { gc_mark(es, o.a); gc_mark(es, o.b); }
+            gc_mark(es, o.c); gc_mark(es, o.d);
+        }
         for i in o.el_len { gc_val(es, es.els[o.el_start + i]); }
         var p = o.first;
         while p >= 0 {
@@ -290,7 +358,7 @@ fn gc_sweep(es: Es&) {
     es.els.resize(n);
 }
 fn gc_idle(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len;
+    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     if used < es.gc_next && es.gc_text_size < 1048576 { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
@@ -303,6 +371,7 @@ fn gc_idle(es: Es&) {
     es.gc_started = true;
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_insts.len > 0 { return; }
     gc_trace(es);
+    gc_compact_maps(es);
     gc_text(es);
     gc_scopes(es);
     gc_sweep(es);
