@@ -14,7 +14,7 @@ const source = (program, assets) => {
     const dir = mkdtempSync(join(tmpdir(), 'ks-engine-'));
     const path = join(dir, 'engine');
     const env = {};
-    for (const key of ['KS_PAGE_RSS_MIB', 'KS_PAGE_CPU_SECONDS', 'KS_PAGE_WALL_SECONDS']) {
+    for (const key of ['KS_PAGE_RSS_MIB', 'KS_FACTORY_RSS_MIB', 'KS_PAGE_CPU_SECONDS', 'KS_PAGE_WALL_SECONDS']) {
       if (process.env[key] !== undefined) env[key] = process.env[key];
     }
     const child = spawn(program, ['--from', path, assets], { stdio: ['pipe', 'pipe', 'inherit'], env });

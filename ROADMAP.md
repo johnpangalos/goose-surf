@@ -170,7 +170,26 @@ replaces the page process in Goose.
 The collector now recovers exact UTF-16 ranges, preserves shared slices
 and reuses dead string records. Host-only collection of temporary slices,
 medium-sized strings and regular expression objects reduced growth during
-navigation. Host memory still grows. A separate [collector check](test-engine-gc.py)
+navigation.
+
+An extended run with `NAVIGATIONS=500` checked the text of every page.
+The native transport now appends the newline after encoding the JSON.
+That lets the VM reclaim the message. The host and page also retain the
+newest 50 history entries, matching Chromium in the [navigation test](test/playwright-features.mjs).
+
+| Browser | PSS after 100 pages | PSS after 500 pages |
+| --- | ---: | ---: |
+| Native at 4607cac | 41.0 MiB | 56.4 MiB |
+| Native with transport change at 5943bcd | 37.6 MiB | 40.2 MiB |
+| Native with history limit at cda0b1f | 37.5 MiB | 39.7 MiB |
+| Chromium | 306.5 MiB | 388.6 MiB |
+| Kitesurf | 492.0 MiB | 491.2 MiB |
+
+These are single runs. Growth between the two native samples fell from
+15.4 MiB to 2.3 MiB. The small difference between the last two native
+builds may include run-to-run variation.
+
+A separate [collector check](test-engine-gc.py)
 dropped 48,000 promise chains while retaining a resolver and a result.
 RSS grew by 3.0 MiB between samples, down from 13.4 MiB.
 
@@ -226,9 +245,10 @@ CPU times from different runs cannot be added to predict elapsed time.
    host can [restrict origins](test/native-origins.mjs) for requests,
    redirects, workers and WebSockets. Linux page startup requires Landlock
    and seccomp. [Process tests](test/process-budgets.py) cover CPU, elapsed
-   time, sampled resident memory and a simulated lack of Landlock. A child
-   may exceed its memory limit between samples. Aggregate resource limits,
-   a public loading policy and independent isolation review remain open.
+   time, per-child RSS, [combined child RSS](docs/native.md#processes-and-limits)
+   and a simulated lack of Landlock. Usage can exceed the budget between
+   samples. Whole-browser limits, a public loading policy and independent
+   isolation review remain open.
 2. **Long-running pages.** Trace the remaining host growth across navigation.
    The next larger project is lifetime management for DOM, bytecode, native
    and Wasm storage. It needs tests for suspended work and references that

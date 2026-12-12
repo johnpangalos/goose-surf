@@ -124,7 +124,8 @@ static int listener = -1;
 /* Engine children reserve large sparse arenas. Monitor resident pages
    from the factory, which runs independently of the page's event loop.
    Do not reap a PID until it has been removed from the watch list. */
-static unsigned long ram_pages, cpu_seconds, wall_seconds;
+struct page_usage { pid_t pid; unsigned long resident; };
+static unsigned long ram_pages, group_pages, cpu_seconds, wall_seconds;
 static unsigned long limit_value(const char *key, unsigned long fallback) {
   const char *s = getenv(key);
   if (!s) return fallback;
@@ -145,15 +146,46 @@ static void page_limits(void) {
   signal(SIGALRM, SIG_DFL);
   alarm((unsigned)wall_seconds);
 }
-static int within_budget(pid_t pid) {
+static int sample_rss(pid_t pid, unsigned long *resident) {
   char name[64];
   snprintf(name, sizeof name, "/proc/%d/statm", pid);
   FILE *in = fopen(name, "r");
   if (!in) return 0;
-  unsigned long total, resident;
-  int ok = fscanf(in, "%lu %lu", &total, &resident) == 2 && resident <= ram_pages;
+  unsigned long total;
+  int ok = fscanf(in, "%lu %lu", &total, resident) == 2;
   fclose(in);
   return ok;
+}
+static int largest_first(const void *a, const void *b) {
+  const struct page_usage *x = a, *y = b;
+  return (x->resident < y->resident) - (x->resident > y->resident);
+}
+static size_t check_pages(struct page_usage *children, size_t used) {
+  uint64_t total = 0;
+  for (size_t i = 0; i < used; ) {
+    struct page_usage *page = &children[i];
+    pid_t done;
+    do { done = waitpid(page->pid, NULL, WNOHANG); } while (done < 0 && errno == EINTR);
+    if (done == page->pid || (done < 0 && errno == ECHILD)) {
+      children[i] = children[--used];
+      continue;
+    }
+    if (!sample_rss(page->pid, &page->resident) || page->resident > ram_pages) {
+      kill(page->pid, SIGKILL);
+      page->resident = 0;
+    }
+    total += page->resident;
+    i++;
+  }
+  /* Use the same sample for both budgets. Count shared pages once per
+     child. Stop the fewest children needed to shed the sampled excess. */
+  if (total > group_pages) {
+    qsort(children, used, sizeof *children, largest_first);
+    for (size_t i = 0; i < used && total > group_pages; i++) {
+      if (!kill(children[i].pid, SIGKILL) || errno == ESRCH) total -= children[i].resident;
+    }
+  }
+  return used;
 }
 static int64_t monotonic_ms(void) {
   struct timespec t;
@@ -164,23 +196,14 @@ static int64_t monotonic_ms(void) {
 static void serve(void) {
   pid_t self = getpid();
   signal(SIGCHLD, SIG_DFL);
-  pid_t *children = NULL;
+  struct page_usage *children = NULL;
   size_t used = 0, capacity = 0;
   int64_t next_check = 0;
   for (;;) {
     struct pollfd ends[2] = { { 0, POLLIN, 0 }, { listener, POLLIN, 0 } };
     int64_t now = monotonic_ms();
     if (now >= next_check) {
-      for (size_t i = 0; i < used; ) {
-        pid_t pid = children[i];
-        pid_t done = waitpid(pid, NULL, WNOHANG);
-        if (done == pid || (done < 0 && errno == ECHILD)) {
-          children[i] = children[--used];
-          continue;
-        }
-        if (!done && !within_budget(pid)) kill(pid, SIGKILL);
-        i++;
-      }
+      used = check_pages(children, used);
       next_check = now + 100;
     }
     if (poll(ends, 2, used ? (int)(next_check - now) : -1) <= 0) continue;
@@ -194,7 +217,7 @@ static void serve(void) {
     if (to < 0) continue;
     if (used == capacity) {
       size_t count = capacity ? capacity * 2 : 16;
-      pid_t *more = reallocarray(children, count, sizeof *children);
+      struct page_usage *more = reallocarray(children, count, sizeof *children);
       if (!more) { close(to); continue; }
       children = more;
       capacity = count;
@@ -212,7 +235,7 @@ static void serve(void) {
       return;
     }
     if (child < 0) perror("ks-engine: fork");
-    else children[used++] = child;
+    else children[used++] = (struct page_usage){ .pid = child };
     close(to);
   }
 }
@@ -225,6 +248,7 @@ static void listen_at(char *path) {
   long pagesize = sysconf(_SC_PAGESIZE);
   if (pagesize <= 0) _exit(70);
   ram_pages = limit_value("KS_PAGE_RSS_MIB", 1024) * 1048576 / (unsigned long)pagesize;
+  group_pages = limit_value("KS_FACTORY_RSS_MIB", 4096) * 1048576 / (unsigned long)pagesize;
   cpu_seconds = limit_value("KS_PAGE_CPU_SECONDS", 600);
   wall_seconds = limit_value("KS_PAGE_WALL_SECONDS", 3600);
   struct sockaddr_un at = { .sun_family = AF_UNIX };

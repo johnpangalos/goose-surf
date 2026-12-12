@@ -250,7 +250,7 @@ static int start(void) {
     GSubprocessLauncher *launch = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
     char *empty[] = { NULL };
     g_subprocess_launcher_set_environ(launch, empty);
-    const char *limits[] = { "KS_PAGE_RSS_MIB", "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS" };
+    const char *limits[] = { "KS_PAGE_RSS_MIB", "KS_FACTORY_RSS_MIB", "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS" };
     for (size_t i = 0; i < G_N_ELEMENTS(limits); i++) {
         const char *value = g_getenv(limits[i]);
         if (value) g_subprocess_launcher_setenv(launch, limits[i], value, TRUE);

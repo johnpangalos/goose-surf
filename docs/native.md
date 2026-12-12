@@ -61,14 +61,20 @@ engine requires Landlock and seccomp. If either fails to install, the
 engine exits before accepting page commands. Use only trusted fixtures.
 An independent review is still required before public browsing.
 
-Both hosts pass three optional positive integer settings to the Linux
+Both hosts pass four optional positive integer settings to the Linux
 engine factory. `KS_PAGE_CPU_SECONDS` defaults to 600 CPU seconds and
 `KS_PAGE_WALL_SECONDS` to 3600 elapsed seconds per child, including idle
-time. `KS_PAGE_RSS_MIB` defaults to 1024 MiB. The factory checks resident
-memory in Linux procfs roughly every 100 ms and stops a child over its
-budget. Memory can exceed the threshold between checks. All three budgets
-apply per factory child. They do not bound aggregate browser memory,
-the host itself, or a standalone pipe invocation.
+time. `KS_PAGE_RSS_MIB` defaults to 1024 MiB per child.
+
+`KS_FACTORY_RSS_MIB` defaults to 4096 MiB across a factory’s children.
+The factory samples resident memory in Linux procfs roughly every 100 ms.
+It stops children over their individual limits first. If the remaining
+sum still exceeds the shared limit, it stops the largest children until
+the sample fits. Shared pages count once per process, so the sum can be
+higher than physical memory use. A stopped page reports a crash.
+
+Allow headroom for growth between samples. These budgets exclude the
+host, the factory itself, other factories and standalone pipe invocations.
 
 `src/ks_host.goose` drives the host VM and timers. The shared modules in
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter

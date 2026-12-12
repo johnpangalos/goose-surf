@@ -1,4 +1,6 @@
 """Linux engine factory budgets, measured by an independent parent."""
+from contextlib import ExitStack
+import select
 import json
 import os
 from pathlib import Path
@@ -48,6 +50,44 @@ def check(kind, busy=False):
 check('KS_PAGE_RSS_MIB')
 check('KS_PAGE_WALL_SECONDS')
 check('KS_PAGE_CPU_SECONDS', True)
+
+def check_group():
+    # Keep adding idle engines until only their combined RSS is over budget.
+    budget = 64
+    with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+        path = str(Path(root) / 'page')
+        env = {'KS_FACTORY_RSS_MIB': str(budget), 'KS_PAGE_RSS_MIB': str(budget)}
+        factory = stack.enter_context(subprocess.Popen(
+            [engine, '--from', path, 'out/assets'], env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+        stack.callback(factory.stdin.close)
+        assert factory.stdout.read(1) == b'\n'
+
+        def connect():
+            page = stack.enter_context(socket.socket(socket.AF_UNIX))
+            page.settimeout(5)
+            page.connect(path)
+            pid = json.loads(page.makefile('rb').readline())['pid']
+            return page, pid
+
+        first, pid = connect()
+        time.sleep(.25)
+        resident = int(Path(f'/proc/{pid}/statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE')
+        count = (budget * 1048576) // resident
+        assert 1 <= count <= 32, resident
+        pages = [first] + [connect()[0] for _ in range(count)]
+        stopped = select.select(pages, [], [], 5)[0]
+        assert len(stopped) == 1 and stopped[0].recv(1) == b''
+        pages.remove(stopped[0])
+        assert not select.select(pages, [], [], .35)[0], 'another page was lost'
+        for page in pages:
+            page.close()
+        replacement, _ = connect()
+        assert not select.select([replacement], [], [], .35)[0]
+        assert factory.poll() is None
+        print(f'Factory RSS stopped one of {count + 1} pages and accepted a replacement')
+
+check_group()
 
 # Build the engine entry point with headers that lack Landlock. It must
 # terminate before calling main. The production binary has no test toggle.
