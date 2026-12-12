@@ -214,7 +214,12 @@ links from documents and reachable wrappers, so a detached child keeps its
 siblings and parent alive. It also recovers pixels from discarded canvases,
 copies and transferred bitmaps after the last owner disappears.
 
-Interned strings, bytecode, DOM records, image and memory metadata can still
+The collector trims trailing scripts as complete units, including their
+source, instructions, constants and location maps. Live closures retain
+the whole unit so they can create nested functions later. Saved CDP
+scripts, module compilation and realm creation stop trimming at that point.
+
+Interned strings, older bytecode, DOM records, image and memory metadata can still
 grow. Native images, shared Wasm memory, instance imports and exports, and
 Wasm host references remain conservatively retained.
 A single long script runs to completion before this collector can reclaim memory.

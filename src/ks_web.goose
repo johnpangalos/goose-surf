@@ -482,6 +482,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     page_natives(es);
     es.global = held;
     // the prelude's functions again, for this realm
+    es.scripts.clear(); // the new realm copies prelude templates
     let base = es.tmpls.len;
     for i in es.quiet_tmpls {
         var t = es.tmpls[i];

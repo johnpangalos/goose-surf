@@ -362,6 +362,36 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('Temporary buffers, Wasm memories and canvases, RSS (KiB)', samples)
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'native storage retained'
+    # A constructor may instantiate a nested function for the first time
+    # after newer, unreachable compilation units have been reclaimed.
+    exchange(page, t='cdp', id=400, method='Runtime.evaluate', params={'expression':"""
+      window.makeLater = new Function('x','return y => x+y+0.25');
+      window.lateIter = new Function('return (function*(){ yield 0; yield 17.5; })()')();
+      lateIter.next();
+    """})
+    samples = []
+    for i in range(60):
+        result = exchange(page, t='cdp', id=401+i, method='Runtime.evaluate',
+                          params={'expression':"""
+          (() => {
+            let count = 0;
+            for (let j=0; j<300; ++j) {
+              const f = new Function('v','return v + ' + (START+j));
+              count += f(j);
+            }
+            return count;
+          })()
+        """.replace('START', str(i*300)), 'returnByValue':True})
+        assert result['value'] == 89700 + 90000*i, result
+        if i % 10 == 9:
+            samples.append(rss_kib(page))
+    result = exchange(page, t='cdp', id=462, method='Runtime.evaluate', params={'expression':"""
+        [makeLater(40)(2), lateIter.next().value, makeLater.toString().includes('x+y+0.25')]
+    """, 'returnByValue':True})
+    assert result['value'] == [42.25,17.5,True], result
+    print('18,000 temporary functions beside live nested and suspended code, RSS (KiB)', samples)
+    if len(sys.argv) == 1:
+        assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'generated code retained'
     # Keep both a resolver and a settled result across many collections.
     # Dropped chains must release their handlers and any captured values.
     exchange(page, t='cdp', id=550, method='Runtime.evaluate', params={'expression':"""

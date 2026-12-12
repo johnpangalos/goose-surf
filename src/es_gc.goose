@@ -8,10 +8,12 @@ import es_lib;
 fn gc_budget(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
     es.gc_next = used + max(16384, used / 4);
+    es.gc_tmpl_next = es.tmpls.len + 4096;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
 }
 fn gc_init(es: Es&) {
+    es.scripts.clear();
     es.gc_floor = es.objs.len;
     es.gc_candidates.clear();
     es.gc_text_size = 0;
@@ -538,13 +540,41 @@ fn gc_images(es: Es&) {
     }
     es.ipix.resize(n);
 }
+// Only trim a suffix of complete compilation units. A surviving parent can
+// instantiate any nested function later. Never move a live PC, template,
+// source position or branch target, even in a suspended call.
+fn gc_scripts(es: Es&) {
+    if es.scripts.len == 0 { return; }
+    var limit = es.quiet_tmpls;
+    for i in es.objs.len {
+        if es.gc_live[i] && es.objs[i].cls == OC_FUNC { limit = max(limit, es.objs[i].a + 1); }
+    }
+    for i in es.susp.len {
+        if es.susp[i].state != GEN_DONE { limit = max(limit, es.susp[i].frame.tmpl + 1); }
+    }
+    var n = es.scripts.len;
+    while n > 0 && es.scripts[n - 1].tmpl >= limit { n -= 1; }
+    if n == es.scripts.len { return; }
+    let cut = es.scripts[n];
+    es.scripts.resize(n);
+    es.tmpls.resize(cut.tmpl);
+    es.code.resize(cut.code);
+    es.consts.resize(cut.constants);
+    es.reductions.resize(cut.reductions);
+    es.mark_pc.resize(cut.marks);
+    es.mark_pos.resize(cut.marks);
+    es.src.resize(cut.src);
+    es.srcs.resize(cut.files);
+}
 fn gc_idle(es: Es&) {
     let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
-    if used < es.gc_next && es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next && es.ipix.len < es.gc_pixel_next { return; }
+    let within = es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next &&
+        es.ipix.len < es.gc_pixel_next && es.tmpls.len < es.gc_tmpl_next;
+    if used < es.gc_next && within { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
     // budget. The long-lived host and large text bursts collect promptly.
-    if !es.gc_started && !es.gc_host && es.gc_text_size < 1048576 && es.bytes.len < es.gc_byte_next && es.ipix.len < es.gc_pixel_next {
+    if !es.gc_started && !es.gc_host && within {
         es.gc_started = true;
         es.gc_next = used + 8192;
         return;
@@ -552,6 +582,7 @@ fn gc_idle(es: Es&) {
     es.gc_started = true;
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return; }
     gc_trace(es);
+    gc_scripts(es);
     gc_compact_maps(es);
     gc_text(es);
     gc_bytes(es);

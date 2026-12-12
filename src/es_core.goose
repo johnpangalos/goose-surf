@@ -187,6 +187,9 @@ struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 // Call frames.
 // A script's text, from start to end in Es.src. Its first line is `line` of the
 // URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
+// A script and its nested functions form one unit. Instructions and constants
+// can refer to each other within the unit by absolute indices.
+struct ScriptMark { tmpl: i64, code: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64 }
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
     fobj: i64,
@@ -512,6 +515,7 @@ root struct Es {
     envs: Env[>..] = [],
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
+    scripts: ScriptMark[>..] = [], gc_tmpl_next: i64 = 0,
     // Final opcodes, slot indices and jump offsets. Keep compiler arithmetic wide.
     code: i32[>..] = [],
     reductions: Reduction[>..] = [],

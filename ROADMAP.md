@@ -322,6 +322,11 @@ and new functions by 1.3 MiB. The [collector test](test-engine-gc.py)
 also checks suspended typed views, memory imports, detached DOM relatives
 and transferred canvas pixels across collections.
 
+A longer test compiles 18,000 functions in 60 batches. Trimming discarded
+scripts reduced final browser-tree PSS from 64.0 to 48.8 MiB in one paired
+run. The standalone collector test records engine RSS and checks a nested
+function first invoked after collection and a suspended generator.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native

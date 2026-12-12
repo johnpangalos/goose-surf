@@ -41,6 +41,8 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         return -1;
     }
     var c = Cs {};
+    es.scripts.push(ScriptMark { tmpl: es.tmpls.len, code: es.code.len, constants: es.consts.len,
+        reductions: es.reductions.len, marks: es.mark_pc.len, src: start, files: es.srcs.len - 1 });
     let t = compile_script(c, p, es, fi, false);
     if c.err {
         var b: u8[>..] = [];
@@ -60,6 +62,8 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
 //                                in order; name -1: export *)
 //   1 when it awaits at its top level
 fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
+    // Module records hold template IDs outside the ordinary closure graph.
+    es.scripts.clear();
     var p = Ps {};
     p.base = start;
     p.s.append(es.src[start..end]);

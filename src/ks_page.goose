@@ -743,6 +743,7 @@ recursive fn cdp_compile_script(es: Es&, id: i64, p: Val) {
     }
     if !param_true(es, p, "persistScript") { reply_empty(es, id); return; }
     // A template has no captured environment. Only create a closure at run time.
+    es.scripts.clear(); // externally visible script IDs must stay unique
     es.cdp_scripts.insert(t, es.world);
     reply_open(es, id);
     out(es, "{\"scriptId\":\""); out_int(es, t); out(es, "\"}");
