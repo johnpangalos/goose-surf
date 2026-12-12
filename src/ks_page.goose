@@ -993,12 +993,19 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     if str_eq_ascii(es, m, "DOM.scrollIntoViewIfNeeded") {
         if !node_connected(es, n) { reply_error(es, id, "Node is detached from document"); return true; }
         layout_update(es);
-        if !node_has_box(es, n) { reply_error(es, id, "Node does not have a layout object"); return true; }
+        // display:contents contributes children to its containing box. Use
+        // that box for CDP alignment without inventing DOM client rects.
+        var target = n;
+        while target >= 0 && es.nodes[target].style >= 0 &&
+              s_kw(es, es.nodes[target].style, X_DISPLAY) == W_CONTENTS {
+            target = es.nodes[target].parent;
+        }
+        if target < 0 || !node_has_box(es, target) { reply_error(es, id, "Node does not have a layout object"); return true; }
         let o = plain_obj(es);
         put_named(es, o, "ifNeeded", v_bool(true));
         put_named(es, o, "block", v_str(atom(es, "center")));
         put_named(es, o, "inline", v_str(atom(es, "center")));
-        hook2(es, "reveal", v_node(es, n), v_obj(o));
+        hook2(es, "reveal", v_node(es, target), v_obj(o));
         reply_empty(es, id);
         return true;
     }

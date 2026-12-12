@@ -436,8 +436,15 @@ fn world_init(es: Es&, r: i64) {
             }
             continue;
         }
-        if !(es.objs[pr.v.r].callable || cls == OC_PLAIN) { continue; }
-        add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
+        // Scripts often replace namespace methods in place. Saving just
+        // the namespace reference would also replace the client's copy.
+        if str_eq_ascii(es, pr.key, "JSON") || str_eq_ascii(es, pr.key, "Math") || str_eq_ascii(es, pr.key, "Reflect") {
+            let ns = plain_obj(es);
+            copy_props(es, pr.v.r, ns);
+            add_prop(es, w, pr.key, v_obj(ns), PF_DEFAULT);
+        } else if es.objs[pr.v.r].callable || cls == OC_PLAIN {
+            add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
+        }
     }
     es.realms[r].alone = w;
 }
