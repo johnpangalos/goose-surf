@@ -552,6 +552,7 @@ return { style, get, customs, contextOf, compute, longhands, physical, turned, k
 
 // Inspect the same declarations and resolved values used by the CSSOM.
 K.inspectStyle = (el, inline) => {
+  if (typeof inline === 'string') return K.matchedStyles(el, inline);
   if (inline) {
     const data = blockData(...inlineBlock(el));
     const cssProperties = data.names().map(name => {

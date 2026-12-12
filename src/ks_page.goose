@@ -969,9 +969,11 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     // The rest name one node.
     let n = node_param(es, p);
     if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
-    if str_eq_ascii(es, m, "CSS.getComputedStyleForNode") || str_eq_ascii(es, m, "CSS.getInlineStylesForNode") {
+    let matched = str_eq_ascii(es, m, "CSS.getMatchedStylesForNode");
+    if matched || str_eq_ascii(es, m, "CSS.getComputedStyleForNode") || str_eq_ascii(es, m, "CSS.getInlineStylesForNode") {
         if es.nodes[n].kind != NK_ELEMENT { reply_error(es, id, "Node is not an element"); return true; }
-        let result, ok = hook2(es, "inspectStyle", v_node(es, n), v_bool(str_eq_ascii(es, m, "CSS.getInlineStylesForNode")));
+        let option = if matched { param(es, p, "prefix") } else { v_bool(str_eq_ascii(es, m, "CSS.getInlineStylesForNode")) };
+        let result, ok = hook2(es, "inspectStyle", v_node(es, n), option);
         if !ok || result.k != VK_STR { reply_error(es, id, "Could not read style"); return true; }
         reply_open(es, id);
         out_raw(es, result.r);

@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 134 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 135 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 15 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 48 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 47 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -25,7 +25,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | --- | --- | --- | --- |
 | Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
 | Browser | close, getVersion | — | — |
-| CSS | disable, enable, getComputedStyleForNode, getInlineStylesForNode, getStyleSheetText | — | getEnvironmentVariables, getMatchedStylesForNode, getPlatformFontsForNode, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
+| CSS | disable, enable, getComputedStyleForNode, getInlineStylesForNode, getMatchedStylesForNode, getStyleSheetText | — | getEnvironmentVariables, getPlatformFontsForNode, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode |
 | DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, setInspectedNode, setNodeStackTracesEnabled, undo |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
@@ -65,6 +65,14 @@ The [styleSources check](test/playwright-features.mjs) compares edits,
 removals and subscription behavior with Chromium. Source offsets are
 relative to the stylesheet. Shadow roots, imported stylesheets, linked
 source rewriting and constructed sheet updates have incomplete coverage.
+
+`CSS.getMatchedStylesForNode` reports author rules in document order,
+matching selector indices, inline declarations and inherited entries.
+The [matchedStyles check](test/playwright-features.mjs) covers functional
+selectors, active media and supports groups, stylesheet IDs, class changes
+and disabled sheets. Inspection omits user-agent rules, shadow styles,
+pseudo-elements, nested selectors, scoped rules and container queries.
+It does not reproduce DevTools cascade sorting or source ranges.
 
 ## Compiled scripts
 

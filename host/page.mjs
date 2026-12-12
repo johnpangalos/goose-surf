@@ -548,6 +548,11 @@ export class Page {
       case 'Runtime.getHeapUsage': case 'HeapProfiler.collectGarbage':
         return this.main.call(method, p);
       case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'CSS.getMatchedStylesForNode': {
+        if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
+        const frame = this.#frameOf(p);
+        return this.#call(frame,method,{...p, prefix:'style-sheet-' + frame.base + '-'});
+      }
       case 'CSS.getStyleSheetText': {
         if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
         const entry = this.#sheets.get(p.styleSheetId);

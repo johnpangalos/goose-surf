@@ -777,5 +777,53 @@ const inspectSheets = {
     }
   }
 };
+// Report authored rules from the same sheet revisions as getStyleSheetText.
+// Split only at top-level commas, preserving indices inside selector lists.
+K.matchedStyles = (el, prefix) => {
+  inspectSheets.refresh();
+  const rules = [];
+  const visit = (list, styleSheetId) => {
+    for (const rule of list) {
+      if (rule instanceof CSSStyleRule) {
+        const text = rule.selectorText;
+        const selectors = CSSV.splitComma(CSSV.tokenize(text)).map(p =>
+          ({text:text.slice(p[0].s, p[p.length-1].e)}));
+        rules.push({rule,styleSheetId,selectorList:{text,selectors}});
+      } else if (rule instanceof CSSLayerBlockRule ||
+                 ((rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule) && rule.matches)) {
+        visit(rule[RU].rules,styleSheetId);
+      }
+    }
+  };
+  if (observed && el.getRootNode() === document) {
+    for (const [sheet,entry] of observed) {
+      const media = sheet.media.mediaText;
+      if (!sheet.disabled && (!media || $.media(media))) visit(sheetRules(sheet),prefix+entry.id);
+    }
+  }
+  const inspect = node => {
+    const matchedCSSRules = [];
+    for (const {rule,styleSheetId,selectorList} of rules) {
+      const matchingSelectors = [];
+      selectorList.selectors.forEach(({text},i) => {
+        if ($.matches(node,text)) matchingSelectors.push(i);
+      });
+      if (!matchingSelectors.length) continue;
+      const decl = rule.style;
+      const cssProperties = Array.from(decl, name => {
+        const value = decl.getPropertyValue(name);
+        return decl.getPropertyPriority(name) === 'important' ? {name,value:value+' !important',important:true} : {name,value};
+      });
+      const style = {styleSheetId,cssText:decl.cssText,cssProperties,shorthandEntries:[]};
+      matchedCSSRules.push({matchingSelectors,rule:{origin:'regular',styleSheetId,selectorList,style}});
+    }
+    const result = {matchedCSSRules};
+    if ($.attr(node,'style') != null) result.inlineStyle = JSON.parse(K.inspectStyle(node,true)).inlineStyle;
+    return result;
+  };
+  const inherited = [];
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) inherited.push(inspect(parent));
+  return JSON.stringify({...inspect(el), inherited});
+};
 return { SELECT, supportsText, CSSStyleSheet, sheetOf, styleSheetsOf, syncAdopted, giveText, inspectSheets };
 })();

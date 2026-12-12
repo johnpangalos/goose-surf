@@ -1410,6 +1410,38 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.matchedStyles = async ({page,context}) => {
+  await page.setContent(`<style>
+    main {font-size: 15px}
+    .missing, :is(.x,.y), #item { color: red !important }
+    @media print { .x {display: none} }
+    @media screen { @supports (display: block) { #item {opacity:0.5} } }
+  </style><style media="print">#item {color:green}</style>
+  <main><b id="item" class="x" style="width: 23px">item</b></main>`);
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('DOM.enable');
+    await c.send('CSS.enable');
+    const {root} = await c.send('DOM.getDocument');
+    const {nodeId} = await c.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#item'});
+    const read = () => c.send('CSS.getMatchedStylesForNode',{nodeId});
+    const authored = entry => entry.matchedCSSRules.filter(m => m.rule.origin === 'regular');
+    const result = await read();
+    const matches = authored(result);
+    assert.deepEqual(matches.map(m => m.matchingSelectors), [[1,2],[0]]);
+    const {rule} = matches[0];
+    assert.equal(rule.selectorList.selectors[2].text,'#item');
+    assert.ok(rule.style.cssProperties.some(p => p.name === 'color' && p.important));
+    assert.equal(rule.style.styleSheetId,rule.styleSheetId);
+    assert.match((await c.send('CSS.getStyleSheetText',{styleSheetId:rule.styleSheetId})).text,/\.missing/);
+    assert.ok(result.inlineStyle.cssProperties.some(p => p.name === 'width' && p.value === '23px'));
+    assert.equal(authored(result.inherited[0])[0].rule.selectorList.text,'main');
+    await page.evaluate(() => document.getElementById('item').removeAttribute('class'));
+    assert.deepEqual(authored(await read())[0].matchingSelectors,[2]);
+    await page.evaluate(() => document.styleSheets[0].disabled = true);
+    assert.equal(authored(await read()).length,0);
+  } finally { await c.detach(); }
+};
 T.styleSources = async ({page,context}) => {
   const text = '/* 🟡 theme */ h1 { color: red; }';
   await page.setContent('<style>'+text+'</style><h1>Hi</h1>');
