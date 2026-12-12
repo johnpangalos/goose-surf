@@ -1342,6 +1342,15 @@ T.inspect = async ({page, context}) => {
     assert.equal(values.color,'rgb(255, 0, 0)');
     await page.evaluate(() => {document.querySelector('div').style.width='75px';});
     assert.equal((await computed()).width, '75px');
+    const edges = await page.evaluate(() => {
+      const div = document.querySelector('div');
+      div.parentElement.style.width = '201px';
+      div.style.cssText = 'margin:20.7px;padding:1.1em 10.3%';
+      const style = getComputedStyle(div);
+      return [style.marginLeft,style.paddingTop,style.paddingRight,
+        div.getBoundingClientRect().left - div.parentElement.getBoundingClientRect().left];
+    });
+    assert.deepEqual(edges,['20.7px','17.6px','20.6875px',20.6875]);
     const {nodes} = await dom('getFlattenedDocument',{depth:-1});
     assert.deepEqual(nodes.map(n=>n.nodeName),['html','HEAD','#text','DIV','SECTION','BODY','HTML','#document']);
   } finally { await client.detach(); }

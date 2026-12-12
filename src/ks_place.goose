@@ -1705,6 +1705,12 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
             if p == X_WIDTH { if inner { return px_text(es, (snap(x.w - hedge(es, b))) / z); } return px_text(es, (snap(x.w)) / z); }
             if p == X_HEIGHT { if inner { return px_text(es, (snap(x.h - vedge(es, b))) / z); } return px_text(es, (snap(x.h)) / z); }
         }
+        // Fixed margins and padding serialize at computed precision.
+        // Percentages and automatic margins need the used layout value.
+        if p >= X_MARGIN_TOP && p <= X_PADDING_LEFT {
+            let length = sv(es, st, p);
+            if length.k == CV_LEN && !s_pct(es, st, p) { return px_text(es, length.a / z); }
+        }
         if p == X_MARGIN_TOP { return px_text(es, (x.mt) / z); }
         if p == X_MARGIN_RIGHT { return px_text(es, (x.mr) / z); }
         if p == X_MARGIN_BOTTOM { return px_text(es, (x.mb) / z); }
