@@ -73,8 +73,16 @@ sum still exceeds the shared limit, it stops the largest children until
 the sample fits. Shared pages count once per process, so the sum can be
 higher than physical memory use. A stopped page reports a crash.
 
-Allow headroom for growth between samples. These budgets exclude the
-host, the factory itself, other factories and standalone pipe invocations.
+For the native Linux host, set `KS_BROWSER_RSS_MIB` to a positive integer
+to include the host and factory in the sampled RSS budget. This setting
+is optional and off by default. It reduces the memory available to page
+processes as the host grows. When the host and factory alone reach the
+budget, the browser exits with status 70, including when no tabs are open.
+With this setting on, losing the factory also stops the host.
+
+Allow headroom for startup and growth between samples. These settings
+exclude other browser instances, automation clients and standalone pipe
+invocations. The Node adapter only supports the four child settings.
 
 `src/ks_host.goose` drives the host VM and timers. The shared modules in
 `host/` handle CDP, navigation, cookies, frames and workers. A C adapter

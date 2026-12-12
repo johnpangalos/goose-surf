@@ -231,6 +231,13 @@ static gboolean load_origins(void) {
     return TRUE;
 }
 
+// Enforce a configured browser budget even if the host VM is busy. The
+// factory owns the RSS samples and exits if no page eviction can suffice.
+static gpointer watch_factory(gpointer data) {
+    g_subprocess_wait(G_SUBPROCESS(data), NULL, NULL);
+    _exit(70);
+}
+
 static int start(void) {
     if (!load_origins()) {
         g_printerr("KS_FIXTURE_ORIGINS requires comma-separated loopback HTTP(S) origins\n");
@@ -250,7 +257,7 @@ static int start(void) {
     GSubprocessLauncher *launch = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
     char *empty[] = { NULL };
     g_subprocess_launcher_set_environ(launch, empty);
-    const char *limits[] = { "KS_PAGE_RSS_MIB", "KS_FACTORY_RSS_MIB", "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS" };
+    const char *limits[] = { "KS_PAGE_RSS_MIB", "KS_FACTORY_RSS_MIB", "KS_BROWSER_RSS_MIB", "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS" };
     for (size_t i = 0; i < G_N_ELEMENTS(limits); i++) {
         const char *value = g_getenv(limits[i]);
         if (value) g_subprocess_launcher_setenv(launch, limits[i], value, TRUE);
@@ -260,6 +267,8 @@ static int start(void) {
     if (!factory) goto failed;
     char ready;
     if (g_input_stream_read(g_subprocess_get_stdout_pipe(factory), &ready, 1, NULL, &err) != 1) goto failed;
+    if (g_getenv("KS_BROWSER_RSS_MIB"))
+        g_thread_unref(g_thread_new("ks-factory", watch_factory, factory));
     clients = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
     pages = g_hash_table_new_full(NULL, NULL, NULL, drop_page);
     server = soup_server_new(NULL, NULL);

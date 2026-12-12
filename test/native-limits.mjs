@@ -36,3 +36,17 @@ try {
   await browser?.close();
   host.kill();
 }
+
+// No tab can be evicted to satisfy a budget below the idle host and factory.
+const idle = spawn(process.env.KS_HOST ?? 'out/ks-serve', ['--port', '0'], {
+  env: {...process.env, KS_BROWSER_RSS_MIB:'1'}, stdio:['ignore','ignore','pipe']
+});
+let diagnostics = '';
+idle.stderr.on('data', chunk => diagnostics += chunk);
+const deadline = setTimeout(() => idle.kill(), 10000);
+try {
+  const [code] = await once(idle, 'close');
+  assert.equal(code, 70, diagnostics);
+  assert.match(diagnostics, /KS_BROWSER_RSS_MIB exceeded/);
+  console.log('Native whole-browser budget enforced with no tabs');
+} finally { clearTimeout(deadline); }

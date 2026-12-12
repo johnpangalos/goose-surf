@@ -125,7 +125,7 @@ static int listener = -1;
    from the factory, which runs independently of the page's event loop.
    Do not reap a PID until it has been removed from the watch list. */
 struct page_usage { pid_t pid; unsigned long resident; };
-static unsigned long ram_pages, group_pages, cpu_seconds, wall_seconds;
+static unsigned long ram_pages, group_pages, browser_pages, cpu_seconds, wall_seconds;
 static unsigned long limit_value(const char *key, unsigned long fallback) {
   const char *s = getenv(key);
   if (!s) return fallback;
@@ -160,7 +160,7 @@ static int largest_first(const void *a, const void *b) {
   const struct page_usage *x = a, *y = b;
   return (x->resident < y->resident) - (x->resident > y->resident);
 }
-static size_t check_pages(struct page_usage *children, size_t used) {
+static size_t check_pages(struct page_usage *children, size_t used, unsigned long budget) {
   uint64_t total = 0;
   for (size_t i = 0; i < used; ) {
     struct page_usage *page = &children[i];
@@ -179,9 +179,9 @@ static size_t check_pages(struct page_usage *children, size_t used) {
   }
   /* Use the same sample for both budgets. Count shared pages once per
      child. Stop the fewest children needed to shed the sampled excess. */
-  if (total > group_pages) {
+  if (total > budget) {
     qsort(children, used, sizeof *children, largest_first);
-    for (size_t i = 0; i < used && total > group_pages; i++) {
+    for (size_t i = 0; i < used && total > budget; i++) {
       if (!kill(children[i].pid, SIGKILL) || errno == ESRCH) total -= children[i].resident;
     }
   }
@@ -191,6 +191,13 @@ static int64_t monotonic_ms(void) {
   struct timespec t;
   if (clock_gettime(CLOCK_MONOTONIC, &t)) _exit(70);
   return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static _Noreturn void stop_factory(int status) {
+  unlink(socket_path);
+  char *name = strrchr(socket_path, '/');
+  if (name) { *name = 0; rmdir(socket_path); }
+  _exit(status);
 }
 
 static void serve(void) {
@@ -203,16 +210,27 @@ static void serve(void) {
     struct pollfd ends[2] = { { 0, POLLIN, 0 }, { listener, POLLIN, 0 } };
     int64_t now = monotonic_ms();
     if (now >= next_check) {
-      used = check_pages(children, used);
+      unsigned long budget = group_pages;
+      if (browser_pages) {
+        // The native host launches one factory and watches for its exit.
+        // Never send signals to the parent or to a client process.
+        unsigned long host, factory;
+        if (!sample_rss(getppid(), &host) || !sample_rss(self, &factory)) {
+          fprintf(stderr, "ks-engine: cannot sample browser RSS\n");
+          stop_factory(70);
+        }
+        if (factory >= browser_pages || host >= browser_pages - factory) {
+          fprintf(stderr, "ks-engine: KS_BROWSER_RSS_MIB exceeded by host and factory\n");
+          stop_factory(70);
+        }
+        unsigned long remaining = browser_pages - factory - host;
+        if (remaining < budget) budget = remaining;
+      }
+      used = check_pages(children, used, budget);
       next_check = now + 100;
     }
-    if (poll(ends, 2, used ? (int)(next_check - now) : -1) <= 0) continue;
-    if (ends[0].revents) { /* and the directory made for it */
-      unlink(socket_path);
-      char *name = strrchr(socket_path, '/');
-      if (name) { *name = 0; rmdir(socket_path); }
-      _exit(0);
-    }
+    if (poll(ends, 2, (used || browser_pages) ? (int)(next_check - now) : -1) <= 0) continue;
+    if (ends[0].revents) stop_factory(0);
     int to = accept(listener, 0, 0);
     if (to < 0) continue;
     if (used == capacity) {
@@ -248,6 +266,7 @@ static void listen_at(char *path) {
   long pagesize = sysconf(_SC_PAGESIZE);
   if (pagesize <= 0) _exit(70);
   ram_pages = limit_value("KS_PAGE_RSS_MIB", 1024) * 1048576 / (unsigned long)pagesize;
+  browser_pages = limit_value("KS_BROWSER_RSS_MIB", 0) * 1048576 / (unsigned long)pagesize;
   group_pages = limit_value("KS_FACTORY_RSS_MIB", 4096) * 1048576 / (unsigned long)pagesize;
   cpu_seconds = limit_value("KS_PAGE_CPU_SECONDS", 600);
   wall_seconds = limit_value("KS_PAGE_WALL_SECONDS", 3600);

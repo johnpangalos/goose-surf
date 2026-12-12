@@ -266,8 +266,9 @@ of just the sampler change reduced combined time from 14.22 to 13.63 ms.
    and seccomp. [Process tests](test/process-budgets.py) cover CPU, elapsed
    time, per-child RSS, [combined child RSS](docs/native.md#processes-and-limits)
    and a simulated lack of Landlock. Usage can exceed the budget between
-   samples. Whole-browser limits, a public loading policy and independent
-   isolation review remain open.
+   samples. The native host now supports an optional whole-browser RSS
+   budget, including when idle. Hard resource limits, a public loading
+   policy and independent isolation review remain open.
 2. **Long-running pages.** Trace the remaining host growth across navigation.
    The next larger project is lifetime management for DOM, bytecode, native
    and Wasm storage. It needs tests for suspended work and references that
