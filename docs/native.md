@@ -127,8 +127,11 @@ under the system font roots. With ICU it handles common decimal, currency,
 percent and date formats, collation, segmentation and plural selection.
 The native locale adapter implements a subset of options and methods.
 It supports localized lists and separate number, date and list parts.
+With ICU 71 or newer it also handles relative time, plural ranges, and
+number and date ranges with source labels on their parts. Range formatting
+uses the common options above. Plural ranges use default digit settings.
 Use the Node adapter for additional key formats, algorithms and Intl
-services such as format ranges.
+services such as display names.
 
 ## Screenshots and animation
 

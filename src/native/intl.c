@@ -14,6 +14,11 @@
 #include <unicode/unumsys.h>
 #include <unicode/upluralrules.h>
 #include <unicode/ustring.h>
+#if U_ICU_VERSION_MAJOR_NUM >= 71
+#include <unicode/ureldatefmt.h>
+#include <unicode/udateintervalformat.h>
+#include <unicode/unumberrangeformatter.h>
+#endif
 
 static const char *field(json_object *obj, const char *name) {
     const char *s = json_object_get_string(json_object_object_get(obj, name));
@@ -51,6 +56,9 @@ static const char *date_part(int32_t id) {
 }
 static const char *number_part(int32_t id) {
     switch (id) {
+#if U_ICU_VERSION_MAJOR_NUM >= 71
+        case UNUM_APPROXIMATELY_SIGN_FIELD: return "approximatelySign";
+#endif
         case UNUM_INTEGER_FIELD: return "integer";
         case UNUM_FRACTION_FIELD: return "fraction";
         case UNUM_DECIMAL_SEPARATOR_FIELD: return "decimal";
@@ -211,6 +219,125 @@ static json_object *segments(const char *loc, const char *granularity, json_obje
     return list;
 }
 
+#if U_ICU_VERSION_MAJOR_NUM >= 71
+// ICU reports field positions and which endpoint contributed each span
+// independently. Group separators can also overlap an integer field.
+static json_object *value_parts(const UFormattedValue *v, json_object *o,
+                                gboolean date, const char *unit, UErrorCode status) {
+    if (!v || U_FAILURE(status)) return NULL;
+    int32_t n = 0;
+    const UChar *s = ufmtval_getString(v, &n, &status);
+    if (!s || U_FAILURE(status)) return NULL;
+    if (!json_object_get_boolean(json_object_object_get(o, "parts"))) return formatted(s, n, status);
+    g_autofree int32_t *fields = g_new(int32_t, n);
+    g_autofree guint8 *source = g_new0(guint8, n);
+    for (int32_t i = 0; i < n; i++) fields[i] = -1;
+    UConstrainedFieldPosition *pos = ucfpos_open(&status);
+    if (!pos) return NULL;
+    while (ufmtval_nextPosition(v, pos, &status)) {
+        int32_t category = ucfpos_getCategory(pos, &status);
+        int32_t id = ucfpos_getField(pos, &status);
+        int32_t start = 0, end = 0;
+        ucfpos_getIndexes(pos, &start, &end, &status);
+        if (U_FAILURE(status) || start < 0 || end > n) { status = U_INTERNAL_PROGRAM_ERROR; break; }
+        if (category == (date ? UFIELD_CATEGORY_DATE_INTERVAL_SPAN : UFIELD_CATEGORY_NUMBER_RANGE_SPAN)) {
+            for (int32_t i = start; i < end; i++) source[i] = id == 0 ? 1 : 2;
+        } else if (category == (date ? UFIELD_CATEGORY_DATE : UFIELD_CATEGORY_NUMBER)) {
+            for (int32_t i = start; i < end; i++)
+                if (date || id != UNUM_INTEGER_FIELD || fields[i] < 0) fields[i] = id;
+        }
+    }
+    ucfpos_close(pos);
+    if (U_FAILURE(status)) return NULL;
+    json_object *out = json_object_new_array();
+    for (int32_t i = 0; i < n; ) {
+        int32_t j = i + 1;
+        while (j < n && fields[j] == fields[i] && source[j] == source[i]) j++;
+        const char *type = date ? date_part(fields[i]) : number_part(fields[i]);
+        append_part(out, type, s+i, j-i);
+        json_object *part = json_object_array_get_idx(out, json_object_array_length(out)-1);
+        if (!unit) {
+            const char *origin = source[i] == 1 ? "startRange" : source[i] == 2 ? "endRange" : "shared";
+            json_object_object_add(part, "source", json_object_new_string(origin));
+        } else if (fields[i] >= 0) json_object_object_add(part, "unit", json_object_new_string(unit));
+        i = j;
+    }
+    return out;
+}
+
+static json_object *relative_time(const char *loc, json_object *o, double value, const char *unit) {
+    static const char *units[] = {"year","quarter","month","week","day","hour","minute","second"};
+    unsigned i = 0;
+    while (i < G_N_ELEMENTS(units) && strcmp(unit, units[i])) i++;
+    if (i == G_N_ELEMENTS(units)) return NULL;
+    const char *style = field(o, "style");
+    UErrorCode status = U_ZERO_ERROR;
+    URelativeDateTimeFormatter *fmt = ureldatefmt_open(loc, NULL,
+        !strcmp(style, "short") ? UDAT_STYLE_SHORT : !strcmp(style, "narrow") ? UDAT_STYLE_NARROW : UDAT_STYLE_LONG,
+        UDISPCTX_CAPITALIZATION_NONE, &status);
+    if (!fmt) return NULL;
+    UFormattedRelativeDateTime *res = ureldatefmt_openResult(&status);
+    json_object *out = NULL;
+    if (res) {
+        URelativeDateTimeUnit kind = (URelativeDateTimeUnit)(UDAT_REL_UNIT_YEAR+i);
+        if (!strcmp(field(o, "numeric"), "auto")) ureldatefmt_formatToResult(fmt, value, kind, res, &status);
+        else ureldatefmt_formatNumericToResult(fmt, value, kind, res, &status);
+        const UFormattedValue *v = ureldatefmt_resultAsValue(res, &status);
+        out = value_parts(v, o, FALSE, unit, status);
+        ureldatefmt_closeResult(res);
+    }
+    ureldatefmt_close(fmt);
+    return out;
+}
+
+static json_object *date_range(const char *loc, json_object *o, double a, double b) {
+    g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+    g_autofree UChar *tz = g_utf8_to_utf16(field(o, "timeZone"), -1, NULL, NULL, NULL);
+    UErrorCode status = U_ZERO_ERROR;
+    UDateIntervalFormat *fmt = udtitvfmt_open(loc, skeleton, -1, tz, -1, &status);
+    if (!fmt) return NULL;
+    UFormattedDateInterval *res = udtitvfmt_openResult(&status);
+    json_object *out = NULL;
+    if (res) {
+        udtitvfmt_formatToResult(fmt, a, b, res, &status);
+        const UFormattedValue *v = udtitvfmt_resultAsValue(res, &status);
+        out = value_parts(v, o, TRUE, NULL, status);
+        udtitvfmt_closeResult(res);
+    }
+    udtitvfmt_close(fmt);
+    return out;
+}
+
+static json_object *number_range(const char *loc, json_object *o, const char *a, const char *b, gboolean plural) {
+    g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+    UErrorCode status = U_ZERO_ERROR;
+    UNumberRangeFormatter *fmt = unumrf_openForSkeletonWithCollapseAndIdentityFallback(skeleton, -1,
+        UNUM_RANGE_COLLAPSE_AUTO, UNUM_IDENTITY_FALLBACK_APPROXIMATELY, loc, NULL, &status);
+    if (!fmt) return NULL;
+    UFormattedNumberRange *res = unumrf_openResult(&status);
+    json_object *out = NULL;
+    if (res) {
+        unumrf_formatDecimalRange(fmt, a, -1, b, -1, res, &status);
+        if (plural) {
+            UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
+            UPluralRules *rules = uplrules_openForType(loc, type, &status);
+            if (rules) {
+                UChar buf[32];
+                int32_t n = uplrules_selectForRange(rules, res, buf, G_N_ELEMENTS(buf), &status);
+                out = formatted(buf, n, status);
+                uplrules_close(rules);
+            }
+        } else {
+            const UFormattedValue *v = unumrf_resultAsValue(res, &status);
+            out = value_parts(v, o, FALSE, NULL, status);
+        }
+        unumrf_closeResult(res);
+    }
+    unumrf_close(fmt);
+    return out;
+}
+#endif
+
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
     UErrorCode status = U_ZERO_ERROR;
@@ -236,6 +363,13 @@ static json_object *operate(json_object *req) {
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
+#if U_ICU_VERSION_MAJOR_NUM >= 71
+    const char *end = field(req, "b");
+    if (!strcmp(method, "relative")) return relative_time(loc, o, g_ascii_strtod(input, NULL), end);
+    if (!strcmp(method, "dateRange")) return date_range(loc, o, g_ascii_strtod(input, NULL), g_ascii_strtod(end, NULL));
+    if (!strcmp(method, "numberRange") || !strcmp(method, "pluralRange"))
+        return number_range(loc, o, input, end, !strcmp(method, "pluralRange"));
+#endif
     if (!strcmp(method, "currencyDigits")) {
         g_autofree UChar *code = g_utf8_to_utf16(input, -1, NULL, NULL, NULL);
         int32_t digits = ucurr_getDefaultFractionDigits(code, &status);

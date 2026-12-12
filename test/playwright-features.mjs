@@ -649,6 +649,26 @@ T.brotli = async ({ page }) => {
   await page.goto(base);
   assert.equal(await page.evaluate(async () => (await fetch('/brotli')).text()), 'Brotli ✓');
 };
+T.intlRanges = async ({page}) => {
+  const values = () => {
+    const nf = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+    const de = new Intl.NumberFormat('de-DE', {style:'percent',maximumFractionDigits:1});
+    const dates = new Intl.DateTimeFormat('en-US', {year:'numeric', month:'short', day:'numeric', timeZone:'UTC'});
+    const a = Date.UTC(2025,0,1), b = Date.UTC(2025,0,3);
+    const rel = new Intl.RelativeTimeFormat('en-US', {numeric:'auto'});
+    const err = fn => { try { fn(); } catch (e) { return e.name; } };
+    return [nf.formatRange(2,8), nf.formatRangeToParts(1234.5, 6543), nf.formatRangeToParts(3,3),
+      de.formatRange(0.125,0.667), dates.formatRange(a,b), dates.formatRangeToParts(a,b),
+      dates.formatRangeToParts(a,a), new Intl.PluralRules('en').selectRange(1,2),
+      rel.format(-1,'day'), rel.formatToParts(-2.5,'hours'), rel.formatToParts(1,'week'),
+      new Intl.RelativeTimeFormat('de').format(2,'month'),
+      err(() => rel.format(1,'decade')), err(() => rel.format(Infinity,'day')),
+      err(() => nf.formatRange(NaN,1))];
+  };
+  // Some ICU versions use thin spaces around the date interval separator.
+  const normalize = v => JSON.stringify(v).replace(/\u2009/g, ' ');
+  assert.deepEqual(JSON.parse(normalize(await page.evaluate(values))), JSON.parse(normalize(values())));
+};
 T.intlParts = async ({page}) => {
   const values = await page.evaluate(() => {
     const parts = list => list.map(p => [p.type, p.value]);

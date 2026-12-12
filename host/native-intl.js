@@ -15,7 +15,13 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     const resolved = method === 'resolvedOptions';
     const arg = args[0];
     const value = arg && typeof arg === 'object' ? arg.n ?? arg.b : arg;
-    if (method === 'formatToParts') o.parts = true;
+    const range = method === 'formatRange' || method === 'formatRangeToParts';
+    if (method === 'formatToParts' || method === 'formatRangeToParts') o.parts = true;
+    const interval = name => {
+      const end = args[1]?.n ?? args[1]?.b ?? args[1];
+      if (Number.isNaN(Number(value)) || Number.isNaN(Number(end))) throw new RangeError('Invalid range');
+      return {value:call(name, locale, o, String(value), String(end))};
+    };
     const run = name => ({value:call(name, locale, o, String(value), args[1])});
     const choice = (key, values, fallback) => {
       const v = options[key] ?? fallback;
@@ -42,6 +48,14 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       o.maximumFractionDigits = digits('maximumFractionDigits',o.minimumFractionDigits,100,
         Math.max(o.minimumFractionDigits, o.style === 'decimal' ? 3 : fraction));
       o.useGrouping = options.useGrouping ?? 'auto';
+      if (range) {
+        const min = o.minimumFractionDigits, max = o.maximumFractionDigits;
+        o.skeleton = ['rounding-mode-half-up', max ? '.'+'0'.repeat(min)+'#'.repeat(max-min) : 'precision-integer',
+          'integer-width/+'+'0'.repeat(o.minimumIntegerDigits), o.useGrouping ? '' : 'group-off',
+          o.currency ? 'currency/'+o.currency : o.style === 'percent' ? 'percent scale/100' : ''
+        ].filter(Boolean).join(' ');
+        return interval('numberRange');
+      }
       if (method === 'format' || o.parts) return run('number');
     } else if (cls === 'DateTimeFormat' || cls === 'Date') {
       o.timeZone = options.timeZone ?? 'UTC';
@@ -54,6 +68,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       if (!resolved) {
         const widths = {'numeric':1,'2-digit':2,short:3,long:4,narrow:5};
         o.skeleton = Object.keys(fields).map(k => !(k in o) ? '' : fields[k].repeat(widths[o[k]] ?? 1)).join('');
+        if (range) return interval('dateRange');
         if (method === 'format' || o.parts || cls === 'Date') return run('date');
       }
     } else if (cls === 'ListFormat') {
@@ -66,6 +81,19 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     } else if (cls === 'PluralRules') {
       o.type = choice('type', ['cardinal','ordinal'], 'cardinal');
       if (method === 'select') return run('select');
+      if (method === 'selectRange') {
+        o.skeleton = 'rounding-mode-half-up .###';
+        return interval('pluralRange');
+      }
+    } else if (cls === 'RelativeTimeFormat') {
+      o.style = choice('style', ['long','short','narrow'], 'long');
+      o.numeric = choice('numeric', ['always','auto'], 'always');
+      if (resolved) o.numberingSystem = call('digits', locale);
+      else {
+        if (!Number.isFinite(Number(value))) throw new RangeError('Invalid relative time');
+        const unit = args[1].replace(/s$/, '');
+        return {value:call('relative', locale, o, String(value), unit)};
+      }
     } else if (cls === 'Collator') {
       o.numeric = !!options.numeric;
       o.sensitivity = choice('sensitivity', ['base','accent','case','variant'], 'variant');
