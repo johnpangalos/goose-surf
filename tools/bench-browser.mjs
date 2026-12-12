@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script]
+// node tools/bench-browser.mjs goose [static|script|motion]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script'].includes(workload));
+assert(['static', 'script', 'motion'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -98,6 +98,68 @@ async function launch(kind) {
   return { kind, context, pid, data: [], peak: 0 };
 }
 
+// Measure callback cadence under synchronous layout reads. A timestamp
+// cannot tell us whether the compositor actually presented a frame.
+async function measureMotion(page) {
+  await page.setContent('<style>div{width:80px;height:40px;position:absolute;top:50px;left:100px;background:red}</style>');
+  const frames = await page.evaluate(async () => {
+    const targets = Array.from({length:48}, () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      el.animate({
+        transform:['translateX(10px) rotate(0deg)', 'translateX(90px) rotate(360deg)'],
+        opacity:[0.5, 1],
+      }, {duration:2000, fill:'both', iterations:Infinity});
+      return el;
+    });
+    const samples = [];
+    for (let i = 0; i <= 60; i++) {
+      await new Promise(resolve => requestAnimationFrame(t => {
+        samples.push([t, document.timeline.currentTime, targets[0].getBoundingClientRect().x]);
+        resolve();
+      }));
+    }
+    return samples;
+  });
+  assert(frames.every(([t, timeline, x]) => t === timeline && Number.isFinite(x)));
+  assert(new Set(frames.map(f => f[2])).size > 30, 'Animation did not advance');
+  const gaps = frames.slice(1).map(([t], i) => t - frames[i][0]).sort((a,b) => a-b);
+  assert(gaps[0] > 0, 'Non-increasing frame timestamps');
+  return {medianIntervalMs:(gaps[29]+gaps[30])/2, p90IntervalMs:gaps[53]};
+}
+
+async function measureRows(page, i) {
+  const start = performance.now();
+  await page.setContent(html);
+  const height = await page.evaluate(() => document.querySelector('main').offsetHeight);
+  const loaded = performance.now();
+  assert.equal(height, rows * 24);
+  const sum = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    let total = 0;
+    for (let j = 0; j < 20; j++) {
+      main.firstElementChild.className = j % 2 ? 'row' : 'row selected';
+      total += main.offsetHeight;
+    }
+    return total;
+  });
+  const updated = performance.now();
+  assert.equal(sum, rows * 24 * 20 + 80);
+  const png = await page.screenshot({type:'png'});
+  const painted = performance.now();
+  assert.equal(png.readUInt32BE(16), 1280);
+  assert.equal(png.readUInt32BE(20), 800);
+  if (!i) {
+    const rgb = colors(png, 1280, 800);
+    const pixel = (x, y) => rgb.readUIntBE(3 * (1280 * y + x), 3);
+    assert.equal(pixel(650, 5), 0xdddddd);
+    assert.equal(pixel(650, 29), 0xeeeeee);
+    assert.equal(pixel(900, 5), 0xffffff);
+    assert.equal(await page.evaluate(() => document.querySelector('main').lastElementChild.textContent), 'Item 499Details');
+  }
+  return {load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-start};
+}
+
 async function measure(lane, i) {
   const { context, pid, data } = lane;
   const sample = () => pid ? treeKiB(pid) : null;
@@ -109,39 +171,12 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const start = performance.now();
-    await page.setContent(html);
-    const height = await page.evaluate(() => document.querySelector('main').offsetHeight);
-    const loaded = performance.now();
-    assert.equal(height, rows * 24);
-    const sum = await page.evaluate(() => {
-      const main = document.querySelector('main');
-      let total = 0;
-      for (let j = 0; j < 20; j++) {
-        main.firstElementChild.className = j % 2 ? 'row' : 'row selected';
-        total += main.offsetHeight;
-      }
-      return total;
-    });
-    const updated = performance.now();
-    assert.equal(sum, rows * 24 * 20 + 80);
-    const png = await page.screenshot({type:'png'});
-    const painted = performance.now();
-    assert.equal(png.readUInt32BE(16), 1280);
-    assert.equal(png.readUInt32BE(20), 800);
+    const times = workload === 'motion' ? await measureMotion(page) : await measureRows(page, i);
     assert.deepEqual(errors, []);
-    if (!i) {
-      const rgb = colors(png, 1280, 800);
-      const pixel = (x, y) => rgb.readUIntBE(3 * (1280 * y + x), 3);
-      assert.equal(pixel(650, 5), 0xdddddd);
-      assert.equal(pixel(650, 29), 0xeeeeee);
-      assert.equal(pixel(900, 5), 0xffffff);
-      assert.equal(await page.evaluate(() => document.querySelector('main').lastElementChild.textContent), 'Item 499Details');
-    }
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');
     lane.peak = Math.max(lane.peak, pss);
-    const result = {load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-start, pss};
+    const result = {...times, pss};
     if (i && i <= runs) data.push(result);
     if (env.VERBOSE) console.error(result);
     await page.close();

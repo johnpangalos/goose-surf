@@ -141,6 +141,7 @@ root. Run each command with `static` for parsed HTML and again with
 ```sh
 node tools/bench-browser.mjs goose static
 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose script
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose motion
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
 KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
   node tools/bench-browser.mjs kitesurf static
@@ -156,7 +157,14 @@ executable and matching asset directory. During a comparison,
 and `BASE_HOST=/path/to/previous/ks-serve` selects the native host for
 the baseline. Each defaults to the Node host when omitted.
 
-The benchmark uses a fresh page in a warm browser,
+The `motion` workload runs 48 simultaneous transform and opacity animations.
+It reads geometry on every callback and checks that the document timeline
+matches the callback timestamp. It reports the median and 90th percentile
+of 60 callback intervals in milliseconds, plus process tree PSS in KiB.
+This measures callback timing under layout work. Measuring presented frames
+requires a separate rendering benchmark.
+
+Each row benchmark uses a fresh page in a warm browser,
 loads 500 rows, changes the first row's height 20 times while reading
 layout, and takes a 1280 × 800 PNG. It checks geometry, content and sample
 pixels. Timings in milliseconds exclude browser startup and page creation.
