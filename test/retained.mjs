@@ -165,6 +165,23 @@ for(const css of ['', 'main[style*="380"] b{font-size:24px;color:blue}', '.plain
 }
 console.log('30 resized frames and element rectangles match fresh layout');
 
+function captureFrames(engine, commands) {
+  const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+    timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
+  const images=[], modes=[];
+  for(const line of lines){
+    assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
+    if(line.raster) modes.push(line.partial);
+    if(!line.result?.data)continue;
+    const png=Buffer.from(line.result.data,'base64');
+    assert.equal(png.toString('ascii',37,41),'IDAT');
+    const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+    assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));
+    images.push(createHash('sha256').update(rgb).digest('hex'));
+  }
+  return {images, modes};
+}
+
 // Some transformed layers stand still while others move across them.
 // The forced variant invalidates the whole scene without changing it.
 function partial(engine, fresh, scale) {
@@ -204,18 +221,7 @@ function partial(engine, fresh, scale) {
     const clip=i===17 || i===18 ? {x:9,y:11,width:488,height:390,scale:.9}:undefined;
     commands.push({t:'cdp',id:i*2+2,method:'Page.captureScreenshot',params:{format:'png',clip}});
   }
-  const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
-    timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
-  const images=[];
-  for(const line of lines){
-    assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
-    if(!line.result?.data)continue;
-    const png=Buffer.from(line.result.data,'base64');
-    assert.equal(png.toString('ascii',37,41),'IDAT');
-    const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
-    assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));
-    images.push(createHash('sha256').update(rgb).digest('hex'));
-  }
+  const {images}=captureFrames(engine, commands);
   assert.equal(images.length,steps.length);
   assert.equal(images[2],images[3]);
   assert.ok(new Set(images).size>=15);
@@ -227,3 +233,51 @@ for(const scale of [1,1.25,2]){
   if(process.env.BASE_ENGINE) assert.deepEqual(live,partial(process.env.BASE_ENGINE,false,scale));
 }
 console.log('72 frames match full redraws through overlaps, scrolling, clips and device scales');
+
+// The glyphs start on a band boundary. Move, recolor and replace them,
+// then switch between direct PNG output and ordinary full-frame effects.
+function textBands(engine, scale, fresh) {
+  const commands = [{t:'commit', url:'https://fixture.invalid/',
+    metrics:{width:640,height:480,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body {margin:0;background:#eef0f6;height:890px;font:18px/23px Arial}
+      main {margin:36.5px 0 0 -3px;width:430.5px;background:#d9dadb}
+      div {height:29px} div:nth-child(even){background:teal;color:white}
+      #clip {width:87px;height:13px;overflow:hidden}
+    </style><main>${Array.from({length:18},(_,i)=>'<div>Row '+i+' – To <b>move</b> Agj</div>').join('')}</main>
+    <script>const rows=document.querySelector('main').children, row=rows[5];</script>`}];
+  const steps = [
+    '', '', 'row.style.color="red"', 'row.firstChild.data="bbb"',
+    'row.style.backgroundColor="plum"', 'row.id="clip"',
+    'row.removeAttribute("id")', 'row.style.borderRadius="20px"', 'row.style.borderRadius=""',
+    'row.style.textShadow="2px 3px 4px blue"', 'row.style.textShadow=""',
+    'row.style.opacity=".4"', 'row.style.opacity=""',
+    'row.style.border="1px solid red"', 'row.style.border=""',
+    'row.style.backgroundImage="linear-gradient(red,green)"','row.style.backgroundImage=""',
+    'scrollTo(0,39)', 'document.body.style.background="white"',
+    'document.createElement("canvas").toDataURL()', 'row.textContent="Last"',
+    'rows[0].remove()', 'row.style.transform="translate(21px)"', 'row.style.transform=""'
+  ];
+  for (const [i,change] of steps.entries()) {
+    commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:'void 0;'+change}});
+    const clip = i===20 || i===21 ? {x:9.25,y:13.5,width:588,height:390,scale:.9} : undefined;
+    commands.push({t:'cdp', id:2*i+2,method:'Page.captureScreenshot',
+      params:{format:'png',clip,skipPartial:fresh,reportRaster:true}});
+  }
+  const {images,modes}=captureFrames(engine, commands);
+  assert.equal(images.length,steps.length);
+  assert.equal(images[0],images[1]);
+  assert.ok(new Set(images).size>=12);
+  if (!fresh) {
+    assert.equal(modes[1],true);
+    assert.equal(modes[2],true);
+    assert.equal(modes[7],false);
+  }
+  return images;
+}
+for(const scale of [1,1.25,2]){
+  const live=textBands('out/ks-engine',scale,false);
+  assert.deepEqual(live,textBands('out/ks-engine',scale,true));
+  if(process.env.BASE_ENGINE) assert.deepEqual(live,textBands(process.env.BASE_ENGINE,scale,true));
+}
+console.log('72 PNG frames match full redraws across text, clipping, effects and scaling');

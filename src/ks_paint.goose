@@ -593,6 +593,7 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         let dx = dev_x(es, pen);
         pen += adv_px(es, shown, g, c, fs) + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
+        if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
         if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a); continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
@@ -615,6 +616,12 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         let left = max(0, es.cx0 - gx);
         let right = min(m.w, es.cx1 - gx);
         if left >= right { continue; }
+        if es.record_spans {
+            let top = max(es.cy0, gy);
+            span_add(es, InkRect { x: gx + left, y: top, end: gx + right, bottom: min(gy + m.h, es.cy1) },
+                color, m.at + (top - gy) * m.w + left, m.w);
+            continue;
+        }
         // Coverage already has 8-bit precision. On an opaque destination
         // integer source-over rounds exactly as the floating-point path.
         let opaque = a == 1.0 && !es.cm_on;
@@ -838,6 +845,7 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     var s = box_shape(es, b, x, y, w, h);
     if left_open { s.tl = 0.0; s.bl = 0.0; s.tlv = 0.0; s.blv = 0.0; }
     if right_open { s.tr = 0.0; s.br = 0.0; s.trv = 0.0; s.brv = 0.0; }
+    if es.record_spans { span_decor(es, b, s); return; }
     draw_shadow(es, st, s, false);
     if native_look(es, b) { draw_native(es, b, s); draw_outline(es, st, s); return; }
     if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
@@ -1412,6 +1420,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
             var want = lines & 3;
             if through { want = lines & 4; }
             if want != 0 {
+                if es.record_spans { es.span_failed = true; return; }
                 let size = s_fs(es, q.st) * es.p_s;
                 let th = deco_length(es, q.st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
                 let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
@@ -1662,6 +1671,7 @@ fn paint_item(es: Es&, d: DItem) {
             fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0);
         }
         // justified spaces and letters carry their own widths
+        if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
         draw_text_shadows(es, f, x, q.ay + f.base);
         draw_lines(es, d.f, x, false);
         draw_text(es, q.st, f.s, f.n, x, q.ay + f.base, s_color_own(es, q.st), 1.0, 0.0);
@@ -2430,6 +2440,7 @@ fn release_raster(es: Es&) {
     es.frame_ready = false;
     es.frame_partial = false;
     es.frame_layers.clear(); es.frame_damage.clear();
+    es.spans.clear(); es.span_ready = false;
     es.fb.clear(); es.fa.clear(); es.lay.clear(); es.la.clear();
     es.capture_peak = 0;
     es.png_bands.clear(); es.png_saved.clear();
@@ -2549,22 +2560,133 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
     return true;
 }
 
-fn paint_regions(es: Es&, r: u8, g: u8, b: u8) {
+// Record clipped, opaque rectangles and runs of glyph coverage in paint
+// order. Glyph images live in an append-only pool. Their offsets distinguish
+// even different subpixel phases of the same character.
+fn span_add(es: Es&, ink: InkRect, color: i64, mask: i64, step: i64) {
+    if ink.x >= ink.end || ink.y >= ink.bottom { return; }
+    let i = es.span_count;
+    if i >= 8192 { es.span_failed = true; return; }
+    let op = PaintSpan { ink: ink, color: color, mask: mask, step: step };
+    es.span_count += 1;
+    if i == es.spans.len {
+        es.spans.push(op);
+    } else {
+        let was = es.spans[i];
+        if was.color == color && was.mask == mask && was.step == step &&
+            was.ink.x == ink.x && was.ink.y == ink.y && was.ink.end == ink.end && was.ink.bottom == ink.bottom { return; }
+        if es.frame_partial { frame_invalidate(es, was.ink); }
+        es.spans[i] = op;
+    }
+    if es.frame_partial { frame_invalidate(es, ink); }
+}
+fn span_decor(es: Es&, b: i64, s: const Shape&) {
+    let q = es.boxes[b];
+    let st = q.st;
+    if q.bt != 0.0 || q.bb != 0.0 || q.bl != 0.0 || q.br != 0.0 || es.cm_on ||
+        sv(es, st, X_BOX_SHADOW).k == CV_STR || sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
+        sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR || s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
+        es.span_failed = true;
+        return;
+    }
+    if b == es.canvas_box { return; }
+    let color = s_color(es, st, X_BACKGROUND_COLOR);
+    if (color & 255) == 0 { return; }
+    let how = named_box(es, st, X_BACKGROUND_CLIP, list_len(es, st, X_BACKGROUND_IMAGE) - 1);
+    let c = shape_part(es, b, s, how);
+    if how == 4 || (color & 255) != 255 || is_round(c) { es.span_failed = true; return; }
+    span_add(es, InkRect { x: max(es.cx0, floor(c.x0) as! i64), y: max(es.cy0, floor(c.y0) as! i64),
+        end: min(es.cx1, ceil_f(c.x1) as! i64), bottom: min(es.cy1, ceil_f(c.y1) as! i64) }, color, -1, 0);
+}
+// Reuse the display list's geometry, font selection and clipping. A failed
+// recording has no pixels to undo. The regular painter handles that frame.
+fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
+    if !es.frame_allow || es.print || es.any_blend || es.sel_lo.len > 0 ||
+        !png_band_size(es.pw, es.ph) ||
+        (es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR) { return false; }
+    es.frame_damage.clear();
+    es.frame_partial = reuse;
+    es.span_count = 0;
+    es.span_failed = false;
+    es.record_spans = true;
+    for i in es.dl.len {
+        let d = es.dl[i];
+        if d.k != 1 && d.k != 2 { es.span_failed = true; break; }
+        if d.k == 1 {
+            let b = es.boxes[d.box];
+            if b.kind == BX_REPL || b.marker >= 0 || b.cr_n != 0 || b.sl_n != 0 {
+                es.span_failed = true;
+                break;
+            }
+        }
+        paint_item(es, d);
+        if es.span_failed { break; }
+    }
+    es.record_spans = false;
+    if es.span_failed { es.frame_partial = false; return false; }
+    if reuse { for i in es.span_count..es.spans.len { frame_invalidate(es, es.spans[i].ink); } }
+    es.spans.resize(es.span_count);
+    es.span_bg = bg;
+    es.span_width = es.pw;
+    es.span_height = es.ph;
+    es.fb.clear();
+    if es.frame_damage.len > 16 { es.frame_partial = false; }
+    return true;
+}
+fn span_rgb(data: u8[>..]&, at: i64, color: i64, width: i64, stride: i64, rows: i64) {
+    data[at] = ((color >> 24) & 255) as! u8;
+    data[at+1] = ((color >> 16) & 255) as! u8;
+    data[at+2] = ((color >> 8) & 255) as! u8;
+    let size = width * 3;
+    var filled: i64 = 3;
+    while filled < size {
+        let n = min(filled, size - filled);
+        data[at+filled..at+filled+n].copy_from(data[at..at+n]);
+        filled += n;
+    }
+    for i in 1..rows {
+        let row = at + i * stride;
+        data[row..row+size].copy_from(data[at..at+size]);
+    }
+}
+// The first byte of every PNG row is the filter method. Leave it at zero.
+fn span_rows(es: Es&, start: i64, end: i64, stride: i64) {
+    es.zin.resize((end-start) * stride, 0);
+    span_rgb(es.zin, 1, es.span_bg, es.pw, stride, end-start);
+    for i in es.spans.len {
+        let op = es.spans[i];
+        let r = op.ink;
+        let y0 = max(start, r.y);
+        let y1 = min(end, r.bottom);
+        if y1 <= y0 { continue; }
+        let at = (y0-start) * stride + 1 + r.x * 3;
+        let w = r.end - r.x;
+        if op.mask < 0 {
+            span_rgb(es.zin, at, op.color, w, stride, y1-y0);
+            continue;
+        }
+        for y in y0..y1 {
+            let row = at + (y-y0) * stride;
+            let source = op.mask + (y-r.y) * op.step;
+            for x in w {
+                let cov = es.gcov[source + x] as i64;
+                if cov == 0 { continue; }
+                let pos = row + x * 3;
+                for c in 3 {
+                    let channel = (op.color >> (24 - 8*c)) & 255;
+                    let dest = es.zin[pos+c] as i64;
+                    es.zin[pos+c] = ((channel * cov + dest * (255-cov) + 127) / 255) as! u8;
+                }
+            }
+        }
+    }
+}
+
+fn paint_regions(es: Es&, bg: i64) {
     for i in es.frame_damage.len {
         let rect = es.frame_damage[i];
         let at = (rect.y * es.pw + rect.x) * 3;
-        let size = (rect.end - rect.x) * 3;
-        es.fb[at] = r; es.fb[at + 1] = g; es.fb[at + 2] = b;
-        var filled: i64 = 3;
-        while filled < size {
-            let len = min(filled, size - filled);
-            es.fb[at + filled..at + filled + len].copy_from(es.fb[at..at + len]);
-            filled += len;
-        }
-        for y in rect.y+1..rect.bottom {
-            let row = (y * es.pw + rect.x) * 3;
-            es.fb[row..row+size].copy_from(es.fb[at..at+size]);
-        }
+        span_rgb(es.fb, at, bg, rect.end - rect.x, es.pw * 3, rect.bottom - rect.y);
         es.frame_clip = rect;
         for k in es.frame_layers.len {
             let f = es.frame_layers[k];
@@ -2604,9 +2726,14 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let r = ((bg >> 24) & 255) as! u8;
     let g = ((bg >> 16) & 255) as! u8;
     let b = ((bg >> 8) & 255) as! u8;
+    let reuse = es.frame_ready && es.span_ready && es.span_width == w && es.span_height == h &&
+        es.span_bg == bg && es.png_bands.len > 0;
     es.frame_ready = capture_regions(es, bg);
     es.cm_for = -1;
-    if es.frame_partial { paint_regions(es, r, g, b); return; }
+    es.span_ready = !es.frame_ready && capture_spans(es, bg, reuse);
+    if es.span_ready { es.frame_ready = true; return; }
+    es.spans.clear();
+    if es.frame_partial { paint_regions(es, bg); return; }
     es.fb.clear();
     if g == r && b == r { es.fb.resize(w * h * 3, r); }
     else {
@@ -2843,6 +2970,10 @@ fn png_chunk(out_: u8[>..]&, tag: const u8[:], body: const u8[:]) {
     let c = crc_of(out_[at..]);
     for i in 4 { out_.push(((c >> (24 - i * 8)) & 255) as! u8); }
 }
+fn png_band_size(w: i64, h: i64) -> bool {
+    let n = w * h * 3;
+    return w <= 8192 && n >= 524288 && n <= 4194304;
+}
 // Independently encoded bands allow replay even when an earlier band
 // changes length. Absolute hash offsets limit each dictionary to its band.
 // End nonfinal blocks with an empty stored block for byte alignment.
@@ -2859,6 +2990,7 @@ fn png_bands(es: Es&) {
     zlib_start(es);
     var sum: i64 = 1;
     var base: i64 = 0;
+    var reused = false;
     for i in count {
         let start = i * rows;
         let end = min(start + rows, es.ph);
@@ -2866,14 +2998,18 @@ fn png_bands(es: Es&) {
         let at = es.zout.len;
         var local: i64 = 1;
         if prev && !rows_changed(es, start, end) {
+            reused = true;
             let item = es.png_bands[i];
             local = item.sum;
             es.zout.append(es.png_saved[item.at..item.end]);
         } else {
             es.zin.clear();
-            for y in start..end {
-                es.zin.push(0);
-                es.zin.append(es.fb[y*stride..(y+1)*stride]);
+            if es.span_ready && keep { span_rows(es, start, end, stride + 1); }
+            else {
+                for y in start..end {
+                    es.zin.push(0);
+                    es.zin.append(es.fb[y*stride..(y+1)*stride]);
+                }
             }
             local = adler32(es.zin[..]);
             var b = Bits {};
@@ -2897,6 +3033,7 @@ fn png_bands(es: Es&) {
         base += n;
     }
     put32(es, sum);
+    if es.span_ready && keep { es.frame_partial = reused; }
     if keep {
         es.png_saved.clear();
         if es.zout.len <= 524288 { es.png_saved.append(es.zout[..]); }
@@ -2906,7 +3043,7 @@ fn png_bands(es: Es&) {
 // Feed rows to one fixed-code block. Keep a 32 KiB dictionary and
 // enough lookahead for a maximum-length match between batches.
 fn png_deflate(es: Es&) {
-    if es.fa.len == 0 && es.fb.len >= 524288 && es.fb.len <= 4194304 && es.pw <= 8192 {
+    if es.fa.len == 0 && png_band_size(es.pw, es.ph) {
         png_bands(es);
         return;
     }

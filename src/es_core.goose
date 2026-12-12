@@ -295,6 +295,7 @@ struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
 struct PngBand { at: i64, end: i64, sum: i64 }
 struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
+struct PaintSpan { ink: InkRect, color: i64, mask: i64, step: i64 }
 struct FrameLayer {
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, item: i64 = -1,
@@ -952,6 +953,9 @@ root struct Es {
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
+    record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
+    span_count: i64 = 0, spans: PaintSpan[>..] = [],
+    span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_patches: u8[>..] = [],
