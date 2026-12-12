@@ -199,7 +199,43 @@ static int open_page(void) {
     g_hash_table_insert(pages, KEY(page->id), page);
     return page->id;
 }
+// A fixture can opt into an exact subset of loopback origins. Check the
+// parsed transport URI on every hop. ws and wss share their HTTP origins.
+static GHashTable *fixture_origins;
+static char *fixture_origin(GUri *uri, const char *plain, const char *secure) {
+    const char *host = g_uri_get_host(uri);
+    const char *scheme = g_uri_get_scheme(uri);
+    if (!host || !scheme || g_uri_get_userinfo(uri)) return NULL;
+    if (strcmp(host, "127.0.0.1") && strcmp(host, "::1") && strcmp(host, "localhost")) return NULL;
+    gboolean tls = !strcmp(scheme, secure);
+    if (!tls && strcmp(scheme, plain)) return NULL;
+    int port = g_uri_get_port(uri);
+    if (port < 0) port = tls ? 443 : 80;
+    return g_strdup_printf("%s://%s:%d", tls ? "https" : "http", !strcmp(host, "::1") ? "[::1]" : host, port);
+}
+
+static gboolean load_origins(void) {
+    const char *setting = g_getenv("KS_FIXTURE_ORIGINS");
+    if (!setting) return TRUE;
+    fixture_origins = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    g_auto(GStrv) entries = g_strsplit(setting, ",", -1);
+    for (char **s = entries; *s; s++) {
+        g_autoptr(GUri) uri = g_uri_parse(g_strstrip(*s), G_URI_FLAGS_NONE, NULL);
+        if (!uri || g_uri_get_query(uri) || g_uri_get_fragment(uri)) return FALSE;
+        const char *path = g_uri_get_path(uri);
+        if (*path && strcmp(path, "/")) return FALSE;
+        char *key = fixture_origin(uri, "http", "https");
+        if (!key) return FALSE;
+        g_hash_table_add(fixture_origins, key);
+    }
+    return TRUE;
+}
+
 static int start(void) {
+    if (!load_origins()) {
+        g_printerr("KS_FIXTURE_ORIGINS requires comma-separated loopback HTTP(S) origins\n");
+        return -1;
+    }
     g_autoptr(GError) err = NULL;
     g_autofree char *name = NULL;
     const char *count = g_getenv("KS_MAX_ENGINES"), *bytes = g_getenv("KS_MAX_PAGE_BYTES");
@@ -307,9 +343,8 @@ static void response(GObject *session, GAsyncResult *result, gpointer data) {
     json_object_put(response);
 }
 static gboolean local_target(GUri *uri, const char *plain, const char *secure) {
-    const char *host = g_uri_get_host(uri);
-    return host && (!strcmp(host, "127.0.0.1") || !strcmp(host, "::1") || !strcmp(host, "localhost")) &&
-        (!strcmp(g_uri_get_scheme(uri), plain) || !strcmp(g_uri_get_scheme(uri), secure));
+    g_autofree char *key = fixture_origin(uri, plain, secure);
+    return key && (!fixture_origins || g_hash_table_contains(fixture_origins, key));
 }
 static int request(Slice data) {
     g_autofree char *input = g_strndup(data.data, data.len);
