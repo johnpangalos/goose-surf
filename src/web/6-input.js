@@ -75,6 +75,7 @@ K.focus = (n, o) => {
   // shown to have it, unless it was a mouse that gave it to what isn't typed in
   const seen = !!n && (o && o.focusVisible !== undefined ? !!o.focusVisible : isEditable(n) || n.isContentEditable || !!K.keyed || (!(o && o.mouse) && (!K.moused || (!!old && $.matches(old, ':focus-visible')))));
   if (old) {
+    if (composing?.n === old) endComposition();
     commitChange(old);
     $.focus(null);
     fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
@@ -336,7 +337,48 @@ const insertRich = (r, text) => {
   const nr = new Range(); nr.setStart(c, o + text.length); nr.setEnd(c, o + text.length);
   selected(theSelection, nr);
 };
+// A composition replaces the previous provisional range even if the IME
+// has selected only part of it. Selection offsets are relative to the text.
+let composing = null;
+const compositionEvent = (n,type,data) => fire(n,new CompositionEvent(type,{
+  bubbles:true, composed:true, cancelable:true, view:G, data
+}));
+const endComposition = () => {
+  const c = composing;
+  composing = null;
+  if (c) compositionEvent(c.n,'compositionend',c.text);
+};
+K.composition = (p,commit = false) => {
+  const n = $.focus();
+  if (!n || !isEditable(n) || $.attr(n,'readonly') !== null || $.disabled(n)) return false;
+  if (composing && composing.n !== n) endComposition();
+  let {start,end} = composing || editRange(n);
+  if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
+    start = Math.min(n.value.length,p.replacementStart);
+    end = Math.min(n.value.length,p.replacementEnd);
+  }
+  const text = $.name(n) === 'input' ? p.text.replace(/[\r\n]+/g,'') : p.text;
+  if (!composing) {
+    if (!text) return true;
+    compositionEvent(n,'compositionstart',n.value.slice(start,end));
+    if ($.focus() !== n) return false;
+  }
+  const c = composing = {n,start,end:start+text.length,text};
+  compositionEvent(n,'compositionupdate',text);
+  if (composing !== c) return false;
+  const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
+  fire(n,new InputEvent('beforeinput',{...init,data:text}));
+  if (composing !== c) return false;
+  $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
+  hide(n,DIRTY,true); hide(n,EDITED,true);
+  const position = k => start + Math.min(text.length,Math.max(0,k ?? text.length));
+  caret(n,position(p.selectionStart),position(p.selectionEnd));
+  fire(n,new InputEvent('input',{...init,data:text || null}));
+  if (composing === c && (commit || !text)) endComposition();
+  return true;
+};
 K.insertText = text => {
+  if (composing && composing.n === $.focus()) { K.composition({text},true); return; }
   const n = $.focus();
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }

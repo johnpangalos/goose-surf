@@ -23,6 +23,7 @@ export class Page {
   sessionStorage = new Map(); // origin -> items
   userAgent = USER_AGENT;
   touch = +(process.env.KS_TOUCH ?? 0); // touch points; WPT's runs of Chrome have touch events
+  #ignoreInput = new Set();
   #frames = new Map(); // number -> frame
   #nextFrame = 0;
   #nextEntry = 0;
@@ -272,7 +273,7 @@ export class Page {
       this.#tools.clear();
     }
   }
-  detached(sessionId) { this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#ignoreInput.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -323,6 +324,7 @@ export class Page {
   async handle(method, p, sessionId, reply) {
     const domains = this.sessions.get(sessionId);
     const [domain, name] = method.split('.');
+    if (domain === 'Input' && this.#ignoreInput.size && (name.startsWith('dispatch') || name.startsWith('synthesize'))) return {};
     if (name === 'enable' && domain !== 'Fetch') {
       const fresh = !domains.has(domain);
       if (domain === 'Network') this.network.enableBodies(sessionId, p);
@@ -594,6 +596,30 @@ export class Page {
         for (let f = frame; f.parent; f = f.parent) await f.parent.hook('frameReveal', { key: f.key }).catch(() => {});
         return result;
       }
+      case 'Input.setIgnoreInputEvents':
+        if (typeof p.ignore !== 'boolean') throw Error('ignore required');
+        if (p.ignore) this.#ignoreInput.add(sessionId);
+        else this.#ignoreInput.delete(sessionId);
+        return {};
+      case 'Input.imeSetComposition': {
+        if (typeof p.text !== 'string' || !Number.isInteger(p.selectionStart) || !Number.isInteger(p.selectionEnd))
+          throw Error('Invalid composition');
+        const frame = this.focused.engine ? this.focused : this.main;
+        if (!await frame.hook('composition',p)) throw Error('No editable text control');
+        return {};
+      }
+      case 'Input.synthesizeScrollGesture': {
+        const {x,y,xDistance = 0,yDistance = 0,repeatCount = 0,repeatDelayMs = 250} = p;
+        if (![x,y,xDistance,yDistance,repeatDelayMs].every(Number.isFinite) ||
+            !Number.isSafeInteger(repeatCount) || repeatCount < 0 || repeatDelayMs < 0)
+          throw Error('Invalid scroll gesture');
+        for (let i=0; i<=repeatCount; i++) {
+          if (i) await new Promise(done => setTimeout(done,repeatDelayMs));
+          if (!this.sessions.has(sessionId) || this.#ignoreInput.size) break;
+          await this.#mouse({type:'mouseWheel',x,y,deltaX:-xDistance,deltaY:-yDistance});
+        }
+        return {};
+      }
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
       case 'Page.captureScreenshot': return this.#capture(p);
       case 'Page.startScreencast': {
@@ -633,5 +659,5 @@ const STUBS = new Set([
   'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setScriptExecutionDisabled', 'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
-  'Input.setIgnoreInputEvents', 'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
+  'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);

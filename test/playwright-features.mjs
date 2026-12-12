@@ -1237,6 +1237,43 @@ T.downloads = async ({ page }) => {
   assert.equal(d.suggestedFilename(), 'report.txt');
   assert.equal(await readFile(await d.path(), 'utf8'), 'file body');
 };
+T.composition = async ({page,context}) => {
+  await page.setContent('<input value="abcd"><div style="width:200px;height:60px;overflow:auto"><section style="height:600px"></section></div>');
+  const client = await context.newCDPSession(page);
+  await page.evaluate(() => {
+    const field = document.querySelector('input');
+    field.focus();
+    field.setSelectionRange(1,3);
+    window.changes = [];
+    for (const k of ['compositionstart','compositionend','compositionupdate','beforeinput','input','keydown','mousedown'])
+      window.addEventListener(k,e => changes.push([e.type,e.data ?? '',e.isComposing ?? false]));
+  });
+  const state = () => page.evaluate(() => {
+    const i = document.querySelector('input');
+    return [i.value,i.selectionStart,i.selectionEnd,changes.splice(0)];
+  });
+  const send = (method,p) => client.send('Input.'+method,p);
+  const compose = (text,more) => send('imeSetComposition',{text,selectionStart:0,selectionEnd:1,...more});
+  const update = text => [['compositionupdate',text,false],['beforeinput',text,true],['input',text,true]];
+  await compose('aa');
+  assert.deepEqual(await state(),['aaad',1,2,[['compositionstart','bc',false],...update('aa')]]);
+  await compose('bb');
+  assert.deepEqual(await state(),['abbd',1,2,update('bb')]);
+  await send('insertText',{text:'q'});
+  assert.deepEqual(await state(),['aqd',2,2,[...update('q'),['compositionend','q',false]]]);
+  await compose('x',{replacementStart:1,replacementEnd:2});
+  await compose('',{selectionEnd:0});
+  assert.deepEqual(await state(),['ad',1,1,[['compositionstart','q',false],...update('x'),...update(''),['compositionend','',false]]]);
+  await send('setIgnoreInputEvents',{ignore:true});
+  await send('insertText',{text:'X'});
+  await send('dispatchKeyEvent',{type:'keyDown',key:'a'});
+  await send('dispatchMouseEvent',{type:'mousePressed',x:10,y:15,button:'left'});
+  assert.deepEqual(await state(),['aXd',2,2,[['beforeinput','X',false],['input','X',false]]]);
+  await send('setIgnoreInputEvents',{ignore:false});
+  await send('synthesizeScrollGesture',{x:40,y:48,yDistance:-70,speed:1600,gestureSourceType:'mouse'});
+  await page.waitForFunction(() => document.querySelector('div').scrollTop === 70);
+  await client.detach();
+};
 T.scrolling = async ({ page }) => {
   await page.goto(base + '/tall');
   await page.click('#b');

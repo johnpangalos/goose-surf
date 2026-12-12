@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 116 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 22 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 59 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 119 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 21 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 57 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -31,7 +31,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Debugger | — | disable, enable, setAsyncCallStackDepth, setSkipAllPauses | getScriptSource, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setUserAgentOverride | setScriptExecutionDisabled | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
-| Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, insertText, synthesizeTapGesture | setIgnoreInputEvents | dispatchDragEvent, imeSetComposition, synthesizePinchGesture, synthesizeScrollGesture |
+| Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
 | Kitesurf | — | — | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
 | Log | — | clear, disable, enable, startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker, setCacheDisabled | clearBrowserCache |
@@ -112,3 +112,10 @@ pending calls for that frame. The feature test runs against Chromium
 with `--enable-features=WebMCP`. It checks structured output, registration
 changes, cancellation and re-registration after navigation. Stack traces
 and persistent tool IDs are outside this subset.
+
+Input composition supports replacement, selection, cancellation and commit
+in editable input and textarea controls. Rich text composition is outside
+this subset. Synthetic scrolling delivers wheel deltas at the requested
+coordinates and can repeat them. It does not simulate inertia, speed,
+overscroll or touch physics. Input suppression ends when its session
+detaches. Direct text insertion still works while events are suppressed.
