@@ -297,6 +297,25 @@ T.domArguments = async ({ page }) => {
     'div', 'undefined', 'undefined', null, 'new', ['old'], [['id', null, 'one']]
   ]);
 };
+T.boxShadows = async ({page}) => {
+  await page.setViewportSize({width:200,height:200});
+  // Chromium 159 coverage near both edges, the corner and the clipped interior.
+  const points = [[119,119],[120,120],[118,118],[119,95],[124,95],[131,95],[110,95],[95,95]];
+  for (const [radius, expected] of [
+    [2,  [119,26,222,174,0,0,255,0]],
+    [10, [75,55,95,138,50,2,248,0]],
+    [24, [68,59,77,129,89,41,196,0]],
+    [48, [63,59,67,91,77,58,114,0]]
+  ]) {
+    await page.setContent(`<div style="position:absolute;left:60px;top:60px;width:50px;height:50px;
+      box-shadow:red 10px 10px ${radius}px"></div>`);
+    const rgb = colors(await page.screenshot(), 200, 200);
+    points.forEach(([x,y], i) => {
+      const coverage = 255 - rgb[3 * (200 * y + x) + 1];
+      assert(Math.abs(coverage - expected[i]) <= 5, `blur ${radius} at ${x},${y} gave ${coverage}, expected ${expected[i]} ±5`);
+    });
+  }
+};
 T.fractionalBoxes = async ({page}) => {
   await page.setViewportSize({width:320,height:200});
   await page.setContent('<style>body{margin:0}div{position:absolute;border:1px solid black}</style>');

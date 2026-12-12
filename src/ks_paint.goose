@@ -601,6 +601,21 @@ fn box_shape(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> Shape {
     s.brk = curvature(es, st, X_CORNER_BOTTOM_RIGHT_SHAPE); s.blk = curvature(es, st, X_CORNER_BOTTOM_LEFT_SHAPE);
     return s;
 }
+// Integral of a Gaussian up to a box edge, with sigma = blur / 2.
+// Approximate erf with Abramowitz and Stegun 7.1.27. The maximum
+// approximation error is below one 8-bit coverage step.
+fn shadow_cdf(d: f64, blur: f64) -> f64 {
+    let x = abs_f(d) * 1.4142135623730951 / blur;
+    if x > 3.0 { if d < 0.0 { return 0.0; } return 1.0; }
+    let p = 1.0 + x * (0.278393 + x * (0.230389 + x * (0.000972 + x * 0.078108)));
+    let tail = 0.5 / (p * p * p * p);
+    if d < 0.0 { return tail; }
+    return 1.0 - tail;
+}
+fn shadow_span(at: f64, lo: f64, hi: f64, blur: f64) -> f64 {
+    if lo >= hi { return 0.0; }
+    return shadow_cdf(at - lo, blur) - shadow_cdf(at - hi, blur);
+}
 // A box's shadows: those around it, or those inside its padding edge.
 fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     let v = sv(es, st, X_BOX_SHADOW);
@@ -651,26 +666,47 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         let hh = (o.y1 - o.y0) / 2.0;
         let a = ((color & 255) as f64) / 255.0;
         if a <= 0.0 { continue; }
-        var rx0 = o.x0 - blur; var ry0 = o.y0 - blur; var rx1 = o.x1 + blur; var ry1 = o.y1 + blur;
+        // The convolution of an axis-aligned rectangle separates into two
+        // 1D integrals. Cache each column once, clipped to the paint area.
+        let rect_blur = blur > 0.0 && r == 0.0;
+        var reach = blur;
+        if rect_blur { reach = blur * 1.5; }
+        var rx0 = o.x0 - reach; var ry0 = o.y0 - reach; var rx1 = o.x1 + reach; var ry1 = o.y1 + reach;
         if inset { rx0 = s.x0; ry0 = s.y0; rx1 = s.x1; ry1 = s.y1; }
-        for y in max(es.cy0, floor(ry0) as! i64)..min(es.cy1, ceil_f(ry1) as! i64) {
-            for x in max(es.cx0, floor(rx0) as! i64)..min(es.cx1, ceil_f(rx1) as! i64) {
+        let x0 = max(es.cx0, floor(rx0) as! i64);
+        let x1 = min(es.cx1, ceil_f(rx1) as! i64);
+        let y0 = max(es.cy0, floor(ry0) as! i64);
+        let y1 = min(es.cy1, ceil_f(ry1) as! i64);
+        if x1 <= x0 || y1 <= y0 { continue; }
+        let base = es.cv_cov.len;
+        if rect_blur {
+            for x in x0..x1 { es.cv_cov.push(shadow_span((x as f64) + 0.5, o.x0, o.x1, blur)); }
+        }
+        for y in y0..y1 {
+            var row = 0.0;
+            if rect_blur { row = shadow_span((y as f64) + 0.5, o.y0, o.y1, blur); }
+            for x in x0..x1 {
                 let px = (x as f64) + 0.5;
                 let py = (y as f64) + 0.5;
                 var under = shape_cov(hole, px, py);
                 if inset { under = 1.0 - under; }
                 if under >= 1.0 { continue; }
-                // signed distance to the rounded shadow rectangle
-                let ex = abs_f(px - cx) - hw + r;
-                let ey = abs_f(py - cy) - hh + r;
-                let d = sqrt(max(ex, 0.0) * max(ex, 0.0) + max(ey, 0.0) * max(ey, 0.0)) + min(max(ex, ey), 0.0) - r;
                 var cov = 0.0;
-                if blur <= 0.0 { cov = 0.0; if o.x1 > o.x0 && o.y1 > o.y0 { cov = shape_cov(o, px, py); } }
-                else { let t = max(0.0, min(1.0, 0.5 - d / (blur * 2.0))); cov = t * t * (3.0 - 2.0 * t); }
+                if rect_blur { cov = row * es.cv_cov[base + x - x0]; }
+                else if blur <= 0.0 { if o.x1 > o.x0 && o.y1 > o.y0 { cov = shape_cov(o, px, py); } }
+                else {
+                    // Signed distance to the rounded shadow rectangle.
+                    let ex = abs_f(px - cx) - hw + r;
+                    let ey = abs_f(py - cy) - hh + r;
+                    let d = sqrt(max(ex, 0.0) * max(ex, 0.0) + max(ey, 0.0) * max(ey, 0.0)) + min(max(ex, ey), 0.0) - r;
+                    let t = max(0.0, min(1.0, 0.5 - d / (blur * 2.0)));
+                    cov = t * t * (3.0 - 2.0 * t);
+                }
                 if inset { cov = 1.0 - cov; }
                 blend(es, x, y, color, a * cov * (1.0 - under));
             }
         }
+        es.cv_cov.resize(base);
     }
     es.vt.resize(mark);
 }
