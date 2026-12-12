@@ -24,6 +24,20 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 // ------------------------------------------------------------- test site
 const PAGES = {
   '/': `<!doctype html><title>Home</title><h1>Home</h1><a href=/two id=two>Second page</a> <a href=/two target=_blank id=blank>New tab</a> <a href=#frag id=frag>Fragment</a><p id=frag>Target</p>`,
+  '/parsed': `<!doctype html><script>
+    window.changes = [];
+    new MutationObserver(records => {
+      for (const r of records) {
+        const name = r.addedNodes[0]?.nodeName;
+        if (['B','I','U'].includes(name) || r.target.nodeName==='B')
+          changes.push([r.target.nodeName,name,r.previousSibling?.nodeName??null,r.nextSibling?.nodeName??null]);
+      }
+    }).observe(document, {subtree:true,childList:true});
+  </script><main><b>Text</b><i></i><script>
+    window.early = changes.slice();
+    document.write('<u>Later</u>');
+    Promise.resolve().then(() => {window.beforeNext = document.getElementById('after') === null;});
+  </script><span id=after></span></main><form toolname="lookup" tooldescription="Search for a term"><input name=term></form>`,
   '/two': `<!doctype html><title>Two</title><h1>Two</h1><a href=/>Back home</a>`,
   '/form': `<!doctype html><title>Form</title><form action=/echo method=post><label>Name <input name=name></label><label>Age <input type=number name=age value=3></label><input type=checkbox name=ok id=ok><label for=ok>Agree</label><input type=radio name=r value=a id=ra><input type=radio name=r value=b id=rb><select name=s id=s><option value=1>One</option><option value=2>Two</option><option value=3>Three</option></select><textarea name=t placeholder="Say something"></textarea><button>Send</button></form>`,
   '/app': `<!doctype html><title>App</title><style>.box{width:120px;height:80px;background:teal}.hid{display:none}#menu:hover + #tip{display:block}#tip{display:none}</style>
@@ -724,6 +738,38 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.parseObservers = async ({page}) => {
+  await page.goto(base+'/parsed');
+  assert.equal(await page.evaluate(() => window.beforeNext),true);
+  const log = await page.evaluate(() => [window.early,window.changes]);
+  assert.deepEqual(log,[
+    [['MAIN','B',null,null],['B','#text',null,null],['MAIN','I','B',null]],
+    [['MAIN','B',null,null],['B','#text',null,null],['MAIN','I','B',null],['MAIN','U','SCRIPT',null]],
+  ]);
+  await page.setContent(`<!doctype html><section></section><script>
+    const host = document.querySelector('section');
+    window.rows = [];
+    new MutationObserver(list => rows.push(...list.map(r=>r.addedNodes[0].nodeName)))
+      .observe(host,{childList:true});
+    host.innerHTML = '<header><div>one</div></header>';
+  </script>`);
+  assert.deepEqual(await page.evaluate(() => window.rows),['HEADER']);
+};
+
+T.parsedForms = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('WebMCP.enable');
+    await page.goto(base+'/parsed');
+    await page.waitForFunction(async () => (await document.modelContext.getTools()).some(t=>t.name==='lookup'),
+      null,{timeout:2500});
+    assert.deepEqual(await page.evaluate(async () => {
+      const tools = await document.modelContext.getTools();
+      return tools.map(t=>[t.name,Object.keys(t.inputSchema.properties)]);
+    }),[['lookup',['term']]]);
+  } finally { await c.detach(); }
+};
+
 T.webmcp = async ({page,context}) => {
   await page.goto(base + '/two');
   const c = await context.newCDPSession(page);
@@ -2834,7 +2880,7 @@ T.shadow = async ({ page }) => {
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
-  args: !only.length || only.includes('webmcp') ? ['--enable-features=WebMCP'] : [] });
+  args: !only.length || only.includes('webmcp') || only.includes('parsedForms') ? ['--enable-features=WebMCP'] : [] });
 else {
   const native = process.env.KS_HOST;
   host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });

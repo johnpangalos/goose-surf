@@ -114,6 +114,23 @@ fn node_of(es: const Es&, v: Val) -> i64 {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_NODE { return es.objs[v.r].a; }
     return -1;
 }
+// Only the synchronous HTML parser writes this buffer. Deliver the
+// changes in tree-edit order before the parser runs another script.
+// The JS layer routes each record through the normal observer queue.
+fn finish_parse_changes(es: Es&, list: Val) {
+    if !es.hp_observe { return; }
+    es.hp_observe = false;
+    el_reserve(es, list.r, es.hp_changes.len * 5);
+    for i in es.hp_changes.len {
+        let c = es.hp_changes[i];
+        el_push(es, list.r, v_node(es, c.parent));
+        el_push(es, list.r, v_node(es, c.node));
+        el_push(es, list.r, v_node(es, c.prev));
+        el_push(es, list.r, v_node(es, c.next));
+        el_push(es, list.r, v_bool(c.added));
+    }
+    es.hp_changes.clear();
+}
 fn node_list(es: Es&, mark: i64) -> Val {
     let a = array_new(es);
     for i in mark..es.sel_out.len { el_push(es, a, v_node(es, es.sel_out[i])); }
@@ -1075,7 +1092,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
     if id == 1446 { // feed(html, final): the script to run next, or null
+        let records = arg(es, ab, argc, 2);
+        es.hp_observe = records.k == VK_OBJ;
         let s = html_feed(es, web_str(es, a0), truthy(es, a1));
+        finish_parse_changes(es, records);
         return v_node(es, s), true;
     }
     if id == 1447 { // rest(): the source feed left
@@ -1084,7 +1104,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.strs.push(Str { start: es.h.pos, len: es.h.end - es.h.pos });
         return v_str(id2), true;
     }
-    if id == 1448 { h_eof(es); h_close(es); return v_undef(), true; }
+    if id == 1448 {
+        es.hp_observe = a0.k == VK_OBJ;
+        h_eof(es); h_close(es);
+        finish_parse_changes(es, a0);
+        return v_undef(), true;
+    }
     if id == 1449 {
         let l = array_new(es);
         for i in es.hp_seen.len { el_push(es, l, v_node(es, es.hp_seen[i])); }

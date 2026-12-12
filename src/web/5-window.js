@@ -794,12 +794,44 @@ const parsedScript = n => {
   else parser.wait = { get run() { return K.sheets > 0 ? null : job.run; } };
   fetchScript(n, t => { job.run = ready(t); parse(); });
 };
-const runParsed = f => { const outer = parser.written; parser.written = ''; parser.level++; try { f(); } finally { parser.level--; parser.written += outer; } };
+const runParsed = f => {
+  const outer = parser.written;
+  parser.written = '';
+  parser.level++;
+  try { f(); }
+  finally {
+    parser.level--;
+    parser.written += outer;
+    // Finish this script's jobs before the parser inserts more nodes.
+    // The VM defers a nested checkpoint while author script is running.
+    $.checkpoint();
+  }
+};
+// Parser edits bypass insertBefore. Queue them before the microtask
+// checkpoint for the next script, preserving siblings as of each edit.
+const parseHTML = (html, final) => {
+  let records = null;
+  if (observers.length) {
+    // The form registry only needs a single wakeup per parser batch.
+    // Avoid allocating wrappers for every parsed node in that case.
+    if (observers.length !== 1 || !K.batchForms(observers[0])) records = [];
+  }
+  const script = html === null ? $.parseEnd(records) : $.feed(html, final, records);
+  if (records) for (let i=0; i<records.length; i+=5) {
+    const parent=records[i], n=records[i+1], prev=records[i+2], next=records[i+3];
+    if (records[i+4]) record('childList', parent, {added:nodeList([n]), prev, next});
+    else {
+      watchRemoved(n, parent);
+      record('childList', parent, {removed:nodeList([n]), prev, next});
+    }
+  }
+  return script;
+};
 // Source a script writes: it comes before what is left.
 const parseWritten = h => {
   parser.written += h;
   while (!parser.wait) {
-    const n = $.feed(parser.written, false);
+    const n = parseHTML(parser.written, false);
     parser.written = $.rest();
     settleParsed();
     if (!n) return;
@@ -826,7 +858,7 @@ const parse = () => {
         if (parser.xml) {
           try { n = parser.xml(); } catch (e) { if (!e.xml) throw e; parser.xml = () => null; xmlFailed(document, e.message); }
         } else {
-          n = $.feed(parser.rest, parser.closed);
+          n = parseHTML(parser.rest, parser.closed);
           parser.lines += $.feedLines();
           if (n && $.attr(n, 'src') === null) hide(n, LINE, 1 + parser.lines - ($.text(n).match(/\n/g) || []).length);
           parser.rest = n || !parser.closed ? $.rest() : '';
@@ -841,7 +873,7 @@ const parse = () => {
         }
         if (!parser.closed) return;
         parser.on = false;
-        if (!parser.xml) $.parseEnd();
+        if (!parser.xml) parseHTML(null, true);
         settleParsed();
         K.times.domInteractive = K.now();
         setReady('interactive');

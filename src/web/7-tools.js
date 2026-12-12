@@ -105,6 +105,12 @@ const toolsAlive = c => { if (K.left || docInfo(c.doc)) fail('InvalidStateError'
 const toolsChanged = c => { c.moved = true; lookLater(c); };
 // Takes up what changed among the forms, and says so, in a task.
 const lookLater = c => { if (c.told) return; c.told = true; queueTask(() => { c.told = false; refreshTools(c); if (c.moved) { c.moved = false; fireSimple(c.self, 'toolchange'); } }); };
+K.batchForms = observer => {
+  const c = document[TOOLS]?.[TOOLS];
+  if (!c || c.watch !== observer) return false;
+  lookLater(c);
+  return true;
+};
 const toolForms = c => new Set($.query(c.doc, 'form[toolname][tooldescription]', true).filter(f => $.attr(f, 'toolname') && $.attr(f, 'tooldescription')));
 // Forms that are gone are no tools from then on.
 const dropForms = c => {
