@@ -165,6 +165,7 @@ export class PageNetwork {
     const type = TYPES[kind] ?? 'Other';
     const started = performance.now() / 1000;
     const fail = text => {
+      if (text !== 'net::ERR_ABORTED') page.resourceError(url,id,text);
       page.emit('Network', 'Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
       return { error: text };
     };
@@ -306,6 +307,8 @@ export class PageNetwork {
           continue;
         }
         page.emit('Network', 'Network.responseReceived', { requestId: id, loaderId: loaderId ?? frame.loaderId, timestamp: performance.now() / 1000, type, response: described, hasExtraInfo: false, frameId: frame.id });
+        if (response.status >= 400) page.resourceError(hop,id,
+          'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
         const streams = kind === 'eventsource' || stream;
         if (streams) part({ more: true, status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => kind === 'eventsource' || !/^set-cookie2?$/i.test(k)), url: hop, redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', cookies: page.context.cookies.forScript(frame.site) });

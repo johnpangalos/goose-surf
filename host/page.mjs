@@ -39,6 +39,8 @@ export class Page {
   #debuggers = new Set();
   #sources = new Map();
   #sourceUnits = 0;
+  #diagnostics = [];
+  #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
   #media = {};
   #grab = null; // the frame the mouse button went down in
@@ -70,8 +72,31 @@ export class Page {
     this.main.close('page closed');
   }
 
+  // Keep only small, serializable messages for late subscribers. Large
+  // entries still reach live clients without displacing the whole history.
+  #record(domain,method,params,units) {
+    if (units > 65536) return;
+    this.#diagnostics.push({domain,method,params,units});
+    this.#diagnosticUnits += units;
+    while (this.#diagnostics.length > 200 || this.#diagnosticUnits > 131072)
+      this.#diagnosticUnits -= this.#diagnostics.shift().units;
+  }
+  #forgetDiagnostics(remove) {
+    this.#diagnostics = this.#diagnostics.filter(event => {
+      if (!remove(event)) return true;
+      this.#diagnosticUnits -= event.units;
+      return false;
+    });
+  }
+  resourceError(url,networkRequestId,reason) {
+    const entry = {source:'network',level:'error',text:'Failed to load resource: '+reason,
+      timestamp:Date.now(),url,networkRequestId};
+    this.emit('Log','Log.entryAdded',{entry});
+  }
   // Sends an event to the sessions that enabled `domain` ('' for all).
   emit(domain, method, params) {
+    if (method === 'Runtime.consoleAPICalled') this.#record(domain,method,params,params.args[0].value.length);
+    if (method === 'Log.entryAdded') this.#record(domain,method,params,params.entry.text.length + params.entry.url.length);
     for (const [id, domains] of this.sessions) {
       if (domain && !domains.has(domain)) continue;
       if (method === 'Runtime.bindingCalled') {
@@ -172,11 +197,13 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
+    if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) { this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0; }
     if (frame.main) for (const scripts of this.#compiled.values()) scripts.clear();
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
     for (const [styleSheetId,entry] of this.#sheets) if (entry.frame === frame) {
       this.#sheets.delete(styleSheetId);
       this.emit('CSS','CSS.styleSheetRemoved',{styleSheetId});
@@ -455,6 +482,10 @@ export class Page {
         this.#compiled.set(sessionId, new Map());
         for (const f of this.main.tree()) if (f.base) for (let i = 0; i <= this.#worlds.length; i++) this.browser.send({ method: 'Runtime.executionContextCreated', params: this.#contextEvent(f, i), sessionId });
       }
+      if (fresh && (domain === 'Log' || domain === 'Runtime')) {
+        for (const event of this.#diagnostics) if (event.domain === domain)
+          this.browser.send({sessionId,method:event.method,params:event.params});
+      }
       return {};
     }
     if (name === 'disable') {
@@ -471,6 +502,10 @@ export class Page {
       return {};
     }
     switch (method) {
+      case 'Log.clear':
+      case 'Runtime.discardConsoleEntries':
+        this.#forgetDiagnostics(e => e.domain === domain);
+        return {};
       case 'WebMCP.invokeTool': {
         const {frameId,toolName,input = {}} = p;
         if (typeof toolName !== 'string') throw Error('toolName required');
@@ -827,9 +862,9 @@ export class Page {
 // Methods accepted without effect.
 const STUBS = new Set([
   'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
-  'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport', 'Log.clear',
+  'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport',
   'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
-  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.discardConsoleEntries', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
+  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
   'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);

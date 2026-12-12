@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 135 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 15 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 139 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 47 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -33,10 +33,10 @@ The table describes page sessions for that method. Browser dispatch handles
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | dispatchDragEvent, synthesizePinchGesture |
 | Kitesurf | boaForceCollect, getConnectionInfo, getMemoryStats, getScreencastStatus, hasPendingCriticalResources | — | disposeRenderer, getFontFaces, getLayoutMode, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getSessionInfo, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream |
-| Log | — | clear, disable, enable, startViolationsReport | stopViolationsReport |
+| Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
-| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript | discardConsoleEntries, runIfWaitingForDebugger, setAsyncCallStackDepth | setCustomObjectFormatterEnabled |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript, discardConsoleEntries | runIfWaitingForDebugger, setAsyncCallStackDepth | setCustomObjectFormatterEnabled |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
@@ -52,6 +52,18 @@ This is a subset of accessible name and role computation. Complex ARIA
 relationships, generated text boxes, layout-based reading order and
 live accessibility events are incomplete. Do not rely on these snapshots
 as a conformance audit.
+
+## Console and network history
+
+Enabling `Runtime` replays console messages and enabling `Log` replays
+network failures, including HTTP errors. Each domain has its own clear
+command, `Runtime.discardConsoleEntries` or `Log.clear`. History is shared
+by clients of a page and resets on main document commit. Together the
+two domains keep at most 200 messages and 131,072 UTF-16 units of text
+and URLs. Messages over 65,536 units go to live subscribers only.
+Console arguments are flattened to text. Violation reporting is unavailable.
+The [replay check](test/playwright-features.mjs) verifies messages before,
+during and after a subscription against Chromium.
 
 ## Stylesheet sources
 

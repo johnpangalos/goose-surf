@@ -1410,6 +1410,48 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.diagnosticReplay = async ({page,context}) => {
+  await page.goto(base+'/');
+  const log = async label => page.evaluate(async label => {
+    console.log('replay-'+label);
+    await new Promise(resolve => {
+      const img = new Image();
+      img.onerror = img.onload = resolve;
+      img.src = '/404?replay-'+label;
+    });
+  },label);
+  const c = await context.newCDPSession(page);
+  const messages = [], errors = [];
+  c.on('Runtime.consoleAPICalled',m => {
+    if (m.args[0]?.value?.startsWith('replay-')) messages.push(m.args[0].value);
+  });
+  c.on('Log.entryAdded',({entry}) => {
+    if (entry.url?.includes('/404?replay-')) errors.push(entry);
+  });
+  try {
+    await log('early');
+    await c.send('Runtime.enable');
+    await c.send('Log.enable');
+    await log('live');
+    await c.send('Runtime.disable');
+    await c.send('Log.disable');
+    assert.deepEqual(messages,['replay-early','replay-live']);
+    assert.deepEqual(errors.map(e => e.url),['early','live'].map(x => base+'/404?replay-'+x));
+    for (const e of errors) {
+      assert.equal(e.source,'network');
+      assert.equal(e.level,'error');
+      assert.match(e.text,/404/);
+      assert.ok(e.timestamp > 0 && e.networkRequestId);
+    }
+    await c.send('Runtime.discardConsoleEntries');
+    await c.send('Log.clear');
+    await log('late');
+    await c.send('Runtime.enable');
+    await c.send('Log.enable');
+    assert.deepEqual(messages,['replay-early','replay-live','replay-late']);
+    assert.deepEqual(errors.map(e => e.url),['early','live','late'].map(x => base+'/404?replay-'+x));
+  } finally { await c.detach(); }
+};
 T.matchedStyles = async ({page,context}) => {
   await page.setContent(`<style>
     main {font-size: 15px}
