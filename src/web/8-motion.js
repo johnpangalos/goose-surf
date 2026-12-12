@@ -9,7 +9,7 @@ const painted = new Map();    // element -> the declarations laid over it
 let animationSeq = 0;
 // The time stands still while a script runs.
 let motionAt = null;
-const motionNow = () => { if (motionAt === null) { motionAt = K.now(); setTimeout(() => { motionAt = null; }, 0); } return motionAt; };
+const motionNow = () => { if (motionAt === null) motionAt = K.now(); return motionAt; };
 
 // -- easing
 const bezier = (x1, y1, x2, y2) => x => {
@@ -324,13 +324,21 @@ const timingOf = (opts, old) => {
   }
   return t;
 };
+// End times are also needed by playState and the wake-up timer. Compute
+// them when timing changes, without sampling progress or exposing a copy.
+const setEffectTiming = (s, t) => {
+  s.timing = t;
+  s.ease = easing(t.easing);
+  s.active = t.duration !== 'auto' && t.duration && t.iterations ? t.duration * t.iterations : 0;
+  s.end = Math.max(0, t.delay + s.active + t.endDelay);
+};
 class AnimationEffect {
   getTiming() { return { ...this[MOTION].timing }; }
-  updateTiming(o) { timingOf(o, this[MOTION].timing); if (this[MOTION].owner) this[MOTION].owner[MOTION].changed(); }
+  updateTiming(o) { const s = this[MOTION]; setEffectTiming(s, timingOf(o, { ...s.timing })); if (s.owner) s.owner[MOTION].changed(); }
   getComputedTiming() {
-    const t = this[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration, active = d && t.iterations ? d * t.iterations : 0;
+    const s = this[MOTION], t = s.timing, d = t.duration === 'auto' ? 0 : t.duration;
     const now = this[MOTION].now();
-    return { ...t, fill: t.fill === 'auto' ? 'none' : t.fill, duration: d, activeDuration: active, endTime: Math.max(0, t.delay + active + t.endDelay), localTime: now.local, progress: now.progress, currentIteration: now.iteration };
+    return { ...t, fill: t.fill === 'auto' ? 'none' : t.fill, duration: d, activeDuration: s.active, endTime: s.end, localTime: now.local, progress: now.progress, currentIteration: now.iteration };
   }
 }
 tag(AnimationEffect, 'AnimationEffect');
@@ -374,12 +382,13 @@ class KeyframeEffect extends AnimationEffect {
     if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = s.timing; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
     const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: (opts && opts.composite) || 'replace', pseudo: (opts && opts.pseudoElement) || null, owner: null, tracks: null };
     hide(this, MOTION, state);
+    setEffectTiming(state, state.timing);
     // where the animation stands
     state.now = () => {
       const t = state.timing, local = state.owner ? state.owner.currentTime : null;
       const none = { local, progress: null, iteration: null, phase: 'idle' };
       if (local === null) return none;
-      const d = t.duration === 'auto' ? 0 : t.duration, active = d && t.iterations ? d * t.iterations : 0, end = Math.max(0, t.delay + active + t.endDelay);
+      const d = t.duration === 'auto' ? 0 : t.duration, active = state.active, end = state.end;
       const backward = state.owner.playbackRate < 0;
       const beforeEdge = Math.max(0, Math.min(t.delay, end)), afterEdge = Math.max(0, Math.min(t.delay + active, end));
       const phase = local < beforeEdge || (backward && local === beforeEdge) ? 'before' : local > afterEdge || (!backward && local === afterEdge) ? 'after' : 'active';
@@ -396,7 +405,7 @@ class KeyframeEffect extends AnimationEffect {
       const odd = iteration % 2 === 1;
       const back = t.direction === 'reverse' || (t.direction === 'alternate' && odd) || (t.direction === 'alternate-reverse' && !odd);
       const directed = back ? 1 - simple : simple;
-      return { local, progress: easing(t.easing)(directed, phase === 'before' && !back), iteration, phase };
+      return { local, progress: state.ease(directed, phase === 'before' && !back), iteration, phase };
     };
   }
   get target() { return this[MOTION].target; }
@@ -432,10 +441,10 @@ const tracksOf = s => {
   }
   return s.tracks = tracks;
 };
-const sampleInto = (a, out) => {
+const sampleInto = (a, out, sample) => {
   const s = a.effect && a.effect[MOTION];
   if (!s || !s.target || s.pseudo) return;
-  const { progress } = s.now();
+  const { progress } = sample || s.now();
   if (progress === null) return;
   for (const [k, l] of tracksOf(s)) {
     let i = 0;
@@ -468,10 +477,10 @@ class Animation extends EventTarget {
       seq: ++animationSeq, effect: null, start: null, hold: null, rate: 1, paused: false, pending: false, kind: 'script', phase: 'idle', iteration: 0, told: false,
       ready: deferred(), finished: deferred(), timeline: line === undefined ? timeline : line,
       now() { return st.hold !== null ? st.hold : st.start === null || !st.timeline ? null : (motionNow() - st.start) * st.rate; },
-      end() { return st.effect ? st.effect.getComputedTiming().endTime : 0; },
+      end() { return st.effect ? st.effect[MOTION].end : 0; },
       // Seeking and retiming do not change the DOM version. Invalidate
       // the sample so a synchronous style or geometry read sees the change.
-      changed() { checked = -1; live.add(self); K.motionSoon(); },
+      changed() { checked = sampledVersion = -1; live.add(self); K.motionSoon(); },
       settle() {
         // hold at the edges, and say when it is over
         if (st.start !== null && st.timeline && !st.paused) {
@@ -583,7 +592,7 @@ tag(CSSAnimation, 'CSSAnimation');
 class CSSTransition extends Animation { get transitionProperty() { return this[MOTION].name; } }
 tag(CSSTransition, 'CSSTransition');
 
-const relevant = a => { const s = a.effect && a.effect[MOTION]; if (!s) return false; const n = s.now(); return n.phase === 'before' || n.phase === 'active' || n.progress !== null; };
+const relevant = (a, sample) => { const s = a.effect && a.effect[MOTION]; if (!s) return false; const n = sample || s.now(); return n.phase === 'before' || n.phase === 'active' || n.progress !== null; };
 const listAnimations = keep => { K.motion(); return [...live].filter(a => a.effect && a.effect[MOTION].target && relevant(a) && keep(a.effect[MOTION].target)).sort((a, b) => a[MOTION].seq - b[MOTION].seq); };
 const within = (root, n) => { for (; n; n = n.parentNode || n.host) if (n === root) return true; return false; };
 Object.defineProperties(Element.prototype, {
@@ -680,10 +689,10 @@ const endTransition = a => {
 };
 let fireSoon = [];
 // What changed in an animation since last time: events to fire.
-const passPhase = a => {
+const passPhase = (a, n) => {
   const st = a[MOTION];
   if (st.kind === 'script' || st.gone || !st.effect) return;
-  const n = st.effect[MOTION].now(), was = st.phase, t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration;
+  const was = st.phase, t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration;
   st.phase = n.phase;
   if (st.kind === 'css') {
     const say = (type, elapsed) => fireSoon.push(() => fireMotion(AnimationEvent, type, st.target, { animationName: st.name, elapsedTime: elapsed / 1000 }));
@@ -705,10 +714,11 @@ K.motionNow = () => {
   const order = { transition: 0, css: 1, script: 2 };
   for (const a of live) a[MOTION].settle();
   for (const a of [...live].sort((a, b) => order[a[MOTION].kind] - order[b[MOTION].kind] || a[MOTION].seq - b[MOTION].seq)) {
-    const t = a.effect && a.effect[MOTION].target;
-    passPhase(a);
-    if (t) { let m = over.get(t); if (!m) over.set(t, (m = new Map())); sampleInto(a, m); }
-    if (!relevant(a) && a.playState !== 'paused') {
+    const effect = a[MOTION].effect, s = effect && effect[MOTION], t = s && s.target;
+    const sample = s && s.now();
+    passPhase(a, sample);
+    if (t) { let m = over.get(t); if (!m) over.set(t, (m = new Map())); sampleInto(a, m, sample); }
+    if (!relevant(a, sample) && a.playState !== 'paused') {
       live.delete(a);
       if (a[MOTION].kind === 'transition') { const by = transitions.get(a[MOTION].target); if (by && by.get(a[MOTION].name) === a) by.delete(a[MOTION].name); }
     }
@@ -740,7 +750,7 @@ K.motionSoon = () => {
   if (due < 2 ** 31) motionTimer = setTimeout(() => { motionDue = Infinity; K.motion(); }, Math.max(0, Math.ceil(due)));
 };
 // Start what the styles have come to say since last time.
-let checked = -1;
+let checked = -1, sampledVersion = -1;
 K.motionCheck = () => {
   if (moving || $.version() === checked) return;
   K.motion(true);
@@ -774,7 +784,16 @@ K.motion = fresh => {
       }
       for (let i = 0; i < found[1].length; i += 4) startTransition(found[1][i], found[1][i + 1], found[1][i + 2], found[1][i + 3]);
     }
-    if (live.size || painted.size || fireSoon.length) K.motionNow();
+    // Wake, rAF, synchronous layout and settlement can all observe the same
+    // instant. A seek invalidates checked even without a DOM mutation.
+    if (live.size || painted.size || fireSoon.length) {
+      if (found || fireSoon.length || sampledVersion !== $.version()) {
+        K.motionNow();
+        sampledVersion = $.version();
+        if (fresh || found) checked = sampledVersion;
+      }
+    }
   } finally { moving = false; }
 };
-K.wake = () => { motionAt = null; if (live.size || painted.size) K.motion(); };
+const resetTimeline = () => { motionAt = null; sampledVersion = -1; };
+K.wake = () => { resetTimeline(); if (live.size || painted.size) K.motion(); };

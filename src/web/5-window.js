@@ -87,7 +87,35 @@ const heldBack = () => {
   }
   return false;
 };
-expose('requestAnimationFrame', cb => { const id = ++rafSeq; raf.set(id, cb); if (!K.rafOn) { K.rafOn = true; setTimeout(function show() { if (heldBack()) { setTimeout(show, 8); return; } K.rafOn = false; K.motion(); const l = [...raf]; raf.clear(); rafOff.clear(); const t = motionNow(); for (const [id, f] of l) { if (rafOff.has(id)) continue; try { f(t); } catch (e) { report(e); } $.checkpoint(); } K.frame(); }, 16); } return id; });
+// A callback that queues the next frame has already spent part of the
+// interval sampling styles and running script. Count that time once.
+let inFrame = false;
+const showFrame = () => {
+  if (heldBack()) { setTimeout(showFrame, 8); return; }
+  K.rafOn = false;
+  K.motion();
+  const l = [...raf], t = motionNow();
+  raf.clear();
+  rafOff.clear();
+  inFrame = true;
+  try {
+    for (const [id, f] of l) {
+      if (rafOff.has(id)) continue;
+      try { f(t); } catch (e) { report(e); }
+      $.checkpoint();
+    }
+    K.frame();
+  } finally { inFrame = false; }
+};
+expose('requestAnimationFrame', cb => {
+  const id = ++rafSeq;
+  raf.set(id, cb);
+  if (!K.rafOn) {
+    K.rafOn = true;
+    setTimeout(showFrame, inFrame ? Math.max(1, 16 - (K.now() - motionNow())) : 16);
+  }
+  return id;
+});
 expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
 expose('requestIdleCallback', cb => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1));
 expose('cancelIdleCallback', id => clearTimeout(id));
