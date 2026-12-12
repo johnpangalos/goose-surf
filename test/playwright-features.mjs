@@ -120,6 +120,22 @@ T.motionTransforms = async ({ page }) => {
   assert.deepEqual(result, [[1,0,0,1,5,30], [.7071,.7071,-.7071,.7071,0,0],
     [0,-1,1,0,0,0], [1,0,0,1.5,0,0], [1.5,0,0,1.5,49,0], [0,1,-1,0,25,0]]);
 };
+T.motionTiming = async ({ page }) => {
+  const values = await page.evaluate(() => {
+    const t = document.body.animate({opacity:[0, 1]}, {duration:100, delay:20, endDelay:30, iterations:2});
+    t.pause();
+    const progress = [-5, 50, 125, 350].map(ms => { t.currentTime = ms; return t.overallProgress; });
+    t.persist();
+    t.cancel();
+    const clock = new DocumentTimeline({originTime: 50});
+    const a = new Animation(new KeyframeEffect(null, [], 1000), clock);
+    a.startTime = clock.currentTime - 100;
+    const time = Math.round(a.currentTime);
+    a.cancel();
+    return [progress, t.replaceState, t.overallProgress, time];
+  });
+  assert.deepEqual(values, [[0, .2, .5, 1], 'persisted', null, 100]);
+};
 T.motionDepth = async ({ page }) => {
   await page.setContent('<div style="width:80px;height:40px"></div>');
   const frames = await page.evaluate(() => {

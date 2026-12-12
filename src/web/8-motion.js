@@ -417,8 +417,9 @@ const setEffectTiming = (s, t) => {
   s.end = Math.max(0, t.delay + s.active + t.endDelay);
 };
 class AnimationEffect {
+  constructor() { if (new.target === AnimationEffect) illegal(); }
   getTiming() { return { ...this[MOTION].timing }; }
-  updateTiming(o) { const s = this[MOTION]; setEffectTiming(s, timingOf(o, { ...s.timing })); if (s.owner) s.owner[MOTION].changed(); }
+  updateTiming(o = {}) { const s = this[MOTION]; setEffectTiming(s, timingOf(o, { ...s.timing })); if (s.owner) s.owner[MOTION].changed(); }
   getComputedTiming() {
     const s = this[MOTION], t = s.timing, d = t.duration === 'auto' ? 0 : t.duration;
     const now = this[MOTION].now();
@@ -460,11 +461,20 @@ const readFrames = input => {
   frames.forEach((f, i) => { f.at = at[i].at; });
   return frames;
 };
+const animationPseudo = value => {
+  if (value == null) return null;
+  let name = lc(value);
+  if (/^:(before|after|first-line|first-letter)$/.test(name)) name = ':' + name;
+  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|view-transition(?:-(?:group|image-pair|old|new)\([^)]+\))?)$/.test(name))
+    fail('SyntaxError', 'Invalid animation pseudo-element');
+  return name;
+};
 class KeyframeEffect extends AnimationEffect {
-  constructor(target, frames, opts) {
+  constructor(target, frames = null, opts) {
     super();
-    if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = s.timing; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
-    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: (opts && opts.composite) || 'replace', pseudo: (opts && opts.pseudoElement) || null, owner: null, tracks: null };
+    if (!(target instanceof KeyframeEffect)) need(2, arguments, "'KeyframeEffect'");
+    if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = { ...s.timing, composite:s.composite, pseudoElement:s.pseudo }; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
+    const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: (opts && opts.composite) || 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
     hide(this, MOTION, state);
     setEffectTiming(state, state.timing);
     // where the animation stands
@@ -501,9 +511,21 @@ class KeyframeEffect extends AnimationEffect {
     if (s.owner) s.owner[MOTION].changed();
   }
   get pseudoElement() { return this[MOTION].pseudo; }
+  set pseudoElement(value) {
+    const s = this[MOTION];
+    if (!s) illegal();
+    s.pseudo = animationPseudo(value);
+    if (s.owner) s.owner[MOTION].changed();
+  }
   get composite() { return this[MOTION].composite; }
+  set composite(value) {
+    const s = this[MOTION];
+    if (!s) illegal();
+    value = str(value);
+    if (['add','accumulate','replace'].includes(value)) s.composite = value;
+  }
   getKeyframes() { return this[MOTION].frames.map(f => ({ offset: f.offset, computedOffset: f.at, easing: f.easing, composite: f.composite, ...f.props })); }
-  setKeyframes(f) { this[MOTION].frames = readFrames(f); this[MOTION].tracks = null; if (this[MOTION].owner) this[MOTION].owner[MOTION].changed(); }
+  setKeyframes(f) { need(1, arguments, "'setKeyframes' on 'KeyframeEffect'"); this[MOTION].frames = readFrames(f); this[MOTION].tracks = null; if (this[MOTION].owner) this[MOTION].owner[MOTION].changed(); }
 }
 tag(KeyframeEffect, 'KeyframeEffect');
 // property -> [{at, value, ease}], every one with a start and an end.
@@ -549,12 +571,29 @@ const sampleInto = (a, out, sample) => {
 
 // -- animations
 class AnimationPlaybackEvent extends Event {
-  constructor(type, init) { super(type, init); hide(this, 'currentTime', init && init.currentTime !== undefined ? init.currentTime : null); hide(this, 'timelineTime', init && init.timelineTime !== undefined ? init.timelineTime : null); }
+  constructor(type, init = {}) {
+    need(1, arguments, "'AnimationPlaybackEvent'");
+    super(type, init);
+    hide(this, MOTION, { currentTime: init?.currentTime ?? null, timelineTime: init?.timelineTime ?? null });
+  }
+  get currentTime() { return this[MOTION].currentTime; }
+  get timelineTime() { return this[MOTION].timelineTime; }
 }
 tag(AnimationPlaybackEvent, 'AnimationPlaybackEvent');
-class AnimationTimeline { get currentTime() { return motionNow(); } get duration() { return null; } }
+class AnimationTimeline {
+  constructor() { if (new.target === AnimationTimeline) illegal(); }
+  get currentTime() { return motionNow() - this[MOTION].origin; }
+  get duration() { if (!this[MOTION]) illegal(); return null; }
+}
 tag(AnimationTimeline, 'AnimationTimeline');
-class DocumentTimeline extends AnimationTimeline {}
+class DocumentTimeline extends AnimationTimeline {
+  constructor(options = {}) {
+    super();
+    const origin = +(options?.originTime ?? 0);
+    if (!Number.isFinite(origin)) throw new TypeError('Invalid timeline origin');
+    hide(this, MOTION, { origin });
+  }
+}
 tag(DocumentTimeline, 'DocumentTimeline');
 const timeline = new DocumentTimeline();
 const deferred = () => { const d = {}; d.promise = new Promise((y, n) => { d.resolve = y; d.reject = n; }); d.promise.catch(() => {}); return d; };
@@ -566,7 +605,8 @@ class Animation extends EventTarget {
     const st = {
       seq: ++animationSeq, effect: null, start: null, hold: null, rate: 1, paused: false, pending: false, kind: 'script', phase: 'idle', iteration: 0, told: false,
       ready: deferred(), finished: deferred(), timeline: line === undefined ? timeline : line,
-      now() { return st.hold !== null ? st.hold : st.start === null || !st.timeline ? null : (motionNow() - st.start) * st.rate; },
+      clock() { return st.timeline === timeline ? motionNow() : st.timeline?.currentTime ?? null; },
+      now() { return st.hold !== null ? st.hold : st.start === null || !st.timeline ? null : (st.clock() - st.start) * st.rate; },
       end() { return st.effect ? st.effect[MOTION].end : 0; },
       // Seeking and retiming do not change the DOM version. Invalidate
       // the sample so a synchronous style or geometry read sees the change.
@@ -574,7 +614,7 @@ class Animation extends EventTarget {
       settle() {
         // hold at the edges, and say when it is over
         if (st.start !== null && st.timeline && !st.paused) {
-          const now = (motionNow() - st.start) * st.rate, end = st.end();
+          const now = (st.clock() - st.start) * st.rate, end = st.end();
           if (st.rate > 0 && now >= end) st.hold = end;
           else if (st.rate < 0 && now <= 0) st.hold = 0;
           else st.hold = null;
@@ -584,13 +624,16 @@ class Animation extends EventTarget {
         st.told = true;
         st.finished.resolve(self);
         const at = self.currentTime;
-        queueMicrotask(() => setTimeout(() => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: motionNow() })), 0));
+        queueMicrotask(() => setTimeout(() => fire(self, new AnimationPlaybackEvent('finish', { currentTime: at, timelineTime: st.clock() })), 0));
       },
     };
     hide(this, MOTION, st);
-    hide(this, 'id', '');
+    st.id = '';
+    st.replaceState = 'active';
     this.effect = effect;
   }
+  get id() { return this[MOTION].id; }
+  set id(value) { this[MOTION].id = str(value); }
   get effect() { return this[MOTION].effect; }
   set effect(e) { const st = this[MOTION]; if (st.effect) st.effect[MOTION].owner = null; st.effect = e || null; if (e) { if (e[MOTION].owner && e[MOTION].owner !== this) e[MOTION].owner[MOTION].effect = null; e[MOTION].owner = this; } if (st.start !== null || st.hold !== null) st.changed(); }
   get timeline() { return this[MOTION].timeline; }
@@ -602,7 +645,7 @@ class Animation extends EventTarget {
     const st = this[MOTION];
     if (v === null) { if (st.now() !== null) throw new TypeError('currentTime may not be changed from resolved to unresolved'); return; }
     v = +v;
-    if (st.paused || st.start === null || !st.rate) st.hold = v; else { st.start = motionNow() - v / st.rate; st.hold = null; }
+    if (st.paused || st.start === null || !st.rate) st.hold = v; else { st.start = st.clock() - v / st.rate; st.hold = null; }
     st.changed(); st.settle();
   }
   get playbackRate() { return this[MOTION].rate; }
@@ -615,16 +658,23 @@ class Animation extends EventTarget {
     return (st.rate > 0 && t >= st.end()) || (st.rate < 0 && t <= 0) ? 'finished' : 'running';
   }
   get pending() { return this[MOTION].pending; }
-  get replaceState() { return 'active'; }
-  get ready() { return this[MOTION].ready.promise; }
-  get finished() { return this[MOTION].finished.promise; }
+  get replaceState() { return this[MOTION].replaceState; }
+  get overallProgress() {
+    const st = this[MOTION], time = st.now();
+    if (!st.effect || time === null) return null;
+    const end = st.end();
+    if (time < 0 || end === Infinity) return 0;
+    return !end || time >= end ? 1 : time / end;
+  }
+  get ready() { return this?.[MOTION]?.ready?.promise ?? Promise.reject(new TypeError('Illegal invocation')); }
+  get finished() { return this?.[MOTION]?.finished?.promise ?? Promise.reject(new TypeError('Illegal invocation')); }
   play() {
     const st = this[MOTION], end = st.end();
     let t = st.now();
     if (st.rate >= 0 && (t === null || t < 0 || t >= end)) t = 0;
     else if (st.rate < 0 && (t === null || t <= 0 || t > end)) { if (end === Infinity) fail('InvalidStateError', "Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end."); t = end; }
     st.paused = false;
-    st.start = st.rate ? motionNow() - t / st.rate : motionNow();
+    st.start = st.rate ? st.clock() - t / st.rate : st.clock();
     st.hold = st.rate ? null : t;
     becomeReady(this);
     st.changed();
@@ -643,7 +693,7 @@ class Animation extends EventTarget {
     const st = this[MOTION], end = st.end();
     if (!st.rate || (st.rate > 0 && end === Infinity)) fail('InvalidStateError', "Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.");
     const t = st.rate > 0 ? end : 0;
-    st.paused = false; st.start = motionNow() - t / st.rate; st.hold = t;
+    st.paused = false; st.start = st.clock() - t / st.rate; st.hold = t;
     st.changed(); st.settle();
     K.motionNow();
   }
@@ -652,7 +702,7 @@ class Animation extends EventTarget {
     if (st.now() !== null) {
       st.finished.reject(new DOMException('The user aborted a request.', 'AbortError'));
       st.finished = deferred();
-      const ev = new AnimationPlaybackEvent('cancel', { currentTime: null, timelineTime: motionNow() });
+      const ev = new AnimationPlaybackEvent('cancel', { currentTime: null, timelineTime: st.clock() });
       setTimeout(() => fire(this, ev), 0);
     }
     st.start = st.hold = null; st.paused = false; st.told = false;
@@ -665,9 +715,14 @@ class Animation extends EventTarget {
     this.playbackRate = -this.playbackRate;
     this.play();
   }
-  updatePlaybackRate(r) { this.playbackRate = r; }
-  persist() {}
+  updatePlaybackRate(r) {
+    if (!this[MOTION]) illegal();
+    need(1, arguments, "'updatePlaybackRate' on 'Animation'");
+    this.playbackRate = r;
+  }
+  persist() { this[MOTION].replaceState = 'persisted'; }
   commitStyles() {
+    if (!this[MOTION]) illegal();
     const s = this.effect && this.effect[MOTION];
     if (!s || !s.target) return;
     const out = new Map();
@@ -686,7 +741,9 @@ const relevant = (a, sample) => { const s = a.effect && a.effect[MOTION]; if (!s
 const listAnimations = keep => { K.motion(); return [...live].filter(a => a.effect && a.effect[MOTION].target && relevant(a) && keep(a.effect[MOTION].target)).sort((a, b) => a[MOTION].seq - b[MOTION].seq); };
 const within = (root, n) => { for (; n; n = n.parentNode || n.host) if (n === root) return true; return false; };
 Object.defineProperties(Element.prototype, {
-  animate: { value: function animate(frames, opts) {
+  animate: { value: function animate(frames, opts = undefined) {
+    if (!$.isNode(this) || $.kind(this) !== 1) illegal();
+    need(1, arguments, "'animate' on 'Element'");
     const a = new Animation(new KeyframeEffect(this, frames, opts));
     if (opts && typeof opts === 'object' && opts.id !== undefined) a.id = str(opts.id);
     a.play();
@@ -695,10 +752,9 @@ Object.defineProperties(Element.prototype, {
     tracksOf(a.effect[MOTION]);
     return a;
   }, writable: true, configurable: true, enumerable: true },
-  getAnimations: { value: function getAnimations(o) { return listAnimations(o && o.subtree ? n => within(this, n) : n => n === this); }, writable: true, configurable: true, enumerable: true },
+  getAnimations: { value: function getAnimations(o = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return listAnimations(o && o.subtree ? n => within(this, n) : n => n === this); }, writable: true, configurable: true, enumerable: true },
 });
-for (const C of [Document, ShadowRoot]) Object.defineProperty(C.prototype, 'getAnimations', { value: function getAnimations() { return listAnimations(n => n.getRootNode() === this); }, writable: true, configurable: true, enumerable: true });
-Object.defineProperty(Document.prototype, 'timeline', { get() { return timeline; }, configurable: true, enumerable: true });
+for (const C of [Document, ShadowRoot]) Object.defineProperty(C.prototype, 'getAnimations', { value: function getAnimations() { if (!(this instanceof C) || !$.isNode(this)) illegal(); return listAnimations(n => n.getRootNode() === this); }, writable: true, configurable: true, enumerable: true });
 
 // -- CSS animations and transitions
 const motionList = t => { const out = []; let depth = 0, cur = ''; for (const c of t) { if (c === '(') depth++; if (c === ')') depth--; if (c === ',' && !depth) { out.push(cur.trim()); cur = ''; } else cur += c; } out.push(cur.trim()); return out; };

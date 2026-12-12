@@ -682,8 +682,13 @@ SERIAL["'font-size-adjust"] = ps => { const s = texts(ps); return s.length === 2
 SERIAL['feature-tag'] = ps => { const s = texts(ps); return s[1] === '1' || s[1] === 'on' ? [s[0]] : s[1] === 'off' ? [s[0], '0'] : s; };
 SERIAL['grid-line'] = ps => { const s = texts(ps); if (s[0] !== 'span') return s; const i = s.slice(1).find(x => /^[\d]/.test(x) || x.startsWith('calc')), n = s.slice(1).find(x => x !== i); return n && (i === '1' || !i) ? ['span', n] : ['span', i, ...(n ? [n] : [])]; };
 SERIAL.ratio = ps => { const s = texts(ps); return s.length === 1 ? [s[0], '/', '1'] : s; };
-SERIAL["'rotate"] = ps => { const s = texts(ps), a = s.find(x => /deg|grad|rad|turn|\(/.test(x)), r = s.filter(x => x !== a); if (r.length === 0 || !a) return s; if (r.length === 3) { const [x, y, z] = r; if (!r.some(v => v.includes('('))) { const back = a[0] === '-' ? a.slice(1) : a.includes('(') || +a.replace(/[a-z]+$/, '') === 0 ? a : '-' + a; if (+x === 0 && +y === 0 && +z) return [+z < 0 ? back : a]; if (+y === 0 && +z === 0 && +x) return ['x', +x < 0 ? back : a]; if (+x === 0 && +z === 0 && +y) return ['y', +y < 0 ? back : a]; } return [...r, a]; } return r[0] === 'z' ? [a] : [r[0], a]; };
-SERIAL["'scale"] = ps => { let s = texts(ps).map(v => (v.endsWith('%') && !v.includes('(') ? CSSV.numText(parseFloat(v) / 100) : v)); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
+// The unordered grammar returns the axis first, followed by the angle.
+// All four components can be calc() expressions with identical text.
+SERIAL["'rotate"] = ps => { const s = texts(ps); if (s.length === 1) return s; const a = s.pop(), r = s; if (r.length === 3) { const [x, y, z] = r; if (!r.some(v => v.includes('('))) { const back = a[0] === '-' ? a.slice(1) : a.includes('(') || +a.replace(/[a-z]+$/, '') === 0 ? a : '-' + a; if (+x === 0 && +y === 0 && +z) return [+z < 0 ? back : a]; if (+y === 0 && +z === 0 && +x) return ['x', +x < 0 ? back : a]; if (+x === 0 && +z === 0 && +y) return ['y', +y < 0 ? back : a]; } return [...r, a]; } return r[0] === 'z' ? [a] : [r[0], a]; };
+const scaleRatios = ps => texts(ps).map(v =>
+  v.endsWith('%') && !v.includes('(') ? CSSV.numText(parseFloat(v) / 100) : v);
+for (const name of ['scale', 'scaleX', 'scaleY', 'scaleZ', 'scale3d']) SERIAL[name + '()'] = scaleRatios;
+SERIAL["'scale"] = ps => { let s = scaleRatios(ps); if (s.length === 3 && s[2] === '1') s = s.slice(0, 2); return s.length === 2 && s[0] === s[1] ? [s[0]] : s; };
 SERIAL["'translate"] = ps => { let s = texts(ps); const z = v => v === '0px'; if (s.length === 3 && z(s[2])) s = s.slice(0, 2); if (s.length === 2 && z(s[1])) s = s.slice(0, 1); return s; };
 SERIAL['transform-origin-value'] = ps => { let s = texts(ps); if (s.length === 1) s = KY.has(s[0]) ? ['center', s[0]] : [s[0], 'center']; if (s.length === 3 && s[2] === '0px') s = s.slice(0, 2); return CSSV.computed() ? s.map(v => PX[v] || v) : s; };
 SERIAL['color-stop'] = SERIAL['angular-stop'] = ps => { const s = texts(ps); return s.length === 3 ? [`${s[0]} ${s[1]}, ${s[0]} ${s[2]}`] : s; };

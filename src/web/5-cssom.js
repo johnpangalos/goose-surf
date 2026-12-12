@@ -329,13 +329,22 @@ class CSSKeyframesRule extends CSSRule {
   set name(v) { this[RU].name = str(v); ruleChanged(this); }
   get cssRules() { return groupOfRules(this); }
   get length() { return this[RU].rules.length; }
-  appendRule(t) { const r = keyframe(str(t), this); if (r) { this[RU].rules.push(r); ruleChanged(this); } }
-  findRule(k) { const s = keySelector(str(k)); return this[RU].rules.filter(r => r[RU].key === s).pop() || null; }
-  deleteRule(k) { const s = keySelector(str(k)), l = this[RU].rules; for (let i = l.length - 1; i >= 0; i--) if (l[i][RU].key === s) { l.splice(i, 1); ruleChanged(this); return; } }
+  appendRule(t) {
+    if (!(this instanceof CSSKeyframesRule) || !this[RU]) illegal();
+    need(1, arguments, "'appendRule' on 'CSSKeyframesRule'");
+    const r = keyframe(str(t), this); if (r) { this[RU].rules.push(r); ruleChanged(this); } }
+  findRule(k) {
+    if (!(this instanceof CSSKeyframesRule) || !this[RU]) illegal();
+    need(1, arguments, "'findRule' on 'CSSKeyframesRule'");
+    const s = keySelector(str(k)); return this[RU].rules.filter(r => r[RU].key === s).pop() || null; }
+  deleteRule(k) {
+    if (!(this instanceof CSSKeyframesRule) || !this[RU]) illegal();
+    need(1, arguments, "'deleteRule' on 'CSSKeyframesRule'");
+    const s = keySelector(str(k)), l = this[RU].rules; for (let i = l.length - 1; i >= 0; i--) if (l[i][RU].key === s) { l.splice(i, 1); ruleChanged(this); return; } }
 }
 const groupOfRules = r => { const d = r[RU]; return d.list || (d.list = cssRulesOf(() => d.rules)); };
 tag(CSSKeyframesRule, 'CSSKeyframesRule');
-class CSSKeyframeRule extends CSSRule { get keyText() { return this[RU].key; } set keyText(v) { const s = keySelector(str(v)); if (s === null) fail('SyntaxError', `Failed to set the 'keyText' property on 'CSSKeyframeRule': The key '${v}' is invalid and cannot be parsed`); this[RU].key = s; ruleChanged(this); } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
+class CSSKeyframeRule extends CSSRule { get keyText() { return this[RU].key; } set keyText(v) { if (!(this instanceof CSSKeyframeRule) || !this[RU]) illegal(); const s = keySelector(str(v)); if (s === null) fail('SyntaxError', `Failed to set the 'keyText' property on 'CSSKeyframeRule': The key '${v}' is invalid and cannot be parsed`); this[RU].key = s; ruleChanged(this); } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSKeyframeRule, 'CSSKeyframeRule');
 class CSSFontFaceRule extends CSSRule { get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSFontFaceRule, 'CSSFontFaceRule');

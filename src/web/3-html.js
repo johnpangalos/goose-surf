@@ -163,6 +163,7 @@ const makeElement = (d, n, o) => {
 const IS = $.symbol('is');
 const XMLNAME = /^[:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}][\-.0-9\xb7\u0300-\u036f\u203f-\u2040:A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-˿Ͱ-ͽͿ-῿‌-‍⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�\u{10000}-\u{effff}]*$/u;
 class Document extends Node {
+  get timeline() { if (!$.isNode(this) || $.kind(this) !== 9) illegal(); return timeline; }
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
   get implementation() { return cached(this, 'implementation', () => { const i = Object.create(DOMImplementation.prototype); hide(i, DOC, this); return i; }); }
   get URL() { const i = docInfo(this); return i ? i.url : K.url; }
@@ -265,7 +266,6 @@ class Document extends Node {
   get fullscreenEnabled() { return false; }
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
-  get timeline() { return K.timeline || null; }
   get fonts() { return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
