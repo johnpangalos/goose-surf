@@ -645,14 +645,61 @@ recursive fn owns(es: Es&, o: i64, key: i64) -> Val, bool {
 }
 
 recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> bool {
-    if desc.k != VK_OBJ { return throw_type(es, "Property description must be an object"); }
-    let has_get, ok1 = has_property(es, desc.r, A_GET);
-    let has_set, ok2 = has_property(es, desc.r, A_SET);
-    let has_value, ok3 = has_property(es, desc.r, A_VALUE);
-    let has_w, ok4 = has_property(es, desc.r, A_WRITABLE);
-    let has_e, ok5 = has_property(es, desc.r, A_ENUMERABLE);
-    let has_c, ok6 = has_property(es, desc.r, A_CONFIGURABLE);
-    if es.objs[o].cls == OC_PROXY { return proxy_define(es, o, key, desc); }
+    let accepted, ok = define_result(es, o, key, desc);
+    if !ok { return false; }
+    if !accepted {
+        var b: u8[>..] = [];
+        b.append("Cannot redefine property: ");
+        if !key_is_sym(key) { str_utf8(es, key, b); }
+        return throw_type(es, b[..]);
+    }
+    return true;
+}
+// Convert exactly once, in observable order, before invoking a proxy or
+// looking up the target property. A hole distinguishes absent from undefined.
+// The second result separates a JS exception from a rejected definition.
+recursive fn define_result(es: Es&, o: i64, key: i64, desc: Val) -> bool, bool {
+    if desc.k != VK_OBJ { return false, throw_type(es, "Property description must be an object"); }
+    let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
+    var d: Val[6] = [v_hole(); 6];
+    for i in 6 {
+        let has, ok = has_property(es, desc.r, names[i]);
+        if !ok { return false, false; }
+        if !has { continue; }
+        let v, read = get(es, desc, names[i]);
+        if !read { return false, false; }
+        if i >= 4 && v.k != VK_UNDEF && !is_callable(es, v) {
+            return false, throw_type(es, "Accessor must be a function");
+        }
+        d[i] = if i < 2 || i == 3 { v_bool(truthy(es, v)) } else { v };
+    }
+    if (d[4].k != VK_HOLE || d[5].k != VK_HOLE) && (d[2].k != VK_HOLE || d[3].k != VK_HOLE) {
+        return false, throw_type(es, "Invalid property descriptor");
+    }
+    return apply_descriptor(es, o, key, d);
+}
+recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, bool {
+    if es.objs[o].cls == OC_PROXY {
+        let target = es.objs[o].a;
+        let handler = es.objs[o].b;
+        let trap, ok = proxy_trap(es, o, atom(es, "defineProperty"));
+        if !ok { return false, false; }
+        if trap.k == VK_UNDEF { return apply_descriptor(es, target, key, d); }
+        let copy = plain_obj(es);
+        let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
+        let order: i64[6] = [2,3,4,5,0,1];
+        for i in order {
+            if d[i].k != VK_HOLE { add_prop(es, copy, names[i], d[i], PF_DEFAULT); }
+        }
+        let r, called = call3(es, trap, v_obj(handler), v_obj(target), key_to_val(es, key), v_obj(copy));
+        return called && truthy(es, r), called;
+    }
+    let has_e = d[0].k != VK_HOLE;
+    let has_c = d[1].k != VK_HOLE;
+    let has_value = d[2].k != VK_HOLE;
+    let has_w = d[3].k != VK_HOLE;
+    let has_get = d[4].k != VK_HOLE;
+    let has_set = d[5].k != VK_HOLE;
     // existing property flags
     var flags: i64 = 0;
     let cls = es.objs[o].cls;
@@ -665,44 +712,29 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
         if existing >= 0 {
             flags = es.props[existing].flags & (PF_ENUM | PF_WRITE | PF_CONF | PF_ACCESSOR);
             if (flags & PF_CONF) == 0 {
-                // non-configurable: allow value/writable changes only when writable
-                if has_get || has_set { return throw_type(es, "Cannot redefine property"); }
-                if has_value && (flags & PF_WRITE) == 0 {
-                    let cur = es.props[existing].v;
-                    let nv, okv = get(es, desc, A_VALUE);
-                    if !same_value(es, cur, nv) {
-                        var b: u8[>..] = [];
-                        b.append("Cannot redefine property: ");
-                        if !key_is_sym(key) { str_utf8(es, key, b); }
-                        return throw_type(es, b[..]);
-                    }
+                if (has_c && truthy(es, d[1])) || (has_e && truthy(es, d[0]) != ((flags & PF_ENUM) != 0)) { return false, true; }
+                if (flags & PF_ACCESSOR) != 0 {
+                    let old = es.accessors[es.props[existing].access];
+                    if has_value || has_w ||
+                        (has_get && old.getter != (if d[4].k == VK_OBJ { d[4].r } else { -1 })) ||
+                        (has_set && old.setter != (if d[5].k == VK_OBJ { d[5].r } else { -1 })) { return false, true; }
+                } else {
+                    if has_get || has_set { return false, true; }
+                    if (flags & PF_WRITE) == 0 && ((has_w && truthy(es, d[3])) ||
+                        (has_value && !same_value(es, es.props[existing].v, d[2]))) { return false, true; }
                 }
             }
-        } else if !es.objs[o].extensible {
-            return throw_type(es, "Cannot define property, object is not extensible");
-        }
+        } else if !es.objs[o].extensible { return false, true; }
     }
     if has_e {
-        let v, ok = get(es, desc, A_ENUMERABLE);
-        if truthy(es, v) { flags = flags | PF_ENUM; } else { flags = flags & ~PF_ENUM; }
+        if truthy(es, d[0]) { flags = flags | PF_ENUM; } else { flags = flags & ~PF_ENUM; }
     }
     if has_c {
-        let v, ok = get(es, desc, A_CONFIGURABLE);
-        if truthy(es, v) { flags = flags | PF_CONF; } else { flags = flags & ~PF_CONF; }
+        if truthy(es, d[1]) { flags = flags | PF_CONF; } else { flags = flags & ~PF_CONF; }
     }
     if has_get || has_set {
-        var gf: i64 = -1;
-        var sf: i64 = -1;
-        if has_get {
-            let v, ok = get(es, desc, A_GET);
-            if v.k == VK_OBJ { gf = v.r; }
-            else if v.k != VK_UNDEF { return throw_type(es, "Getter must be a function"); }
-        }
-        if has_set {
-            let v, ok = get(es, desc, A_SET);
-            if v.k == VK_OBJ { sf = v.r; }
-            else if v.k != VK_UNDEF { return throw_type(es, "Setter must be a function"); }
-        }
+        var gf = if d[4].k == VK_OBJ { d[4].r } else { -1 };
+        var sf = if d[5].k == VK_OBJ { d[5].r } else { -1 };
         if el_existing {
             // convert element into a named accessor: rare; store as named prop
             es.els[es.objs[o].el_start + str_index(es, key)] = v_hole();
@@ -717,33 +749,27 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
         es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
         set_access(es, p, gf, sf);
         es.props[p].v = v_undef();
-        return true;
+        return true, true;
     }
-    var v = v_undef();
-    if has_value {
-        let x, ok = get(es, desc, A_VALUE);
-        if !ok { return false; }
-        v = x;
-    }
+    var v = if has_value { d[2] } else { v_undef() };
     if has_w {
-        let x, ok = get(es, desc, A_WRITABLE);
-        if truthy(es, x) { flags = flags | PF_WRITE; } else { flags = flags & ~PF_WRITE; }
+        if truthy(es, d[3]) { flags = flags | PF_WRITE; } else { flags = flags & ~PF_WRITE; }
     }
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) {
         let idx = str_index(es, key);
         if idx >= 0 {
             if (flags & (PF_ENUM | PF_WRITE | PF_CONF)) == PF_DEFAULT || (el_existing && !has_e && !has_c && !has_w) {
-                if !has_value && el_existing { return true; }
+                if !has_value && el_existing { return true, true; }
                 el_set(es, o, idx, v);
-                return true;
+                return true, true;
             }
             if !has_value && el_existing { v = el_get(es, o, idx); }
             if idx < es.objs[o].el_len { es.els[es.objs[o].el_start + idx] = v_hole(); }
         }
         if key == A_LENGTH && cls == OC_ARRAY {
-            if has_value { if !set_length(es, o, v) { return false; } }
+            if has_value { if !set_length(es, o, v) { return false, false; } }
             if has_w && (flags & PF_WRITE) == 0 { es.objs[o].pv = Val { k: 2, r: 0, n: 0.0 }; }
-            return true;
+            return true, true;
         }
     }
     let p = own(es, o, key);
@@ -751,7 +777,7 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
         if (es.props[p].flags & PF_ACCESSOR) != 0 && !has_value && !has_w {
             // a generic descriptor keeps the accessor, changing only its flags
             es.props[p].flags = (flags | PF_ACCESSOR) & ~PF_WRITE;
-            return true;
+            return true, true;
         }
         if (es.props[p].flags & PF_ACCESSOR) != 0 {
             clear_access(es, p);
@@ -759,10 +785,10 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
             es.props[p].v = v;
         } else if has_value { es.props[p].v = v; }
         es.props[p].flags = flags & ~PF_ACCESSOR;
-        return true;
+        return true, true;
     }
     add_prop(es, o, key, v, flags & ~PF_ACCESSOR);
-    return true;
+    return true, true;
 }
 
 // Make array-like elements frozen/sealed etc.

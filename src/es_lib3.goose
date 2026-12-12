@@ -662,12 +662,8 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
         1102 => {
             let key, ok = to_key(es, a1);
             if !ok { return v_undef(), false; }
-            if !define_from_descriptor(es, a0.r, key, a2) {
-                // Reflect returns false rather than throwing for type errors
-                es.exc = v_undef();
-                return v_bool(false), true;
-            }
-            return v_bool(true), true;
+            let accepted, done = define_result(es, a0.r, key, a2);
+            return v_bool(accepted), done;
         },
         1103 => {
             let key, ok = to_key(es, a1);
@@ -836,15 +832,6 @@ recursive fn proxy_get_own_descriptor(es: Es&, p: i64, key: i64) -> Val, bool {
     let target = es.objs[p].a;
     if t.k == VK_UNDEF { return from_property_descriptor(es, target, key); }
     return call2(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key));
-}
-recursive fn proxy_define(es: Es&, p: i64, key: i64, desc: Val) -> bool {
-    let t, ok = proxy_trap(es, p, atom(es, "defineProperty"));
-    if !ok { return false; }
-    let target = es.objs[p].a;
-    if t.k == VK_UNDEF { return define_from_descriptor(es, target, key, desc); }
-    let r, ok2 = call3(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key), desc);
-    if ok2 && !truthy(es, r) { return throw_type(es, "'defineProperty' on proxy: trap returned falsish"); }
-    return ok2;
 }
 recursive fn proxy_get_proto(es: Es&, p: i64) -> Val, bool {
     let t, ok = proxy_trap(es, p, atom(es, "getPrototypeOf"));

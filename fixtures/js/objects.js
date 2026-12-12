@@ -94,3 +94,35 @@ T(() => {
   const removed = Array.prototype.splice.call(obj,1,3,'b');
   return [removed,obj];
 });
+// Descriptor conversion runs before the trap. Each field is read at most once.
+T(() => {
+  const events = [];
+  const input = new Proxy({writable: 1, value: 7}, {
+    has(t,k) { events.push('has '+k); return k in t; },
+    get(t,k) { events.push('get '+k); return t[k]; },
+  });
+  const receiver = new Proxy({}, {
+    defineProperty(t,k,d) {
+      events.push(d === input, Object.keys(d), d.writable, d.value);
+      return false;
+    },
+  });
+  return [Reflect.defineProperty(receiver, 'x', input), events];
+});
+T(() => {
+  const results = [];
+  const proxy = new Proxy({}, {defineProperty() { throw new RangeError(); }});
+  for (const [o,d] of [[proxy, {}], [{}, {get: {}}], [{}, {value: 1, set: undefined}],
+                       [{}, {get value() { throw new SyntaxError(); }}]]) {
+    try { results.push(Reflect.defineProperty(o, 'x', d)); }
+    catch (e) { results.push(e.name); }
+  }
+  return results;
+});
+T(() => {
+  const obj = {}, get = () => 1;
+  Object.defineProperty(obj, 'x', {get});
+  return [Reflect.defineProperty(obj, 'x', {get}),
+          Reflect.defineProperty(obj, 'x', {get: undefined}),
+          Reflect.defineProperty(obj, 'x', {configurable: true}), obj.x];
+});

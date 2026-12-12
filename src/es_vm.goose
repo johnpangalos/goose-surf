@@ -504,18 +504,20 @@ recursive fn proxy_receive(es: Es&, p: i64, obj: i64, key: i64, v: Val) -> bool 
     }
     let was, ok3 = proxy_get_own_descriptor(es, p, key);
     if !ok3 { return false; }
-    let d = plain_obj(es);
-    add_prop(es, d, A_VALUE, v, PF_DEFAULT);
+    var d: Val[6] = [v_hole(); 6];
+    d[2] = v;
     if was.k == VK_OBJ {
         let w, ok4 = get(es, was, A_WRITABLE);
         if !ok4 { return false; }
         if !truthy(es, w) { es.set_failed = true; return true; }
     } else {
-        add_prop(es, d, A_WRITABLE, v_bool(true), PF_DEFAULT);
-        add_prop(es, d, A_ENUMERABLE, v_bool(true), PF_DEFAULT);
-        add_prop(es, d, A_CONFIGURABLE, v_bool(true), PF_DEFAULT);
+        d[3] = v_bool(true);
+        d[0] = v_bool(true);
+        d[1] = v_bool(true);
     }
-    return proxy_define(es, p, key, v_obj(d));
+    let accepted, done = apply_descriptor(es, p, key, d);
+    if done && !accepted { es.set_failed = true; }
+    return done;
 }
 // [[Set]]; returns false on exception.
 recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool {
