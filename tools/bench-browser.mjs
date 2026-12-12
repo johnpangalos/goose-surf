@@ -1,9 +1,10 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime]
+// node tools/bench-browser.mjs goose [static|script|motion|paint|lifetime|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -19,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'lifetime'].includes(workload));
+assert(['static', 'script', 'motion', 'paint', 'lifetime', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -44,6 +45,10 @@ const html = workload === 'script' ? style + `<main></main><script>
 </script>` : style + '<main>' + Array.from({length:rows}, (_, i) =>
   `<div class="row"><span>Item ${i}</span><b>Details</b></div>`).join('') + '</main>';
 
+function processKiB(dir) {
+  return Number(/^Pss:\s+(\d+)/m.exec(readFileSync(dir + '/smaps_rollup', 'utf8'))[1]);
+}
+
 // Linux proportional set size counts shared pages only once across processes.
 function treeKiB(pid, seen = new Set()) {
   if (seen.has(pid)) return 0;
@@ -51,7 +56,7 @@ function treeKiB(pid, seen = new Set()) {
   const dir = '/proc/' + pid;
   let sum = 0;
   try {
-    sum = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(dir + '/smaps_rollup', 'utf8'))[1]);
+    sum = processKiB(dir);
     for (const tid of readdirSync(dir + '/task')) {
       let children;
       try { children = readFileSync(dir + '/task/' + tid + '/children', 'utf8'); }
@@ -230,6 +235,37 @@ async function measure(lane, i) {
   } finally { clearInterval(sampler); }
 }
 
+// Exercise transport, decoding and eviction as well as document replacement.
+// A fresh origin and a distinct path prevent hits on a previous response.
+async function measureHTTP({kind, context, pid}) {
+  assert(pid, 'HTTP measurements require a browser PID');
+  const payload = 'a'.repeat(32768);
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<p id=x>' + request.url.slice(1) + '</p><!--' + payload + '-->');
+  });
+  const page = await context.newPage(), data = [];
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port + '/';
+    for (let count = 1; count <= 80; ++count) {
+      await page.goto(base + count);
+      assert.equal(await page.evaluate(() => document.getElementById('x').textContent), String(count));
+      if (count % 10 === 0) {
+        const host = processKiB('/proc/' + pid);
+        const pss = treeKiB(pid);
+        assert(host > 0 && pss > 0);
+        data.push({count, host, pss});
+      }
+    }
+    console.log(JSON.stringify({kind, workload:'http', unit:'KiB', data}));
+  } finally {
+    server.close();
+    await page.close();
+  }
+}
+
 // Take samples in a single tab, keeping the browser and the client alive.
 async function measureLifetime({kind, context, pid}) {
   assert(pid, 'Lifetime measurements require a browser PID');
@@ -280,7 +316,9 @@ try {
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
   const lanes = [];
   for (const kind of kinds) lanes.push(await launch(kind));
-  if (workload === 'lifetime') {
+  if (workload === 'http') {
+    for (const lane of lanes) await measureHTTP(lane);
+  } else if (workload === 'lifetime') {
     for (const lane of lanes) await measureLifetime(lane);
   } else {
     // Rotate which browser goes first to spread out changes in machine load.

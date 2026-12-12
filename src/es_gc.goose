@@ -96,8 +96,21 @@ fn gc_text(es: Es&) {
         es.rooms.resize(0);
         es.units.resize(n);
     }
-    // Surviving strings may later cross a native boundary. Promote them.
-    es.gc_candidates.clear();
+    // The host can hold a response across collections and evict it later.
+    // Revisit its large strings on the next text collection. Page strings
+    // and short strings shared with native caches are still promoted.
+    var keep: i64 = 0;
+    if es.gc_host {
+        for i in es.gc_candidates.len {
+            let id = es.gc_candidates[i];
+            let s = es.strs[id];
+            if s.managed && s.len > 128 && s.atom != id {
+                es.gc_candidates[keep] = id;
+                keep += 1;
+            }
+        }
+    }
+    es.gc_candidates.resize(keep);
     es.gc_text_size = 0;
 }
 fn gc_val(es: Es&, v: Val) {

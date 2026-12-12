@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 52 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 54 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, HMAC, localized numbers, dates and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -189,6 +189,20 @@ These are single runs. Growth between the two native samples fell from
 15.4 MiB to 2.3 MiB. The small difference between the last two native
 builds may include run-to-run variation.
 
+The [HTTP navigation run](docs/benchmarks.md#http-navigation-memory)
+loads 80 distinct loopback documents with 32 KiB of padding each. The
+native host now releases old CDP response bodies and revisits large
+temporary strings after their owners release them.
+
+| Browser | Tree PSS at 10 pages | Tree PSS at 80 pages | Host PSS at 80 pages |
+| --- | ---: | ---: | ---: |
+| Native at 2664ff2 | 36.8 MiB | 48.8 MiB | 27.3 MiB |
+| Native with response eviction and string collection | 38.17 MiB | 38.55 MiB | 15.6 MiB |
+| Chromium 159 | 185.3 MiB | 281.2 MiB | 47.8 MiB |
+
+Tree growth fell from 12,219 KiB to 388 KiB between the two samples.
+These are single runs on one fixture. The samples exclude the HTTP server.
+
 A separate [collector check](test-engine-gc.py)
 dropped 48,000 promise chains while retaining a resolver and a result.
 RSS grew by 3.0 MiB between samples, down from 13.4 MiB.
@@ -269,7 +283,7 @@ of just the sampler change reduced combined time from 14.22 to 13.63 ms.
    samples. The native host now supports an optional whole-browser RSS
    budget, including when idle. Hard resource limits, a public loading
    policy and independent isolation review remain open.
-2. **Long-running pages.** Trace the remaining host growth across navigation.
+2. **Long-running pages.** Check sustained growth with larger scripts and varied payloads.
    The next larger project is lifetime management for DOM, bytecode, native
    and Wasm storage. It needs tests for suspended work and references that
    cross the VM boundary.

@@ -99,8 +99,13 @@ HTTPS origin. The Node adapter does not enforce this setting.
 
 The native adapter delivers headers before reading the body and
 pulls up to 64 KiB at a time. Fetch and XHR can consume chunks as they
-arrive. The network module retains completed bodies for CDP inspection
-and limits each response to 64 MiB. HTTP content decoding uses libsoup,
+arrive. Both hosts limit each response to 64 MiB. Each CDP session
+with Network enabled retains up to 200 completed bodies and 16 MiB by
+default. Set `maxTotalBufferSize` and `maxResourceBufferSize` on
+`Network.enable` to change the byte limits. Sessions share the underlying
+bytes and evict independently. Disabling Network or detaching clears that
+session’s cache. A new top-level document commit keeps only its own
+response. Durable messages are unsupported. HTTP content decoding uses libsoup,
 including Brotli on builds with that decoder. Character decoding is limited.
 Both hosts use the page engine’s Goose codec for gzip, deflate and
 deflate-raw in CompressionStream and DecompressionStream. Compression

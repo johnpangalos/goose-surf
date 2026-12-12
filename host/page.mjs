@@ -212,7 +212,7 @@ export class Page {
     return this.main.call('Page.captureScreenshot', options);
   }
 
-  detached(sessionId) { this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -265,6 +265,7 @@ export class Page {
     const [domain, name] = method.split('.');
     if (name === 'enable' && domain !== 'Fetch') {
       const fresh = !domains.has(domain);
+      if (domain === 'Network') this.network.enableBodies(sessionId, p);
       domains.add(domain);
       if (domain === 'Runtime' && fresh) {
         this.#compiled.set(sessionId, new Map());
@@ -274,6 +275,7 @@ export class Page {
     }
     if (name === 'disable') {
       domains.delete(domain);
+      if (domain === 'Network') this.network.disableBodies(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
@@ -394,7 +396,7 @@ export class Page {
       case 'Network.setBlockedURLs': this.network.blocked = p.urls ?? []; return {};
       case 'Network.emulateNetworkConditions': this.network.offline = !!p.offline; return {};
       case 'Network.emulateNetworkConditionsByRule': this.network.offline = !!p.offline; return {};
-      case 'Network.getResponseBody': return this.network.body(p.requestId);
+      case 'Network.getResponseBody': return this.network.body(sessionId, p.requestId);
       case 'Network.getCookies': return { cookies: this.context.cookies.list(p.urls ?? [this.url]) };
       case 'Network.getAllCookies': return { cookies: this.context.cookies.list() };
       case 'Network.setCookie': { const success = this.context.cookies.setParam(p); this.browser.cookiesChanged(this.context); return { success }; }

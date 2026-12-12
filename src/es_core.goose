@@ -1162,6 +1162,12 @@ fn js_text(es: Es&, id: i64) -> i64 {
     if es.strs[id].len < (if es.gc_host { 129 } else { 512 }) || es.strs[id].managed { return id; }
     return manage_result(es, id);
 }
+// Only for newly built strings. The transport copies the bytes before
+// returning and holds no string IDs across commands.
+fn host_text_result(es: Es&, id: i64) -> Val {
+    if es.gc_host { return v_str(js_text(es, id)); }
+    return v_str(id);
+}
 // Reuse a dead slot before publishing a freshly created JS string.
 fn manage_result(es: Es&, id: i64) -> i64 {
     var slot = id;

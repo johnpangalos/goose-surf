@@ -447,6 +447,30 @@ T.compiledScripts = async ({page, context}) => {
   await page.goto(base + '/two');
   await assert.rejects(run(stale), missing);
 };
+T.responseBuffers = async ({page, context}) => {
+  await page.goto(base + '/two');
+  const get = path => page.evaluate(async path => (await fetch(path)).text(), path);
+  const limited = await context.newCDPSession(page), other = await context.newCDPSession(page);
+  await limited.send('Network.enable', {maxTotalBufferSize:100, maxResourceBufferSize:100});
+  await other.send('Network.enable');
+  const ids = [];
+  limited.on('Network.responseReceived', e => { if (e.type === 'Fetch') ids.push(e.requestId); });
+  const read = (client, i) => client.send('Network.getResponseBody', {requestId:ids[i]}).then(r => r.body);
+  await get('/two?page=1');
+  assert.equal(await read(limited, 0), PAGES['/two']);
+  await get('/two?page=2');
+  await assert.rejects(read(limited, 0), /evicted|No resource|No data/);
+  assert.equal(await read(limited, 1), PAGES['/two']);
+  assert.equal(await read(other, 0), PAGES['/two']);
+  await get('/app');
+  await assert.rejects(read(limited, 2), /evicted|No resource|No data/);
+  assert.equal(await read(other, 2), PAGES['/app']);
+  await limited.send('Network.disable');
+  await limited.send('Network.enable');
+  await assert.rejects(read(limited, 1), /evicted|No resource|No data/);
+  await page.goto(base + '/two');
+  await assert.rejects(read(other, 2), /evicted|No resource|No data/);
+};
 T.historyLimit = async ({ page, context }) => {
   const client = await context.newCDPSession(page);
   const check = async (count, first, last) => {

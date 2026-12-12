@@ -62,6 +62,19 @@ Set `RUNS` to change the five measured iterations. Memory figures are
 proportional set size in KiB across the browser process tree. The peak is
 sampled after each capture and every 10 ms in a separate untimed iteration.
 
+## HTTP navigation memory
+
+On Linux, use the same Playwright dependency as above. The runner serves
+80 local documents with 32 KiB of padding each, verifies the visible text
+after each navigation and samples proportional set size every ten pages.
+The JSON reports the host alone (`host`) and the browser process tree
+including the host (`pss`), both in KiB. The fixture server runs separately.
+
+```sh
+KS_HOST=out/ks-serve node tools/bench-browser.mjs goose http
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium http
+```
+
 ## Chart data
 
 [The checked-in measurements](measurements.json) include all seven runs

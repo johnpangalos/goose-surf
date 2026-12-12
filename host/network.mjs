@@ -323,8 +323,7 @@ export class PageNetwork {
           } catch (e) { return fail(errorText(e)); }
           bytes = Buffer.concat(parts);
         }
-        this.#bodies.set(id, { bytes, mime });
-        if (this.#bodies.size > KEEP_BODIES) this.#bodies.delete(this.#bodies.keys().next().value);
+        this.#remember(id, bytes, mime);
         page.emit('Network', 'Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000, dataLength: bytes.length, encodedDataLength: bytes.length });
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
         // a document that will not be shown ends as a canceled load
@@ -358,8 +357,51 @@ export class PageNetwork {
   }
   text(frame, r, kind) { return textOf(r.bytes, { type: r.type, kind, fallback: frame.charset }); }
 
-  body(requestId) {
-    const b = this.#bodies.get(requestId);
+  // The byte storage is shared. Each inspecting session owns its eviction
+  // order and limits, independently of other clients attached to this tab.
+  enableBodies(session, {maxTotalBufferSize = 16 * 1024 * 1024, maxResourceBufferSize = MAX_BODY}) {
+    if (![maxTotalBufferSize, maxResourceBufferSize].every(n => Number.isSafeInteger(n) && n >= 0))
+      throw new Error('Invalid response buffer size');
+    const cache = this.#bodies.get(session) ?? {entries:new Map(), size:0};
+    cache.limit = maxTotalBufferSize;
+    cache.resource = Math.min(maxResourceBufferSize, maxTotalBufferSize);
+    this.#bodies.set(session, cache);
+    for (const [id, entry] of cache.entries) {
+      if (entry.bytes.length > cache.resource) {
+        cache.size -= entry.bytes.length;
+        cache.entries.delete(id);
+      }
+    }
+    this.#trim(cache);
+  }
+  disableBodies(session) { this.#bodies.delete(session); }
+  #trim(cache) {
+    while (cache.entries.size > KEEP_BODIES || cache.size > cache.limit) {
+      const oldest = cache.entries.keys().next().value;
+      cache.size -= cache.entries.get(oldest).bytes.length;
+      cache.entries.delete(oldest);
+    }
+  }
+  #remember(id, bytes, mime) {
+    const entry = {bytes, mime};
+    for (const cache of this.#bodies.values()) {
+      if (bytes.length > cache.resource) continue;
+      cache.size += bytes.length - (cache.entries.get(id)?.bytes.length ?? 0);
+      cache.entries.set(id, entry);
+      this.#trim(cache);
+    }
+  }
+  // The committed document request uses the loader ID as its request ID.
+  committed(loaderId) {
+    for (const cache of this.#bodies.values()) {
+      const current = cache.entries.get(loaderId);
+      cache.entries.clear();
+      cache.size = current?.bytes.length ?? 0;
+      if (current) cache.entries.set(loaderId, current);
+    }
+  }
+  body(session, requestId) {
+    const b = this.#bodies.get(session)?.entries.get(requestId);
     if (!b) throw new Error('No resource with given identifier found');
     const text = /^text\/|json|javascript|xml/.test(b.mime);
     return { body: b.bytes.toString(text ? 'utf8' : 'base64'), base64Encoded: !text };
