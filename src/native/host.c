@@ -11,6 +11,9 @@
 #include <unistd.h>
 #include <signal.h>
 #include <json-c/json.h>
+#ifdef KS_CRYPTO
+GBytes *ks_crypto(const char *data, gsize len);
+#endif
 #ifdef KS_FONTCONFIG
 #include <fontconfig/fontconfig.h>
 #endif
@@ -569,6 +572,15 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         return touch ? atoi(touch) : 0;
     }
     if (op == 8) return request(data);
+    if (op == 26) {
+#ifdef KS_CRYPTO
+        if (!data.len) return 1;
+        current.data = ks_crypto(data.data, data.len);
+#else
+        if (!data.len) return 0;
+#endif
+        return -2;
+    }
     if (op == 25) {
 #ifdef KS_ICU
         current.data = ks_intl(data.data, data.len);

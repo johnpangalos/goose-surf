@@ -569,6 +569,31 @@ T.intl = async ({ page }) => {
     date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
   });
 };
+T.symmetricCrypto = async ({page}) => {
+  await page.goto(base);
+  const values = await page.evaluate(async () => {
+    const c = crypto.subtle, bytes = s => new TextEncoder().encode(s);
+    const hex = b => Array.from(new Uint8Array(b), v => v.toString(16).padStart(2,'0')).join('');
+    const error = async task => { try { await task(); } catch (e) { return e.name; } };
+    const h = await c.importKey('raw', new Uint8Array(20).fill(11),
+      {name:'HMAC', hash:'SHA-256'}, false, ['sign','verify']);
+    const sig = await c.sign('HMAC', h, bytes('Hi There'));
+    const a = await c.importKey('raw', new Uint8Array(16), 'AES-GCM', true, ['encrypt','decrypt']);
+    const alg = {name:'AES-GCM', iv:new Uint8Array(12)};
+    const empty = await c.encrypt(alg, a, new Uint8Array(0));
+    const key = await c.generateKey({name:'AES-GCM', length:256}, true, ['encrypt','decrypt']);
+    const opts = {...alg, tagLength:96, additionalData:bytes('header')};
+    const encrypted = new Uint8Array(await c.encrypt(opts, key, bytes('hello')));
+    const text = new TextDecoder().decode(await c.decrypt(opts, key, encrypted));
+    encrypted[0] ^= 1;
+    return [hex(sig), await c.verify('HMAC', h, sig, bytes('Hi There')), await c.verify('HMAC', h, sig, bytes('changed')),
+      await error(() => c.exportKey('raw', h)), hex(empty), (await c.decrypt(alg, a, empty)).byteLength,
+      text, await error(() => c.decrypt(opts, key, encrypted)), (await c.exportKey('raw', key)).byteLength,
+      await error(() => c.sign('HMAC', a, bytes('no')))];
+  });
+  assert.deepEqual(values, ['b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7',
+    true, false, 'InvalidAccessError', '58e2fccefa7e3061367f1d57a4e7455a', 0, 'hello', 'OperationError', 32, 'InvalidAccessError']);
+};
 T.digests = async ({ page }) => {
   await page.goto(base);
   for (const algorithm of ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) {

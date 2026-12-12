@@ -48,6 +48,10 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
       read -r -a font_flags <<< "$(pkg-config --cflags --libs fontconfig)"
       host_flags+=(-DKS_FONTCONFIG "${font_flags[@]}")
     fi
+    if pkg-config --exists libcrypto; then
+      read -r -a crypto_flags <<< "$(pkg-config --cflags --libs libcrypto)"
+      host_flags+=(-DKS_CRYPTO src/native/crypto.c "${crypto_flags[@]}")
+    fi
     if pkg-config --exists icu-i18n icu-uc; then
       read -r -a icu_flags <<< "$(pkg-config --cflags --libs icu-i18n icu-uc)"
       host_flags+=(-DKS_ICU src/native/intl.c "${icu_flags[@]}")

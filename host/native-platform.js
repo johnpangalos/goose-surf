@@ -39,7 +39,7 @@ async function answer(network, frame, o) {
     case 'intl': return nativeIntl(o);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
     case 'crypto': {
-      if (o.method !== 'digest') return {error:'NotSupportedError', message:'Unsupported native Web Crypto operation'};
+      if (o.method !== 'digest') return nativeKeyOperation(frame.page.context, o);
       const [alg, bytes] = o.args;
       const match = /^sha-(1|256|384|512)$/i.exec(typeof alg === 'string' ? alg : alg.name);
       if (!match) return {error:'NotSupportedError', message:'Unrecognized digest algorithm'};
