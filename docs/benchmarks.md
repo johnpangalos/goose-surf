@@ -19,6 +19,7 @@ node tools/bench-browser.mjs goose static
 node tools/bench-browser.mjs goose script
 node tools/bench-browser.mjs goose resize
 node tools/bench-browser.mjs goose array
+node tools/bench-browser.mjs goose collections
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
@@ -105,6 +106,20 @@ pixels. Timings in milliseconds exclude browser startup and page creation.
 Set `RUNS` to change the five measured iterations. Memory figures are
 proportional set size in KiB across the browser process tree. The peak is
 sampled after each capture and every 10 ms in a separate untimed iteration.
+
+## Searching a changing list
+
+Run `RUNS=12 CPU_TIME=1 node tools/bench-browser.mjs compare collections`
+with the same browser settings as the page benchmark. One Playwright
+evaluation looks up 2,000 elements by identity in each of two lists.
+`querySelectorAll()` keeps the original order and `childNodes` follows
+the current order. Every 100 iterations the first child moves to the
+end. The benchmark verifies all 4,000 indexes. Wall time excludes the
+initial HTML load. The CPU sample includes it.
+
+The [individual runs](collections.json) also include the original
+`script` workload, which creates the rows, reads layout and captures
+a PNG. Both comparisons rotate the browser order.
 
 ## Scattered array updates
 

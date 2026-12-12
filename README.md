@@ -27,6 +27,11 @@ took 30.53 ms and Kitesurf took 69.22 ms for those updates. Including
 page load and a screenshot, Goose Surf finished in **20.89 ms**,
 compared with 74.58 ms in Chromium and 234.18 ms in Kitesurf.
 
+For tests that repeatedly search the DOM, [4,000 searches across 500
+elements](ROADMAP.md#searching-a-changing-list) took **5.86 ms** in
+Goose Surf, 27.32 ms in Chromium and 55.41 ms in Kitesurf. The benchmark
+moves an element 20 times and checks every result.
+
 ### 44.0 MiB for the whole browser
 
 In the JavaScript-to-PNG test, Goose Surf used **76% less memory than Chromium**. That leaves

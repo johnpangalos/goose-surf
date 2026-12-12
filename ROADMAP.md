@@ -943,6 +943,35 @@ sample covers all browser processes with the array still live.
 | Chromium 159 | 10.01 ms | 197.5 MiB |
 | Kitesurf | 116.26 ms | 479.5 MiB |
 
+### Searching a changing list
+
+The [collection benchmark](docs/benchmarks.md#searching-a-changing-list)
+checks 4,000 searches and 20 moves in a 500-element list. The page test
+builds 500 rows in JavaScript, edits the first row 20 times and takes a
+PNG. Times are medians of [12 runs](docs/collections.json). PSS covers
+the browser process tree after the PNG.
+
+| Browser | List searches | Page to PNG | Page PSS |
+| --- | ---: | ---: | ---: |
+| Goose Surf `9701e98` | 1,260.39 ms | 18.01 ms | 45.56 MiB |
+| Goose Surf `ee039b6` | 5.86 ms | 17.77 ms | 45.66 MiB |
+| Chromium 159 | 27.32 ms | 46.70 ms | 186.43 MiB |
+| Kitesurf | 55.41 ms | 185.47 ms | 568.49 MiB |
+
+The VM can skip consecutive unequal entries in a strict identity
+search. It returns to JavaScript for holes, matches and overrides.
+Live lists reuse the same elements until a DOM change invalidates them.
+The [regression cases](test/playwright-features.mjs) cover changed
+prototypes, getters, moves and removals. This improves repeated lookups.
+The page test spends most of its time building the DOM and capturing pixels.
+
+The pinned custom-element set also rose from 20 to 40 passing files
+out of 40. Constructors run before the parser inserts attributes or
+children. Reactions follow elements between documents and shadow trees.
+The broader 634-file selection found a missing slot notification and
+two timeouts in list searches. All three passed on focused reruns
+after the corresponding fixes.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
