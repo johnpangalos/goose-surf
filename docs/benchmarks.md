@@ -17,6 +17,7 @@ export RUNS=7
 export KS_HOST=out/ks-serve
 node tools/bench-browser.mjs goose static
 node tools/bench-browser.mjs goose script
+node tools/bench-browser.mjs goose resize
 node tools/bench-browser.mjs goose motion
 node tools/bench-browser.mjs goose paint
 node tools/bench-browser.mjs goose mixed
@@ -28,6 +29,14 @@ CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium st
 KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=1234 \
   node tools/bench-browser.mjs kitesurf static
 ```
+
+The `resize` workload uses the same 500 rows as `static`. It alternates
+the container width between 744 and 720 CSS pixels 20 times. After each
+change it reads the last row’s width and the list’s height. It checks
+their sum and verifies pixels in the final 1280 × 800 PNG. The report
+separates loading, the 20 updates and screenshot time. Each run uses
+full layout, including text measurement. Run `node test/retained.mjs`
+to compare resizes across wrapping thresholds with fresh layout.
 
 The `lifetime` workload records process tree PSS in KiB in one tab
 after every 100,000 padded values, then after every 20 navigations.

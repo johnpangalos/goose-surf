@@ -405,6 +405,7 @@ struct LBox {
     txt: i64 = -1,            // text of a text box
     ctl: i64 = 0,             // form control or replaced element kind
     clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
+    line_fit: f64 = -1.0, // min border width for a single fixed run
     flow_cw: f64 = -1.0, // content width last used for block children
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
     cspan: i64 = 1, rspan: i64 = 1,
@@ -861,6 +862,8 @@ root struct Es {
     gv_x: f64[>..] = [], gv_y: f64[>..] = [], gv_t: f64[>..] = [],
     // layout
     layout_ver: i64 = -1,
+    flow_inline: bool = false,
+    box_inherited: bool = false,
     flow_ver: i64 = -1, flow_node: i64 = -1, // candidate for retaining the box tree
     flow_reuse: bool = false, flow_checked: bool = false,
     placement_pending: bool = false,

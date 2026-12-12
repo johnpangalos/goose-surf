@@ -114,3 +114,52 @@ const sparse = cards('out/ks-engine',false,true);
 assert.deepEqual(sparse,cards('out/ks-engine',true,true));
 if(process.env.BASE_ENGINE) assert.deepEqual(sparse,cards(process.env.BASE_ENGINE,false,true));
 console.log(sparse.length,'partially moving frames match through changing overlaps');
+
+// Compare live resizes with a fresh cascade and box tree after each edit.
+// Separate documents keep attribute selectors and explicit inheritance
+// out of the ordinary case. Both can make a parent resize affect children.
+function resize(engine, fresh, extra) {
+  const commands = [{t:'commit', url:'https://fixture.invalid/', metrics:{width:420,height:410,deviceScaleFactor:1},
+    html:`<!doctype html><style>
+      body{margin:0;font:14px/18px Arial} main{width:300px}
+      div{background:#e8f4ff;margin:2px 3px;padding:1px 5px}
+      span{display:inline-block;width:90px} b{color:#175}
+      .relative span{width:55%} .indent{text-indent:8%} .center{text-align:center}
+      .pad{padding-left:12%} .auto span{width:auto} .rtl{direction:rtl}
+      .long{overflow-wrap:anywhere} .stretch span{max-width:45%}
+      ${extra}</style><main>
+      ${['plain','relative','indent','center','pad','auto','rtl','stretch','long'].map(c=>
+        '<div class="'+c+'"><span>Name</span><b>'+(c==='long'?'longdescription':'details')+'</b> text</div>').join('')}
+      </main>`}];
+  const widths = [300,340,380,212,168,112,74,164,258,340];
+  for (const [i,width] of widths.entries()) {
+    commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{returnByValue:true, expression:`(()=>{
+      const main=document.querySelector('main');
+      main.style.width='${width}px';
+      ${fresh ? "document.documentElement.toggleAttribute('data-force')" : ''};
+      const h=main.offsetHeight;
+      return [h,...Array.from(main.querySelectorAll('*'), el=>{
+        const r=el.getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];
+      })];
+    })()`}});
+    commands.push({t:'cdp',id:2*i+2,method:'Page.captureScreenshot',params:{format:'png'}});
+  }
+  const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
+    timeout:15000,maxBuffer:6000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
+  const results=[];
+  for(const line of lines) {
+    assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,250));
+    if(line.result?.result) results.push(line.result.result.value);
+    if(line.result?.data) results.push(createHash('sha256').update(line.result.data).digest('hex'));
+  }
+  assert.equal(results.length,widths.length*2);
+  assert.ok(results[12][0]>results[0][0]);
+  return results;
+}
+for(const css of ['', 'main[style*="380"] b{font-size:24px;color:blue}', '.plain{width:inherit}']) {
+  const result=resize('out/ks-engine',false,css);
+  assert.deepEqual(result,resize('out/ks-engine',true,css));
+  if(process.env.BASE_ENGINE) assert.deepEqual(result,resize(process.env.BASE_ENGINE,false,css));
+}
+console.log('30 resized frames and element rectangles match fresh layout');

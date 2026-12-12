@@ -162,6 +162,7 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
         es.flow_ver = es.dom_ver;
         es.flow_node = n;
+        es.flow_inline = name == A_STYLE;
     }
     if es.sx_sib || es.sx_nth_of {
         var s = es.nodes[n].next;

@@ -59,7 +59,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
 }
 // Retain the box tree for a single change of block dimensions. Inherited
 // values, generated content and all box-building decisions must be unchanged.
-// The style pass checks every restyled descendant, even those without a box.
+// The style pass checks descendants whose computed style can change.
 fn flow_compatible(es: Es&, n: i64, old: i64) -> bool {
     if old < 0 { return false; }
     let a = es.styles[old];
@@ -120,6 +120,7 @@ fn flow_prepare(es: Es&) -> bool {
     // Invalidate the path to the root and all sizes inside the changed box.
     a = es.boxes[b].parent;
     while a >= 0 { es.boxes[a].lw = -1.0; a = es.boxes[a].parent; }
+    es.boxes[b].line_fit = -1.0;
     flow_clear(es, b);
     return true;
 }
@@ -128,6 +129,7 @@ recursive fn flow_clear(es: Es&, b: i64) {
     es.boxes[b].imin = -1.0;
     es.boxes[b].imax = -1.0;
     es.boxes[b].imh = -1.0;
+    if es.boxes[b].line_fit >= 0.0 { return; }
     var c = es.boxes[b].first;
     while c >= 0 { flow_clear(es, c); c = es.boxes[c].next; }
 }
@@ -1364,6 +1366,13 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let bfc = is_bfc(es, b);
     let x0 = es.boxes[b];
     if (bfc || es.flow_reuse) && x0.lw == bw && x0.lh == bh && x0.lc == cbh { if x0.pct { es.pct_miss += 1; } return; }
+    // A one-line block with a fixed origin only changes its right edge.
+    if es.flow_reuse && x0.line_fit >= 0.0 && bw >= x0.line_fit && x0.lh == bh && x0.lc == cbh {
+        es.boxes[b].w = bw;
+        es.boxes[b].lw = bw;
+        if x0.pct { es.pct_miss += 1; }
+        return;
+    }
     let misses = es.pct_miss;
     let cl = es.clamp;
     if bfc { es.clamp = -1; }
@@ -1373,6 +1382,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
 }
 recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let x0 = es.boxes[b];
+    es.boxes[b].line_fit = -1.0;
     es.boxes[b].lw = bw;
     es.boxes[b].lh = bh;
     es.boxes[b].lc = cbh;
@@ -1575,8 +1585,17 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             c = es.boxes[c].next;
             continue;
         }
-        if reuse_lines && !at_top && es.boxes[c].ifc && es.boxes[c].lw >= 0.0 &&
+        // The same case in a run of auto-width siblings also avoids
+        // measuring their fixed edges and collapsing their top margins.
+        let stretch = es.flow_reuse && !rtl && es.boxes[c].line_fit >= 0.0 &&
+            cw - es.boxes[c].ml - es.boxes[c].mr >= es.boxes[c].line_fit;
+        if !at_top && (stretch || (reuse_lines && es.boxes[c].ifc && es.boxes[c].lw >= 0.0)) &&
             es.boxes[c].lc == ch && es.boxes[c].lh == -1.0 && es.boxes[c].h > 0.0 {
+            if stretch {
+                es.boxes[c].x = px + es.boxes[c].ml;
+                es.boxes[c].w = cw - es.boxes[c].ml - es.boxes[c].mr;
+                es.boxes[c].lw = es.boxes[c].w;
+            }
             let child = es.boxes[c];
             let cy = y + margin_join(pm, child.mt);
             es.boxes[c].y = py + cy;
@@ -1931,6 +1950,44 @@ recursive fn lay_inline(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     es.items.resize(mark);
     return h;
 }
+// Does the line stay at the same origin and keep the same contents
+// whenever its border box has room for every item? Invoked only for
+// simple retained block flows, with unchanged descendant styles.
+fn fixed_run(es: Es&, b: i64, first: i64, end: i64) -> bool {
+    let st = es.boxes[b].st;
+    if es.boxes[b].inl || es.boxes[b].anon || s_kw(es, st, X_WIDTH) != W_AUTO ||
+        s_kw(es, st, X_MIN_WIDTH) != W_AUTO || s_kw(es, st, X_MAX_WIDTH) != W_NONE { return false; }
+    let indent = sv(es, st, X_TEXT_INDENT);
+    if indent.k != CV_LEN || indent.a != 0.0 || indent.b != 0.0 || aspect_of(es, b) > 0.0 ||
+        s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB { return false; }
+    for p in X_MARGIN_TOP..X_WIDTH {
+        let v = sv(es, st, p);
+        if v.k != CV_LEN || v.b != 0.0 { return false; }
+    }
+    for j in first..end {
+        let it = es.items[j];
+        if it.w < 0.0 || it.tab > 0.0 || it.k < IT_WORD || it.k > IT_CLOSE || it.box < 0 { return false; }
+        let s = es.boxes[it.box].st;
+        if s < 0 { return false; }
+        if it.k == IT_OPEN || it.k == IT_ATOM {
+            for p in X_MARGIN_TOP..X_WIDTH {
+                let v = sv(es, s, p);
+                if v.k != CV_LEN || v.b != 0.0 { return false; }
+            }
+            if it.k == IT_ATOM {
+                let w = sv(es, s, X_WIDTH);
+                if w.k != CV_LEN || w.b != 0.0 { return false; }
+                let lo = sv(es, s, X_MIN_WIDTH);
+                let hi = sv(es, s, X_MAX_WIDTH);
+                if (lo.k != CV_LEN && (lo.k != CV_KW || lo.s != W_AUTO)) ||
+                    (hi.k != CV_LEN && (hi.k != CV_KW || hi.s != W_NONE)) ||
+                    lo.b != 0.0 || hi.b != 0.0 { return false; }
+            }
+        }
+        if it.k == IT_WORD && (s_kw(es, s, X_WORD_BREAK) != W_NORMAL || s_kw(es, s, X_OVERFLOW_WRAP) != W_NORMAL) { return false; }
+    }
+    return true;
+}
 // Break es.items[mark..] into lines of at most cw, emitting b's fragments.
 fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     ruby_hangs(es, mark);
@@ -2024,6 +2081,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         var e = i;
         if e <= p { e = p + 1; }
+        if first && e == end && !bidi && align == W_LEFT && !rtl && content && !forced &&
+            x <= cw && fixed_run(es, b, p, e) { es.boxes[b].line_fit = x + hedge(es, b) + 1.0; }
         // -- trailing collapsible spaces hang
         var q = e - 1;
         while q >= p {

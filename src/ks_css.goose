@@ -3051,7 +3051,8 @@ fn style_partial(es: Es&) {
     let e0 = es.css_easing.len;
     es.sd_inc = true;
     if es.sd_nodes.len != 1 || es.sd_nodes[0] != es.flow_node { es.flow_ver = -1; }
-    style_walk(es, es.doc, false);
+    if es.flow_ver == es.dom_ver { style_branch(es, es.flow_node, true); }
+    else { style_walk(es, es.doc, false); }
     // what was moving and has been styled again says so again
     var w: i64 = 0;
     for i in es.css_moving.len { let x = es.css_moving[i]; if i >= m0 || es.nodes[x].sdirty != 2 { es.css_moving[w] = x; w += 1; } }
@@ -3068,20 +3069,27 @@ fn style_partial(es: Es&) {
 recursive fn style_walk(es: Es&, n: i64, forced: bool) {
     var c = es.nodes[n].first;
     while c >= 0 {
-        if es.nodes[c].kind == NK_ELEMENT {
-            let f = forced || es.nodes[c].sdirty != 0 || es.nodes[c].style < 0;
-            if f {
-                let old = es.nodes[c].style;
-                style_element(es, c);
-                if es.flow_ver == es.dom_ver && !flow_compatible(es, c, old) { es.flow_ver = -1; }
-                if es.nodes[c].sdirty == 0 { es.sd_nodes.push(c); }
-                es.nodes[c].sdirty = 2;
-            }
-            if es.nodes[c].shadow >= 0 { style_walk(es, es.nodes[c].shadow, f); }
-            if es.nodes[c].first >= 0 { style_walk(es, c, f); }
-        }
+        if es.nodes[c].kind == NK_ELEMENT { style_branch(es, c, forced); }
         c = es.nodes[c].next;
     }
+}
+recursive fn style_branch(es: Es&, c: i64, forced: bool) {
+    let f = forced || es.nodes[c].sdirty != 0 || es.nodes[c].style < 0;
+    if f {
+        let old = es.nodes[c].style;
+        style_element(es, c);
+        if es.nodes[c].sdirty == 0 { es.sd_nodes.push(c); }
+        es.nodes[c].sdirty = 2;
+        if es.flow_ver == es.dom_ver {
+            if !flow_compatible(es, c, old) { es.flow_ver = -1; }
+            // One inline change, confined to non-inherited box sizes,
+            // padding or margins. Reflow still visits this subtree.
+            else if c == es.flow_node && es.flow_inline && !es.sx_style_attr && !es.box_inherited &&
+                !es.cq_used && !es.css_motion && es.css_moving.len == 0 && es.css_easing.len == 0 { return; }
+        }
+    }
+    if es.nodes[c].shadow >= 0 { style_walk(es, es.nodes[c].shadow, f); }
+    if es.nodes[c].first >= 0 { style_walk(es, c, f); }
 }
 recursive fn style_tree(es: Es&, n: i64) {
     var c = es.nodes[n].first;
@@ -4375,6 +4383,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     if v.k == CV_KW {
         let w = v.s;
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
+            if p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { es.box_inherited = true; }
             var k = style_grown(es, st);
             if parent >= 0 { es.cvals[at] = es.cvals[es.styles[parent].values + p]; } else { es.cvals[at] = es.css_init[p]; k = es.styles[st].zoom; }
             if es.cvals[at].k == CV_LEN { es.cvals[at].a *= k; }

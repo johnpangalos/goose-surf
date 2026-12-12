@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|motion|paint|mixed|cards|sparse|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|resize|motion|paint|mixed|cards|sparse|lifetime|churn|resources|frames|http]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'resize', 'motion', 'paint', 'mixed', 'cards', 'sparse', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -218,7 +218,16 @@ async function measureRows(page, i) {
   const height = await page.evaluate(() => document.querySelector('main').offsetHeight);
   const loaded = performance.now();
   assert.equal(height, rows * 24);
-  const sum = await page.evaluate(() => {
+  const sum = workload === 'resize' ? await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const last = main.lastElementChild;
+    let total = 0;
+    for (let j = 0; j < 20; j++) {
+      main.style.width = j % 2 ? '720px' : '744px';
+      total += last.offsetWidth + main.offsetHeight;
+    }
+    return total;
+  }) : await page.evaluate(() => {
     const main = document.querySelector('main');
     let total = 0;
     for (let j = 0; j < 20; j++) {
@@ -228,7 +237,7 @@ async function measureRows(page, i) {
     return total;
   });
   const updated = performance.now();
-  assert.equal(sum, rows * 24 * 20 + 80);
+  assert.equal(sum, rows * 24 * 20 + (workload === 'resize' ? 10 * (744 + 720) : 80));
   const png = await page.screenshot({type:'png'});
   const painted = performance.now();
   assert.equal(png.readUInt32BE(16), 1280);
@@ -255,7 +264,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, static:measureRows, script:measureRows}[workload];
+    const run = {motion:measureMotion, paint:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, static:measureRows, script:measureRows, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i);
