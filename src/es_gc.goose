@@ -123,8 +123,10 @@ fn gc_roots(es: Es&) {
     for i in es.objs.len {
         let cls = es.objs[i].cls;
         // The resolver and its promise form an ordinary reachable graph.
-        if i >= es.gc_floor && (cls == OC_PROMISE || (cls == OC_NATIVE &&
-            (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
+        // Host regexp programs cache the interned pattern, not the wrapper.
+        if i >= es.gc_floor && (cls == OC_PROMISE || (es.gc_host && cls == OC_REGEXP) ||
+            (cls == OC_NATIVE &&
+             (es.objs[i].a == NATIVE_RESOLVE_FN || es.objs[i].a == NATIVE_REJECT_FN))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for i in es.gc_pins.len { gc_mark(es, es.gc_pins[i]); }

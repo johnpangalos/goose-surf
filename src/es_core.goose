@@ -1157,7 +1157,7 @@ fn str_hash(es: Es&, id: i64) -> u64 {
 // Only opt in freshly allocated JS results. Native records can store raw
 // string IDs outside the VM graph, so native strings stay unmanaged.
 fn js_text(es: Es&, id: i64) -> i64 {
-    if es.strs[id].len < 512 || es.strs[id].managed { return id; }
+    if es.strs[id].len < (if es.gc_host { 129 } else { 512 }) || es.strs[id].managed { return id; }
     return manage_result(es, id);
 }
 // Reuse a dead slot before publishing a freshly created JS string.
@@ -1228,6 +1228,9 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     if lo == 0 && hi == s.len { return id; }
     let nid = es.strs.len;
     es.strs.push(Str { start: s.start + lo, len: hi - lo });
+    // The host runs fixed modules and has no DOM side tables that
+    // can retain an untracked substring across dispatches.
+    if es.gc_host && es.gc_floor > 0 { return manage_result(es, nid); }
     return nid;
 }
 fn utf8_to_units(out: u16[>..]&, b: const u8[:]) {
