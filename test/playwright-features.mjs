@@ -387,6 +387,36 @@ T.webgl = async ({page}) => {
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
+T.canvasSize = async ({page}) => {
+  await page.setContent('<!doctype html><canvas width=1000 height=640></canvas>');
+  const sizes = await page.evaluate(() => {
+    const c = document.querySelector('canvas');
+    const read = () => {
+      const {width,height} = c.getBoundingClientRect();
+      return [c.width,c.height,width,height];
+    };
+    const out = [read()];
+    c.style.position = 'absolute';
+    c.getContext('2d').fillRect(0,0,10,10);
+    out.push(read());
+    c.width = 1500;
+    c.height = 1200;
+    out.push(read());
+    c.style.width = '125px';
+    out.push(read());
+    c.style.width = 'auto';
+    c.setAttribute('width', ' +1234px');
+    c.setAttribute('height', '0');
+    out.push(read());
+    c.setAttribute('height', '-1');
+    c.setAttribute('width', '2147483648');
+    out.push(read());
+    return out;
+  });
+  assert.deepEqual(sizes, [[1000,640,1000,640],[1000,640,1000,640],
+    [1500,1200,1500,1200],[1500,1200,125,100],[1234,0,1234,0],[300,150,300,150]]);
+};
+
 T.canvasCodec = async ({page}) => {
   const values = await page.evaluate(async () => {
     const canvas = document.createElement('canvas');

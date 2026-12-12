@@ -457,6 +457,27 @@ fn attr_int(es: Es&, n: i64, a: i64, d: i64) -> i64 {
     if x >= 1.0 && x < 1000.0 { return x as! i64; }
     return d;
 }
+// Match the canvas IDL attributes. Zero is a valid dimension, and the
+// limit used for table spans does not apply to a bitmap's intrinsic size.
+fn canvas_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
+    let value = attr_get(es, n, attr);
+    if value < 0 { return fallback as f64; }
+    let s = es.strs[value];
+    var i = s.start;
+    let end = s.start + s.len;
+    while i < end && is_css_space(es.units[i]) { i += 1; }
+    let negative = i < end && es.units[i] == 45;
+    if negative || (i < end && es.units[i] == 43) { i += 1; }
+    let first = i;
+    var size: i64 = 0;
+    while i < end && es.units[i] >= 48 && es.units[i] <= 57 {
+        size = size * 10 + (es.units[i] as i64) - 48;
+        if size > 2147483647 { return fallback as f64; }
+        i += 1;
+    }
+    if i == first || (negative && size != 0) { return fallback as f64; }
+    return size as f64;
+}
 // What kind of control or replaced element is n? 0 for ordinary elements.
 fn control_kind(es: Es&, n: i64) -> i64 {
     let d = es.nodes[n];
@@ -1003,7 +1024,9 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         let r = svg_ratio(es, n);
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
-    if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS { return attr_int(es, n, A_WIDTH, 300) as f64, attr_int(es, n, A_HEIGHT, 150) as f64; }
+    if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
+        return canvas_dimension(es, n, A_WIDTH, 300), canvas_dimension(es, n, A_HEIGHT, 150);
+    }
     return 300.0, 150.0;
 }
 // Width over height of an svg element's viewBox, or 0.
