@@ -2311,6 +2311,40 @@ T.evaluate = async ({ page }) => {
   assert.equal(await page.evaluate(() => twice(21)), 42);
   await page.waitForFunction(() => new Promise(f => setTimeout(() => f(true), 50)));
 };
+T.observables = async ({page}) => {
+  await page.setContent('<!doctype html><button>next</button>');
+  const result = await page.evaluate(async () => {
+    const button = document.querySelector('button'), events = [];
+    let runs = 0;
+    const clicks = new Observable(s => {
+      const id = ++runs;
+      s.addTeardown(() => events.push('close' + id));
+      button.when('click').subscribe(() => s.next(id), {signal:s.signal});
+    });
+    const ac = new AbortController();
+    clicks.subscribe(x => events.push('a' + x), {signal:ac.signal});
+    const pair = clicks.take(2).map((x, i) => x + i).toArray();
+    button.click();
+    ac.abort();
+    button.click();
+    const next = clicks.first();
+    button.click();
+    button.click();
+    const seen = await pair, third = await next;
+
+    // Error reporting dispatches an event inside a promise reaction. Its
+    // remaining listeners run before the next reaction in the same queue.
+    const order = [];
+    addEventListener('error', e => { e.preventDefault(); order.push(e.error); }, {once:true});
+    addEventListener('error', () => order.push('second'), {once:true});
+    const rejection = Promise.reject('source');
+    Observable.from(rejection).subscribe();
+    await rejection.catch(() => order.push('catch'));
+    return {runs, events, seen, third, order};
+  });
+  assert.deepEqual(result, {runs:2, events:['a1','close1','close2'], seen:[1,2], third:2,
+    order:['source','second','catch']});
+};
 T.events = async ({ page }) => {
   const logs = [], errors = [];
   page.on('console', m => logs.push(m.type() + ':' + m.text()));

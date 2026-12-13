@@ -463,7 +463,7 @@ const addListener = (t, type, l) => {
 // Nodes consult their current document, including after adoption. An
 // inert HTML document is usable even though it also has no defaultView.
 const LEFT_DOC = $.symbol('document left');
-const inactiveTarget = t => K.realms && $.isNode(t) && docOf(t)[LEFT_DOC];
+const inactiveTarget = t => K.realms && ($.isNode(t) ? docOf(t)[LEFT_DOC] : K.left);
 class EventTarget {
   addEventListener(type, cb, opts) {
     need(2, arguments, "'addEventListener' on 'EventTarget'");
