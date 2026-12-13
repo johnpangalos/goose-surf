@@ -1255,7 +1255,21 @@ short('offset', ['offset-position', 'offset-path', 'offset-distance', 'offset-ro
   if (!r) return null;
   for (const x of r) o[x.p] = x.s;
   return o;
-}, g => { const [pos, path, d, rot, an] = SHORTS.get('offset').longs.map(g), v = []; if (pos !== 'normal') v.push(pos); if (path !== 'none') { v.push(path); if (d !== '0px') v.push(d); if (rot !== 'auto') v.push(rot); } else if (d !== '0px' || rot !== 'auto') return ''; let s = v.join(' '); if (!s) s = pos === 'normal' && path === 'none' ? 'normal' : s; if (an !== 'auto') s += ' / ' + an; return s; });
+}, (g, computed) => {
+  const [pos, path, distance, rotate, anchor] = SHORTS.get('offset').longs.map(g), parts = [];
+  if (pos !== 'normal') parts.push(pos);
+  // A non-default distance or rotation needs a path in the shorthand,
+  // even when offset-path itself is none.
+  const turn = rotate !== 'auto' && rotate !== 'auto 0deg';
+  if (computed || path !== 'none' || distance !== '0px' || turn) {
+    parts.push(path);
+    if (computed || distance !== '0px') parts.push(distance);
+    if (computed || turn) parts.push(rotate);
+  }
+  if (!parts.length) parts.push('normal');
+  if (anchor !== 'auto') parts.push('/', anchor);
+  return parts.join(' ');
+});
 for (const e of ['before', 'after', 'inside']) short('page-break-' + e, ['break-' + e], T => { if (T.length !== 1 || T[0].t !== 'i') return null; const k = T[0].l; if (e === 'inside' ? !['auto', 'avoid'].includes(k) : !['auto', 'avoid', 'left', 'right', 'always'].includes(k)) return null; return { ['break-' + e]: k === 'always' ? 'page' : k }; }, g => { const v = g('break-' + e); return v === 'page' ? 'always' : ['auto', 'avoid', 'left', 'right'].includes(v) ? v : ''; });
 
 // Grids.
