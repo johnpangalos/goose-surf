@@ -435,7 +435,9 @@ async function heapSampler(context, page) {
 async function measureLiveFrames({kind, context, pid}) {
   assert(pid, 'Frame measurements require a browser PID');
   const batches = Number(env.BATCHES ?? 6);
+  const interval = Number(env.HEAP_EVERY ?? 1);
   assert(Number.isSafeInteger(batches) && batches > 0);
+  assert(Number.isSafeInteger(interval) && interval > 0);
   const server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html');
     const match = /^\/frame\?(\d+)$/.exec(request.url);
@@ -495,7 +497,10 @@ async function measureLiveFrames({kind, context, pid}) {
       }
       const sample = {replaced:batch*4,ms,pss:treeKiB(pid),host:processKiB('/proc/' + pid)};
       assert(sample.pss > 0);
-      if (heap) sample.heap = await heap.read();
+      if (heap && (batch%interval === 0 || batch === batches)) {
+        sample.heap = await heap.read();
+        assert.equal(sample.heap.liveRealms, 9, 'parent plus eight current documents');
+      }
       data.push(sample);
     }
     if (heap) await heap.close();

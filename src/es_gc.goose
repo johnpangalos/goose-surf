@@ -663,6 +663,17 @@ fn gc_drain(es: Es&) {
         else if o.cls == OC_BUFFER || o.cls == OC_REGEXP { } // offsets, flags and program indices
         else if gc_is_collection(o.cls) { gc_collection(es, o.a); }
         else if gc_collection_iterator(o) { gc_collection(es, o.b); }
+        else if o.cls == OC_ITER {
+            // The cursor is an offset. Only array and regexp iterators
+            // hold objects, including the receiver of a for-in enumerator.
+            if o.a <= ITK_ARRAY_ENTRIES { gc_mark(es, o.b); gc_mark(es, o.d); }
+            else if o.a == ITK_REGEXP { gc_mark(es, o.b); }
+        }
+        else if o.cls == OC_PROXY {
+            // The DOM collection cache stores a version in d. Its array
+            // is already traced through pv, leaving the target and handler.
+            gc_mark(es, o.a); gc_mark(es, o.b);
+        }
         else {
             if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);

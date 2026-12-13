@@ -72,8 +72,11 @@ let stable = {value: 20};
   const values = [{n: 1}, {n: 42}].values();
   const keys = new Map([[{n: 3}, 0], [{n: 21}, 1]]).keys();
   const letters = 'a🪿'[Symbol.iterator]();
-  values.next(); keys.next(); letters.next();
-  window.iterate = () => [values.next().value.n, keys.next().value.n, letters.next().value];
+  const matches = 'a1b22'.matchAll(/[0-9]+/g);
+  const props = (function*() { for (const k in {a:1, b:2}) yield k; })();
+  values.next(); keys.next(); letters.next(); matches.next(); props.next();
+  window.iterate = () => [values.next().value.n, keys.next().value.n, letters.next().value,
+                         matches.next().value[0], props.next().value];
   const gen = (function*() { const local = {n: 25}; yield 1; yield local; })();
   gen.next();
   const proxy = new Proxy({value: 38}, {});
@@ -286,7 +289,7 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     assert index['value'] == [42, 19, False, True], index
     iterators = exchange(page, t='cdp', id=143, method='Runtime.evaluate',
                          params={'expression':'iterate()', 'returnByValue':True})
-    assert iterators['value'] == [42, 21, '🪿'], iterators
+    assert iterators['value'] == [42, 21, '🪿', '22', 'b'], iterators
     resumed_maps = exchange(page, t='cdp', id=144, method='Runtime.evaluate',
                             params={'expression':'resumeCollections()', 'returnByValue':True})
     assert resumed_maps['value'] == [['c', 3], ['b', 4], 9, True, 1, 4], resumed_maps
