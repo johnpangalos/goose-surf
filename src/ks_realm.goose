@@ -164,6 +164,7 @@ fn seed_value(es: const Es&, v: Val) -> Val {
 fn seed_restore(es: Es&, r: i64) -> bool {
     if !seed_links(es, r) { return false; }
     let realm = es.realms[r];
+    let before = gc_slots(es);
     // Allocate all identities before resolving cyclic references. Keep
     // the existing window identity if this is a navigation.
     es.seed_refs.push(realm.global);
@@ -231,5 +232,9 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         if es.protos.contains(key) { es.protos.update(key, obj) { it = obj; }; } else { es.protos.insert(key, obj); }
     }
     es.realms[r].hooks = seed_resolve(es, es.seed_hooks);
+    // These records were traced when the image was built. The new
+    // window still owns them all, so exclude the initial copy from
+    // allocation pressure. realm_end accounts for retired frames.
+    es.gc_next += gc_slots(es) - before;
     return true;
 }

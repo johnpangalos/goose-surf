@@ -6,8 +6,12 @@ import os;
 import es_lib3;
 import es_lib;
 
+fn gc_slots(es: const Es&) -> i64 {
+    return es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
+}
 fn gc_budget(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
+    es.gc_retired = 0;
+    let used = gc_slots(es);
     es.gc_next = used + max(16384, used / 4);
     es.gc_node_next = es.nodes.len + 4096;
     es.gc_script_next = es.scripts.len + 2048;
@@ -1021,9 +1025,19 @@ fn gc_declarations(es: Es&) {
     }
     es.inline_next = es.inline_count + max(256, es.inline_count / 2);
 }
+// Revisit a group of departed frames once the last one has left.
+// With another frame still on screen, bound the accumulated allowance.
+fn gc_frames_due(es: const Es&) -> bool {
+    if es.gc_retired < 65536 { return false; }
+    if es.gc_retired >= 524288 { return true; }
+    for i in 1..es.realms.len {
+        if es.realms[i].embedded && !es.realms[i].gone { return false; }
+    }
+    return true;
+}
 fn gc_idle(es: Es&) {
-    let used = es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
-    let within = es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+    let used = gc_slots(es);
+    let within = !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
@@ -1062,7 +1076,7 @@ fn gc_collect(es: Es&) -> bool {
     gc_drop_tail(es);
     // Keep scratch resident for small allocations. Give whole pages back
     // after a large document, script or group of frames has gone away.
-    if before - gc_weight(es) > 8388608 {
+    if before - gc_weight(es) > 33554432 {
         gc_scratch(es);
         let _trimmed = trim_memory();
     }

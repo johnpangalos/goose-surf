@@ -439,6 +439,9 @@ fn copy_props(es: Es&, from: i64, to: i64) {
     }
 }
 fn realm_end(es: Es&, r: i64) {
+    if !es.realms[r].gone && es.realms[r].embedded {
+        es.gc_retired += es.seed_objs.len + es.seed_props.len + es.seed_vals.len + es.seed_entries.len;
+    }
     es.realms[r].gone = true;
     for i in es.timers.len { if es.timers[i].realm == r { es.timers[i].live = false; } }
 }
