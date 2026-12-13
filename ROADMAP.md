@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,273 of 12,862 files passed, including 9,640 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,272 of 12,862 files passed, including 9,640 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -99,6 +99,24 @@ method. Its recording lacked a video worker script in both browsers.
 These checks cover the recorded pages and exclude playback, sign-in
 and live browsing.
 
+### JavaScript compatibility
+
+At `f978952`, a fresh browser package passed the seven live app checks
+and both recorded site checks above. The standalone interpreter matched
+Node on 347 results, including [proxy invariants](fixtures/js/proxy-invariants.js)
+and [custom regular expressions](fixtures/js/regexp-matchers.js). Run
+`python3 test-js-engine.py` with the standalone binary as its argument.
+The [frame checks](test/playwright-features.mjs) also cover constructors
+borrowed from another document and a method retained after removing its
+iframe.
+
+In a local diagnostic run against Test262 at `feba3add9`, the optimized
+interpreter went from 1,454 passes at `ee15250` to 1,666 at `f978952`
+across the same 1,727 files. All earlier passes held. This sample covered
+regular expressions, string methods and errors, with one run per positive
+synchronous script. It excluded generated Unicode property sweeps, modules,
+negative tests and files needing host hooks. It is not a full Test262 score.
+
 ## First upstream browser acceptance test
 
 The reference is [Cloudflare Kitesurf 7c050cb](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples).
@@ -126,9 +144,9 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `26b317a`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
+At `7e1b6d8`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.4% of the expected passes. The
-[run record](docs/wpt-array-species.json) includes the revisions, runner
+[run record](docs/wpt-recorded-sites.json) includes the revisions, runner
 settings and 52 remaining misses among Kitesurf’s expected passes after retries.
 Each file counts once regardless of how many assertions it contains.
 
@@ -154,6 +172,16 @@ Each file counts once regardless of how many assertions it contains.
 | With three results replaced by their rerun | 11,276 | 1,439 | 108 | 38 | 1 | 9,643 |
 | [First attempt](docs/wpt-array-species.json) at `26b317a` | 11,273 | 1,434 | 116 | 38 | 1 | 9,639 |
 | With four results replaced by their rerun | 11,277 | 1,433 | 113 | 38 | 1 | 9,643 |
+| [First attempt](docs/wpt-recorded-sites.json) at `7e1b6d8` | 11,272 | 1,443 | 109 | 37 | 1 | 9,640 |
+| With five results replaced by their rerun | 11,276 | 1,441 | 107 | 37 | 1 | 9,643 |
+
+At `7e1b6d8`, four of five previously passing files recovered with two
+workers and an 87-second timeout after the first run with four workers
+and a 59-second limit. The remaining table-cell test uses an iframe
+property named `test`. The runner also installs its own `test` accessor
+in each frame. In a separate check, limiting the hook to the main frame
+let both Chromium and Goose access the table cell. The counts above
+retain the unmodified runner’s result.
 
 At `26b317a`, four files that passed in the previous run missed on
 the first attempt. Two WebAssembly SIMD files, a redirect cookie check
