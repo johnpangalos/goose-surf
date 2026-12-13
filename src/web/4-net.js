@@ -307,20 +307,16 @@ const checkEncoder = self => { if (!self || self[TE] !== self) throw new TypeErr
 class TextEncoder {
   constructor() { hide(this, TE, this); }
   get encoding() { checkEncoder(this); return 'utf-8'; }
-  encode(input = '') { checkEncoder(this); return unpack(utf8(usvOrThrow(input))); }
+  encode(input = '') {
+    checkEncoder(this);
+    return new Uint8Array($.encodedBuffer(usvOrThrow(input), ArrayBuffer.prototype));
+  }
   encodeInto(source, destination) {
     checkEncoder(this);
     need(2, arguments, "'encodeInto' on 'TextEncoder'");
-    if (!(destination instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
-    let read = 0, written = 0;
-    const room = destination.length;
-    for (const c of usvOrThrow(source)) {
-      const b = utf8(c);
-      if (written + b.length > room) break;
-      for (let i = 0; i < b.length; i++) destination[written++] = b.charCodeAt(i);
-      read += c.length;
-    }
-    return { read, written };
+    const counts = $.encodeInto(usvOrThrow(source), destination);
+    if (!counts) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+    return counts;
   }
 }
 tag(TextEncoder, 'TextEncoder');
@@ -340,7 +336,14 @@ const runDecoder = (d, bytes, stream) => {
   if (!d.ignore && !d.marked && out !== '' && /^(UTF-8|UTF-16.E)$/.test(d.name)) { d.marked = true; if (out.charCodeAt(0) === 0xfeff) out = out.slice(1); }
   return out;
 };
-const sourceBytes = v => { const b = bytesOf(v); if (b === null || v instanceof Blob) throw new TypeError("parameter 1 is not of type 'ArrayBuffer'."); return b; };
+const sourceBytes = v => {
+  if ($.typedInfo(v, 0) >= 0 || isBuffer(v)) return v;
+  if (isDataView(v)) {
+    const view = viewOf(v), size = viewLength(view);
+    return size < 0 ? '' : new Uint8Array(view[0], view[1], size);
+  }
+  throw new TypeError("parameter 1 is not of type 'ArrayBuffer'.");
+};
 const decoderOf = (self, C) => {
   const d = self && self[TD];
   if (!d || d.owner !== self || d.type !== C) throw new TypeError('Illegal invocation');

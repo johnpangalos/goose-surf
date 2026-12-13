@@ -87,10 +87,11 @@ fn gb_range(es: const Es&, value: i64, col: i64) -> i64 {
 // Each decoder owns a number with up to 3 pending bytes in the low 24
 // bits, the count in bits 24..25 and the ISO-2022-JP state above them.
 // Read the prefix at negative positions without copying the input chunk.
-struct TextInput { start: i64, len: i64, state: i64 }
+struct TextInput { start: i64, len: i64, state: i64, buffer: bool = false }
 fn charset_byte(es: const Es&, s: TextInput, i: i64) -> i64 {
     if i < 0 { return (s.state >> ((-i - 1) * 8)) & 255; }
     if i >= s.len { return -1; }
+    if s.buffer { return es.bytes[s.start + i] as i64; }
     return (es.units[s.start + i] & 255) as i64;
 }
 fn charset_wait(es: const Es&, s: TextInput, i: i64, mode: i64) -> i64 {
@@ -256,11 +257,14 @@ fn charset_decode(es: Es&, kind: i64, bytes: i64, fatal: bool, stream: bool, sta
         for c in str_units(es, bytes) { if c >= 128 { ascii = false; break; } }
         if ascii { return v_str(bytes); }
     }
-    if !charset_ready(es, kind) { return v_null(); }
     let input = es.strs[bytes];
     let s = TextInput { start: input.start, len: input.len, state: state };
-    var i = -((state >> 24) & 3);
-    var mode = state >> 26;
+    return charset_read(es, kind, s, fatal, stream);
+}
+fn charset_read(es: Es&, kind: i64, s: TextInput, fatal: bool, stream: bool) -> Val {
+    if !charset_ready(es, kind) { return v_null(); }
+    var i = -((s.state >> 24) & 3);
+    var mode = s.state >> 26;
     let at = es.units.len;
     if kind == ENC_REPLACE && s.len != 0 {
         es.units.push(0xFFFD);
@@ -427,18 +431,13 @@ fn charset_encode(es: Es&, name: Val, text: Val) -> Val {
         el_push(es, out, v_str(piece));
         return v_obj(out);
     }
-    let s = es.strs[text.r];
+    let len = es.strs[text.r].len;
     var mode = JP_ASCII;
-    var i = s.start;
-    while i < s.start + s.len {
-        var cp = es.units[i] as i64;
-        i += 1;
-        if cp >= 0xD800 && cp <= 0xDFFF {
-            if cp < 0xDC00 && i < s.start + s.len && (es.units[i] & 0xFC00) == 0xDC00 {
-                cp = 0x10000 + (cp - 0xD800) * 1024 + (es.units[i] as i64) - 0xDC00;
-                i += 1;
-            } else { cp = 0xFFFD; }
-        }
+    var i: i64 = 0;
+    while i < len {
+        let scalar, width = utf16_scalar(str_units(es, text.r), i);
+        i += width;
+        var cp = scalar;
         if cp == 0x2212 && (kind == ENC_JP || kind == ENC_ISO || kind == ENC_SJIS) { cp = 0xFF0D; }
         var code: i64 = -1;
         if kind == ENC_ISO {
@@ -474,4 +473,35 @@ fn charset_encode(es: Es&, name: Val, text: Val) -> Val {
         el_push(es, out, v_str(piece));
     }
     return v_obj(out);
+}
+
+// TextEncoder.encodeInto leaves the next scalar untouched when only
+// part of it would fit. Report UTF-16 input units and UTF-8 output bytes.
+fn utf8_into(u: const u16[:], out: u8[:]) -> i64, i64 {
+    var i: i64 = 0;
+    var pos: i64 = 0;
+    while i < u.len && pos < out.len {
+        if u[i] < 128 {
+            out[pos] = u[i] as! u8;
+            pos += 1;
+            i += 1;
+            continue;
+        }
+        let cp, width = utf16_scalar(u, i);
+        let n = if cp < 0x800 { 2 } else if cp < 0x10000 { 3 } else { 4 };
+        if pos + n > out.len { break; }
+        if n == 2 { out[pos] = (0xC0 | (cp >> 6)) as! u8; }
+        else {
+            if n == 3 { out[pos] = (0xE0 | (cp >> 12)) as! u8; }
+            else {
+                out[pos] = (0xF0 | (cp >> 18)) as! u8;
+                out[pos + 1] = (0x80 | ((cp >> 12) & 63)) as! u8;
+            }
+            out[pos + n - 2] = (0x80 | ((cp >> 6) & 63)) as! u8;
+        }
+        out[pos + n - 1] = (0x80 | (cp & 63)) as! u8;
+        i += width;
+        pos += n;
+    }
+    return i, pos;
 }

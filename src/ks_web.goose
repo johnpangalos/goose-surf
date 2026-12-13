@@ -2,6 +2,7 @@
 // one hidden object that only the prelude sees.
 import ks_dom;
 import ks_encoding;
+import es_typed;
 import ks_image;
 import ks_html;
 import ks_sel;
@@ -388,6 +389,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "unutf8", 1463);
     web_fn(es, o, "decodeText", 1594);
     web_fn(es, o, "encodeText", 1595);
+    web_fn(es, o, "encodeInto", 1597);
+    web_fn(es, o, "encodedBuffer", 1598);
     native_bytes_install(es, o);
     page_natives(es, o);
     install_web(es, es.global);
@@ -778,7 +781,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585 => { return; }, // asciiLower only reads the input
-        1462, 1463, 1474, 1531, 1594, 1595 => { return; }, // UTF-8 conversion, image decode, draw
+        1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
     }
     // The node accessors take an opaque node wrapper first.
@@ -1135,15 +1138,46 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
     if id == 1463 { let t = web_str(es, a0); return charset_decode(es, ENC_UTF8, t, false, false, 0), true; }
+    if id == 1597 || id == 1598 {
+        let dst = arg(es, ab, argc, 1);
+        if a0.k != VK_STR || dst.k != VK_OBJ { return v_null(), true; }
+        if id == 1598 {
+            let buffer = buffer_new(es, 0, dst.r);
+            let start = es.bytes.len;
+            units_to_utf8(es.bytes, str_units(es, a0.r));
+            es.objs[buffer].b = es.bytes.len - start;
+            return v_obj(buffer), true;
+        }
+        let v = es.objs[dst.r];
+        if v.cls != OC_HOST || v.a != TK_U8 { return v_null(), true; }
+        let n = typed_len(es, dst.r);
+        let start = if n > 0 { es.objs[v.b].a + v.c } else { 0 };
+        let read, written = utf8_into(str_units(es, a0.r), es.bytes[start..start + n]);
+        let result = plain_obj(es);
+        let r = atom(es, "read");
+        let w = atom(es, "written");
+        put_prop(es, result, r, v_int(read), PF_DEFAULT);
+        put_prop(es, result, w, v_int(written), PF_DEFAULT);
+        return v_obj(result), true;
+    }
     if id == 1595 { return charset_encode(es, a0, arg(es, ab, argc, 1)), true; }
     if id == 1594 {
         let bytes = arg(es, ab, argc, 1);
-        if a0.k != VK_STR || bytes.k != VK_STR { return v_null(), true; }
+        if a0.k != VK_STR { return v_null(), true; }
         let kind = charset_kind(es, a0.r);
         let fatal = arg(es, ab, argc, 2).r != 0;
         let stream = arg(es, ab, argc, 3).r != 0;
         let state = arg(es, ab, argc, 4).n as! i64;
-        return charset_decode(es, kind, bytes.r, fatal, stream, state), true;
+        if bytes.k == VK_STR { return charset_decode(es, kind, bytes.r, fatal, stream, state), true; }
+        if bytes.k != VK_OBJ { return v_null(), true; }
+        let v = es.objs[bytes.r];
+        var s = TextInput { start: 0, len: 0, state: state, buffer: true };
+        if v.cls == OC_BUFFER { s.start = v.a; s.len = v.b; }
+        else if v.cls == OC_HOST {
+            s.start = es.objs[v.b].a + v.c;
+            s.len = typed_len(es, bytes.r) * typed_size(v.a);
+        } else { return v_null(), true; }
+        return charset_read(es, kind, s, fatal, stream), true;
     }
     if id == 1446 { // feed(html, final, records, hasDefinitions, prepared, slots)
         let records = arg(es, ab, argc, 2);

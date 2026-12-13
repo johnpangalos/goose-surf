@@ -1415,19 +1415,21 @@ fn str_new(es: Es&, b: const u8[:]) -> i64 {
     utf8_to_units(es.units, b);
     return str_from_tail(es, start);
 }
-// Append UTF-8 of a string to out (lone surrogates become U+FFFD).
+// Read one Unicode scalar and report its width in UTF-16 code units.
+fn utf16_scalar(u: const u16[:], i: i64) -> i64, i64 {
+    let c = u[i] as i64;
+    if c < 0xD800 || c >= 0xE000 { return c, 1; }
+    if c < 0xDC00 && i + 1 < u.len && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000 {
+        return 0x10000 + ((c - 0xD800) << 10) + (u[i + 1] - 0xDC00), 2;
+    }
+    return 0xFFFD, 1;
+}
 fn units_to_utf8(out: u8[>..]&, u: const u16[:]) {
     var i = 0;
     while i < u.len {
-        var cp: i64 = u[i];
-        if cp >= 0xD800 && cp < 0xDC00 && i + 1 < u.len && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000 {
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (u[i + 1] - 0xDC00);
-            i += 1;
-        } else if cp >= 0xD800 && cp < 0xE000 {
-            cp = 0xFFFD;
-        }
+        let cp, n = utf16_scalar(u, i);
         push_utf8_cp(out, cp);
-        i += 1;
+        i += n;
     }
 }
 fn push_utf8_cp(out: u8[>..]&, cp: i64) {

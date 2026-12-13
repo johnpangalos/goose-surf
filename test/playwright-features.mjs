@@ -1025,6 +1025,25 @@ T.decoderLifetime = async ({page}) => {
     ['windows-1252','€£é'], ['utf-16le','🪿'],
   ], 'TypeError', 'A']);
 };
+T.textBuffers = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const e = new TextEncoder(), d = new TextDecoder();
+    const out = new Uint8Array(12).fill(37);
+    const s = 'ß🪿A\ud800';
+    const a = e.encodeInto(s, out.subarray(1,6));
+    const first = Array.from(out);
+    const b = e.encodeInto(s, out.subarray(1,11));
+    const decoded = d.decode(new DataView(out.buffer,1,10));
+    const detached = [new Uint8Array(10000).fill(0x41), new DataView(new Uint8Array([0x42]).buffer)].map(view =>
+      d.decode(view, {get stream() { view.buffer.transfer(); return false; }}));
+    const tail = e.encodeInto('abc', new Uint8Array(out.buffer,10,2));
+    return [a, first, b, decoded, d.decode(e.encode(s)), detached, tail, out[0], out[11]];
+  });
+  assert.deepEqual(values, [
+    {read:1,written:2}, [37,195,159,...Array(9).fill(37)],
+    {read:5,written:10}, 'ß🪿A�', 'ß🪿A�', ['', ''], {read:2,written:2}, 37, 98,
+  ]);
+};
 T.documentEncoding = async ({page}) => {
   await page.goto(base + '/legacy');
   assert.deepEqual(await page.evaluate(() => [document.characterSet, document.title,
