@@ -908,8 +908,6 @@ fn bl_ready(es: Es&, n: i64) -> bool {
 }
 // The names (as filter bits, up to five) a complex selector needs on elements above its subject.
 fn sel_needs(es: Es&, c: i64) -> i64 {
-    let hit = es.sel_req.get(c);
-    if hit { return hit; }
     var packed: i64 = 0;
     var cnt: i64 = 0;
     var up = false;     // is the compound at i an ancestor of the subject
@@ -937,12 +935,17 @@ fn sel_needs(es: Es&, c: i64) -> i64 {
     }
     packed = packed | (cnt << 50);
     if cnt == 0 { packed = 1 << 60; }
-    es.sel_req.insert(c, packed);
     return packed;
 }
 // Might the selector match, for what is above its subject?
-fn bl_may(es: Es&, c: i64) -> bool {
-    let need = sel_needs(es, c);
+fn bl_may(es: Es&, rule: i64) -> bool {
+    // The filter belongs to the compiled selector, whose lifetime is
+    // the same as the rule. Zero means this rule has never needed it.
+    var need = es.rules[rule].need;
+    if need == 0 {
+        need = sel_needs(es, es.rules[rule].sel);
+        es.rules[rule].need = need;
+    }
     let cnt = (need >> 50) & 7;
     if cnt == 0 { return true; }
     let lv = es.bl_nodes.len;

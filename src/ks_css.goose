@@ -2948,7 +2948,6 @@ fn discard_author_sheets(es: Es&) {
     es.sel.resize(es.ua_selectors);
     es.sel_cache.clear();
     es.sel_names.clear();
-    es.sel_req.clear();
     // Declarations share storage with inline styles. The next collection
     // will keep spans still used by either kind of owner.
     es.inline_next = 0;
@@ -4050,7 +4049,7 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
                 if is_host_rule != sel_hosts(es, r.sel, 0) { continue; }
             }
         }
-        if filtered && ar.root < 0 && !bl_may(es, r.sel) { continue; }
+        if filtered && ar.root < 0 && !bl_may(es, ar.rule) { continue; }
         if sel_complex(es, n, r.sel, 0, root) {
             if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
             var layer = if r.layer < 0 { 4000 } else { css_layer_at(es, r.layer) };
@@ -4766,6 +4765,11 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or
 // -1; and the style that has it.
 fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
+    // Pass zero appends all custom properties, then pass four appends
+    // ordinary declarations on top. Once we reach that boundary a query
+    // for ordinary names can move straight to the parent style.
+    var custom = false;
+    for x in names { if x >= 0 && str_starts_ascii(es, x, "--") { custom = true; break; } }
     var st = st0;
     while st >= 0 {
         let parent = ss[st].parent;
@@ -4774,6 +4778,7 @@ fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, 
         var v = ss[st].vars;
         if plain && st == st0 && ss[st].plain_vars != -2 { v = ss[st].plain_vars; }
         while v >= 0 && v != stop {
+            if !custom && vs[v].name >= 0 && str_starts_ascii(es, vs[v].name, "--") { break; }
             for x in names {
                 if vs[v].name != x { continue; }
                 let w = css_var_back(es, vs, v, stop, names);

@@ -114,6 +114,10 @@ export class Engine {
   #send(message) {
     if (this.#after || message.t === 'commit' && this.#used) { (this.#after ??= []).push(message); this.#turn(); return; }
     this.#used = true;
+    // When responses are queued behind an earlier turn, let the page
+    // service a bounded group before sampling timers and rendering.
+    if (this.#owed && message.t === 'fetched' && message.id > 0 &&
+        (message.r.status !== undefined || message.r.error !== undefined)) message.burst = true;
     this.#owed++;
     clearTimeout(this.#timer);
     this.#write(message);

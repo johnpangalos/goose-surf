@@ -157,6 +157,15 @@ fn gc_range(es: Es&, start: i64, end: i64, discard: bool) {
         else { es.gc_drop[b] = es.gc_drop[b] & ~mask; }
     }
 }
+fn gc_union(es: Es&, lo: i64, hi: i64, start: i64, end: i64, discard: bool) -> i64, i64 {
+    if start >= hi || end <= lo {
+        gc_range(es, start, end, discard);
+        return start, end;
+    }
+    if start < lo { gc_range(es, start, lo, discard); }
+    if end > hi { gc_range(es, hi, end, discard); }
+    return min(lo, start), max(hi, end);
+}
 fn gc_keep_text(es: Es&, id: i64) {
     if id >= 0 && id < es.gc_strings.len { es.gc_strings[id] = false; }
 }
@@ -265,6 +274,10 @@ fn gc_text(es: Es&) {
     }
     es.gc_drop.clear();
     es.gc_drop.resize((es.units.len + 63) / 64, 0);
+    // Concatenation can leave a series of overlapping prefixes. The
+    // bit for each code unit only has to change once per pass.
+    var lo: i64 = 0;
+    var hi: i64 = 0;
     for id in es.gc_candidates {
         if es.gc_strings[id] {
             let s = es.strs[id];
@@ -274,7 +287,7 @@ fn gc_text(es: Es&) {
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }
             }
             if s.atom == id { gc_unlink_atom(es, id); }
-            gc_range(es, s.start, s.start + s.len, true);
+            lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, true);
             es.strs[id] = Str { start: 0, len: 0 };
             es.gc_text_free.push(id);
         }
@@ -290,7 +303,15 @@ fn gc_text(es: Es&) {
         for id in es.strs.len {
             let s = es.strs[id];
             if s.len < 512 { continue; }
-            let slot = (str_hash(es, id) & 8191) as! i64;
+            // The input can contain thousands of overlapping slices of a
+            // large document. Bound the work to index each candidate. The
+            // content comparison below is authoritative, even on collision.
+            let lo = s.start;
+            let hi = lo + s.len;
+            let middle = lo + s.len / 2;
+            let key = str_hash_units(es.units[lo..lo+8]) ^ (str_hash_units(es.units[middle..middle+8]) << 1) ^
+                (str_hash_units(es.units[hi-8..hi]) << 2) ^ ((s.len as u64) * 2654435761);
+            let slot = (key & 8191) as! i64;
             let prev = es.gc_index[slot];
             if prev >= 0 {
                 let t = es.strs[prev];
@@ -311,9 +332,11 @@ fn gc_text(es: Es&) {
         gc_range(es, r.lo0, r.lo, true);
         gc_range(es, r.hi, r.hi0, true);
     }
+    lo = 0;
+    hi = 0;
     for id in es.strs.len {
         let s = es.strs[id];
-        if s.len > 0 { gc_range(es, s.start, s.start + s.len, false); }
+        if s.len > 0 { lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, false); }
     }
     var n: i64 = 0;
     es.gc_index.resize(es.gc_drop.len, 0);

@@ -217,10 +217,10 @@ fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     out(es, "}"); reply_close(es);
 }
 
-recursive fn handle(es: Es&, line: const u8[:]) {
+recursive fn handle(es: Es&, line: const u8[:]) -> bool {
     let msg = parse_line(es, line);
     let t = param_str(es, msg, "t");
-    if t < 0 { return; }
+    if t < 0 { return false; }
     // the document it is for
     let slot = param_num(es, msg, "place", 0.0) as! i64;
     let realm = slot_realm(es, slot);
@@ -228,39 +228,41 @@ recursive fn handle(es: Es&, line: const u8[:]) {
         // A script can remove the frame before its host has sent the
         // initial document. Account for that command in the commit queue.
         if str_eq_ascii(es, t, "enter") { out(es, "{\"committed\":false}\n"); }
-        return;
+        return false;
     }
     es.realm = realm;
     es.world = es.realm * 2;
     if !es.realms[es.realm].gone {
         show_realm(es, es.realm);
         hook0(es, "wake");
-    } else if !str_eq_ascii(es, t, "enter") { return; }
+    } else if !str_eq_ascii(es, t, "enter") { return false; }
     if str_eq_ascii(es, t, "cdp") {
         let m = param_str(es, msg, "method");
         let id = param_num(es, msg, "id", 0.0) as! i64;
-        if m < 0 { return; }
-        if str_eq_ascii(es, m, "Runtime.getHeapUsage") { heap_report(es, id, false, false); return; }
+        if m < 0 { return false; }
+        if str_eq_ascii(es, m, "Runtime.getHeapUsage") { heap_report(es, id, false, false); return false; }
         if str_eq_ascii(es, m, "Kitesurf.getMemoryStats") {
             heap_report(es, id, true, param_true(es, param(es, msg, "params"), "resetPeak"));
-            return;
+            return false;
         }
         let stats = str_eq_ascii(es, m, "Kitesurf.boaForceCollect");
         if stats || str_eq_ascii(es, m, "HeapProfiler.collectGarbage") {
             // Nothing from the parsed message may be read past this point.
             let before = heap_used(es);
-            if !gc_collect(es) { reply_error(es, id, "Cannot collect while running script"); return; }
-            if !stats { reply_empty(es, id); return; }
+            if !gc_collect(es) { reply_error(es, id, "Cannot collect while running script"); return false; }
+            if !stats { reply_empty(es, id); return false; }
             let after = heap_used(es);
             reply_open(es, id);
             out(es, "{\"beforeBytes\":"); out_int(es, before);
             out(es, ",\"afterBytes\":"); out_int(es, after);
             out(es, "}"); reply_close(es);
-            return;
+            return false;
         }
         cdp_call(es, id, m, param(es, msg, "params"));
     } else if str_eq_ascii(es, t, "fetched") {
+        let burst = param_true(es, msg, "burst");
         hook2(es, "fetched", param(es, msg, "id"), param(es, msg, "r"));
+        return burst;
     } else if str_eq_ascii(es, t, "commit") {
         commit(es, msg, false);
     } else if str_eq_ascii(es, t, "enter") {
@@ -268,6 +270,7 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     } else if str_eq_ascii(es, t, "leave") {
         realm_end(es, es.realm);
     }
+    return false;
 }
 
 // A build-time run records one bit per allocation during web.js setup.
@@ -395,10 +398,22 @@ fn main() {
     es.start_ticks = ks_clock_ticks();
     es.random_state = random_seed() | 1;
     es.hosted = true;
+    var batch: i64 = 0;
     loop {
         clock_tick(es);
-        handle(es, line[..]);
-        settle(es);
+        let queued = handle(es, line[..]);
+        if queued && batch < 7 {
+            // Complete each task's microtasks separately. A zero-delay
+            // tick lets the host end a short burst without another reply.
+            run_microtasks(es);
+            report_rejections(es);
+            batch += 1;
+            out(es, "{\"idle\":0}\n");
+            out_flush(es);
+        } else {
+            batch = 0;
+            settle(es);
+        }
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);
         if es.gl_release.len > 0 { graphics_release(es); }

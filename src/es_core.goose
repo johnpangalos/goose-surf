@@ -442,7 +442,7 @@ struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
 struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false }
-struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1 }
+struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, need: i64 = 0 }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
 // A custom property registered by @property or by script (syntax and initial
@@ -886,7 +886,6 @@ root struct Es {
     has_struct: bool = false,      // where elements are among their siblings
     sx_style_attr: bool = false,   // the style attribute
     sx_nth_of: bool = false,       // siblings' other traits
-    sel_req: dictionary<i64, i64> = dictionary<i64, i64> {},  // names a selector needs above its subject
     focus: i64 = -1,
     focus_seen: bool = false, // is it :focus-visible?
     hover: i64 = -1,
