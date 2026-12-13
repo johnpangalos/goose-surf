@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,272 of 12,862 files passed, including 9,640 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,288 of 12,862 files passed, including 9,644 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -144,10 +144,10 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `7e1b6d8`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
-on the first attempt, including 99.4% of the expected passes. The
-[run record](docs/wpt-recorded-sites.json) includes the revisions, runner
-settings and 52 remaining misses among Kitesurf’s expected passes after retries.
+At `aa9fdbe`, Goose passed 87.8% of Kitesurf’s 12,862 selected files
+on the first attempt, including 99.5% of the expected passes. The
+[run record](docs/wpt-position-glyphs.json) includes the revisions, runner
+settings and 48 remaining misses among Kitesurf’s expected passes after retries.
 Each file counts once regardless of how many assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
@@ -174,6 +174,14 @@ Each file counts once regardless of how many assertions it contains.
 | With four results replaced by their rerun | 11,277 | 1,433 | 113 | 38 | 1 | 9,643 |
 | [First attempt](docs/wpt-recorded-sites.json) at `7e1b6d8` | 11,272 | 1,443 | 109 | 37 | 1 | 9,640 |
 | With five results replaced by their rerun | 11,276 | 1,441 | 107 | 37 | 1 | 9,643 |
+| [First attempt](docs/wpt-position-glyphs.json) at `aa9fdbe` | 11,288 | 1,412 | 126 | 35 | 1 | 9,644 |
+| With ten results replaced by their rerun | 11,292 | 1,412 | 122 | 35 | 1 | 9,647 |
+
+At `aa9fdbe`, four of ten previously passing files recovered with two
+workers and an 87-second limit. The remaining six cover cross-realm
+stream results, a cross-realm TreeWalker filter, legacy constructor
+properties, timer nesting, SIMD and lazy iframe loading. The first run
+used four workers and 59 seconds per file.
 
 At `7e1b6d8`, four of five previously passing files recovered with two
 workers and an 87-second timeout after the first run with four workers
