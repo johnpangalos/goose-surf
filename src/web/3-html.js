@@ -340,7 +340,7 @@ class Document extends Node {
   get all() { return cached(this, 'all', () => collection(() => $.query(this, '*', true))); }
   getElementsByName(n) { n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
   get currentScript() { return docInfo(this) ? null : K.currentScript || null; }
-  get defaultView() { return docInfo(this) ? null : G; }
+  get defaultView() { return K.left || docInfo(this) ? null : G; }
   get hidden() { return !!docInfo(this) || !!K.hidden; }
   get visibilityState() { return this.hidden ? 'hidden' : 'visible'; }
   get fullscreenEnabled() { return false; }

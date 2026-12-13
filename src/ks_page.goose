@@ -351,7 +351,9 @@ fn handle_index(es: const Es&, s: i64) -> i64 {
     let n = units_to_num(es.units[st.start..st.start + st.len]);
     if n != n || n < 0.0 || n > 1.0e15 { return -1; }
     let i = (n as! i64) & 16777215;
-    if i >= es.handles.len || es.handle_group[i] == -2 || es.realms[es.handle_worlds[i] >> 1].ctx != (n as! i64) >> 24 { return -1; }
+    if i >= es.handles.len || es.handle_group[i] == -2 { return -1; }
+    let r = es.handle_worlds[i] >> 1;
+    if es.realms[r].gone || es.realms[r].ctx != (n as! i64) >> 24 { return -1; }
     return i;
 }
 // Does the call name a context of another document?
@@ -713,9 +715,7 @@ recursive fn node_param(es: Es&, p: Val) -> i64 {
     if ok { return node_of(es, v); }
     var n = param_num(es, p, "backendNodeId", 0.0);
     if n == 0.0 { n = param_num(es, p, "nodeId", 0.0); }
-    let i = (n as! i64) - 1;
-    if i >= 0 && i < es.nodes.len && es.nodes[i].kind > 0 { return i; }
-    return -1;
+    return backend_node(es, n as! i64);
 }
 // A callArgument from Runtime.callFunctionOn.
 recursive fn call_arg(es: Es&, a: Val) -> Val, bool {
@@ -859,8 +859,8 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
             if list.k == VK_OBJ {
                 let item = el_get(es, list.r, i);
                 if item.k == VK_NUM {
-                    let n = (item.n as! i64) - 1;
-                    if n >= 0 && n < es.nodes.len && es.nodes[n].exposed { picks[i] = v_node(es, n); }
+                    let n = backend_node(es, item.n as! i64);
+                    if n >= 0 { picks[i] = v_node(es, n); }
                 }
             }
             keys[i] = key;

@@ -309,6 +309,13 @@ fn install_web(es: Es&, global: i64) {
     put_prop(es, global, atom(es, "__ks"), v_obj(o), PF_HIDDEN);
 }
 fn web_init(es: Es&) {
+    // Capture the built-in methods before the prelude adds closures or a
+    // page edits its own prototypes. These are permanent language roots.
+    for i in 7 {
+        let o = plain_obj(es);
+        copy_props(es, P_ITERATOR + i, o);
+        es.builtin_iter[i] = o;
+    }
     let o = plain_obj(es);
     es.web_methods = o;
     web_fn(es, o, "proto", 1400);
@@ -537,15 +544,38 @@ fn place_new(es: Es&, embedded: bool) -> i64 {
     es.realms[r] = Realm { embedded: embedded, global: g, slot: slot, parent: parent, gone: true, ctx: 0 };
     return slot;
 }
-// A new empty document in a place, replacing what is there but keeping its
-// global object. Returns the realm.
+// Move the old global's bindings as a unit. The frame element and any
+// saved WindowProxy still see the same object. Code from the previous
+// document keeps resolving unqualified names in its own environment.
+// The outer window alone must not retain every previous environment.
+fn detach_bindings(es: Es&, r: i64) {
+    if es.realms[r].window_proxy >= 0 || es.realms[r].doc < 0 { return; }
+    let g = es.realms[r].global;
+    let saved = plain_obj(es);
+    es.objs[saved] = es.objs[g];
+    wipe_object(es, g);
+    if es.objs[saved].indexed {
+        var p = es.objs[saved].first;
+        while p >= 0 {
+            es.pmap.insert(pkey(saved, es.props[p].key), p);
+            p = es.props[p].next;
+        }
+    }
+    es.realms[r].global = saved;
+    es.realms[r].window_proxy = g;
+}
+// A new empty document in a place, keeping its outer window.
 recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let was = slot_realm(es, slot);
     let r = if es.realms[was].doc < 0 { was } else { allocate_realm(es) };
-    let g = es.realms[was].global;
+    let g = realm_this(es, was * 2);
     let parent = es.realms[was].parent;
     let embedded = es.realms[was].embedded;
     realm_end(es, was);
+    if r != was {
+        detach_bindings(es, was);
+        es.realms[was].retired = true;
+    }
     wipe_object(es, g);
     es.place_realm.insert(slot, r);
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
@@ -567,6 +597,12 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
         // references to earlier objects from its own allocations.
         es.seed_tried = true;
         es.gc_free = -1;
+    }
+    for i in 7 {
+        let parent_proto = if i == 0 { P_OBJECT } else { es.realms[r].iter_protos[0] };
+        let o = obj_new(es, parent_proto, OC_PLAIN);
+        copy_props(es, es.builtin_iter[i], o);
+        es.realms[r].iter_protos[i] = o;
     }
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);
@@ -634,13 +670,13 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
         let r = slot_realm(es, slot);
         if r < 0 { return v_undef(), true; }
         realm_end(es, r);
-        // A remote navigation still needs the window. Only removal
-        // retires the slot, including its initial empty document.
+        // Keep a slot for a remote window until it navigates back or
+        // is removed. Preserve its previous local bindings before wiping.
         if a1.k == VK_BOOL && a1.r != 0 {
             for i in es.realms.len {
                 if es.realms[i].slot == slot { es.realms[i].retired = true; }
             }
-        }
+        } else { detach_bindings(es, r); }
         return v_undef(), true;
     }
     return v_undef(), true;
@@ -1009,9 +1045,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1590 {
-        if a0.k == VK_NUM && a0.n >= 1.0 && a0.n <= es.nodes.len as f64 {
-            let n = (a0.n as! i64) - 1;
-            if es.nodes[n].exposed && node_realm(es, n) == realm_now(es) && (es.nodes[n].kind == NK_ELEMENT || truthy(es, arg(es, ab, argc, 1))) {
+        if a0.k == VK_NUM && a0.n >= 1.0 && a0.n < es.next_backend as f64 {
+            let n = backend_node(es, a0.n as! i64);
+            if n >= 0 && node_realm(es, n) == realm_now(es) && (es.nodes[n].kind == NK_ELEMENT || truthy(es, arg(es, ab, argc, 1))) {
                 return v_node(es, n), true;
             }
         }

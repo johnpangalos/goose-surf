@@ -83,6 +83,8 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         if es.gc_live[id] { es.gc_index[id] = n; n += 1; }
     }
     es.seed_hooks = seed_id(es, realm.hooks);
+    for i in 7 { es.seed_iter[i] = seed_id(es, realm.iter_protos[i]); }
+    for i in 4 { es.seed_w_hooks[i] = seed_id(es, realm.w_hooks[i]); }
     for i in env..es.envs.len {
         if es.gc_env[i] < 0 { continue; }
         var e = es.envs[i];
@@ -233,6 +235,8 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         proto_cache_gen += 1;
     }
     es.realms[r].hooks = seed_resolve(es, es.seed_hooks);
+    for i in 7 { es.realms[r].iter_protos[i] = seed_resolve(es, es.seed_iter[i]); }
+    for i in 4 { es.realms[r].w_hooks[i] = seed_resolve(es, es.seed_w_hooks[i]); }
     // These records were traced when the image was built. The new
     // window still owns them all, so exclude the initial copy from
     // allocation pressure. realm_end accounts for retired frames.

@@ -61,7 +61,7 @@ fn w_trap_text(k: i64) -> const u8[:] {
 // The trap as es.exc.
 recursive fn w_trap(es: Es&, k: i64) {
     if k == WT_STACK { throw_range(es, "Maximum call stack size exceeded"); return; }
-    let f = es.w_hooks[0];
+    let f = v_obj(es.realms[realm_now(es)].w_hooks[0]);
     let m = v_str(str_new(es, w_trap_text(k)));
     let e, ok = call1(es, f, v_undef(), m);
     if ok { es.exc = e; }
@@ -217,7 +217,7 @@ recursive fn w_fn_js(es: Es&, f: i64) -> Val, bool {
     if es.w_fns[f].js >= 0 { return v_obj(es.w_fns[f].js), true; }
     let np = es.w_types[es.w_fns[f].ty].np;
     let idx = es.w_fns[f].idx;
-    let v, ok = call3(es, es.w_hooks[1], v_undef(), v_int(f), v_int(idx), v_int(np));
+    let v, ok = call3(es, v_obj(es.realms[realm_now(es)].w_hooks[1]), v_undef(), v_int(f), v_int(idx), v_int(np));
     if !ok { return v, false; }
     es.w_fns[f].js = v.r;
     es.w_fn_of.insert(v.r, f);
@@ -307,7 +307,7 @@ fn w_exn_of_js(es: Es&, v: Val) -> i64 {
 // What scripts see of an exception.
 recursive fn w_exn_js(es: Es&, x: i64) -> Val, bool {
     if es.w_exns[x].has { return es.w_exns[x].js, true; }
-    let v, ok = call1(es, es.w_hooks[2], v_undef(), v_int(x));
+    let v, ok = call1(es, v_obj(es.realms[realm_now(es)].w_hooks[2]), v_undef(), v_int(x));
     if !ok { return v, false; }
     es.w_exns[x].js = v;
     es.w_exns[x].has = true;
@@ -360,7 +360,7 @@ recursive fn w_host(es: Es&, fid: i64) -> bool {
         return true;
     }
     // several results come as an iterable
-    let l, ok3 = call2(es, es.w_hooks[3], v_undef(), r, v_int(t.nr));
+    let l, ok3 = call2(es, v_obj(es.realms[realm_now(es)].w_hooks[3]), v_undef(), r, v_int(t.nr));
     if !ok3 { return false; }
     push(es, l);
     slot = at;
@@ -2034,11 +2034,7 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
             return w_to_js(es, es.w_pool[t.start + k], es.w_od[at]);
         },
         1564 => { // wasmHooks(trap, function, exception, list): functions to make what scripts see
-            es.w_hooks.clear();
-            es.w_hooks.push(a0);
-            es.w_hooks.push(a1);
-            es.w_hooks.push(a2);
-            es.w_hooks.push(a3);
+            es.realms[realm_now(es)].w_hooks = [a0.r as i64, a1.r as i64, a2.r as i64, a3.r as i64];
             return v_undef(), true;
         },
         _ => {},

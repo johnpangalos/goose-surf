@@ -1989,7 +1989,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         337, 338, 339 => {
             let ob, ok = to_object(es, o);
             if !ok { return v_undef(), false; }
-            let it = obj_new(es, P_ARRAY_ITER, OC_ITER);
+            let it = obj_new(es, iter_proto(es, realm_now(es), P_ARRAY_ITER), OC_ITER);
             es.objs[it].a = ITK_ARRAY_VALUES;
             if id == 337 { es.objs[it].a = ITK_ARRAY_KEYS; }
             if id == 339 { es.objs[it].a = ITK_ARRAY_ENTRIES; }

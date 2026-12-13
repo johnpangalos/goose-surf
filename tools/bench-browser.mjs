@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|lifetime|churn|resources|frames|http|scene]
+// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'lifetime', 'churn', 'resources', 'frames', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -430,6 +430,82 @@ async function heapSampler(context, page) {
   };
 }
 
+// Four documents keep their handlers and state. Four others repeatedly
+// navigate in place. Check every load and sample the composited pixels.
+async function measureLiveFrames({kind, context, pid}) {
+  assert(pid, 'Frame measurements require a browser PID');
+  const batches = Number(env.BATCHES ?? 6);
+  assert(Number.isSafeInteger(batches) && batches > 0);
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    const match = /^\/frame\?(\d+)$/.exec(request.url);
+    if (!match) {
+      response.end('<!doctype html><style>body{margin:0}iframe{position:absolute;top:0;width:96px;height:40px;border:0}</style><body></body>');
+      return;
+    }
+    const id = Number(match[1]);
+    response.end(`<!doctype html><style>
+      body{margin:0}.bar${id}{width:${20+id%50}px;height:12px;background:rgb(17,${id%211},119)}
+      </style><div class="bar${id}"></div><output></output>
+      <script>
+        let count = 0;
+        document.addEventListener('tick', () => {
+          document.querySelector('output').textContent = '${id}#' + ++count;
+        });
+      </script>`);
+  });
+  const page = await context.newPage(), data = [];
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    await page.setViewportSize({width:800,height:64});
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    const heap = await heapSampler(context, page);
+    for (let batch=0;batch<=batches;batch++) {
+      const start = performance.now();
+      const names = await page.evaluate(async batch => {
+        await Promise.all(Array.from({length:batch ? 4 : 8},(_,j) => new Promise(resolve => {
+          const i = batch ? j+4 : j;
+          const frame = batch ? document.body.children[i] : document.createElement('iframe');
+          frame.onload = () => resolve(true);
+          frame.src = '/frame?' + (batch*4+i);
+          if (!batch) {
+            frame.style.left = i*100 + 'px';
+            document.body.append(frame);
+          }
+        })));
+        return Array.from(document.body.children, frame => {
+          const doc = frame.contentDocument;
+          doc.dispatchEvent(new Event('tick'));
+          return [doc.querySelector('output').textContent,doc.querySelector('div').offsetWidth];
+        });
+      },batch);
+      const ms = performance.now()-start;
+      for (let i=0;i<8;i++) {
+        const id = i<4 ? i : batch*4+i;
+        assert.deepEqual(names[i],[id+'#'+(i<4 ? batch+1 : 1),20+id%50]);
+      }
+      if (batch%50 === 0 || batch === batches) {
+        const rgb = colors(await page.screenshot(),800,64);
+        for (let i=0;i<8;i++) {
+          const id = i<4 ? i : batch*4+i;
+          const p = (800*5+i*100+20+id%50)*3;
+          assert.deepEqual([...rgb.subarray(p-3,p+3)], [17,id%211,119,255,255,255]);
+        }
+      }
+      const sample = {replaced:batch*4,ms,pss:treeKiB(pid),host:processKiB('/proc/' + pid)};
+      assert(sample.pss > 0);
+      if (heap) sample.heap = await heap.read();
+      data.push(sample);
+    }
+    if (heap) await heap.close();
+    console.log(JSON.stringify({kind,workload:'live',unit:'KiB',data}));
+  } finally {
+    server.close();
+    await page.close();
+  }
+}
+
 async function measureFrames({kind, context, pid}) {
   assert(pid, 'Frame measurements require a browser PID');
   const batches = Number(env.BATCHES ?? 6);
@@ -755,6 +831,8 @@ try {
   for (const kind of kinds) lanes.push(await launch(kind));
   if (workload === 'http') {
     for (const lane of lanes) await measureHTTP(lane);
+  } else if (workload === 'live') {
+    for (const lane of lanes) await measureLiveFrames(lane);
   } else if (workload === 'frames') {
     for (const lane of lanes) await measureFrames(lane);
   } else if (workload === 'churn' || workload === 'resources') {

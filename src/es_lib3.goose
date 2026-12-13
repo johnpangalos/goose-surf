@@ -218,7 +218,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if id >= 827 { cls = OC_SET; proto = P_SET_ITER; }
             let t, ok = this_coll(es, this, cls, "iterator");
             if !ok { return v_undef(), false; }
-            let it = obj_new(es, proto, OC_ITER);
+            let it = obj_new(es, iter_proto(es, realm_now(es), proto), OC_ITER);
             var kind = ITK_MAP_ENTRIES;
             if id == 808 { kind = ITK_MAP_KEYS; }
             if id == 809 { kind = ITK_MAP_VALUES; }

@@ -68,9 +68,23 @@ fn dom_init(es: Es&) {
     es.doc = node_new(es, NK_DOCUMENT, atom(es, "#document"));
 }
 
+// An inspector may retain a numeric ID without a JS handle. Release it
+// with its document, keeping stale IDs distinct when DOM slots are reused.
 fn backend_id(es: Es&, n: i64) -> i64 {
-    if n >= 0 { es.nodes[n].exposed = true; }
-    return n + 1;
+    if n < 0 { return 0; }
+    let prev = es.nodes[n].backend as i64;
+    if prev > 0 { return prev; }
+    let id = es.next_backend;
+    if id > 0xFFFFFFFF { return 0; }
+    es.next_backend += 1;
+    es.nodes[n].backend = id as! u32;
+    es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: realm_now(es) as i32 });
+    return id;
+}
+fn backend_node(es: const Es&, id: i64) -> i64 {
+    let entry = es.backend_nodes.get(id);
+    if entry { if !es.realms[entry.realm].gone { return entry.node; } }
+    return -1;
 }
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
     var trace: i32 = -1;

@@ -224,8 +224,16 @@ The collector follows typed views, standalone Wasm memories and their
 buffers. At idle it compacts live ranges in 256-byte blocks. It follows DOM
 links from documents and reachable wrappers, so a detached child keeps its
 siblings and parent alive. It reuses unreachable element, text and attribute
-records outside active layout and animation state. Exposing a numeric DOM
-ID to CDP keeps that node and its relatives reachable for the page lifetime.
+records outside active layout and animation state. Numeric CDP node IDs
+keep their nodes alive until that document goes away. A new node using
+the same storage receives a fresh ID.
+
+When a same-origin frame navigates, its window identity stays stable.
+An old callback can still read the old document and global variables.
+Its `window.document` points to the current document. Replaced documents
+and nested frames can be collected once their last references disappear.
+The [frame tests](../test/playwright-features.mjs) exercise this distinction,
+including inspection through the accessibility domain.
 The collector also recovers pixels from discarded canvases,
 copies and transferred bitmaps after the last owner disappears.
 
@@ -302,8 +310,12 @@ python3 tools/bench-js.py /path/to/previous/es out/es --runs 7
 The benchmark checks each result against Node and reports median process
 CPU milliseconds including startup. It rotates the executable order.
 
-The compiler stores bytecode in 32-bit words. In the page process, the
-trusted prelude binds its original createElement, appendChild, append and
+The compiler stores instructions and small operands in 16-bit words.
+Each block of 256 words can refer to a separate table of signed 32-bit
+operands for negative or large values. The parser uses 32-byte syntax
+nodes with a separate table for floating-point literals.
+
+In the page process, the trusted prelude binds its original createElement, appendChild, append and
 textContent setter functions to compiled Goose routines. They check the
 receiver, arguments and DOM state before making a change. Calls requiring
 coercion or observable hooks run the original JavaScript.

@@ -3821,8 +3821,84 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
+T.frameDocumentLifetime = async ({page,context}) => {
+  await page.goto(base + '/');
+  const c = await context.newCDPSession(page);
+  const {targetInfo:{targetId}} = await c.send('Target.getTargetInfo');
+  const collect = async () => {
+    if (real) return;
+    await c.send('Kitesurf.boaForceCollect',{targetId});
+    return (await c.send('Kitesurf.getMemoryStats',{targetId})).liveRealms;
+  };
+  await page.evaluate(() => {
+    window.iter = Iterator.prototype.constructor;
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    window.loadChild = i => new Promise(resolve => {
+      frame.onload = () => { frame.onload = null; resolve(true); };
+      frame.srcdoc = `<title>child${i}</title><body><button>page${i}</button>
+        <iframe srcdoc="<p>nested</p>"></iframe>
+        <script>
+          var value = ${i};
+          let local = ${i};
+          window.read = function() { return [value,local,document.title,window.document.title,this===window]; };
+          window.brands = [[][Symbol.iterator](), new Set().keys(), new Map().values(),
+            'abc'[Symbol.iterator](), (function*(){})()].every(it => it instanceof Iterator);
+          Iterator.prototype.stamp = value;
+        </script>`;
+    });
+  });
+  let first;
+  for (let i=0;i<5;i++) {
+    await page.evaluate(i => loadChild(i),i);
+    const {frameTree} = await c.send('Page.getFrameTree');
+    const frameId = frameTree.childFrames[0].frame.id;
+    const {nodes} = await c.send('Accessibility.getFullAXTree',{frameId});
+    const button = nodes.find(n => n.role.value === 'button');
+    assert.equal(button.name.value, 'page'+i);
+    if (!i) {
+      first = button.backendDOMNodeId;
+      await page.evaluate(() => {
+        const f = document.querySelector('iframe');
+        window.saved = [f.contentWindow,f.contentDocument,f.contentWindow.read];
+      });
+    } else assert.notEqual(button.backendDOMNodeId,first);
+    await collect();
+    assert.deepEqual(await page.evaluate(() => {
+      const [w,d,read] = saved;
+      return [w===document.querySelector('iframe').contentWindow,d.defaultView===null,read(),w.read(),
+        Iterator.prototype.constructor===iter,w.Iterator!==Iterator,w.brands,Iterator.prototype.stamp===undefined];
+    }), [true,i>0,[0,0,'child0','child'+i,true],[i,i,'child'+i,'child'+i,true],true,true,true,true]);
+  }
+  await page.evaluate(() => { delete window.saved; delete window.loadChild; });
+  if (!real) assert.equal(await collect(),3);
+  await page.evaluate(() => { document.querySelector('iframe').remove(); });
+  if (!real) assert.equal(await collect(),1);
+  await c.detach();
+};
 T.frameConstructors = async ({page}) => {
   await page.goto(base + '/');
+  // The first and subsequent children use different startup paths. A
+  // native trap must use the constructor in the module's own realm.
+  assert.deepEqual(await page.evaluate(async () => {
+    const load = () => new Promise(resolve => {
+      const f = document.createElement('iframe');
+      f.onload = () => resolve(f.contentWindow);
+      f.srcdoc = '<title>trap</title>';
+      document.body.append(f);
+    });
+    const children = [await load(),await load()];
+    const trap = w => {
+      const W = w.WebAssembly;
+      // (module (func (export "f") unreachable))
+      const mod = new W.Module(new Uint8Array([0,97,115,109,1,0,0,0,
+        1,4,1,96,0,0,3,2,1,0,7,5,1,1,102,0,0,10,5,1,3,0,0,11]));
+      const f = new W.Instance(mod).exports.f;
+      try { f(); } catch (e) { return e instanceof W.RuntimeError; }
+      return false;
+    };
+    return [window,...children].map(trap);
+  }), [true,true,true]);
   const results = await page.evaluate(async () => {
     const frame = document.createElement('iframe');
     const loaded = new Promise(resolve => { frame.onload = resolve; });

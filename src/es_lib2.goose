@@ -312,7 +312,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
     if id == 439 {
         let s, ok = this_string(es, this, "[Symbol.iterator]");
         if !ok { return v_undef(), false; }
-        let it = obj_new(es, P_STRING_ITER, OC_ITER);
+        let it = obj_new(es, iter_proto(es, realm_now(es), P_STRING_ITER), OC_ITER);
         es.objs[it].a = ITK_STRING;
         es.objs[it].b = s;
         es.objs[it].c = 0;
@@ -1773,7 +1773,7 @@ recursive fn native_iter(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         879 => {
             if !construct || (nt.k == VK_OBJ && nt.r == f) { throw_type(es, "Abstract class Iterator not directly constructable"); return v_undef(), false; }
-            let o, ok = ordinary_create_from(es, nt, P_ITERATOR, OC_PLAIN);
+            let o, ok = ordinary_create_from(es, nt, iter_proto(es, realm_now(es), P_ITERATOR), OC_PLAIN);
             return v_obj(o), ok;
         },
         _ => { return v_undef(), true; },

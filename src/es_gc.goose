@@ -263,9 +263,11 @@ fn gc_scope(es: Es&, env: i64) {
     }
 }
 fn gc_realm(es: Es&, r: Realm) {
-    gc_mark(es, r.global); gc_mark(es, r.alone); gc_mark(es, r.hooks);
+    gc_mark(es, r.global); gc_mark(es, r.window_proxy); gc_mark(es, r.alone); gc_mark(es, r.hooks);
     gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.hover);
     gc_mark(es, es.realms[r.parent].global);
+    for id in r.w_hooks { gc_mark(es, id); }
+    for id in r.iter_protos { gc_mark(es, id); }
 }
 // A global lexical binding or cached CDP function is reachable through
 // its realm. It cannot by itself keep a detached frame alive.
@@ -342,7 +344,6 @@ fn gc_roots(es: Es&) {
     // value pool. Keep the pool and wrappers stable for the page lifetime
     // while allowing unrelated JavaScript garbage to be collected.
     for v in es.w_hosts { gc_val(es, v); }
-    for v in es.w_hooks { gc_val(es, v); }
     for i in es.w_fns.len {
         let f = es.w_fns[i];
         if f.escaped || (f.inst >= 0 && es.w_insts[f.inst].owner < 0) {
@@ -367,11 +368,19 @@ fn gc_roots(es: Es&) {
     gc_mark(es, es.global); gc_mark(es, es.basics);
     gc_val(es, es.exc);
     for i in es.consts.len { gc_val(es, es.consts[i]); }
+    // CDP invalidates remote objects when their execution context
+    // disappears. Playwright may never explicitly release these handles.
     for i in es.handles.len {
-        gc_val(es, es.handles[i]);
         if i < es.handle_worlds.len && es.handle_group[i] != -2 {
-            gc_mark(es, es.realms[es.handle_worlds[i] >> 1].global);
+            let r = es.handle_worlds[i] >> 1;
+            if es.realms[r].gone {
+                es.handles[i] = v_undef();
+                es.handle_group[i] = -2;
+                continue;
+            }
+            gc_mark(es, es.realms[r].global);
         }
+        gc_val(es, es.handles[i]);
     }
     for i in es.vtmp.len { gc_val(es, es.vtmp[i]); }
     for i in es.timers.len {
@@ -477,7 +486,14 @@ fn gc_trace(es: Es&, request: Val) {
     // gc_realm traces each live browsing context's document. Other
     // documents, including parser results and replaced initial trees,
     // live as long as a wrapper, descendant or client handle reaches them.
-    for i in es.nodes.len { if es.nodes[i].exposed { gc_node(es, i); } }
+    for i in es.nodes.len {
+        let id = es.nodes[i].backend as i64;
+        if id == 0 { continue; }
+        let entry = es.backend_nodes.get(id);
+        if entry { if !es.realms[entry.realm].gone { gc_node(es, i); continue; } }
+        es.backend_nodes.remove(id);
+        es.nodes[i].backend = 0;
+    }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
     for n in es.tops { gc_node(es, n); }

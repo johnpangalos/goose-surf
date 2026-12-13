@@ -509,7 +509,7 @@ recursive fn materialize(es: Es&, o: i64) {
         }
         if own_prop(es, o, A_PROTOTYPE) < 0 {
             if (tm.flags & TF_GEN) != 0 {
-                var gp = P_GENERATOR;
+                var gp = iter_proto(es, es.objs[o].pv.r >> 1, P_GENERATOR);
                 if (tm.flags & TF_ASYNC) != 0 { gp = P_ASYNC_GENERATOR; }
                 let proto = obj_new(es, gp, OC_PLAIN);
                 add_prop(es, o, A_PROTOTYPE, v_obj(proto), PF_WRITE);
@@ -1382,7 +1382,7 @@ recursive fn invoke_special(es: Es&, f: i64, argbase: i64, argc: i64, tf: i64) -
     es.susp.push(Suspended { frame: Frame { fobj: f, tmpl: 0, pc: 0, base: 0, env: 0, entry_env: 0, argc: 0, args: 0, hbase: 0 }, stack_start: 0, stack_len: 0, h_start: 0, h_len: 0 });
     if (tf & TF_GEN) != 0 {
         // generator: run prologue until GEN_START, then return generator object
-        var proto = P_GENERATOR;
+        var proto = iter_proto(es, es.objs[f].pv.r >> 1, P_GENERATOR);
         if (tf & TF_ASYNC) != 0 { proto = P_ASYNC_GENERATOR; }
         let pv, ok0 = get_from(es, f, A_PROTOTYPE, v_obj(f));
         if !ok0 { es.sp = argbase - 2; return false; }
@@ -1813,7 +1813,7 @@ fn iter_result(es: Es&, v: Val, done: bool) -> Val {
 // GetIterator: returns iterator object and next method.
 recursive fn get_iterator(es: Es&, v: Val) -> Val, Val, bool {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_ARRAY && array_iter_pristine(es, v.r) {
-        let it = obj_new(es, P_ARRAY_ITER, OC_ITER);
+        let it = obj_new(es, iter_proto(es, realm_now(es), P_ARRAY_ITER), OC_ITER);
         es.objs[it].a = ITK_ARRAY_VALUES;
         es.objs[it].b = v.r;
         es.objs[it].c = 0;

@@ -118,7 +118,12 @@ K.frameRemote = key => {
 K.leave = () => {
   if (K.left) return;
   cancelRefresh();
-  for (const f of frames.values()) if (f.inner) f.inner.leave();
+  // The host discards child frames with their parent. Their elements
+  // can still be connected to the old document, so framesGone won't run.
+  for (const f of frames.values()) {
+    if (f.inner) f.inner.leave();
+    if (f.place) $.realmGone(f.place, true);
+  }
   fire(G, new Event('pagehide'));
   fire(G, new Event('unload'));
   K.left = true;
@@ -353,8 +358,8 @@ K.enterFrame = f => {
     K.framePlace = $.embedder()[1];
   }
   G.name = f.name;
-  getter('parent', () => (!embedder ? windowFor('parent', '') : K.left ? null : embedder.window()));
-  getter('top', () => (!embedder ? windowFor('top', '') : K.left ? null : embedder.top()));
+  getter('parent', () => (!embedder ? windowFor('parent', '') : K.left && !embedder.elementAt(K.framePlace) ? null : embedder.window()));
+  getter('top', () => (!embedder ? windowFor('top', '') : K.left && !embedder.elementAt(K.framePlace) ? null : embedder.top()));
 };
 
 // ------------------------------------------------------------- workers

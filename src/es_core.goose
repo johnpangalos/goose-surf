@@ -239,9 +239,10 @@ const NK_DOCTYPE: i64 = 10;
 const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
+struct BackendNode { node: i32, realm: i32 }
 struct DNode {
     creation_trace: i32 = -1,
-    exposed: bool = false, // CDP clients can retain numeric IDs without a JS handle
+    backend: u32 = 0, // CDP id within the process, never a reusable node index
     kind: i64,
     name: i64 = -1,      // atom: local name
     ns: i64 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
@@ -316,9 +317,12 @@ struct Realm {
     trace_nodes: i32 = 0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
-    retired: bool = false, // frame removed, slot cannot navigate again
+    retired: bool = false, // removed or replaced, kept by live references only
     marked: bool = false,  // reachable in this collection
-    global: i64 = -1,
+    global: i64 = -1,      // bindings of this document
+    window_proxy: i64 = -1, // shared outer window after a replacement
+    iter_protos: i64[7] = [-1; 7],
+    w_hooks: i64[4] = [-1; 4], // JS factories for Wasm traps, functions, exceptions and result lists
     alone: i64 = -1,       // globals of the isolated world, in front of the page's own
     hooks: i64 = -1,       // prelude hook object
     ctx: i64 = 1,          // id of its execution context
@@ -563,6 +567,9 @@ root struct Es {
     // browser's built-in JS. Empty in workers and pages without frames.
     seed_custom: bool = false,
     seed_tried: bool = false, seed_valid: bool = false, seed_hooks: i64 = -1,
+    builtin_iter: i64[7] = [-1; 7],
+    seed_iter: i64[7] = [-1; 7],
+    seed_w_hooks: i64[4] = [-1; 4],
     seed_index: dictionary<u64, i32> = dictionary<u64, i32> {},
     seed_objs: Obj[>..] = [], seed_props: SeedProp[>..] = [],
     seed_vals: Val[>..] = [], seed_envs: Env[>..] = [],
@@ -707,6 +714,8 @@ root struct Es {
     random_state: u64 = 88172645463325252,
     // DOM
     nodes: DNode[>..] = [],
+    backend_nodes: dictionary<i64, BackendNode> = dictionary<i64, BackendNode> {},
+    next_backend: i64 = 1,
     free_node: i64 = -1, free_attr: i64 = -1, gc_node_next: i64 = 0,
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
@@ -1119,7 +1128,6 @@ root struct Es {
     w_fr: WFrame[>..] = [],
     w_fp: i64 = 0,
     w_thrown: i64 = -1,
-    w_hooks: Val[>..] = [],   // functions of scripts: a trap's error, a function, an exception, a list
 }
 // WebAssembly, see es_wasm. Types of values are numbers: 1 i32, 2 i64, 3 f32,
 // 4 f64, 5 v128, 6 and 7 the packed i8 and i16, and 16 + 2 * heap type + (1
@@ -1992,8 +2000,17 @@ fn realm_now(es: const Es&) -> i64 {
     if es.fp > 0 { return es.frames[es.fp - 1].world >> 1; }
     return es.realm;
 }
+// These seven native prototypes are allocated consecutively in es_init.
+// The main realm uses the originals. Child realms have their own helpers,
+// brand accessors and constructors over copies of the native methods.
+fn iter_proto(es: const Es&, r: i64, base: i64) -> i64 {
+    if r <= 0 { return base; }
+    return es.realms[r].iter_protos[base - P_ITERATOR];
+}
 fn realm_this(es: const Es&, world: i64) -> i64 {
     if (world & 1) != 0 { return es.realms[world >> 1].alone; }
+    let proxy = es.realms[world >> 1].window_proxy;
+    if proxy >= 0 { return proxy; }
     return es.realms[world >> 1].global;
 }
 fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }

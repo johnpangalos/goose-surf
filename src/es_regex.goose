@@ -1435,7 +1435,7 @@ recursive fn regexp_match_all(es: Es&, re: i64, s: i64) -> Val, bool {
     if !ok { return v_undef(), false; }
     let li, ok2 = re_get_last_index(es, re);
     re_set_last_index(es, clone, li);
-    let it = obj_new(es, P_REGEXP_ITER, OC_ITER);
+    let it = obj_new(es, iter_proto(es, realm_now(es), P_REGEXP_ITER), OC_ITER);
     es.objs[it].a = ITK_REGEXP;
     es.objs[it].b = clone;
     es.objs[it].c = s;
