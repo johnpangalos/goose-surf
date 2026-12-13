@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 177 have handlers, 11 are acknowledged without the requested behavior and 9 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | The first run passed 10,932 of 12,862 files. Rerunning 115 files separately brought the combined total to 11,041, including 9,611 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | The first run passed 11,071 of 12,862 files, including 9,625 of 9,695 expected by Kitesurf. Two more passed on retry. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -77,30 +77,31 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `ad4bd89`, Goose passed 85.0% of Kitesurf’s 12,862 selected
-web-platform files on the first attempt. The [run record](docs/wpt-baseline.json)
-lists both checkouts, every retry and the remaining differences.
-Each file counts once regardless of how many assertions it contains.
+At `4d25977`, Goose passed 86.1% of Kitesurf’s 12,862 selected files
+on the first attempt, including 99.3% of the expected passes. The
+[run record](docs/wpt-vertical.json) lists both checkouts, every retry
+and the 68 remaining misses on Kitesurf’s expected passes. Each file
+counts once regardless of how many assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| First attempt | 10,932 | 1,626 | 260 | 43 | 1 | 9,513 |
-| With 115 results replaced by their rerun | 11,041 | 1,626 | 153 | 41 | 1 | 9,611 |
+| [Earlier first attempt](docs/wpt-baseline.json) at `ad4bd89` | 10,932 | 1,626 | 260 | 43 | 1 | 9,513 |
+| Earlier run with 115 reruns | 11,041 | 1,626 | 153 | 41 | 1 | 9,611 |
+| First attempt at `4d25977` | 11,071 | 1,620 | 129 | 41 | 1 | 9,625 |
+| With two results replaced by their rerun | 11,073 | 1,620 | 127 | 41 | 1 | 9,627 |
 
-The rerun included 108 newly missing passes from earlier group checks
-and seven other errors, crashes or timeouts on Kitesurf’s expected passes.
-It recovered 107 timeouts and two errors. The combined result also includes
-1,430 passes on files marked fail, timeout, error or skip in Kitesurf’s
-expectations. These expectations come from the pinned checkout. Both
-attempts used the Node adapter and the native page engine.
+The two WebAssembly SIMD files that timed out after previously passing
+both passed in 5.3 seconds on two workers. The combined result includes
+1,446 passes on files marked fail, timeout, error or skip in Kitesurf’s
+expectations. A link element error-handler test still reports a crash.
+All runs used the Node adapter and the native page engine.
 
-Of the 109 recovered failures, 106 immediately followed an encoding test
+In the earlier run, 106 of the 109 recovered failures followed an encoding test
 that submitted forms into iframes. A late frame request from the previous
 document could create a child in the new one. After the host stopped
 forwarding those events, all 106 pairs passed in order in one tab
 (212 files). The [navigation regression case](test/playwright-features.mjs)
-checks both the CDP frame tree and the frames Playwright sees. The table
-above retains the original full run.
+checks both the CDP frame tree and the frames Playwright sees.
 
 To repeat the two runs, set the paths described in [Animation checks](#animation-checks)
 and build the browser. The runner reports a nonzero exit when expected
@@ -109,8 +110,8 @@ passes are missing. Check the count in each output before comparing.
 ```sh
 export ONCE=1 WORKERS=6 TIMEOUT=25000
 RESULTS=out/first.json node test/wpt-suite.mjs --groups
-node -p "JSON.stringify(require('./docs/wpt-baseline.json').rerunTests)" >out/retry-list.json
-TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
+node -p "JSON.stringify(require('./docs/wpt-vertical.json').rerunTests)" >out/retry-list.json
+WORKERS=2 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
 ```
 
 ## Animation checks
