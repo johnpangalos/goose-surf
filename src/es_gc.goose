@@ -2,6 +2,7 @@
 // yield its entire bytecode stack for partial collection. Native callers
 // can hold unregistered indices until they return. Never pause inside one.
 import es_vm;
+import es_typed;
 import es_script_gc;
 import os;
 import es_lib3;
@@ -1286,13 +1287,6 @@ fn gc_byte_range(es: Es&, start: i64, size: i64) {
     if size <= 0 { return; }
     for i in (start / 256)..((start + size + 255) / 256) { es.gc_index[i] = 1; }
 }
-fn gc_buffer_size(o: Obj) -> i64 {
-    // Only allocated bytes must move with a resizable buffer. Wasm memory
-    // tracks its reserved region separately from any exported view.
-    if o.d < 0 { return o.b; }
-    if (o.d & 1) != 0 { return 0; }
-    return max(o.b, o.d >> 8);
-}
 fn gc_bytes(es: Es&) {
     // Remove reverse entries before the collector reuses wrapper IDs.
     for i in es.w_fns.len {
@@ -1331,7 +1325,7 @@ fn gc_bytes(es: Es&) {
     for i in es.objs.len {
         if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
             let o = es.objs[i];
-            gc_byte_range(es, o.a, gc_buffer_size(o));
+            gc_byte_range(es, o.a, buffer_capacity(o));
         }
     }
     var n: i64 = 0;
@@ -1351,7 +1345,7 @@ fn gc_bytes(es: Es&) {
     for i in es.objs.len {
         if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
             let o = es.objs[i];
-            es.objs[i].a = if gc_buffer_size(o) > 0 { es.gc_index[o.a / 256] + o.a % 256 } else { n };
+            es.objs[i].a = if buffer_capacity(o) > 0 { es.gc_index[o.a / 256] + o.a % 256 } else { n };
         }
     }
     es.bytes.resize(n);

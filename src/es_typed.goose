@@ -23,13 +23,21 @@ const BF_DETACHED: i64 = 1;
 const BF_SHARED: i64 = 2;
 const BF_KEEP: i64 = 4;      // may not be detached
 
+fn buffer_capacity(o: Obj) -> i64 {
+    // Resizable buffers reserve only the allocated bytes. Wasm memory
+    // tracks its reserved region separately from any exported view.
+    if o.d < 0 { return o.b; }
+    if (o.d & BF_DETACHED) != 0 { return 0; }
+    return max(o.b, o.d >> 8);
+}
+
 // Keep the capacity of a resizable JS buffer above its flag byte in d.
 // The visible length (b) and the permitted maximum (c) are independent.
 // Fixed buffers and views of Wasm memory need no extra capacity here.
 fn buffer_flags(es: const Es&, o: i64) -> i64 { return max(0, es.objs[o].d) & 255; }
 fn buffer_resize(es: Es&, o: i64, size: i64) {
     let v = es.objs[o];
-    let capacity = gc_buffer_size(v);
+    let capacity = buffer_capacity(v);
     var cap = capacity;
     if size > capacity {
         if v.a + capacity == es.bytes.len {
