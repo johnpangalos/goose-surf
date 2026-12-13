@@ -343,10 +343,10 @@ class Document extends Node {
   get defaultView() { return docInfo(this) ? null : G; }
   get hidden() { return false; } get visibilityState() { return 'visible'; }
   get fullscreenEnabled() { return false; }
-  get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
+  get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }
   get fonts() { return docInfo(this) ? null : pageFonts(); }
-  hasFocus() { return !docInfo(this); }
+  hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
   getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }

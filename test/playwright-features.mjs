@@ -3454,6 +3454,43 @@ T.modules = async ({ page }) => {
   assert.deepEqual(log, ['classic object', '42|42|A|1|a,again,inc,lib,n,own|true|json|x|true|', 2, 'waited', 'TypeError: Assignment to constant variable.', 2, 42, 'Module', true, true, 'Error: bad module', 'TypeError', 1, 2, 'end', true]);
   assert.deepEqual(errors, ["The requested module './mod/lib.js' does not provide an export named 'missing'"]);
 };
+T.frameFocus = async ({page}) => {
+  await page.goto(base + '/');
+  const result = await page.evaluate(() => {
+    const add = (doc, tag) => doc.body.appendChild(doc.createElement(tag));
+    const a = add(document, 'iframe'), b = add(document, 'iframe');
+    const first = a.contentDocument, second = b.contentDocument;
+    const input = add(first, 'input');
+    const events = [], snapshots = [];
+    for (const [name, w] of [['root', window], ['a', a.contentWindow], ['b', b.contentWindow]]) {
+      w.addEventListener('focus', () => events.push(name + '+'));
+      w.addEventListener('blur', () => events.push(name + '-'));
+    }
+    const record = () => snapshots.push([
+      ...[document, first, second].map(d => d.hasFocus()),
+      document.activeElement === a ? 'a' : document.activeElement === b ? 'b' : 'body',
+      first.activeElement === input,
+    ]);
+    record();
+    input.focus();
+    a.contentWindow.focus();
+    record();
+    b.contentWindow.focus();
+    record();
+    b.remove();
+    record();
+    window.focus();
+    record();
+    return [snapshots, events];
+  });
+  assert.deepEqual(result, [[
+    [true, false, false, 'body', false],
+    [true, true, false, 'a', true],
+    [true, false, true, 'b', false],
+    [false, false, false, 'body', false],
+    [true, false, false, 'body', false],
+  ], ['root-', 'a+', 'a-', 'b+', 'root+']]);
+};
 T.frames = async ({ page }) => {
   await page.goto(base + '/frames');
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');

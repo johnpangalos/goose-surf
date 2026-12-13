@@ -31,7 +31,45 @@ const frameName = n => $.attr(n, 'name') || $.attr(n, 'id') || '';
 K.elementAt = place => { for (const f of frames.values()) if (f.place === place) return f.el; return null; };
 K.window = () => G;
 K.top = () => (embedder ? embedder.top() : K.inFrame ? windowFor('top', '') : G);
-K.frameRealm = (place, hooks) => { for (const f of frames.values()) if (f.place === place) { f.inner = hooks; f.remote = false; } };
+K.frameRealm = (place, hooks) => {
+  for (const f of frames.values()) if (f.place === place) {
+    if (!focusOwner.current && f.inner?.leftFocused) focusOwner.current = hooks;
+    f.inner = hooks;
+    f.remote = false;
+  }
+};
+// A same-process frame tree has one focused window. Its ancestors report
+// focus too, with each document exposing its own immediate child as the
+// active element. Focusing a child window does not give its frame :focus.
+const focusOwner = K.focusOwner = embedder && !localPopup ? embedder.focusOwner : { current: K };
+K.focusedFrame = () => {
+  for (let child = focusOwner.current; child && child !== K; child = child.frameParent) {
+    if (child.frameParent === K) return K.elementAt(child.framePlace);
+  }
+  return null;
+};
+K.hasWindowFocus = () => !K.left && (focusOwner.current === K || !!K.focusedFrame());
+K.focusFrame = n => {
+  const f = frameOf(n);
+  fillFrame(f);
+  f?.inner?.focusWindow();
+};
+K.blurWindow = next => {
+  const active = $.focus();
+  if (active && frameOf(active)?.inner !== next) K.focus(null);
+  fire(G, new FocusEvent('blur'));
+};
+K.focusWindow = () => {
+  if (K.left || focusOwner.current === K) return;
+  const old = focusOwner.current;
+  focusOwner.current = null;
+  old?.blurWindow(K);
+  // A blur handler may remove the frame or focus another document.
+  if (K.left || focusOwner.current) return;
+  focusOwner.current = K;
+  $.post('focus', '{}');
+  fire(G, new FocusEvent('focus'));
+};
 K.frameRemote = key => {
   const f = frames.get(key);
   if (!f || !f.place || f.remote) return;
@@ -48,6 +86,11 @@ K.leave = () => {
   fire(G, new Event('pagehide'));
   fire(G, new Event('unload'));
   K.left = true;
+  if (focusOwner.current === K) {
+    K.leftFocused = true;
+    focusOwner.current = null;
+    $.focus(null);
+  }
 };
 const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom')]; };
 const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
@@ -230,6 +273,7 @@ K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? n
 // This document is in a frame.
 K.enterFrame = f => {
   K.inFrame = true;
+  if (embedder) { K.frameParent = embedder; K.framePlace = $.embedder()[1]; }
   G.name = f.name;
   getter('parent', () => (!embedder ? windowFor('parent', '') : K.left ? null : embedder.window()));
   getter('top', () => (!embedder ? windowFor('top', '') : K.left ? null : embedder.top()));

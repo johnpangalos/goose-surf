@@ -156,7 +156,7 @@ expose('postMessage', function postMessage(message, options) {
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
-expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
+expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => K.focusWindow()); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
 // Another page's window, as far as a page in another process can see it.
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);

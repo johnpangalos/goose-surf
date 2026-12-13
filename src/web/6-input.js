@@ -125,9 +125,15 @@ const isRadio = n => $.name(n) === 'input' && n.type === 'radio';
 const radioFocusHistory = new WeakMap();
 let radioFocusSerial = 0;
 K.focus = (n, o) => {
-  const old = $.focus();
+  let old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
   if (n && !focusable(n)) return;
+  const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
+  if (switchWindow) {
+    K.focusWindow();
+    if (K.focusOwner.current !== K) return;
+    old = $.focus();
+  }
   if (old === n) return;
   // shown to have it, unless it was a mouse that gave it to what isn't typed in
   const seen = !!n && (o && o.focusVisible !== undefined ? !!o.focusVisible : isEditable(n) || n.isContentEditable || !!K.keyed || (!(o && o.mouse) && (!K.moused || (!!old && $.matches(old, ':focus-visible')))));
@@ -143,7 +149,8 @@ K.focus = (n, o) => {
   $.focus(n, seen);
   K.caretSince = K.now();
   if (isRadio(n)) radioFocusHistory.set(n, ++radioFocusSerial);
-  if (K.inFrame || K.frameCount()) $.post('focus', '{}');
+  if (K.frameKey(n)) K.focusFrame(n);
+  else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
   if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true });
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
