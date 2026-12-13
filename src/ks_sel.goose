@@ -316,6 +316,38 @@ fn pe_starts(es: const Es&, s: i64, t: const u8[:]) -> bool {
     for i in t.len { if es.units[x.start + i] as i64 != t[i] as i64 { return false; } }
     return true;
 }
+// Keep custom names case-sensitive. The prefix separates named highlights
+// (including an escaped asterisk) from ::highlight(*) and other pseudos.
+fn highlight_pe(es: Es&, name: i64, create: bool) -> i64 {
+    let v = es.strs[name];
+    var b: u16[>..] = [];
+    b.push(':' as u16);
+    b.append(es.units[v.start..v.start + v.len]);
+    if create { return atom_units(es, b[..]); }
+    let pe = existing_atom(es, b[..], str_hash_units(b[..]));
+    if pe >= 0 && !es.strs[pe].managed { return pe; }
+    return atom(es, "highlight");
+}
+fn sp_highlight(es: Es&, sp: SelP&, create: bool) -> i64 {
+    sp_ws(es, sp);
+    var pe: i64 = -1;
+    if sp_unit(es, sp, 0) == '*' { sp.pos += 1; pe = atom(es, "highlight"); }
+    else {
+        // A computed style read can supply arbitrarily many unused names.
+        // Only a stylesheet needs a permanent atom for the selector.
+        let mark = es.sel_names.len;
+        let name = sp_name(es, sp, false, !create);
+        es.sel_names.resize(mark);
+        if name < 0 { return -1; }
+        let v = es.strs[name];
+        if words_have(es, " default inherit initial unset revert revert-layer ", v.start, v.start + v.len) { return -1; }
+        pe = highlight_pe(es, name, create);
+    }
+    sp_ws(es, sp);
+    if sp_unit(es, sp, 0) != ')' { return -1; }
+    sp.pos += 1;
+    return pe;
+}
 // Is what's between the parentheses, es.units[lo..hi], good for pseudo-element nm?
 fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     let trans = pe_starts(es, nm, "view-transition-");
@@ -598,7 +630,12 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     sp_simple(es, SK_IS, l, 0, 0, 0);
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
-                    if func {
+                    var target = nm;
+                    if func && str_eq_ascii(es, nm, "highlight") {
+                        target = sp_highlight(es, sp, true);
+                        if target < 0 { sp.err = true; return -1; }
+                    }
+                    else if func {
                         let from = sp.pos;
                         sp_skip_paren(es, sp);
                         if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
@@ -606,8 +643,9 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
-                    pe = nm;
-                    spec += 1;
+                    pe = target;
+                    // ::highlight(*) has zero specificity.
+                    if target != nm || !str_eq_ascii(es, nm, "highlight") { spec += 1; }
                 }
                 else if func {
                     let before = es.sel.len;

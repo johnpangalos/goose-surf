@@ -91,7 +91,7 @@ const xmlReader = (src, root, { context = null, seen = () => {} } = {}) => {
     const [prefix, local] = split(q);
     if (prefix && !scope.has(prefix)) bad(`Namespace prefix ${prefix} on ${local} is not defined`);
     const el = $.create(1, local, nsIndex(scope.get(prefix) || null));
-    if (prefix) { K.prefixes = true; hide(el, PREFIX, prefix); }
+    if (prefix) { treeState.prefixes = true; hide(el, PREFIX, prefix); }
     const names = new Set();
     for (const [a, v] of list) {
       const [p, l] = split(a);

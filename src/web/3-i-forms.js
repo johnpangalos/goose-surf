@@ -245,6 +245,19 @@ const setSelRange = (n, s, e, dir) => {
 const selectLater = n => { if (n[SELECTING]) return; hide(n, SELECTING, true); queueTask(() => { hide(n, SELECTING, false); fireSimple(n, 'select', true); fire(n, new Event('selectionchange', { bubbles: true, composed: true })); }); };
 const mustSelect = (n, what) => { if (!selects(n)) fail('InvalidStateError', `Failed to ${what} on '${n.constructor.name}': The input element's type ('${n.type}') does not support selection.`); };
 const TextEditing = {
+  createValueRange(start, end) {
+    need(2, arguments, "'createValueRange' on '" + this.constructor.name + "'");
+    start = toULong(start);
+    end = toULong(end);
+    if (!selects(this)) fail('NotSupportedError', 'This control does not support value ranges.');
+    const len = this.value.length;
+    if (start > len || end > len) fail('IndexSizeError', 'The offset exceeds the length of the control value.');
+    const range = Object.create(OpaqueRange.prototype);
+    const record = {control: this, whole: true, so: start, eo: Math.max(start, end)};
+    hide(range, R, record);
+    ranges.push(record);
+    return range;
+  },
   get selectionStart() { return selects(this) ? selRange(this).start : null; },
   set selectionStart(v) { mustSelect(this, "set the 'selectionStart' property"); const r = selRange(this); v = toULong(v); setSelRange(this, v, Math.max(v, r.end), r.dir); },
   get selectionEnd() { return selects(this) ? selRange(this).end : null; },
@@ -266,6 +279,7 @@ const TextEditing = {
     s = Math.min(s, len); e = Math.min(e, len);
     let a = r.start, b = r.end;
     $.setValue(this, v.slice(0, s) + text + v.slice(e)); hide(this, DIRTY, true);
+    editValueRanges(this, s, e, text.length);
     const end = s + text.length;
     if (mode === 'select') { a = s; b = end; } else if (mode === 'start') a = b = s; else if (mode === 'end') a = b = end;
     else {
@@ -277,11 +291,14 @@ const TextEditing = {
   },
 };
 // A new value, set by script or the form's data: the caret goes to its end.
-const setValue = (n, v) => { $.setValue(n, v); const r = n[SELR]; hide(n, SELR, { start: v.length, end: v.length, dir: 'none' }); if (r && (r.start !== v.length || r.end !== v.length)) selectLater(n); };
+const setValue = (n, v) => { editValueRanges(n, 0, Infinity, 0); $.setValue(n, v); const r = n[SELR]; hide(n, SELR, { start: v.length, end: v.length, dir: 'none' }); if (r && (r.start !== v.length || r.end !== v.length)) selectLater(n); };
 // An input's type has become another.
 K.typeChanged = (n, old, now) => {
   const a = inputType(old), b = inputType(now);
   if (a === b) return;
+  if (ranges.length) {
+    for (const r of ranges) if (r.control === n) disconnectValueRange(r);
+  }
   const was = valueMode(a), is = valueMode(b);
   if (was === 'value' && is !== 'value') {
     const v = $.value(n), held = v !== null ? v : '';
@@ -471,8 +488,8 @@ class HTMLFormControlsCollection extends HTMLCollection { namedItem(n) { need(1,
 tag(HTMLFormControlsCollection, 'HTMLFormControlsCollection');
 const resetControl = c => {
   const n = $.name(c);
-  if (n === 'input') { $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, FILES, []); hide(c, SELR, undefined); $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0); }
-  else if (n === 'textarea') { $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, SELR, undefined); }
+  if (n === 'input') { editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, FILES, []); hide(c, SELR, undefined); $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0); }
+  else if (n === 'textarea') { editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, SELR, undefined); }
   else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
   else if (customs.size && typeof c.formResetCallback === 'function' && formAssociated(c)) guarded(() => c.formResetCallback());

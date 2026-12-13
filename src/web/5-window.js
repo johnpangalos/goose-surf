@@ -88,7 +88,9 @@ expose('navigator', Object.create(Navigator.prototype)); expose('clientInformati
 Object.defineProperty(G, 'getSelection', { value: { getSelection() { if (this !== undefined && this !== null && this !== G && !(this instanceof Window)) throw new TypeError('Illegal invocation'); return theSelection; } }.getSelection, writable: true, configurable: true, enumerable: true });
 expose('getComputedStyle', function getComputedStyle(el, pseudo) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
-  const pe = pseudo ? lc(pseudo).replace(/^:+/, '') : '';
+  const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
+  // Only the pseudo-element name is ASCII case-insensitive.
+  const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
   return COMPUTED.style(el, pe);
 });
 const raf = new Map(), rafOff = new Set();
@@ -253,7 +255,7 @@ class MediaQueryList extends EventTarget { constructor(q) { super(); hide(this, 
 onHandlers(MediaQueryList.prototype, ['change']);
 tag(MediaQueryList, 'MediaQueryList');
 expose('matchMedia', q => new MediaQueryList(str(q)));
-const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); }, highlights: new Map() };
+const CSS = { escape(s) { s = str(s); let o = ''; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 0) o += '�'; else if ((c >= 1 && c <= 31) || c === 127 || (i === 0 && c >= 48 && c <= 57) || (i === 1 && c >= 48 && c <= 57 && s[0] === '-')) o += '\\' + c.toString(16) + ' '; else if (i === 0 && c === 45 && s.length === 1) o += '\\-'; else if (c >= 128 || c === 45 || c === 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) o += s[i]; else o += '\\' + s[i]; } return o; }, supports(p, v) { need(1, arguments, "'supports' on 'CSS'"); if (arguments.length < 2) return supportsText(str(p)); p = str(p); v = str(v); if (!p.startsWith('--')) p = lc(p); if (p === 'size' || p === 'page-orientation') return /^\s*(auto|upright|initial|inherit|unset|revert|revert-layer)\s*$/i.test(v); return CSSP.parse(p, v) !== null && !/!\s*important\s*$/i.test(v); } };
 Object.assign(CSS, CSSFACTORIES);
 const SYNTAXES = /^(?:<(?:length|number|percentage|length-percentage|color|image|url|integer|angle|time|resolution|transform-function|transform-list|custom-ident|string)>[+#]?|(?!(?:initial|inherit|unset|revert|revert-layer|default)$)-?(?:[a-z_]|\\.)(?:[-\w]|\\.)*[+#]?|--[-\w]+[+#]?)$/i;
 CSS.registerProperty = function registerProperty(o) {
@@ -278,7 +280,6 @@ CSS.registerProperty = function registerProperty(o) {
 const registeredHere = new Set();
 Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
 expose('CSS', CSS);
-expose('Highlight', class Highlight { constructor(...r) { this.ranges = new Set(r); this.priority = 0; } add(r) { this.ranges.add(r); } clear() { this.ranges.clear(); } });
 class DOMParser {
   parseFromString(s, t) {
     need(2, arguments, "'parseFromString' on 'DOMParser'");

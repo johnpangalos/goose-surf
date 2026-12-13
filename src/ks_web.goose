@@ -473,6 +473,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "codec", 1580);
     web_fn(es, o, "dropTimers", 1571);
     web_fn(es, o, "selection", 1568);
+    web_fn(es, o, "highlight", 1613);
     web_fn(es, o, "style", 1452);
     web_fn(es, o, "metrics", 1453);
     web_fn(es, o, "scrollTo", 1454);

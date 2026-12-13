@@ -21,6 +21,9 @@ const extract = (ns, qn, element) => {
   if ((prefix !== null && ns === null) || (prefix === 'xml' && ns !== NS[5]) || ((qn === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS))) fail('NamespaceError', `The namespace URI provided ('${ns}') is not valid for the qualified name provided ('${qn}').`);
   return [ns, prefix, local];
 };
+// The nodes in a same-origin frame can be edited, cloned and observed
+// through the DOM methods of any other window sharing its tree.
+const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: []};
 const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
@@ -316,9 +319,26 @@ const cloneNode = (n, deep, d) => {
   }
   const c = $.clone(n, deep);
   if (d !== G.document) hide(c, OWNER, d);
-  if (K.prefixes) (function copy(a, b) { if (a[PREFIX]) hide(b, PREFIX, a[PREFIX]); let x = $.first(b); for (let y = deep ? $.first(a) : null; y && x; y = $.next(y), x = $.next(x)) copy(y, x); })(n, c);
+  if (treeState.prefixes || treeState.cloneShadows) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
   return c;
+};
+// The native clone copied the light tree. Shadow roots opt into cloning
+// separately, and always take their entire tree, even on a shallow clone.
+const copyNodeState = (source, copy, deep, d) => {
+  if (source[PREFIX]) hide(copy, PREFIX, source[PREFIX]);
+  if ($.kind(source) === 1) {
+    const shadow = $.shadow(source, false);
+    if (shadow && shadow[SROOT]?.clonable) {
+      const root = makeShadow(copy, source[SMODE], {...shadow[SROOT]});
+      for (let n = $.first(shadow); n; n = $.next(n)) rawInsert(root, cloneNode(n, true, d), null);
+    }
+    if (deep && $.name(source) === 'template' && $.ns(source) === 0)
+      copyNodeState($.content(source), $.content(copy), true, d);
+  }
+  if (!deep) return;
+  let c = $.first(copy);
+  for (let n = $.first(source); n && c; n = $.next(n), c = $.next(c)) copyNodeState(n, c, true, d);
 };
 const equalNodes = (a, b) => {
   const k = $.kind(a);
@@ -736,10 +756,10 @@ const byTag = (root, qn) => {
   if (qn === '*') return cached(root, 'tag *', () => collection(() => $.query(root, '*', true)));
   return cached(root, 'tag ' + qn, () => {
     const low = lc(qn), simple = low === qn && !qn.includes(':') && qn !== '', sel = simple ? CSS.escape(qn) : '*';
-    return collection(() => { const l = $.query(root, sel, true); if (simple && !K.xmlDocs && !K.prefixes) return l; const html = !isXML(docOf(root)); return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
+    return collection(() => { const l = $.query(root, sel, true); if (simple && !K.xmlDocs && !treeState.prefixes) return l; const html = !isXML(docOf(root)); return l.filter(e => qualified(e) === (html && $.ns(e) === 0 ? low : qn)); });
   });
 };
-const qualified = e => { const p = K.prefixes ? e[PREFIX] : undefined; return p ? p + ':' + $.name(e) : $.name(e); };
+const qualified = e => { const p = treeState.prefixes ? e[PREFIX] : undefined; return p ? p + ':' + $.name(e) : $.name(e); };
 const byTagNS = (root, ns, local) => {
   ns = nsArg(ns); local = str(local);
   return cached(root, 'ns ' + ns + '|' + local, () => collection(() => $.query(root, '*', true).filter(e => (ns === '*' || NS[$.ns(e)] === ns) && (local === '*' || $.name(e) === local))));
@@ -785,7 +805,7 @@ class Element extends Node {
   get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
   get namespaceURI() { return NS[$.ns(this)]; }
-  get prefix() { return (K.prefixes && this[PREFIX]) || null; }
+  get prefix() { return (treeState.prefixes && this[PREFIX]) || null; }
   get localName() { return $.name(this); }
   get tagName() { const n = qualified(this); return htmlNames(this) ? uc(n) : n; }
   get id() { return $.attr(this, 'id') || ''; }
@@ -977,6 +997,7 @@ const attrChanged = (el, n, old, v, ns) => {
 const ASSIGNED = $.symbol('assigned'), MANUAL = $.symbol('manual');
 const makeShadow = (host, mode, options) => {
   domWatch[4] = true; K.shadows = true;
+  if (options.clonable) treeState.cloneShadows = true;
   hide(host, SMODE, mode);
   const s = $.shadow(host, true);
   hide(s, SROOT, options);

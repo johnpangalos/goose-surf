@@ -5145,6 +5145,94 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
+T.highlights = async ({page}) => {
+  await page.setViewportSize({width:240,height:100});
+  await page.setContent(`<!doctype html>
+    <style>
+      body {margin:0; font:16px/28px "Courier New"; --tone: red}
+      span, input {font:20px/28px "Courier New"; white-space:pre; --tone: orange}
+      input {display:block; padding:0; margin:0; border:none; width:240px}
+      body::highlight(Accent) {background-color:var(--tone); font-size:42px}
+      ::highlight(accent) {background-color:blue}
+    </style>
+    <div><span>           </span></div><input value="           ">`);
+  const measured = await page.evaluate(() => {
+    const span = document.querySelector('span'), text = span.firstChild;
+    const input = document.querySelector('input');
+    const live = new Range();
+    live.setStart(text, 1); live.setEnd(text, 6);
+    const fixed = new StaticRange({startContainer:text,startOffset:3,endContainer:text,endOffset:8});
+    const control = input.createValueRange(2, 6);
+    const first = new Highlight(live, control), last = new Highlight(fixed);
+    CSS.highlights.set('Accent', first).set('accent', last);
+    const style = getComputedStyle(span, '::highlight(Accent)');
+    const mid = r => {
+      const q = r.getBoundingClientRect();
+      return [Math.floor(q.x + q.width / 2), Math.floor(q.y + q.height / 2)];
+    };
+    const p = live.cloneRange();
+    p.setStart(text, 4); p.setEnd(text, 5);
+    const point = mid(p);
+    const hits = CSS.highlights.highlightsFromPoint(...point);
+    window.regions = {live, first, text, control, input};
+    return [point, mid(control), style.getPropertyValue('--tone').trim(), style.fontSize,
+      style.backgroundColor, hits.map(hit => hit.highlight === first ? 1 : 2)];
+  });
+  assert.deepEqual(measured.slice(2), ['orange','20px','rgb(255, 0, 0)',[2,1]]);
+  const sample = async () => {
+    const rgb = colors(await page.screenshot(), 240, 100);
+    return measured.slice(0, 2).map(([x,y]) => rgb.readUIntBE(3 * (240*y + x), 3));
+  };
+  assert.deepEqual(await sample(), [0x0000ff, 0xff0000]);
+  await page.evaluate(() => { regions.first.priority = 1; });
+  assert.deepEqual(await sample(), [0xff0000, 0xff0000]);
+  assert.deepEqual(await page.evaluate(() => {
+    const {live, text, input, control} = regions;
+    text.insertData(0, '     ');
+    input.setRangeText('', 2, 6);
+    return [live.startOffset, live.endOffset, control.collapsed];
+  }), [6, 11, true]);
+  assert.deepEqual(await sample(), [0x0000ff, 0xffffff]);
+  await page.evaluate(() => CSS.highlights.clear());
+  assert.deepEqual(await sample(), [0xffffff, 0xffffff]);
+};
+
+T.sharedRanges = async ({page}) => {
+  await page.setContent('<!doctype html><iframe></iframe>');
+  const results = await page.evaluate(() => {
+    const child = frames[0], d = child.document;
+    const cases = [];
+    for (const creator of [document,d]) for (const owner of [document,d]) for (const caller of [window,child]) {
+      const box = creator.createElement('p'), content = creator.createTextNode('inside');
+      box.append(content);
+      d.body.append(box);
+      const range = owner.createRange();
+      range.selectNodeContents(box);
+      const node = d.createElement('b');
+      caller.Node.prototype.insertBefore.call(box,node,content);
+      const inserted = range.endOffset;
+      node.remove();
+      const removed = range.endOffset;
+      range.insertNode(node);
+      const second = range.endOffset;
+      box.remove();
+      cases.push([inserted, removed, second, range.endContainer === d.body]);
+    }
+    const host = document.createElement('div');
+    document.body.append(host);
+    const shadow = host.attachShadow({mode:'closed'});
+    shadow.innerHTML = 'a <b>wo</b>rd. Another sentence.';
+    const r = document.createRange();
+    r.setStart(shadow.querySelector('b').firstChild,1);
+    r.collapse(true);
+    r.expand('word');
+    const word = r.toString();
+    r.expand('sentence');
+    return [cases,word,r.toString(),r.endContainer.getRootNode() === shadow];
+  });
+  assert.deepEqual(results, [Array(8).fill([2,1,2,true]),'word','a word. ',true]);
+};
+
 T.selectionTasks = async ({page}) => {
   await page.setContent('<input value="alpha"><textarea>bravo</textarea>');
   const counts = await page.evaluate(async () => {

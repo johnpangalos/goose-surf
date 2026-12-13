@@ -20,6 +20,10 @@ fn seed_links(es: Es&, r: i64) -> bool {
     es.seed_refs.push(seed_link(es, h, "blobs"));
     es.seed_refs.push(seed_link(es, stores, "localStorage"));
     es.seed_refs.push(seed_link(es, stores, "sessionStorage"));
+    let tree = seed_link(es, h, "treeState");
+    es.seed_refs.push(tree);
+    es.seed_refs.push(seed_link(es, tree, "ranges"));
+    es.seed_refs.push(seed_link(es, tree, "iterators"));
     for id in es.seed_refs { if id < 0 { return false; } }
     return true;
 }
@@ -119,6 +123,10 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         } else if o.cls == OC_NODE {
             if o.a != realm.doc { seed_reject(es); return; }
             es.seed_doc_idx = es.seed_objs.len;
+        } else if o.cls == OC_BOUND {
+            // The bound receiver and arguments use the ordinary element
+            // array. The callable target is a separate object reference.
+            o.a = seed_id(es, o.a);
         } else if o.cls == OC_PROXY {
             o.a = seed_id(es, o.a); o.b = seed_id(es, o.b);
         } else if gc_is_collection(o.cls) {

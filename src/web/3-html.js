@@ -275,7 +275,7 @@ class Document extends Node {
     const [uri, prefix, local] = extract(ns, n, true);
     const k = nsIndex(uri);
     const e = k === 0 ? makeElement(this, local, o) : own2($.create(1, local, k), this);
-    if (prefix !== null) { K.prefixes = true; hide(e, PREFIX, prefix); }
+    if (prefix !== null) { treeState.prefixes = true; hide(e, PREFIX, prefix); }
     return e;
   }
   createDocumentFragment() { return fragmentIn(this); }
@@ -522,15 +522,25 @@ tag(TreeWalker, 'TreeWalker');
 const following = (n, root) => { const c = $.first(n); if (c) return c; while (n && n !== root) { const s = $.next(n); if (s) return s; n = $.parent(n); } return null; };
 const preceding = (n, root) => { if (n === root) return null; let p = $.prev(n); if (!p) return $.parent(n); while ($.last(p)) p = $.last(p); return p; };
 const iterate = (w, next) => {
+  if (w.active) fail('InvalidStateError', 'The filter is already running.');
   let n = w.at, before = w.before;
   for (;;) {
     if (next) { if (!before) { n = following(n, w.root); if (!n) return null; } else before = false; }
     else if (before) { n = preceding(n, w.root); if (!n) return null; } else before = true;
-    if (testNode(w, n) === 1) break;
+    // The filter must see the previous reference until it accepts a node.
+    // Removal inside it adjusts the candidate too, even if it is accepted
+    // and returned after leaving the tree.
+    const candidate = w.filter ? w.candidate = {at:n, before} : null;
+    let accept;
+    try { accept = testNode(w, n) === 1; }
+    finally { if (candidate) w.candidate = null; }
+    if (accept) {
+      w.at = candidate ? candidate.at : n;
+      w.before = candidate ? candidate.before : before;
+      return n;
+    }
+    if (candidate) { n = candidate.at; before = candidate.before; }
   }
-  w.at = n;
-  w.before = before;
-  return n;
 };
 class NodeIterator {
   constructor() { illegal(); }
@@ -546,49 +556,55 @@ class NodeIterator {
 tag(NodeIterator, 'NodeIterator');
 
 // ------------------------------------------------------------- ranges
-// Ranges follow the tree's changes; the most recent ones, at least, as
-// nothing says when the page is done with one.
-const ranges = [];
-const iterators = [];
+// These lists hold only weak references. A range or iterator can be
+// released as soon as the page drops its wrapper.
+const {ranges, iterators} = treeState;
 const R = $.symbol('range');
 const nodeLen = n => { const k = $.kind(n); if (k === 10 || k === 2) return 0; if (k === 3 || k === 4 || k === 7 || k === 8) return $.data(n).length; let i = 0; for (let c = $.first(n); c; c = $.next(c)) i++; return i; };
 const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p); } return i; };
 // Compare boundary points: -1, 0 or 1.
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
-// The ranges, and the ends of the selection.
-const withSelected = () => (theSelection[SEL].r ? [...ranges, theSelection[SEL].c] : ranges);
 const rangesRemove = (node, parent) => {
   let i = -1;
-  for (const r of withSelected()) {
+  for (const r of ranges) {
     const holds = r.whole ? n => { for (; n; n = $.hostOf($.root(n))) { if ($.contains(node, n)) return true; if ($.kind($.root(n)) !== 11) return false; } return false; } : n => $.contains(node, n);
+    if (r.control !== undefined) {
+      if (r.control && holds(r.control)) disconnectValueRange(r);
+      continue;
+    }
     if (holds(r.sc)) { if (i < 0) i = indexOf(node); r.sc = parent; r.so = i; }
     else if (r.sc === parent) { if (i < 0) i = indexOf(node); if (r.so > i) r.so--; }
     if (holds(r.ec)) { if (i < 0) i = indexOf(node); r.ec = parent; r.eo = i; }
     else if (r.ec === parent) { if (i < 0) i = indexOf(node); if (r.eo > i) r.eo--; }
   }
   for (const w of iterators) {
-    if (node === w.root || !$.contains(node, w.at) || !$.contains(w.root, node)) continue;
-    if (w.before) {
-      let n = null;
-      for (let t = node; t && t !== w.root; t = $.parent(t)) if ($.next(t)) { n = $.next(t); break; }
-      if (n) { w.at = n; continue; }
-      w.before = false;
-    }
-    let p = $.prev(node);
-    if (!p) p = parent; else while ($.last(p)) p = $.last(p);
-    w.at = p;
+    if (node === w.root || !$.contains(w.root, node)) continue;
+    adjustIterator(w, w.root, node, parent);
+    if (w.candidate) adjustIterator(w.candidate, w.root, node, parent);
   }
 };
-const rangesInsert = (parent, i, count) => { for (const r of withSelected()) { if (r.sc === parent && r.so > i) r.so += count; if (r.ec === parent && r.eo > i) r.eo += count; } };
+const adjustIterator = (position, root, node, parent) => {
+  if (!$.contains(node, position.at)) return;
+  if (position.before) {
+    for (let t = node; t && t !== root; t = $.parent(t)) {
+      if ($.next(t)) { position.at = $.next(t); return; }
+    }
+    position.before = false;
+  }
+  let p = $.prev(node);
+  if (!p) p = parent; else while ($.last(p)) p = $.last(p);
+  position.at = p;
+};
+const rangesInsert = (parent, i, count) => { for (const r of ranges) { if (r.sc === parent && r.so > i) r.so += count; if (r.ec === parent && r.eo > i) r.eo += count; } };
 const rangesReplace = (n, o, c, len) => {
-  for (const r of withSelected()) {
+  for (const r of ranges) {
     if (r.sc === n) { if (r.so > o && r.so <= o + c) r.so = o; else if (r.so > o + c) r.so += len - c; }
     if (r.ec === n) { if (r.eo > o && r.eo <= o + c) r.eo = o; else if (r.eo > o + c) r.eo += len - c; }
   }
 };
 const rangesSplit = (n, t, o, p) => {
   const i = indexOf(n);
-  for (const r of withSelected()) {
+  for (const r of ranges) {
     if (r.sc === n && r.so > o) { r.sc = t; r.so -= o; }
     if (r.ec === n && r.eo > o) { r.ec = t; r.eo -= o; }
     if (r.sc === p && r.so === i + 1) r.so++;
@@ -599,7 +615,7 @@ const rangesSplit = (n, t, o, p) => {
 const rangesMerge = (m, c, len) => {
   if (!ranges.length) return;
   const p = $.parent(m), i = indexOf(m);
-  for (const r of withSelected()) {
+  for (const r of ranges) {
     if (r.sc === m) { r.sc = c; r.so += len; } else if (r.sc === p && r.so === i) { r.sc = c; r.so = len; }
     if (r.ec === m) { r.ec = c; r.eo += len; } else if (r.ec === p && r.eo === i) { r.ec = c; r.eo = len; }
   }
@@ -615,6 +631,26 @@ class AbstractRange {
   get collapsed() { const p = this[R]; return p.sc === p.ec && p.so === p.eo; }
 }
 tag(AbstractRange, 'AbstractRange');
+
+// Opaque endpoints are UTF-16 offsets in a control value. Keep these
+// records in the same weak list as live DOM ranges. No internal text
+// node is exposed as a start or end container.
+const disconnectValueRange = r => { r.control = null; r.so = r.eo = 0; };
+const editValueRanges = (control, start, end, size) => {
+  if (!ranges.length) return;
+  const move = i => i <= start ? i : i <= end ? start : i + size - (end - start);
+  for (const r of ranges) if (r.control === control) {
+    r.so = move(r.so);
+    r.eo = move(r.eo);
+  }
+};
+const valueRects = r => r.control && $.connected(r.control) ? $.rangeRect(r.control, r.so, r.eo) : [];
+class OpaqueRange extends AbstractRange {
+  disconnect() { disconnectValueRange(this[R]); }
+  getClientRects() { return rectList(this.collapsed ? [] : valueRects(this[R])); }
+  getBoundingClientRect() { return rangeBounds(valueRects(this[R])); }
+}
+tag(OpaqueRange, 'OpaqueRange');
 const rangeNode = (n, m) => { if (!$.isNode(n)) throw new TypeError(`Failed to execute '${m}' on 'Range': parameter 1 is not of type 'Node'.`); return n; };
 const setPoint = (r, n, o, start) => {
   o = toULong(o);
@@ -695,6 +731,7 @@ class Range extends AbstractRange {
     insertNode(n, f, null);
     this.selectNode(n);
   }
+  expand(unit = '') { expandRange(this, str(unit)); }
   cloneRange() { const p = this[R]; return newRange(p.sc, p.so, p.ec, p.eo); }
   detach() {}
   isPointInRange(n, o) { need(2, arguments, "'isPointInRange' on 'Range'"); rangeNode(n, 'isPointInRange'); const p = this[R]; if ($.root(n) !== $.root(p.sc)) return false; pointOk(n, toULong(o)); o = toULong(o); return cmpPoint(n, o, p.sc, p.so) >= 0 && cmpPoint(n, o, p.ec, p.eo) <= 0; }
@@ -711,8 +748,27 @@ class Range extends AbstractRange {
     return f;
   }
   getClientRects() { return rectList(rangeRects(this)); }
-  getBoundingClientRect() { const l = rangeRects(this).map(r => new DOMRect(r[0], r[1], r[2], r[3])); if (!l.length) { const c = this.startContainer; return $.kind(c) === 1 && !this.collapsed ? c.getBoundingClientRect() : new DOMRect(); } const full = l.filter(r => r.width > 0 && r.height > 0); if (!full.length) return l[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of full) { x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom); } return new DOMRect(x0, y0, x1 - x0, y1 - y0); }
+  getBoundingClientRect() {
+    const l = rangeRects(this);
+    if (!l.length && $.kind(this.startContainer) === 1 && !this.collapsed) return this.startContainer.getBoundingClientRect();
+    return rangeBounds(l);
+  }
 }
+const rangeBounds = rects => {
+  const l = rects.map(r => new DOMRect(r[0], r[1], r[2], r[3]));
+  if (!l.length) return new DOMRect();
+  const full = l.filter(r => r.width > 0 && r.height > 0);
+  if (!full.length) return l[0];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of full) {
+    x0 = Math.min(x0, r.left);
+    y0 = Math.min(y0, r.top);
+    x1 = Math.max(x1, r.right);
+    y1 = Math.max(y1, r.bottom);
+  }
+  return new DOMRect(x0, y0, x1 - x0, y1 - y0);
+};
+
 const rangeRects = r => { const out = []; for (const [n, s, e] of rangeTexts(r, true)) out.push(...(e < 0 ? $.rects(n) : $.rangeRect(n, s, e))); return out; };
 // The parts of text nodes a range holds; `whole`: an element all of which it
 // holds for what's in that.
@@ -721,7 +777,18 @@ const rangeTexts = (r, whole) => {
   let n = root;
   if (!isText(root)) { n = p.sc; if (!isText(n)) { n = $.first(p.sc) ? $.kids(p.sc, false)[p.so] || null : null; if (!n) { n = p.sc; while (n && n !== root && !$.next(n)) n = $.parent(n); n = n && n !== root ? $.next(n) : null; } } }
   for (; n; n = following(n, root)) {
-    if (!isText(n)) { if (n === p.ec && p.eo === 0) break; if (cmpPoint(n, 0, p.ec, p.eo) > 0) break; if (whole && n !== root && $.kind(n) === 1 && !$.contains(n, p.ec)) { if (!out.held || !$.contains(out.held, n)) { out.push([n, 0, -1]); out.held = n; } } continue; }
+    if (!isText(n)) {
+      if (n === p.ec && p.eo === 0 || cmpPoint(n, 0, p.ec, p.eo) > 0) break;
+      if (whole && n !== root && $.kind(n) === 1 && !$.contains(n, p.ec)) {
+        if (whole === 'highlights') {
+          if (['img', 'canvas', 'video'].includes($.name(n))) out.push([n, 0, 1]);
+        } else if (!out.held || !$.contains(out.held, n)) {
+          out.push([n, 0, -1]);
+          out.held = n;
+        }
+      }
+      continue;
+    }
     const len = $.data(n).length, s = n === p.sc ? p.so : 0;
     if (n === p.ec) { out.push([n, s, p.eo]); break; }
     if (cmpPoint(n, 0, p.ec, p.eo) > 0) break;
@@ -791,9 +858,16 @@ const selected = (s, r, back, ends) => {
   st.dir = r ? (back ? 'backward' : 'forward') : 'none';
   if (ends) [c.sc, c.so, c.ec, c.eo] = ends;
   else if (r) { const p = r[R]; c.sc = p.sc; c.so = p.so; c.ec = p.ec; c.eo = p.eo; } else { c.sc = c.ec = null; }
-  if (r && !ranges.includes(r[R])) ranges.push(r[R]);
+  // Track the composed selection endpoints with the same weak records
+  // as live ranges, even when the mutation comes from another window.
+  if (!was && r) ranges.push(c);
+  else if (was && !r) forgetSelection(c);
   if (was === null && r === null) return;
   selectionMoved();
+};
+const forgetSelection = c => {
+  const i = ranges.indexOf(c);
+  if (i !== -1) ranges.splice(i, 1);
 };
 const selectionMoved = () => { K.caretSince = K.now(); if (!K.selScheduled) { K.selScheduled = true; setTimeout(() => { K.selScheduled = false; showSelection(); fireSimple(G.document, 'selectionchange'); }, 0); } };
 // Have what's selected painted as that.
@@ -836,7 +910,7 @@ const rangeMoved = end => {
 const selRange0 = (s = theSelection) => {
   const { r, c } = s[SEL];
   if (!r) return null;
-  if (!ours(c.sc) || !ours(c.ec)) { s[SEL].r = null; s[SEL].back = false; s[SEL].dir = 'none'; c.sc = c.ec = null; return null; }
+  if (!ours(c.sc) || !ours(c.ec)) { forgetSelection(c); s[SEL].r = null; s[SEL].back = false; s[SEL].dir = 'none'; c.sc = c.ec = null; return null; }
   if (!ours(r[R].sc)) { const p = r[R]; const q = newRange(c.sc, c.so, c.sc, c.so); setPoint(q, c.ec, c.eo, false); void p; s[SEL].r = q; return q; }
   return r;
 };
@@ -851,7 +925,7 @@ const selectFrom = (s, a, ao, b, bo) => {
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
 const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
-const textRun = () => {
+const textRun = (root = document) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
   const visit = n => {
@@ -865,11 +939,20 @@ const textRun = () => {
     const line = !/^(inline|ruby|contents|none)/.test(d);
     if (line) breaks.add(text.length);
     const from = text.length;
-    for (let c = $.first(n); c; c = $.next(c)) visit(c);
+    // Do not join the words on either side of replaced content, and
+    // never expose a descendant of a nested shadow tree as an endpoint.
+    if ($.shadow(n, false) || /^(audio|video|img|canvas|iframe|input)$/.test($.name(n))) breaks.add(from);
+    else for (let c = $.first(n); c; c = $.next(c)) visit(c);
     if (line) breaks.add(text.length);
     extents.set(n, [from, text.length]);
   };
-  if (document.body || document.documentElement) visit(document.body || document.documentElement);
+  if ($.kind(root) === 9) {
+    if (root.documentElement && $.style(root.documentElement, 'display') !== 'none') visit(root.body || root.documentElement);
+  } else {
+    starts.set(root, 0);
+    for (let c = $.first(root); c; c = $.next(c)) visit(c);
+    extents.set(root, [0, text.length]);
+  }
   breaks.add(text.length);
   return { list, starts, extents, breaks, text };
 };
@@ -891,6 +974,55 @@ const runPoint = (run, p, forward) => {
   if (after && before && !forward) return [after.n, 0];
   if (before) return [before.n, p - before.at];
   return after ? [after.n, 0] : last ? [last.n, last.len] : null;
+};
+// A visibly collapsed space can span many UTF-16 offsets. Keep the
+// mapping back to DOM positions as we feed rendered text to the segmenter.
+const textSegment = (run, pos, unit, end, before) => {
+  const {text, breaks} = run;
+  let a = 0, b = text.length;
+  if (unit !== 'document') for (const cut of breaks) {
+    if (cut > pos || cut === pos && cut > 0 && before) { b = cut; break; }
+    if (cut < text.length) a = cut;
+  }
+  const space = /[\t\n\f\r ]/;
+  while (a < b && space.test(text[a])) a++;
+  while (b > a && space.test(text[b-1])) b--;
+  if (a === b) return -1;
+  if (unit === 'block' || unit === 'document') return end ? b : a;
+  const offsets = [a], chars = [];
+  let at = 0, lastSpace = false;
+  for (let i = a; i < b; i++) {
+    const ws = space.test(text[i]);
+    if (ws && lastSpace) continue;
+    chars.push(ws ? ' ' : text[i]);
+    offsets.push(i + 1);
+    if (i < pos) at++;
+    lastSpace = ws;
+  }
+  if (unit === 'word' && at === chars.length) return b;
+  let left = 0, right = chars.length;
+  const part = segmentsForText(new SegmenterForText('en', {granularity:unit}), chars.join(''));
+  for (const {index} of part) {
+    if (index <= at && !(unit === 'sentence' && !end && index === at)) left = index;
+    if (index > at + (unit === 'sentence' && end ? 1 : 0)) { right = index; break; }
+  }
+  return offsets[end ? right : left];
+};
+const SegmenterForText = Intl.Segmenter;
+const segmentsForText = Function.prototype.call.bind(SegmenterForText.prototype.segment);
+const expandRange = (range, unit) => {
+  const {sc, so, ec, eo} = range[R];
+  if (!['word','sentence','block','document'].includes(unit) || !$.connected(sc)) return;
+  const run = textRun($.root(sc));
+  const start = runPlace(run, sc, so), end = runPlace(run, ec, eo);
+  if (start < 0 || end < 0) return;
+  // Adjacent blocks share a string offset. A caret at the end of one
+  // block still belongs to it, not to the start of the next one.
+  const a = textSegment(run, start, unit, false, so > 0);
+  const b = textSegment(run, end, unit, true, eo > 0);
+  if (a < 0 || a >= b) return;
+  const first = runPoint(run, a, false), last = runPoint(run, b, true);
+  if (first && last) setBoundary(range, first[0], first[1], last[0], last[1]);
 };
 const runWord = (run, p, forward) => {
   const s = run.text, ws = i => /\s/.test(s[i]);

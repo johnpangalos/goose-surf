@@ -45,7 +45,7 @@ fn cq_unit(es: Es&, down: bool) -> f64 {
     es.node_dependent = true;
     es.cq_used = true;
     var n = es.cx_node;
-    if n >= 0 { n = flat_up(es, n); }
+    if n >= 0 && !es.cq_self { n = flat_up(es, n); }
     while n >= 0 {
         let st = es.nodes[n].style;
         if st < 0 { break; }

@@ -460,6 +460,7 @@ const editControl = (n, s, e, text, inputType, data) => {
   if (text && mx >= 0) text = text.slice(0, Math.max(0, mx - (v.length - (e - s))));
   if ($.name(n) === 'input') text = text.replace(/[\r\n]+/g, '');
   $.setValue(n, v.slice(0, s) + text + v.slice(e));
+  editValueRanges(n, s, e, text.length);
   hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
   caret(n, s + text.length);
   fire(n, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
@@ -531,6 +532,7 @@ K.composition = (p,commit = false) => {
   fire(n,new InputEvent('beforeinput',{...init,data:text}));
   if (composing !== c) return false;
   $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
+  editValueRanges(n, start, end, text.length);
   hide(n,DIRTY,true); hide(n,EDITED,true);
   const position = k => start + Math.min(text.length,Math.max(0,k ?? text.length));
   caret(n,position(p.selectionStart),position(p.selectionEnd));

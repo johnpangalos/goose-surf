@@ -1089,33 +1089,37 @@ const BLUE: i64 = 0x0075FFFF;
 const WHITE: i64 = 0xFFFFFFFF;
 
 // A line of a control's text, between x and x + w.
-fn draw_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, w: f64, y: f64, c: i64) {
+fn draw_control_line(es: Es&, b: i64, lo: i64, n: i64, offset: i64, x: f64, w: f64, y: f64, c: i64) {
+    let q = es.boxes[b];
+    let st = q.st;
     let plain = s_kw(es, st, X_UNICODE_BIDI) == W_PLAINTEXT;
     let rtl = bidi_text(es, lo, n, s_kw(es, st, X_DIRECTION) == W_RTL, plain);
     let al = text_alignment(es, st);
-    let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let width = text_width(es, face, fs, s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    let room = w - width;
     var at = x;
     if al == W_CENTER && room > 0.0 { at += room / 2.0; }
     else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { if room > 0.0 || rtl { at += room; } }
+    let chosen = dict_or(es.sel_at, q.node, -1);
+    let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
+    if (hi >= 0 || chosen >= 0) && n > 0 {
+        // Form controls do not expose their text nodes. Describe this
+        // wrapped line in value coordinates for the ordinary text painter.
+        let asc = face_asc(es, face, fs);
+        let f = Frag { k: 1, box: b as i32, x: at - q.ax, y: y - asc - q.ay, w: width,
+            h: asc + face_desc(es, face, fs), base: y - q.ay, s: lo as i32, n: n as i32,
+            d0: offset as i32, dn: n as i32, rev: rtl };
+        let sa, sz = chosen_part(es, f, q.node);
+        let fi = es.frags.len;
+        es.frags.push(f);
+        let drawn = draw_highlights(es, fi, hi, at, y - asc, sa, sz);
+        es.frags.resize(fi);
+        if drawn { return; }
+        if sz > sa { fill_text_part(es, f, at, y - asc, sa, sz, CHOSEN); }
+    }
     draw_text(es, st, lo, n, at, y, c, 1.0, 0.0);
-}
-// What's behind the units from..to that are selected of a line of a control's
-// text: as draw_run's.
-fn draw_chosen(es: Es&, st: i64, lo: i64, n: i64, from: i64, to: i64, x: f64, w: f64, y: f64) {
-    let a = max(0, from);
-    let z = min(n, to);
-    if z <= a { return; }
-    let face = style_face(es, st);
-    let fs = s_fs(es, st);
-    let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
-    let al = text_alignment(es, st);
-    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
-    let room = w - text_width(es, face, fs, sp, lo, n);
-    var at = x;
-    if al == W_CENTER && room > 0.0 { at += room / 2.0; } else if (al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl) && room > 0.0 { at += room; }
-    let x0 = at + text_width(es, face, fs, sp, lo, a);
-    let x1 = at + text_width(es, face, fs, sp, lo, z);
-    fill_rect(es, dev_x(es, x0), dev_y(es, y - face_asc(es, face, fs)), dev_x(es, x1), dev_y(es, y + face_desc(es, face, fs)), CHOSEN, 1.0);
 }
 // The colour behind selected text.
 const CHOSEN: i64 = 0x3390FFFF;
@@ -1125,6 +1129,119 @@ fn chosen_part(es: const Es&, f: const Frag&, n: i64) -> i64, i64 {
     if i < 0 { return 0, 0; }
     let lo = max(0, es.sel_lo[i] - (f.d0 as i64));
     return lo, max(lo, min(f.n as i64, es.sel_hi[i] - (f.d0 as i64)));
+}
+// Paint and measure exactly the same part of a shaped fragment, including
+// the edge of a justified space and reversed runs in vertical writing.
+fn part_bounds(es: Es&, f: Frag, sa: i64, sz: i64) -> f64, f64 {
+    let q = es.boxes[f.box];
+    let face = style_face(es, q.st);
+    let fs = s_fs(es, q.st);
+    let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
+    let extent = if q.vertical_stack { f.h } else { f.w };
+    let orient = if q.vertical_stack { run_orientation(es, q.st) } else { -1 };
+    var xa = line_width(es, orient, face, fs, sp, f.s, sa);
+    var xz = line_width(es, orient, face, fs, sp, f.s, sz);
+    if sz == f.n { xz = extent; }
+    let up = q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+    if f.rev != up { let t = xa; xa = extent - xz; xz = extent - t; }
+    return xa, xz;
+}
+fn fill_text_part(es: Es&, f: Frag, x: f64, y: f64, sa: i64, sz: i64, color: i64) {
+    let q = es.boxes[f.box];
+    let xa, xz = part_bounds(es, f, sa, sz);
+    if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), color, 1.0); }
+    else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), color, 1.0); }
+}
+struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle }
+fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], through: bool) {
+    let f = es.frags[fi];
+    let q = es.boxes[f.box];
+    if !q.vertical_stack {
+        draw_lines(es, fi, x, through);
+        for i in parts.len {
+            let v = parts[parts.len - i - 1];
+            if sv(es, v.st.st, X_TEXT_DECORATION_LINE).a > 0.0 {
+                let left, right = part_bounds(es, f, v.lo, v.hi);
+                draw_line_part(es, v.st.st, fi, fi, x, left, right, through);
+            }
+        }
+    }
+}
+// Overlay backgrounds in registration/priority order. Clip the original
+// glyph run for each foreground interval instead of reshaping substrings.
+fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i64) -> bool {
+    let f = es.frags[fi];
+    let q = es.boxes[f.box];
+    var parts: HighlightPart[>..] = [];
+    var chosen = sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE;
+    if chosen {
+        let selection = highlight_style(es, q.st, atom(es, "selection"));
+        if selection.st >= 0 {
+            parts.push(HighlightPart { lo: sa, hi: sz, st: selection });
+            chosen = !selection.fg && !selection.bg;
+        }
+    }
+    var at = first;
+    while at >= 0 {
+        let v = es.hi_spans[at];
+        let a = max(0, v.lo - (f.d0 as i64));
+        let b = min(f.n as i64, v.hi - (f.d0 as i64));
+        if b > a {
+            let h = highlight_style(es, q.st, v.pe);
+            if h.st >= 0 { parts.push(HighlightPart { lo: a, hi: b, st: h }); }
+        }
+        at = v.next;
+    }
+    if parts.len == 0 { return false; }
+    for i in parts.len {
+        let v = parts[parts.len - i - 1];
+        if v.st.bg {
+            let color = s_color(es, v.st.st, X_BACKGROUND_COLOR);
+            if (color & 255) != 0 { fill_text_part(es, f, x, y, v.lo, v.hi, color); }
+        }
+    }
+    if chosen { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
+    let base_x = if q.vertical_stack { q.ax + f.base } else { x };
+    let base_y = if q.vertical_stack { y } else { q.ay + f.base };
+    draw_text_shadows(es, f, base_x, base_y);
+    highlight_lines(es, fi, x, parts[..], false);
+    let c0 = es.cx0; let c1 = es.cx1; let d0 = es.cy0; let d1 = es.cy1;
+    var start: i64 = 0;
+    while start < f.n {
+        var end = f.n as i64;
+        var fg: i64 = -1;
+        var shadow: i64 = -1;
+        for i in parts.len {
+            let v = parts[i];
+            if !v.st.fg && !v.st.shadow { continue; }
+            if v.lo > start { end = min(end, v.lo); }
+            else if v.hi > start {
+                end = min(end, v.hi);
+                if v.st.fg && fg < 0 { fg = v.st.st; }
+                if v.st.shadow && shadow < 0 { shadow = v.st.st; }
+            }
+        }
+        if start > 0 || end < f.n {
+            let l, r = part_bounds(es, f, start, end);
+            let extent = if q.vertical_stack { f.h } else { f.w };
+            if q.vertical_stack {
+                if l > 0.0 { es.cy0 = max(d0, r0(dev_y(es, y + l)) as! i64); }
+                if r < extent { es.cy1 = min(d1, r0(dev_y(es, y + r)) as! i64); }
+            } else {
+                if l > 0.0 { es.cx0 = max(c0, r0(dev_x(es, x + l)) as! i64); }
+                if r < extent { es.cx1 = min(c1, r0(dev_x(es, x + r)) as! i64); }
+            }
+        }
+        if es.cx1 > es.cx0 && es.cy1 > es.cy0 {
+            if shadow >= 0 { draw_shadows_at(es, shadow, f, base_x, base_y); }
+            let color = s_color_own(es, if fg >= 0 { fg } else { q.st as i64 });
+            draw_oriented_run(es, q.st, f, base_x, base_y, color);
+        }
+        es.cx0 = c0; es.cx1 = c1; es.cy0 = d0; es.cy1 = d1;
+        start = end;
+    }
+    highlight_lines(es, fi, x, parts[..], true);
+    return true;
 }
 fn draw_control(es: Es&, b: i64) {
     let q = es.boxes[b];
@@ -1184,13 +1301,11 @@ fn draw_control(es: Es&, b: i64) {
             v = str_from_tail(es, u0);
         }
         set_clip(es, q.iclip);
-        let chosen = dict_or(es.sel_at, n, -1);
         if q.ctl == CT_TEXT {
             let z = es.strs[v];
             let lo = es.ltext.len;
             for i in z.len { es.ltext.push(es.units[z.start + i]); }
-            if chosen >= 0 { draw_chosen(es, st, lo, z.len, es.sel_lo[chosen], es.sel_hi[chosen], x, w, q.ay + lb_b0(es, q)); }
-            draw_run(es, st, lo, z.len, x, w, q.ay + lb_b0(es, q), c);
+            draw_control_line(es, b, lo, z.len, 0, x, w, q.ay + lb_b0(es, q), c);
             es.ltext.resize(lo);
             return;
         }
@@ -1204,8 +1319,7 @@ fn draw_control(es: Es&, b: i64) {
         var s: i64 = 0;
         while s <= z.len {
             let e, next = area_line(es, st, lo, s, z.len, w);
-            if chosen >= 0 { draw_chosen(es, st, lo + s, e - s, es.sel_lo[chosen] - s, es.sel_hi[chosen] - s, x, w, y); }
-            draw_run(es, st, lo + s, e - s, x, w, y, c);
+            draw_control_line(es, b, lo + s, e - s, s, x, w, y, c);
             y += lh;
             if next <= s { break; }
             s = next;
@@ -1526,35 +1640,39 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
         let q = es.boxes[p];
         if q.st >= 0 && q.st != was && (first || !q.anon) {
             was = q.st;
-            let lines = sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64;
-            var want = lines & 3;
-            if through { want = lines & 4; }
-            if want != 0 {
-                if es.record_spans { es.span_failed = true; return; }
-                let size = s_fs(es, q.st) * es.p_s;
-                let th = deco_length(es, q.st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
-                let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
-                let face = style_face(es, q.st);
-                let asc = face_asc(es, face, s_fs(es, q.st)) * es.p_s;
-                var c = s_color(es, q.st, X_TEXT_DECORATION_COLOR);
-                if c == 0 { c = s_color_own(es, q.st); }
-                let style = s_kw(es, q.st, X_TEXT_DECORATION_STYLE);
-                let x0 = dev_x(es, x);
-                let x1 = dev_x(es, x + wide);
-                if (want & 1) != 0 {
-                    let y = base + deco_length(es, q.st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
-                    es.gaps.clear();
-                    if s_kw(es, q.st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = es.frags[k]; ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
-                    draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, 1.0);
-                }
-                es.gaps.clear();
-                if (want & 2) != 0 { draw_deco(es, style, x0, x1, floor(base - asc - max(1.0, floor(th)) + 0.5), th, c, -1.0); }
-                if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor(base - asc + 2.0 * asc / 3.0 - th / 2.0 + 0.5), th, c, 0.0); }
-            }
+            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through);
         }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
         first = false;
         p = q.parent;
+    }
+}
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool) {
+    let f = es.frags[fi];
+    let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
+    var want = lines & 3;
+    if through { want = lines & 4; }
+    if want != 0 {
+        if es.record_spans { es.span_failed = true; return; }
+        let size = s_fs(es, st) * es.p_s;
+        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, max(1.0, size / 10.0), true);
+        let base = r0(dev_y(es, es.boxes[f.box].ay + f.base));
+        let face = style_face(es, st);
+        let asc = face_asc(es, face, s_fs(es, st)) * es.p_s;
+        var c = s_color(es, st, X_TEXT_DECORATION_COLOR);
+        if c == 0 { c = s_color_own(es, st); }
+        let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);
+        let x0 = dev_x(es, x + lo);
+        let x1 = dev_x(es, x + hi);
+        if (want & 1) != 0 {
+            let y = base + deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
+            es.gaps.clear();
+            if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE { for k in fi..(last + 1) { let g = es.frags[k]; ink_gaps(es, g, x + g.x - f.x, y - base, y - base + th, min(th, 13.0)); } }
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, 1.0);
+        }
+        es.gaps.clear();
+        if (want & 2) != 0 { draw_deco(es, style, x0, x1, floor(base - asc - max(1.0, floor(th)) + 0.5), th, c, -1.0); }
+        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor(base - asc + 2.0 * asc / 3.0 - th / 2.0 + 0.5), th, c, 0.0); }
     }
 }
 // Is the fragment after fi more of the same text on its line?
@@ -1694,7 +1812,9 @@ fn draw_oriented_run(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64) {
     }
 }
 fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
-    let st = es.boxes[f.box].st;
+    draw_shadows_at(es, es.boxes[f.box].st, f, x, y);
+}
+fn draw_shadows_at(es: Es&, st: i64, f: Frag, x: f64, y: f64) {
     let v = sv(es, st, X_TEXT_SHADOW);
     if v.k != CV_STR { return; }
     let mark = es.vt.len;
@@ -1780,20 +1900,9 @@ fn paint_item(es: Es&, d: DItem) {
         if f.k == 2 { draw_decor(es, f.box, x, y, f.w, f.h, f.lo, f.ro); return; }
         if f.n == 0 { return; }
         let sa, sz = chosen_part(es, f, q.node);
-        if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE {
-            let face = style_face(es, q.st);
-            let fs = s_fs(es, q.st);
-            let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
-            let extent = if q.vertical_stack { f.h } else { f.w };
-            let orient = if q.vertical_stack { run_orientation(es, q.st) } else { -1 };
-            var xa = line_width(es, orient, face, fs, sp, f.s, sa);
-            var xz = line_width(es, orient, face, fs, sp, f.s, sz);
-            if sz == f.n { xz = extent; }
-            let up = q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
-            if f.rev != up { let t = xa; xa = extent - xz; xz = extent - t; }
-            if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), CHOSEN, 1.0); }
-            else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0); }
-        }
+        let hi = if es.hi_spans.len > 0 { dict_or(es.hi_at, q.node, -1) } else { -1 };
+        if (hi >= 0 || sz > sa) && draw_highlights(es, d.f, hi, x, y, sa, sz) { return; }
+        if sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE { fill_text_part(es, f, x, y, sa, sz, CHOSEN); }
         if q.vertical_stack {
             draw_text_shadows(es, f, q.ax + f.base, y);
             draw_oriented_run(es, q.st, f, q.ax + f.base, y, s_color_own(es, q.st));
@@ -1849,6 +1958,26 @@ fn paint_item(es: Es&, d: DItem) {
         else if drawing { draw_drawing(es, d.box, drawing); }
         else if es.nodes[q.node].ns == 1 { svg_box_draw(es, d.box); }
         else { draw_control(es, d.box); }
+        if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
+            var at = dict_or(es.hi_at, q.node, -1);
+            var layers: HighlightStyle[>..] = [];
+            while at >= 0 {
+                let v = es.hi_spans[at];
+                let h = highlight_style(es, q.st, v.pe);
+                if h.st >= 0 { layers.push(h); }
+                at = v.next;
+            }
+            var color = s_color_own(es, q.st);
+            for i in layers.len {
+                let h = layers[layers.len - i - 1];
+                if h.fg { color = s_color_own(es, h.st); }
+                if h.bg {
+                    let bg = sv(es, h.st, X_BACKGROUND_COLOR);
+                    let c = if bg.k == CV_KW && bg.s == W_CURRENTCOLOR { color } else { s_color(es, h.st, X_BACKGROUND_COLOR) };
+                    fill_rect(es, dev_x(es, q.ax), dev_y(es, q.ay), dev_x(es, q.ax + q.w), dev_y(es, q.ay + q.h), c, 1.0);
+                }
+            }
+        }
     }
     if lb_marker(es, q) >= 0 { draw_marker(es, d.box); }
 }
@@ -4147,6 +4276,9 @@ fn paint_regions(es: Es&, bg: i64) {
 }
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);
+    // A highlight is paint-only. If it is the first consumer of container
+    // sizes, make the completed layout available to its style resolution.
+    if es.hi_spans.len > 0 { highlight_measure(es); }
     es.p_x = x;
     es.p_y = y;
     es.p_s = scale;
@@ -5365,6 +5497,15 @@ fn paint_overlay(es: Es&, rects: Val) {
     }
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
+    if es.hi_used {
+        let had = es.hi_spans.len > 0;
+        es.hi_at.clear();
+        es.hi_spans.clear();
+        es.hi_pe = -1;
+        style_now(es);
+        hook0(es, "paintHighlights");
+        if had || es.hi_spans.len > 0 { es.raster_ver = -1; es.frame_ready = false; es.scene_capture = -1; }
+    }
     damage_resolve(es);
     let previous = es.scene_capture;
     es.scene_capture = -1;
@@ -5393,7 +5534,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
     es.frame_direct = overlay.k != VK_OBJ && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
-    es.frame_allow = es.frame_direct && !param_true(es, p, "skipPartial");
+    es.frame_allow = es.frame_direct && es.hi_spans.len == 0 && !param_true(es, p, "skipPartial");
     es.under = 255;
     if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent

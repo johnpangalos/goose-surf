@@ -3126,6 +3126,9 @@ fn style_update(es: Es&) {
     es.root_vars = -1;
     es.root_var_at.clear();
     es.style_pes.clear();
+    es.hi_measured = -1;
+    es.hi_cached.clear();
+    es.hi_styles.clear();
     css_registered(es);
     for i in es.nodes.len { es.nodes[i].style = -1; }
     es.css_moving.clear();
@@ -3965,6 +3968,13 @@ fn css_push_chain(es: Es&, head: i64) {
     while i >= 0 { es.rule_cand.push(i); i = es.rule_next[i]; }
 }
 fn css_match_rules(es: Es&, n: i64, pe: i64) {
+    css_match_collect(es, n, pe);
+    css_match_finish(es);
+}
+fn css_match_finish(es: Es&) {
+    for i in es.mlist.len { es.mlist[i] = es.act[es.mlist[i]].rule; }
+}
+fn css_match_collect(es: Es&, n: i64, pe: i64) {
     if es.rule_stale { css_index(es); }
     let mask = if pe < 0 { pe_el_mask } else if pe == W_BEFORE { pe_before_mask } else if pe == W_AFTER { pe_after_mask } else { dict_or(es.rule_pes, pe, 0) };
     if mask == 0 { return; }
@@ -4119,7 +4129,6 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
             es.mlist[k] = order;
         }
     }
-    for i in es.mlist.len { es.mlist[i] = es.act[es.mlist[i]].rule; }
 }
 fn style_element(es: Es&, n: i64) {
     var pn = style_parent(es, n);
@@ -4268,6 +4277,98 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     }
     style_fix(es, ps, n);
     return ps;
+}
+// Highlight styles use the originating element for font metrics and custom
+// properties. Only the paint properties below can come from highlight rules.
+fn highlight_property(p: i64) -> bool {
+    return p == X_COLOR || p == X_BACKGROUND_COLOR || p == X_TEXT_SHADOW ||
+        p == X_TEXT_DECORATION_LINE || p == X_TEXT_DECORATION_COLOR || p == X_TEXT_DECORATION_STYLE ||
+        p == X_TEXT_DECORATION_THICKNESS || p == X_TEXT_UNDERLINE_OFFSET ||
+        p == X_FILL || p == X_STROKE || p == X_STROKE_WIDTH;
+}
+fn highlight_base(es: Es&, n: i64, base: i64, h: HighlightStyle) -> i64 {
+    let ps = style_new(es, n, base);
+    let dst = es.styles[ps].values;
+    if h.st >= 0 {
+        let src = es.styles[h.st].values;
+        if h.fg { es.cvals[dst + X_COLOR] = es.cvals[src + X_COLOR]; }
+        if h.bg { es.cvals[dst + X_BACKGROUND_COLOR] = es.cvals[src + X_BACKGROUND_COLOR]; }
+        if h.shadow { es.cvals[dst + X_TEXT_SHADOW] = es.cvals[src + X_TEXT_SHADOW]; }
+        es.cvals[dst + X_TEXT_DECORATION_LINE] = es.cvals[src + X_TEXT_DECORATION_LINE];
+        es.cvals[dst + X_TEXT_DECORATION_COLOR] = es.cvals[src + X_TEXT_DECORATION_COLOR];
+        es.cvals[dst + X_TEXT_DECORATION_STYLE] = es.cvals[src + X_TEXT_DECORATION_STYLE];
+        es.cvals[dst + X_TEXT_DECORATION_THICKNESS] = es.cvals[src + X_TEXT_DECORATION_THICKNESS];
+        es.cvals[dst + X_TEXT_UNDERLINE_OFFSET] = es.cvals[src + X_TEXT_UNDERLINE_OFFSET];
+    }
+    return ps;
+}
+// A container unit can occur solely in a highlight. In that case the layout
+// pass didn't gather container sizes. Sample them at most once per revision.
+fn highlight_measure(es: Es&) {
+    if !es.cq_used && es.hi_measured != es.dom_ver {
+        let _measured = cq_measure(es);
+        es.hi_measured = es.dom_ver;
+    }
+}
+// Custom highlights inherit from the same highlight on the parent. Resolve
+// both the named and universal rule lists in cascade order, keeping the
+// originating element for custom properties, font metrics and relative units.
+fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
+    let key = (st << 32) + pe;
+    let had = dict_or(es.hi_cached, key, -1);
+    if had >= 0 { return es.hi_styles[had]; }
+    let any = if str_eq_ascii(es, pe, "selection") { pe } else { atom(es, "highlight") };
+    if es.rule_stale { css_index(es); }
+    if dict_or(es.rule_pes, any, 0) == 0 && dict_or(es.rule_pes, pe, 0) == 0 { return HighlightStyle {}; }
+    let mark = es.hi_walk.len;
+    var up = st;
+    var h = HighlightStyle {};
+    while up >= 0 {
+        let cached = dict_or(es.hi_cached, (up << 32) + pe, -1);
+        if cached >= 0 { h = es.hi_styles[cached]; break; }
+        es.hi_walk.push(up);
+        up = es.styles[up].parent;
+    }
+    for i in mark..es.hi_walk.len {
+        let base = es.hi_walk[es.hi_walk.len - (i - mark) - 1];
+        let n = es.styles[base].node as i64;
+        if n < 0 || es.nodes[n].kind != NK_ELEMENT { continue; }
+        es.mlist.clear();
+        es.mkeys.clear();
+        css_match_collect(es, n, any);
+        if pe != any { css_match_collect(es, n, pe); }
+        css_match_finish(es);
+        if es.mlist.len > 0 {
+            let ps = highlight_base(es, n, base, h);
+            for j in es.mlist.len {
+                let r = es.rules[es.mlist[j]];
+                for k in r.dn {
+                    let d = es.decls[r.d0 + k];
+                    let p = if d.prop == -3 { dict_or(es.css_ids, d.name, -1) } else { d.prop as i64 };
+                    if p == X_COLOR { h.fg = true; }
+                    if p == X_BACKGROUND_COLOR || d.prop == -3 && dict_or(es.css_short, d.name, 0) == SH_BACKGROUND { h.bg = true; }
+                    if p == X_TEXT_SHADOW { h.shadow = true; }
+                }
+            }
+            es.hints.clear();
+            es.cx_node = n;
+            es.cx_st = base;
+            es.cx_lh = base;
+            style_building = true;
+            es.cq_self = true;
+            style_apply(es, ps, 0);
+            es.cq_self = false;
+            style_building = false;
+            h.st = ps;
+        }
+        es.hi_cached.insert((base << 32) + pe, es.hi_styles.len);
+        es.hi_styles.push(h);
+    }
+    es.hi_walk.resize(mark);
+    es.cx_node = es.styles[st].node;
+    es.cx_st = st;
+    es.cx_lh = st;
+    return h;
 }
 // Note what moves on element n: its animations, what changed under a
 // transition; then put the values of running animations over its style.
@@ -4609,6 +4710,7 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         }
     }
     for pass in 5 {
+        if es.cq_self && pass != 4 { continue; }
         // 0: custom properties; 1: font-family; 2: font-size; 3: line-height
         // and the font; 4: the rest
         if pass == 1 { css_vars_resolve(es, st); }
@@ -5421,6 +5523,7 @@ fn css_vars_resolve(es: Es&, st: i64) {
 // Compute a specified value into the style.
 // Calculations may come out beyond what a property allows.
 recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
+    if es.cq_self && !highlight_property(p) { return; }
     style_put(es, st, p, v);
     if v.k != CV_CALC && p != X_OPACITY && p != X_FONT_WEIGHT { return; }
     let at = es.styles[st].values + p;

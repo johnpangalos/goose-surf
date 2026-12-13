@@ -413,7 +413,7 @@ struct Realm {
     hooks: i64 = -1,       // prelude hook object
     seed_dir: i32 = -1,    // base offset in es.seed_dirs for lazy realm materialization, or -1
     seed_slots: i32 = 0,   // slots lazily materialized for this realm
-    seed_links: i32[4] = [-1; 4], // parent hooks, blobs, localStorage, sessionStorage
+    seed_links: i32[SEED_LINKS] = [-1; SEED_LINKS], // shared parent data, see seed_links
     ctx: i64 = 1,          // id of its execution context
     slot: i64 = 0,
     parent: i64 = 0,       // the realm of the frame's element
@@ -578,6 +578,8 @@ struct LBox {
     ax: f64 = 0.0, ay: f64 = 0.0,
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
+struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
+struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
 struct Frag { k: u8, box: i32, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
@@ -1029,7 +1031,7 @@ root struct Es {
     rule_stale: bool = true,
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked
-    conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
+    conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_self: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
@@ -1112,6 +1114,9 @@ root struct Es {
     inner_sel: bool = false,
     // the lines left before a box is cut short, and the last of those
     clamp: i64 = -1, clamp_box: i64 = -1, clamp_over: bool = false, clamp_f0: i64 = 0, clamp_f1: i64 = 0, clamp_x: f64 = 0.0, clamp_y: f64 = 0.0,
+    hi_at: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_spans: HighlightSpan[>..] = [],
+    hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false,
+    hi_cached: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_styles: HighlightStyle[>..] = [],
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
@@ -2574,7 +2579,7 @@ fn seed_map_put_pv(es: Es&, tab: i64, pk_in: u64, pv: u64) {
     es.maptabs[tab].size += 1;
 }
 
-const SEED_LINKS: i64 = 4;
+const SEED_LINKS: i64 = 7;
 const SEED_CHUNK: i64 = 64;
 
 fn seed_map_alloc(es: Es&, r: i64) {
@@ -2701,6 +2706,9 @@ recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
         let d = seed_obj_for(es, r, so.d);
         es.objs[id].c = c;
         es.objs[id].d = d;
+    } else if so.cls == OC_BOUND {
+        let target = seed_obj_for(es, r, so.a);
+        es.objs[id].a = target;
     } else if so.cls == OC_PROXY {
         let a = seed_obj_for(es, r, so.a);
         let b = seed_obj_for(es, r, so.b);

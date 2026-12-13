@@ -1686,8 +1686,8 @@ fn text_rects(es: Es&, n: i64, lo: i64, hi: i64) {
     layout_update(es);
     var b: i64 = es.nodes[n].box;
     if b < 0 { svg_text_rects(es, n, lo, hi); return; }
-    if lo == hi && lo >= 0 && (es.boxes[b].ctl == CT_TEXT || es.boxes[b].ctl == CT_AREA) {
-        control_position(es, b, 0.0, 0.0, lo);
+    if lo >= 0 && hi >= lo && (es.boxes[b].ctl == CT_TEXT || es.boxes[b].ctl == CT_AREA) {
+        control_position(es, b, 0.0, 0.0, lo, hi);
         return;
     }
     while b >= 0 && es.boxes[b].kind == BX_TEXT {
@@ -1765,7 +1765,7 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
         let q = es.boxes[rb];
         let x, y, ok = tf_in(es, lb_tf(es, q), vx + es.doc_sx, vy + es.doc_sy);
         if !ok { return -1, 0; }
-        let out = control_position(es, rb, x, y, -1);
+        let out = control_position(es, rb, x, y, -1, -1);
         return root, out;
     }
     var best_y = 1.0e9;
@@ -1806,56 +1806,69 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
     return q.node, f.d0 + min(at, f.dn);
 }
-// Where in a line of a control's text, shown between left and left + w, x is.
-// Hit testing and CaretPosition rectangles must use the same visual line,
-// alignment and password masking. A negative offset requests a hit test.
-fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64) -> i64 {
+// Hit tests, caret positions and ranges share wrapping, alignment and
+// password masking. A negative start requests a hit test.
+fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) -> i64 {
     let q = es.boxes[b];
-    let v = control_value(es, q.node);
-    let z = es.strs[v];
+    let z = es.strs[control_value(es, q.node)];
     let start = es.ltext.len;
-    for i in z.len { es.ltext.push(es.units[z.start + i]); }
+    let single = q.ctl == CT_TEXT;
+    let mask = single && input_type_is(es, q.node, "password");
+    for i in z.len { es.ltext.push(if mask { 0x2022 as u16 } else { es.units[z.start + i] }); }
     let st = q.st;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
     let left = q.ax + lb_bl(es, q) + lb_pl(es, q);
     let w = q.w - hedge(es, b);
-    var top = q.ay + lb_bt(es, q) + lb_pt(es, q);
-    var s: i64 = 0;
-    var n = z.len;
-    if q.ctl == CT_TEXT {
-        if input_type_is(es, q.node, "password") { for i in z.len { es.ltext[start + i] = 0x2022 as u16; } }
-    } else {
-        let lh = line_height(es, st);
-        while s <= z.len {
-            let e, next = area_line(es, st, start, s, z.len, w);
-            if next > z.len || (offset < 0 && y < top + lh) || (offset >= 0 && offset < next) {
-                n = e - s;
-                break;
-            }
-            top += lh;
-            s = next;
-        }
-    }
-    let lo = start + s;
-    let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
+    let lh = line_height(es, st);
+    let h = face_asc(es, face, fs) + face_desc(es, face, fs);
     let al = s_kw(es, st, X_TEXT_ALIGN);
     let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
-    var at = left;
-    if room > 0.0 { if al == W_CENTER { at += room / 2.0; } else if al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl { at += room; } }
+    let align_right = al == W_RIGHT || al == W_START && rtl || al == W_END && !rtl;
+    let mark = es.rect_out.len;
+    var top = q.ay + lb_bt(es, q) + lb_pt(es, q);
+    var s: i64 = 0;
     var out = offset;
-    if offset < 0 {
-        out = s + caret_in(es, st, lo, n, x - at);
-    } else if offset <= z.len {
-        let face = style_face(es, st);
-        let fs = s_fs(es, st);
-        let h = face_asc(es, face, fs) + face_desc(es, face, fs);
-        if q.ctl == CT_TEXT { top = q.ay + lb_b0(es, q) - face_asc(es, face, fs); }
-        else { top += floor((line_height(es, st) - h) / 2.0); }
-        let dx = text_upto(es, face, fs, s_len(es, st, X_LETTER_SPACING, 0.0), lo, min(n, offset - s), n);
-        let mark = es.rect_out.len;
-        es.rect_out.push(at + dx - es.doc_sx); es.rect_out.push(top - es.doc_sy);
-        es.rect_out.push(0.0); es.rect_out.push(h);
-        rects_out(es, b, mark);
+    while s <= z.len {
+        var e = z.len;
+        var next = e + 1;
+        if !single {
+            let last, following = area_line(es, st, start, s, z.len, w);
+            e = last;
+            next = following;
+        }
+        let hit = offset < 0;
+        let here = if hit { next > z.len || y < top + lh }
+            else { offset < next && (limit > s || limit == offset && offset >= s) };
+        if here {
+            let lo = start + s;
+            let n = e - s;
+            let room = w - text_width(es, face, fs, spacing, lo, n);
+            var at = left;
+            if room > 0.0 {
+                if al == W_CENTER { at += room / 2.0; }
+                else if align_right { at += room; }
+            }
+            if hit {
+                out = s + caret_in(es, st, lo, n, x - at);
+                break;
+            }
+            let row = if single { q.ay + lb_b0(es, q) - face_asc(es, face, fs) }
+                else { top + floor((lh - h) / 2.0) };
+            let x0 = text_upto(es, face, fs, spacing, lo, min(n, max(0, offset - s)), n);
+            let x1 = if limit == offset { x0 } else { text_upto(es, face, fs, spacing, lo, min(n, limit - s), n) };
+            es.rect_out.push(at + x0 - es.doc_sx);
+            es.rect_out.push(row - es.doc_sy);
+            es.rect_out.push(max(0.0, x1 - x0));
+            es.rect_out.push(h);
+            if limit <= next { break; }
+        }
+        if next <= s { break; }
+        top += lh;
+        s = next;
     }
+    if es.rect_out.len > mark { rects_out(es, b, mark); }
     es.ltext.resize(start);
     return out;
 }
@@ -2200,6 +2213,36 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     let st = es.nodes[n].style;
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
+        if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") {
+            var name = atom(es, "selection");
+            if pe_starts(es, pe, "highlight(") {
+                let t = es.strs[pe];
+                var sp = SelP { pos: t.start + 10, end: t.start + t.len };
+                name = sp_highlight(es, sp, false);
+                if name < 0 || sp.pos != sp.end { return -1; }
+            }
+            layout_update(es);
+            let base = es.nodes[n].style;
+            if base < 0 { return -1; }
+            highlight_measure(es);
+            let h = highlight_style(es, base, name);
+            if h.st >= 0 {
+                if es.styles[h.st].parent == base { return h.st; }
+                // Painting can share an ancestor's colors. CSSOM also needs
+                // the originating element's inherited properties and metrics.
+                let ps = highlight_base(es, n, base, h);
+                let slot = dict_or(es.hi_cached, (base << 32) + name, -1);
+                if slot >= 0 { es.hi_styles[slot].st = ps; }
+                return ps;
+            }
+            // An unstyled highlight inherits text properties only.
+            let key = -1 - base;
+            let old = dict_or(es.style_pes, key, -1);
+            if old >= 0 { return old; }
+            let blank = style_new(es, n, base);
+            es.style_pes.insert(key, blank);
+            return blank;
+        }
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
         if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") {
@@ -2356,6 +2399,22 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, w);
         el_push(es, o, v_int(at));
         return v_obj(o), true;
+    }
+    if id == 1613 {
+        // A registry supplies spans in painting order when a frame is captured.
+        // Look up existing selector names only, so transient registry entries
+        // do not permanently intern arbitrary page strings.
+        es.hi_used = true;
+        if a0.k == VK_STR { es.hi_pe = highlight_pe(es, a0.r, false); }
+        else {
+            let n = node_of(es, a0);
+            if n >= 0 && es.hi_pe >= 0 && a2.n > a1.n {
+                let next = dict_or(es.hi_at, n, -1);
+                es.hi_at.insert(n, es.hi_spans.len);
+                es.hi_spans.push(HighlightSpan { pe: es.hi_pe, lo: a1.n as! i64, hi: a2.n as! i64, next: next });
+            }
+        }
+        return v_undef(), true;
     }
     if id == 1568 {
         // selection(node, lo, hi): that of it is selected too; of no node, nothing is
