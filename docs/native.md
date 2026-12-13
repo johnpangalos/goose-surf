@@ -27,14 +27,27 @@ the trusted control script `host.js` and a small `scene_host.wasm` for
 [client-side scene playback](../ROADMAP.md#scene-capture-and-streaming).
 The host loads the player only when a client requests it.
 
-For a smaller distribution, pack the engine prelude and fonts after the
-build. This optional step needs Python 3 and `liblz4.so.1` on the build
-machine. The Goose decoder runs without liblz4. Use a new output directory.
+When the build machine can run `ks-engine` and has `liblz4.so.1`, the build
+records the initial window and its compiled browser scripts. It embeds this
+compressed image in the executable. Otherwise the engine compiles the browser
+scripts on startup. The Goose decoder runs without liblz4.
+
+The development directory retains `web.js`. The engine checks its contents
+on launch and compiles locally edited scripts from source. For a smaller
+distribution, pack the assets after the build with Python 3 and
+`liblz4.so.1`. Use a new output directory.
 
 ```sh
 python3 tools/pack-assets.py out/assets out/packed
 ./out/ks-serve --assets out/packed --port 0
 ```
+
+Keep the packed assets and executable from the same build together.
+If the scripts still match the embedded image, the packer replaces them
+with a 32-byte source digest in `web.seal`. An engine without a matching
+image rejects that directory. Otherwise the packer includes compressed
+source. The engine only restores a window image linked into its own binary.
+Run `python3 test/prelude.py` to check both startup paths.
 
 The built directory includes the [Encoding Standard](https://encoding.spec.whatwg.org/)
 indexes and their [license](../host/ENCODING-LICENSE). The native host and

@@ -1,6 +1,7 @@
 // The engine process: one page. Reads JSON lines on stdin, writes JSON lines
 // on stdout. A "commit" line brings the document; everything else acts on it.
 import ks_page;
+import ks_prelude;
 import es_gc;
 import ks_canvas;
 import ks_codec;
@@ -301,40 +302,70 @@ fn main() {
     es.realms[0].doc = es.doc;
     web_init(es);
     let roots = es.objs.len;
+    let base = PreludeBase {
+        objects: roots, strings: es.strs.len, units: es.units.len,
+        props: es.props.len, accessors: es.accessors.len, syms: es.syms.len,
+    };
     let start = es.src.len;
     let files = es.srcs.len;
-    es.src.append("(() => {\n");
     var path: u8[>..] = [];
     arg(arg_count() - 1, path);
     var mode: u8[>..] = [];
     if arg_count() == 3 { arg(1, mode); }
     let record = mode[..] == "--record-startup";
-    if !record {
-        let dir = path.len;
-        path.append("/web.slots");
-        var data: u8[>..] = [];
-        if read_file(path[..], data) { boot_order(es, roots, data[..]); }
-        path.resize(dir);
-    }
+    let record_prelude = mode[..] == "--record-prelude";
+    var web_bytes: u8[>..] = [];
+    let dir = path.len;
     path.append("/web.js");
-    if !read_asset(path[..], es.src) { write_stderr("cannot read web.js\n"); return; }
-    es.src.append("\n})();\n");
-    es.ktmp.clear();
-    es.prelude = compile_source(es, start, es.src.len, false);
-    es.quiet_tmpls = es.tmpls.len;
-    if es.prelude >= 0 {
-        // Built-ins have native toString results and no script positions.
-        // Keep their bytecode for new realms. Only user scripts need the
-        // source text and its matching entry in the source position table.
-        es.src.resize(start);
-        es.srcs.resize(files);
-        let f = make_closure(es, es.prelude, -1);
-        let v, ok = call0(es, v_obj(f), v_obj(es.global));
-        if !ok { let e = es.exc; page_error(es, e); out_flush(es); }
-    } else { let e = es.exc; page_error(es, e); out_flush(es); }
-    world_init(es, 0);
-    gc_init(es, roots);
-    if record { boot_record(es, roots); return; }
+    let found = read_asset(path[..], web_bytes);
+    path.resize(dir);
+    if !record && !record_prelude && use_snapshot(path[..], web_bytes[..], found) {
+        // Loading writes arena state in place. Never compile on a partial VM.
+        if !prelude_load(es, base) {
+            write_stderr("cannot restore embedded web prelude\n");
+            return;
+        }
+    } else {
+        if !found { write_stderr("cannot read web.js\n"); return; }
+        if !record {
+            path.append("/web.slots");
+            var data: u8[>..] = [];
+            if read_file(path[..], data) { boot_order(es, roots, data[..]); }
+            path.resize(dir);
+        }
+        es.src.append("(() => {\n");
+        es.src.append(web_bytes[..]);
+        es.src.append("\n})();\n");
+        es.ktmp.clear();
+        es.prelude = compile_source(es, start, es.src.len, false);
+        es.quiet_tmpls = es.tmpls.len;
+        if es.prelude >= 0 {
+            // Built-ins have native toString results and no script positions.
+            // Keep their bytecode for new realms. Only user scripts need the
+            // source text and its matching entry in the source position table.
+            es.src.resize(start);
+            es.srcs.resize(files);
+            let f = make_closure(es, es.prelude, -1);
+            let v, ok = call0(es, v_obj(f), v_obj(es.global));
+            if !ok {
+                if record_prelude || record { write_stderr("cannot initialize web.js\n"); return; }
+                let e = es.exc; page_error(es, e); out_flush(es);
+            }
+        } else {
+            if record_prelude || record { write_stderr("cannot compile web.js\n"); return; }
+            let e = es.exc; page_error(es, e); out_flush(es);
+        }
+        world_init(es, 0);
+        gc_init(es, roots);
+        if record { boot_record(es, roots); return; }
+        if record_prelude {
+            if es.prelude < 0 || !prelude_record(es, base, web_bytes[..]) {
+                write_stderr("cannot record prelude\n");
+            }
+            return;
+        }
+    }
+    web_bytes.clear();
     es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.

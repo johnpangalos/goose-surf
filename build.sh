@@ -34,7 +34,16 @@ build_native() {
   mv "out/$2.new" "out/$2"
   rm "out/$2.c"
 }
-build_native ks_engine ks-engine src/native/sandbox.c
+"toolchain/$goose/bin/goosew" src/ks_engine.goose --target native -O2 --stack-reserve 64G -o out/ks-engine.c
+"$cc" -O2 -w -fstack-protector-strong -fPIE -c out/ks-engine.c -o out/ks-engine.o
+"$cc" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+rm out/ks-engine.c
+link_engine() {
+  "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now out/ks-engine.o out/ks-sandbox.o \
+    src/native/prelude.c "$@" -o out/ks-engine.new -lm
+}
+link_engine
+mv out/ks-engine.new out/ks-engine
 if [[ "${1:-}" != --browser ]]; then build_native es_main es; fi
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
@@ -51,6 +60,17 @@ else
   rm -f out/assets/web.slots.new out/assets/web.slots
   echo 'Skipping the optional startup allocation profile' >&2
 fi
+# Reuse the compiled object for the second link. If the build machine
+# cannot run the engine or compress its image, keep the source loader.
+rm -f out/assets/web.seal out/ks-prelude.h
+if out/ks-engine --record-prelude out/assets > out/ks-prelude.raw && [[ -s out/ks-prelude.raw ]]; then
+  python3 tools/pack-assets.py --embed out/assets out/ks-prelude.h < out/ks-prelude.raw
+  if [[ -s out/ks-prelude.h ]]; then
+    link_engine -DKS_PRELUDE_EMBEDDED -Iout
+    mv out/ks-engine.new out/ks-engine
+  fi
+fi
+rm -f out/ks-engine.o out/ks-sandbox.o out/ks-prelude.h out/ks-prelude.raw
 cp src/editing/commands.js out/assets/editing.js
 
 # Use the system HTTP/WebSocket implementation on supported Linux builds.

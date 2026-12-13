@@ -25,7 +25,8 @@ fn asset_block(src: const u8[:], dst: u8[:]) -> bool {
         let n, start = run_length(src, p + 1, tag >> 4);
         if n < 0 || start + n > src.len || w + n > dst.len { return false; }
         let input = src[start..start + n];
-        for i in n { dst[w + i] = input[i]; }
+        if n <= 8 { for i in n { dst[w + i] = input[i]; } }
+        else { dst[w..w + n].copy_from(input); }
         w += n;
         p = start + n;
         if p == src.len { return w == dst.len; }
@@ -33,9 +34,14 @@ fn asset_block(src: const u8[:], dst: u8[:]) -> bool {
         let dist = binary::u16le(src, p) as i64;
         let extra, next = run_length(src, p + 2, tag & 15);
         if dist == 0 || dist > w || extra < 0 || w + extra + 4 > dst.len { return false; }
-        // Copy forward because matches can repeat within their own output.
-        for i in (extra + 4) { dst[w + i] = dst[w + i - dist]; }
-        w += extra + 4;
+        // Overlapping matches can repeat within their own output.
+        let m = extra + 4;
+        if m <= 12 || dist < m {
+            for i in m { dst[w + i] = dst[w + i - dist]; }
+        } else {
+            dst[w..w + m].copy_from(dst[w - dist..w - dist + m]);
+        }
+        w += m;
         p = next;
     }
     return false;

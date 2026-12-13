@@ -2270,19 +2270,26 @@ fn pmap_detach(es: Es&, obj: i64) {
         p = es.props[p].next;
     }
 }
+// A restored window can build this immutable table directly, without
+// allocating and subsequently discarding a mutable property index.
+fn pmap_base_init(es: Es&, count: i64) {
+    es.base_pmap.resize(max(8, (count * 3 + 1) / 2), PMapSlot {});
+}
+fn pmap_base_add(es: Es&, slot: PMapSlot) {
+    let n = es.base_pmap.len;
+    var j = (((pmap_hash(slot.key) >> 32) * (n as u64)) >> 32) as! i64;
+    while es.base_pmap[j].prop >= 0 {
+        j += 1;
+        if j == n { j = 0; }
+    }
+    es.base_pmap[j] = slot;
+}
 fn pmap_freeze(es: Es&) {
     if es.pmap_count == 0 || es.base_pmap.len > 0 { return; }
-    let n = max(8, (es.pmap_count * 3 + 1) / 2);
-    es.base_pmap.resize(n, PMapSlot {});
+    pmap_base_init(es, es.pmap_count);
     for i in es.pmap_slots.len {
         let s = es.pmap_slots[i];
-        if s.prop < 0 { continue; }
-        var j = (((pmap_hash(s.key) >> 32) * (n as u64)) >> 32) as! i64;
-        while es.base_pmap[j].prop >= 0 {
-            j += 1;
-            if j == n { j = 0; }
-        }
-        es.base_pmap[j] = s;
+        if s.prop >= 0 { pmap_base_add(es, s); }
     }
     for i in es.objs.len {
         if es.objs[i].cls >= 0 && es.objs[i].indexed {
