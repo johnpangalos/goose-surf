@@ -72,7 +72,8 @@ fn rough_layout(es: Es&) {
     es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
     es.doc_h = es.vh;
-    es.doc_back = false;
+    es.doc_back = false; es.doc_up = false;
+    es.icb = Rect { x: 0.0, y: 0.0, w: es.vw, h: es.vh };
     es.rough_order.clear();
     es.rough_rects.clear();
     es.rough_rects.resize(es.nodes.len, Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });

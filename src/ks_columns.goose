@@ -243,7 +243,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let pitch = if rtl { 0.0 - w - gap } else { w + gap };
     let edge = if rtl { cw - w } else { 0.0 };
     let py = bx_bt(es, b) + bx_pt(es, b);
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
     let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
     bx_set_cr(es, b, es.col_runs.len);

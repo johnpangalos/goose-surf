@@ -847,6 +847,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         else {
             let code = dict_or(es.css_short, name, 0);
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
+            if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
             if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_WRAP || code == SH_COLLAPSE {
                 es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
@@ -854,6 +855,24 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         }
     }
     es.vt.resize(mark);
+}
+// These properties stay in the cascade's text store. Reject invalid
+// declarations before they can hide an earlier valid gutter.
+fn scrollbar_decl(es: const Es&, name: i64, mark: i64, n: i64) -> bool {
+    if es.strs[name].len != 16 && es.strs[name].len != 15 { return true; }
+    let gutter = str_eq_ascii(es, name, "scrollbar-gutter");
+    if !gutter && !str_eq_ascii(es, name, "scrollbar-width") { return true; }
+    let t = es.vt[mark];
+    if t.t != VT_IDENT || n > 2 { return false; }
+    if n == 1 {
+        if t.s == W_AUTO || css_wide(es, t) { return true; }
+        if gutter { return str_eq_ascii(es, t.s, "stable"); }
+        return t.s == W_NONE || str_eq_ascii(es, t.s, "thin");
+    }
+    let u = es.vt[mark + 1];
+    if !gutter || u.t != VT_IDENT { return false; }
+    return str_eq_ascii(es, t.s, "stable") && str_eq_ascii(es, u.s, "both-edges") ||
+        str_eq_ascii(es, t.s, "both-edges") && str_eq_ascii(es, u.s, "stable");
 }
 // A declaration's text with var() put in, or -1 when it means nothing: there
 // is no <!-- or --> in a value.
@@ -936,6 +955,18 @@ fn css_space_word(es: const Es&, t: VTok) -> i64 {
 fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || css_reverts(t.s)); }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
+    if id == X_WRITING_MODE && n == 1 && t.t == VT_IDENT {
+        // The SVG writing-mode aliases compute to CSS writing modes.
+        if str_eq_ascii(es, t.s, "tb") || str_eq_ascii(es, t.s, "tb-rl") {
+            css_push(es, id, cv_kw(W_VERTICAL_RL), imp);
+            return;
+        }
+        if str_eq_ascii(es, t.s, "lr") || str_eq_ascii(es, t.s, "rl") ||
+            str_eq_ascii(es, t.s, "lr-tb") || str_eq_ascii(es, t.s, "rl-tb") {
+            css_push(es, id, cv_kw(W_HORIZONTAL_TB), imp);
+            return;
+        }
+    }
     if id == X_WHITE_SPACE {
         let auto0 = cv_kw(W_AUTO);
         var plain = n == 1 && (css_wide(es, t) || css_space_word(es, t) == 0);
@@ -5610,6 +5641,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
         let pd = s_kw(es, up, X_DISPLAY);
         if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID { style_blockify(es, st); }
+        // An inline that changes writing mode establishes a formatting
+        // context of its own. Its contents cannot share the parent's line.
+        else if es.cvals[at + X_DISPLAY].s == W_INLINE &&
+            es.cvals[at + X_WRITING_MODE].s != s_kw(es, up, X_WRITING_MODE) {
+            es.cvals[at + X_DISPLAY] = cv_kw(W_INLINE_BLOCK);
+        }
     }
     // the flexible boxes of old, as those of today
     let disp = s_kw(es, st, X_DISPLAY);

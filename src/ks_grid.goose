@@ -1119,7 +1119,7 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
 }
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     let cgap = s_len(es, st, X_COLUMN_GAP, cw);
     var rgap = s_len(es, st, X_ROW_GAP, max(ch, 0.0));

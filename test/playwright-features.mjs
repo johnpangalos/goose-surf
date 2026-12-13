@@ -2176,6 +2176,49 @@ T.debuggerSources = async ({page, context}) => {
   await other.detach();
   await client.detach();
 };
+T.scrollGutters = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 }
+    aside { position: fixed; inset: 0 }
+    main { direction: rtl; overflow: hidden; scrollbar-gutter: stable; width: 200px; height: 80px; border: 2px solid; }
+    section { width: 300px; height: 200px }
+  </style><main><section></section></main><aside></aside>`);
+  const result = await page.evaluate(() => {
+    const root = document.documentElement, fixed = document.querySelector('aside');
+    const scroller = document.querySelector('main');
+    const port = () => {
+      const r = fixed.getBoundingClientRect();
+      return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom,
+        innerWidth - root.clientWidth, innerHeight - root.clientHeight];
+    };
+    const box = () => [scroller.clientLeft, scroller.clientWidth, scroller.scrollWidth, scroller.offsetWidth];
+    root.style.cssText = 'scrollbar-gutter:stable both-edges; overflow:hidden';
+    const a = [port(), box()];
+    root.style.writingMode = 'vertical-rl';
+    scroller.style.cssText = 'writing-mode:horizontal-tb; scrollbar-gutter:stable both-edges; scrollbar-width:thin';
+    const b = [port(), box()];
+    root.style.scrollbarWidth = scroller.style.scrollbarWidth = 'none';
+    return [...a, ...b, port(), box()];
+  });
+  assert.deepEqual(result, [
+    [15, 0, 15, 0, 0, 0], [17, 185, 300, 204],
+    [0, 15, 0, 15, 0, 0], [12, 180, 300, 204],
+    [0, 0, 0, 0, 0, 0], [2, 200, 300, 204]
+  ]);
+  await page.setContent(`<!doctype html><style>
+    section {width:200px;overflow:hidden;scrollbar-gutter:stable;scrollbar-gutter:unstable}
+    article {writing-mode:vertical-rl}
+    article div {writing-mode:horizontal-tb}
+    aside {float:left;width:100px;height:100px}
+    span {writing-mode:vertical-rl;font:20px/1 Arial;height:3em;border-right:10px solid}
+  </style><section></section><article><div><aside></aside></div></article><span>HHH</span>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const article = document.querySelector('article'), span = document.querySelector('span');
+    return [document.querySelector('section').clientWidth, article.offsetWidth, article.offsetHeight,
+      getComputedStyle(span).display, span.offsetWidth, span.offsetHeight];
+  }), [185, 100, 100, 'inline-block', 30, 60]);
+};
+
 T.verticalFlow = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0 }

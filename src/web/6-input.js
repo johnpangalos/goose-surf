@@ -43,8 +43,8 @@ const snapPosition = (el, root, x, y) => {
   const css = getComputedStyle(el);
   const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
   if (!axis || axis === 'none') return [x,y];
-  const m = $.metrics(el), bounds = root ? [0,0] : $.rect(el);
-  const size = root ? [G.innerWidth,G.innerHeight] : [m[0],m[1]];
+  const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
+  const size = [m[0],m[1]];
   const current = root ? [G.scrollX,G.scrollY] : [m[7],m[6]];
   const vertical = css.writingMode.startsWith('vertical');
   const requested = [x,y], result = [x,y], best = [Infinity,Infinity];
@@ -97,11 +97,11 @@ K.reveal = (n, o) => {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
     if (!isRoot && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
-    const m = $.metrics(p), r = $.rect(n), stuck = $.offset(n, null, true);
+    const m = $.metrics(p, 'scrollport'), r = $.rect(n), stuck = $.offset(n, null, true);
     r[0] -= stuck[0]; r[1] -= stuck[1];
     let vx, vy;
-    if (isRoot) { vx = 0; vy = 0; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
-    const w = isRoot ? G.innerWidth : m[0], h = isRoot ? G.innerHeight : m[1];
+    if (isRoot) { vx = m[3]; vy = m[2]; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
+    const w = m[0], h = m[1];
     if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) continue;
     const css = o.ifNeeded ? null : getComputedStyle(p);
     const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;

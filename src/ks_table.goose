@@ -372,7 +372,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     let m = es.tc.len;
     let sp = table_spacing(es, b);
     let vs = table_rowspacing(es, b);
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let st = es.boxes[b].st;
     let rtl = is_rtl(es, b);
     let cap_t = lay_captions(es, b, 0.0, false);

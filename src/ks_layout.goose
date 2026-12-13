@@ -393,6 +393,8 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
     es.doc_h = es.vh;
+    es.icb = Rect { x: 0.0, y: 0.0, w: es.vw, h: es.vh };
+    es.doc_back = false; es.doc_up = false;
     // A non-rendered frame keeps its document and style, but has no boxes.
     if es.realms[es.shown].frame_hidden || h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
     es.tops_shown.clear();
@@ -402,10 +404,19 @@ fn layout_pass(es: Es&, size_only: bool) {
     if es.tops.len > 0 { build_tops(es, r); }
     es.root_box = r;
     let axis = document_axis(es, r);
+    // The viewport still defines vw and vh. A stable gutter only reduces
+    // the initial containing block, including for fixed descendants.
+    let gap, both = stable_gutter(es, es.boxes[r].st);
+    let start = if both { gap } else { 0.0 };
+    if axis == 0 {
+        es.icb = Rect { x: start, y: 0.0, w: max(0.0, es.vw - start - gap), h: es.vh };
+    } else {
+        es.icb = Rect { x: 0.0, y: start, w: es.vw, h: max(0.0, es.vh - start - gap) };
+    }
     if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
-    box_edges(es, r, es.vw);
-    let bw = block_width(es, r, es.vw);
-    lay(es, r, bw, -1.0, es.vh);
+    box_edges(es, r, es.icb.w);
+    let bw = block_width(es, r, es.icb.w);
+    lay(es, r, bw, -1.0, es.icb.h);
     let was_reuse = es.flow_reuse;
     if !was_reuse { es.flow_frags = es.frags.len; es.flow_text = es.ltext.len; }
     es.flow_reuse = false;
@@ -423,31 +434,58 @@ fn layout_pass(es: Es&, size_only: bool) {
         let _trimmed = trim_memory();
     }
 }
+// Match the regular and thin desktop scrollbar tracks. Scrollbars
+// overlay the page unless the author explicitly reserves a stable gutter.
+fn stable_gutter(es: Es&, st: i64) -> f64, bool {
+    if es.styles[st].vars < 0 { return 0.0, false; }
+    let val, _g = kept_of(es, st, "scrollbar-gutter", "", "", false);
+    if val < 0 || !str_holds(es, val, "stable") { return 0.0, false; }
+    let size, _s = kept_of(es, st, "scrollbar-width", "", "", false);
+    if size >= 0 && str_holds(es, size, "none") { return 0.0, false; }
+    let gap = if size >= 0 && str_holds(es, size, "thin") { 10.0 } else { 15.0 };
+    return gap, str_holds(es, val, "both-edges");
+}
+// Gutters sit between the padding and border. Keep them separate so
+// neither the specified border-box size nor the painted borders change.
+fn box_gutters(es: const Es&, x: const LBox&) -> Gutters {
+    if x.ext < 0 { return Gutters {}; }
+    return es.b_ext[x.ext].gutters;
+}
+fn inline_origin(es: const Es&, b: i64) -> f64 {
+    let x = es.boxes[b];
+    return lb_bl(es, x) + lb_pl(es, x) + (box_gutters(es, x).l as f64);
+}
 fn layout_place(es: Es&) {
     es.placement_pending = false;
     let r = es.root_box;
     let b = es.boxes[r];
     let axis = if b.vertical_stack { document_axis(es, r) } else { 0 };
-    let mt = if axis == 0 { collapsed_top(es, r, es.vw) } else { lb_mt(es, b) };
-    let left = if axis < 0 { es.vw - b.w - lb_mr(es, b) } else { lb_ml(es, b) };
-    es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
+    let mt = if axis == 0 { collapsed_top(es, r, es.icb.w) } else { es.icb.y + lb_mt(es, b) };
+    let left = if axis < 0 { es.vw - b.w - lb_mr(es, b) } else { es.icb.x + lb_ml(es, b) };
+    let view = es.icb;
+    es.clips.push(Clip {
+        x0: if view.x > 0.0 { es.doc_sx + view.x } else { -1.0e9 },
+        y0: if view.y > 0.0 { es.doc_sy + view.y } else { -1.0e9 },
+        x1: if view.w < es.vw { es.doc_sx + view.x + view.w } else { 1.0e9 },
+        y1: if view.h < es.vh { es.doc_sy + view.y + view.h } else { 1.0e9 },
+    });
     es.stx = -1;
     es.sty = -1;
     es.fcb = -1;
     es.fclip = 0;
     es.unstuck = 1;
     es.saw_sticky = false;
-    es.ext_l = 0.0; es.ext_t = 0.0; es.ext_tf = -1;
+    es.ext_l = view.x; es.ext_t = view.y; es.ext_tf = -1;
     let mr, mb = place(es, r, left, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
     es.doc_back = if axis != 0 { axis < 0 } else { doc_runs_left(es, r) };
-    es.doc_w = max(es.vw, if es.doc_back { es.vw - es.ext_l } else { mr });
-    es.doc_h = max(es.vh, max(mb, mt + b.h + lb_mb(es, b)));
-    let x0, x1 = scroll_span(es.doc_w - es.vw, es.doc_back);
-    if es.doc_sx < x0 || es.doc_sx > x1 || es.doc_sy > es.doc_h - es.vh {
-        es.doc_sx = max(x0, min(es.doc_sx, x1));
-        es.doc_sy = max(0.0, min(es.doc_sy, es.doc_h - es.vh));
-    }
+    es.doc_up = axis != 0 && (doc_runs_left(es, r) != (axis == 2));
+    es.doc_w = max(view.w, if es.doc_back { view.x + view.w - es.ext_l } else { mr - view.x });
+    es.doc_h = max(view.h, if es.doc_up { view.y + view.h - es.ext_t } else { max(mb, mt + b.h + lb_mb(es, b)) - view.y });
+    let x0, x1 = scroll_span(es.doc_w - view.w, es.doc_back);
+    let y0, y1 = scroll_span(es.doc_h - view.h, es.doc_up);
+    es.doc_sx = max(x0, min(es.doc_sx, x1));
+    es.doc_sy = max(y0, min(es.doc_sy, y1));
     if es.saw_sticky { let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0); }
 }
 
@@ -1790,7 +1828,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_BLOCK { return true; }
     if es.boxes[b].anon { return false; }
     let parent = es.boxes[b].parent;
-    if es.axis_box == b || es.boxes[b].out != 0 || es.boxes[b].inl || parent < 0 { return true; }
+    if es.axis_box == b || es.horizontal_root == b || es.boxes[b].out != 0 || es.boxes[b].inl || parent < 0 { return true; }
     let node = es.boxes[b].node;
     if node >= 0 && (is_el(es, node, A_FIELDSET) || is_legend(es, b)) { return true; }
     let pk = es.boxes[parent].kind;
@@ -1921,6 +1959,19 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         return;
     }
     let fl = if anon { 0 } else { layout_flags(es, st) };
+    if !anon && (style_flags(es, st) & SF_OVF) != 0 && scroll_axis(es, st, X_OVERFLOW_Y) && clips_content(es, b) {
+        let gap, both = stable_gutter(es, st);
+        if gap > 0.0 {
+            let at_start = if es.axis_box >= 0 { es.axis_lr && es.axis_sideways } else { s_kw(es, st, X_DIRECTION) == W_RTL };
+            let ext = bx_ext_at(es, b);
+            let one = gap as! u8;
+            es.b_ext[ext].gutters = Gutters {
+                l: if at_start || both { one } else { 0 },
+                r: if !at_start || both { one } else { 0 },
+            };
+            cw = max(0.0, cw - gap - (if both { gap } else { 0.0 }));
+        }
+    }
     var h = bh;
     if h < 0.0 && bh != MEASURE_CONTENT { h = height_prop(es, b, X_HEIGHT, cbh); if h >= 0.0 { h = clamp_h(es, b, h, cbh); } }
     var by_ratio = false;
@@ -2017,7 +2068,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     // but no less than the content takes
     // The table fixes the physical column width. For an orthogonal
     // cell this is the logical height, so a tall line may overflow it.
-    else if !anon && kind == BX_BLOCK && b != es.axis_box && is_cell(es, b) { h = max(h, content + ve); }
+    else if !anon && kind == BX_BLOCK && b != es.axis_box && b != es.horizontal_root && is_cell(es, b) { h = max(h, content + ve); }
     else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE { h = clamp_h(es, b, content + ve, cbh); }
     es.boxes[b].h = h;
     // a button centres its content
@@ -2056,7 +2107,7 @@ fn replaced_baseline(es: Es&, b: i64) {
 }
 // Block children. Returns the content height.
 recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 {
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     var y = 0.0;
     var pm = 0.0;          // pending bottom margin
@@ -2225,7 +2276,7 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
         if r - l >= w - 0.01 || guard_n > 200 || (l <= 0.0 && r >= cw) {
             var fx = l;
             if x.out == 2 { fx = r - w; }
-            es.boxes[c].x = bx_bl(es, b) + bx_pl(es, b) + fx + lb_ml(es, x);
+            es.boxes[c].x = inline_origin(es, b) + fx + lb_ml(es, x);
             es.boxes[c].y = bx_bt(es, b) + bx_pt(es, b) + y + lb_mt(es, x);
             es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
             return;
@@ -2673,7 +2724,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     let end = es.items.len;
     let st = es.boxes[b].st;
     let bfl = layout_flags(es, st);
-    let x0 = bx_bl(es, b) + bx_pl(es, b);
+    let x0 = inline_origin(es, b);
     let y0 = bx_bt(es, b) + bx_pt(es, b);
     let rm = row_metrics_idx(es, st);
     var face: i64 = 0; var fs = 0.0; var lh = 0.0; var asc = 0.0; var desc = 0.0; var xh = 0.0; var strut_a = 0.0; var strut_d = 0.0;
@@ -3316,7 +3367,7 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var mgap = cgap;
     var xgap = rgap;
     if !row { mgap = rgap; xgap = cgap; }
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     let mark = es.fx.len;
     var c = es.boxes[b].first;
@@ -3671,7 +3722,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         else if jc == W_SPACE_AROUND && free > 0.0 { step = free / (n as f64); pos = step / 2.0; }
         else if jc == W_SPACE_EVENLY && free > 0.0 { step = free / ((n + 1) as f64); pos = step; }
     }
-    let px = bx_bl(es, b) + bx_pl(es, b);
+    let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     for k in mark..end {
         let f = es.fx[k];

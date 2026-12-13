@@ -687,8 +687,10 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
     var kclip = clip;
     let clips = clips_content(es, b);
+    let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
     if clips {
-        kclip = clip_with(es, clip, ax + bx_bl(es, b), ay + bx_bt(es, b), ax + bw_ - bx_br(es, b), ay + bh_ - bx_bb(es, b));
+        kclip = clip_with(es, clip, ax + bx_bl(es, b) + (gutters.l as f64), ay + bx_bt(es, b) + (gutters.t as f64),
+            ax + bw_ - bx_br(es, b) - (gutters.r as f64), ay + bh_ - bx_bb(es, b) - (gutters.b as f64));
         if rounded(es, st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
         es.boxes[b].iclip = kclip as i32;
         if kcb == b { kac = kclip; }
@@ -741,6 +743,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         bbl = be.bl; bbt = be.bt; bbr = be.br; bbb = be.bb;
         bpl = be.pl; bpr = be.pr; bpt = be.pt; bpb = be.pb;
     }
+    bbl += gutters.l as f64; bbr += gutters.r as f64;
+    bbt += gutters.t as f64; bbb += gutters.b as f64;
     let bcdy = bx_cdy(es, b);
     let bf0 = es.boxes[b].f0;
     let bfn = es.boxes[b].fn_;
@@ -888,10 +892,10 @@ fn fits_height(es: Es&, st: i64) -> bool {
     return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT;
 }
 recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
-    var x0 = 0.0;
-    var y0 = 0.0;
-    var cw = es.vw;
-    var ch = es.vh;
+    var x0 = es.icb.x;
+    var y0 = es.icb.y;
+    var cw = es.icb.w;
+    var ch = es.icb.h;
     let st = es.boxes[c].st;
     var cb = cb0;
     var kc = aclip;
@@ -900,17 +904,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if top_layer { cb = -1; kc = 0; }
     let fixed = es.boxes[c].out == 4 && cb < 0;
     var kcb = cb;
-    if fixed { x0 = es.doc_sx; y0 = es.doc_sy; kcb = -1; kc = 0; }
+    if fixed { x0 += es.doc_sx; y0 += es.doc_sy; kcb = -1; kc = 0; }
     else if cb >= 0 {
         let p = es.boxes[cb];
         if p.kind == BX_INLINE {
             let r = inline_bounds(es, cb);
             x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
         } else {
-            x0 = p.ax + lb_bl(es, p);
-            y0 = p.ay + lb_bt(es, p);
-            cw = p.w - lb_bl(es, p) - lb_br(es, p);
-            ch = p.h - lb_bt(es, p) - lb_bb(es, p);
+            let g = box_gutters(es, p);
+            x0 = p.ax + lb_bl(es, p) + (g.l as f64);
+            y0 = p.ay + lb_bt(es, p) + (g.t as f64);
+            cw = max(0.0, p.w - lb_bl(es, p) - lb_br(es, p) - ((g.l + g.r) as f64));
+            ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
             if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
         }
     }
@@ -1614,8 +1619,9 @@ fn scrolls_back(es: Es&, b: i64) -> i64 {
 fn scroll_room(es: const Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     if !clips_content(es, b) || x.kind == BX_REPL { return 0.0, 0.0; }
-    let dx = if scroll_axis(es, x.st, X_OVERFLOW_X) { max(0.0, lb_sw(es, x) - (x.w - lb_bl(es, x) - lb_br(es, x))) } else { 0.0 };
-    let dy = if scroll_axis(es, x.st, X_OVERFLOW_Y) { max(0.0, lb_sh(es, x) - (x.h - lb_bt(es, x) - lb_bb(es, x))) } else { 0.0 };
+    let g = box_gutters(es, x);
+    let dx = if scroll_axis(es, x.st, X_OVERFLOW_X) { max(0.0, lb_sw(es, x) - (x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64))) } else { 0.0 };
+    let dy = if scroll_axis(es, x.st, X_OVERFLOW_Y) { max(0.0, lb_sh(es, x) - (x.h - lb_bt(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64))) } else { 0.0 };
     return dx, dy;
 }
 // The element standing for the viewport's scrolling: body in quirks mode.
@@ -1630,9 +1636,10 @@ fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     layout_update(es);
     if n < 0 { return false; }
     if n == es.doc || n == scroll_node(es) {
-        let x0, x1 = scroll_span(es.doc_w - es.vw, es.doc_back);
+        let x0, x1 = scroll_span(es.doc_w - es.icb.w, es.doc_back);
+        let y0, y1 = scroll_span(es.doc_h - es.icb.h, es.doc_up);
         let nx = max(x0, min(x, x1));
-        let ny = max(0.0, min(y, es.doc_h - es.vh));
+        let ny = max(y0, min(y, y1));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
         es.raster_ver = -1;
         es.doc_sx = nx;
@@ -2494,11 +2501,21 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         let o = array_new(es);
         let b = es.nodes[n].box;
-        if n == scroll_node(es) {
-            el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
+        // Reveal and snap start at documentElement even in quirks mode,
+        // where the DOM exposes the viewport metrics on body instead.
+        if n == scroll_node(es) || a1.k == VK_STR && n == doc_element(es) {
+            // Scroll alignment uses the space inside the gutters. Viewport
+            // metrics exposed to script continue to include them.
+            if a1.k == VK_STR && es.root_box >= 0 {
+                el_push(es, o, v_num(es.icb.w)); el_push(es, o, v_num(es.icb.h));
+                el_push(es, o, v_num(es.icb.y)); el_push(es, o, v_num(es.icb.x));
+            } else {
+                el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
+            }
             el_push(es, o, v_num(es.doc_w)); el_push(es, o, v_num(es.doc_h)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.doc_sx));
             el_push(es, o, v_int(0)); el_push(es, o, v_int(0));
-            el_push(es, o, v_num(if es.doc_back { es.vw - es.doc_w } else { 0.0 })); el_push(es, o, v_int(0));
+            el_push(es, o, v_num(if es.doc_back { es.icb.w - es.doc_w } else { 0.0 }));
+            el_push(es, o, v_num(if es.doc_up { es.icb.h - es.doc_h } else { 0.0 }));
             return v_obj(o), true;
         }
         es.rect_flat = true;
@@ -2517,8 +2534,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let x = es.boxes[b];
         // all of a table counts
         let whole = x.kind == BX_TABLE;
-        let cw = if whole { x.w } else { x.w - lb_bl(es, x) - lb_br(es, x) };
-        let ch = if whole { x.h } else { x.h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) };
+        let g = box_gutters(es, x);
+        let cw = if whole { x.w } else { max(0.0, x.w - lb_bl(es, x) - lb_br(es, x) - ((g.l + g.r) as f64)) };
+        let ch = if whole { x.h } else { max(0.0, x.h - lb_bt(es, x) + lb_leg(es, x) - lb_bb(es, x) - ((g.t + g.b) as f64)) };
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
@@ -2531,7 +2549,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - lb_bb(es, x) - reverse_edge(es, b, false)); }
             }
         }
-        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(lb_bt(es, x) - lb_leg(es, x))); el_push(es, o, v_num(lb_bl(es, x)));
+        el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(lb_bt(es, x) - lb_leg(es, x) + (g.t as f64))); el_push(es, o, v_num(lb_bl(es, x) + (g.l as f64)));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(nd_sy(es, n))); el_push(es, o, v_num(nd_sx(es, n)));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));

@@ -443,7 +443,7 @@ const CV_VAR: u8 = 8;     // s = text holding var()
 const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
 
 // CSS values, declarations, rules and computed styles (ks_css).
-struct AxisStyles { at: i64, mode: CVal }
+struct AxisStyles { at: i64, mode: CVal, up: bool }
 struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
@@ -522,7 +522,9 @@ struct BoxLay {
     flow_cw: f64 = -1.0, // content width last used for block children
     lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
 }
+struct Gutters { l: u8 = 0, r: u8 = 0, t: u8 = 0, b: u8 = 0 }
 struct BoxExt {
+    gutters: Gutters = Gutters {},
     top: i32 = 0,             // its place in the top layer, from 1
     t0: i32 = 0, t1: i32 = -1, part: i32 = -1, // the part of its text a box has, and the box of the next part
     imin: f64 = -1.0, imax: f64 = -1.0, imh: f64 = -1.0,
@@ -987,7 +989,8 @@ root struct Es {
     fclip: i64 = 0,
     saw_sticky: bool = false,
     doc_sy: f64 = 0.0,
-    doc_w: f64 = 0.0, doc_back: bool = false,
+    doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,
+    icb: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
     ext_l: f64 = 0.0, ext_t: f64 = 0.0, ext_tf: i64 = -1,   // how far left and up what is being placed reaches, in that transform
     doc_h: f64 = 0.0,
     rect_flat: bool = false, // rectangles come as they are before transforms
@@ -1048,7 +1051,7 @@ root struct Es {
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     cvals: CVal[>..] = [],
-    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
+    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],
