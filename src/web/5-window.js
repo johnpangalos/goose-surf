@@ -763,7 +763,9 @@ K.style = (n, parsed) => {
   const text = $.text(n);
   // Both parser-created and dynamically inserted sheets delay window load.
   K.pending++;
-  const loaded = () => setTimeout(() => { fireSimple(n, 'load'); K.settle(); }, 0);
+  // A stylesheet load is a resource task. Scheduling a timer here can
+  // push discovery of its images past the first render on a clock tick.
+  const loaded = () => queueTask(() => { fireSimple(n, 'load'); K.settle(); });
   const hasAt = text.includes('@');
   if (!hasAt || !/@import/i.test(text)) {
     if (hasAt && /@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); }
