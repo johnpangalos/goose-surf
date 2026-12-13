@@ -709,5 +709,25 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         assert evaluate(script) == [j, 65280+j, 65999+j, 12011]
         exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
         assert evaluate('[large(true), large(false)]') == [12011, 11]
+    # Move the array between isolated writes, a second write nearby and
+    # expansion. The array is the sole owner of each surviving object.
+    assert evaluate("""
+      Array(1000).fill(1);
+      window.patches = Array(70003).fill({n:1});
+      patches[255] = {n:2}; patches[256] = {n:3};
+      patches[10003] = {n:4}; patches[44015] = {n:5}; true
+    """)
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate("""
+      patches[254] = {n:6}; delete patches[256];
+      patches[10003].n++; patches.length = 44012;
+      [patches[254].n, patches[255].n, 256 in patches, patches[10003].n]
+    """) == [6, 2, False, 5]
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate("""
+      patches.length = 50000;
+      [patches[255].n, 256 in patches, patches[257] === patches[44011],
+       patches[10003].n, 44012 in patches, 44015 in patches]
+    """) == [2, False, True, 5, False, False]
     page.stdin.close()
     assert page.wait(timeout=10) == 0

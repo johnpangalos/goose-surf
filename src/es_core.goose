@@ -2020,7 +2020,9 @@ fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
 
 // Large arrays of holes or one repeated value store a shared entry.
 // When length exceeds capacity the arena holds the default, optionally
-// followed by a used count, page offsets, and copies of changed pages.
+// followed by a used count, page directory and changed values. A negative
+// offset names a single override, with its index within the page in n.
+// A second distinct write to the same page replaces it with a full copy.
 // Offsets are relative to el_start so collection can move the whole span.
 const EL_PAGE: i64 = 256;
 const EL_REPEAT_MIN: i64 = 4096;
@@ -2045,8 +2047,9 @@ fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
     if i < 0 || i >= o.el_len { return v_hole(); }
     if o.el_len <= o.el_cap { return es.els[o.el_start + i]; }
     if o.el_cap > 1 {
-        let page = es.els[o.el_start + 2 + i / EL_PAGE].r;
-        if page > 0 { return es.els[o.el_start + page + i % EL_PAGE]; }
+        let page = es.els[o.el_start + 2 + i / EL_PAGE];
+        if page.r > 0 { return es.els[o.el_start + page.r + i % EL_PAGE]; }
+        if page.r < 0 && page.n == (i % EL_PAGE) as f64 { return es.els[o.el_start - page.r]; }
     }
     return es.els[o.el_start];
 }
@@ -2056,13 +2059,18 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     let o = es.objs[obj];
     var start = o.el_start;
     let entry = 2 + i / EL_PAGE;
-    let page = if o.el_cap > 1 { es.els[start + entry].r } else { 0 };
-    if page > 0 {
-        es.els[start + page + i % EL_PAGE] = v;
+    let page = if o.el_cap > 1 { es.els[start + entry] } else { v_hole() };
+    let within = i % EL_PAGE;
+    if page.r > 0 {
+        es.els[start + page.r + within] = v;
+        return true;
+    }
+    if page.r < 0 && page.n == within as f64 {
+        es.els[start - page.r] = v;
         return true;
     }
     let used = if o.el_cap > 1 { es.els[start + 1].r } else { 2 + (o.el_len + EL_PAGE - 1) / EL_PAGE };
-    let end = used + EL_PAGE;
+    let end = used + (if page.r == 0 { 1 } else { EL_PAGE });
     if end > o.el_len / 8 { return false; }
     let fill = es.els[start];
     if end > o.el_cap {
@@ -2081,9 +2089,16 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     }
     // Directory entries are never JS references. An absent page has r=0.
     es.els[start + 1] = Val { r: end as i32 };
+    if page.r == 0 {
+        es.els[start + entry] = Val { r: (-used) as i32, n: within as f64 };
+        es.els[start + used] = v;
+        return true;
+    }
     es.els[start + entry] = Val { r: used as i32 };
     for j in used..end { es.els[start + j] = fill; }
-    es.els[start + used + i % EL_PAGE] = v;
+    es.els[start + used + (page.n as! i64)] = es.els[start - page.r];
+    es.els[start - page.r] = v_hole();
+    es.els[start + used + within] = v;
     return true;
 }
 fn el_expand(es: Es&, obj: i64, n: i64) {
@@ -2094,11 +2109,16 @@ fn el_expand(es: Es&, obj: i64, n: i64) {
     if o.el_cap > 1 {
         let keep = min(o.el_len, n);
         for i in (keep + EL_PAGE - 1) / EL_PAGE {
-            let page = es.els[o.el_start + 2 + i].r;
-            if page == 0 { continue; }
-            let from = o.el_start + page;
+            let page = es.els[o.el_start + 2 + i];
+            if page.r == 0 { continue; }
             let to = at + i * EL_PAGE;
             let len = min(keep - i * EL_PAGE, EL_PAGE);
+            if page.r < 0 {
+                let index = page.n as! i64;
+                if index < len { es.els[to + index] = es.els[o.el_start - page.r]; }
+                continue;
+            }
+            let from = o.el_start + page.r;
             es.els[to..to + len].copy_from(es.els[from..from + len]);
         }
     }
@@ -2153,11 +2173,15 @@ fn el_truncate(es: Es&, obj: i64, n: i64) {
             // Release truncated references even if the remaining array
             // stays compact. Later growth always creates new holes.
             for i in n / EL_PAGE..(o.el_len + EL_PAGE - 1) / EL_PAGE {
-                let page = es.els[o.el_start + 2 + i].r;
-                if page == 0 { continue; }
+                let page = es.els[o.el_start + 2 + i];
+                if page.r == 0 { continue; }
                 let from = max(0, n - i * EL_PAGE);
+                if page.r < 0 {
+                    if page.n >= from as f64 { es.els[o.el_start - page.r] = v_hole(); }
+                    continue;
+                }
                 let to = min(EL_PAGE, o.el_len - i * EL_PAGE);
-                for j in from..to { es.els[o.el_start + page + j] = v_hole(); }
+                for j in from..to { es.els[o.el_start + page.r + j] = v_hole(); }
             }
         }
     }
