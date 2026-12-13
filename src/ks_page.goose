@@ -207,6 +207,10 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     match id {
+        1608 => {
+            if a0.k == VK_NUM { es.realms[realm_now(es)].debug_mask = (a0.n as! i32) & 15; }
+            return v_undef(), true;
+        },
         1607 => {
             let r = realm_now(es);
             let depth = if a0.k == VK_NUM { max(0.0, min(a0.n, 32.0)) as i32 } else { 0 };
@@ -310,8 +314,116 @@ fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "natural", 1496);
     web_fn(es, o, "violationLimits", 1606);
     web_fn(es, o, "asyncDepth", 1607);
+    web_fn(es, o, "debugMask", 1608);
     web_fn(es, o, "inspectedValue", 1601);
     web_fn(es, o, "previewRemote", 1602);
+}
+
+// A debugger stop shares the synchronous page channel with modal dialogs.
+// Keep the suspended VM intact. Never invoke getters or allocate persistent
+// remote handles while describing an exception or a frame's receiver.
+fn pause_value(es: Es&, value: Val) {
+    out(es, "{\"type\":\""); out_type_name(es, value); out(es, "\"");
+    if value.k == VK_STR { out(es, ",\"value\":"); out_q(es, value.r); }
+    else if value.k == VK_BOOL { out(es, ",\"value\":"); out_bool(es, value.r != 0); }
+    else if value.k == VK_NUM && odd_number(value.n) == 0 { out(es, ",\"value\":"); out_num(es, value.n); }
+    else if value.k == VK_NULL { out(es, ",\"subtype\":\"null\",\"value\":null"); }
+    else if value.k == VK_OBJ && es.objs[value.r].cls == OC_ERROR {
+        let p = own_prop(es, value.r, A_STACK);
+        out(es, ",\"subtype\":\"error\"");
+        if p >= 0 && pv_k(es.props[p].v) == VK_STR { out(es, ",\"description\":"); out_q(es, pv_r(es.props[p].v)); }
+    }
+    out(es, "}");
+}
+fn host_pause(es: Es&, exception: bool) {
+    if es.fp <= 0 || is_prelude(es, es.frames[es.fp - 1].tmpl) { return; }
+    // Runtime evaluations turn a thrown value into exceptionDetails.
+    var caught = es.debug_eval;
+    var rejection = false;
+    if exception {
+        // An exception leaving an async function becomes a rejection even
+        // inside a synchronous caller's try block. A catch within it wins.
+        var floor: i64 = 0;
+        var i = es.fp;
+        var promise: i64 = -1;
+        while i > 0 {
+            i -= 1;
+            let frame = es.frames[i];
+            if frame.gen >= 0 && (es.tmpls[frame.tmpl].flags & TF_ASYNC) != 0 {
+                floor = i;
+                promise = es.susp[frame.gen].promise;
+                break;
+            }
+        }
+        if promise < 0 && es.in_jobs && es.job_head > 0 {
+            let job = es.jobs[es.job_head - 1];
+            if job.kind == JOB_REACTION && job.c.k == VK_OBJ { promise = job.c.r; }
+        }
+        if promise >= 0 && es.objs[promise].cls == OC_PROMISE {
+            rejection = true;
+            caught = es.promises[es.objs[promise].a].handled;
+        }
+        for j in es.hp {
+            let h = es.handlers[j];
+            if h.frame >= floor && h.is_catch && !is_prelude(es, es.frames[h.frame].tmpl) {
+                caught = true;
+                rejection = false;
+                break;
+            }
+        }
+        let mode = es.realms[realm_now(es)].debug_mask;
+        if (mode & (if caught { 2 } else { 4 })) == 0 { return; }
+    }
+    line_open(es);
+    out(es, "{\"dialog\":\"debugger\",\"frames\":[");
+    var fi = es.fp;
+    var n: i64 = 0;
+    while fi > 0 && n < 64 {
+        fi -= 1;
+        let f = es.frames[fi];
+        if is_prelude(es, f.tmpl) { continue; }
+        let pos = code_pos(es, f.tmpl, f.pc);
+        let k, line, col = source_place(es, pos);
+        if n > 0 { out(es, ","); }
+        n += 1;
+        out(es, "{\"functionName\":"); out_q(es, es.tmpls[f.tmpl].name);
+        out(es, ",\"this\":"); pause_value(es, f.thisv);
+        if k >= 0 {
+            // V8 compares blackboxed ranges with the entire function,
+            // starting at the parameter list for non-arrow functions.
+            let fnc = es.tmpls[f.tmpl];
+            var from = max(es.srcs[k].start, fnc.src_start);
+            let end = min(es.srcs[k].end, fnc.src_end);
+            if from < end && (fnc.flags & TF_ARROW) == 0 &&
+               (from != es.srcs[k].start || end != es.srcs[k].end) {
+                var j = from;
+                while j < end && es.src[j] != '(' && es.src[j] != '{' { j += 1; }
+                if j < end && es.src[j] == '(' { from = j; }
+            }
+            if from < end {
+                let _a, sl, sc = source_place(es, from);
+                let _b, el, ec = source_place(es, end - 1);
+                out(es, ",\"begin\":{\"lineNumber\":"); out_int(es, sl - 1);
+                out(es, ",\"columnNumber\":"); out_int(es, sc - 1);
+                out(es, "},\"end\":{\"lineNumber\":"); out_int(es, el - 1);
+                out(es, ",\"columnNumber\":"); out_int(es, ec); out(es, "}");
+            }
+            out(es, ",\"serial\":"); out_int(es, es.srcs[k].script_id);
+            out(es, ",\"url\":"); out_q(es, es.srcs[k].url);
+            out(es, ",\"lineNumber\":"); out_int(es, line - 1);
+            out(es, ",\"columnNumber\":"); out_int(es, col - 1);
+        }
+        out(es, "}");
+    }
+    out(es, "]");
+    if exception {
+        if rejection { out(es, ",\"rejection\":true"); }
+        out(es, ",\"exception\":"); pause_value(es, es.exc);
+        out(es, ",\"uncaught\":"); out_bool(es, !caught);
+    }
+    out(es, "}\n");
+    out_flush(es);
+    loop { if read_dialog_line(es) != 3 { break; } }
 }
 
 // alert/confirm/prompt block the page until the host answers; other input
@@ -815,7 +927,15 @@ fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:], unique: b
     let end = es.src.len;
     es.src_line = 1;
     es.compile_world = es.world;
-    let t = if unique { compile_source(es, start, end, false) } else { compile_repeated(es, start, end) };
+    let file = es.srcs.len;
+    let t = if unique || es.debug_script > 0 { compile_source(es, start, end, false) } else { compile_repeated(es, start, end) };
+    if es.srcs.len > file { es.srcs[file].script_id = es.debug_script; }
+    // Announce a valid expression before any code can pause or log. A
+    // persistent script is announced separately after compilation.
+    if t >= 0 && !unique && es.debug_script > 0 {
+        line_open(es);
+        out(es, "{\"post\":\"runtimeScript\",\"data\":"); out_int(es, es.debug_script); out(es, "}\n");
+    }
     es.compile_world = 0;
     return t;
 }
@@ -975,14 +1095,16 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
     let key = intern(es, decl) + es.world * 1000000000000;
     var f = v_undef();
     let hit = es.fn_cache.get(key);
-    if hit { f = v_obj(hit); }
+    if hit && es.debug_script == 0 { f = v_obj(hit); }
     else {
         let v, ok = eval_str(es, decl, "(", "\n)");
         if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
         if !is_callable(es, v) { reply_error(es, id, "Given expression does not evaluate to a function"); return; }
         f = v;
-        es.gc_owned.push(RealmRoot { realm: es.world >> 1, key: key, obj: v.r, cdp: true });
-        es.fn_cache.insert(key, v.r);
+        if es.debug_script == 0 {
+            es.gc_owned.push(RealmRoot { realm: es.world >> 1, key: key, obj: v.r, cdp: true });
+            es.fn_cache.insert(key, v.r);
+        }
     }
     let args = param(es, p, "arguments");
     let arr = array_new(es);
@@ -1384,10 +1506,22 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
         reply_error(es, id, "Rendering requires full layout");
         return;
     }
-    if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); return; }
-    if str_eq_ascii(es, m, "Runtime.compileScript") { cdp_compile_script(es, id, p); return; }
-    if str_eq_ascii(es, m, "Runtime.runScript") { cdp_run_script(es, id, p); return; }
-    if str_eq_ascii(es, m, "Runtime.evaluate") { cdp_evaluate(es, id, p); return; }
+    if str_eq_ascii(es, m, "Runtime.callFunctionOn") || str_eq_ascii(es, m, "Runtime.evaluate") ||
+       str_eq_ascii(es, m, "Runtime.compileScript") || str_eq_ascii(es, m, "Runtime.runScript") {
+        es.debug_eval = true;
+        if es.realms[es.realm].debug_mask != 0 {
+            es.debug_silent = param_true(es, p, "disableBreaks") || param_true(es, p, "silent");
+            es.debug_script = param_num(es, p, "debugScript", 0.0) as! i64;
+        }
+        if str_eq_ascii(es, m, "Runtime.callFunctionOn") { cdp_call_function(es, id, p); }
+        else if str_eq_ascii(es, m, "Runtime.evaluate") { cdp_evaluate(es, id, p); }
+        else if str_eq_ascii(es, m, "Runtime.compileScript") { cdp_compile_script(es, id, p); }
+        else { cdp_run_script(es, id, p); }
+        es.debug_eval = false;
+        es.debug_silent = false;
+        es.debug_script = 0;
+        return;
+    }
     if str_eq_ascii(es, m, "Runtime.getProperties") { cdp_get_properties(es, id, p); return; }
     if str_eq_ascii(es, m, "Runtime.releaseObject") {
         let i = handle_index(es, param_str(es, p, "objectId"));

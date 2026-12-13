@@ -44,6 +44,7 @@ const rememberScript = (text, url, line, isModule = false) => {
   sourceUnits += text.length;
   while (sourceUnits > 1048576 || recentScripts.length > 128) sourceUnits -= recentScripts.shift().text.length;
   if (watchingScripts) $.post('script', JSON.stringify(entry));
+  return entry.serial;
 };
 const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
 const fillModule = (m, text, type) => {

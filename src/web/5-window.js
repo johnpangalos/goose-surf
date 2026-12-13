@@ -1149,6 +1149,10 @@ const seal = () => {
 };
 // The host calls start(url, html, options) to commit a document.
 K.start = (url, html, o) => {
+  if (o.debugMask !== undefined) {
+    watchingScripts = true;
+    $.debugMask(o.debugMask);
+  }
   if (o.asyncDepth) $.asyncDepth(o.asyncDepth);
   if (o.violationLimits) K.watchViolations(o.violationLimits);
   K.disableScripts(!!o.scriptsDisabled);

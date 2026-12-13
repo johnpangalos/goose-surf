@@ -93,6 +93,7 @@ const OP_SUPER_CALL: i64 = 86;   // argc: fnself newtarget args...
 const OP_SUPER_CALL_SPREAD: i64 = 87;
 const OP_RETURN: i64 = 88;
 const OP_THROW: i64 = 89;
+const OP_RETHROW: i64 = 164; // propagate a saved exception through cleanup
 const OP_TRY_PUSH: i64 = 90;     // target
 const OP_TRY_POP: i64 = 91;
 const OP_GET_ITER: i64 = 92;     // iterable -> iter next
@@ -1628,7 +1629,8 @@ recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             compile_block_list(c, p, es, n.a, n.b);
             leave_block(c, pushed);
         },
-        N_EMPTY, N_DEBUGGER => {},
+        N_EMPTY => {},
+        N_DEBUGGER => { mark_at(c, n.pos); emit(c, OP_DEBUGGER); },
         N_THROW => {
             compile_expr(c, p, es, n.a);
             mark_at(c, n.pos);
@@ -2123,7 +2125,7 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
             patch(c, jfailed);
             emit(c, OP_POP);
             patch(c, jthrow);
-            emit(c, OP_THROW);
+            emit(c, OP_RETHROW);
         } else { emit(c, OP_CLOSE_THROW); }
         patch(c, jover);
     } else { emit(c, OP_POP); }
@@ -2250,7 +2252,7 @@ recursive fn compile_try(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         begin_result(c, N_TRY);
         compile_stmt(c, p, es, fin);
         c.targets.pop();
-        emit(c, OP_THROW);
+        emit(c, OP_RETHROW);
         patch(c, jend);
     }
 }

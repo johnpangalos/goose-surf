@@ -1781,6 +1781,101 @@ T.asyncStacks = async ({page,context}) => {
   } finally { await c.detach(); }
 };
 
+T.debuggerPauses = async ({page,context}) => {
+  const debuggerClient = await context.newCDPSession(page);
+  const runner = await context.newCDPSession(page);
+  const send = (method,params) => debuggerClient.send('Debugger.'+method,params);
+  const hits = [], resumed = [], seen = [];
+  debuggerClient.on('Debugger.scriptParsed', e => seen.push(e));
+  debuggerClient.on('Debugger.paused', e => hits.push(e));
+  debuggerClient.on('Debugger.resumed', () => resumed.push(true));
+  let detached = false;
+  const source = 'function probe() {\n  debugger;\n  return 17;\n}\nprobe();\n//# sourceURL=fixture.js';
+  const step = async (expression, action) => {
+    let listener;
+    const stop = new Promise(resolve => { listener = resolve; debuggerClient.once('Debugger.paused',listener); });
+    const evalResult = runner.send('Runtime.evaluate',{expression});
+    const event = await Promise.race([stop,evalResult.then(() => null)]);
+    debuggerClient.off('Debugger.paused',listener);
+    if (!action) { assert.equal(!!event,false); return evalResult; }
+    assert(event,'execution reached the end without stopping');
+    const top = event.callFrames[0];
+    const parsed = await send('getScriptSource',{scriptId:top.location.scriptId});
+    if (!real) await assert.rejects(runner.send('Runtime.evaluate',{expression:'2'}),/Resume the debugger/);
+    if (action === 'exception') {
+      assert.equal(event.reason,'exception');
+      assert.match(event.data.description,/from probe/);
+      assert.equal(event.data.uncaught,false);
+    } else {
+      assert.equal(event.reason,'other');
+      assert.equal(top.functionName,'probe');
+      assert.equal(top.location.lineNumber,1);
+      assert.equal(top.location.columnNumber,2);
+      assert.equal(parsed.scriptSource,source);
+    }
+    if (action === 'detach') {
+      await debuggerClient.detach();
+      detached = true;
+    } else await send('resume');
+    return evalResult;
+  };
+  try {
+    await assert.rejects(send('setPauseOnExceptions',{state:'all'}),/not enabled/);
+    await send('enable');
+    await assert.rejects(send('resume'),/while paused/);
+    const invalid = 'function (\n//# sourceURL=broken.js';
+    assert((await runner.send('Runtime.evaluate',{expression:invalid})).exceptionDetails);
+    assert(!seen.some(e=>e.url.endsWith('broken.js')));
+    assert.equal((await step(source,'stop')).result.value,17);
+    const scriptId = hits[0].callFrames[0].location.scriptId;
+    await send('setBreakpointsActive',{active:false});
+    await step('probe()');
+    await send('setBreakpointsActive',{active:true});
+    await send('setSkipAllPauses',{skip:true});
+    await step('probe()');
+    await send('setSkipAllPauses',{skip:false});
+    await send('setBlackboxPatterns',{patterns:['fixture\\.js$']});
+    await step('probe()');
+    await send('setBlackboxPatterns',{patterns:[]});
+    const point = columnNumber => ({lineNumber:1,columnNumber});
+    await assert.rejects(send('setBlackboxedRanges',{scriptId,positions:[point(4),point(1)]}),/not sorted/);
+    // A range inside the body leaves the enclosing function visible.
+    await send('setBlackboxedRanges',{scriptId,positions:[point(0),point(4)]});
+    await step('probe()','stop');
+    await send('setBlackboxedRanges',{scriptId,positions:[{lineNumber:0,columnNumber:14},{lineNumber:3,columnNumber:1}]});
+    await step('probe()');
+    await send('setBlackboxedRanges',{scriptId,positions:[]});
+    await step('probe()','stop');
+    const caught = 'try { throw new Error("from probe") } catch { 42 }';
+    await send('setPauseOnExceptions',{state:'uncaught'});
+    await step(caught);
+    await send('setPauseOnExceptions',{state:'all'});
+    assert.equal((await step(caught,'exception')).result.value,42);
+    const nested = 'try { [1].map(() => { try { throw new Error("from probe") } finally { 8 } }) } catch { 43 }';
+    assert.equal((await step(nested,'exception')).result.value,43);
+    await send('setPauseOnExceptions',{state:'uncaught'});
+    for (const [expression,reason] of [
+      ['setTimeout(() => { throw new Error("timer probe") }, 0)', 'exception'],
+      ['Promise.resolve().then(() => { throw new Error("promise probe") }); 0','promiseRejection']
+    ]) {
+      const stop = new Promise(resolve => debuggerClient.once('Debugger.paused',resolve));
+      const evaluating = runner.send('Runtime.evaluate',{expression});
+      const event = await stop;
+      assert.equal(event.data.uncaught,true);
+      assert.equal(event.reason,reason);
+      await send('resume');
+      await evaluating;
+    }
+    await send('setPauseOnExceptions',{state:'none'});
+    assert.equal(resumed.length,7);
+    assert.equal((await step('probe()','detach')).result.value,17);
+    assert.equal((await runner.send('Runtime.evaluate',{expression:'probe()'})).result.value,17);
+  } finally {
+    if (!detached) await debuggerClient.detach();
+    await runner.detach();
+  }
+};
+
 T.debuggerSources = async ({page, context}) => {
   const classic = 'window.greeting="Hi 🌻";\nwindow.lengthSeen=greeting.length;';
   const module = 'window.loadedModule=true;export const value=3;';

@@ -14,12 +14,12 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 146 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 147 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 189 have handlers, 3 are acknowledged without the requested behavior and 5 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
-| Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
+| CDP coverage | Of 197 pinned commands, 194 have handlers, 2 are acknowledged without the requested behavior and one is missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Web platform | On the first attempt 11,116 of 12,862 files passed, including 9,629 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
@@ -1422,10 +1422,11 @@ require a fresh draw.
    and multiply blended layers remain expensive. Capture times describe
    a client seeking a paused animation. They do not measure display
    cadence under sustained script and layout work.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 189
-   handlers, 3 acknowledgments and 5 missing commands. Every pinned
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 194
+   handlers, 2 acknowledgments and one missing command. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
-   console history and network errors. Crypto, Intl and browser automation
+   console history and network errors. [Debugger clients](CDP.md#pausing-javascript)
+   can pause on exceptions and debugger statements and resume the page. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf
    in time and PSS. Chromium took 2.7 times as long and used 6.6 times as
    much memory. With shared libraries included, the size ratio is 3.8.

@@ -249,7 +249,7 @@ struct ScriptMark {
 struct TemplateSite { pc: i64, obj: i64 }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
-struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
+struct Src { start: i64, end: i64, script_id: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
     world: i64 = 0,   // inherited from the executing closure
     fobj: i64,
@@ -374,7 +374,7 @@ struct SeedEntry { key: Val, v: Val }
 struct Realm {
     embedded: bool = false,
     trace_nodes: i32 = 0,
-    async_depth: i32 = 0,
+    async_depth: i32 = 0, debug_mask: i32 = 0,
     task_limit: f64 = -1.0,
     layout_limit: f64 = -1.0,
     timer_limit: f64 = -1.0,
@@ -721,6 +721,8 @@ root struct Es {
     free_promise: i64 = -1, free_reaction: i64 = -1,
     reactions: Reaction[>..] = [],
     jobs: Job[>..] = [],
+    debug_escape: i64 = 0, debug_resume_pc: i64 = -1,
+    debug_eval: bool = false, debug_silent: bool = false, debug_script: i64 = 0,
     async_traces: AsyncTrace[>..] = [], async_serial: i32 = 0, async_current: i32 = 0,
     bytes: u8[>..] = [],      // contents of all array buffers
     loading_prelude: bool = false,

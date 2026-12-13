@@ -2323,6 +2323,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
     return run_loop(es, floor, false);
 }
 recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
+    es.debug_escape = 0;
     var fi = es.fp - 1;
     var pc = es.frames[fi].pc;
     var env = es.frames[fi].env;
@@ -3335,6 +3336,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             },
             OP_COMPLETION => { let value = pop(es); es.stack[es.frames[fi].base] = value; },
             OP_SET_RET => { es.frames[fi].thisv = pop(es); },
+            OP_RETHROW => { es.exc = pop(es); ok = false; },
             OP_THROW => {
                 es.exc = pop(es);
                 es.thrown_pos = code_pos(es, es.frames[fi].tmpl, pc);
@@ -3671,14 +3673,31 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     push(es, v);
                 }
             },
-            OP_DEBUGGER => {},
+            OP_DEBUGGER => {
+                if !es.debug_silent && (es.realms[es.frames[fi].world >> 1].debug_mask & 1) != 0 {
+                    es.frames[fi].pc = pc;
+                    host_pause(es, false);
+                }
+            },
             _ => {
                 ok = throw_syntax(es, "internal: bad opcode");
             },
         }
         if !ok {
             es.frames[fi].pc = pc;
-            if !unwind(es, floor) { return 1; }
+            // Native calls (e.g. Array.map) may run a nested VM loop. Stop
+            // at the original throw, not again at the calling instruction.
+            let escaped = es.debug_escape == fi + 1 && es.debug_resume_pc == pc;
+            es.debug_escape = 0;
+            let watching = !es.debug_silent && es.exc.k != VK_RETSIG && (es.realms[es.frames[fi].world >> 1].debug_mask & 6) != 0;
+            if watching && !escaped && op != OP_RETHROW && op != OP_CLOSE_THROW { host_pause(es, true); }
+            if !unwind(es, floor) {
+                if watching && floor > 0 {
+                    es.debug_escape = floor;
+                    es.debug_resume_pc = es.frames[floor - 1].pc;
+                }
+                return 1;
+            }
             fi = es.fp - 1;
             pc = es.frames[fi].pc;
             env = es.frames[fi].env;

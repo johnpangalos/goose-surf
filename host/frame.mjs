@@ -140,6 +140,7 @@ export class Frame {
     }
     else if (m.post) this.#post(m.post, m.data);
     else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how);
+    else if (m.dialog === 'debugger') this.page.paused(this, m);
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.page.openDialog(this, m);
   }
@@ -199,6 +200,7 @@ export class Frame {
       case 'styleUpdate': page.styleUpdate(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
+      case 'runtimeScript': page.runtimeScript(this, data); break;
       case 'violation': page.violation(data); break;
       case 'tools': page.toolsChanged(this,data); break;
       case 'toolResult': page.toolResult(this,data); break;
@@ -474,6 +476,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,

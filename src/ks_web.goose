@@ -948,7 +948,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
     }
-    if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 || id == 1606 || id == 1607 { return native_page(es, id, f, this, ab, argc); }
+    if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 || id == 1606 || id == 1607 || id == 1608 { return native_page(es, id, f, this, ab, argc); }
     if id == 1574 { // fontGot(number, bytes): the file of a font that had none yet; false if it can't be read
         let t = web_str(es, arg(es, ab, argc, 1));
         let face = font_from(es, t);
@@ -1567,12 +1567,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
+        let file = es.srcs.len;
         let script, world = compile_global(es, start, end);
         if script < 0 { return v_undef(), false; }
         let notify = arg(es, ab, argc, 3);
         if is_callable(es, notify) {
-            let _ret, ok = call3(es, notify, v_undef(), a0, a1, arg(es, ab, argc, 2));
+            let serial, ok = call3(es, notify, v_undef(), a0, a1, arg(es, ab, argc, 2));
             if !ok { return v_undef(), false; }
+            if serial.k == VK_NUM && es.srcs.len > file { es.srcs[file].script_id = -(serial.n as! i64); }
         }
         return call0(es, v_obj(script), v_obj(realm_this(es, world)));
     }

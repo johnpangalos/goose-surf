@@ -20,6 +20,7 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool { return false; }
 fn host_init(es: Es&) {
     let _f = def_fn(es, es.global, "bridge", 2000, 3);
 }
+fn host_pause(es: Es&, exception: bool) {}
 fn host_timer_start(es: const Es&) -> i64 { return -1; }
 fn host_timer_done(es: Es&, start: i64, repeat: bool) {}
 fn host_clock(es: Es&) { es.now_ms = monotonic_ms(); }

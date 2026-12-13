@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 189 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 3 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 5 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 194 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 2 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers one command without an identified implementation.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -27,7 +27,7 @@ sessions.
 | CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
 | DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | — |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
-| Debugger | disable, enable, getScriptSource, setAsyncCallStackDepth | setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
+| Debugger | disable, enable, getScriptSource, setAsyncCallStackDepth, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions, setSkipAllPauses | — | — |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
@@ -225,14 +225,36 @@ global object. Use the same execution context for compilation and execution.
 Named isolated worlds share one overlay per document in Goose. This test
 does not establish full isolation between worlds.
 
+## Pausing JavaScript
+
+Enable `Debugger` before running the script. A `debugger` statement
+suspends the page and reports the source location in `Debugger.paused`.
+Read the source with `Debugger.getScriptSource`, then send
+`Debugger.resume` to let the original call finish. A client waiting
+for that call to return before listening for events will miss the stop.
+Disconnecting the last paused client also releases the page.
+
+Use `setBreakpointsActive` for debugger statements and
+`setPauseOnExceptions` for caught, uncaught or all exceptions.
+`setSkipAllPauses` suppresses both. Each client can also ignore scripts
+by URL pattern or ranges of source positions. A range must cover the
+entire function. The [pause tests](test/playwright-features.mjs) compare
+two sessions, exception propagation, timer errors, promise rejections,
+source locations, blackboxing and detach behavior against Chromium.
+
+Goose reports up to 64 synchronous frames. It does not expose live
+scopes, support stepping or install breakpoints at arbitrary lines.
+Resume before evaluating code or inspecting live objects. Promise
+classification uses the handlers already attached at the throw site.
+A later handler can change whether the rejection goes unhandled.
+
 ## Script sources
 
 Enable `Debugger` to receive `Debugger.scriptParsed`. Use the reported
 `scriptId` with `Debugger.getScriptSource`. The [source retrieval
 test](test/playwright-features.mjs) compares the original source, its
 SHA-256 digest, JavaScript string length, module flag, session behavior
-and navigation with Chromium. The debugger supports source inspection.
-It cannot pause execution or set breakpoints.
+and navigation with Chromium.
 
 Each document keeps up to 128 recent classic scripts and modules for
 late attachment, up to 1,048,576 UTF-16 units total. While attached,
