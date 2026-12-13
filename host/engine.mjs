@@ -178,8 +178,18 @@ export class Engine {
       this.#drop((p, id) => id <= last && (!slot || (p.r === slot)), 'Inspected target navigated or closed');
       return;
     }
+    // A replacement document is already installed in the host while the
+    // old process finishes its pending commands. Drain replies above, but
+    // never attach old frame requests or lifecycle events to the new page.
+    const target = this.#about ? this.#seats.get(this.#about) : this;
+    if (this.#after || !target) {
+      // Synchronous host calls still need an answer before the old process
+      // can reach idle, even when their frame has already been detached.
+      if (m.dialog) this.answerDialog(false, m.dialog === 'sync' ? '{}' : '');
+      return;
+    }
     if (m.dialog) { this.#dialogOpen = true; this.#guard(); }
-    (this.#about ? this.#seats.get(this.#about) : this)?.onevent(m);
+    target.onevent(m);
   }
 }
 

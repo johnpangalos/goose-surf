@@ -1177,6 +1177,28 @@ T.navigation = async ({ page }) => {
   assert.equal(page.url(), base + '/two');
   assert.equal((await page.goto(base + '/404')).status(), 404);
 };
+T.navigationDuringFrameCreation = async ({ page, context }) => {
+  await page.goto(base + '/');
+  const session = await context.newCDPSession(page);
+  // Allow the host to receive Page.navigate while a command in the old
+  // document is still running. Its iframe belongs to that document alone.
+  const old = session.send('Runtime.evaluate', {expression: `(() => {
+    const end = performance.now() + 100;
+    while (performance.now() < end) {}
+    const child = document.createElement('iframe');
+    child.src = '/';
+    document.body.appendChild(child);
+  })()`}).catch(error => ({error}));
+  await page.goto(base + '/two');
+  const result = await old;
+  if (result.error) assert.match(result.error.message, /navigated|context.*destroyed|cannot find context/i);
+  else assert.equal(result.exceptionDetails, undefined);
+  assert.equal(await page.title(), 'Two');
+  assert.equal((await session.send('Page.getFrameTree')).frameTree.childFrames?.length ?? 0, 0);
+  assert.equal(page.frames().length, 1);
+  await session.detach();
+};
+
 T.fragments = async ({ page }) => {
   await page.goto(base + '/');
   await page.click('#frag');

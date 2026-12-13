@@ -210,23 +210,32 @@ export class Frame {
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'port': page.context.ports.post(data, this.engine); break;
       case 'broadcast': page.browser.broadcast(this, this.engine, data); break;
-      case 'socket': case 'socketSend': case 'socketClose': { const { engine } = this; this.#sockets.post(this, type, data, (id, r) => { if (engine === this.engine) engine.fetched(id, r); }); break; }
+      case 'socket': case 'socketSend': case 'socketClose': {
+        const { engine, base } = this;
+        this.#sockets.post(this, type, data, (id, r) => {
+          if (!this.#closed && base === this.base && engine === this.engine) engine.fetched(id, r);
+        });
+        break;
+      }
       case 'worker': this.workers.set(data.id, new Worker(this, data)); break;
       case 'workerMessage': this.workers.get(data.id)?.message(data.data); break;
       case 'workerGone': this.workers.get(data.id)?.close(); this.workers.delete(data.id); break;
     }
   }
   // Runs after the answer to the call that asked for it has been sent.
-  #soon(f) { const { engine } = this; setImmediate(() => { if (!this.#closed && engine === this.engine) f(); }); }
+  #soon(f) {
+    const { engine, base } = this;
+    setImmediate(() => { if (!this.#closed && base === this.base && engine === this.engine) f(); });
+  }
   async #answer(o) {
     const { engine } = this;
     const r = await answer(this.page.network, this, o);
     if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
-    const { engine } = this;
+    const { engine, base } = this;
     const r = await answer(this.page.network, this, data);
-    if (engine === this.engine) engine?.fetched(data.id, { answer: r });
+    if (!this.#closed && base === this.base && engine === this.engine) engine?.fetched(data.id, { answer: r });
   }
   async #fetch(data) {
     const { engine } = this, navigation = this.#navigation;
