@@ -236,6 +236,26 @@ fn segs_bolder(es: Es&, by: f64) {
         s = e + 1;
     }
 }
+// A solid cell that is exactly one em tall should cover exactly that
+// many pixel rows at an integral size. Align both edges with the rounded
+// baseline metrics. Do not shift outlines with curves or interior detail.
+fn solid_em_cell(es: const Es&, left: f64, bottom: f64, right: f64, top: f64) -> bool {
+    if es.segs.len > 20 || es.segs.len < 16 || left == right { return false; }
+    var edges: i64 = 0;
+    var i: i64 = 0;
+    while i < es.segs.len {
+        let x = es.segs[i]; let y = es.segs[i + 1];
+        let u = es.segs[i + 2]; let v = es.segs[i + 3];
+        i += 4;
+        if x == u && y == v { continue; }
+        if (x != left && x != right) || (y != bottom && y != top) { return false; }
+        if x == u { edges = edges | (if x == left { 1 } else { 2 }); }
+        else if y == v { edges = edges | (if y == bottom { 4 } else { 8 }); }
+        else { return false; }
+    }
+    return edges == 15;
+}
+
 fn glyph_image(es: Es&, face: i64, g: i64, size: f64, sub: i64) -> i64 {
     let key = (((face * 65536 + g) * 4 + sub) << 20) | ((size * 16.0) as! i64);
     let hit = es.gcache.get(key);
@@ -252,15 +272,19 @@ fn glyph_image(es: Es&, face: i64, g: i64, size: f64, sub: i64) -> i64 {
     var i: i64 = 0;
     while i < es.segs.len { x0 = min(x0, es.segs[i]); x1 = max(x1, es.segs[i]); y0 = min(y0, es.segs[i + 1]); y1 = max(y1, es.segs[i + 1]); i += 2; }
     let left = floor(x0 * k + sx) as! i64;
-    let top = ceil_f(y1 * k) as! i64;
+    var sy = 0.0;
+    if size == floor(size) && y1 - y0 == es.faces[face].upem && solid_em_cell(es, x0, y0, x1, y1) {
+        sy = r0(y1 * k) - y1 * k;
+    }
+    let top = ceil_f(y1 * k + sy) as! i64;
     let w = (ceil_f(x1 * k + sx) as! i64) - left + 3;
-    let h = top - (floor(y0 * k) as! i64) + 1;
+    let h = top - (floor(y0 * k + sy) as! i64) + 1;
     if w > 4000 || h > 4000 { es.gimgs.push(GImg { at: 0, w: 0, h: 0, left: 0, top: 0 }); return id; }
     es.acc.clear();
     for j in w * h { es.acc.push(0.0); }
     i = 0;
     while i < es.segs.len {
-        acc_line(es, w, h, es.segs[i] * k + sx - (left as f64), (top as f64) - es.segs[i + 1] * k, es.segs[i + 2] * k + sx - (left as f64), (top as f64) - es.segs[i + 3] * k);
+        acc_line(es, w, h, es.segs[i] * k + sx - (left as f64), (top as f64) - sy - es.segs[i + 1] * k, es.segs[i + 2] * k + sx - (left as f64), (top as f64) - sy - es.segs[i + 3] * k);
         i += 4;
     }
     let at = es.gcov.len;
