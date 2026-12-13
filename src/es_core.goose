@@ -406,7 +406,7 @@ struct Realm {
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
     quirks: bool = true, limited: bool = false,
-    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0,
+    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},

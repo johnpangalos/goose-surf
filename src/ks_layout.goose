@@ -339,7 +339,7 @@ recursive fn flow_clear(es: Es&, b: i64) {
     while c >= 0 { flow_clear(es, c); c = es.boxes[c].next; }
 }
 fn layout_pass(es: Es&, size_only: bool) {
-    es.flow_reuse = flow_prepare(es);
+    es.flow_reuse = !es.realms[es.shown].frame_hidden && flow_prepare(es);
     // A compatible flow change cannot add a transform or scroll container.
     // Always place scrollers immediately so layout still clamps their offsets.
     let defer_place = size_only && es.flow_reuse && es.doc_sx == 0.0 && es.doc_sy == 0.0 &&
@@ -393,7 +393,8 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.quirks = es.doc_quirks;
     es.doc_w = es.vw;
     es.doc_h = es.vh;
-    if h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
+    // A non-rendered frame keeps its document and style, but has no boxes.
+    if es.realms[es.shown].frame_hidden || h < 0 || es.nodes[h].style < 0 || s_kw(es, es.nodes[h].style, X_DISPLAY) == W_NONE { return; }
     es.tops_shown.clear();
     if !es.flow_reuse { build_node(es, h, -1, es.nodes[h].style); }
     let r = es.nodes[h].box;

@@ -33,7 +33,7 @@ const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f
 Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
 const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
 const vp = () => $.viewport();
-getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
+getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
 getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
@@ -46,8 +46,8 @@ expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1
 const visual = { x:0, y:0, scale:1 };
 expose('visualViewport', new EventTarget());
 Object.defineProperties(G.visualViewport, {
-  width: { get: () => vp()[0] / visual.scale },
-  height: { get: () => vp()[1] / visual.scale },
+  width: { get: () => $.viewport(true)[0] / visual.scale },
+  height: { get: () => $.viewport(true)[1] / visual.scale },
   offsetLeft: { get: () => visual.x },
   offsetTop: { get: () => visual.y },
   pageLeft: { get: () => vp()[2] + visual.x },

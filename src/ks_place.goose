@@ -2284,7 +2284,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1456 {
         layout_update(es);
         let o = array_new(es);
-        el_push(es, o, v_num(es.vw)); el_push(es, o, v_num(es.vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
+        var vw = es.vw;
+        var vh = es.vh;
+        if a0.k == VK_BOOL && truthy(es, a0) {
+            // Window dimensions are integer CSS pixels. For a magnified
+            // viewport, allow for the half-pixel lost by layout snapping.
+            let z = es.realms[es.shown].frame_zoom;
+            let bias = if z > 1.0 { 0.5 } else { 0.0 };
+            vw = floor((vw * z + bias) / z + 1e-7);
+            vh = floor((vh * z + bias) / z + 1e-7);
+        }
+        el_push(es, o, v_num(vw)); el_push(es, o, v_num(vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
         return v_obj(o), true;
     }
     if id == 1567 {
@@ -2409,6 +2419,31 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_str(computed(es, n, name, pe)), true;
     }
     if id == 1453 {
+        if a1.k == VK_NUM {
+            // A frame gets the snapped content box, before transforms.
+            // Resolve padding and the cumulative CSS zoom in the same pass.
+            layout_update(es);
+            if es.realms[es.shown].layout_off || n < 0 { return v_null(), true; }
+            let parent_zoom = es.realms[es.shown].frame_zoom;
+            var z = parent_zoom;
+            var w = 0.0;
+            var h = 0.0;
+            let b = es.nodes[n].box;
+            if b >= 0 && s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) != W_HIDDEN {
+                let x = es.boxes[b];
+                z *= st_zoom(es, x.st);
+                let cw = x.w - lb_bl(es, x) - lb_br(es, x) - lb_pl(es, x) - lb_pr(es, x);
+                let ch = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
+                w = max(0.0, floor(cw * parent_zoom + 0.5)) / z;
+                h = max(0.0, floor(ch * parent_zoom + 0.5)) / z;
+            }
+            let o = array_new(es);
+            el_push(es, o, v_num(w));
+            el_push(es, o, v_num(h));
+            el_push(es, o, v_num(z));
+            el_push(es, o, v_bool(b < 0));
+            return v_obj(o), true;
+        }
         layout_ensure(es, a1.k == VK_BOOL);
         var z = 1.0;
         if a2.k == VK_BOOL && truthy(es, a2) && n >= 0 && es.nodes[n].style >= 0 { z = st_zoom(es, es.nodes[n].style); }

@@ -1689,8 +1689,15 @@ recursive fn set_viewport(es: Es&, p: Val) {
     let w = param_num(es, p, "width", 0.0);
     let h = param_num(es, p, "height", 0.0);
     let d = param_num(es, p, "deviceScaleFactor", 0.0);
-    if w > 0.0 { es.vw = w; }
-    if h > 0.0 { es.vh = h; }
+    // A hidden child frame can really have a zero-sized viewport.
+    // An ordinary CDP override with a zero dimension leaves it alone.
+    let z = param_num(es, p, "frameZoom", 0.0);
+    if z > 0.0 {
+        es.realms[es.shown].frame_zoom = z;
+        es.realms[es.shown].frame_hidden = param_true(es, p, "frameHidden");
+    }
+    if w > 0.0 || w == 0.0 && z > 0.0 { es.vw = w; }
+    if h > 0.0 || h == 0.0 && z > 0.0 { es.vh = h; }
     if d > 0.0 { es.dpr = d; }
     es.mobile = param_true(es, p, "mobile");
     touch_shown(es);

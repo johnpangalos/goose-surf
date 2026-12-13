@@ -729,11 +729,21 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     return r;
 }
 recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
-    if id == 1507 { // realm(place, width, height): hooks of a new empty document there
+    if id == 1507 { // realm(place, frameMetrics) or realm(place, popupWidth, popupHeight)
         if slot_realm(es, a0.n as! i64) < 0 { return v_undef(), true; }
         let r = realm_new(es, a0.n as! i64);
-        es.realms[r].vw = a1.n;
-        es.realms[r].vh = a2.n;
+        if a1.k == VK_OBJ {
+            let outer = es.realms[r].parent;
+            let z = el_get(es, a1.r, 2).n;
+            es.realms[r].vw = el_get(es, a1.r, 0).n;
+            es.realms[r].vh = el_get(es, a1.r, 1).n;
+            es.realms[r].frame_zoom = z;
+            es.realms[r].frame_hidden = truthy(es, el_get(es, a1.r, 3));
+            es.realms[r].dpr *= z / es.realms[outer].frame_zoom;
+        } else {
+            es.realms[r].vw = a1.n;
+            es.realms[r].vh = a2.n;
+        }
         return v_obj(es.realms[r].hooks), true;
     }
     if id == 1513 { // place(embedded): popup or iframe and its stable global

@@ -323,13 +323,14 @@ export class Frame {
     if (other.page !== this.page) return this.allows('popups');
     return other.main && this.allows('top-navigation');
   }
-  #frame({ key, url, html, place, first, name, width, height, sandbox, mime, method, body, contentType }) {
+  #frame({ key, url, html, place, first, name, width, height, zoom, hidden, sandbox, mime, method, body, contentType }) {
     let child = this.children.get(key);
     if (!child) {
-      child = new Frame(this.page, { parent: this, key, name, size: { width, height }, place });
+      child = new Frame(this.page, { parent: this, key, name, place });
       this.children.set(key, child);
       this.page.emit('Page', 'Page.frameAttached', { frameId: child.id, parentFrameId: this.id });
     }
+    if (width !== undefined) child.size = { width, height, zoom, hidden };
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime });
     else if (url === 'about:blank') child.load({ url, html: '', keep: first && !!place });
@@ -343,13 +344,15 @@ export class Frame {
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
     this.commit({ url, html, mime, loaderId: newId(), referrer: url === 'about:blank' && !keep && /^https?:/.test(this.parent?.site ?? '') ? new URL(this.parent.site).origin + '/' : this.parent?.site, keep });
   }
-  resize({ width, height }) {
-    this.size = { width, height };
+  resize({ width, height, zoom, hidden }) {
+    this.size = { width, height, zoom, hidden };
     if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
   }
   #metrics() {
     const m = this.page.metrics;
-    return this.main ? m : { ...m, width: Math.max(1, this.size?.width ?? 300), height: Math.max(1, this.size?.height ?? 150), deviceScaleFactor: m.deviceScaleFactor ?? 1 };
+    if (this.main) return m;
+    const { width = 300, height = 150, zoom = 1, hidden = false } = this.size ?? {};
+    return { ...m, width, height, frameZoom: zoom, frameHidden: hidden, deviceScaleFactor: (m.deviceScaleFactor ?? 1) * zoom };
   }
   // Where the frame's contents start in the main frame's viewport.
   async offset() {

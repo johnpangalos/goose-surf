@@ -4251,6 +4251,29 @@ T.frames = async ({ page }) => {
   assert.deepEqual(await page.evaluate(() => [document.querySelector('div').parentNode.localName,
     document.querySelector('iframe').contentDocument.body.textContent]), ['body','Child']);
 };
+T.frameViewport = async ({page}) => {
+  await page.setContent(`<!doctype html><iframe style="display:none" srcdoc="<!doctype html><style>body{margin:0}</style><div style=width:100vw;height:20px></div><iframe style=width:50px;height:20px;zoom:1.25></iframe>"></iframe>`);
+  const size = async style => {
+    await page.evaluate(css => { document.querySelector('iframe').style.cssText = css; }, style);
+    // Let the new viewport reach both embedded documents.
+    return page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const w = document.querySelector('iframe').contentWindow;
+      const child = w.document.querySelector('iframe').contentWindow;
+      const el = w.document.body.firstChild;
+      return [w.innerWidth, w.innerHeight, w.devicePixelRatio, w.document.documentElement.clientWidth,
+        el.getClientRects().length, el.getBoundingClientRect().width, child.innerWidth, child.visualViewport.width,
+        child.devicePixelRatio, child.document.documentElement.clientWidth];
+    });
+  };
+  assert.deepEqual(await size('display:none'), [0,0,1,0,0,0,0,0,1,0]);
+  assert.deepEqual(await size('box-sizing:border-box;width:212.6px;height:108.4px;padding:4px 5.2px;border:2px solid;transform:scale(1.8)'),
+    [198,96,1,198,1,198,50,50,1.25,50]);
+  assert.deepEqual(await size('width:160px;height:100px;zoom:1.75'), [160,100,1.75,160,1,160,50,50,2.1875,50]);
+  // The window retains the last viewport, even while descendants have no boxes.
+  assert.deepEqual(await size('display:none'), [160,100,1.75,160,0,0,50,50,2.1875,0]);
+  assert.deepEqual(await size('width:0;height:0'), [0,0,1,0,1,0,50,50,1.25,50]);
+};
 T.frameGlobals = async ({page}) => {
   await page.goto(base + '/');
   const result = await page.evaluate(async () => {

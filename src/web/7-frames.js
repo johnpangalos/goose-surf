@@ -21,7 +21,7 @@ K.frameDocument = n => { const f = frameOf(n); fillFrame(f); return f && f.inner
 // Makes the empty document that a frame has until it loads another.
 const fillFrame = f => {
   if (!f || !f.place || f.inner || f.remote) return;
-  f.inner = $.realm(f.place, ...f.size.split('x').map(Number));
+  f.inner = $.realm(f.place, f.size);
   f.inner.start('about:blank', '', { frame: { name: frameName(f.el) }, sandbox: sandboxed(f.el) });
   f.inner.boot();
   f.inner.readyState = 'complete';
@@ -136,7 +136,16 @@ K.leave = () => {
     $.focus(null);
   }
 };
-const frameSize = n => { if (!$.rects(n).length) return [0, 0]; const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom')]; };
+const frameSize = (n, previous) => {
+  const size = $.metrics(n, 0);
+  // Losing the embedding box suspends child layout. The window keeps
+  // its last viewport until the embedding box is laid out again.
+  if (size) return size[3] && previous ? [previous[0], previous[1], previous[2], true] : size;
+  // Approximate layout has no full box tree.
+  if (!$.rects(n).length) return [0, 0, 1, true];
+  const m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0;
+  return [m[0] - pad('left') - pad('right'), m[1] - pad('top') - pad('bottom'), 1, false];
+};
 const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox') : null; return t === null ? null : lc(t).split(/[ \t\n\f\r]+/).filter(w => w.startsWith('allow-')); };
 const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
 K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
@@ -150,14 +159,14 @@ const loadFrame = (n, url, html, o, quiet) => {
     const own = ownSandbox(n);
     if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true); K.realms = K.docs = true; }
   }
-  const f = frames.get(key), [width, height] = frameSize(n);
+  const f = frames.get(key), size = frameSize(n, f.size), [width, height, zoom, hidden] = size;
   if (f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
-  f.size = width + 'x' + height;
+  f.size = size;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
   // the empty document a frame starts with is there at once
   const blank = first && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
-  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
+  $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height, zoom, hidden }));
   if (blank && !quiet) fireSimple(n, 'load');
 };
 // Frames with loading=lazy, which load once they are near what is shown.
@@ -312,10 +321,10 @@ K.settled = () => {
   K.motion(true);
   if (K.loaded) K.cssImages();
   for (const [key, f] of frames) {
-    const [width, height] = frameSize(f.el), size = width + 'x' + height;
-    if (size === f.size) continue;
+    const size = frameSize(f.el, f.size), [width, height, zoom, hidden] = size;
+    if (f.size && width === f.size[0] && height === f.size[1] && zoom === f.size[2] && hidden === f.size[3]) continue;
     f.size = size;
-    $.post('frameSize', JSON.stringify({ key, width, height }));
+    $.post('frameSize', JSON.stringify({ key, width, height, zoom, hidden }));
   }
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
