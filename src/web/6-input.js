@@ -119,7 +119,7 @@ K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc(
 const focusShown = n => { while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
 const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
-const commitChange = n => { if (isEditable(n) && n[EDITED]) { hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
+const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
 const isRadio = n => $.name(n) === 'input' && n.type === 'radio';
 const radioFocusHistory = new WeakMap();
@@ -213,7 +213,7 @@ const activationTarget = n => {
 };
 const FORWARDED = ['pointerId', 'pointerType', 'isPrimary', 'clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons', 'altKey', 'ctrlKey', 'metaKey', 'shiftKey'];
 const isInteractive = n => { const t = $.name(n); return ['button', 'details', 'embed', 'iframe', 'label', 'select', 'textarea'].includes(t) || (t === 'input' && n.type !== 'hidden') || (t === 'a' && $.attr(n, 'href') !== null) || ((t === 'audio' || t === 'video') && $.attr(n, 'controls') !== null) || ((t === 'img' || t === 'object') && $.attr(n, 'usemap') !== null); };
-const toggleInput = n => { fireSimple(n, 'input', true); fireSimple(n, 'change', true); };
+const toggleInput = (n, trusted = true) => { syncControl(n, trusted); fireSimple(n, 'input', true); fireSimple(n, 'change', true); };
 // CDP can commit a value without synthesizing keystrokes or a click.
 // Validate the whole selection before changing any option.
 const changeControl = (n, value) => {
@@ -269,7 +269,7 @@ K.click = (target, ev, trusted) => {
     if (t === 'checkbox') { a.checked = !before; a.indeterminate = false; } else a.checked = true;
     undo = () => { a.checked = before; a.indeterminate = ind; if (prev) prev.checked = true; };
     if (!send()) { undo(); return false; }
-    if (a.checked !== before && $.connected(a)) toggleInput(a);
+    if (a.checked !== before && $.connected(a)) toggleInput(a, trusted);
     return true;
   }
   if (!send()) return false;
@@ -378,7 +378,12 @@ K.requestSubmit = (form, btn) => {
   if (!$.connected(form) || form[SUBMITTING]) return;
   hide(form, SUBMITTING, true);
   try {
-    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = formControls(form).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
+    const controls = formControls(form);
+    for (const c of controls) {
+      const tag = $.name(c);
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') syncControl(c, true);
+    }
+    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = controls.filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
     const run = K.formRuns(form);
     if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn, agentInvoked: !!run })) && $.connected(form)) K.submitForm(form, btn);
     if (run && K.formRuns(form) === run) run.settle();
@@ -409,7 +414,7 @@ const editControl = (n, s, e, text, inputType, data) => {
   if (text && mx >= 0) text = text.slice(0, Math.max(0, mx - (v.length - (e - s))));
   if ($.name(n) === 'input') text = text.replace(/[\r\n]+/g, '');
   $.setValue(n, v.slice(0, s) + text + v.slice(e));
-  hide(n, DIRTY, true); hide(n, EDITED, true);
+  hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
   caret(n, s + text.length);
   fire(n, new InputEvent('input', { bubbles: true, composed: true, data, inputType }));
   return true;

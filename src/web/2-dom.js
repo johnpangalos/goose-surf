@@ -956,6 +956,9 @@ const attrChanged = (el, n, old, v, ns) => {
     if (n === 'inert' && v !== null) K.inertChanged();
     if (n === 'popover' && $.ns(el) === 0) K.popoverChanged(el, old, v);
     if (K.shadows) { if (n === 'slot') { const p = $.parent(el), sr = p && $.kind(p) === 1 ? $.shadow(p, false) : null; if (sr) assignSlots(sr); } else if (n === 'name' && t === 'slot') assignSlots($.root(el)); }
+    if ((t === 'input' || t === 'textarea' || t === 'select') &&
+        /^(type|value|checked|required|disabled|readonly|multiple|pattern|min|max|step|minlength|maxlength|name|form|size)$/.test(n))
+      K.constraintChanged(el);
     // setting an inline handler's attribute replaces the handler
     if (n[0] === 'o' && n[1] === 'n' && `on${n.slice(2)}` in el) {
       const type = n.slice(2), win = /^(body|frameset)$/.test(t) && BODY_EVENTS.has(type) ? G : el, h = win[HAND];

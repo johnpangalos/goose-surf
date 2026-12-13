@@ -33,6 +33,7 @@ const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: 
 const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
+const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33;
 
 var ever_parsed_host: bool = false;
 
@@ -285,8 +286,10 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "default") { return PS_DEFAULT; }
     if str_eq_ascii(es, n, "in-range") { return PS_IN_RANGE; }
     if str_eq_ascii(es, n, "out-of-range") { return PS_OUT_RANGE; }
-    if str_eq_ascii(es, n, "valid") || str_eq_ascii(es, n, "user-valid") { return PS_VALID; }
-    if str_eq_ascii(es, n, "invalid") || str_eq_ascii(es, n, "user-invalid") { return PS_INVALID; }
+    if str_eq_ascii(es, n, "user-valid") { return PS_USER_VALID; }
+    if str_eq_ascii(es, n, "valid") { return PS_VALID; }
+    if str_eq_ascii(es, n, "user-invalid") { return PS_USER_INVALID; }
+    if str_eq_ascii(es, n, "invalid") { return PS_INVALID; }
     if str_eq_ascii(es, n, "visited") || str_eq_ascii(es, n, "fullscreen")
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
@@ -1148,6 +1151,109 @@ fn control_value(es: Es&, n: i64) -> i64 {
     if v < 0 { return A_EMPTY; }
     return v;
 }
+// Once a control is edited, the forms layer supplies its complete
+// ValidityState. Keep the interaction flag separate from the result so
+// :user-invalid cannot match a required control on first paint.
+const NS_USER_VALIDITY: i64 = 1024;
+const NS_CONSTRAINTS: i64 = 2048;
+const NS_INVALID: i64 = 4096;
+
+fn sel_form_owner(es: Es&, n: i64) -> i64 {
+    let owner = attr_get(es, n, A_FORM);
+    if owner >= 0 && node_connected(es, n) {
+        if es.strs[owner].len == 0 { return -1; }
+        let root = node_root(es, n);
+        var item = node_next(es, root, root);
+        while item >= 0 {
+            if es.nodes[item].kind == NK_ELEMENT {
+                let id = attr_get(es, item, A_ID);
+                if id >= 0 && str_eq(es, owner, id) {
+                    if es.nodes[item].name == A_FORM { return item; }
+                    return -1;
+                }
+            }
+            item = node_next(es, item, root);
+        }
+        return -1;
+    }
+    var p = es.nodes[n].parent;
+    while p >= 0 && !is_el(es, p, A_FORM) { p = es.nodes[p].parent; }
+    return p;
+}
+// A radio's group can change without a value edit (insertion, moving a
+// control, changing a form owner). Resolve the group at selector time.
+fn sel_radio_missing(es: Es&, n: i64) -> bool {
+    if (es.nodes[n].state & NS_CHECKED) != 0 { return false; }
+    let name = attr_get(es, n, A_NAME_ATTR);
+    var required = attr_has(es, n, A_REQUIRED);
+    if name < 0 || es.strs[name].len == 0 { return required; }
+    let root = node_root(es, n);
+    let form = sel_form_owner(es, n);
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if c != n && is_el(es, c, A_INPUT_TAG) && input_type_is(es, c, "radio") {
+            let other = attr_get(es, c, A_NAME_ATTR);
+            if other >= 0 && str_eq(es, other, name) && sel_form_owner(es, c) == form {
+                if (es.nodes[c].state & NS_CHECKED) != 0 { return false; }
+                if attr_has(es, c, A_REQUIRED) { required = true; }
+            }
+        }
+        c = node_next(es, c, root);
+    }
+    return required;
+}
+
+// 0 barred from validation, 1 valid, 2 invalid.
+fn sel_control_validity(es: Es&, n: i64) -> i64 {
+    let nm = es.nodes[n].name;
+    if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON { return 0; }
+    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG) && attr_has(es, n, A_READONLY) { return 0; }
+    if nm == A_BUTTON && !is_submit(es, n) { return 0; }
+    if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return 0; }
+    var p = es.nodes[n].parent;
+    while p >= 0 {
+        if es.nodes[p].kind == NK_ELEMENT && str_eq_ascii(es, es.nodes[p].name, "datalist") { return 0; }
+        p = es.nodes[p].parent;
+    }
+    let bits = es.nodes[n].state;
+    if nm == A_INPUT_TAG && input_type_is(es, n, "radio") {
+        if (bits & NS_INVALID) != 0 || sel_radio_missing(es, n) { return 2; }
+        return 1;
+    }
+    if (bits & NS_CONSTRAINTS) != 0 {
+        if (bits & NS_INVALID) != 0 { return 2; }
+        return 1;
+    }
+    if is_submit(es, n) { return 1; }
+    if attr_has(es, n, A_REQUIRED) {
+        if nm == A_INPUT_TAG && input_type_is(es, n, "checkbox") {
+            if (bits & NS_CHECKED) == 0 { return 2; }
+        } else if nm == A_SELECT {
+            let option = select_shown(es, n);
+            if option < 0 { return 2; }
+            if list_rows(es, n) == 0 && es.nodes[option].parent == n {
+                let v = attr_get(es, option, A_VALUE_ATTR);
+                if v == A_EMPTY { return 2; }
+                if v < 0 { let t = option_text(es, option); if es.strs[t].len == 0 { return 2; } }
+            }
+        } else if es.strs[control_value(es, n)].len == 0 { return 2; }
+    }
+    if sel_range(es, n) == 2 { return 2; }
+    return 1;
+}
+fn sel_validity(es: Es&, n: i64) -> i64 {
+    let nm = es.nodes[n].name;
+    if nm != A_FORM && nm != A_FIELDSET { return sel_control_validity(es, n); }
+    var root = n;
+    if nm == A_FORM && attr_has(es, n, A_ID) { root = node_root(es, n); }
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && sel_control_validity(es, c) == 2 &&
+            (nm != A_FORM || sel_form_owner(es, c) == n) { return 2; }
+        c = node_next(es, c, root);
+    }
+    return 1;
+}
 fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
     let nm = es.nodes[n].name;
     match id {
@@ -1195,8 +1301,13 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_IN_RANGE => { return sel_range(es, n) == 1; },
         PS_OUT_RANGE => { return sel_range(es, n) == 2; },
         PS_OPEN => { return attr_has(es, n, A_OPEN); },
-        PS_VALID => { return (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA) && !(attr_has(es, n, A_REQUIRED) && es.strs[control_value(es, n)].len == 0); },
-        PS_INVALID => { return (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA) && attr_has(es, n, A_REQUIRED) && es.strs[control_value(es, n)].len == 0; },
+        PS_VALID, PS_INVALID, PS_USER_VALID, PS_USER_INVALID => {
+            let user = id == PS_USER_VALID || id == PS_USER_INVALID;
+            if user && ((es.nodes[n].state & NS_USER_VALIDITY) == 0 || is_submit(es, n)) { return false; }
+            let state = sel_validity(es, n);
+            if id == PS_INVALID || id == PS_USER_INVALID { return state == 2; }
+            return state == 1;
+        },
         _ => { return false; },
     }
 }

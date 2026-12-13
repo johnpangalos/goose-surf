@@ -181,6 +181,19 @@ const flawsOf = n => {
 // The option that only says what to choose from.
 const placeholderOf = s => { if (s.multiple || (leadingInt($.attr(s, 'size')) || 1) > 1) return null; const o = optionsOf(s)[0]; return o && $.parent(o) === s && o.value === '' ? o : null; };
 const isValid = n => { const s = flawsOf(n); return !FLAWS.some(f => s[f]); };
+// Share constraint results with native selectors without calling page
+// JavaScript in the middle of a style pass. User interaction survives
+// programmatic edits, but form reset clears it.
+const USER_VALIDITY = 1024, CONSTRAINTS = 2048, INVALID_CONTROL = 4096;
+const syncControl = (n, interacted = false) => {
+  const old = $.state(n);
+  const flags = (old | CONSTRAINTS | (interacted ? USER_VALIDITY : 0)) & ~INVALID_CONTROL;
+  // Required radio groups are resolved against the live tree by selectors.
+  const valid = isRadio(n) ? !n[VALID] : isValid(n);
+  const state = valid ? flags : flags | INVALID_CONTROL;
+  if (state !== old) $.setState(n, state);
+};
+K.constraintChanged = syncControl;
 const messageOf = n => {
   if (!validates(n)) return '';
   const s = flawsOf(n), k = $.name(n), t = n.type, v = n.value;
@@ -211,7 +224,7 @@ const Control = {
   get willValidate() { return validates(this); },
   get validity() { return cached(this, 'validity', () => { const v = Object.create(ValidityState.prototype); hide(v, CONTROL, this); return v; }); },
   get validationMessage() { return messageOf(this); },
-  setCustomValidity(m) { need(1, arguments, `'setCustomValidity' on '${this.constructor.name}'`); hide(this, VALID, str(m).replace(/\r\n?/g, '\n')); },
+  setCustomValidity(m) { need(1, arguments, `'setCustomValidity' on '${this.constructor.name}'`); hide(this, VALID, str(m).replace(/\r\n?/g, '\n')); syncControl(this); },
   checkValidity() { return checkValid(this); },
   reportValidity() { const ok = checkValid(this); if (!ok && $.connected(this)) K.focus(this); return ok; },
 };
@@ -298,15 +311,16 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   set value(v) {
     const t = this.type, m = valueMode(t);
     v = v === null ? '' : str(v);
-    if (m === 'filename') { if (v === '') hide(this, FILES, []); else fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string."); return; }
+    if (m === 'filename') { if (v === '') { hide(this, FILES, []); syncControl(this); } else fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string."); return; }
     if (m !== 'value') { this.setAttribute('value', v); return; }
     const old = this.value, nv = sanitize(this, v, t);
     hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false);
     if (nv !== old) setValue(this, nv); else $.setValue(this, nv);
+    syncControl(this);
   },
   get defaultValue() { return $.attr(this, 'value') || ''; }, set defaultValue(v) { this.setAttribute('value', v); },
   get checked() { return !!($.state(this) & 1); },
-  set checked(v) { let s = $.state(this) | 2; s = v ? s | 1 : s & ~1; $.setState(this, s); if (v && this.type === 'radio') for (const r of radioGroup(this)) if (r !== this) $.setState(r, $.state(r) & ~1); },
+  set checked(v) { let s = $.state(this) | 2; s = v ? s | 1 : s & ~1; $.setState(this, s); if (v && this.type === 'radio') for (const r of radioGroup(this)) if (r !== this) $.setState(r, $.state(r) & ~1); syncControl(this); },
   get indeterminate() { return !!($.state(this) & 32); }, set indeterminate(v) { const s = $.state(this); $.setState(this, v ? s | 32 : s & ~32); },
   get valueAsNumber() { const t = this.type; return READ[t] ? READ[t](this.value) : NaN; },
   set valueAsNumber(v) { const t = this.type; v = +v; if (v === Infinity || v === -Infinity) throw new TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite."); if (!READ[t]) noState("set the 'valueAsNumber' property on 'HTMLInputElement'", 'Number values'); this.value = Number.isNaN(v) ? '' : WRITE[t](v); },
@@ -321,7 +335,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     this.value = t === 'month' ? WRITE.month((d.getUTCFullYear() - 1970) * 12 + d.getUTCMonth()) : WRITE[t](x);
   },
   get files() { if (this.type !== 'file') return null; const f = this[FILES] || hide(this, FILES, []); return fileList(f); },
-  set files(v) { if (this.type !== 'file' || v === null) return; if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'."); hide(this, FILES, v); },
+  set files(v) { if (this.type !== 'file' || v === null) return; if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'."); hide(this, FILES, v); syncControl(this); },
   get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.query($.root(this), '#' + CSS.escape(id), false) : null; return d && $.name(d) === 'datalist' && $.ns(d) === 0 ? d : null; },
   get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
@@ -340,7 +354,7 @@ sizeAttr(G.HTMLInputElement, 'size', 20, true);
 el('HTMLTextAreaElement', 'textarea', 'placeholder readOnly:b required:b autocomplete wrap dirName', {
   get type() { return 'textarea'; },
   get value() { const v = $.value(this); return v !== null ? v : $.text(this).replace(/\r\n?/g, '\n'); },
-  set value(v) { v = v === null ? '' : str(v).replace(/\r\n?/g, '\n'); const old = this.value; hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false); if (v !== old) setValue(this, v); else $.setValue(this, v); },
+  set value(v) { v = v === null ? '' : str(v).replace(/\r\n?/g, '\n'); const old = this.value; hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false); if (v !== old) setValue(this, v); else $.setValue(this, v); syncControl(this); },
   get defaultValue() { let s = ''; for (const c of $.kids(this, false)) if ($.kind(c) === 3 || $.kind(c) === 4) s += $.data(c); return s; },
   set defaultValue(v) { const was = this.value; this.textContent = v; if ($.value(this) === null && this.value !== was && this[SELR]) { const r = this[SELR], l = this.value.length; hide(this, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); } },
   get textLength() { return this.value.length; },
@@ -367,7 +381,7 @@ el('HTMLOptionElement', 'option', 'disabled:b', {
   get text() { return optionText(this).replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, ''); }, set text(v) { this.textContent = v; },
   get label() { const l = $.attr(this, 'label'); return l !== null ? l : this.text; }, set label(v) { this.setAttribute('label', v); },
   get selected() { const s = selectOf(this); return s ? selectedOptions(s).includes(this) : !!($.state(this) & 4); },
-  set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) for (const o of optionsOf(s)) if (o !== this) $.setState(o, ($.state(o) & ~4) | 8); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) hide(s, CLEARED, false); },
+  set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) for (const o of optionsOf(s)) if (o !== this) $.setState(o, ($.state(o) & ~4) | 8); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) { hide(s, CLEARED, false); syncControl(s); } },
   get defaultSelected() { return $.attr(this, 'selected') !== null; }, set defaultSelected(v) { this.toggleAttribute('selected', !!v); },
   get index() { const s = selectOf(this); return s ? optionsOf(s).indexOf(this) : 0; }, get form() { const s = selectOf(this); return s ? s.form : null; },
 });
@@ -402,7 +416,7 @@ class HTMLOptionsCollection extends HTMLCollection {
   set selectedIndex(v) { this[ELEMENT].selectedIndex = v; }
 }
 tag(HTMLOptionsCollection, 'HTMLOptionsCollection');
-const pickOption = (s, o) => { for (const x of optionsOf(s)) { const st = $.state(x) | 8; $.setState(x, x === o ? st | 4 : st & ~4); } hide(s, CLEARED, !o); };
+const pickOption = (s, o) => { for (const x of optionsOf(s)) { const st = $.state(x) | 8; $.setState(x, x === o ? st | 4 : st & ~4); } hide(s, CLEARED, !o); syncControl(s); };
 el('HTMLSelectElement', 'select', 'multiple:b required:b autocomplete', {
   get type() { return this.multiple ? 'select-multiple' : 'select-one'; },
   get options() { return cached(this, 'options', () => { const s = this, items = () => optionsOf(s); const l = liveList(HTMLOptionsCollection.prototype, items, { get: k => byName(items(), k), all: () => namesIn(items()), set: (i, v) => { setOption(s, +i, v); return true; } }); Reflect.defineProperty(l, ELEMENT, { value: s, configurable: true }); return l; }); },
@@ -463,6 +477,10 @@ const resetControl = c => {
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
   else if (customs.size && typeof c.formResetCallback === 'function' && formAssociated(c)) guarded(() => c.formResetCallback());
   if (n === 'input' && c.type === 'radio' && c.checked) c.checked = true, $.setState(c, 1);
+  if (n === 'input' || n === 'textarea' || n === 'select') {
+    $.setState(c, $.state(c) & ~USER_VALIDITY);
+    syncControl(c);
+  }
 };
 const RESETTING = $.symbol('resetting');
 el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noValidate:b rel', {

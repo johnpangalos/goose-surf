@@ -2253,6 +2253,35 @@ T.clicks = async ({ page }) => {
   await page.getByRole('button', { name: 'Close' }).click();
   assert.ok(await page.locator('#dlg').isHidden());
 };
+T.userValidity = async ({page}) => {
+  await page.setContent(`<style>form:has(:user-invalid) #error{display:block}
+    #error{display:none}</style><form onsubmit="return false">
+    <input required id=mail type=email>
+    <input required id=file type=file>
+    <input required id=box type=checkbox>
+    <input required name=group type=radio><input id=peer name=group type=radio>
+    <button>submit</button><span id=error>Error</span></form>`);
+  const states=()=>page.evaluate(()=>Array.from(document.querySelectorAll('input'),n=>
+    [':invalid',':user-valid',':user-invalid'].map((s,i)=>n.matches(s)?'iVI'[i]:'').join('') || '-'));
+  assert.deepEqual(await states(),['i','i','i','i','i']);
+  await page.evaluate(()=>{ document.forms[0].reportValidity(); box.click(); });
+  assert.deepEqual(await states(),['i','i','-','i','i']);
+  await page.locator('#mail').press('a');
+  assert.equal(await page.locator('#error').isVisible(),false);
+  await page.locator('#mail').blur();
+  assert.equal(await page.locator('#error').isVisible(),true);
+  await page.evaluate(()=>{ mail.value='a@b.c'; });
+  await page.locator('#peer').click();
+  assert.deepEqual(await states(),['V','i','-','-','V']);
+  assert.equal(await page.locator('#error').isVisible(),false);
+  await page.locator('button').click();
+  assert.deepEqual(await states(),['V','iI','V','V','V']);
+  assert.equal(await page.locator('#error').isVisible(),true);
+  await page.evaluate(()=>document.forms[0].reset());
+  assert.deepEqual(await states(),['i','i','i','i','i']);
+  assert.equal(await page.locator('#error').isVisible(),false);
+};
+
 T.forms = async ({ page }) => {
   await page.goto(base + '/form');
   await page.getByLabel('Name').fill('Ada L & co');
