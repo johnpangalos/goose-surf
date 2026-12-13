@@ -650,7 +650,18 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
             if h == b { return; }
         }
     }
-    if d.ns == 1 && d.name == A_SVG { es.boxes[b].kind = BX_REPL; es.boxes[b].ctl = CT_OTHER; return; }
+    if d.ns == 1 && d.name == A_SVG {
+        es.boxes[b].kind = BX_REPL;
+        es.boxes[b].ctl = CT_OTHER;
+        for i in es.web_fonts.len {
+            let font = es.web_fonts[i];
+            if font.live && font.face < 0 && font.realm == realm_now(es) {
+                svg_text_fonts(es, c);
+                break;
+            }
+        }
+        return;
+    }
     build_children(es, c, b, st);
     box_fixup(es, b);
 }

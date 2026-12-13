@@ -591,7 +591,14 @@ const tracksOf = s => {
     const seen = new Map();
     for (let i = 0; i < l.length; i += 2) if (!/^(?:animation|transition)-/.test(l[i])) seen.set(l[i], l[i].startsWith('--') && /^(?:revert|revert-layer|unset)$/i.test(l[i + 1]) ? $.style(s.target, l[i]) : l[i + 1]);
     for (const [k, v] of [...seen]) if (!k.startsWith('--') && !COMPUTED.native(k)) { seen.delete(k); for (const [p, t] of COMPUTED.keyframed(s.target, k, v)) seen.set(p, t); }
-    for (const [k, v] of seen) { if (!tracks.has(k)) tracks.set(k, []); tracks.get(k).push({ at: f.at, value: v, ease: easing(f.easing) }); }
+    for (const [k, v] of seen) {
+      // Normalize equivalent shape commands once, before comparing
+      // their control points and interpolating the coordinates.
+      const value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
+        ? CSSP.parseLonghand(k, v) || v : v;
+      if (!tracks.has(k)) tracks.set(k, []);
+      tracks.get(k).push({ at: f.at, value, ease: easing(f.easing) });
+    }
   }
   for (const [k, l] of tracks) {
     if (l[0].at > 0) l.unshift({ at: 0, value: COMPUTED.underlying(s.target, k), ease: s.rest || straight });

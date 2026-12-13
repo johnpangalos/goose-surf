@@ -3398,6 +3398,14 @@ fn style_reset(es: Es&, st: i64) {
         if parent >= 0 && es.css_inh[p] { es.cvals[at + p] = es.cvals[es.styles[parent].values + p]; }
         else { es.cvals[at + p] = es.css_init[p]; }
     }
+    // Reapplying the cascade for animation starts from the same
+    // inherited scale. style_zoom applies the element's own zoom once.
+    es.styles[st].zoom = 1.0;
+    if parent >= 0 && es.styles[parent].zoom != 1.0 {
+        let z = es.styles[parent].zoom;
+        if in_drawing(es, es.styles[st].node, es.styles[parent].node) { style_scale(es, st, 1.0 / z, true); }
+        else { es.styles[st].zoom = z; style_scale(es, st, z, false); }
+    }
 }
 // Start a style inheriting from `parent` (a style index or -1).
 fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
@@ -3409,11 +3417,6 @@ fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
     let at = es.cvals.len;
     es.cvals.resize(at + NX, CVal {});
     style_reset(es, st);
-    if parent >= 0 && es.styles[parent].zoom != 1.0 {
-        let z = es.styles[parent].zoom;
-        if in_drawing(es, node, es.styles[parent].node) { style_scale(es, st, 1.0 / z, true); }
-        else { es.styles[st].zoom = z; style_scale(es, st, z, false); }
-    }
     return st;
 }
 // What a drawing shows is as big as it is whatever the zoom, which the drawing

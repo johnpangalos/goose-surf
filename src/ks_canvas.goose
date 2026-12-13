@@ -643,6 +643,9 @@ fn cv_hit(es: Es&, path: Val, evenodd: bool, x: f64, y: f64) -> bool {
     es.cv_num.clear();
     let pf, pn = cv_read(es, path);
     cv_flatten(es, pf, pn, true);
+    return cv_contains(es, evenodd, x, y);
+}
+fn cv_contains(es: const Es&, evenodd: bool, x: f64, y: f64) -> bool {
     var wind: i64 = 0;
     var i: i64 = 0;
     while i < es.segs.len {

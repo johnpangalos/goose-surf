@@ -731,16 +731,21 @@ fn svg_clip_to(es: Es&, x: f64, y: f64, w: f64, h: f64) {
 }
 // An element's bounding box in its own units.
 recursive fn svg_bbox(es: Es&, n: i64, depth: i64) -> Rect {
+    return svg_bbox_with_stroke(es, n, depth, false);
+}
+// A group's stroke box includes the strokes of its descendants in
+// their own transforms. Dashes do not reduce the reference rectangle.
+recursive fn svg_bbox_with_stroke(es: Es&, n: i64, depth: i64, stroke: bool) -> Rect {
     let m = es.pm;
     es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let from = es.cv_num.len;
-    svg_bbox_add(es, n, depth, true);
+    svg_bbox_add(es, n, depth, true, stroke);
     es.pm = m;
     let r = path_bounds(es, from);
     es.cv_num.resize(from);
     return r;
 }
-recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool) {
+recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) {
     if es.nodes[n].kind != NK_ELEMENT || depth > 40 || es.nodes[n].style < 0 { return; }
     let st = es.nodes[n].style;
     if s_kw(es, st, X_DISPLAY) == W_NONE || !(svg_drawn(es, n) || svg_is_text(es, n)) { return; }
@@ -749,22 +754,36 @@ recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool) {
     if svg_is_text(es, n) { svg_cells(es, n); }
     else if svg_is(es, n, "svg") && !top {
         let ow = es.svg_w; let oh = es.svg_h;
-        if svg_inner(es, n) { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false); c = es.nodes[c].next; } }
+        if svg_inner(es, n) { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false, stroke); c = es.nodes[c].next; } }
         es.svg_w = ow; es.svg_h = oh;
     }
-    else if svg_is_shape(es, n) { svg_outline(es, n); }
+    else if svg_is_shape(es, n) {
+        let start = es.cv_num.len;
+        svg_outline(es, n);
+        if stroke && s_kw(es, st, X_STROKE) != W_NONE {
+            let at = es.cv_num.len;
+            if svg_pen(es, st) {
+                cv_flatten(es, start, at - start, false);
+                es.cv_out.clear();
+                cv_stroke_path(es, at, -1, at + 10, 0);
+                es.cv_num.resize(at);
+                es.cv_num.append(es.cv_out[..]);
+            } else { es.cv_num.resize(at); }
+        }
+    }
     else if svg_is(es, n, "image") { path_rect(es, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0), svg_len(es, n, "width", es.svg_w, 0.0), svg_len(es, n, "height", es.svg_h, 0.0)); }
     else if svg_is(es, n, "use") {
         let t = svg_href(es, n);
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0));
-        if t >= 0 { svg_bbox_add(es, t, depth + 1, false); }
+        if t >= 0 { svg_bbox_add(es, t, depth + 1, false, stroke); }
     }
-    else { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false); c = es.nodes[c].next; } }
+    else { var c = es.nodes[n].first; while c >= 0 { svg_bbox_add(es, c, depth + 1, false, stroke); c = es.nodes[c].next; } }
     es.pm = m;
 }
 // What a clipPath's shapes cover of w x h pixels, at the end of es.cv_cov.
 // es.pm is of the units of what is clipped, which is at box.
-recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, w: i64, h: i64, depth: i64) {
+recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, dest: ClipTarget, depth: i64) {
+    let w = dest.w; let h = dest.h;
     let at = es.cv_cov.len;
     es.cv_cov.resize(at + w * h, 0.0);
     let m = es.pm;
@@ -797,8 +816,8 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, w: i64, h: i64, depth: 
             for i in es.schars.len { let k = es.schars[i]; if svg_seen(es, k) { svg_letter(es, k, q); } }
         }
         let odd = s_kw(es, cst, X_CLIP_RULE) == atom(es, "evenodd");
-        if es.cv_num.len > from { path_cover(es, from, odd, w, h, false); }
-        else if svg_is(es, t, "text") { cv_cover(es, 0.0, 0.0, w, h, false, false); }
+        if es.cv_num.len > from { clip_samples(es, from, odd, dest); }
+        else if svg_is(es, t, "text") { clip_samples(es, -1, false, dest); }
         else { es.pm = unit; continue; }
         let top = at + w * h;
         for i in w * h { let d = es.cv_cov[top + i]; if d > 0.0 { let e = es.cv_cov[at + i]; es.cv_cov[at + i] = e + d * (1.0 - e); } }
@@ -810,7 +829,7 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, w: i64, h: i64, depth: 
     if cs >= 0 && depth < 8 {
         let k = svg_url(es, cp, cs, X_CLIP_PATH);
         if k >= 0 && svg_is(es, k, "clipPath") {
-            svg_clip_cover(es, k, box, w, h, depth + 1);
+            svg_clip_cover(es, k, box, dest, depth + 1);
             let top = at + w * h;
             for i in w * h { let d = es.cv_cov[top + i]; let e = es.cv_cov[at + i]; es.cv_cov[at + i] = e * d; }
             es.cv_cov.resize(top);
@@ -830,32 +849,43 @@ fn svg_url(es: Es&, n: i64, st: i64, p: i64) -> i64 {
     return r;
 }
 recursive fn svg_clip_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64) {
-    let v = sv(es, st, X_CLIP_PATH);
-    if v.k != CV_STR { return; }
     let base = es.cv_cov.len;
+    if svg_clip_value(es, n, st, box, ClipTarget { w: w, h: h }) { cover_layer(es, base, w * h); }
+}
+recursive fn svg_clip_value(es: Es&, n: i64, st: i64, box: Rect, dest: ClipTarget) -> bool {
+    let v = sv(es, st, X_CLIP_PATH);
+    if v.k != CV_STR { return false; }
     let c = svg_url(es, n, st, X_CLIP_PATH);
     if c >= 0 {
-        if !svg_is(es, c, "clipPath") { return; }
-        svg_clip_cover(es, c, box, w, h, 0);
-        cover_layer(es, base, w * h);
-        return;
+        if !svg_is(es, c, "clipPath") { return false; }
+        svg_clip_cover(es, c, box, dest, 0);
+        return true;
     }
     let mark = es.vt.len;
     let s = es.strs[v.s];
     css_tokens(es, s.start, s.start + s.len);
     var f: i64 = -1;
-    var view = false;
-    for i in mark..es.vt.len { if es.vt[i].t == VT_FUNC { f = i; } else if es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "view-box") { view = true; } }
-    if f >= 0 && !str_eq_ascii(es, es.vt[f].s, "url") {
-        let t = es.vt[f];
+    var word: i64 = -1;
+    for i in mark..es.vt.len {
+        if es.vt[i].t == VT_FUNC { f = i; }
+        else if es.vt[i].t == VT_IDENT { word = es.vt[i].s; }
+    }
+    var done = false;
+    if (f >= 0 && !str_eq_ascii(es, es.vt[f].s, "url")) || (f < 0 && word >= 0) {
         var r = box;
-        if view { r = Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h }; }
+        if word >= 0 && str_eq_ascii(es, word, "view-box") { r = Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h }; }
+        else if word >= 0 && (str_eq_ascii(es, word, "stroke-box") || str_eq_ascii(es, word, "border-box") || str_eq_ascii(es, word, "margin-box")) {
+            r = svg_bbox_with_stroke(es, n, 0, true);
+        }
         let from = es.cv_num.len;
-        let odd = path_basic(es, t, r, fs_for(es, st));
-        path_cover(es, from, odd, w, h, false);
-        cover_layer(es, base, w * h);
+        var odd = false;
+        if f >= 0 { let t = es.vt[f]; odd = path_basic(es, t, r, fs_for(es, st)); }
+        else { path_rect(es, r.x, r.y, r.w, r.h); }
+        clip_samples(es, from, odd, dest);
+        done = true;
     }
     es.vt.resize(mark);
+    return done;
 }
 recursive fn svg_mask_layer(es: Es&, n: i64, st: i64, box: Rect, w: i64, h: i64, depth: i64) {
     let m = svg_url(es, n, st, X_MASK_IMAGE);
@@ -1167,23 +1197,14 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     }
     else { hit = svg_hit_kids(es, n, x, y, depth + 1); }
     es.pm = mine;
-    if hit >= 0 { let c = svg_url(es, n, st, X_CLIP_PATH); if c >= 0 && svg_is(es, c, "clipPath") && !svg_clip_has(es, c, n, x, y, depth) { hit = -1; } }
+    if hit >= 0 && s_kw(es, st, X_CLIP_PATH) != W_NONE {
+        let r = svg_bbox(es, n, depth);
+        let at = es.cv_cov.len;
+        if svg_clip_value(es, n, st, r, ClipTarget { point: true, x: x, y: y }) && es.cv_cov[at] == 0.0 { hit = -1; }
+        es.cv_cov.resize(at);
+    }
     es.pm = m;
     return hit;
-}
-// Is a place in what a clipPath leaves of n?
-recursive fn svg_clip_has(es: Es&, cp: i64, n: i64, x: f64, y: f64, depth: i64) -> bool {
-    let m = es.pm;
-    let st = es.nodes[cp].style;
-    if st >= 0 { svg_transform(es, cp, st); }
-    let u = attr_get(es, cp, atom(es, "clipPathUnits"));
-    if u >= 0 && str_eq_ascii(es, u, "objectBoundingBox") {
-        let r = svg_bbox(es, n, depth);
-        pm_mul(es, r.w, 0.0, 0.0, r.h, r.x, r.y);
-    }
-    let hit = svg_hit_kids(es, cp, x, y, depth + 1);
-    es.pm = m;
-    return hit >= 0;
 }
 // Is a place in a shape's units where it takes the pointer?
 fn svg_touch(es: Es&, n: i64, st: i64, pe: i64, a: f64, b: f64) -> bool {

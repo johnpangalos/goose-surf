@@ -1342,6 +1342,21 @@ fn inert_at(es: Es&, b: i64) -> bool {
     }
     return modal >= 0 && es.nodes[modal].box >= 0;
 }
+// The pointer is in document space. A descendant can have a different
+// transform from the ancestor that clips it.
+fn outside_clip_path(es: Es&, b: i64, x: f64, y: f64) -> bool {
+    var p = b;
+    while p >= 0 {
+        let q = es.boxes[p];
+        if !q.anon && q.kind != BX_TEXT && has_effects(es, q.st) && s_kw(es, q.st, X_CLIP_PATH) != W_NONE {
+            let px, py, ok = tf_in(es, q.tf, x, y);
+            if !ok || !clip_at(es, p, px, py) { return true; }
+        }
+        if q.top > 0 { break; }
+        p = q.parent;
+    }
+    return false;
+}
 fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     display_list(es);
     var x = vx + es.doc_sx;
@@ -1386,7 +1401,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
         if q.anon && q.kind != BX_TEXT { continue; }
         var n = q.node;
         var p = q.parent;
-        if inert_at(es, b) { continue; }
+        if inert_at(es, b) || outside_clip_path(es, b, vx + es.doc_sx, vy + es.doc_sy) { continue; }
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
             if s >= 0 { return s, 0; }

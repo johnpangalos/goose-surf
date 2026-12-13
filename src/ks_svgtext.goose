@@ -166,14 +166,40 @@ fn svg_baseline(es: Es&, t: i64, el: i64) -> f64, f64 {
     }
     return d, held;
 }
-// Finds the place of every letter of a <text>, on es.schars, in its units.
-fn svg_lay(es: Es&, t: i64) {
+fn svg_collect_text(es: Es&, t: i64) -> i64 {
     es.schars.clear();
     es.sspans.clear();
     es.svg_sp = true;
     svg_chars(es, t, -1, false);
     var n = es.schars.len;
     if n > 0 && es.schars[n - 1].u == 32 && !es.schars[n - 1].keep { n -= 1; es.schars.resize(n, SChar {}); }
+    return n;
+}
+// HTML layout treats an SVG subtree as one replaced box. Resolve its
+// character ranges before document.fonts.ready, including text outlines
+// used by a clipPath. The rest of SVG text layout can wait for paint.
+fn svg_text_fonts(es: Es&, root: i64) {
+    var n = es.nodes[root].first;
+    while n >= 0 {
+        let q = es.nodes[n];
+        if q.kind == NK_ELEMENT && q.ns == 1 && q.style >= 0 && svg_is(es, n, "text") && s_kw(es, q.style, X_DISPLAY) != W_NONE {
+            let count = svg_collect_text(es, n);
+            for i in count {
+                let c = es.schars[i];
+                let face = style_face(es, c.st);
+                let _face = face_for(es, face, c.u);
+            }
+            es.schars.clear();
+            es.sspans.clear();
+            n = node_skip(es, n, root);
+            continue;
+        }
+        n = node_next(es, n, root);
+    }
+}
+// Finds the place of every letter of a <text>, on es.schars, in its units.
+fn svg_lay(es: Es&, t: i64) {
+    let n = svg_collect_text(es, t);
     if n == 0 { return; }
     for i in n { es.schars[i].nth = i; }
     var a: i64 = 0;

@@ -422,6 +422,43 @@ T.motionBeforeInsertion = async ({ page }) => {
   });
   assert.deepEqual(states,[[20,.375],[60,.625],[40,.5],[0,.8]]);
 };
+T.clipHitTesting = async ({ page }) => {
+  await page.setContent(`<!doctype html><style>
+    body{margin:0}
+    section{position:absolute;left:20px;top:30px;width:120px;height:120px;
+      transform:translate(40px,10px);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+    button{width:100%;height:100%;transform:translateX(10px)}
+  </style>
+  <section><button>Choose</button></section>
+  <svg width="0" height="0"><clipPath id="left" clipPathUnits="objectBoundingBox">
+    <rect width=".5" height="1"/></clipPath></svg>`);
+  const hits = await page.evaluate(() => {
+    const target = document.querySelector('button');
+    const sample = () => [[75,55],[115,100],[145,100]].map(
+      ([x,y]) => document.elementFromPoint(x,y) === target);
+    const diamond = sample();
+    target.parentNode.style.clipPath = 'url(#left)';
+    const left = sample();
+    target.parentNode.style.clipPath = 'none';
+    return [diamond,left,sample()];
+  });
+  assert.deepEqual(hits, [[false,true,true],[true,true,false],[true,true,true]]);
+};
+T.zoomedMotion = async ({ page }) => {
+  await page.setContent('<!doctype html><style>body{margin:0}div{width:80px;height:60px;zoom:2}</style><div></div>');
+  const states = await page.evaluate(() => {
+    const box=document.querySelector('div');
+    const shape=w=>'shape(from 0px 0px, hline by '+w+'px, vline by 60px, hline by -'+w+'px, close)';
+    const a=box.animate({clipPath:[shape(20),shape(60)]},{duration:1000,fill:'both'});
+    a.pause();
+    const read=()=>[box.getBoundingClientRect().width, ...[30,60,100].map(
+      x=>document.elementFromPoint(x,20)===box)];
+    const states=[0,500,1000].map(t=>{a.currentTime=t;return read()});
+    a.cancel();
+    return [...states,read()];
+  });
+  assert.deepEqual(states, [[160,true,false,false],[160,true,true,false],[160,true,true,true],[160,true,true,true]]);
+};
 T.motionSeek = async ({ page }) => {
   await page.setContent('<style>div{width:80px;height:40px}</style><div></div><div></div>');
   const frames = await page.evaluate(() => {

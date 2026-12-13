@@ -1206,8 +1206,9 @@ fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
             if q.t == VT_IDENT && str_eq_ascii(es, q.s, "evenodd") { odd = true; }
             if q.t == VT_STR {
                 let was = es.pm;
-                es.pm[4] = was[4] + was[0] * r.x + was[2] * r.y;
-                es.pm[5] = was[5] + was[1] * r.x + was[3] * r.y;
+                // Unitless path coordinates are CSS pixels. Other basic
+                // shapes resolve their lengths through css_calc_tok.
+                pm_mul(es, es.cx_zoom, 0.0, 0.0, es.cx_zoom, r.x, r.y);
                 let s = es.strs[q.s];
                 path_data(es, s.start, s.start + s.len);
                 es.pm = was;
@@ -1334,7 +1335,33 @@ fn shape_control(es: Es&, i: i64, e: i64, r: Rect, fs: f64, x: f64, y: f64, ex: 
     return px, py;
 }
 // What box b's clip-path lets through, onto the end of es.cv_cov. Is there one?
-recursive fn clip_cover(es: Es&, b: i64, w: i64, h: i64) -> bool {
+// Paint and pointer queries use the same path, reference box and winding
+// rule. Test one point without rasterizing a bitmap.
+struct ClipTarget { w: i64 = 1, h: i64 = 1, point: bool = false, x: f64 = 0.0, y: f64 = 0.0 }
+fn clip_samples(es: Es&, from: i64, odd: bool, dest: ClipTarget) {
+    if from >= 0 {
+        cv_flatten(es, from, es.cv_num.len - from, true);
+        es.cv_num.resize(from);
+    }
+    if dest.point {
+        let inside = cv_contains(es, odd, dest.x, dest.y);
+        es.cv_cov.push(if inside { 1.0 } else { 0.0 });
+    } else { cv_cover(es, 0.0, 0.0, dest.w, dest.h, odd, false); }
+}
+fn clip_at(es: Es&, b: i64, x: f64, y: f64) -> bool {
+    let save = es.pm;
+    let dx = es.p_x; let dy = es.p_y; let ds = es.p_s;
+    let sw = es.svg_w; let sh = es.svg_h;
+    es.p_x = 0.0; es.p_y = 0.0; es.p_s = 1.0;
+    let base = es.cv_cov.len;
+    let clipped = clip_cover(es, b, ClipTarget { point: true, x: x, y: y });
+    let ok = !clipped || es.cv_cov[base] > 0.0;
+    es.cv_cov.resize(base);
+    es.p_x = dx; es.p_y = dy; es.p_s = ds;
+    es.pm = save; es.svg_w = sw; es.svg_h = sh;
+    return ok;
+}
+recursive fn clip_cover(es: Es&, b: i64, dest: ClipTarget) -> bool {
     let st = es.boxes[b].st;
     let v = sv(es, st, X_CLIP_PATH);
     if v.k != CV_STR && v.k != CV_KW || (v.k == CV_KW && v.s == W_NONE) { return false; }
@@ -1347,12 +1374,12 @@ recursive fn clip_cover(es: Es&, b: i64, w: i64, h: i64) -> bool {
     for i in mark..end { if es.vt[i].t == VT_IDENT { word = es.vt[i].s; } else if es.vt[i].t == VT_FUNC { f = i; } }
     let r = ref_box(es, b, word);
     var done = false;
-    if f >= 0 && str_eq_ascii(es, es.vt[f].s, "url") { done = svg_clip(es, b, es.vt[f], r, w, h); }
+    if f >= 0 && str_eq_ascii(es, es.vt[f].s, "url") { done = svg_clip(es, b, es.vt[f], r, dest); }
     else if f >= 0 {
         let t = es.vt[f];
         let from = path_start(es);
         let odd = path_basic(es, t, r, fs_for(es, st));
-        path_cover(es, from, odd, w, h, false);
+        clip_samples(es, from, odd, dest);
         done = true;
     }
     else if word >= 0 {
@@ -1370,14 +1397,14 @@ recursive fn clip_cover(es: Es&, b: i64, w: i64, h: i64) -> bool {
         let from = path_start(es);
         es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         path_shape(es, s);
-        path_cover(es, from, false, w, h, false);
+        clip_samples(es, from, false, dest);
         done = true;
     }
     es.vt.resize(mark);
     return done;
 }
 // A clipPath element over a box of the page.
-fn svg_clip(es: Es&, b: i64, t: VTok, r: Rect, w: i64, h: i64) -> bool {
+fn svg_clip(es: Es&, b: i64, t: VTok, r: Rect, dest: ClipTarget) -> bool {
     let n = es.boxes[b].node;
     if n < 0 { return false; }
     let c = svg_ref(es, n, t.lo, t.hi);
@@ -1385,7 +1412,7 @@ fn svg_clip(es: Es&, b: i64, t: VTok, r: Rect, w: i64, h: i64) -> bool {
     let _f = path_start(es);
     pm_mul(es, 1.0, 0.0, 0.0, 1.0, r.x, r.y);
     es.svg_w = r.w; es.svg_h = r.h;
-    svg_clip_cover(es, c, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, w, h, 0);
+    svg_clip_cover(es, c, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, dest, 0);
     return true;
 }
 
@@ -1628,7 +1655,7 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     flt_of(es, b, lo, hi);
     filter_layer(es, st, X_FILTER, w, h);
     let base = es.cv_cov.len;
-    if clip_cover(es, b, w, h) { cover_layer(es, base, w * h); }
+    if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, base, w * h); }
     mask_layer(es, b, w, h);
     layer_close(es, v);
     if more > 0 { set_clip(es, q.clip); }
@@ -1638,12 +1665,9 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
 // A filter is of box b.
 fn flt_of(es: Es&, b: i64, lo: i64, hi: i64) {
     let q = es.boxes[b];
-    var x0 = q.ax; var y0 = q.ay; var x1 = q.ax + q.w; var y1 = q.ay + q.h;
     // A wrapping inline has its dimensions on the line fragments.
-    if q.kind == BX_INLINE {
-        let r = inline_bounds(es, b);
-        x0 = r.x; y0 = r.y; x1 = x0 + r.w; y1 = y0 + r.h;
-    }
+    let r = own_rect(es, b);
+    var x0 = r.x; var y0 = r.y; var x1 = x0 + r.w; var y1 = y0 + r.h;
     if sv(es, q.st, X_FILTER).k == CV_STR {
         let a0, b0, a1, b1 = some_bounds(es, lo, hi, q.tf, b);
         x0 = min(x0, a0); y0 = min(y0, b0); x1 = max(x1, a1); y1 = max(y1, b1);
@@ -1657,7 +1681,7 @@ fn backdrop(es: Es&, b: i64) {
     if q.node >= 0 && q.node == doc_element(es) { return; }
     // A scroll clip limits where the filtered backdrop is drawn. A blur
     // can still sample the scroller's border within the filter box.
-    let area = if q.kind == BX_INLINE { inline_bounds(es, b) } else { Rect { x: q.ax, y: q.ay, w: q.w, h: q.h } };
+    let area = own_rect(es, b);
     let s = box_shape(es, b, area.x, area.y, area.w, area.h);
     let x0 = max(0, floor(s.x0) as! i64); let y0 = max(0, floor(s.y0) as! i64);
     let w = min(es.pw, ceil_f(s.x1) as! i64) - x0; let h = min(es.ph, ceil_f(s.y1) as! i64) - y0;
