@@ -45,7 +45,6 @@ embed_program() {
   fi
   rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
 }
-compile_native ks_engine ks-engine -O2
 font_cflags=()
 font_libs=()
 if [[ "${KS_BROTLI:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists libbrotlidec; then
@@ -57,8 +56,24 @@ elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
   exit 1
 fi
 "$cc" "${font_cflags[@]}" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+mkdir -p out/assets/fonts
+# A client can request this standalone scene player through CDP.
+"toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
+python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
+cp fonts/*.ttf out/assets/fonts/
+cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
+cat src/web/*.js > out/assets/web.js
+engine_ld=()
+if [[ "${KS_PGO:-0}" == 1 ]]; then
+  source tools/profile/engine.sh
+  train_engine
+  engine_ld=(-Wl,--gc-sections,--as-needed)
+  if command -v ld.lld >/dev/null; then engine_ld+=(-fuse-ld=lld -Wl,--icf=safe); fi
+else
+  compile_native ks_engine ks-engine -O2
+fi
 link_engine() {
-  "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now out/ks-engine.o out/ks-sandbox.o \
+  "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm "${font_libs[@]}"
 }
 link_engine
@@ -69,13 +84,6 @@ if [[ "${1:-}" != --browser ]]; then
   mv out/es.new out/es
   rm out/es.o
 fi
-mkdir -p out/assets/fonts
-# A client can request this standalone scene player through CDP.
-"toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
-python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
-cp fonts/*.ttf out/assets/fonts/
-cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
-cat src/web/*.js > out/assets/web.js
 # Optional hint for the order of object allocations during page startup.
 # Building elsewhere can still work if this kernel cannot run the engine.
 if out/ks-engine --record-startup out/assets > out/assets/web.slots.new && [[ -s out/assets/web.slots.new ]]; then

@@ -524,6 +524,54 @@ KS_HOST=out/ks-serve CPU_TIME=1 RUNS=7 node tools/bench-browser.mjs goose wasmVa
 CHROMIUM=/path/to/chrome-headless-shell CPU_TIME=1 RUNS=7 node tools/bench-browser.mjs chromium wasmValidation
 ```
 
+### Profile-guided build
+
+A build trained on twelve offline pages used less CPU time on all twelve
+separate script and page workloads in this run. The page executable
+shrank from 6,219,968 to 5,966,688 bytes (4.1%). The host, browser
+bindings and packaged fonts were unchanged. The cost is a second
+compilation and a local training run.
+
+The [raw CPU samples](docs/profile-build.json) compare two packed native
+builds of `f9e4bc1` on Linux x86-64 with Clang 23.1.5. The profiled
+build also enabled section collection and LLD's safe code folding.
+Each row reports median process-tree CPU time in milliseconds across
+21 runs per build after two warmups. The builds alternated order on a
+busy machine. These figures measure CPU work. Wall-clock time and memory
+can vary with machine load and shared executable pages.
+
+| Workload | Standard | Profiled | CPU saved |
+| --- | ---: | ---: | ---: |
+| `static` | 20.49 | 19.79 | 3.4% |
+| `script` | 19.30 | 17.85 | 7.5% |
+| `resize` | 20.99 | 20.42 | 2.7% |
+| `app` | 27.11 | 22.72 | 16.2% |
+| `dom` | 18.07 | 15.96 | 11.7% |
+| `compute` | 12.05 | 11.01 | 8.7% |
+| `array` | 3.80 | 3.55 | 6.6% |
+| `collections` | 9.03 | 8.32 | 7.9% |
+| `typedArrays` | 25.77 | 19.35 | 24.9% |
+| `typedInputs` | 47.61 | 37.30 | 21.7% |
+| `wasmDecode` | 13.50 | 12.87 | 4.7% |
+| `wasmValidation` | 39.05 | 35.87 | 8.1% |
+
+To reproduce the comparison, set up the [native dependencies](docs/native.md#build-requirements)
+and build twice from the same checkout.
+
+```bash
+pair=$(mktemp -d)
+export KS_COMPACT_HOST=1 KS_WEBGL2=1 KS_BROTLI=1
+for profile in 0 1; do
+  KS_PGO=$profile bash build.sh --browser
+  python3 tools/pack-assets.py --runtime out "$pair/$profile"
+done
+export BASE_HOST="$pair/0/ks-serve" BASE_ENGINE="$pair/0/ks-engine" BASE_ASSETS="$pair/0/assets"
+export KS_HOST="$pair/1/ks-serve" KS_ENGINE="$pair/1/ks-engine" KS_ASSETS="$pair/1/assets"
+for workload in static script resize app dom compute array collections typedArrays typedInputs wasmDecode wasmValidation; do
+  RUNS=21 CPU_TIME=1 node tools/bench-browser.mjs paired "$workload"
+done
+```
+
 ### Paired experiments
 
 Focused experiments measured the impact of the engine changes.

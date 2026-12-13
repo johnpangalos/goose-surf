@@ -90,6 +90,23 @@ decoding those two faces on first use. Both formats preserve all font data.
 The default build optimizes the host for speed. Set `KS_COMPACT_HOST=1`
 when building to optimize the host executable for size instead.
 
+For a release build, `KS_PGO=1` enables profile-guided optimization of
+the page engine. Use Clang with its profiling runtime and a matching
+`llvm-profdata` on a machine that can run the browser. The build uses
+LLD for safe code folding when installed. Set `CC` and `LLVM_PROFDATA`
+to select a particular toolchain.
+
+```sh
+KS_PGO=1 bash build.sh --browser
+```
+
+This compiles the page engine twice. The first build runs twelve
+[offline pages](../tools/profile/train.py) in the usual page sandbox.
+The trainer sends its counters to the build process over an inherited
+file descriptor. The second build uses those counts to guide the
+compiler. Only the optimized engine ships. The release executable has
+no profiling runtime or training pages. See the [paired measurements](../ROADMAP.md#profile-guided-build).
+
 `bash build.sh --browser` builds only the native browser and requires
 the host dependencies. Plain `bash build.sh` also builds the original
 renderer and standalone JavaScript VM, with the native host included
