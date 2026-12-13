@@ -23,7 +23,9 @@ The native runtime consists of `out/ks-serve`, `out/ks-engine` and
 `out/assets/` plus the system shared libraries. It listens on 127.0.0.1.
 Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
-the trusted control script `host.js`.
+the trusted control script `host.js` and a small `scene_host.wasm` for
+[client-side scene playback](../ROADMAP.md#scene-capture-and-streaming).
+The host loads the player only when a client requests it.
 
 For a smaller distribution, pack the engine prelude and fonts after the
 build. This optional step needs Python 3 and `liblz4.so.1` on the build

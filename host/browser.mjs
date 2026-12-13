@@ -2,6 +2,7 @@ import { Engine } from './engine.mjs';
 // The browser of one CDP connection: its contexts, targets and sessions.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { sceneAsset } from './encoding.mjs';
 import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
 import { CookieJar } from './cookies.mjs';
@@ -49,6 +50,7 @@ export class Browser {
   #connectionId = newId();
   #contexts = new Map();
   #default = new Context(newId());
+  #sceneHost;
   #sessions = new Map(); // sessionId -> page, or null for the browser itself
   #autoAttach = false;
   #discover = false;
@@ -396,6 +398,18 @@ export class Browser {
       case 'Kitesurf.getMemprofDump': case 'Kitesurf.resetMemprof': return this.#diagnostics(method, p);
       case 'Kitesurf.getMemoryStats': case 'Kitesurf.boaForceCollect': return this.#memory(method,p);
       case 'Kitesurf.getConnectionInfo': return {connectionId:this.#connectionId};
+      case 'Kitesurf.getSceneHostManifest': case 'Kitesurf.readSceneHost': {
+        if (!this.#sceneHost) this.#sceneHost = sceneAsset(this.assets);
+        const {wasm,sha256} = this.#sceneHost;
+        if (method === 'Kitesurf.getSceneHostManifest')
+          return {abi:4,wireVersion:18,wasm:'scene_host.wasm',sha256,bytes:wasm.length,retainedFrames:true};
+        const {offset,length} = p;
+        if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > 4194304)
+          throw new Error('invalid scene-host read parameters');
+        if (p.sha256 !== sha256) throw new Error('scene-host hash changed');
+        if (offset >= wasm.length) throw new Error('scene-host offset is outside the artifact');
+        return {sha256,offset,totalBytes:wasm.length,dataB64:wasm.toString('base64',offset,offset+length)};
+      }
       case 'Kitesurf.recordScene': case 'Kitesurf.getRbiResources':
       case 'Kitesurf.startSceneStream': case 'Kitesurf.stopSceneStream':
       case 'Kitesurf.sceneFrameAck': case 'Kitesurf.getSceneResources': {

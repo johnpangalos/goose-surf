@@ -674,12 +674,13 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         }
         return 0;
     }
-    if (op == 10 || op == 11) {
-        g_autofree char *path = op == 10 ? g_build_filename(assets, "editing.js", NULL) : g_strndup(data.data, data.len);
+    if (op == 10 || op == 11 || op == 27) {
+        g_autofree char *path = op == 11 ? g_strndup(data.data, data.len) :
+            g_build_filename(assets, op == 10 ? "editing.js" : "scene_host.wasm", NULL);
         char *bytes;
         gsize n;
         if (!g_file_get_contents(path, &bytes, &n, NULL)) return -1;
-        if (op == 11) {
+        if (op != 10) {
             char *encoded = g_base64_encode((guchar *)bytes, n);
             g_free(bytes);
             bytes = encoded;

@@ -31,8 +31,14 @@ class Process {
   kill() { engines.delete(this.id); bridge(7, this.id); }
 }
 function sceneKey(png) { return atob(bridge(24,256,png)).slice(0,8); }
-function scriptHash(text) {
-  const bytes = atob(bridge(24, 256, btoa($.utf8(text.toWellFormed()))));
+function sceneAsset() {
+  const data = bridge(27);
+  if (typeof data !== 'string') throw Error('scene-host Wasm is unavailable');
+  return {wasm:Buffer.from(data,'base64'),sha256:hashHex(data)};
+}
+function scriptHash(text) { return hashHex(btoa($.utf8(text.toWellFormed()))); }
+function hashHex(data) {
+  const bytes = atob(bridge(24,256,data));
   let hex = '';
   for (let i=0; i<bytes.length; i++) hex += bytes.charCodeAt(i).toString(16).padStart(2,'0');
   return hex;

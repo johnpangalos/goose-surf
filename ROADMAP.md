@@ -18,7 +18,7 @@ the verified boundary.
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 177 have handlers, 11 are acknowledged without the requested behavior and 9 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 179 have handlers, 11 are acknowledged without the requested behavior and 7 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Web platform | The first run passed 11,071 of 12,862 files, including 9,625 of 9,695 expected by Kitesurf. Two more passed on retry. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
@@ -1074,6 +1074,16 @@ lost its image can set `painted: false` to request a complete frame.
 [The integration check](test/scene-stream.mjs) covers missing images,
 stale acknowledgments, loss of a base frame, navigation and detach.
 
+Clients can get the [Goose player](src/scene_host.goose) through
+`Kitesurf.getSceneHostManifest` and `Kitesurf.readSceneHost`.
+The build compiles it directly to WebAssembly. The 59,167-byte module
+has no runtime imports. It decodes the image batches Goose emits, keeps
+one image and one retained frame, and returns PNG, premultiplied RGBA or
+a terminal preview using colored half blocks. The test fetches the player
+in chunks, checks its SHA-256, applies patches and compares pixels with
+a fresh screenshot. The player accepts up to 4,194,304 pixels and 16 MiB
+per input. It implements the recorder's image subset of ABI 4.
+
 Moving a 48 × 26 box on an 800 × 520 page reduced the image batch from
 14,628 to 2,885 bytes before base64 encoding. Kitesurf's ABI 4 player
 decoded the patch and the replacement full scene to the same RGB pixels as
@@ -1108,9 +1118,9 @@ runs, terminal-specific layout and scroll-shift deltas remain unsupported.
    Mask generation took 0.05 ms. The next gains depend on reducing
    projection cost and extending reuse to more display lists. Flat pages with [mutable canvases](#capturing-changes-to-a-canvas)
    can reuse bands. Nested effects still require full repaints.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 177
-   handlers, 11 acknowledgments and 9 missing commands, including 2
-   Kitesurf extensions. The page now reports heap usage, authored styles,
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 179
+   handlers, 11 acknowledgments and 7 missing commands. Every pinned
+   Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf
    in time and PSS. Chromium took 2.8 times as long and used 6.0 times as

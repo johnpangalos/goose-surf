@@ -37,6 +37,9 @@ build_native() {
 build_native ks_engine ks-engine src/native/sandbox.c
 if [[ "${1:-}" != --browser ]]; then build_native es_main es; fi
 mkdir -p out/assets/fonts
+# A client can request this standalone scene player through CDP.
+"toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
+python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cat src/web/*.js > out/assets/web.js
 cp src/editing/commands.js out/assets/editing.js

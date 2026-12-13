@@ -1,11 +1,53 @@
 // Exercise the client side of the Kitesurf protocol, including the case
 // where a client loses its retained surface with a frame in flight.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { colors } from '../tools/reference-png.mjs';
 
 const bytes = s => Buffer.from(s,'base64');
 const missingImage = key => Buffer.concat([Buffer.from([1,0,0,0,2]), key]).toString('base64');
+
+const fields = (...words) => Buffer.from(new Uint32Array(words).buffer);
+
+async function player(send) {
+  const {sha256,bytes:total,abi,wireVersion,retainedFrames} = await send('getSceneHostManifest');
+  assert.deepEqual([abi,wireVersion,retainedFrames],[4,18,true]);
+  const read = p => send('readSceneHost',{sha256,offset:0,length:13019,...p});
+  await assert.rejects(read({sha256:'f'.repeat(64)}),/hash changed/);
+  await assert.rejects(read({offset:total}),/outside/);
+  const chunks = [];
+  for (let offset=0;offset<total;offset+=13019) {
+    const part = await read({offset});
+    assert.deepEqual([part.offset,part.totalBytes,part.sha256],[offset,total,sha256]);
+    chunks.push(bytes(part.dataB64));
+  }
+  const wasm = Buffer.concat(chunks);
+  assert.equal(wasm.length,total);
+  assert.equal(createHash('sha256').update(wasm).digest('hex'),sha256);
+  const {instance:{exports:e}} = await WebAssembly.instantiate(wasm);
+  return (op,...parts) => {
+    const data=Buffer.concat(parts), ptr=e.ks_alloc(data.length);
+    assert(ptr || !data.length);
+    new Uint8Array(e.memory.buffer,ptr,data.length).set(data);
+    const result=e.ks_call(op,ptr,data.length);
+    e.ks_free(ptr,data.length);
+    const off=Number(result&0xffffffffn),n=Number(result>>32n);
+    const out=Buffer.from(new Uint8Array(e.memory.buffer,off,n));
+    e.ks_free(off,n);
+    return out;
+  };
+}
+
+function rawRgb(data,w,h) {
+  assert.deepEqual(data.subarray(0,8),fields(w,h));
+  assert.equal(data.length,8+w*h*4);
+  const rgb=Buffer.alloc(w*h*3);
+  for (let i=0;i<w*h;i++) {
+    for (let k=0;k<3;k++) rgb[i*3+k]=data[i*4+8+k];
+  }
+  return rgb;
+}
 
 function decodeBatch(batch,scene) {
   assert.equal(scene.subarray(0,4).toString(),'KSC0');
@@ -28,12 +70,22 @@ export async function sceneStream(page,base) {
   const send = (method,p) => c.send('Kitesurf.'+method,p);
   const screenshot = async() => colors(bytes((await c.send('Page.captureScreenshot')).data),width,height);
   const record = p => send('recordScene',{inlineResources:true,...p});
+  const play = await player(send);
   const first = await record();
   const scene = bytes(first.sceneB64);
-  const missingB64 = missingImage(scene.subarray(45,53));
+  const missingB64 = play(2,scene).toString('base64');
   const result = await send('getRbiResources',{missingB64});
   assert.equal(result.batchB64,first.resourceBatchB64);
   const pixels = decodeBatch(bytes(result.batchB64),scene);
+  assert.deepEqual(play(1,bytes(result.batchB64)),fields(1));
+  assert.deepEqual(play(2,scene),fields(0));
+  assert.deepEqual(colors(play(3,scene),width,height),pixels);
+  const crop = colors(play(11,fields(24,60,650,220),scene),650,220);
+  for (let y=0;y<220;y++) {
+    const at = ((60+y)*width+24)*3;
+    assert.deepEqual(crop.subarray(y*1950,(y+1)*1950),pixels.subarray(at,at+1950));
+  }
+  assert.deepEqual(rawRgb(play(15,fields(first.seq,1),scene),width,height),pixels);
   const since = {allowPartial:true,sinceSeq:first.seq,baseSeq:first.seq};
   const same = await record(since);
   assert(same.unchanged && !same.sceneB64 && !same.resourceBatchB64);
@@ -42,6 +94,11 @@ export async function sceneStream(page,base) {
   assert(next.partial && next.clip.h<height && next.baseSeq===first.seq);
   decodeBatch(bytes(next.resourceBatchB64),bytes(next.sceneB64)).copy(pixels,next.clip.y*width*3);
   assert.deepEqual(pixels,await screenshot());
+  play(1,bytes(next.resourceBatchB64));
+  const patchBytes = bytes(next.sceneB64);
+  assert(!play(16,fields(next.seq,999,0,next.clip.y,1),patchBytes).length);
+  assert.deepEqual(colors(play(16,fields(next.seq,next.baseSeq,0,next.clip.y,0),patchBytes),width,height),pixels);
+  assert(!play(16,fields(next.seq,next.baseSeq,0,next.clip.y,1),patchBytes).length);
   // An unrelated capture owns the saved bands now. The old ticket cannot
   // be used to construct a patch, even for an identical viewport.
   await page.evaluate(()=>document.querySelector('aside').style.top='42px');
@@ -68,6 +125,8 @@ export async function sceneStream(page,base) {
   assert(heartbeatMs>0);
   const f = await wait(1);
   const still = decodeBatch(f.batch,f.b.subarray(11));
+  play(1,f.batch);
+  play(15,fields(f.seq,1),f.b.subarray(11));
   const needed = missingImage(f.batch.subarray(5,13));
   assert.equal((await send('getSceneResources',{missingB64:needed})).batchB64,f.batch.toString('base64'));
   await assert.rejects(send('getSceneResources',{missingB64:'AQAAAA=='}),/invalid resource/);
@@ -81,6 +140,8 @@ export async function sceneStream(page,base) {
   assert.equal(patch.b.readUInt32LE(27),f.seq);
   const y = patch.b.readInt32LE(15);
   decodeBatch(patch.batch,patch.b.subarray(31)).copy(still,y*width*3);
+  play(1,patch.batch);
+  assert.deepEqual(rawRgb(play(16,fields(patch.seq,f.seq,0,y,1),patch.b.subarray(31)),width,height),still);
   assert.deepEqual(still,await screenshot());
   await ack(patch.seq,false);
   const restored = await wait(3);
@@ -97,6 +158,10 @@ export async function sceneStream(page,base) {
   await assert.rejects(send('getSceneResources',{missingB64:needed}),/not running/);
   await start();
   await wait(5);
+  play(1,fresh.batch);
+  play(12);
+  const text = play(13,fields(80,26),Buffer.from(new Float32Array([10,20]).buffer),fresh.b.subarray(11)).toString();
+  assert.equal(text.split('▀').length-1,80*26);
   await c.detach();
   const other = await page.context().newCDPSession(page);
   await assert.rejects(other.send('Kitesurf.getSceneResources',{missingB64:needed}),/not running/);
