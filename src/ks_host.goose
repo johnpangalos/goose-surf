@@ -7,6 +7,7 @@ import es_regex;
 import es_run;
 import es_gc;
 import ks_encoding;
+import ks_snapshot;
 import os;
 
 extern fn transport(op: i64, id: i64, data: const u8[:]) -> i64;
@@ -57,31 +58,85 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
 fn flush_logs(es: Es&) {
     if es.console.len > 0 { write_stderr(es.console[..]); es.console.clear(); }
 }
+// Compile only. Top-level code reads launch-specific options and must run
+// once in the serving process, with a live transport.
+fn record_host(es: Es&, source: const u8[:]) -> bool {
+    let base = prelude_base(es);
+    let start = es.src.len;
+    es.src.append(source);
+    es.ktmp.clear();
+    let entry = compile_source(es, start, es.src.len, false);
+    if entry < 0 { return prelude_error("cannot compile host.js"); }
+    if es.objs.len != base.objects || es.props.len != base.props ||
+       es.accessors.len != base.accessors || es.syms.len != base.syms {
+        return prelude_error("unexpected heap mutation during compile");
+    }
+    if es.script_literals.len != 0 || es.script_refs.len != 0 ||
+       es.leaves.len != 0 || es.gc_templates.len != 0 ||
+       es.global_lex_env != -1 || es.env_gkeys.len != 0 {
+        return prelude_error("unexpected host compile side tables");
+    }
+    for tier in es.tmpl_tier { if tier != 0 { return prelude_error("host template tier"); } }
+    gc_boot_text(es);
+    return record_program(es, base, entry, source, "");
+}
+recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> bool {
+    var path: u8[>..] = [];
+    path.append(directory);
+    path.append("/host.js");
+    var src: u8[>..] = [];
+    let found = read_file(path[..], src);
+    if !recording && use_snapshot(directory, src[..], found, "/host.seal") {
+        var program = Program {};
+        let base = prelude_base(es);
+        if !load_program(es, base, HOST_MAGIC, program) {
+            write_stderr("ks-serve: cannot restore the embedded controller\n");
+            return false;
+        }
+        let f = closure_in_world(es, program.entry, -1, 0);
+        es.objs[f].ctor = false;
+        let _v, ran = call0(es, v_obj(f), v_obj(realm_this(es, 0)));
+        if !ran { let e = es.exc; report_uncaught(es, e); }
+        run_microtasks(es);
+        return ran;
+    }
+    if !found {
+        write_stderr("ks-serve: expected host.js or the matching host.seal\n");
+        return false;
+    }
+    if recording { return record_host(es, src[..]); }
+    let _v, ran = run_script_text(es, src[..]);
+    return ran;
+}
 fn main() {
+    var dir: u8[>..] = [];
+    var mode: u8[>..] = [];
+    if arg_count() == 3 { arg(1, mode); }
+    let recording = mode[..] == "--record-host";
+    if recording { arg(2, dir); }
+    else {
+        for i in 1..arg_count() {
+            var option: u8[>..] = [];
+            arg(i, option);
+            let _arg = transport(-1, i, option[..]);
+        }
+        let status = transport(0, 0, "");
+        if status < 0 { return; }
+        dir.resize(payload_size(), 0);
+        copy_payload(dir[..]);
+    }
     var es = Es {};
     es_init(es);
     es.gc_host = true;
     host_clock(es);
-    for i in 1..arg_count() {
-        var option: u8[>..] = [];
-        arg(i, option);
-        let _arg = transport(-1, i, option[..]);
-    }
-    let status = transport(0, 0, "");
-    if status < 0 { return; }
-    var src: u8[>..] = [];
-    src.resize(payload_size(), 0);
-    copy_payload(src[..]);
-    let _v, ok = run_script_text(es, src[..]);
+    let ok = start_host(es, dir[..], recording);
     flush_logs(es);
-    if !ok { return; }
+    if recording || !ok { return; }
     let dispatch, found = get(es, v_obj(es.global), atom(es, "dispatch"));
     if !found || dispatch.k != VK_OBJ { return; }
     let roots = es.objs.len;
     gc_init(es, roots);
-    // The VM owns its copy of host.js. Return the input buffer and the
-    // compiler's temporary pages before accepting the first connection.
-    src.clear();
+    // Release temporary decoding or compiler pages before the first client.
     let _trimmed = trim_memory();
     let _listening = transport(1, 0, "");
     loop {

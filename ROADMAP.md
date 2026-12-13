@@ -1357,6 +1357,15 @@ no comparable launch time here. [Samples](docs/first-png.json) and
 [commands](docs/benchmarks.md#starting-a-fresh-browser) include both
 Goose revisions.
 
+The native controller now [loads its compiled scripts](docs/native.md#running-and-packaging)
+at launch. In a separate [31-pair run](docs/controller-startup.json)
+against `5ab7f3d`, the median from launch to the first PNG fell from
+42.58 to 32.05 ms. Startup through opening the page fell from 28.54 to
+18.97 ms. The packed runtime shrank by 124,779 bytes. The two builds
+used the same optional service modules and the same test page. This
+machine was busy, so compare within this run. The warm page changed
+little, from 13.30 to 12.86 ms.
+
 ### Moving labels and effects
 
 On 48 cards with charts, a change to one label now refreshes only the

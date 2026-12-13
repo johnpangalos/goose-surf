@@ -24,27 +24,41 @@ fi
 # The browser: the engine and its script engine alone, compiled through C. The
 # engine confines itself before it runs anything (src/native/sandbox.c).
 cc="${CC:-clang}"
-build_native() {
-  "toolchain/$goose/bin/goosew" "src/$1.goose" --target native -O2 --stack-reserve 64G -o "out/$2.c"
-  local -a opts=(-O2)
-  if [[ "$1" == ks_host && "${KS_COMPACT_HOST:-0}" == 1 ]]; then
-    opts=(-Os -ffunction-sections -fdata-sections -Wl,--gc-sections)
-  fi
-  "$cc" "${opts[@]}" -w -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "out/$2.c" "${@:3}" -o "out/$2.new" -lm
-  mv "out/$2.new" "out/$2"
-  rm "out/$2.c"
+compile_native() {
+  local source=$1 binary=$2
+  shift 2
+  "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
+  "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
+  rm "out/$binary.c"
 }
-"toolchain/$goose/bin/goosew" src/ks_engine.goose --target native -O2 --stack-reserve 64G -o out/ks-engine.c
-"$cc" -O2 -w -fstack-protector-strong -fPIE -c out/ks-engine.c -o out/ks-engine.o
+# The second link reuses the compiled objects. If the build machine
+# cannot run the program or compress its image, keep the source loader.
+embed_program() {
+  local binary=$1 asset=$2 record=$3 pack=$4 link=$5
+  rm -f "out/assets/$asset.seal" out/ks-prelude.h
+  if "out/$binary" "$record" out/assets > out/ks-prelude.raw && [[ -s out/ks-prelude.raw ]]; then
+    python3 tools/pack-assets.py "$pack" out/assets out/ks-prelude.h < out/ks-prelude.raw
+    if [[ -s out/ks-prelude.h ]]; then
+      "$link" -DKS_PRELUDE_EMBEDDED -Iout
+      mv "out/$binary.new" "out/$binary"
+    fi
+  fi
+  rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
+}
+compile_native ks_engine ks-engine -O2
 "$cc" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
-rm out/ks-engine.c
 link_engine() {
   "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new -lm
 }
 link_engine
 mv out/ks-engine.new out/ks-engine
-if [[ "${1:-}" != --browser ]]; then build_native es_main es; fi
+if [[ "${1:-}" != --browser ]]; then
+  compile_native es_main es -O2
+  "$cc" -pie -Wl,-s,-z,relro,-z,now out/es.o -o out/es.new -lm
+  mv out/es.new out/es
+  rm out/es.o
+fi
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
 "toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
@@ -60,17 +74,8 @@ else
   rm -f out/assets/web.slots.new out/assets/web.slots
   echo 'Skipping the optional startup allocation profile' >&2
 fi
-# Reuse the compiled object for the second link. If the build machine
-# cannot run the engine or compress its image, keep the source loader.
-rm -f out/assets/web.seal out/ks-prelude.h
-if out/ks-engine --record-prelude out/assets > out/ks-prelude.raw && [[ -s out/ks-prelude.raw ]]; then
-  python3 tools/pack-assets.py --embed out/assets out/ks-prelude.h < out/ks-prelude.raw
-  if [[ -s out/ks-prelude.h ]]; then
-    link_engine -DKS_PRELUDE_EMBEDDED -Iout
-    mv out/ks-engine.new out/ks-engine
-  fi
-fi
-rm -f out/ks-engine.o out/ks-sandbox.o out/ks-prelude.h out/ks-prelude.raw
+embed_program ks-engine web --record-prelude --embed link_engine
+rm out/ks-sandbox.o
 cp src/editing/commands.js out/assets/editing.js
 
 # Use the system HTTP/WebSocket implementation on supported Linux builds.
@@ -102,7 +107,19 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service font KS_FONTCONFIG fontconfig
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
-    build_native ks_host ks-serve src/native/host.c "${host_flags[@]}" -ldl
+    host_cc=(-O2)
+    if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then
+      host_cc=(-Os -ffunction-sections -fdata-sections)
+      host_flags+=(-Wl,--gc-sections)
+    fi
+    compile_native ks_host ks-serve "${host_cc[@]}"
+    link_host() {
+      "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+        out/ks-serve.o src/native/host.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
+    }
+    link_host
+    mv out/ks-serve.new out/ks-serve
+    embed_program ks-serve host --record-host --embed-host link_host
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
     echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0 and json-c development files' >&2
     exit 1

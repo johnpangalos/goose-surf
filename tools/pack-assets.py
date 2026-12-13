@@ -1,4 +1,4 @@
-"""Pack assets, a native runtime or the initial window. Requires liblz4 at build time."""
+"""Pack assets, a native runtime or embedded scripts. Requires liblz4 at build time."""
 import argparse
 import ctypes as c
 from hashlib import sha256
@@ -18,18 +18,19 @@ def pack(data):
     return len(data).to_bytes(4, "little") + buf[:n]
 
 
-def embed(raw, dest, seal):
+def embed(raw, dest, seal, host):
     # The source fingerprint is made by Goose for ordinary builds. When
-    # distributing without web.js, identify the matching build by SHA-256.
-    magic, *sizes = struct.unpack_from("<4s4I", raw, 32)
-    pos = 52
-    if magic != b"KSP3" or pos + sum(sizes) != len(raw):
-        raise ValueError("Incomplete web prelude from engine")
+    # distributing without source, identify the matching build by SHA-256.
+    fmt, expected = ("<4s3I", b"KSH1") if host else ("<4s4I", b"KSP3")
+    magic, *sizes = struct.unpack_from(fmt, raw, 32)
+    pos = 32 + struct.calcsize(fmt)
+    if magic != expected or pos + sum(sizes) != len(raw):
+        raise ValueError("Incomplete embedded program")
     sections = []
     for size in sizes:
         sections.append(pack(raw[pos:pos + size]))
         pos += size
-    blob = struct.pack("<4s4I", magic, *map(len, sections)) + b"".join(sections)
+    blob = struct.pack(fmt, magic, *map(len, sections)) + b"".join(sections)
     with dest.open("w", encoding="ascii") as out:
         for name, data in [("ks_keys", raw[:32] + seal), ("ks_blob", blob)]:
             if name == "ks_blob":
@@ -46,6 +47,7 @@ parser.add_argument("dest", type=Path)
 parser.add_argument("--all-fonts", action="store_true", help="also compress regular and bold Liberation Sans")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--embed", action="store_true", help="write the engine image header from --record-prelude on stdin")
+mode.add_argument("--embed-host", action="store_true", help="write the controller header from --record-host on stdin")
 mode.add_argument("--runtime", action="store_true", help="pack binaries, optional services and assets from a build directory")
 args = parser.parse_args()
 src, dest = args.src, args.dest
@@ -54,17 +56,16 @@ if args.runtime:
 try:
     lz4 = c.CDLL("liblz4.so.1")
 except OSError:
-    if not args.embed:
+    if not (args.embed or args.embed_host):
         raise
-    print("Skipping the optional web prelude (missing liblz4)", file=sys.stderr)
+    print("Skipping the optional embedded program (missing liblz4)", file=sys.stderr)
     sys.exit(0)
 lz4.LZ4_compress_HC.argtypes = [c.c_char_p, c.c_void_p, c.c_int, c.c_int, c.c_int]
-web = src / "web.js"
-seal = src / "web.seal"
-digest = sha256(web.read_bytes()).digest()
-if args.embed:
-    embed(sys.stdin.buffer.read(), dest, digest)
-    seal.write_bytes(digest)
+if args.embed or args.embed_host:
+    program = src / ("host.js" if args.embed_host else "web.js")
+    digest = sha256(program.read_bytes()).digest()
+    embed(sys.stdin.buffer.read(), dest, digest, args.embed_host)
+    program.with_suffix(".seal").write_bytes(digest)
     sys.exit(0)
 
 fonts = sorted((src / "fonts").glob("*.ttf"))
@@ -83,17 +84,22 @@ if args.runtime:
                 shutil.copy(service, modules / name)
 dest.mkdir()
 (dest / "fonts").mkdir()
-if seal.exists() and seal.read_bytes() == digest:
-    shutil.copyfile(seal, dest / "web.seal")
-else:
-    (dest / "web.js.lz4").write_bytes(pack(web.read_bytes()))
-    if (src / "web.slots").exists():
-        shutil.copyfile(src / "web.slots", dest / "web.slots")
+for name in ("web", "host"):
+    source = src / f"{name}.js"
+    seal = src / f"{name}.seal"
+    if seal.is_file() and seal.read_bytes() == sha256(source.read_bytes()).digest():
+        shutil.copyfile(seal, dest / seal.name)
+    elif name == "host":
+        shutil.copyfile(source, dest / source.name)
+    else:
+        (dest / "web.js.lz4").write_bytes(pack(source.read_bytes()))
+        if (src / "web.slots").exists():
+            shutil.copyfile(src / "web.slots", dest / "web.slots")
 for path in fonts:
     target = dest / path.relative_to(src)
     if not args.all_fonts and path.name in ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"):
         shutil.copyfile(path, target)
     else:
         target.with_name(path.name + ".lz4").write_bytes(pack(path.read_bytes()))
-for name in ["host.js", "editing.js", "scene_host.wasm", "encoding-indexes.bin", "ENCODING-LICENSE"]:
+for name in ["editing.js", "scene_host.wasm", "encoding-indexes.bin", "ENCODING-LICENSE"]:
     shutil.copyfile(src / name, dest / name)

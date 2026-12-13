@@ -305,10 +305,7 @@ fn main() {
     es.realms[0].doc = es.doc;
     web_init(es);
     let roots = es.objs.len;
-    let base = PreludeBase {
-        objects: roots, strings: es.strs.len, units: es.units.len,
-        props: es.props.len, accessors: es.accessors.len, syms: es.syms.len,
-    };
+    let base = prelude_base(es);
     let start = es.src.len;
     let files = es.srcs.len;
     var path: u8[>..] = [];
@@ -322,7 +319,7 @@ fn main() {
     path.append("/web.js");
     let found = read_asset(path[..], web_bytes);
     path.resize(dir);
-    if !record && !record_prelude && use_snapshot(path[..], web_bytes[..], found) {
+    if !record && !record_prelude && use_snapshot(path[..], web_bytes[..], found, "/web.seal") {
         // Loading writes arena state in place. Never compile on a partial VM.
         if !prelude_load(es, base) {
             write_stderr("cannot restore embedded web prelude\n");

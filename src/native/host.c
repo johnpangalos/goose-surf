@@ -260,7 +260,6 @@ static int start(void) {
         return -1;
     }
     g_autoptr(GError) err = NULL;
-    g_autofree char *name = NULL;
     const char *count = g_getenv("KS_MAX_ENGINES"), *bytes = g_getenv("KS_MAX_PAGE_BYTES");
     if ((count && !g_ascii_string_to_unsigned(count, 10, 1, G_MAXINT, &max_engines, &err)) ||
         (bytes && !g_ascii_string_to_unsigned(bytes, 10, 1024, G_MAXINT, &max_page_bytes, &err))) {
@@ -298,11 +297,7 @@ static int start(void) {
     port = g_uri_get_port(uris->data);
     g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
     http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, NULL);
-    name = g_build_filename(assets, "host.js", NULL);
-    char *js;
-    gsize n;
-    if (!g_file_get_contents(name, &js, &n, &err)) goto failed;
-    current.data = g_bytes_new_take(js, n);
+    current.data = g_bytes_new(assets, strlen(assets));
     return 0;
 failed:
     g_printerr("ks-serve: %s\n", err ? err->message : "engine did not start");

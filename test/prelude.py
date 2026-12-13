@@ -2,6 +2,7 @@
 """Compare a packed browser, a development tree and locally edited built-ins."""
 import json
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
@@ -58,13 +59,40 @@ def pack(src, dest):
     subprocess.run([sys.executable, root / 'tools/pack-assets.py', src, dest], check=True)
 
 
+host = root / 'out/ks-serve'
+has_host = host.exists() and (assets / 'host.seal').exists()
+
+
+def check_host(directory, edited=False):
+    if not has_host:
+        return
+    command = [host, '--engine', engine, '--assets', directory, '--port', '0']
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        assert select.select([proc.stdout], [], [], 15)[0], 'Controller startup timed out'
+        line = proc.stdout.readline()
+    finally:
+        proc.terminate()
+        _, errors = proc.communicate(timeout=10)
+    assert b'ws://127.0.0.1:' in line, (line, errors)
+    assert (b'local controller edit' in errors) == edited, errors
+
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     check(assets)
+    check_host(assets)
     packed = tmp / 'packed'
     pack(assets, packed)
     assert not (packed / 'web.js.lz4').exists()
     check(packed)
+    check_host(packed)
+    if has_host:
+        assert not (packed / 'host.js').exists()
+        (packed / 'host.seal').write_bytes(bytes(32))
+        failed = subprocess.run([host, '--engine', engine, '--assets', packed, '--port', '0'],
+                                capture_output=True, timeout=10)
+        assert not failed.stdout and b'host.seal' in failed.stderr, failed
     # A packed tree from another build without matching source must not
     # silently start a page with the wrong built-ins.
     (packed / 'web.seal').write_bytes(bytes(32))
@@ -75,8 +103,13 @@ with tempfile.TemporaryDirectory() as tmp:
     with (local / 'web.js').open('ab') as source:
         source.write(b"\nglobalThis.__localEdit = 'edited';\n")
     check(local, edited=True)
+    if has_host:
+        with (local / 'host.js').open('ab') as source:
+            source.write(b"\nconsole.log('local controller edit');\n")
+        check_host(local, edited=True)
     custom = tmp / 'custom'
     pack(local, custom)
     assert (custom / 'web.js.lz4').exists()
     check(custom, edited=True)
+    check_host(custom, edited=True)
 print('Embedded and edited preludes agree on startup, child windows and the current clock')

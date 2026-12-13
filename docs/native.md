@@ -24,7 +24,7 @@ The native runtime consists of `out/ks-serve`, `out/ks-engine`,
 It listens on 127.0.0.1.
 Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
-the trusted control script `host.js` and a small `scene_host.wasm` for
+a small `scene_host.wasm` for
 [client-side scene playback](../ROADMAP.md#scene-capture-and-streaming).
 The host loads the player only when a client requests it.
 
@@ -36,13 +36,14 @@ Keep `ks-modules/` beside the actual `ks-serve` executable, even when
 launching it through a symbolic link. Changing `--assets` has no effect
 on the module location.
 
-When the build machine can run `ks-engine` and has `liblz4.so.1`, the build
-records the initial window and its compiled browser scripts. It embeds this
-compressed image in the executable. Otherwise the engine compiles the browser
-scripts on startup. The Goose decoder runs without liblz4.
+When the build machine can run the binaries and has `liblz4.so.1`,
+it records two [compiled programs](../src/ks_snapshot.goose). The page
+engine embeds the browser scripts and the initial window. The controller
+embeds its own bytecode and runs the script at each launch so it can read
+the current settings. The Goose decoder runs without liblz4.
 
-The development directory retains `web.js`. The engine checks its contents
-on launch and compiles locally edited scripts from source. For a smaller
+The development directory retains `web.js` and `host.js`. Each executable
+checks its script on launch and compiles locally edited source. For a smaller
 distribution, pack the runtime after the build with Python 3 and
 `liblz4.so.1`. Use a new output directory.
 
@@ -53,10 +54,11 @@ python3 tools/pack-assets.py --runtime out packed
 
 Keep the packed assets and executable from the same build together.
 To pack just the data files, use `python3 tools/pack-assets.py out/assets out/packed`.
-If the scripts still match the embedded image, the packer replaces them
-with a 32-byte source digest in `web.seal`. An engine without a matching
-image rejects that directory. Otherwise the packer includes compressed
-source. The engine only restores a window image linked into its own binary.
+The packer replaces each unchanged embedded script with its 32-byte
+source digest in `web.seal` or `host.seal`. The loader rejects a
+mismatch when source is unavailable. The packer retains edited or
+unembedded scripts as
+`web.js.lz4` or `host.js`.
 Run `python3 test/prelude.py` to check both startup paths.
 
 The built directory includes the [Encoding Standard](https://encoding.spec.whatwg.org/)
