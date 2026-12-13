@@ -1032,6 +1032,28 @@ was 60.19 MiB and 55.33 MiB respectively. These are single Linux runs.
 
 ### Keeping eight frames live
 
+Each new frame now creates built-in objects and closure environments when
+its scripts first use them. Across 2,400 replacements the median browser
+memory sample fell **43%** and browser CPU time fell **33%**. Each frame
+keeps its own JavaScript identity, property order and event handlers.
+
+| Browser | Median PSS | Peak PSS | Browser CPU time |
+| --- | ---: | ---: | ---: |
+| Goose Surf `db676c9` | 49.40 MiB | 55.97 MiB | 20.65 s |
+| Goose Surf `604183a` | 28.13 MiB | 28.49 MiB | 13.84 s |
+| Chromium 159 | 262.19 MiB | 300.84 MiB | 26.08 s |
+
+These are medians of [three runs per build](docs/deferred-frames.json)
+with normal collection and rotating order. CPU time covers browser threads
+still running at the final sample. Machine load varied too much for a
+reliable elapsed-time comparison. To repeat the run, use
+`KS_HOST=out/ks-serve BATCHES=600 CPU_TIME=1 node tools/bench-browser.mjs goose live`.
+In a separate run at `5521a75`, all 49 forced collections through 9,600
+replacements left nine live documents. Estimated live heap grew by 57,051
+bytes from replacement 1,200 to 9,600. Peak sampled PSS was 28.86 MiB.
+
+#### Earlier measurements
+
 The [live frame benchmark](docs/live-frames.json) keeps four documents
 open while four others navigate to new loopback URLs. Each batch checks
 all eight event counters and widths. Every 200 replacements it checks
@@ -1479,8 +1501,9 @@ require a fresh draw.
    the estimated live heap grew by 84 KiB across 9,564 more removals.
    The native host added 70 KiB of PSS across 36,000 more removals in a
    separate run. [Eight live frames](#keeping-eight-frames-live) kept
-   their event and layout state through 9,600 replacements. At 2,400
-   replacements Goose took 9.44 s compared with Chromium's 5.60 s.
+   their event and layout state through 9,600 replacements. Creating
+   built-ins on demand reduced median PSS to 28.13 MiB. The updated
+   browser still needs an elapsed-time comparison under stable load.
 3. **Rendering and timing.** The [570-frame comparison](test/retained.mjs)
    covers scrolling, clips, shape edges and separate changes in opposite
    corners. [Moving labels and effects](#moving-labels-and-effects)
