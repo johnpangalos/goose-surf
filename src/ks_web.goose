@@ -636,7 +636,7 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
             if es.nodes[n].kind == NK_ELEMENT {
                 let tag = es.nodes[n].name;
                 if es.nodes[n].ns != 0 || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
-                    tag == A_IMG || tag == A_IFRAME || str_eq_ascii(es, tag, "frame") { return false; }
+                    tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_META { return false; }
             }
             n = node_next(es, n, child);
         }

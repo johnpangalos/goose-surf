@@ -192,7 +192,16 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             event_close(es);
             return v_undef(), true;
         },
-        1493 => { line_open(es); out(es, "{\"lifecycle\":"); out_q(es, web_str(es, a0)); out(es, "}\n"); return v_undef(), true; },
+        1493 => {
+            line_open(es);
+            out(es, "{\"lifecycle\":"); out_q(es, web_str(es, a0));
+            // Same-origin frames can replace a document in the same slot
+            // while its previous load notification is still in the pipe.
+            let r = realm_now(es);
+            if es.realms[r].slot != 0 { out(es, ",\"ctx\":"); out_int(es, es.realms[r].ctx); }
+            out(es, "}\n");
+            return v_undef(), true;
+        },
         1494 => { line_open(es); out(es, "{\"sameDocument\":"); out_q(es, web_str(es, a0)); out(es, ",\"how\":"); out_int(es, a1.n as! i64); out(es, "}\n"); return v_undef(), true; },
         1495 => {
             let ad = web_str(es, a0);

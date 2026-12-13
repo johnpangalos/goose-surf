@@ -3,7 +3,7 @@
 // this one, and has the frame's place here; others are in processes of their
 // own.
 const FRAME = $.symbol('frame');
-const frames = new Map(); // key -> {el, place, win, inner, remote, loading, quiet, size}
+const frames = new Map(); // key -> {el, place, win, inner, remote, loading, size}
 let frameSeq = 0;
 K.frameCount = () => frames.size;
 K.frameElements = () => (G.document && frames.size ? $.query(document, 'iframe,frame', true) : []);
@@ -82,6 +82,7 @@ K.frameRemote = key => {
 // This document goes away.
 K.leave = () => {
   if (K.left) return;
+  cancelRefresh();
   for (const f of frames.values()) if (f.inner) f.inner.leave();
   fire(G, new Event('pagehide'));
   fire(G, new Event('unload'));
@@ -102,35 +103,44 @@ const loadFrame = (n, url, html, o, quiet) => {
   let key = K.frameKey(n), first = !key;
   if (first) {
     key = hide(n, FRAME, ++frameSeq);
-    frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, quiet: false, size: null });
+    frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, size: null });
     const own = ownSandbox(n);
     if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true); K.realms = K.docs = true; }
   }
   const f = frames.get(key), [width, height] = frameSize(n);
+  if (f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
   f.size = width + 'x' + height;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b._d); o = { ...o, mime: b.type }; }
   // the empty document a frame starts with is there at once
-  const blank = first && f.place && html === null && /^about:blank([?#]|$)/.test(url);
-  if (blank) f.quiet = true;
-  else if (!f.loading && !quiet) { f.loading = true; K.pending++; }
+  const blank = first && f.place && html === null && url === 'about:blank';
+  if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
   $.post('frame', JSON.stringify({ sandbox: ownSandbox(n), key, url, html, place: f.place, first, ...o, name: frameName(n), width, height }));
   if (blank && !quiet) fireSimple(n, 'load');
 };
 // Frames with loading=lazy, which load once they are near what is shown.
-const lazyFrames = new Set();
+const lazyFrames = new Map();
 let lazyWatch = null;
+K.frameNavigating = place => {
+  const n = K.elementAt(place);
+  if (n && lazyFrames.delete(n)) lazyWatch.unobserve(n);
+};
 K.frameDue = n => {
   if (!lazyFrames.has(n) || lc($.attr(n, 'loading') || '') === 'lazy') return;
   frameNow(n);
 };
-const frameNow = n => { lazyFrames.delete(n); lazyWatch.unobserve(n); K.frameChanged(n, true); };
-const frameLater = n => {
-  lazyFrames.add(n);
+const frameNow = n => {
+  const pending = lazyFrames.get(n);
+  if (pending) loadFrame(n, pending.url, pending.html, null, true);
+};
+const frameLater = (n, url, html) => {
+  // Resolve the source when it is assigned. A later change of the
+  // document's base URL cannot change a queued navigation.
+  lazyFrames.set(n, {url, html});
   lazyWatch ??= new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting && lazyFrames.has(e.target)) frameNow(e.target); }, { rootMargin: '1250px', scrollMargin: '1250px' });
   lazyWatch.observe(n);
 };
 // A frame element became connected, or its source changed.
-K.frameChanged = (n, now) => {
+K.frameChanged = n => {
   if (!$.connected(n) || $.root(n) !== document && $.kind($.root(n)) !== 11) return;
   const html = $.attr(n, 'srcdoc'), src = $.attr(n, 'src');
   let url = 'about:blank';
@@ -147,12 +157,13 @@ K.frameChanged = (n, now) => {
     }
     return;
   }
-  if (!now && (html !== null || url !== 'about:blank') && lc($.attr(n, 'loading') || '') === 'lazy' && K.may('scripts')) {
+  if (html !== null) url = 'about:srcdoc';
+  if (lc($.attr(n, 'loading') || '') === 'lazy' && K.may('scripts')) {
     if (!K.frameKey(n)) loadFrame(n, 'about:blank', null, null, true);
-    frameLater(n);
+    frameLater(n, url, html);
     return;
   }
-  loadFrame(n, html !== null ? 'about:srcdoc' : url, html, null, now);
+  loadFrame(n, url, html, null);
 };
 K.framesGone = () => {
   for (const [key, f] of frames) if (!$.connected(f.el)) {
@@ -182,7 +193,6 @@ const finishFrame = (f, stopped) => {
 K.frameLoaded = (key, stopped) => {
   const f = frames.get(key);
   if (!f) return;
-  if (f.quiet) { f.quiet = false; return; }
   finishFrame(f, stopped);
 };
 K.initialFrameLoaded = place => {

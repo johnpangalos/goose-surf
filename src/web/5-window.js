@@ -162,7 +162,14 @@ const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
   const tell = (type, data) => $.post('window', JSON.stringify({ to: id, type, ...data }));
   const go = u => tell('navigate', { url: new URL(str(u), K.baseURL()).href });
-  const loc = { get href() { return url; }, set href(v) { go(v); }, assign: go, replace: go, reload() { tell('reload'); }, toString() { return url; } };
+  const loc = {
+    get href() {
+      if (inside) fail('SecurityError', 'Cannot read the location of a cross-origin frame');
+      return url;
+    },
+    set href(v) { go(v); }, assign: go, replace: go,
+    reload() { tell('reload'); }, toString() { return this.href; },
+  };
   Object.defineProperties(w, {
     location: { get: () => loc, set: go, configurable: true }, closed: { get: () => K.gone.has(id), configurable: true }, opener: { value: /^(opener|parent|top)$/.test(id) ? null : G, writable: true, configurable: true },
     close: { value() { K.gone.add(id); tell('close'); } }, focus: { value() {} }, blur: { value() {} },
@@ -340,15 +347,54 @@ K.cookieSet = s => {
 };
 
 // --------------------------------------------------- location, history
+// Prefer the shorter refresh, replacing an equal delay with the newer
+// directive. Resolve its URL now and count down once loading completes.
+let refreshTask = null;
+const cancelRefresh = () => {
+  if (refreshTask?.timer != null) clearTimeout(refreshTask.timer);
+  refreshTask = null;
+};
+const armRefresh = () => {
+  const task = refreshTask;
+  if (!task || task.timer != null || task.seconds > 2147483) return;
+  task.timer = setTimeout(() => {
+    if (task === refreshTask && !K.left) navigate(task.url, { replace:task.seconds <= 1, reason:task.reason });
+  }, task.seconds * 1000);
+};
+const scheduleRefresh = (input, reason) => {
+  if (!input || K.left || K.sandbox && !K.sandbox.includes('allow-scripts')) return;
+  const time = /^[\t\n\f\r ]*([0-9]+|(?=\.[0-9]))[.0-9]*(?=$|[\t\n\f\r ,;])/.exec(input);
+  if (!time) return;
+  const seconds = Number(time[1]);
+  if (refreshTask && seconds > refreshTask.seconds) return;
+  let dest = input.slice(time[0].length).replace(/^[\t\n\f\r ]*[,;]?[\t\n\f\r ]*(?:url[\t\n\f\r ]*=[\t\n\f\r ]*)?/i, '');
+  if (dest[0] === '"' || dest[0] === "'") dest = dest.slice(1).split(dest[0])[0];
+  let url;
+  try { url = dest ? new URL(dest, K.baseURL()).href : K.url; } catch { return; }
+  if (url.startsWith('javascript:')) return;
+  cancelRefresh();
+  refreshTask = { seconds, url, reason, timer:null };
+  if (K.readyState === 'complete') armRefresh();
+};
+K.meta = n => {
+  if ($.ns(n) === 0 && $.root(n) === document && lc($.attr(n, 'http-equiv') || '') === 'refresh')
+    scheduleRefresh($.attr(n, 'content'), 'metaTagRefresh');
+};
 let unloading = false;
-const navigate = (url, o) => {
-  if (unloading) return;
+K.beforeUnload = () => {
+  if (unloading) return false;
   unloading = true;
   try {
     fire(G, new BeforeUnloadEvent('beforeunload', { cancelable:true }));
+    cancelRefresh();
     if (K.readyState !== 'complete') stopParsing();
-    $.post('navigate', JSON.stringify({ url, ...o }));
+    return true;
   } finally { unloading = false; }
+};
+const navigate = (url, o) => {
+  if (!K.beforeUnload()) return;
+  if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
+  $.post('navigate', JSON.stringify({ url, ...o }));
 };
 const saveHistoryScroll = h => { h.x = G.scrollX; h.y = G.scrollY; };
 const historyEntry = (url, state, restoration = 'auto') => ({
@@ -813,6 +859,7 @@ const stopParsing = () => {
   setReady('complete');
 };
 K.stopLoading = () => {
+  cancelRefresh();
   const loading = K.readyState !== 'complete';
   // Stopping a subframe releases its parent's load delay. If only
   // children were outstanding, the parsed parent still fires load.
@@ -830,7 +877,10 @@ const settleParsed = () => {
     else if (name === 'img') K.image(n);
     else if (name === 'iframe' || name === 'frame') K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
-    else if (name === 'meta') { if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content'))); }
+    else if (name === 'meta') {
+      if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));
+      K.meta(n);
+    }
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
   }
@@ -1028,6 +1078,7 @@ K.open = (d, keepWindow = false) => {
   if (d === document && (unloading || parser.aborted || parser.on || parser.level)) return;
   clearDocumentListeners(d, keepWindow);
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
+  cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
   Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
@@ -1062,6 +1113,7 @@ const finishLoad = () => {
   $.lifecycle('load');
   fire(G, new Event('pageshow'));
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
+  if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.
 K.settle = first => {
@@ -1093,6 +1145,7 @@ K.start = (url, html, o) => {
   o = o || {};
   K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
+  if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   for (const kind of ['localStorage', 'sessionStorage']) {

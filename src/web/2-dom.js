@@ -149,7 +149,7 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,meta', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       // Scripts run and frames load once the rest is in place.
@@ -166,6 +166,7 @@ const inserted = (list,batch,moving) => {
 };
 const nowIn = (el, n) => {
     if (n === 'link') K.link(el);
+    else if (n === 'meta') K.meta(el);
     else if (n === 'img') K.image(el);
     else if (n === 'style') K.style(el);
 };
@@ -940,6 +941,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if ((t === 'iframe' || t === 'frame') && (n === 'src' || n === 'srcdoc')) K.frameChanged(el);
     else if (t === 'iframe' && n === 'loading') K.frameDue(el);
     else if (t === 'iframe' && n === 'sandbox') K.sandboxChanged(el);
+    else if (t === 'meta' && (n === 'content' || n === 'http-equiv')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
     else if (t === 'script' && n === 'src' && v !== null) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled')) K.link(el);

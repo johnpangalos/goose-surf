@@ -15,6 +15,7 @@ var A_DIV: i64 = -1; var A_SPAN: i64 = -1; var A_FORM: i64 = -1; var A_LABEL: i6
 var A_FIELDSET: i64 = -1; var A_LEGEND: i64 = -1; var A_OPTGROUP: i64 = -1; var A_DETAILS: i64 = -1;
 var A_SUMMARY: i64 = -1; var A_OPEN: i64 = -1; var A_READONLY: i64 = -1; var A_REQUIRED: i64 = -1;
 var A_PLACEHOLDER: i64 = -1; var A_SLOT: i64 = -1; var A_IFRAME: i64 = -1; var A_CANVAS: i64 = -1;
+var A_META: i64 = -1; var A_BASE: i64 = -1; var A_FRAME: i64 = -1;
 var A_WIDTH: i64 = -1; var A_HEIGHT: i64 = -1; var A_LINK: i64 = -1; var A_REL: i64 = -1;
 var A_MEDIA: i64 = -1; var A_VIDEO: i64 = -1; var A_UL: i64 = -1; var A_OL: i64 = -1;
 var A_HR: i64 = -1; var A_PRE: i64 = -1; var A_MULTIPLE: i64 = -1; var A_SIZE: i64 = -1;
@@ -37,6 +38,7 @@ fn dom_init(es: Es&) {
     A_FIELDSET = atom(es, "fieldset"); A_LEGEND = atom(es, "legend"); A_OPTGROUP = atom(es, "optgroup"); A_DETAILS = atom(es, "details");
     A_SUMMARY = atom(es, "summary"); A_OPEN = atom(es, "open"); A_READONLY = atom(es, "readonly"); A_REQUIRED = atom(es, "required");
     A_PLACEHOLDER = atom(es, "placeholder"); A_SLOT = atom(es, "slot"); A_IFRAME = atom(es, "iframe"); A_CANVAS = atom(es, "canvas");
+    A_META = atom(es, "meta"); A_BASE = atom(es, "base"); A_FRAME = atom(es, "frame");
     A_WIDTH = atom(es, "width"); A_HEIGHT = atom(es, "height"); A_LINK = atom(es, "link"); A_REL = atom(es, "rel");
     A_MEDIA = atom(es, "media"); A_VIDEO = atom(es, "video"); A_UL = atom(es, "ul"); A_OL = atom(es, "ol");
     A_HR = atom(es, "hr"); A_PRE = atom(es, "pre"); A_MULTIPLE = atom(es, "multiple"); A_SIZE = atom(es, "size");
@@ -106,7 +108,7 @@ recursive fn styles_doc(es: Es&, n: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT { return false; }
     let k = es.nodes[n].name;
     if k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || es.nodes[n].shadow >= 0 { return true; }
-    if es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base")) { return true; }
+    if es.nodes[n].ns == 0 && (k == A_META || k == A_BASE) { return true; }
     var c = es.nodes[n].first;
     while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
     return false;
@@ -172,7 +174,7 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
-    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base"))) { es.sd_full = true; return; }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
     style_mark(es, n);
     if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
@@ -545,9 +547,9 @@ fn is_void_tag(es: const Es&, name: i64) -> bool {
     let u = str_units(es, name);
     if u.len < 2 || u.len > 8 { return false; }
     return str_eq_ascii(es, name, "br") || str_eq_ascii(es, name, "img") || str_eq_ascii(es, name, "input") || str_eq_ascii(es, name, "hr")
-        || str_eq_ascii(es, name, "meta") || str_eq_ascii(es, name, "link") || str_eq_ascii(es, name, "area") || str_eq_ascii(es, name, "base")
+        || name == A_META || name == A_LINK || str_eq_ascii(es, name, "area") || name == A_BASE
         || str_eq_ascii(es, name, "col") || str_eq_ascii(es, name, "embed") || str_eq_ascii(es, name, "source") || str_eq_ascii(es, name, "track")
-        || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || str_eq_ascii(es, name, "frame");
+        || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || name == A_FRAME;
 }
 fn is_raw_tag(es: const Es&, name: i64) -> bool {
     return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || str_eq_ascii(es, name, "noscript");

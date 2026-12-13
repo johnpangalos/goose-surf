@@ -133,13 +133,18 @@ export class Frame {
       if (m.event === 'Page.fileChooserOpened') this.page.choosing(this, m.params);
       else this.page.emit(m.event.split('.')[0], m.event, m.params);
     }
-    else if (m.lifecycle) this.#reached(m.lifecycle);
+    else if (m.lifecycle) {
+      // The initial blank frame can finish synchronously before its host
+      // context is assigned. Later documents must match their own context.
+      if (m.ctx === undefined || m.ctx === this.base || this.#initialBlank) this.#reached(m.lifecycle);
+    }
     else if (m.post) this.#post(m.post, m.data);
     else if (m.sameDocument !== undefined) this.#sameDocument(m.sameDocument, m.how);
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.page.openDialog(this, m);
   }
   #navigationStart = 0;
+  #initialBlank = false;
   #reached(name) {
     if (this.navigationPhases) {
       const elapsed = performance.now() - this.#navigationStart;
@@ -152,7 +157,10 @@ export class Frame {
     if (name === 'DOMContentLoaded') this.refreshTitle();
     if (name === 'load') {
       this.#stopped();
-      this.parent?.engine?.fetched(-1, { frameLoaded: this.key });
+      // The parent dispatches the initial empty document's load synchronously.
+      // A replacement may commit before this document ever fires load.
+      if (!this.#initialBlank) this.parent?.engine?.fetched(-1, { frameLoaded: this.key });
+      this.#initialBlank = false;
       this.networkChanged();
     }
   }
@@ -300,7 +308,7 @@ export class Frame {
     }
     if (sandbox !== undefined) child.flags = bothAllow(this.sandbox, sandbox);
     if (html !== null && html !== undefined) child.load({ url, html, mime });
-    else if (url === 'about:blank') child.load({ url, html: '', keep: first });
+    else if (url === 'about:blank') child.load({ url, html: '', keep: first && !!place });
     else {
       const go = () => child.navigate(url, { source: this.site, replace: true, method, body, contentType }).catch(() => {});
       if (first) go(); else child.#soon(go); // in turn with what the frame asked for itself
@@ -335,7 +343,7 @@ export class Frame {
 
   // -------------------------------------------------------- navigation
   #scripted(url, o) {
-    this.page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: o.method === 'POST' ? 'formSubmissionPost' : 'scriptInitiated', url, disposition: 'currentTab' });
+    this.page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: o.reason || (o.method === 'POST' ? 'formSubmissionPost' : 'scriptInitiated'), url, disposition: 'currentTab' });
     const source = this.site, stops = this.#stops;
     this.#soon(() => {
       if (stops === this.#stops) this.navigate(url, { method: o.method, body: o.body, contentType: o.contentType, replace: o.replace, source }).catch(() => {});
@@ -378,7 +386,7 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '';
+    let html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh;
     const u = new URL(url);
     if (u.protocol === 'about:') html = '';
     else {
@@ -400,6 +408,7 @@ export class Frame {
       final = r.url;
       csp = header('content-security-policy');
       policy = header('referrer-policy').join().split(',').pop().trim();
+      refresh = header('refresh')[0];
       mime = r.mime || 'text/html';
       if (!mime.startsWith('image/') || isXML(mime)) {
         charset = documentEncoding(r.bytes, r.type, mime, u.protocol === 'data:' || this.parent?.origin === new URL(r.url).origin ? this.parent?.charset : null);
@@ -410,7 +419,7 @@ export class Frame {
     else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
     const ready = performance.now();
     committed(loaderId);
-    this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy });
+    this.commit({ url: final, html, mime, charset, loaderId, replace: replace || !this.main, history, referrer: referer ?? source, csp, policy, refresh });
     this.#navigationStart = start;
     this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     return { loaderId };
@@ -422,7 +431,7 @@ export class Frame {
     this.at = this.history.length;
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, refresh }) {
     const { page } = this;
     this.navigationPhases = this.memoryBaseline = null;
     page.dropDialog(this);
@@ -435,6 +444,7 @@ export class Frame {
     this.sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
     this.#start();
     this.#lifecycle = [];
+    this.#initialBlank = keep;
     this.#doc++;
     if (history !== null) this.at = history;
     else if (replace && this.at >= 0) this.history.length = this.at + 1;
@@ -454,6 +464,7 @@ export class Frame {
     this.engine.commit({
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
+        ...(refresh ? { refresh } : {}),
         scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,

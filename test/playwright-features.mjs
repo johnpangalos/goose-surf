@@ -91,6 +91,9 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/refresh') return send('text/html',
+    '<!doctype html><meta http-equiv=refresh content="1;url=/ignored"><title>One</title>',
+    200, { Refresh: "0.5, URL = 'two?source=header' trailing" });
   if (pathname === '/legacy') return send('text/html; charset=shift_jis',
     Buffer.from('<!doctype html><title>\x93\x8c\x8b\x9e</title><a href="?q=\x93\x8c">Search</a>' +
       '<form method=post action=/echo><input name=q value="\x93\x8c\x8b\x9e&#129311;"><button>Send</button></form>', 'latin1'));
@@ -1408,6 +1411,64 @@ T.navigation = async ({ page }) => {
   await page.goto(base + '/redirect');
   assert.equal(page.url(), base + '/two');
   assert.equal((await page.goto(base + '/404')).status(), 404);
+};
+T.refresh = async ({ page }) => {
+  await page.goto(base + '/refresh', {waitUntil:'commit'});
+  await page.waitForURL(base + '/two?source=header');
+  assert.equal(await page.evaluate(() => document.referrer), base + '/refresh');
+  await page.goto(base + '/');
+  const rows = await page.evaluate(async () => {
+    const f = document.createElement('iframe');
+    f.loading = 'lazy';
+    f.hidden = true;
+    f.src = '/two?source=lazy';
+    document.body.append(f);
+    const doc = f.contentDocument;
+    const meta = doc.createElement('meta');
+    meta.httpEquiv = 'refresh';
+    meta.content = '-1;url=/ignored';
+    doc.head.append(meta);
+    const events = [];
+    f.contentWindow.onbeforeunload = () => { events.push('leave'); };
+    const ready = new Promise(resolve => {
+      f.onload = () => { events.push(f.contentWindow.location.search); resolve(); };
+    });
+    meta.content = '0;url=two?source=meta';
+    // Let refresh start before exposing the frame to intersection
+    // observations. Otherwise both navigations race on the next paint.
+    await ready;
+    f.hidden = false;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    f.remove();
+    return events;
+  });
+  assert.deepEqual(rows, ['leave','?source=meta']);
+};
+T.lazyFrame = async ({ page }) => {
+  await page.goto(base + '/');
+  const loads = await page.evaluate(async () => {
+    const base = document.head.appendChild(document.createElement('base'));
+    base.href = '/';
+    const f = document.createElement('iframe');
+    f.hidden = true;
+    f.loading = 'lazy';
+    f.src = 'two?first';
+    document.body.append(f);
+    base.href = '/more/';
+    const first = new Promise(resolve => { f.onload = () => resolve(f.contentWindow.location.pathname); });
+    f.hidden = false;
+    const events = [await first];
+    f.hidden = true;
+    f.src = '/two?later';
+    const last = new Promise(resolve => { f.onload = () => resolve(f.contentWindow.location.search); });
+    f.contentWindow.location.replace('/two?explicit');
+    f.hidden = false;
+    events.push(await last);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    events.push(f.contentWindow.location.search);
+    return events;
+  });
+  assert.deepEqual(loads, ['/two', '?explicit', '?explicit']);
 };
 T.stopLoading = async ({ page, context }) => {
   await page.goto(base + '/stopped', { waitUntil: 'commit' });
