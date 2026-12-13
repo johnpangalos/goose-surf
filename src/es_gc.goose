@@ -2,6 +2,7 @@
 // A native function can hold unregistered object and property indices until
 // it returns. Never collect inside a call, a dialog or a microtask checkpoint.
 import es_vm;
+import os;
 import es_lib3;
 import es_lib;
 
@@ -22,18 +23,8 @@ fn gc_init(es: Es&, roots: i64) {
     // roots, then trace from the window and its hooks before forking. The
     // descriptor objects and scopes used during installation can go away.
     if roots < es.objs.len && gc_reclaim(es) {
-        // Sweep links free IDs in descending order. Drop the unused tail
-        // before trim_memory releases startup pages to the system.
-        var end = es.objs.len;
-        while end > roots && es.gc_free == end - 1 {
-            end -= 1;
-            es.gc_free = es.objs[end].a;
-        }
-        es.objs.resize(end);
-        es.gc_index.clear();
-        es.gc_live.clear();
-        es.gc_env.clear();
-        es.gc_tables.clear();
+        gc_drop_tail(es);
+        gc_scratch(es);
     }
     gc_budget(es);
 }
@@ -306,6 +297,7 @@ fn gc_roots(es: Es&) {
             gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && es.objs[i].a == 718)) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
+    for id in es.seed_pins { gc_mark(es, id); }
     for site in es.gc_templates { gc_mark(es, site.obj); }
     // Wasm tables, globals and stack slots use indices into the host
     // value pool. Keep the pool and wrappers stable for the page lifetime
@@ -815,7 +807,7 @@ fn gc_sweep(es: Es&) {
         if id < 0 { continue; }
         let len = min(es.objs[id].el_len, es.objs[id].el_cap);
         if n != start {
-            es.objs[id].el_start = n;
+            es.objs[id].el_start = n as i32;
             for i in len { es.els[n + i] = es.els[start + i]; }
         }
         if es.objs[id].el_cap != len { es.objs[id].el_cap = len; }
@@ -1045,8 +1037,35 @@ fn gc_idle(es: Es&) {
     }
     let _collected = gc_collect(es);
 }
+// Free IDs are linked in reverse order by the last sweep. No live
+// object is renumbered when the free range at the very end is dropped.
+fn gc_drop_tail(es: Es&) {
+    var end = es.objs.len;
+    while end > es.gc_floor && es.gc_free == end - 1 {
+        end -= 1;
+        es.gc_free = es.objs[end].a;
+    }
+    es.objs.resize(end);
+}
+fn gc_scratch(es: Es&) {
+    es.gc_index.clear(); es.gc_live.clear(); es.gc_env.clear(); es.gc_tables.clear();
+    es.gc_strings.clear(); es.gc_susp.clear(); es.gc_await.clear(); es.gc_drop.clear();
+    es.gc_nodes.clear();
+}
+fn gc_weight(es: const Es&) -> i64 {
+    return es.objs.len * 96 + es.props.len * 40 + es.els.len * 16 + es.env_vals.len * 16 +
+        es.envs.len * 32 + es.units.len * 2 + es.bytes.len + es.ipix.len;
+}
 fn gc_collect(es: Es&) -> bool {
+    let before = gc_weight(es);
     if !gc_reclaim(es) { return false; }
+    gc_drop_tail(es);
+    // Keep scratch resident for small allocations. Give whole pages back
+    // after a large document, script or group of frames has gone away.
+    if before - gc_weight(es) > 8388608 {
+        gc_scratch(es);
+        let _trimmed = trim_memory();
+    }
     es.gc_started = true;
     gc_budget(es);
     es.collections += 1;
@@ -1054,6 +1073,9 @@ fn gc_collect(es: Es&) -> bool {
 }
 fn gc_reclaim(es: Es&) -> bool {
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
+    // At a command boundary there is no unwinding call. Caught values
+    // are already in their actual owners (bindings, promises, handles).
+    es.exc = v_undef();
     gc_trace(es);
     gc_suspensions(es);
     gc_scripts(es);

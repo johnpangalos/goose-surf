@@ -12,9 +12,9 @@ $.hooks(K);
 K.sandbox = null; // what the sandbox the document is in allows
 K.disableScripts = value => { K.scriptsDisabled = value; };
 K.may = what => !(what === 'scripts' && K.scriptsDisabled) && (!K.sandbox || K.sandbox.includes('allow-' + what));
-// The hooks of the document that this one is in a frame of, if they share the
-// process, and the number of the frame's place there.
-const [embedder, place] = $.embedder() || [null, 0];
+// The embedding document supplies its hooks. Look up the frame's slot
+// when needed so siblings can start from the same API definitions.
+const embedder = $.embedder()?.[0] || null;
 K.realms = !!embedder; // is there another document here?
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });

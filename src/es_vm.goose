@@ -995,6 +995,9 @@ recursive fn ordinary_create_from(es: Es&, newtarget: Val, fallback: i64, cls: i
 recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bool, newtarget: Val, stop: bool) -> bool {
     let t = es.objs[f].a;
     let tm = es.tmpls[t];
+    // A user callback during the first frame's setup makes that result
+    // unsuitable as a template for subsequent frames.
+    if es.loading_prelude && !is_prelude(es, t) { es.seed_custom = true; }
     let env = env_new(es, es.objs[f].b, tm.nslots);
     let ev = es.envs[env].start;
     var thisv = es.stack[argbase - 1];

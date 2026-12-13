@@ -3362,6 +3362,55 @@ T.frameConstructors = async ({page}) => {
   assert.deepEqual(results, ['CompileError','LinkError','RuntimeError'].map(name =>
     [name,1,true,true,name,'bad',true,true,'wrong',true,true,'child']));
 };
+T.frameIsolation = async ({page,context}) => {
+  await page.goto(base + '/');
+  const first = await page.evaluate(() => {
+    const make = doc => {
+      const frame = doc.createElement('iframe');
+      doc.body.append(frame);
+      return frame.contentWindow;
+    };
+    const a = make(document);
+    const original = a.Document.prototype.createElement;
+    a.Document.prototype.createElement = () => 'changed';
+    a.HTMLElement.prototype.extra = 17;
+    a.sessionStorage.setItem('stamp', 'visible');
+    a.document.title = 'first';
+    const b = make(document), c = make(b.document), d = make(document);
+    window.testFrames = { a,b,c,d,original };
+    const proto = b.Document.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'createElement');
+    delete proto.createElement;
+    const deleted = !('createElement' in proto);
+    Object.defineProperty(proto, 'createElement', desc);
+    Object.defineProperty(proto, 'extra', {value: 'second'});
+    const child = c.document.createElement('i');
+    c.document.body.append(child);
+    d.onfocus = () => 1;
+    return [deleted, b.document.extra, a.document.createElement('div'), b.document.createElement('div').tagName,
+      Object.hasOwn(c.Document.prototype, 'extra'), child.extra === undefined,
+      child instanceof c.HTMLElement, child instanceof d.HTMLElement,
+      c.frameElement.parentNode === b.document.body, d.frameElement === document.querySelectorAll('iframe')[2],
+      c.parent === b, c.top === window, d.onfocus !== null, b.onfocus === null, c.sessionStorage.getItem('stamp')];
+  });
+  assert.deepEqual(first, [true,'second','changed','DIV',false,true,true,false,true,true,true,true,true,true,'visible']);
+  if (!real) {
+    const c = await context.newCDPSession(page);
+    await c.send('HeapProfiler.collectGarbage');
+    await c.detach();
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    const {a,b,c,d,original} = testFrames;
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const e = frame.contentWindow;
+    const get = w => Object.getOwnPropertyDescriptor(w.Document.prototype, 'title').get;
+    const own = original.call(a.document,'p');
+    return [own.ownerDocument === a.document, own.extra, get(a) !== get(b), get(c).call(d.document),
+      b.document.extra, b.document.createElement('b').ownerDocument === b.document, e.document.extra === undefined,
+      e.document.createElement('i').extra === undefined, e.sessionStorage.getItem('stamp'),
+      e.frameElement === frame, e.onfocus === null, c.document.querySelector('i') instanceof c.HTMLElement];
+  }), [true,17,true,'','second',true,true,true,'visible',true,true,true]);
+};
 T.detachedFrames = async ({page,context}) => {
   // Each frame receives this binding. An execution context ID can coincide
   // with an unrelated heap slot without keeping that object alive.

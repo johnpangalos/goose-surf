@@ -1,6 +1,7 @@
 // Native primitives behind the web platform prelude (web.js). They hang off
 // one hidden object that only the prelude sees.
 import ks_dom;
+import ks_realm;
 import ks_encoding;
 import es_typed;
 import ks_image;
@@ -418,6 +419,7 @@ fn wipe_object(es: Es&, o: i64) {
         }
         es.objs[o].indexed = false;
     }
+    es.objs[o].shape = -1;
     es.objs[o].first = -1;
     es.objs[o].last = -1;
     es.objs[o].count = 0;
@@ -486,7 +488,7 @@ fn allocate_realm(es: Es&) -> i64 {
     return r;
 }
 // A place for a frame's documents, with none in it yet.
-fn place_new(es: Es&) -> i64 {
+fn place_new(es: Es&, embedded: bool) -> i64 {
     let slot = es.next_place;
     es.next_place += 1;
     let r = allocate_realm(es);
@@ -494,7 +496,7 @@ fn place_new(es: Es&) -> i64 {
     es.place_realm.insert(slot, r);
     let g = obj_new(es, P_OBJECT, OC_PLAIN);
     let parent = realm_now(es);
-    es.realms[r] = Realm { global: g, slot: slot, parent: parent, gone: true, ctx: 0 };
+    es.realms[r] = Realm { embedded: embedded, global: g, slot: slot, parent: parent, gone: true, ctx: 0 };
     return slot;
 }
 // A new empty document in a place, replacing what is there but keeping its
@@ -504,14 +506,30 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let r = if es.realms[was].doc < 0 { was } else { allocate_realm(es) };
     let g = es.realms[was].global;
     let parent = es.realms[was].parent;
+    let embedded = es.realms[was].embedded;
     realm_end(es, was);
     wipe_object(es, g);
     es.place_realm.insert(slot, r);
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
     let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
     let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
-    es.realms[r] = Realm { layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
+    es.realms[r] = Realm { embedded: embedded, layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
     es.doc_realm.insert(d, r);
+    if embedded && es.seed_valid && seed_restore(es, r) {
+        world_init(es, r);
+        return r;
+    }
+    let record = embedded && !es.seed_tried && !es.loading_prelude;
+    let base = es.objs.len;
+    let env = es.envs.len;
+    let pins = es.gc_owned.len;
+    let free = es.gc_free;
+    if record {
+        // Allocate this setup contiguously, so the recorder can tell
+        // references to earlier objects from its own allocations.
+        es.seed_tried = true;
+        es.gc_free = -1;
+    }
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);
     es.objs[eval_fn].pv.r = (r * 2) as i32;
@@ -524,6 +542,10 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     es.loading_prelude = true;
     let v, ok = call0(es, v_obj(f), v_obj(g));
     es.loading_prelude = prior;
+    if record {
+        es.gc_free = free;
+        if ok && !es.seed_custom { seed_record(es, r, base, env, pins); }
+    }
     if !ok { let e = es.exc; page_error(es, e); }
     world_init(es, r);
     return r;
@@ -536,8 +558,8 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
         es.realms[r].vh = a2.n;
         return v_obj(es.realms[r].hooks), true;
     }
-    if id == 1513 { // place(): a new place, and the global object of documents there
-        let slot = place_new(es);
+    if id == 1513 { // place(embedded): popup or iframe and its stable global
+        let slot = place_new(es, a0.k == VK_BOOL && a0.r != 0);
         let l = array_new(es);
         el_push(es, l, v_int(slot));
         el_push(es, l, v_obj(es.realms[slot_realm(es, slot)].global));

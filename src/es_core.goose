@@ -72,7 +72,8 @@ struct Obj {
     first: i32 = -1,
     last: i32 = -1,
     count: i32 = 0,
-    el_start: i64 = 0,
+    el_start: i32 = 0,
+    shape: i32 = -1, // shared index of a contiguous set of built-in properties
     el_len: i64 = 0,
     el_cap: i64 = 0,
     a: i64 = -1,
@@ -306,7 +307,10 @@ struct FrameLayer {
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
+struct SeedProp { key: i64, v: Val, flags: i32, getter: i32, setter: i32 }
+struct SeedEntry { key: Val, v: Val }
 struct Realm {
+    embedded: bool = false,
     trace_nodes: i32 = 0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
@@ -552,6 +556,15 @@ root struct Es {
     gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
     gc_owned: RealmRoot[>..] = [],
+    // The first same-origin frame can supply an immutable image of the
+    // browser's built-in JS. Empty in workers and pages without frames.
+    seed_custom: bool = false,
+    seed_tried: bool = false, seed_valid: bool = false, seed_hooks: i64 = -1,
+    seed_index: dictionary<u64, i32> = dictionary<u64, i32> {},
+    seed_objs: Obj[>..] = [], seed_props: SeedProp[>..] = [],
+    seed_vals: Val[>..] = [], seed_envs: Env[>..] = [],
+    seed_entries: SeedEntry[>..] = [], seed_protos: RealmRoot[>..] = [],
+    seed_refs: i64[>..] = [], seed_pins: i64[>..] = [],
     gc_templates: TemplateSite[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],
@@ -1925,6 +1938,13 @@ fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls; }
 const SMALL_PROPS: i64 = 6;
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
     if !es.objs[obj].indexed {
+        // Fresh frame prototypes have identical key offsets. The first
+        // change to the key set detaches the object from this index.
+        if es.objs[obj].shape >= 0 {
+            let at = es.seed_index.get(pkey(es.objs[obj].shape, key));
+            if at { return es.objs[obj].first + at; }
+            return -1;
+        }
         var p = es.objs[obj].last;
         while p >= 0 {
             if es.props[p].key == key { return p; }
@@ -1963,7 +1983,8 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     es.objs[obj].count += 1;
     if es.objs[obj].indexed {
         es.pmap.insert(pkey(obj, key), id);
-    } else if es.objs[obj].count > SMALL_PROPS {
+    } else if es.objs[obj].count > SMALL_PROPS || es.objs[obj].shape >= 0 {
+        es.objs[obj].shape = -1;
         es.objs[obj].indexed = true;
         var p = es.objs[obj].first;
         while p >= 0 {
@@ -1974,6 +1995,7 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     return id;
 }
 fn remove_prop(es: Es&, obj: i64, p: i64) {
+    es.objs[obj].shape = -1;
     let pr = es.props[p];
     if pr.prev >= 0 { es.props[pr.prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
     if pr.next >= 0 { es.props[pr.next].prev = pr.prev; } else { es.objs[obj].last = pr.prev; }
@@ -2033,7 +2055,7 @@ const EL_PAGE: i64 = 256;
 const EL_REPEAT_MIN: i64 = 4096;
 fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
     if es.objs[obj].el_cap == 0 {
-        es.objs[obj].el_start = es.els.len;
+        es.objs[obj].el_start = es.els.len as i32;
         es.els.push(v);
     } else {
         es.els[es.objs[obj].el_start] = v;
@@ -2062,7 +2084,7 @@ fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
 // Limit the directory and pages together to an eighth of dense storage.
 fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     let o = es.objs[obj];
-    var start = o.el_start;
+    var start: i64 = o.el_start;
     let entry = 2 + i / EL_PAGE;
     let page = if o.el_cap > 1 { es.els[start + entry] } else { v_hole() };
     let within = i % EL_PAGE;
@@ -2088,7 +2110,7 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
             es.els.resize(start + cap, v_hole());
             let count = min(used, o.el_cap);
             es.els[start..start + count].copy_from(es.els[o.el_start..o.el_start + count]);
-            es.objs[obj].el_start = start;
+            es.objs[obj].el_start = start as i32;
         }
         es.objs[obj].el_cap = cap;
     }
@@ -2127,7 +2149,7 @@ fn el_expand(es: Es&, obj: i64, n: i64) {
             es.els[to..to + len].copy_from(es.els[from..from + len]);
         }
     }
-    es.objs[obj].el_start = at;
+    es.objs[obj].el_start = at as i32;
     es.objs[obj].el_cap = n;
 }
 fn el_reserve(es: Es&, obj: i64, n: i64) {
@@ -2148,7 +2170,7 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
     let start = es.els.len;
     for i in o.el_len { es.els.push(es.els[o.el_start + i]); }
     for i in cap - o.el_len { es.els.push(v_hole()); }
-    es.objs[obj].el_start = start;
+    es.objs[obj].el_start = start as i32;
     es.objs[obj].el_cap = cap;
 }
 fn el_set(es: Es&, obj: i64, i: i64, v: Val) {

@@ -32,7 +32,7 @@ getter('innerWidth', () => vp()[0]); getter('innerHeight', () => vp()[1]); gette
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
 getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameElements().length); getter('closed', () => !!K.left);
 getter('event', () => K.currentEvent);
-getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt(place) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
+getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url)); getter('frameElement', () => (embedder && !K.left ? embedder.elementAt($.embedder()[1]) : null)); getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
@@ -176,7 +176,7 @@ const windowFor = (id, url, w) => { if (w || !windows.has(id)) windows.set(id, o
 const windowNamed = id => { const f = id.startsWith('frame:') && K.frameElement(Number(id.slice(6))); return f ? K.frameWindow(f) : windowFor(id, ''); };
 const popupPlaces = new Map();
 K.popupPlace = slot => popupPlaces.has(slot);
-const localPopup = !!embedder && embedder.popupPlace(place);
+const localPopup = !!embedder && embedder.popupPlace($.embedder()[1]);
 K.windowEvent = m => {
   if (m.from && (m.type === 'remote' || m.type === 'closed')) {
     for (const [slot,id] of popupPlaces) if (id === m.from) {
