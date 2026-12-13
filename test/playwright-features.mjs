@@ -91,6 +91,11 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/challenge') {
+    const expected = 'Basic ' + Buffer.from('fixture:sample').toString('base64');
+    if (q.headers.authorization === expected) return send('text/plain', q.method + ' ' + body);
+    return send('text/plain','challenge',401,{'WWW-Authenticate':'Basic realm="example test", charset="UTF-8"'});
+  }
   if (pathname === '/refresh') return send('text/html',
     '<!doctype html><meta http-equiv=refresh content="1;url=/ignored"><title>One</title>',
     200, { Refresh: "0.5, URL = 'two?source=header' trailing" });
@@ -2565,6 +2570,38 @@ T.network = async ({ page }) => {
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#o').textContent.includes('"extra":"E"'));
   await page.goto(base + '/slow', { waitUntil: 'networkidle' });
+};
+T.fetchChallenge = async ({page,context}) => {
+  await page.goto(base + '/app');
+  for (const response of ['CancelAuth','Default','detach','ProvideCredentials']) {
+    const c = await context.newCDPSession(page);
+    const event = name => new Promise(resolve => c.once('Fetch.'+name,resolve));
+    await c.send('Fetch.enable',{handleAuthRequests:true,patterns:[{urlPattern:'*/challenge'}]});
+    const paused = event('requestPaused');
+    const result = page.evaluate(async () => {
+      const r = await fetch('/challenge',{method:'POST',body:'body from page'});
+      return [r.status,await r.text()];
+    });
+    const first = await paused;
+    const challenged = event('authRequired');
+    await c.send('Fetch.continueRequest',{requestId:first.requestId});
+    const {authChallenge,requestId,request,frameId,resourceType} = await challenged;
+    assert.deepEqual(authChallenge,{source:'Server',origin:base,scheme:'basic',realm:'example test'});
+    assert.equal(requestId,first.requestId);
+    assert.equal(frameId,first.frameId);
+    assert.equal(resourceType,first.resourceType);
+    assert.equal(request.url,base+'/challenge');
+    assert.equal(request.method,'POST');
+    if (response === 'detach') await c.detach();
+    else {
+      const answer = {response};
+      if (response === 'ProvideCredentials') Object.assign(answer,{username:'fixture',password:'sample'});
+      await c.send('Fetch.continueWithAuth',{requestId,authChallengeResponse:answer});
+      await c.send('Fetch.disable');
+      await c.detach();
+    }
+    assert.deepEqual(await result,response === 'ProvideCredentials' ? [200,'POST body from page'] : [401,'challenge']);
+  }
 };
 T.routes = async ({ page }) => {
   await page.route('**/api', r => r.fulfill({ json: { mocked: true } }));

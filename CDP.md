@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 194 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 195 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 2 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers one command without an identified implementation.
+- **Missing** would indicate an unrecognized command. All pinned commands are now recognized.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -29,7 +29,7 @@ sessions.
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource, setAsyncCallStackDepth, setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions, setSkipAllPauses | — | — |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
-| Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
+| Fetch | continueRequest, continueWithAuth, disable, enable, failRequest, fulfillRequest | — | — |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
 | Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream | — | — |
 | Log | clear, disable, enable, startViolationsReport, stopViolationsReport | — | — |
@@ -39,6 +39,18 @@ sessions.
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
+
+## HTTP challenges on local fixtures
+
+Enable `Fetch` with `handleAuthRequests` and continue the matched
+`Fetch.requestPaused` event. A Basic challenge from the fixture server
+raises `Fetch.authRequired` with the same request ID. The intercepting
+session can reply using `Fetch.continueWithAuth`. The [fixture test](test/playwright-features.mjs)
+checks both hosts against Chromium. Default, cancellation and detach
+deliver the original 401 response. A supplied answer retries this
+request once, preserving its method and body. Goose does not cache the
+answer for later requests or redirects. Proxy challenges, other schemes
+and cross-origin fetches are outside this support.
 
 ## Debugger startup
 

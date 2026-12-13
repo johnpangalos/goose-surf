@@ -139,8 +139,7 @@ export class PageNetwork {
   #bodies = new Map();
   #paused = new Map();
   #inflight = new Map();
-  patterns = null; // Fetch.enable patterns, or null
-  fetchSession = null;
+  #intercepts = new Map();
   extraHeaders = {};
   blocked = [];
   offline = false;
@@ -224,11 +223,14 @@ export class PageNetwork {
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
         let response = null, wire = null;
+        const client = this.#intercepts.size ? this.#intercept(hop,type) : null;
+        let interceptionId;
         if (kind === 'document' && target.protocol === 'data:') {
           response = fromData(hop);
           if (!response) return fail('net::ERR_INVALID_URL');
-        } else if (this.patterns?.some(p => (!p.requestStage || p.requestStage === 'Request') && (!p.resourceType || p.resourceType === type) && globToRegExp(p.urlPattern ?? '*').test(hop))) {
-          const verdict = await this.#pause(id, request, type, control.signal, frame);
+        } else if (client) {
+          interceptionId = `interception-${id}-${++this.#nextId}`;
+          const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {networkId:id});
           if (verdict.action === 'fail') return fail(verdict.reason === 'Aborted' ? 'net::ERR_ABORTED' : 'net::ERR_' + verdict.reason.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/^FAILED$/, 'FAILED'));
           if (verdict.action === 'fulfill') response = verdict.response;
           else request = { ...request, ...verdict.request };
@@ -264,13 +266,31 @@ export class PageNetwork {
             pass = key;
           }
           let r;
-          wire = { bytes: 0, framing: 5 };
-          try {
-            r = await fetching.run(wire, () => fetch(request.url === hop ? bare : request.url, {
-              method: request.method, headers: request.headers.map(([k, v]) => [cased(k), v]), redirect: 'manual', signal: control.signal,
-              body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
-            }));
-          } catch (e) { forget(); return failed(e); }
+          const destination = request.url === hop ? bare : request.url;
+          let outbound = request.headers.map(([k, v]) => [cased(k), v]);
+          for (let attempt = 0; ; attempt++) {
+            wire = { bytes: 0, framing: 5 };
+            try {
+              r = await fetching.run(wire, () => fetch(destination, {
+                method: request.method, headers: outbound, redirect: 'manual', signal: control.signal,
+                body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
+              }));
+            } catch (e) { forget(); return failed(e); }
+            if (r.status !== 401 || !client?.auth || attempt || !cookies || tainted ||
+                this.#intercepts.get(client.session) !== client) break;
+            const challenge = r.headers.get('www-authenticate') || '';
+            if (!/^Basic(?:\s|$)/i.test(challenge)) break;
+            const realm = /\brealm\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]+))/i.exec(challenge);
+            const authChallenge = {source:'Server', origin:new URL(destination).origin, scheme:'basic',
+              realm:realm?.[1]?.replace(/\\(.)/g,'$1') ?? realm?.[2] ?? ''};
+            const verdict = await this.#pause(client, interceptionId, request, type, control.signal, frame, {authChallenge});
+            if (verdict.action !== 'authorize' && !control.signal.aborted) break;
+            await r.body?.cancel();
+            if (control.signal.aborted) return fail('net::ERR_ABORTED');
+            // Only retry this challenge. Redirects reconstruct their own headers.
+            outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
+            outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
+          }
           const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
           for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
           response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
@@ -431,36 +451,64 @@ export class PageNetwork {
   }
 
   // ------------------------------------------------------ Fetch domain
-  #pause(networkId, request, type, signal, frame) {
-    const requestId = `interception-${networkId}-${++this.#nextId}`;
+  enableFetch(session, {patterns, handleAuthRequests}) {
+    const active = (patterns ?? [{}]).filter(p => !p.requestStage || p.requestStage === 'Request')
+      .map(p => ({type:p.resourceType, url:globToRegExp(p.urlPattern ?? '*')}));
+    this.#intercepts.set(session, {session, patterns:active, auth:!!handleAuthRequests});
+  }
+  #intercept(url,type) {
+    for (const client of this.#intercepts.values()) {
+      if (client.patterns.some(p => (!p.type || p.type === type) && p.url.test(url))) return client;
+    }
+  }
+  #pause(client, requestId, request, type, signal, frame, details) {
+    const auth = !!details.authChallenge;
     return new Promise(resolve => {
-      const done = v => { this.#paused.delete(requestId); resolve(v); };
-      this.#paused.set(requestId, done);
-      signal.addEventListener('abort', () => done({ action: 'fail', reason: 'Aborted' }), { once: true });
-      this.#page.emit('Fetch', 'Fetch.requestPaused', { requestId, request: this.#describe(request), frameId: frame.id, resourceType: type, networkId });
+      const cancel = () => done({action:'fail', reason:'Aborted'});
+      const done = v => {
+        if (this.#paused.get(requestId)?.done !== done) return;
+        this.#paused.delete(requestId);
+        signal.removeEventListener?.('abort',cancel);
+        resolve(v);
+      };
+      this.#paused.set(requestId, {session:client.session, auth, done});
+      if (signal.aborted) { cancel(); return; }
+      signal.addEventListener('abort', cancel, {once:true});
+      const params = {requestId, request:this.#describe(request), frameId:frame.id,
+        resourceType:type === 'Fetch' ? 'XHR' : type, ...details};
+      this.#page.browser.send({sessionId:client.session, method:auth ? 'Fetch.authRequired' : 'Fetch.requestPaused', params});
     });
   }
-  #resume(id, verdict) {
+  #resume(session, id, verdict, auth = false) {
     const p = this.#paused.get(id);
-    if (!p) throw Object.assign(new Error('Invalid InterceptionId.'), { code: -32602 });
-    p(verdict);
+    if (!p || p.session !== session || p.auth !== auth)
+      throw Object.assign(new Error('Invalid InterceptionId.'), {code:-32602});
+    p.done(verdict);
     return {};
   }
-  continueRequest(p) {
+  continueWithAuth(session, {requestId,authChallengeResponse:answer}) {
+    if (answer?.response === 'Default' || answer?.response === 'CancelAuth')
+      return this.#resume(session,requestId,{action:'pass'},true);
+    if (answer?.response !== 'ProvideCredentials' || typeof answer.username !== 'string' || typeof answer.password !== 'string')
+      throw new Error('Invalid authChallengeResponse');
+    return this.#resume(session,requestId,{action:'authorize',value:answer.username + ':' + answer.password},true);
+  }
+  continueRequest(session,p) {
     const request = {};
     if (p.url) request.url = p.url;
     if (p.method) request.method = p.method;
     if (p.postData !== undefined) request.body = Buffer.from(p.postData, 'base64');
     if (p.headers) request.headers = p.headers.filter(h => !/^(host|content-length|connection)$/i.test(h.name)).map(h => [h.name, h.value]);
-    return this.#resume(p.requestId, { action: 'continue', request });
+    return this.#resume(session,p.requestId, { action: 'continue', request });
   }
-  fulfillRequest(p) {
+  fulfillRequest(session,p) {
     const headers = (p.responseHeaders ?? []).map(h => [h.name.toLowerCase(), h.value]);
-    return this.#resume(p.requestId, { action: 'fulfill', response: { status: p.responseCode, statusText: p.responsePhrase ?? '', headers, bytes: Buffer.from(p.body ?? '', 'base64') } });
+    return this.#resume(session,p.requestId, { action: 'fulfill', response: { status: p.responseCode, statusText: p.responsePhrase ?? '', headers, bytes: Buffer.from(p.body ?? '', 'base64') } });
   }
-  failRequest(p) { return this.#resume(p.requestId, { action: 'fail', reason: p.errorReason }); }
-  disableFetch() {
-    this.patterns = null;
-    for (const done of [...this.#paused.values()]) done({ action: 'continue', request: {} });
+  failRequest(session,p) { return this.#resume(session,p.requestId, { action: 'fail', reason: p.errorReason }); }
+  disableFetch(session) {
+    if (!this.#intercepts.delete(session)) return;
+    for (const p of [...this.#paused.values()]) if (p.session === session)
+      p.done({action:'continue', request:{}});
   }
 }

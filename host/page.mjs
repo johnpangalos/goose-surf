@@ -795,7 +795,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.network.disableFetch(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -922,7 +922,7 @@ export class Page {
       if (domain === 'Debugger') { this.#stopDebugger(sessionId); await this.#setDepth(sessionId, 0); }
       if (domain === 'Log') await this.#watchViolations(sessionId);
       if (domain === 'Runtime') { this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); }
-      if (domain === 'Fetch') this.network.disableFetch();
+      if (domain === 'Fetch') this.network.disableFetch(sessionId);
       return {};
     }
     switch (method) {
@@ -1218,10 +1218,11 @@ export class Page {
       case 'Network.setCookies': return this.browser.setCookies(this.context, p.cookies);
       case 'Network.deleteCookies': this.context.cookies.remove(p); this.browser.cookiesChanged(this.context); return {};
       case 'Network.clearBrowserCookies': this.context.cookies.clear(); this.browser.cookiesChanged(this.context); return {};
-      case 'Fetch.enable': this.network.patterns = p.patterns ?? [{ urlPattern: '*' }]; domains.add('Fetch'); return {};
-      case 'Fetch.continueRequest': return this.network.continueRequest(p);
-      case 'Fetch.fulfillRequest': return this.network.fulfillRequest(p);
-      case 'Fetch.failRequest': return this.network.failRequest(p);
+      case 'Fetch.enable': this.network.enableFetch(sessionId,p); domains.add('Fetch'); return {};
+      case 'Fetch.continueWithAuth': return this.network.continueWithAuth(sessionId,p);
+      case 'Fetch.continueRequest': return this.network.continueRequest(sessionId,p);
+      case 'Fetch.fulfillRequest': return this.network.fulfillRequest(sessionId,p);
+      case 'Fetch.failRequest': return this.network.failRequest(sessionId,p);
       case 'DOM.setFileInputFiles': {
         const data = [];
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
