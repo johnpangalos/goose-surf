@@ -12,40 +12,6 @@ const adds = (o, methods) => {
 const named = (o, name) => Object.defineProperty(o, Symbol.toStringTag, { value: name, configurable: true });
 const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError(`${what || String(f)} is not a function`); return f; };
 
-// -- sets
-(() => {
-  const size = Object.getOwnPropertyDescriptor(Set.prototype, 'size').get;
-  const { has, add, delete: drop } = Set.prototype;
-  const record = o => {
-    if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('The "other" argument must be of type object');
-    const n = Number(o.size);
-    if (n !== n) throw new TypeError("The 'size' property must be a number");
-    const int = Math.trunc(n);
-    if (int < 0) throw new RangeError(`'${int}' is an invalid size`);
-    const test = callable(o.has, "The 'has' property"), keys = callable(o.keys, "The 'keys' property");
-    return { size: int, has: v => !!test.call(o, v), keys() { const it = keys.call(o); if (it === null || typeof it !== 'object') throw new TypeError('The keys method must return an object'); const next = it.next; return { next: () => { const r = next.call(it); if (r === null || typeof r !== 'object') throw new TypeError('Iterator result is not an object'); return r; }, stop() { const f = it.return; if (f !== undefined && f !== null) f.call(it); } }; } };
-  };
-  const { RangeError } = G;
-  const each = (r, f) => { const it = r.keys(); for (let s = it.next(); !s.done; s = it.next()) if (f(s.value) === false) { it.stop(); return false; } return true; };
-  adds(Set.prototype, {
-    union(other) { size.call(this); const r = record(other), out = new Set(this); each(r, v => { out.add(v); }); return out; },
-    intersection(other) {
-      const n = size.call(this), r = record(other), out = new Set();
-      if (n <= r.size) { for (const v of [...this]) if (r.has(v)) out.add(v); } else each(r, v => { if (has.call(this, v)) out.add(v); });
-      return out;
-    },
-    difference(other) {
-      const n = size.call(this), r = record(other), out = new Set(this);
-      if (n <= r.size) { for (const v of [...this]) if (r.has(v)) out.delete(v); } else each(r, v => { out.delete(v); });
-      return out;
-    },
-    symmetricDifference(other) { size.call(this); const r = record(other), out = new Set(this); each(r, v => { if (has.call(this, v)) drop.call(out, v); else add.call(out, v); }); return out; },
-    isSubsetOf(other) { const n = size.call(this), r = record(other); if (n > r.size) return false; for (const v of [...this]) if (!r.has(v)) return false; return true; },
-    isSupersetOf(other) { const n = size.call(this), r = record(other); return n < r.size ? false : each(r, v => has.call(this, v)); },
-    isDisjointFrom(other) { const n = size.call(this), r = record(other); if (n <= r.size) { for (const v of [...this]) if (r.has(v)) return false; return true; } return each(r, v => !has.call(this, v)); },
-  });
-})();
-
 // -- iterators
 (() => {
   const proto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));

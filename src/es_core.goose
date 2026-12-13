@@ -114,6 +114,7 @@ const OC_WEAKMAP: i64 = 19;
 const OC_WEAKSET: i64 = 20;
 const OC_PROXY: i64 = 21;
 const OC_WEAKREF: i64 = 23; // pv holds a weak target, cleared before slot reuse
+const OC_FINALIZATION: i64 = 24; // pv = callback, elements = triples of target, holdings and token
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
@@ -683,6 +684,7 @@ root struct Es {
     gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
     gc_weak: bool = false, gc_weak_tabs: i64[>..] = [], gc_weak_lists: i64[>..] = [],
+    gc_registries: i64[>..] = [],
     gc_weak_heads: dictionary<i64, i64> = dictionary<i64, i64> {},
     gc_weak_edges: WeakEdge[>..] = [],
     gc_owned: RealmRoot[>..] = [],

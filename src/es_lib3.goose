@@ -90,6 +90,8 @@ fn map_clear(es: Es&, tab: i64) {
 fn init_collections(es: Es&) {
     let cm = def_ctor(es, "Map", 800, 0, P_MAP);
     def_fn(es, P_MAP, "get", 801, 1);
+    def_fn(es, P_MAP, "getOrInsert", 811, 2);
+    def_fn(es, P_MAP, "getOrInsertComputed", 812, 2);
     def_fn(es, P_MAP, "set", 802, 2);
     def_fn(es, P_MAP, "has", 803, 1);
     def_fn(es, P_MAP, "delete", 804, 1);
@@ -117,10 +119,20 @@ fn init_collections(es: Es&) {
     put_prop(es, P_SET, key_sym(SYM_ITERATOR), v_obj(sv), PF_HIDDEN);
     def_fn(es, P_SET, "entries", 828, 0);
     put_prop(es, P_SET, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "Set")), PF_CONF);
-    let _cs = cs;
+    def_fn(es, P_SET, "union", 829, 1);
+    def_fn(es, P_SET, "intersection", 830, 1);
+    def_fn(es, P_SET, "difference", 831, 1);
+    def_fn(es, P_SET, "symmetricDifference", 832, 1);
+    def_fn(es, P_SET, "isSubsetOf", 833, 1);
+    def_fn(es, P_SET, "isSupersetOf", 834, 1);
+    def_fn(es, P_SET, "isDisjointFrom", 835, 1);
+    let species = make_native(es, 870, "get [Symbol.species]", 0);
+    put_accessor(es, cs, key_sym(SYM_SPECIES), species, -1, PF_CONF);
 
     def_ctor(es, "WeakMap", 840, 0, P_WEAKMAP);
     def_fn(es, P_WEAKMAP, "get", 841, 1);
+    def_fn(es, P_WEAKMAP, "getOrInsert", 845, 2);
+    def_fn(es, P_WEAKMAP, "getOrInsertComputed", 846, 2);
     def_fn(es, P_WEAKMAP, "set", 842, 2);
     def_fn(es, P_WEAKMAP, "has", 843, 1);
     def_fn(es, P_WEAKMAP, "delete", 844, 1);
@@ -140,7 +152,8 @@ fn init_collections(es: Es&) {
     P_FINALIZATION = pfr;
     def_ctor(es, "FinalizationRegistry", 863, 1, pfr);
     def_fn(es, pfr, "register", 864, 2);
-    def_fn(es, pfr, "unregister", 864, 1);
+    def_fn(es, pfr, "unregister", 865, 1);
+    put_prop(es, pfr, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "FinalizationRegistry")), PF_CONF);
 }
 
 recursive fn this_coll(es: Es&, this: Val, cls: i64, name: const u8[:]) -> i64, bool {
@@ -155,6 +168,148 @@ recursive fn this_coll(es: Es&, this: Val, cls: i64, name: const u8[:]) -> i64, 
 
 fn weak_target(es: const Es&, x: Val) -> bool {
     return x.k == VK_OBJ || x.k == VK_SYM && !es.syms[x.r].registered;
+}
+// Only holdings are strong. A cleared target is represented by undefined,
+// which cannot be registered. Callers never observe the order of cells.
+fn registry_remove(es: Es&, id: i64, pos: i64) {
+    let o = es.objs[id];
+    let last = (o.el_len as i64) - 3;
+    if pos != last {
+        for j in 3 { es.els[o.el_start + pos + j] = es.els[o.el_start + last + j]; }
+    }
+    es.objs[id].el_len = last as u32;
+}
+fn registry_schedule(es: Es&, id: i64) {
+    let o = es.objs[id];
+    if o.b == 1 || o.owner_realm < 0 || o.owner_realm >= es.realms.len || es.realms[o.owner_realm].gone { return; }
+    es.objs[id].b = 1;
+    es.page_tasks.push(PageTask { callback: id as i32, realm: o.owner_realm });
+}
+// Remove each cell before the callback. A callback can register, unregister,
+// throw or allocate enough to move the element arena.
+recursive fn registry_cleanup(es: Es&, id: i64) -> bool {
+    es.objs[id].b = 0;
+    var limit: i64 = es.objs[id].el_len;
+    while limit > 0 {
+        let o = es.objs[id];
+        limit = min(limit, o.el_len as i64);
+        if limit == 0 { break; }
+        limit -= 3;
+        if es.els[o.el_start + limit] != PV_UNDEF { continue; }
+        let held = val_unpack(es.els[o.el_start + limit + 1]);
+        registry_remove(es, id, limit);
+        let result, ok = call1(es, val_unpack(o.pv), v_undef(), held);
+        if !ok {
+            if limit > 0 { registry_schedule(es, id); }
+            return false;
+        }
+    }
+    return true;
+}
+// IteratorClose on an abrupt completion keeps the original exception,
+// including when the iterator's return getter itself throws.
+recursive fn close_collection_iterator(es: Es&, it: Val) -> Val, bool {
+    let error = es.exc;
+    iter_close(es, it);
+    es.exc = error;
+    return v_undef(), false;
+}
+// Set operations observe the argument's size, has and keys in order, even
+// if comparison by size alone determines the result. The receiver and the
+// result always use their internal data, ignoring user overrides of add,
+// has, the constructor, and the iterator.
+recursive fn set_method(es: Es&, id: i64, this: Val, other: Val) -> Val, bool {
+    let own, valid = this_coll(es, this, OC_SET, "Set method");
+    if !valid { return v_undef(), false; }
+    if other.k != VK_OBJ { return v_undef(), throw_type(es, "Expected a set-like object"); }
+    let count, got = get(es, other, atom(es, "size"));
+    if !got { return v_undef(), false; }
+    let number, numeric = to_number(es, count);
+    if !numeric { return v_undef(), false; }
+    if number != number { return v_undef(), throw_type(es, "Invalid set size"); }
+    let size = to_integer_f(number);
+    if size < 0.0 { return v_undef(), throw_range(es, "Negative set size"); }
+    let has, ok = get(es, other, atom(es, "has"));
+    if !ok { return v_undef(), false; }
+    if !is_callable(es, has) { return v_undef(), throw_type(es, "has is not callable"); }
+    let keys, got_keys = get(es, other, atom(es, "keys"));
+    if !got_keys { return v_undef(), false; }
+    if !is_callable(es, keys) { return v_undef(), throw_type(es, "keys is not callable"); }
+    let n = es.maptabs[own].size as f64;
+    let union = id == 829;
+    let intersection = id == 830;
+    let difference = id == 831;
+    let symmetric = id == 832;
+    let subset = id == 833;
+    let superset = id == 834;
+    let disjoint = id == 835;
+    if subset && n > size || superset && n < size { return v_bool(false), true; }
+    var out: i64 = -1;
+    var table: i64 = -1;
+    if id <= 832 {
+        out = obj_new(es, js_intrinsic(es, P_SET), OC_SET);
+        table = map_new_tab(es);
+        es.objs[out].a = table;
+        if !intersection {
+            var e = es.maptabs[own].first;
+            while e >= 0 {
+                let item = es.mapents[e];
+                if item.live {
+                    let k = val_unpack(item.key);
+                    map_put(es, table, k, k);
+                }
+                e = item.next;
+            }
+        }
+    }
+    if subset || (intersection || difference || disjoint) && n <= size {
+        // Difference visits a snapshot. The other operations visit the
+        // live receiver and must observe keys appended by other.has().
+        let source = if difference { table } else { own };
+        var e = es.maptabs[source].first;
+        while e >= 0 {
+            let item = es.mapents[e];
+            if item.live {
+                let k = val_unpack(item.key);
+                let found, called = call1(es, has, other, k);
+                if !called { return v_undef(), false; }
+                if truthy(es, found) {
+                    if disjoint { return v_bool(false), true; }
+                    if intersection { map_put(es, table, k, k); }
+                    if difference { map_erase(es, table, e); }
+                } else if subset { return v_bool(false), true; }
+            }
+            e = es.mapents[e].next;
+        }
+    } else {
+        let it, next, started = iterator_from_method(es, other, keys);
+        if !started { return v_undef(), false; }
+        loop {
+            let k, done, stepped = iter_step(es, it, next);
+            if !stepped { return v_undef(), false; }
+            if done { break; }
+            if union { map_put(es, table, k, k); continue; }
+            if difference { map_remove(es, table, k); continue; }
+            let present = map_find(es, own, k) >= 0;
+            if superset && !present || disjoint && present {
+                let stop, got_stop = get(es, it, A_RETURN);
+                if !got_stop { return v_undef(), false; }
+                if !is_nullish(stop) {
+                    let r, stopped = call0(es, stop, it);
+                    if !stopped { return v_undef(), false; }
+                    if r.k != VK_OBJ { return v_undef(), throw_type(es, "Iterator return result is not an object"); }
+                }
+                return v_bool(false), true;
+            }
+            if intersection && present { map_put(es, table, k, k); }
+            if symmetric {
+                if present { map_remove(es, table, k); }
+                else { map_put(es, table, k, k); }
+            }
+        }
+    }
+    if out >= 0 { return v_obj(out), true; }
+    return v_bool(true), true;
 }
 recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
@@ -179,7 +334,9 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         if id == 820 || id == 850 { adder_name = atom(es, "add"); }
         let adder, ok0 = get(es, v_obj(o), adder_name);
         if !ok0 { return v_undef(), false; }
-        let pristine = adder.k == VK_OBJ && es.objs[adder.r].cls == OC_NATIVE && (es.objs[adder.r].a == 802 || es.objs[adder.r].a == 821 || es.objs[adder.r].a == 842 || es.objs[adder.r].a == 851);
+        if !is_callable(es, adder) { return v_undef(), throw_type(es, "Collection adder is not callable"); }
+        let adder_id = if id == 800 || id == 840 { id + 2 } else { id + 1 };
+        let pristine = es.objs[adder.r].cls == OC_NATIVE && es.objs[adder.r].a == adder_id;
         let it, nx, ok2 = get_iterator(es, a0);
         if !ok2 { return v_undef(), false; }
         loop {
@@ -192,20 +349,20 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                     map_put(es, tab, e, e);
                 } else {
                     let r, ok4 = call1(es, adder, v_obj(o), e);
-                    if !ok4 { iter_close(es, it); return v_undef(), false; }
+                    if !ok4 { return close_collection_iterator(es, it); }
                 }
             } else {
                 if e.k != VK_OBJ { iter_close(es, it); throw_type(es, "Iterator value is not an entry object"); return v_undef(), false; }
                 let k, ok5 = get_index(es, e, 0.0);
-                if !ok5 { return v_undef(), false; }
+                if !ok5 { return close_collection_iterator(es, it); }
                 let v, ok6 = get_index(es, e, 1.0);
-                if !ok6 { return v_undef(), false; }
+                if !ok6 { return close_collection_iterator(es, it); }
                 if pristine {
                     if id == 840 && !weak_target(es, k) { iter_close(es, it); throw_type(es, "Invalid value used as weak map key"); return v_undef(), false; }
                     map_put(es, tab, k, v);
                 } else {
                     let r, ok7 = call2(es, adder, v_obj(o), k, v);
-                    if !ok7 { iter_close(es, it); return v_undef(), false; }
+                    if !ok7 { return close_collection_iterator(es, it); }
                 }
             }
         }
@@ -223,6 +380,29 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         823 => { let t, ok = this_coll(es, this, OC_SET, "Set.prototype.delete"); if !ok { return v_undef(), false; } return v_bool(map_remove(es, t, a0)), true; },
         824 => { let t, ok = this_coll(es, this, OC_SET, "Set.prototype.clear"); if !ok { return v_undef(), false; } map_clear(es, t); return v_undef(), true; },
         825 => { let t, ok = this_coll(es, this, OC_SET, "get Set.prototype.size"); if !ok { return v_undef(), false; } return v_int(es.maptabs[t].size), true; },
+        811, 812, 845, 846 => {
+            let weak = id >= 845;
+            let cls = if weak { OC_WEAKMAP } else { OC_MAP };
+            let t, ok = this_coll(es, this, cls, "getOrInsert");
+            if !ok { return v_undef(), false; }
+            let computed = id == 812 || id == 846;
+            if computed && !is_callable(es, a1) { return v_undef(), throw_type(es, "Callback is not a function"); }
+            if weak && !weak_target(es, a0) { return v_undef(), throw_type(es, "Invalid value used as weak map key"); }
+            let e = map_find(es, t, a0);
+            if e >= 0 { return val_unpack(es.mapents[e].v), true; }
+            var key = a0;
+            if key.k == VK_NUM && key.n == 0.0 { key = v_num(0.0); }
+            var result = a1;
+            if computed {
+                let v, called = call1(es, a1, v_undef(), key);
+                if !called { return v_undef(), false; }
+                result = v;
+            }
+            // The callback can insert or delete this key before returning.
+            map_put(es, t, key, result);
+            return result, true;
+        },
+        829, 830, 831, 832, 833, 834, 835 => { return set_method(es, id, this, a0); },
         807, 826 => {
             var cls = OC_MAP;
             if id == 826 { cls = OC_SET; }
@@ -277,6 +457,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         852 => { let t, ok = this_coll(es, this, OC_WEAKSET, "WeakSet.prototype.has"); if !ok { return v_undef(), false; } return v_bool(map_find(es, t, a0) >= 0), true; },
         853 => { let t, ok = this_coll(es, this, OC_WEAKSET, "WeakSet.prototype.delete"); if !ok { return v_undef(), false; } return v_bool(map_remove(es, t, a0)), true; },
         860 => {
+            if !is_callable(es, a1) { return v_undef(), throw_type(es, "Callback is not a function"); }
             let m = obj_new(es, js_intrinsic(es, P_MAP), OC_MAP);
             let t = map_new_tab(es);
             es.objs[m].a = t;
@@ -288,7 +469,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 if !ok2 { return v_undef(), false; }
                 if done { break; }
                 let k, ok3 = call2(es, a1, v_undef(), e, v_int(i));
-                if !ok3 { return v_undef(), false; }
+                if !ok3 { return close_collection_iterator(es, it); }
                 var ent = map_find(es, t, k);
                 if ent < 0 { map_put(es, t, k, v_obj(array_new(es))); ent = map_find(es, t, k); }
                 el_push(es, pv_r(es.mapents[ent].v), e);
@@ -308,8 +489,37 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if this.k != VK_OBJ || es.objs[this.r].cls != OC_WEAKREF { return v_undef(), throw_type(es, "Invalid WeakRef receiver"); }
             return val_unpack(es.objs[this.r].pv), true;
         },
-        863 => { let o, ok = ordinary_create_from(es, nt, P_FINALIZATION, OC_PLAIN); return v_obj(o), ok; },
-        864 => { return v_undef(), true; },
+        863 => {
+            if !construct { return v_undef(), throw_type(es, "Constructor FinalizationRegistry requires 'new'"); }
+            if !is_callable(es, a0) { return v_undef(), throw_type(es, "Cleanup callback is not a function"); }
+            let o, ok = ordinary_create_from(es, nt, P_FINALIZATION, OC_FINALIZATION);
+            if !ok { return v_undef(), false; }
+            es.objs[o].owner_realm = builtin_world(es) as i32;
+            es.objs[o].pv = val_pack(a0);
+            return v_obj(o), true;
+        },
+        864, 865 => {
+            if this.k != VK_OBJ || es.objs[this.r].cls != OC_FINALIZATION { return v_undef(), throw_type(es, "Invalid registry receiver"); }
+            if !weak_target(es, a0) { return v_undef(), throw_type(es, "Invalid registry target or token"); }
+            let idr = this.r;
+            if id == 864 {
+                let token = arg(es, ab, argc, 2);
+                if same_value(es, a0, a1) { return v_undef(), throw_type(es, "Registry target and holdings must differ"); }
+                if token.k != VK_UNDEF && !weak_target(es, token) { return v_undef(), throw_type(es, "Invalid unregister token"); }
+                el_push(es, idr, a0);
+                el_push(es, idr, a1);
+                el_push(es, idr, token);
+                return v_undef(), true;
+            }
+            let o = es.objs[idr];
+            let key = val_pack(a0);
+            var pos: i64 = o.el_len;
+            while pos > 0 {
+                pos -= 3;
+                if es.els[o.el_start + pos + 2] == key { registry_remove(es, idr, pos); }
+            }
+            return v_bool(o.el_len != es.objs[idr].el_len), true;
+        },
         _ => { return v_undef(), true; },
     }
 }

@@ -5247,6 +5247,45 @@ T.frameListenerLifetime = async ({page}) => {
     return [offline, ping(after), ping(loose), seen];
   }), [[true,false,false,true],true,true,[0,3,5,2]]);
 };
+T.collectionCallbacks = async ({page}) => {
+  const cdp = await page.context().newCDPSession(page);
+  await page.setContent('<!doctype html><main></main>');
+  assert.deepEqual(await page.evaluate(() => {
+    const key = {}, values = new WeakMap(), numbers = new Map();
+    const a = values.getOrInsertComputed(key, k => {
+      values.set(k, 'other');
+      return 42;
+    });
+    const b = values.getOrInsert(key, 0);
+    const c = numbers.getOrInsertComputed(-0, k => 1 / k > 0);
+    let returned = 0;
+    const broken = {
+      [Symbol.iterator]() { return this; },
+      next() { return {value: {get 0() { throw 'key'; }}}; },
+      return() { returned++; throw 'closed'; }
+    };
+    let error;
+    try { new WeakMap(broken); } catch (e) { error = e; }
+    window.cleaned = [];
+    window.keep = {};
+    window.fr = new FinalizationRegistry(data => cleaned.push(data.n));
+    const token = {};
+    fr.register({}, {n: 1}, token);
+    fr.register({}, {n: 2}, token);
+    fr.register({}, {n: 3});
+    fr.register(keep, {n: 4});
+    fr.register({}, {n: 5}, {});
+    return [a, b, values.get(key), c, returned, error, fr.unregister(token), fr.unregister(token)];
+  }), [42, 42, 42, true, 1, 'key', true, false]);
+  await cdp.send('HeapProfiler.collectGarbage');
+  await page.waitForFunction(() => cleaned.length >= 2);
+  assert.deepEqual(await page.evaluate(() => { delete window.keep; return cleaned.sort(); }), [3, 5]);
+  await cdp.send('HeapProfiler.collectGarbage');
+  await page.waitForFunction(() => cleaned.length >= 3);
+  assert.deepEqual(await page.evaluate(() => cleaned.sort()), [3, 4, 5]);
+  await cdp.detach();
+};
+
 T.weakCollections = async ({page}) => {
   await page.setContent('<!doctype html><main><i>abc</i><b></b></main>');
   const cdp = await page.context().newCDPSession(page);

@@ -40,8 +40,12 @@ recursive fn dispatch_tasks(es: Es&) {
         es.realm = m.realm;
         let limit = es.realms[m.realm].task_limit;
         let start = if limit >= 0.0 { page_ticks(es) } else { -1 };
-        let v, ok = call0(es, v_obj(m.callback), v_undef());
-        if !ok { let e = es.exc; host_report(es, e); }
+        if es.objs[m.callback].cls == OC_FINALIZATION {
+            if !registry_cleanup(es, m.callback) { let e = es.exc; host_report(es, e); }
+        } else {
+            let v, ok = call0(es, v_obj(m.callback), v_undef());
+            if !ok { let e = es.exc; host_report(es, e); }
+        }
         run_microtasks(es);
         if start >= 0 { violation(es, "longTask", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
     }
@@ -71,6 +75,10 @@ recursive fn settle(es: Es&) {
         es.realm = r;
         hook0(es, "settled");
     }
+}
+// Collection may have queued FinalizationRegistry cleanup even when no
+// timers or other work remained at the end of the last task.
+fn report_idle(es: Es&) {
     clock_tick(es);
     var due: i64 = if es.page_tasks.len > 0 { 0 } else { -1 };
     for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
@@ -444,6 +452,7 @@ fn main() {
         }
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);
+        if batch == 0 { report_idle(es); }
         if es.gl_release.len > 0 { graphics_release(es); }
         if !next_line(es, line) { return; }
     }

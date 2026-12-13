@@ -496,7 +496,7 @@ fn gc_roots(es: Es&) {
         // properties can otherwise keep every removed document alive.
         if i >= es.gc_floor && (cls == OC_ERROR || cls == OC_DATE || cls == OC_STRING ||
             cls == OC_BOOLEAN || cls == OC_NUMBER || cls == OC_SYMBOL) { continue; }
-        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR || cls == OC_WEAKREF ||
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR || cls == OC_WEAKREF || cls == OC_FINALIZATION ||
             cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && (es.objs[i].a == 718 || child_builtin(es.objs[i])))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -625,6 +625,26 @@ fn gc_end_weak(es: Es&) {
         }
         es.objs[id].el_len = len as u32;
     }
+    // Queue cleanup as a page task. Running script from the marker
+    // could expose dead slots or mutate this registry during the sweep.
+    for id in es.gc_registries {
+        let o = es.objs[id];
+        var i: i64 = 0;
+        var pending = false;
+        while i < o.el_len {
+            let at = (o.el_start as i64) + i;
+            let target = es.els[at];
+            let token = es.els[at + 2];
+            if pv_k(token) == VK_OBJ && !es.gc_live[pv_r(token)] { es.els[at + 2] = PV_UNDEF; }
+            if pv_k(target) == VK_OBJ && !es.gc_live[pv_r(target)] {
+                es.els[at] = PV_UNDEF;
+                pending = true;
+            }
+            i += 3;
+        }
+        if pending { registry_schedule(es, id); }
+    }
+    es.gc_registries.clear();
     es.gc_weak_lists.clear();
     es.gc_weak = false;
     es.gc_weak_tabs.clear();
@@ -949,7 +969,14 @@ fn gc_drain(es: Es&) {
             if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);
         }
-        if es.gc_weak && o.cls == OC_ARRAY && o.c == WEAK_RECORDS {
+        if es.gc_weak && o.cls == OC_FINALIZATION {
+            es.gc_registries.push(id);
+            var i: i64 = 1;
+            while i < o.el_len {
+                gc_pv(es, es.els[o.el_start + i]);
+                i += 3;
+            }
+        } else if es.gc_weak && o.cls == OC_ARRAY && o.c == WEAK_RECORDS {
             es.gc_weak_lists.push(id);
         } else {
             for i in min(o.el_len as i64, o.el_cap as i64) { gc_pv(es, es.els[o.el_start + i]); }
