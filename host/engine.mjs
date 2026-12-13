@@ -172,8 +172,9 @@ export class Engine {
       return;
     }
     if (m.realm !== undefined) { this.#about = m.realm; return; }
-    if (m.committed) {
-      // calls still waiting on the old document never finish
+    if (m.committed !== undefined) {
+      // Even a detached frame consumes its own queue entry. Otherwise the
+      // next navigation would cancel calls in the wrong document.
       const { last, slot } = this.#commits.shift() ?? { last: 0, slot: 0 };
       this.#drop((p, id) => id <= last && (!slot || (p.r === slot)), 'Inspected target navigated or closed');
       return;

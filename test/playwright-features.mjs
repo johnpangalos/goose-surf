@@ -1542,6 +1542,33 @@ T.documentOpen = async ({page}) => {
     return [events, !!window.clicked, b.onclick === null, d.body.textContent];
   }), [['replace'], false, true, 'new']);
 };
+T.frameDisposal = async ({ page, context }) => {
+  await page.goto(base + '/');
+  const session = await context.newCDPSession(page);
+  try {
+    await page.evaluate(() => {
+      for (let i=0; i<8; i++) {
+        const f = document.body.appendChild(document.createElement('iframe'));
+        f.contentDocument.body.textContent = String(i);
+        f.remove();
+      }
+    });
+    const pending = session.send('Runtime.evaluate', {
+      expression: 'new Promise(() => {})', awaitPromise: true,
+    }).then(() => 'resolved', error => error.message);
+    // A round trip ensures the unresolved call belongs to the old page.
+    await session.send('Runtime.evaluate', {expression:'1'});
+    await page.goto(base + '/two');
+    let timer;
+    try {
+      const result = await Promise.race([pending, new Promise(resolve => {
+        timer = setTimeout(() => resolve('still pending'), 2000);
+      })]);
+      assert.match(result, /navigated|context.*destroyed|cannot find context/i);
+    } finally { clearTimeout(timer); }
+    assert.equal(page.frames().length, 1);
+  } finally { await session.detach(); }
+};
 T.navigationDuringFrameCreation = async ({ page, context }) => {
   await page.goto(base + '/');
   const session = await context.newCDPSession(page);

@@ -103,7 +103,7 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
 recursive fn enter(es: Es&, msg: Val) {
     let slot = param_num(es, msg, "place", 0.0) as! i64;
     let was = slot_realm(es, slot);
-    if was <= 0 { return; }
+    if was <= 0 { out(es, "{\"committed\":false}\n"); return; }
     let keep = param_true(es, msg, "keep") && !es.realms[was].gone;
     if !keep {
         if !es.realms[was].gone { hook0(es, "leave"); }
@@ -185,10 +185,14 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     // the document it is for
     let slot = param_num(es, msg, "place", 0.0) as! i64;
     let realm = slot_realm(es, slot);
-    if realm < 0 { return; }
+    if realm < 0 || es.realms[realm].retired {
+        // A script can remove the frame before its host has sent the
+        // initial document. Account for that command in the commit queue.
+        if str_eq_ascii(es, t, "enter") { out(es, "{\"committed\":false}\n"); }
+        return;
+    }
     es.realm = realm;
     es.world = es.realm * 2;
-    if es.realms[es.realm].retired { return; }
     if !es.realms[es.realm].gone {
         show_realm(es, es.realm);
         hook0(es, "wake");
