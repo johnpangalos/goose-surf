@@ -57,6 +57,8 @@ export class Page {
   #debuggers = new Set();
   #sources = new Map();
   #sourceUnits = 0;
+  #violationClients = new Map();
+  violationLimits;
   #diagnostics = [];
   #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
@@ -141,6 +143,42 @@ export class Page {
     this.#diagnosticUnits += units;
     while (this.#diagnostics.length > 200 || this.#diagnosticUnits > 131072)
       this.#diagnosticUnits -= this.#diagnostics.shift().units;
+  }
+  // Measure once at the lowest requested threshold. Filter the samples
+  // for each client when the event arrives.
+  async #watchViolations(session, config) {
+    if (config) {
+      const limits = new Map();
+      for (const setting of config) {
+        if (typeof setting?.name !== 'string' || !Number.isFinite(setting.threshold))
+          throw new Error('Each violation requires a name and a numeric threshold');
+        if (setting.threshold >= 0) limits.set(setting.name, setting.threshold);
+        else limits.delete(setting.name);
+      }
+      this.#violationClients.set(session, limits);
+    } else if (!this.#violationClients.delete(session)) return;
+    if (this.#closed) return;
+    const min = {};
+    for (const name of ['longTask', 'longLayout', 'handler', 'recurringHandler']) {
+      for (const client of this.#violationClients.values()) {
+        const threshold = client.get(name);
+        if (threshold !== undefined && (min[name] === undefined || threshold < min[name])) min[name] = threshold;
+      }
+    }
+    this.violationLimits = this.#violationClients.size ? min : undefined;
+    await Promise.all([...this.main.tree()].filter(f => f.base && f.engine)
+      .map(f => f.hook('watchViolations', min).catch(() => {})));
+  }
+  violation({name, label, duration}) {
+    if (!this.#violationClients.size) return;
+    const time = Math.round(duration) + 'ms';
+    const text = name === 'longLayout' ? 'Forced reflow while executing JavaScript took ' + time :
+      name === 'longTask' ? 'Long task took ' + time : "'" + label + "' handler took " + time;
+    const entry = {source:'violation',level:'verbose',timestamp:Date.now(),text,lineNumber:0};
+    for (const [session, client] of this.#violationClients) {
+      if (client.get(name) <= duration && this.sessions.get(session)?.has('Log'))
+        this.#sendEvent(session, 'Log.entryAdded', {entry});
+    }
   }
   #forgetDiagnostics(remove) {
     this.#diagnostics = this.#diagnostics.filter(event => {
@@ -644,7 +682,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -763,11 +801,20 @@ export class Page {
       if (domain === 'Overlay') this.#highlights.delete(sessionId);
       if (domain === 'CSS') this.#stopStyles(sessionId);
       if (domain === 'Debugger') this.#stopDebugger(sessionId);
+      if (domain === 'Log') await this.#watchViolations(sessionId);
       if (domain === 'Runtime') { this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); }
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
     }
     switch (method) {
+      case 'Log.startViolationsReport':
+        if (!domains?.has('Log')) throw new Error('Log is not enabled');
+        if (!Array.isArray(p.config)) throw new Error('config must be an array');
+        await this.#watchViolations(sessionId, p.config);
+        return {};
+      case 'Log.stopViolationsReport':
+        await this.#watchViolations(sessionId);
+        return {};
       case 'Log.clear':
       case 'Runtime.discardConsoleEntries':
         this.#forgetDiagnostics(e => e.domain === domain);
@@ -1231,7 +1278,7 @@ export class Page {
 // Methods accepted without effect.
 const STUBS = new Set([
   'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
-  'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport',
+  'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors',
   'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',

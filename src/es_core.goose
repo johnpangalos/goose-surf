@@ -371,6 +371,9 @@ struct SeedEntry { key: Val, v: Val }
 struct Realm {
     embedded: bool = false,
     trace_nodes: i32 = 0,
+    task_limit: f64 = -1.0,
+    layout_limit: f64 = -1.0,
+    timer_limit: f64 = -1.0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
     retired: bool = false, // removed or replaced, kept by live references only

@@ -9,6 +9,11 @@ const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number
 // The VM shares intrinsic prototypes between same-origin realms.
 if (!$.embedder()) for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
 const K = {}; // hooks called by the host, and shared internals
+let listenerLimit = -1;
+K.watchViolations = config => {
+  listenerLimit = config.handler ?? -1;
+  $.violationLimits(config);
+};
 $.hooks(K);
 K.sandbox = null; // what the sandbox the document is in allows
 K.disableScripts = value => { K.scriptsDisabled = value; };
@@ -306,6 +311,8 @@ const runListeners = (ev, t, capture, type, inShadow) => {
     const before = K.currentEvent;
     if (!inShadow) K.currentEvent = ev;
     if (l.passive) e.passive = true;
+    const timed = listenerLimit >= 0;
+    const begin = timed ? K.now() : 0;
     if (l.handler) { const fn = handlerOf(t, type); if (typeof fn === 'function') callHandler(t, ev, fn); }
     else {
       try {
@@ -316,6 +323,10 @@ const runListeners = (ev, t, capture, type, inShadow) => {
           f.call(l.cb, ev);
         }
       } catch (x) { report(x); }
+    }
+    if (timed) {
+      const duration = K.now() - begin;
+      if (duration >= listenerLimit) $.post('violation', JSON.stringify({name:'handler',label:type,duration}));
     }
     // Finish a standalone listener's queued jobs while its event is
     // still current. Nested dispatch defers jobs to the calling script.

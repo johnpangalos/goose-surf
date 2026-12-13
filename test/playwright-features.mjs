@@ -3049,6 +3049,65 @@ T.inspectFonts = async ({page,context}) => {
   } finally { await c.detach(); }
 };
 
+T.violationReports = async ({page,context}) => {
+  const first = await context.newCDPSession(page);
+  const other = await context.newCDPSession(page);
+  const entries = session => {
+    const seen = [];
+    session.on('Log.entryAdded', ({entry}) => {
+      if (entry.source === 'violation' && /'(?:probe|setTimeout|setInterval)' handler/.test(entry.text)) seen.push(entry);
+    });
+    return seen;
+  };
+  const received = entries(first), quiet = entries(other);
+  const watch = (session, threshold) => session.send('Log.startViolationsReport', {
+    config: ['handler', 'recurringHandler'].map(name => ({name,threshold}))
+  });
+  const exercise = async () => {
+    await page.evaluate(async () => {
+      function slow() {
+        const until = performance.now() + 38;
+        while (performance.now() < until) {}
+      }
+      addEventListener('probe', slow, {once:true});
+      dispatchEvent(new Event('probe'));
+      await new Promise(resolve => setTimeout(() => { slow(); resolve(); }, 0));
+      await new Promise(resolve => {
+        const id = setInterval(() => { clearInterval(id); slow(); resolve(); }, 1);
+      });
+    });
+    await first.send('Runtime.evaluate', {expression:'0'});
+  };
+  try {
+    await assert.rejects(watch(first, 15), /Log is not enabled/);
+    await first.send('Log.enable');
+    await other.send('Log.enable');
+    await watch(first, 15);
+    await watch(other, 60000);
+    await exercise();
+    assert(received.some(e => e.text.startsWith("'probe' handler")), JSON.stringify(received));
+    assert.equal(quiet.length, 0);
+    received.length = 0;
+    await page.goto(base+'/');
+    await exercise();
+    for (const method of ['probe', 'setTimeout', 'setInterval']) {
+      const match = received.find(e => e.text.startsWith("'" + method + "' handler took "));
+      assert(match && match.level === 'verbose' && match.timestamp > 0, JSON.stringify(received));
+    }
+    assert.equal(quiet.length, 0);
+    await first.send('Log.stopViolationsReport');
+    received.length = 0;
+    await exercise();
+    assert.equal(received.length, 0);
+    assert.equal(quiet.length, 0);
+    await watch(first, 15);
+    await first.send('Log.disable');
+    await first.send('Log.enable');
+    received.length = 0;
+    await exercise();
+    assert.equal(received.length, 0);
+  } finally { await first.detach(); await other.detach(); }
+};
 T.diagnosticReplay = async ({page,context}) => {
   await page.goto(base+'/');
   const log = async label => page.evaluate(async label => {

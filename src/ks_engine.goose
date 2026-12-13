@@ -38,9 +38,12 @@ recursive fn dispatch_tasks(es: Es&) {
         es.task_head += 1;
         if m.callback < 0 { continue; }
         es.realm = m.realm;
+        let limit = es.realms[m.realm].task_limit;
+        let start = if limit >= 0.0 { page_ticks(es) } else { -1 };
         let v, ok = call0(es, v_obj(m.callback), v_undef());
         if !ok { let e = es.exc; host_report(es, e); }
         run_microtasks(es);
+        if start >= 0 { violation(es, "longTask", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
     }
     if es.task_head == es.page_tasks.len {
         es.page_tasks.resize(0);

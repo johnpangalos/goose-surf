@@ -205,7 +205,9 @@ recursive fn run_event_loop(es: Es&, budget_ms: i64) {
             let ex: i64 = extra;
             for i in es.objs[ex].el_len { push(es, el_get(es, ex, i)); n += 1; }
         }
+        let started = host_timer_start(es);
         let r, ok = call_at(es, base + 2, n);
+        if started >= 0 { host_timer_done(es, started, tm.interval >= 0); }
         if !ok { let e = es.exc; host_report(es, e); }
         es.sp = base;
     }

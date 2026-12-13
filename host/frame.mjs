@@ -199,6 +199,7 @@ export class Frame {
       case 'styleUpdate': page.styleUpdate(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;
+      case 'violation': page.violation(data); break;
       case 'tools': page.toolsChanged(this,data); break;
       case 'toolResult': page.toolResult(this,data); break;
       case 'fetch': this.#fetch(data); break;
@@ -473,6 +474,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,

@@ -169,15 +169,15 @@ const markTime = (m, what) => {
   if (!e) fail('SyntaxError', `${what}: The mark '${m}' does not exist.`);
   return e.startTime;
 };
-const PERF = $.symbol('performance');
+const PERFORMANCE = $.symbol('performance');
 const checkPerformance = self => {
-  if (!self || self[PERF] !== self) throw new TypeError('Illegal invocation');
+  if (!self || self[PERFORMANCE] !== self) throw new TypeError('Illegal invocation');
 };
 class Performance extends EventTarget {
   constructor(token = undefined) {
     super();
-    if (token !== PERF) illegal();
-    hide(this, PERF, this);
+    if (token !== PERFORMANCE) illegal();
+    hide(this, PERFORMANCE, this);
   }
   now() { checkPerformance(this); return K.now(); }
   mark(name, options = undefined) { checkPerformance(this); need(1, arguments, "'mark' on 'Performance'"); return K.entry('mark', new PerformanceMark(name, options)); }
@@ -220,4 +220,4 @@ getters(Performance.prototype, {
 const timingObject = new PerformanceTiming();
 const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
 tag(Performance, 'Performance');
-expose('performance', new Performance(PERF));
+expose('performance', new Performance(PERFORMANCE));

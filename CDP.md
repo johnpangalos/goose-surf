@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 185 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 6 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 6 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Handler** covers 187 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 5 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Missing** covers 5 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ sessions.
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
 | Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream | — | — |
-| Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
+| Log | clear, disable, enable, startViolationsReport, stopViolationsReport | — | — |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setCustomObjectFormatterEnabled | setAsyncCallStackDepth | — |
@@ -93,9 +93,19 @@ two domains keep at most 200 messages and 131,072 UTF-16 units of
 serialized event parameters. Messages over 65,536 units go to live
 subscribers only. Console calls retain argument types and object previews.
 Object handles depend on the originating execution context and their
-object group. Violation reporting is unavailable.
+object group.
 The [replay check](test/playwright-features.mjs) verifies messages before,
 during and after a subscription against Chromium.
+
+Enable `Log` before calling `Log.startViolationsReport`. Per-client
+thresholds in milliseconds select event listeners (`handler`), timeouts
+and intervals (`recurringHandler`), forced layouts (`longLayout`) and
+timers or queued tasks (`longTask`). Reports go to live subscribers.
+A subscription follows the page through navigation and ends on
+`Log.stopViolationsReport`, `Log.disable` or disconnect. Timings cover
+a subset of browser tasks. Parser blocking, blocked events and
+discouraged API warnings are unavailable. The [two-client check](test/playwright-features.mjs)
+exercises listeners and both timer types before and after navigation.
 
 ## Fonts and viewport variables
 

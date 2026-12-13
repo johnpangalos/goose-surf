@@ -178,11 +178,40 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     es.world = held;
 }
 
+// Raw monotonic ticks are tenths of a millisecond. Do not advance
+// document time to measure a callback, even when it throws.
+fn host_timer_start(es: const Es&) -> i64 {
+    let r = es.realm;
+    if es.realms[r].timer_limit < 0.0 && es.realms[r].task_limit < 0.0 { return -1; }
+    return page_ticks(es);
+}
+fn host_timer_done(es: Es&, start: i64, repeat: bool) {
+    let elapsed = ((page_ticks(es) - start) as f64) / 10.0;
+    let r = es.realm;
+    if repeat { violation(es, "recurringHandler", "setInterval", es.realms[r].timer_limit, elapsed); }
+    else { violation(es, "recurringHandler", "setTimeout", es.realms[r].timer_limit, elapsed); }
+    violation(es, "longTask", "", es.realms[r].task_limit, elapsed);
+}
+fn violation(es: Es&, name: const u8[:], label: const u8[:], limit: f64, elapsed: f64) {
+    if limit < 0.0 || elapsed < limit { return; }
+    line_open(es);
+    out(es, "{\"post\":\"violation\",\"data\":{\"name\":\""); out(es, name);
+    out(es, "\",\"label\":\""); out(es, label);
+    out(es, "\",\"duration\":"); out_num(es, elapsed); out(es, "}}\n");
+}
+
 recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     match id {
+        1606 => {
+            let r = realm_now(es);
+            es.realms[r].task_limit = param_num(es, a0, "longTask", -1.0);
+            es.realms[r].layout_limit = param_num(es, a0, "longLayout", -1.0);
+            es.realms[r].timer_limit = param_num(es, a0, "recurringHandler", -1.0);
+            return v_undef(), true;
+        },
         1490 => { page_error(es, a0); return v_undef(), true; },
         1491 => { return page_dialog(es, web_str(es, a0), web_str(es, a1), web_str(es, a2)); },
         1492 => {
@@ -266,6 +295,7 @@ fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "sameDocument", 1494);
     web_fn(es, o, "adopted", 1495);
     web_fn(es, o, "natural", 1496);
+    web_fn(es, o, "violationLimits", 1606);
     web_fn(es, o, "inspectedValue", 1601);
     web_fn(es, o, "previewRemote", 1602);
 }

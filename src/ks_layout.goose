@@ -205,6 +205,8 @@ fn layout_ensure(es: Es&, size_only: bool) {
         if es.placement_pending && !size_only { layout_place(es); }
         return;
     }
+    let limit = es.realms[es.shown].layout_limit;
+    let start = if limit >= 0.0 && es.sp > 0 { page_ticks(es) } else { -1 };
     let watching = es.realms[es.shown].damage_mark > 0;
     if es.realms[es.shown].layout_off { rough_layout(es); }
     else {
@@ -221,6 +223,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
             }
         }
     }
+    if start >= 0 { violation(es, "longLayout", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
     if watching { damage_sample(es, false); }
 }
 // Retain the box tree for a single change of block dimensions. Inherited
