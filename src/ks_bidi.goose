@@ -112,6 +112,11 @@ fn bidi_leave(es: Es&, b: i64, j: i64) {
     if ub == W_EMBED || ub == W_BIDI_OVERRIDE || ub == W_ISOLATE_OVERRIDE { bidi_ctl(es, U_PDF); }
     if bidi_isolates(ub) { bidi_edge(es, U_PDI, j); }
 }
+// A positioned inline has no advance, but its position between runs
+// is resolved like a neutral object in the surrounding text.
+fn abs_placeholder(es: const Es&, it: LItem) -> bool {
+    return it.k == IT_ABS && es.styles[es.boxes[it.box].st].was_inline;
+}
 // Items p..e are one paragraph.
 fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     es.bd_c.clear(); es.bd_t.clear(); es.bd_w.clear(); es.bd_l.clear(); es.bd_m.clear(); es.bd_i.clear();
@@ -120,7 +125,7 @@ fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     for j in p..e {
         let it = es.items[j];
         if it.k == IT_WORD || it.k == IT_SPACE { for q in it.s..it.s + it.n { let t = unit_class(es, q); bidi_add(es, es.ltext[q] as i64, t, j); } }
-        else if it.k == IT_ATOM { bidi_add(es, 0xFFFC, BT_ON, j); }
+        else if it.k == IT_ATOM || abs_placeholder(es, it) { bidi_add(es, 0xFFFC, BT_ON, j); }
         else if it.k == IT_OPEN { es.bd_open.push(it.box); bidi_enter(es, it.box, j); }
         else if it.k == IT_CLOSE {
             if es.bd_open.len > 0 { es.bd_open.resize(es.bd_open.len - 1); }
@@ -136,7 +141,7 @@ fn bidi_para(es: Es&, p: i64, e: i64, rtl: i64, plain: bool, over: i64) {
     var lv = pl;
     for j in p..e {
         let it = es.items[j];
-        if it.k != IT_WORD && it.k != IT_SPACE && it.k != IT_ATOM {
+        if it.k != IT_WORD && it.k != IT_SPACE && it.k != IT_ATOM && !abs_placeholder(es, it) {
             var q = it;
             q.lv = lv;
             if it.k == IT_BR { q.lv = pl; }
@@ -451,21 +456,24 @@ fn bidi_in(es: const Es&, it: LItem, b: i64) -> bool {
     return false;
 }
 fn bidi_blank(es: const Es&, it: LItem) -> bool { return it.k == IT_SPACE || it.k == IT_BR || it.k == IT_WORD && it.n == 1 && es.ltext[it.s] as i64 == 32; }
+fn bidi_leaf(es: const Es&, it: LItem) -> bool {
+    return it.k == IT_WORD || it.k == IT_ATOM || it.k == IT_BR || it.k == IT_SPACE && it.w > 0.0 || abs_placeholder(es, it);
+}
 // The leaves of items p..e, as they're seen, into es.bd_v.
 fn bidi_order(es: Es&, p: i64, e: i64) {
     es.bd_v.clear();
     es.bd_k.clear();
     for j in p..e {
         let it = es.items[j];
-        var leaf = it.k == IT_WORD || it.k == IT_ATOM || it.k == IT_BR || it.k == IT_SPACE && it.w > 0.0;
+        var leaf = bidi_leaf(es, it);
         if it.k == IT_OPEN {
             // one with nothing in it stands for itself
             leaf = true;
-            for k in j + 1..e { let x = es.items[k]; if x.k == IT_CLOSE && x.box == it.box { break; } if x.k == IT_WORD || x.k == IT_ATOM || x.k == IT_BR || x.k == IT_SPACE && x.w > 0.0 { leaf = false; break; } }
+            for k in j + 1..e { let x = es.items[k]; if x.k == IT_CLOSE && x.box == it.box { break; } if bidi_leaf(es, x) { leaf = false; break; } }
         }
         else if it.k == IT_CLOSE {
             leaf = true;
-            for k in p..j { let x = es.items[k]; if bidi_in(es, x, it.box) && (x.k == IT_OPEN || x.k == IT_WORD || x.k == IT_ATOM || x.k == IT_BR || x.k == IT_SPACE && x.w > 0.0) { leaf = false; break; } }
+            for k in p..j { let x = es.items[k]; if bidi_in(es, x, it.box) && (x.k == IT_OPEN || bidi_leaf(es, x)) { leaf = false; break; } }
         }
         if leaf { es.bd_v.push(j); es.bd_k.push(it.lv); }
         else if it.rev && (it.k == IT_OPEN || it.k == IT_CLOSE) { es.bd_v.push(-1); es.bd_k.push(it.lv); }

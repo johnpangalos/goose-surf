@@ -37,6 +37,15 @@ const cases = [
   ['a float after a cleared item starts in the same row',
     build('display:block;width:160px','<i></i><i></i><i></i><i></i>',
       'i{float:left;width:40px;height:18px}i:nth-child(3){clear:left}')],
+  // The two glyphs before the marker are separate text runs. Allow
+  // one layout unit of advance rounding per run.
+  ...['horizontal-tb','vertical-lr','vertical-rl'].flatMap(mode=>
+    ['ltr','rtl'].map(dir=>[
+      'static position inside a Latin run in '+mode+' '+dir,
+      build('display:block;position:relative;width:180px;height:180px;direction:'+dir+';font:20px/1 "Courier New"',
+        'A<span style="direction:'+(dir==='rtl'?'ltr':'rtl')+'">B<i style="display:inline;position:absolute;width:18px;height:18px"></i>CD</span>',
+        'body{writing-mode:'+mode+'}'), 2/64,
+    ])),
   ...['vertical-lr','vertical-rl'].flatMap(mode=>[
     ['vertical grid runs '+mode,build('writing-mode:'+mode+';width:100px;height:150px;grid:30px 40px/40px 50px;gap:4px')],
     ['vertical document columns run '+mode,build('display:block;width:60px;height:160px;column-count:2;column-fill:auto;column-gap:0',
@@ -72,8 +81,7 @@ try {
     assert(reply?.result&&!reply.result.exceptionDetails,JSON.stringify(output));
     await page.setContent(html);
     const want=await page.evaluate(expression), got=reply.result.result.value;
-    // Chrome and the engine round fractional track boundaries differently.
-    // Compare each edge to one layout unit only for the fractional case.
+    // Tolerances are per edge and only apply to the marked cases.
     const edges=([x,y,w,h])=>[x,y,x+w,y+h];
     const equal=got?.length===want.length && got.every((rect,i)=>
       rect.length===4 && edges(rect).every((v,k)=>
@@ -82,4 +90,4 @@ try {
   }
 } finally { await browser.close(); }
 assert.equal(failures.length,0,JSON.stringify(failures,null,2));
-console.log('Offline CSS Grid: '+cases.length+' geometry fixtures match Chromium (fractional edges within 1/64px)');
+console.log('Offline CSS Grid: '+cases.length+' geometry fixtures match Chromium within their stated tolerances');

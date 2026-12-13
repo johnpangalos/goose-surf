@@ -3007,6 +3007,12 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
 }
 // Put a line's item at cx.
 fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
+    if abs_placeholder(es, it) {
+        let at = bx_ext_at(es, it.box);
+        es.b_ext[at].sux = ln.x0 + cx;
+        es.b_ext[at].inline_anchor = (it.lv & 1) as i32;
+        return;
+    }
     let x0 = ln.x0;
     let y0 = ln.y0;
     if it.k == IT_WORD || it.k == IT_SPACE {

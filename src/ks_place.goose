@@ -818,7 +818,12 @@ fn static_rtl(es: const Es&, c: i64) -> bool {
     let b = ifc_root(es, c);
     if b < 0 { return false; }
     if es.boxes[b].vertical_stack { return s_kw(es, es.boxes[b].st, X_WRITING_MODE) == W_VERTICAL_RL; }
-    return es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && is_rtl(es, b);
+    return es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && inline_from_end(es, c, b);
+}
+fn inline_from_end(es: const Es&, c: i64, root: i64) -> bool {
+    let ext = es.boxes[c].ext;
+    if ext >= 0 && es.b_ext[ext].inline_anchor >= 0 { return es.b_ext[ext].inline_anchor == 1; }
+    return is_rtl(es, root);
 }
 fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     let x = es.boxes[c];
@@ -827,7 +832,12 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if x.parent < 0 { return at, 0.0, 0.0; }
     let b = x.parent;
     let p = es.boxes[b];
-    if !col && p.vertical_stack && p.kind != BX_GRID && is_rtl(es, b) { return at, 0.0, 1.0; }
+    // The line box establishes the static position. An intermediate
+    // inline may itself run in the opposite direction.
+    if !col && p.kind != BX_GRID {
+        let root = ifc_root(es, c);
+        if root >= 0 && es.boxes[root].vertical_stack && inline_from_end(es, c, root) { return at, 0.0, 1.0; }
+    }
     if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }

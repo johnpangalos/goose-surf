@@ -128,6 +128,16 @@ node -p "JSON.stringify(require('./docs/wpt-snapshot.json').rerunTests)" >out/re
 WORKERS=2 TIMEOUT=87000 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
 ```
 
+An absolutely positioned inline now follows the surrounding text run,
+including inside a differently directed span. Across the 16 vertical
+static-position files in `css/css-position/` and its multicolumn
+subdirectory, exact matches for the position and size of the 144
+absolute boxes went from 72 to 144 against Chromium 159. The reference
+images still differ at antialiased glyph edges, including when Chromium
+paints them. The [local geometry test](test-engine-grid.mjs) also exercises
+horizontal and vertical text in both directions. Its six new cases
+allow up to 2/64 CSS px for rounding across two separate text runs.
+
 ## Workers and object URLs
 
 The [worker selection](test/service-worker-tests.json) passed all 48 files
