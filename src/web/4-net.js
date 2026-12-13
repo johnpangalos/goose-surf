@@ -723,7 +723,7 @@ const hostFetch = (o, cb) => { const id = ++fetchSeq; inflight.set(id, K.timeRes
 // Asks the host something, for a promise.
 K.hostAsk = (what, o) => new Promise((res, rej) => { const id = ++fetchSeq; inflight.set(id, r => res(r.answer)); $.post('ask', JSON.stringify({ id, what, ...o })); });
 const cancelLoad = id => { if (id && inflight.delete(id)) $.post('cancel', JSON.stringify({ id })); };
-K.fetched = (id, r) => { if (r.storage) K.storageNow(r.storage); if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
+K.fetched = (id, r) => { if (r.storage) K.storageNow(r.storage); if (r.cookies) K.cookiesNow(r.cookies); if (r.window) K.windowEvent(r.window); if (r.frameLoaded) K.frameLoaded(r.frameLoaded, r.stopped); if (r.frameRemote) K.frameRemote(r.frameRemote); if (r.worker) K.workerEvent(r.worker); if (r.port) K.portEvent(r.port); if (r.broadcast) K.broadcast(r.broadcast); if (r.message !== undefined) K.workerMessage(r.message); if (r.run) K.workerRun(r.run); const cb = inflight.get(id); if (cb) { if (r.more === undefined) inflight.delete(id); cb(r); } };
 // A data: URL as a response, or null.
 const dataURL = (u, raster = false) => {
   const m = /^data:([^,]*),([^#]*)/.exec(u);
@@ -971,7 +971,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
     let told = 0;
     s.id = loadURL({ ...ask, stream: true }, r => {
       if (s.request !== request) return;
-      if (r.error) { s.request = null; xhrFailed(x, 'error', []); return; }
+      if (r.error) { s.request = null; xhrFailed(x, r.stopped ? 'abort' : 'error', []); return; }
       if (r.chunk !== undefined) {
         s.body += r.chunk;
         s.cache = undefined;

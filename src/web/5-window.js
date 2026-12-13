@@ -156,7 +156,7 @@ expose('postMessage', function postMessage(message, options) {
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
 expose('prompt', (m, d) => (K.may('modals') ? $.dialog('prompt', m === undefined ? '' : str(m), d === undefined ? '' : str(d)) : null));
-expose('print', () => {}); expose('stop', () => {}); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
+expose('print', () => {}); expose('stop', () => K.stopLoading()); expose('focus', () => {}); expose('blur', () => {}); expose('close', () => { $.post('close', '{}'); });
 // Another page's window, as far as a page in another process can see it.
 const otherWindow = (id, url, w = {}) => {
   Object.setPrototypeOf(w, Window.prototype);
@@ -340,7 +340,16 @@ K.cookieSet = s => {
 };
 
 // --------------------------------------------------- location, history
-const navigate = (url, o) => $.post('navigate', JSON.stringify({ url, ...o }));
+let unloading = false;
+const navigate = (url, o) => {
+  if (unloading) return;
+  unloading = true;
+  try {
+    fire(G, new BeforeUnloadEvent('beforeunload', { cancelable:true }));
+    if (K.readyState !== 'complete') stopParsing();
+    $.post('navigate', JSON.stringify({ url, ...o }));
+  } finally { unloading = false; }
+};
 const saveHistoryScroll = h => { h.x = G.scrollX; h.y = G.scrollY; };
 const historyEntry = (url, state, restoration = 'auto') => ({
   url, state, restoration, x: G.scrollX, y: G.scrollY
@@ -766,6 +775,30 @@ const declareShadows = root => { for (const x of $.query(root, 'template', true)
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
 const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
+// A stopped parser keeps the nodes it already produced. The current
+// script finishes, but pending scripts and the rest of the input do not.
+let loadGeneration = 0;
+const stopParsing = () => {
+  loadGeneration++;
+  if (parser.on) parser.aborted = true;
+  parser.on = false;
+  parser.closed = true;
+  parser.rest = parser.written = '';
+  parser.wait = null;
+  parser.deferred.length = 0;
+  early.clear();
+  K.parsed = K.loadedSoon = true;
+  setReady('complete');
+};
+K.stopLoading = () => {
+  const loading = K.readyState !== 'complete';
+  // Stopping a subframe releases its parent's load delay. If only
+  // children were outstanding, the parsed parent still fires load.
+  const finish = loading && K.parsed && K.pending > 0 && K.stopFrameLoads() && !K.pending;
+  $.post('stop', JSON.stringify({ loading: loading && !finish }));
+  if (finish) { K.loadedSoon = true; finishLoad(); }
+  else if (loading) stopParsing();
+};
 // What the parser's new elements need done.
 const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
@@ -929,7 +962,9 @@ const parse = () => {
         parser.deferred.shift().run();
       }
       if (K.parsed) return;
+      const generation = loadGeneration;
       K.times.domContentLoadedEventStart = K.now(); $.lifecycle('DOMContentLoaded'); fireSimple(document, 'DOMContentLoaded', true); K.times.domContentLoadedEventEnd = K.now();
+      if (generation !== loadGeneration) return;
       K.parsed = true;
       K.settle(true);
       return;
@@ -952,21 +987,37 @@ const fetchAhead = html => {
   for (const url of urls) { const e = { result: null, then: null }; early.set(url, e); loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => { if (e.then) e.then(r); else e.result = r; }); }
 };
 // document.open, write and close.
+const clearDocumentListeners = d => {
+  if (d === document) clearListeners(G);
+  const roots = [d];
+  while (roots.length) {
+    const root = roots.pop();
+    for (let n = root; n; n = $.walkNext(n, root, -1)) {
+      clearListeners(n);
+      if (K.shadows && $.kind(n) === 1) {
+        const shadow = $.shadow(n, false);
+        if (shadow) roots.push(shadow);
+      }
+    }
+  }
+};
 K.open = d => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
+  if (d === document && (unloading || parser.aborted || parser.on || parser.level)) return;
+  clearDocumentListeners(d);
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
-  if (parser.on || parser.level) return;
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
+  Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
   $.parseOpen(d);
+  loadGeneration++;
   K.parsed = false; K.loadedSoon = false;
   K.readyState = 'loading';
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); return; }
-  if (K.quiet) return; // scripts that load on their own write nothing
+  if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on) K.open(d);
   parser.rest += h;
@@ -980,19 +1031,24 @@ K.close = d => {
   parse();
 };
 const WRITTEN = $.symbol('written');
+const finishLoad = () => {
+  K.loaded = true;
+  K.times.domComplete = K.now(); setReady('complete');
+  K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
+  $.lifecycle('load');
+  fire(G, new Event('pageshow'));
+};
 // One resource finished; fire load when nothing is outstanding.
 K.settle = first => {
   if (!first) K.pending--;
   if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
     K.loadedSoon = true;
+    const generation = loadGeneration;
     setTimeout(() => {
+      if (generation !== loadGeneration) return;
       if (!K.loaded) K.cssImages(true);
       if (K.pending > 0) { K.loadedSoon = false; return; }
-      K.loaded = true;
-      K.times.domComplete = K.now(); setReady('complete');
-      K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
-      $.lifecycle('load');
-      fire(G, new Event('pageshow'));
+      finishLoad();
     }, 0);
   }
 };

@@ -169,6 +169,9 @@ export class PageNetwork {
       page.emit('Network', 'Network.loadingFailed', { requestId: id, timestamp: performance.now() / 1000, type, errorText: text, canceled: text === 'net::ERR_ABORTED' });
       return { error: text };
     };
+    // Both adapters track cancellation here, including when a native
+    // transport reports only that the connection closed.
+    const failed = e => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e));
     const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource';
     const origin = frame.origin;
     const refuse = (hop, why) => {
@@ -243,7 +246,7 @@ export class PageNetwork {
               try {
                 ok = await fetch(request.url === hop ? bare : request.url, { method: 'OPTIONS', redirect: 'manual', signal: control.signal, headers: { accept: '*/*', origin: sent, 'access-control-request-method': request.method, ...(unsafe.length ? { 'access-control-request-headers': unsafe.join(',') } : {}), 'user-agent': page.userAgent } });
                 await ok.body?.cancel();
-              } catch (e) { return fail(errorText(e)); }
+              } catch (e) { return failed(e); }
               const say = k => ok.headers.get('access-control-' + k) ?? '';
               const open = credentials !== 'include';
               const methods = tokens(say('allow-methods')), names = tokens(say('allow-headers'))?.map(x => x.toLowerCase());
@@ -267,7 +270,7 @@ export class PageNetwork {
               method: request.method, headers: request.headers.map(([k, v]) => [cased(k), v]), redirect: 'manual', signal: control.signal,
               body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body ?? undefined,
             }));
-          } catch (e) { forget(); return fail(errorText(e)); }
+          } catch (e) { forget(); return failed(e); }
           const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
           for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
           response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
@@ -331,7 +334,7 @@ export class PageNetwork {
               if (size > MAX_BODY) { control.abort(); return fail('net::ERR_INSUFFICIENT_RESOURCES'); }
               parts.push(chunk);
             }
-          } catch (e) { return fail(errorText(e)); }
+          } catch (e) { return failed(e); }
           bytes = Buffer.concat(parts);
         }
         this.#remember(id, bytes, mime);

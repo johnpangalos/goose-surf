@@ -828,7 +828,7 @@ export class Page {
         return { frameId: frame.id, ...result };
       }
       case 'Page.reload': this.main.reload(); return {};
-      case 'Page.stopLoading': this.main.stop(); return {};
+      case 'Page.stopLoading': await this.main.stopLoading(); return {};
       case 'Page.getNavigationHistory':
         return { currentIndex: this.main.at, entries: this.main.history.map(e => ({ id: e.id, url: e.url, userTypedURL: e.url, title: e.title, transitionType: 'typed' })) };
       case 'Page.navigateToHistoryEntry': {

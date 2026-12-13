@@ -109,13 +109,22 @@ K.framesGone = () => {
     if (f.loading) K.settle();
   }
 };
-K.frameLoaded = key => {
+K.stopFrameLoads = () => {
+  let stopped = false;
+  for (const f of frames.values()) if (f.loading) {
+    f.loading = false;
+    K.pending--;
+    stopped = true;
+  }
+  return stopped;
+};
+K.frameLoaded = (key, stopped) => {
   const f = frames.get(key);
   if (!f) return;
   if (f.quiet) { f.quiet = false; return; }
   const was = f.loading;
   f.loading = false;
-  fireSimple(f.el, 'load');
+  if (!stopped) fireSimple(f.el, 'load');
   if (was) K.settle();
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
@@ -191,6 +200,7 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  stopLoading: K.stopLoading,
   pageState() {
     const v = vp();
     return {seq:$.version(), scrollX:v[2], scrollY:v[3], href:G.location.href, title:document.title};

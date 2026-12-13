@@ -60,6 +60,19 @@ export const { p, q: [r] } = { p: 1, q: [2] }; export default class {}
 log.push('end'); window.done = true</script>
 <script type=module>import { missing } from './mod/lib.js'; log.push('never')</script><script>import('./mod/fn.js').then(m => log.push('dynamic ' + m.default.name + m.f.name))</script>`,
   '/frames': `<!doctype html><title>Frames</title><iframe name=f src=/two></iframe>`,
+  '/stopped': `<!doctype html><body><p>before</p><script>
+    window.states = [document.readyState];
+    document.addEventListener('DOMContentLoaded', () => states.push('parsed'));
+    addEventListener('load', () => states.push('loaded'));
+    window.stop();
+    states.push(document.readyState);
+  </script><p>after</p><script>states.push('ran')</script>`,
+  '/stop-and-go': `<!doctype html><link rel=stylesheet href="about:blank"
+    onerror="window.stop();location.href='about:blank'">`,
+  '/pending-frame': `<!doctype html><body><script>
+    window.events = [];
+    addEventListener('load', () => events.push('parent'));
+  </script><iframe src="/slow?ms=1200" onload="events.push('child')"></iframe>`,
 };
 const MODULES = {
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
@@ -1395,6 +1408,78 @@ T.navigation = async ({ page }) => {
   await page.goto(base + '/redirect');
   assert.equal(page.url(), base + '/two');
   assert.equal((await page.goto(base + '/404')).status(), 404);
+};
+T.stopLoading = async ({ page, context }) => {
+  await page.goto(base + '/stopped', { waitUntil: 'commit' });
+  await page.waitForFunction(() => window.states?.length >= 2);
+  assert.deepEqual(await page.evaluate(() => {
+    document.open();
+    document.write('<p>replacement</p>');
+    document.close();
+    return [window.states, ...Array.from(document.querySelectorAll('p'), p => p.textContent)];
+  }), [['loading', 'complete'], 'before']);
+
+  const session = await context.newCDPSession(page);
+  await page.goto(base + '/');
+  for (const command of [false, true]) {
+    const requests = ['xhr', 'fetch'].map(type => page.waitForRequest(r => r.url().endsWith('&' + type)));
+    await page.evaluate(() => {
+      const xhr = new XMLHttpRequest();
+      window.outcomes = Promise.all([
+        new Promise(resolve => {
+          xhr.onload = xhr.onabort = xhr.onerror = e => resolve(e.type);
+          xhr.open('GET', '/slow?ms=1200&xhr');
+          xhr.send();
+        }),
+        fetch('/slow?ms=1200&fetch').then(() => 'loaded', e => e.name),
+      ]);
+    });
+    await Promise.all(requests);
+    if (command) await session.send('Page.stopLoading');
+    else await page.evaluate(() => window.stop());
+    assert.deepEqual(await page.evaluate(() => window.outcomes), ['abort', 'TypeError']);
+    assert.equal(await page.evaluate(async () => (await fetch('/two')).status), 200);
+  }
+  const url = base + '/slow?ms=1200&nav';
+  const pending = page.waitForRequest(url);
+  const navigation = session.send('Page.navigate', {url});
+  await pending;
+  await session.send('Page.stopLoading');
+  assert.equal((await navigation).errorText, 'net::ERR_ABORTED');
+  assert.equal(await page.title(), 'Home');
+  await session.detach();
+  await page.goto(base + '/pending-frame', {waitUntil:'domcontentloaded'});
+  assert.deepEqual(await page.evaluate(() => {
+    window.stop();
+    return [document.readyState, window.events];
+  }), ['complete', ['parent']]);
+  // A stylesheet failure can stop a document and immediately replace it.
+  const loads = [];
+  page.on('load', () => loads.push(page.url()));
+  await page.goto(base + '/stop-and-go', {waitUntil:'commit'});
+  await page.waitForURL('about:blank');
+  assert.deepEqual(loads, ['about:blank']);
+};
+T.documentOpen = async ({page}) => {
+  await page.goto(base + '/');
+  assert.deepEqual(await page.evaluate(() => {
+    const events = [];
+    const f = document.body.appendChild(document.createElement('iframe'));
+    const w = f.contentWindow, d = f.contentDocument, b = d.body;
+    for (const t of [w, d, b]) t.addEventListener('old', () => events.push('old'));
+    b.setAttribute('onclick', 'parent.clicked = true');
+    d.addEventListener('replace', () => {
+      events.push('replace');
+      d.open();
+      d.write('<p>new</p>');
+      d.close();
+    });
+    d.addEventListener('replace', () => events.push('stale'));
+    d.dispatchEvent(new Event('replace'));
+    b.click();
+    for (const t of [w, d, b]) t.dispatchEvent(new Event('old'));
+    return [events, !!window.clicked, b.onclick === null, d.body.textContent];
+  }), [['replace'], false, true, 'new']);
 };
 T.navigationDuringFrameCreation = async ({ page, context }) => {
   await page.goto(base + '/');

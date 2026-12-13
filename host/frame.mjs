@@ -35,6 +35,8 @@ export class Frame {
   #doc = 0; // numbers documents, to tell same-document history entries
   #lifecycle = [];
   #navigation = 0;
+  #pendingNavigation = 0;
+  #stops = 0;
   #idleTimer = null;
   #windows = new Map(); // window number -> page the document opened
   #sockets = new Sockets();
@@ -190,6 +192,7 @@ export class Frame {
       case 'fetch': this.#fetch(data); break;
       case 'ask': this.#ask(data); break;
       case 'cancel': this.#streams.get(data.id)?.abort(); break;
+      case 'stop': this.stop(data.loading); break;
       case 'navigate': this.#scripted(data.url, data); break;
       case 'reload':
         page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: 'reload', url: this.url, disposition: 'currentTab' });
@@ -239,12 +242,13 @@ export class Frame {
   }
   async #fetch(data) {
     const { engine } = this, navigation = this.#navigation;
+    let controller;
     const tell = r => { if (engine === this.engine && navigation === this.#navigation) engine?.fetched(data.id, r); };
     tell(await this.page.network.loadForPage(this, data, {
-      control: c => this.#streams.set(data.id, c),
+      control: c => { controller = c; this.#streams.set(data.id, c); },
       part: tell,
     }));
-    this.#streams.delete(data.id);
+    if (this.#streams.get(data.id) === controller) this.#streams.delete(data.id);
   }
 
   // ----------------------------------------------------------- windows
@@ -332,10 +336,32 @@ export class Frame {
   // -------------------------------------------------------- navigation
   #scripted(url, o) {
     this.page.emit('Page', 'Page.frameRequestedNavigation', { frameId: this.id, reason: o.method === 'POST' ? 'formSubmissionPost' : 'scriptInitiated', url, disposition: 'currentTab' });
-    const source = this.site;
-    this.#soon(() => this.navigate(url, { method: o.method, body: o.body, contentType: o.contentType, replace: o.replace, source }).catch(() => {}));
+    const source = this.site, stops = this.#stops;
+    this.#soon(() => {
+      if (stops === this.#stops) this.navigate(url, { method: o.method, body: o.body, contentType: o.contentType, replace: o.replace, source }).catch(() => {});
+    });
   }
-  stop() { this.#navigation++; this.page.network.cancel(this); }
+  stopLoading() {
+    if (!this.engine || !this.base) return this.stop(true);
+    return this.hook('stopLoading');
+  }
+  stop(loading = false) {
+    const pending = this.#pendingNavigation && this.#pendingNavigation === this.#navigation;
+    this.#stops++;
+    this.#navigation++;
+    this.page.network.cancel(this);
+    for (const child of this.children.values()) {
+      child.stopLoading()?.catch(() => {});
+    }
+    // The old network replies are invalid now. This document survives
+    // the cancellation, so finish the requests its scripts are awaiting.
+    for (const id of this.#streams.keys()) this.engine?.fetched(id, { error: 'net::ERR_ABORTED', stopped: true });
+    this.#streams.clear();
+    if (loading || pending) {
+      this.#stopped();
+      this.parent?.engine?.fetched(-1, { frameLoaded: this.key, stopped: true });
+    }
+  }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
   async navigate(url, { method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
@@ -358,8 +384,10 @@ export class Frame {
     else {
       this.navigationSource = source;
       const headers = contentType ? [['content-type', contentType]] : [];
+      this.#pendingNavigation = n;
       const r = await page.network.load(this, { kind: 'document', url, method, headers, body: body && Buffer.from(body, 'latin1'), referer, loaderId, requestId: loaderId });
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
+      this.#pendingNavigation = 0;
       if (r.error) return stop(r.error);
       if (r.status === 204 || r.status === 205) return stop('net::ERR_ABORTED');
       if (!displayable(r)) {

@@ -326,10 +326,27 @@ const runListeners = (ev, t, capture, type, inShadow) => {
   return found;
 };
 const removeListener = (t, type, l) => {
+  if (l.gone) return;
   l.gone = true;
   const arr = t[LIST].get(type);
   const i = arr.indexOf(l);
   if (i >= 0) arr.splice(i, 1);
+};
+// document.open() clears the old tree's registrations. An event in
+// progress may still hold a snapshot of the listener array.
+const clearListeners = t => {
+  const map = t[LIST];
+  if (map) {
+    for (const list of map.values()) for (const l of list) l.gone = true;
+    map.clear();
+  }
+  if (t[HAND]) t[HAND] = null;
+  // Inline handlers can be compiled lazily. Leave the content attribute
+  // intact while disabling its handler until the next attribute write.
+  if (t !== G && $.kind(t) === 1) {
+    for (const name of $.attrNames(t)) if (name.startsWith('on'))
+      (t[HAND] || hide(t, HAND, {}))[name.slice(2)] = null;
+  }
 };
 const isShadow = n => $.kind(n) === 11 && $.hostOf(n) !== null;
 // A shadow-including root-ward walk: is a an inclusive ancestor of b?
