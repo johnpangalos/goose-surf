@@ -260,6 +260,14 @@ VARIED_FRAMES=1 BATCHES=400 CHROMIUM=/path/to/chrome-headless-shell node tools/b
 VARIED_FRAMES=1 BATCHES=400 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
 ```
 
+For the [extended runs](frame-lifetime.json), use 6,400 batches with
+normal collection or 1,600 with `HEAP_STATS=1`. Each sample records
+the whole browser's PSS in `pss` and the host process's share in `host`,
+both in KiB. The host is already included in the total. The diagnostic
+run collects after every six removals and records the page's estimated
+live heap separately. Compare the same endpoints because caches fill
+and empty during the run.
+
 ## Chart data
 
 [The seven-run series](current-measurements.json) includes a separate comparison

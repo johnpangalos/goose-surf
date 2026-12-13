@@ -486,7 +486,7 @@ async function measureFrames({kind, context, pid}) {
       else assert.deepEqual(names,Array(6).fill('UTF-8'));
       const pss = treeKiB(pid);
       assert(pss > 0);
-      const sample = {removed:(batch+1)*6,ms,pss};
+      const sample = {removed:(batch+1)*6,ms,pss,host:processKiB('/proc/' + pid)};
       if (heap) sample.heap = await heap.read();
       data.push(sample);
     }

@@ -925,7 +925,18 @@ With collection forced after each batch, the estimated live heap grew
 by 3,211 bytes per removal between frames 36 and 2,400. Releasing script
 and document text with its last reader reduced that to 385 bytes.
 Rebuilding the stylesheet cache when its budget fills cut it to 298.
-Distinct identifiers and literal strings still occupy the atom table.
+
+The [longer runs](docs/frame-lifetime.json) distinguish two sources of
+growth. Releasing unused script and selector names cut page heap growth
+between removals 36 and 9,600 from 2,712,590 bytes to 85,272 bytes.
+With temporary numbers in template strings also reclaimed, the result
+was 85,864 bytes, about 9 bytes per removal across this interval. Cache
+eviction makes the measured difference sensitive to the endpoints.
+
+The change to template strings mainly helped the native host. With normal
+collection, host PSS grew by 4,859 KiB between removals 2,400 and 38,400
+at `3319cbb` and by 70 KiB at `7ba7512`. Total browser PSS at the end
+was 60.19 MiB and 55.33 MiB respectively. These are single Linux runs.
 
 ### Partial frame capture
 
@@ -1269,7 +1280,9 @@ include both PSS and the VM's text allocation count in bytes.
 2. **Long-running pages.** The [image test](#long-sessions) added
    11 KiB between images 1,040 and 4,160. Removing 600 frames now leaves
    51.36 MiB in use. With [distinct documents](#different-documents-in-one-tab)
-   the estimated heap still grows by about 298 bytes per removal after warmup.
+   the estimated live heap grew by 84 KiB across 9,564 more removals.
+   The native host added 70 KiB of PSS across 36,000 more removals in a
+   separate run. Longer workloads with live frames still need coverage.
 3. **Rendering and timing.** Animated layers on a solid canvas can
    reuse untouched pixels and compressed PNG bands. The [426-frame
    comparison](test/retained.mjs) includes separate changes in opposite
