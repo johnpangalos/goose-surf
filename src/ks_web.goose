@@ -564,6 +564,17 @@ fn realm_end(es: Es&, r: i64) {
 // The isolated world of a realm: the standard globals as they are before the
 // page can touch them, and whatever the world's own scripts define.
 fn world_init(es: Es&, r: i64) {
+    // An isolated world may be created from another document's stack.
+    // Allocate its overlay and namespace copies in the target realm.
+    let old_r = es.builtin_realm;
+    let old_fp = es.builtin_fp;
+    es.builtin_fp = es.fp;
+    es.builtin_realm = r;
+    world_install(es, r);
+    es.builtin_realm = old_r;
+    es.builtin_fp = old_fp;
+}
+fn world_install(es: Es&, r: i64) {
     let g = es.realms[r].global;
     // Keep globalThis writes on the same overlay as isolated declarations.
     // Inherit DOM accessors and the current document from the page.
@@ -728,8 +739,17 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
         es.seed_tried = true;
         es.gc_free = -1;
     }
+    // A replacement may be created by a callback in the outgoing
+    // document. The new intrinsics must never retain that callback's
+    // realm as their owner. Restore the caller before entering JS.
+    let old_r = es.builtin_realm;
+    let old_fp = es.builtin_fp;
+    es.builtin_fp = es.fp;
+    es.builtin_realm = r;
     install_language(es, r, g);
     install_web(es, g);
+    es.builtin_realm = old_r;
+    es.builtin_fp = old_fp;
     // Instantiate fresh closures and globals over the shared prelude.
     let f = closure_in_world(es, es.prelude, -1, r * 2);
     let prior = es.loading_prelude;
