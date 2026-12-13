@@ -101,9 +101,17 @@ Each file counts once regardless of how many assertions it contains.
 | [First attempt](docs/wpt-alignment.json) at `5521a75` | 11,200 | 1,516 | 107 | 38 | 1 | 9,638 |
 | [First attempt](docs/wpt-observables.json) at `a04bdc8` | 11,264 | 1,451 | 108 | 38 | 1 | 9,640 |
 | After retrying the focus timeout | 11,265 | 1,451 | 107 | 38 | 1 | 9,641 |
+| [First attempt](docs/wpt-script-calls.json) at `3c9b1a8` | 11,265 | 1,437 | 121 | 38 | 1 | 9,637 |
+| With nine results replaced by their rerun | 11,270 | 1,435 | 118 | 38 | 1 | 9,641 |
 
-The latest run passed 1,624 files marked fail, timeout, error or skip
-by Kitesurf. Compared with `5521a75`, 44 DOM files, 20 CSS files and
+At `3c9b1a8`, Goose Surf passed 1,629 files marked fail, timeout, error or
+skip by Kitesurf. Nine more CSS Values files passed than at `a04bdc8`.
+Four previously passing files still missed after a two-worker retry.
+With one worker, both revisions passed the background image interpolation
+test and two WebAssembly SIMD arithmetic tests. Both missed the timer
+test’s 4 ms bound. These four isolated results are separate from the table.
+
+At `a04bdc8`, compared with `5521a75`, 44 DOM files, 20 CSS files and
 one shadow DOM file started passing. Three CSS Typed OM files closed
 gaps against Kitesurf. The runner used four workers and allowed 55
 seconds per file. One previous pass, `focus-visible-018-2.html`, timed
