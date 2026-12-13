@@ -74,11 +74,11 @@ export class Worker {
     else if (m.dialog) this.#engine.answerDialog(false, '');
   }
   async #answer(o) {
-    const r = await answer(this.#frame.page.network, this.#frame, o);
+    const r = await answer(this.#frame.page.network, this.#frame, o, this);
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
-    const r = await answer(this.#frame.page.network, this.#frame, data);
+    const r = await answer(this.#frame.page.network, this.#frame, data, this);
     if (!this.#closed) this.#engine.fetched(data.id, { answer: r });
   }
   async #fetch(data) {

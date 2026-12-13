@@ -164,14 +164,13 @@ const unpack = (format, bytes, last) => {
 };
 
 // Answers what a page waits for.
-const decoders = new Map();
 export const sceneAsset = assets => {
   const wasm = readFileSync(join(assets,'scene_host.wasm'));
   return {wasm,sha256:createHash('sha256').update(wasm).digest('hex')};
 };
 export const sceneKey = png => createHash('sha256').update(Buffer.from(png,'base64')).digest('latin1').slice(0,8);
 export const scriptHash = text => createHash('sha256').update(text).digest('hex');
-export const answer = async (network, frame, o) => {
+export const answer = async (network, frame, o, owner = frame) => {
   switch (o.what) {
     case 'load': return network.loadForPage(frame, o, { control() {} });
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
@@ -186,7 +185,9 @@ export const answer = async (network, frame, o) => {
     case 'declared': return inMeta(o.text);
     case 'encode': return encodeAs(o.text, o.encoding);
     case 'decode': {
-      const key = `${frame.id} ${o.id}`;
+      // Each window and worker starts numbering decoders at one.
+      const decoders = owner.decoders ??= new Map();
+      const key = o.id;
       let d = o.id ? decoders.get(key) : null;
       try {
         d ??= decoderFor(o.encoding, !!o.fatal) ?? new TextDecoder(o.encoding, { fatal: !!o.fatal, ignoreBOM: true });
