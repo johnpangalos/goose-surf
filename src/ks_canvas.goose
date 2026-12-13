@@ -687,7 +687,7 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
         let shown, g, used, c = next_glyph(es, face, lo + i, lo + s.len, sp == 0.0);
         i += used;
         let k = size / es.faces[shown].upem;
-        if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * size; }
+        if prev >= 0 && pf == shown { pen += pair_px(es, shown, prev, g, size); }
         prev = g;
         pf = shown;
         es.segs.clear();

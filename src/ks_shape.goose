@@ -122,8 +122,13 @@ fn wide_kind(c: i64) -> i64 {
     if c == 0xFF09 || c == 0xFF0C || c == 0xFF0E || c == 0xFF3D || c == 0xFF5D || c == 0xFF60 { return 2; }
     return 0;
 }
-// How much nearer, in ems, the second of two characters is drawn.
-fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
+// Position the next glyph on the same pixel grid used by advances.
+fn pair_px(es: Es&, face: i64, l: i64, r: i64, size: f64) -> f64 {
+    let k = pair_em(es, face, l, r) * size;
+    if es.faces[face].whole { return floor(k + 0.5); }
+    return k;
+}
+fn pair_of(es: Es&, face: i64, a: i64, b: i64, size: f64) -> f64 {
     if a >= 0 && a < 128 && b >= 0 && b < 128 && face >= 0 && face < ascii_faces.len && ascii_faces[face].state == 1 {
         if es.faces[face].nokern { return 0.0; }
         let has_l = if a < 64 { (ascii_faces[face].lk0 & (1 << a)) != 0 } else { (ascii_faces[face].lk1 & (1 << (a - 64))) != 0 };
@@ -132,16 +137,16 @@ fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
         let l = ascii_chars[base + a].gid;
         if l <= 0 { return 0.0; }
         let kface = if es.faces[face].base >= 0 { es.faces[face].base } else { face };
-        return (kern_of(es, kface, l, ascii_chars[base + b].gid) as f64) / es.faces[face].upem;
+        return (kern_of(es, kface, l, ascii_chars[base + b].gid) as f64) / es.faces[face].upem * size;
     }
     let s = face_for(es, face, a);
     if face_for(es, face, b) != s { return 0.0; }
     // A half-width punctuation glyph has no spare half-em to remove.
     if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) &&
-            char_adv(es, s, a) >= 1.0 && char_adv(es, s, b) >= 1.0 { return -0.5; }
+            char_adv(es, s, a) >= 1.0 && char_adv(es, s, b) >= 1.0 { return -0.5 * size; }
     let l = face_gid(es, s, a);
     let r = face_gid(es, s, b);
-    return pair_em(es, s, l, r);
+    return pair_px(es, s, l, r, size);
 }
 fn pair_em(es: Es&, face: i64, l: i64, r: i64) -> f64 {
     let f = es.faces[face];

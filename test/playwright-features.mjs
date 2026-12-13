@@ -2,7 +2,7 @@
 // Chromium's behaviour: run with --chromium to confirm the checks themselves.
 //   node test/playwright-features.mjs [--chromium] [name...]
 import assert from 'node:assert/strict';
-import { brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { constants as zlib, brotliCompressSync, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
@@ -858,6 +858,55 @@ T.canvasCodec = async ({page}) => {
   });
   assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
 };
+if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
+  T.woff2 = async ({page}) => {
+    // Package a bundled font with null table transforms so we can exercise the
+    // Brotli stream from both URL and binary sources without a network font.
+    const font = await readFile(new URL('../fonts/LiberationMono-Regular.ttf', import.meta.url));
+    const head = Buffer.alloc(48), directory = [], data = [];
+    head.write('wOF2');
+    font.copy(head, 4, 0, 4);
+    const count = font.readUInt16BE(4);
+    head.writeUInt16BE(count, 12);
+    head.writeUInt32BE(font.length, 16);
+    for (let i = 0; i < count; i++) {
+      const pos = 12 + i * 16;
+      const tag = font.toString('ascii', pos, pos + 4);
+      const offset = font.readUInt32BE(pos + 8), length = font.readUInt32BE(pos + 12);
+      const size = [length & 127];
+      for (let n = length >>> 7; n; n >>>= 7) size.unshift((n & 127) | 128);
+      directory.push(tag === 'glyf' || tag === 'loca' ? 255 : 63, ...Buffer.from(tag), ...size);
+      data.push(font.subarray(offset, offset + length));
+    }
+    const stream = brotliCompressSync(Buffer.concat(data), {params: {[zlib.BROTLI_PARAM_QUALITY]: 4}});
+    const pad = Buffer.alloc(-(head.length + directory.length + stream.length) & 3);
+    head.writeUInt32BE(head.length + directory.length + stream.length + pad.length, 8);
+    head.writeUInt32BE(stream.length, 20);
+    const woff2 = Buffer.concat([head, Buffer.from(directory), stream, pad]);
+    await page.setContent('<!doctype html><span style="display:inline-block"></span>');
+    const results = await page.evaluate(async base64 => {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const a = new FontFace('Binary', bytes);
+      const b = new FontFace('FromURL', 'url(data:font/woff2;base64,' + base64 + ') format("woff2")');
+      const widths = [];
+      for (const face of [a, b]) {
+        document.fonts.add(face);
+        await face.load();
+        const span = document.querySelector('span');
+        span.style.font = '20px ' + face.family;
+        for (const text of ['iiiiii', 'WWWWWW']) {
+          span.textContent = text;
+          widths.push(span.getBoundingClientRect().width);
+        }
+      }
+      const invalid = new FontFace('Truncated', bytes.slice(0, -32));
+      try { await invalid.load(); } catch (e) { widths.push(e.name, invalid.status); }
+      return widths;
+    }, woff2.toString('base64'));
+    assert.deepEqual(results, [72, 72, 72, 72, 'SyntaxError', 'error']);
+  };
+}
+
 T.fontRanges = async ({page}) => {
   await page.goto(base);
   await page.setContent(`<!doctype html><style>

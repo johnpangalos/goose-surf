@@ -89,7 +89,7 @@ const charRanges = s => {
 };
 // A WOFF2 file with its tables' one stream let out, which the host does.
 const letOut = s => {
-  if (!s.startsWith('wOF2') || s.length < 48) return s;
+  if ($.nativeWoff2 || !s.startsWith('wOF2') || s.length < 48) return s;
   const b = i => s.charCodeAt(i), n = b(12) * 256 + b(13), num = () => { let v = 0; for (let i = 0; i < 5; i++) { const c = b(at++); v = v * 128 + (c & 127); if (c < 128) break; } return v; };
   let at = 48;
   for (let i = 0; i < n; i++) {

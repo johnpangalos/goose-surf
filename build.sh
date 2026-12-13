@@ -46,10 +46,20 @@ embed_program() {
   rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
 }
 compile_native ks_engine ks-engine -O2
-"$cc" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+font_cflags=()
+font_libs=()
+if [[ "${KS_BROTLI:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists libbrotlidec; then
+  read -r -a font_cflags <<< "$(pkg-config --cflags libbrotlidec)"
+  read -r -a font_libs <<< "$(pkg-config --libs libbrotlidec)"
+  font_cflags+=(-DKS_BROTLI)
+elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
+  echo 'KS_BROTLI=1 requires libbrotlidec development files' >&2
+  exit 1
+fi
+"$cc" "${font_cflags[@]}" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 link_engine() {
   "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now out/ks-engine.o out/ks-sandbox.o \
-    src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm
+    src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm "${font_libs[@]}"
 }
 link_engine
 mv out/ks-engine.new out/ks-engine

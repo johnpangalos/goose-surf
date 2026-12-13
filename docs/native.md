@@ -9,10 +9,14 @@ For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
 development packages for libsoup 3 and json-c. Install the Fontconfig
 and ICU development packages for system font fallback and locale support.
-Install OpenSSL development files for AES and HMAC. The build
-detects these optional libraries through pkg-config. To build the optional
-[WebGL 2 renderer](#software-webgl), install EGL and GLES development files
-and Mesa's software driver. Run from the repository root.
+Install OpenSSL development files for AES and HMAC and Brotli development
+files for compressed WOFF2 web fonts. The build detects these optional
+libraries through pkg-config. Set `KS_BROTLI=1` to require libbrotlidec
+or `KS_BROTLI=0` to build without the native decoder. The page process
+decodes the font stream with a 40 MB limit on the expanded tables.
+
+To build the optional [WebGL 2 renderer](#software-webgl), install EGL and GLES
+development files and Mesa's software driver. Run from the repository root.
 
 ```sh
 bash build.sh --browser

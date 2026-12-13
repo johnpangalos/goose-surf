@@ -268,6 +268,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "addFont", 1520);
     web_fn(es, o, "dropFont", 1521);
     web_fn(es, o, "useFont", 1522);
+    def_value(es, o, "nativeWoff2", v_bool(ks_has_brotli() != 0));
     web_fn(es, o, "fontGot", 1574);
     web_fn(es, o, "fontWants", 1575);
     web_fn(es, o, "zoom", 1576);

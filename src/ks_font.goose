@@ -382,7 +382,11 @@ fn font_add(es: Es&) -> i64 {
     } else {
         for x in es.isrc { es.fdata.push(x); }
     }
-    return font_take(es, at, 0);
+    let id = font_take(es, at, 0);
+    // Downloaded faces use pixel-aligned advances on Linux. Built-in
+    // families keep their original fractional measurements.
+    if id >= 0 { es.faces[id].whole = true; }
+    return id;
 }
 // Takes in the font at es.fdata[at..], or the index-th of those there.
 fn font_take(es: Es&, at: i64, index: i64) -> i64 {
@@ -481,7 +485,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
     while i < end {
         let shown, g, used, c = next_glyph(es, face, i, end, spacing == 0.0);
         w += adv_px(es, shown, g, c, size) + spacing;
-        if pg > 0 && pf == shown { k += pair_em(es, shown, pg, g); }
+        if pg > 0 && pf == shown { w += pair_px(es, shown, pg, g, size); }
         pg = g;
         pf = shown;
         i += used;
@@ -492,7 +496,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
 fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i64) -> f64 {
     let w = text_width(es, face, size, spacing, lo, k);
     if k <= 0 || k >= n { return w; }
-    return w + pair_of(es, face, es.ltext[lo + k - 1] as i64, es.ltext[lo + k] as i64) * font_size(size);
+    return w + pair_of(es, face, es.ltext[lo + k - 1] as i64, es.ltext[lo + k] as i64, font_size(size));
 }
 fn kern_of(es: const Es&, face: i64, l: i64, r: i64) -> i64 {
     if face >= 0 && face < ascii_faces.len {

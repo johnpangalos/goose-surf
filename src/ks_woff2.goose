@@ -1,5 +1,8 @@
-// WOFF2 fonts: the tables come in one stream, whose compression the host has
-// undone, with outlines and advances packed in ways of their own.
+// WOFF2 fonts: the tables come in one Brotli stream, with outlines and
+// advances packed in ways of their own. Builds without the native decoder
+// can receive expanded data from the development host.
+extern fn ks_has_brotli() -> i64;
+extern fn ks_brotli(input: const u8[:], output: u8[:]) -> i64;
 const WOFF2_TAGS: const u8[:] = "cmapheadhheahmtxmaxpnameOS/2postcvt fpgmglyflocaprepCFF VORGEBDTEBLCgasphdmxkernLTSHPCLTVDMXvheavmtxBASEGDEFGPOSGSUBEBSCJSTFMATHCBDTCBLCCOLRCPALSVG sbixacntavarbdatblocbslncvarfdscfeatfmtxfvargvarhstyjustlcarmortmorxopbdproptrakZapfSilfGlatGlocFeatSill";
 // Where reading has come to in es.isrc.
 struct W2Read { at: i64, ok: bool = true }
@@ -31,8 +34,7 @@ fn fd16(es: Es&, v: i64) { es.fdata.push(((v >> 8) & 255) as! u8); es.fdata.push
 fn fd32(es: Es&, v: i64) { fd16(es, v >> 16); fd16(es, v); }
 fn fd_set16(es: Es&, at: i64, v: i64) { es.fdata[at] = ((v >> 8) & 255) as! u8; es.fdata[at + 1] = (v & 255) as! u8; }
 struct W2Table { tag: i64, size: i64, from: i64, len: i64, packed: bool, at: i64 = 0 }
-// The font at es.isrc, its stream already let out, as an ordinary one at the
-// end of es.fdata.
+// Append the reconstructed OpenType font to es.fdata.
 fn font_woff2(es: Es&) -> bool {
     let base = es.fdata.len;
     var r = W2Read { at: 12 };
@@ -60,7 +62,15 @@ fn font_woff2(es: Es&) -> bool {
     if !r.ok { return false; }
     var from = r.at;
     for i in n { tables[i].from = from; from += tables[i].len; }
-    if from > es.isrc.len || head < 0 { return false; }
+    if head < 0 || from - r.at > 40000000 { return false; }
+    if ks_has_brotli() != 0 {
+        let size = be32(es, 20);
+        if size == 0 || r.at + size > es.isrc.len || from <= r.at { return false; }
+        var compressed: u8[>..] = [];
+        compressed.append(es.isrc[r.at..r.at + size]);
+        es.isrc.resize(from, 0);
+        if ks_brotli(compressed[..], es.isrc[r.at..]) == 0 { return false; }
+    } else if from > es.isrc.len { return false; }
     fd32(es, be32(es, 4));
     fd16(es, n);
     fd16(es, 0); fd16(es, 0); fd16(es, 0);

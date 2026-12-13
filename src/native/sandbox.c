@@ -11,6 +11,21 @@ typedef struct { uint8_t *data; int64_t len; } Bytes;
 typedef struct { double *data; int64_t len; } Numbers;
 #include <unistd.h>
 
+/* Decode the table stream in the page process. Goose owns both buffers
+   and bounds the output by the sum of the declared WOFF2 table lengths. */
+#ifdef KS_BROTLI
+#include <brotli/decode.h>
+int64_t ks_has_brotli(void) { return 1; }
+int64_t ks_brotli(Bytes input, Bytes output) {
+    size_t written = (size_t)output.len;
+    return BrotliDecoderDecompress((size_t)input.len, input.data, &written, output.data)
+        == BROTLI_DECODER_RESULT_SUCCESS && written == (size_t)output.len;
+}
+#else
+int64_t ks_has_brotli(void) { return 0; }
+int64_t ks_brotli(Bytes input, Bytes output) { (void)input; (void)output; return 0; }
+#endif
+
 /* Elapsed time in 100 microsecond ticks. Keep this independent of the
    wall clock used for Date, even across a system time adjustment. */
 int64_t ks_clock_ticks(void) {

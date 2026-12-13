@@ -2541,11 +2541,11 @@ fn kern_items(es: Es&, mark: i64) {
                             orient == 0 && (vertical_kind(a) != 0 || vertical_kind(b2) != 0) { skip = true; }
                 }
                 if !skip && (st == sw || face == style_face(es, sw) && s_fs(es, st) == s_fs(es, sw)) {
-                    let k = pair_of(es, face, a, b2);
+                    let k = pair_of(es, face, a, b2, font_size(s_fs(es, st)));
                     // with a space the space takes it, which goes at the end of a line
                     var to = last;
                     if it.k == IT_SPACE { to = j; }
-                    if k != 0.0 { es.items[to].w += k * font_size(s_fs(es, st)); }
+                    if k != 0.0 { es.items[to].w += k; }
                 }
             }
             last = -1;
