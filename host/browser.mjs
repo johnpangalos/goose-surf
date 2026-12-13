@@ -25,6 +25,12 @@ class Ports {
     // the other end of a port that left may still be where it was made
     if (data.out && data.other) this.#at.set(data.other, engine);
   }
+  release(engine) {
+    for (const [id,owner] of this.#at) if (owner === engine) {
+      this.#at.delete(id);
+      this.#held.delete(id);
+    }
+  }
   #send(m) {
     const engine = this.#at.get(m.id);
     if (engine) engine.fetched(-1, { port: m });
@@ -66,6 +72,43 @@ class Context {
   ports = new Ports();
   cookies = new CookieJar();
   localStorage = new Map(); // origin -> items
+  // Keep the bytes in the creating document or worker. Only reads from a
+  // different engine need a trip through the host.
+  #urls;
+  blobURL(engine,origin,{url,revoke}) {
+    if (!origin || origin === 'null' || !url.startsWith('blob:'+origin+'/')) return;
+    if (revoke) {
+      const owner = this.#urls?.get(url);
+      if (!owner) return;
+      this.#urls.delete(url);
+      owner.blobURLs.delete(url);
+      if (engine !== owner) owner.fetched(-1,{revokeBlob:url});
+    } else {
+      (this.#urls ??= new Map()).set(url,engine);
+      (engine.blobURLs ??= new Set()).add(url);
+    }
+  }
+  releaseURLs(engine) {
+    if (!engine.blobURLs) return;
+    for (const url of engine.blobURLs) this.#urls.delete(url);
+    engine.blobURLs.clear();
+  }
+  async readBlob(origin,request) {
+    const url = request.url.split('#')[0];
+    const owner = this.#urls?.get(url);
+    if (owner && url.startsWith('blob:'+origin+'/')) {
+      owner.blobReads = (owner.blobReads || 0) + 1;
+      const range = request.headers?.find(([k])=>k.toLowerCase()==='range')?.[1];
+      try {
+        const argument = {url:request.url,method:request.method || 'GET',range};
+        const result = await owner.call('Host.call',{name:'blob',argument});
+        const data = JSON.parse(result.json);
+        if (data) return data;
+      } catch {} // detached while reading
+      finally { if (!--owner.blobReads && owner.closingAfterRead) owner.kill(); }
+    }
+    return {error:'blob not found'};
+  }
   downloads = null;
   constructor(id) { this.id = id; }
 }
@@ -96,7 +139,11 @@ export class Browser {
   send(message) { this.write(JSON.stringify(message)); }
   // An event of the browser, for the sessions that see all targets.
   emit(method, params) { if (this.#discover) this.send({ method, params }); }
-  close() { for (const p of this.#pages.values()) p.close(); this.#pages.clear(); }
+  close() {
+    for (const c of this.#contexts.values()) { c.shared?.close(); c.services?.close(); }
+    for (const p of this.#pages.values()) p.close();
+    this.#pages.clear();
+  }
 
   #context(id) {
     if (!id) return this.#default;
@@ -165,6 +212,7 @@ export class Browser {
     if (!this.#pages.delete(page.id)) return false;
     page.close();
     page.tabs.remove(page);
+    page.context.services?.pageClosed(page);
     if (!page.tabs.pages.length) {
       const windows = page.context.windows;
       windows.splice(windows.indexOf(page.tabs), 1);
@@ -176,6 +224,8 @@ export class Browser {
   }
   // Tells the other documents and workers of an origin.
   broadcast(frame, from, message) {
+    frame.page.context.services?.broadcast(frame.origin,from,message);
+    frame.page.context.shared?.broadcast(frame.origin,from,message);
     for (const p of this.#pages.values()) if (p.context === frame.page.context) for (const f of p.main.tree()) {
       // an opaque origin is the same as no other
       if (f.origin !== frame.origin || (f.origin === 'null' && f !== frame)) continue;
@@ -529,6 +579,8 @@ export class Browser {
       case 'Target.disposeBrowserContext': {
         const c = this.#context(p.browserContextId);
         for (const q of [...this.#pages.values()]) if (q.context === c) this.closePage(q);
+        c.shared?.close();
+        c.services?.close();
         this.#contexts.delete(c.id);
         return {};
       }
@@ -550,9 +602,10 @@ export class Browser {
       case 'Storage.clearDataForOrigin':
       case 'Storage.clearDataForStorageKey': {
         const origin = method === 'Storage.clearDataForOrigin' ? p.origin : p.storageKey.replace(/\/$/, '');
-        if (p.storageTypes.split(',').some(t => ['all', 'local_storage'].includes(t.trim()))) {
-          this.changeStorage(this.#context(page?.context.id), null, origin, {});
-        }
+        const context = this.#context(page?.context.id);
+        const types = p.storageTypes.split(',').map(t=>t.trim());
+        if (types.includes('all') || types.includes('local_storage')) this.changeStorage(context,null,origin,{});
+        if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
         return {};
       }
       case 'Security.setIgnoreCertificateErrors': return {};

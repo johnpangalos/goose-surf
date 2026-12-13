@@ -91,6 +91,38 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/local-worker/shared.js') return send('text/javascript',`
+    let clients = 0;
+    onconnect = e => {
+      const port = e.ports[0], connected = ++clients;
+      port.onmessage = m => port.postMessage([name,connected,clients,m.data]);
+    };`);
+  if (pathname === '/local-worker/sw.js') return send('text/javascript',`
+    let cancelled;
+    self.addEventListener('install', e => e.waitUntil(self.skipWaiting()));
+    self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+    self.addEventListener('message', e => {
+      e.source.postMessage({reply:e.data, origin:e.origin});
+    });
+    self.addEventListener('fetch', e => {
+      const path = new URL(e.request.url).pathname;
+      if (path === '/local-worker/echo') e.respondWith(e.request.text().then(text =>
+        new Response('worker ' + text, {status:201, headers:{'X-Local':'yes'}})));
+      if (path === '/local-worker/live') {
+        cancelled = false;
+        e.respondWith(new Response(new ReadableStream({
+          start(c) { c.enqueue(new Uint8Array([0,127,255])); },
+          cancel() { cancelled = true; }
+        })));
+      }
+      if (path === '/local-worker/cancelled') e.respondWith(new Response(String(cancelled)));
+      if (path === '/local-worker/pass') e.respondWith(fetch(e.request));
+      if (path === '/local-worker/next') e.respondWith(
+        new Response('<title>From worker</title>', {headers:{'Content-Type':'text/html'}}));
+    });`);
+  if (pathname === '/local-worker/echo' || pathname === '/local-worker/pass')
+    return send('text/plain','server ' + body);
+  if (pathname.startsWith('/local-worker/')) return send('text/html','<title>From server</title>');
   if (pathname === '/challenge') {
     const expected = 'Basic ' + Buffer.from('fixture:sample').toString('base64');
     if (q.headers.authorization === expected) return send('text/plain', q.method + ' ' + body);
@@ -2570,6 +2602,109 @@ T.network = async ({ page }) => {
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#o').textContent.includes('"extra":"E"'));
   await page.goto(base + '/slow', { waitUntil: 'networkidle' });
+};
+T.sharedWorkers = async ({page,context}) => {
+  const url = base + '/local-worker/';
+  const tab = await context.newPage();
+  const connect = (p,name) => p.evaluate(name => new Promise(resolve => {
+    const w = window.shared = new SharedWorker('shared.js',{name});
+    w.port.onmessage = e => resolve(e.data);
+    w.port.postMessage(7);
+  }),name);
+  try {
+    await page.goto(url);
+    await tab.goto(url);
+    assert.deepEqual(await connect(page,'team'),['team',1,1,7]);
+    assert.deepEqual(await connect(tab,'team'),['team',2,2,7]);
+    assert.deepEqual(await connect(page,'second'),['second',1,1,7]);
+    await page.goto('about:blank');
+    assert.deepEqual(await tab.evaluate(() => new Promise(resolve => {
+      shared.port.onmessage = e => resolve(e.data);
+      shared.port.postMessage(8);
+    })),['team',2,2,8]);
+  } finally { await tab.close(); }
+};
+T.workerObjectURLs = async ({page}) => {
+  await page.goto(base + '/local-worker/');
+  const bytes = await page.evaluate(async () => {
+    const iframe = document.createElement('iframe');
+    const loaded = new Promise(resolve=>iframe.onload=resolve);
+    iframe.src = 'blob-owner';
+    document.body.appendChild(iframe);
+    await loaded;
+    const file = new iframe.contentWindow.File([new Uint8Array([0,127,254,255])],'raw');
+    const copy = structuredClone(file);
+    const src = URL.createObjectURL(new Blob([
+      'onmessage = e => postMessage(URL.createObjectURL(e.data));'
+    ],{type:'text/javascript'}));
+    const worker = new Worker(src);
+    const sent = new Promise(resolve=>worker.onmessage=e=>resolve(e.data));
+    worker.postMessage(copy);
+    const url = await sent;
+    URL.revokeObjectURL(src);
+    const read = fetch(url);
+    worker.terminate();
+    const data = await (await read).arrayBuffer();
+    const req = new Request(URL.createObjectURL(copy));
+    URL.revokeObjectURL(req.url);
+    const clone = await (await fetch(req.clone())).arrayBuffer();
+    iframe.remove();
+    return [copy instanceof File,copy.name,Array.from(new Uint8Array(data)),Array.from(new Uint8Array(clone))];
+  });
+  assert.deepEqual(bytes,[true,'raw',[0,127,254,255],[0,127,254,255]]);
+};
+T.serviceWorkers = async ({page,context}) => {
+  const url = base + '/local-worker/';
+  await page.goto(url);
+  const c = await context.newCDPSession(page);
+  await c.send('Network.enable');
+  let tab;
+  try {
+    assert.deepEqual(await page.evaluate(async () => {
+      const sw = navigator.serviceWorker;
+      const controlled = new Promise(resolve => sw.oncontrollerchange = resolve);
+      const reg = await sw.register('sw.js');
+      await controlled;
+      const ready = await sw.ready;
+      return [reg.scope,reg === ready,reg.active === sw.controller,sw.controller.scriptURL,
+        reg === await sw.getRegistration(),(await sw.getRegistrations()).includes(reg),
+        (await sw.getRegistration('/unrelated')) === undefined];
+    }),[url,true,true,url+'sw.js',true,true,true]);
+    assert.deepEqual(await page.evaluate(() => new Promise(resolve => {
+      const sw = navigator.serviceWorker;
+      sw.onmessage = e => resolve([e.source === sw.controller, e.data]);
+      sw.controller.postMessage(['hello',7]);
+    })),[true,{reply:['hello',7],origin:base}]);
+    const echo = code => page.evaluate(async body => {
+      const res = await fetch('echo',{method:'POST',body,cache:'no-store'});
+      return [res.status,res.headers.get('x-local'),await res.text()];
+    },code);
+    assert.deepEqual(await echo('one'),[201,'yes','worker one']);
+    assert.equal(await page.evaluate(() => fetch('pass').then(r=>r.text())),'server ');
+    assert.deepEqual(await page.evaluate(async () => {
+      const reader = (await fetch('live')).body.getReader();
+      const {value} = await reader.read();
+      await reader.cancel();
+      return Array.from(value);
+    }),[0,127,255]);
+    await page.waitForFunction(async () => (await (await fetch('cancelled')).text()) === 'true');
+    await c.send('Network.setBypassServiceWorker',{bypass:true});
+    assert.deepEqual(await echo('two'),[200,null,'server two']);
+    await c.send('Network.setBypassServiceWorker',{bypass:false});
+    assert.deepEqual(await echo('three'),[201,'yes','worker three']);
+    tab = await context.newPage();
+    await tab.goto(url+'next');
+    assert.equal(await tab.title(),'From worker');
+    assert.equal(await tab.evaluate(() => navigator.serviceWorker.controller.scriptURL),url+'sw.js');
+    assert.equal(await tab.evaluate(async () => (await navigator.serviceWorker.getRegistration()).unregister()),true);
+    await tab.reload();
+    assert.equal(await tab.title(),'From server');
+    assert.equal(await tab.evaluate(() => navigator.serviceWorker.controller),null);
+  } finally {
+    await tab?.close();
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.unregister()).catch(()=>{});
+    await c.detach();
+  }
 };
 T.fetchChallenge = async ({page,context}) => {
   await page.goto(base + '/app');

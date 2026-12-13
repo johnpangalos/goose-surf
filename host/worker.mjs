@@ -1,5 +1,5 @@
-// A dedicated worker: an engine process without a document, and a target of
-// its own for the clients of its page.
+// All worker kinds use a separate engine without a document. Dedicated
+// workers also have a target of their own for the clients of their page.
 import { Engine } from './engine.mjs';
 import { newId } from './common.mjs';
 import { Sockets } from './socket.mjs';
@@ -12,6 +12,8 @@ export class Worker {
   sessions = new Map(); // sessionId -> Set of enabled domains
   parents = new Map(); // sessionId -> session of the page that it hangs off
   #frame;
+  #service;
+  #shared;
   #number;
   #engine;
   #waiting = new Set(); // sessions that have not let the script run yet
@@ -20,7 +22,9 @@ export class Worker {
   #sockets = new Sockets();
   #streams = new Map();
 
-  constructor(frame, { id, url, text, name, module }) {
+  constructor(frame, { id, url, text, name, module, service, shared }) {
+    this.#shared = shared;
+    this.#service = service;
     Object.assign(this, { url, name, context: frame.page.context });
     this.#frame = frame;
     this.#number = id;
@@ -29,10 +33,10 @@ export class Worker {
     this.#engine.onevent = m => this.#event(m);
     this.#engine.onexit = () => this.close();
     this.#engine.commit({
-      url, html: '', ctx: CONTEXT, opts: { worker: { name }, userAgent: page.userAgent, origin: frame.origin },
+      url, html: '', ctx: CONTEXT, opts: { worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
-    for (const [session,wait] of page.autoAttach) page.browser.attach(this,wait,session,true);
+    if (!service && !shared) for (const [session,wait] of page.autoAttach) page.browser.attach(this,wait,session,true);
     this.#load(text, module);
   }
   get engine() { return this.#engine; }
@@ -52,12 +56,14 @@ export class Worker {
     this.#script = null;
     for (const id of this.sessions.keys()) this.#frame.page.browser.send({ method: 'Inspector.workerScriptLoaded', params: {}, sessionId: id });
   }
-  #tell(event) { if (!this.#frame.closed) this.#frame.engine?.fetched(-1, { worker: { id: this.#number, ...event } }); }
+  #tell(event) { if (this.#shared) { this.#shared.tell(event); return; } if (!this.#service && !this.#frame.closed) this.#frame.engine?.fetched(-1, { worker: { id: this.#number, ...event } }); }
   message(data) { if (!this.#closed) this.#engine.fetched(-1, { message: data }); }
   emit(domain, method, params) {
     for (const [id, domains] of this.sessions) if (domains.has(domain)) this.#frame.page.browser.send({ method, params, sessionId: id });
   }
   #event(m) {
+    if (this.#closed) return;
+    if (this.#service && m.post === 'service') { this.#service.event(m.data); return; }
     if (m.event) {
       this.emit(m.event.split('.')[0], m.event, m.params);
       if (m.event === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; this.#tell({ type: 'error', message: 'Uncaught ' + (d.exception?.description ?? String(d.exception?.value ?? '')).split('\n')[0], filename: d.url, lineno: d.lineNumber + 1, colno: d.columnNumber + 1 }); }
@@ -66,6 +72,7 @@ export class Worker {
     else if (/^socket/.test(m.post ?? '')) this.#sockets.post(this.#frame, m.post, m.data, (id, r) => { if (!this.#closed) this.#engine.fetched(id, r); });
     else if (m.post === 'cancel') this.#streams.get(m.data.id)?.abort();
     else if (m.post === 'workerSays') this.#tell({ type: 'message', data: m.data.data });
+    else if (m.post === 'blobURL') this.context.blobURL(this.#engine,this.#frame.origin,m.data);
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
     else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this.#frame, this.#engine, m.data);
     else if (m.post === 'workerFailed') this.#tell({ type: 'error', plain: true });
@@ -74,11 +81,14 @@ export class Worker {
     else if (m.dialog) this.#engine.answerDialog(false, '');
   }
   async #answer(o) {
-    const r = await answer(this.#frame.page.network, this.#frame, o);
+    const load = () => answer(this.#frame.page.network, this.#frame, o);
+    const r = this.#service && o.what === 'load' && o.kind === 'worker'
+      ? await this.#service.importScript(o.url,load) : await load();
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
-    const r = await answer(this.#frame.page.network, this.#frame, data);
+    const r = this.#service && data.what === 'service' ? await this.#service.request(data)
+      : await answer(this.#frame.page.network, this.#frame, data);
     if (!this.#closed) this.#engine.fetched(data.id, { answer: r });
   }
   async #fetch(data) {
@@ -89,7 +99,14 @@ export class Worker {
   close() {
     if (this.#closed) return;
     this.#closed = true;
-    this.#engine.kill();
+    // A fetch already issued against one of our object URLs must finish
+    // reading its bytes even if terminate() follows in the very same task.
+    if (this.#engine.blobReads) this.#engine.closingAfterRead = true;
+    else this.#engine.kill();
+    this.#service?.closed();
+    this.#shared?.closed();
+    this.context.ports.release(this.#engine);
+    this.context.releaseURLs(this.#engine);
     for (const c of this.#streams.values()) c.abort();
     this.#sockets.drop();
     for (const id of [...this.sessions.keys()]) this.#frame.page.browser.detach(id);
@@ -114,4 +131,59 @@ export class Worker {
     const { uniqueContextId, ...rest } = p;
     return this.#engine.call(method, rest);
   }
+}
+
+// A shared worker stays alive while at least one of its documents is live.
+// Its script and any subsequent fetches use the worker URL as the base.
+export class SharedWorkers {
+  #entries = new Map();
+  connect(frame,data) {
+    const {url,name,id,port} = data;
+    const key = JSON.stringify([frame.origin,name,name ? '' : url]);
+    const notify = (f,id,event) => f.engine?.fetched(-1,{worker:{id,...event}});
+    let shared = this.#entries.get(key);
+    if (shared && (shared.source.url !== url || shared.module !== data.module)) {
+      notify(frame,id,{type:'error',plain:true});
+      return;
+    }
+    if (!shared) {
+      const {page,origin} = frame;
+      const source = {page,origin,url,site:url,id:newId(),loaderId:newId(),charset:'UTF-8',
+        controller:page.context.services?.controllerFor(url),networkChanged() {},console:(...args)=>source.page.main.console(...args)};
+      shared = {source,module:data.module,documents:new Map()};
+      this.#entries.set(key,shared);
+      const closed = () => {
+        this.#entries.delete(key);
+        page.context.services?.leave(source);
+      };
+      const tell = event => {
+        for (const [f,ids] of shared.documents) for (const i of ids) notify(f,i,event);
+        if (event.plain) shared.worker.close();
+      };
+      shared.worker = new Worker(source,{...data,shared:{closed,tell}});
+    }
+    if (!shared.documents.has(frame)) shared.documents.set(frame,[]);
+    shared.documents.get(frame).push(id);
+    shared.worker.message(port);
+  }
+  *clients(origin,controller,all) {
+    for (const {source:f} of this.#entries.values()) if (f.origin === origin && (all || f.controller === controller))
+      yield {id:f.id + '.' + f.loaderId,url:f.url,type:'sharedworker',frameType:'none'};
+  }
+  hasClient(controller) {
+    for (const {source} of this.#entries.values()) if (source.controller === controller) return true;
+    return false;
+  }
+  broadcast(origin,from,broadcast) {
+    for (const {source,worker} of this.#entries.values()) if (source.origin === origin && worker.engine !== from)
+      worker.engine.fetched(-1,{broadcast});
+  }
+  leave(frame) {
+    for (const entry of [...this.#entries.values()]) {
+      if (!entry.documents.delete(frame)) continue;
+      if (!entry.documents.size) entry.worker.close();
+      else entry.source.page = entry.documents.keys().next().value.page;
+    }
+  }
+  close() { for (const entry of [...this.#entries.values()]) entry.worker.close(); }
 }

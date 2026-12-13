@@ -66,7 +66,7 @@ class FontFace {
 for (const k in FONT_DESCRIPTORS) Object.defineProperty(FontFace.prototype, k, { get() { return this[FACE][k]; }, set(v) { this[FACE][k] = str(v); }, configurable: true, enumerable: true });
 tag(FontFace, 'FontFace');
 const makeError = (name, message) => { try { fail(name, message); } catch (e) { return e; } };
-const fontBytes = v => (v instanceof Blob ? null : bytesOf(v));
+const fontBytes = v => (isWebBlob(v) ? null : bytesOf(v));
 const fontSources = (src, base) => {
   const out = [];
   for (const one of commas(src)) {

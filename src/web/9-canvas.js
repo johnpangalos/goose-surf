@@ -335,8 +335,8 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
   let part = null, opts = l.length === 1 || l.length === 5 ? l[l.length - 1] : undefined;
   if (l.length >= 4) { part = l.slice(0, 4).map(toLong); if (!part[2] || !part[3]) throw new RangeError(`The crop rect ${part[2] ? 'height' : 'width'} is 0.`); }
   let s;
-  if (image instanceof Blob) {
-    const d = $.decodeImage(image._d, -1);
+  if (isWebBlob(image)) {
+    const d = $.decodeImage(image[BLOB_BYTES], -1);
     if (!d) fail('InvalidStateError', 'The source image could not be decoded.');
     if (!part && !opts) return newBitmap(d[0], d[1], d[2], d);
     s = { id: d[0], w: d[1], h: d[2], clean: true };

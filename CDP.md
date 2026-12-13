@@ -10,13 +10,14 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 195 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 2 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 196 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers the one command that accepts a request without implementing its behavior, `Target.setRemoteLocations`.
 - **Missing** would indicate an unrecognized command. All pinned commands are now recognized.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
-and only clears local storage in `Storage.clearDataForOrigin`.
+and can clear local storage and service worker registrations in
+`Storage.clearDataForOrigin`.
 The browser dispatches `Target.setAutoAttach` for both browser and page
 sessions.
 
@@ -33,12 +34,21 @@ sessions.
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
 | Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream | — | — |
 | Log | clear, disable, enable, startViolationsReport, stopViolationsReport | — | — |
-| Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
+| Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setBypassServiceWorker, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | — | — |
 | Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setAsyncCallStackDepth, setCustomObjectFormatterEnabled | — | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
+
+## Service workers
+
+`Network.setBypassServiceWorker` lets a debugging session send page
+requests directly to the fixture server. Bypass stays in force for that
+page while any attached session requests it. Detaching removes that
+session’s request. Worker responses carry `fromServiceWorker` in Network
+events. The [worker notes](docs/native.md#workers) describe the supported
+fetch and registration behavior.
 
 ## HTTP challenges on local fixtures
 

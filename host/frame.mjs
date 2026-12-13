@@ -2,7 +2,8 @@
 // document asks of the host. Frames inside it are engines of their own.
 import { Engine, Seat } from './engine.mjs';
 import { displayable } from './network.mjs';
-import { Worker } from './worker.mjs';
+import { Worker, SharedWorkers } from './worker.mjs';
+import { ServiceWorkers } from './service-worker.mjs';
 import { answer, decodeAs, documentEncoding } from './encoding.mjs';
 import { Sockets } from './socket.mjs';
 import { basename } from 'node:path';
@@ -112,6 +113,12 @@ export class Frame {
   // The document goes away.
   #leave(reason) {
     clearTimeout(this.#idleTimer);
+    this.page.context.services?.leave(this);
+    this.page.context.shared?.leave(this);
+    if (this.engine) {
+      this.page.context.ports.release(this.engine);
+      this.page.context.releaseURLs(this.engine);
+    }
     this.page.network.cancel(this);
     this.#streams.clear();
     this.#sockets.drop();
@@ -226,6 +233,7 @@ export class Frame {
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'focus': page.focused = this; break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
+      case 'blobURL': page.context.blobURL(this.engine,this.origin,data); break;
       case 'port': page.context.ports.post(data, this.engine); break;
       case 'broadcast': page.browser.broadcast(this, this.engine, data); break;
       case 'socket': case 'socketSend': case 'socketClose': {
@@ -235,6 +243,10 @@ export class Frame {
         });
         break;
       }
+      case 'serviceMessage': page.context.services?.message(this,data); break;
+      case 'sharedWorker':
+        (page.context.shared ??= new SharedWorkers()).connect(this,data);
+        break;
       case 'worker': this.workers.set(data.id, new Worker(this, data)); break;
       case 'workerMessage': this.workers.get(data.id)?.message(data.data); break;
       case 'workerGone': this.workers.get(data.id)?.close(); this.workers.delete(data.id); break;
@@ -252,7 +264,12 @@ export class Frame {
   }
   async #ask(data) {
     const { engine, base } = this;
-    const r = await answer(this.page.network, this, data);
+    let r;
+    if (data.what === 'service') {
+      const services = this.page.context.services ??= new ServiceWorkers(this.page.context);
+      try { r = await services.request(this,data); }
+      catch (err) { r = {error:err.message}; }
+    } else r = await answer(this.page.network, this, data);
     if (!this.#closed && base === this.base && engine === this.engine) engine?.fetched(data.id, { answer: r });
   }
   async #fetch(data) {
@@ -476,6 +493,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),

@@ -342,7 +342,7 @@ const FORMVALUE = $.symbol('form value');
 // Names and values as application/x-www-form-urlencoded, in an encoding.
 const urlencoded = (list, encoding) => {
   const one = s => (encoding === 'UTF-8' || !/[^\0-\x7f]/.test(s) ? encodeForm(s) : encodedText(s, encoding).replace(/[^*\-.0-9A-Z_a-z ]/g, c => hexByte(c.charCodeAt(0))).replace(/ /g, '+'));
-  return list.map(([k, v]) => one(crlf(k)) + '=' + one(crlf(v instanceof Blob ? v.name : v))).join('&');
+  return list.map(([k, v]) => one(crlf(k)) + '=' + one(crlf(isWebBlob(v) ? v.name : v))).join('&');
 };
 K.submitForm = (form, btn) => {
   if (!$.connected(form) || !K.may('forms')) return;
@@ -363,7 +363,7 @@ K.submitForm = (form, btn) => {
   if (method !== 'post') { if (u.scheme !== 'mailto' && u.scheme !== 'data') { u.query = urlencoded(list, encoding); } go({}); return; }
   const enc = lc(at('enctype', ''));
   if (enc === 'multipart/form-data') { const [b, type] = multipart(list, encoding); go({ method: 'POST', body: b, contentType: type }); }
-  else if (enc === 'text/plain') go({ method: 'POST', body: encodedText(list.map(([k, v]) => `${crlf(k)}=${crlf(v instanceof Blob ? v.name : v)}\r\n`).join(''), encoding), contentType: 'text/plain' });
+  else if (enc === 'text/plain') go({ method: 'POST', body: encodedText(list.map(([k, v]) => `${crlf(k)}=${crlf(isWebBlob(v) ? v.name : v)}\r\n`).join(''), encoding), contentType: 'text/plain' });
   else go({ method: 'POST', body: urlencoded(list, encoding), contentType: 'application/x-www-form-urlencoded' });
 };
 // Navigates the window a form or link names.
@@ -688,7 +688,7 @@ class DataTransferItemList {
   get length() { return this._l.length; }
   add(v, type) {
     if (this._t._external) return null;
-    const file = v instanceof File;
+    const file = isWebFile(v);
     if (!file && this._l.some(i => i.kind === 'string' && i.type === lc(type))) fail('NotSupportedError', `Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '${lc(type)}'.`);
     const i = file ? new DataTransferItem('file', v.type, v) : new DataTransferItem('string', lc(type), str(v));
     this[this._l.push(i) - 1] = i;

@@ -14,8 +14,8 @@ const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // Objects of these interfaces are copied: [to a list of plain values, and back].
 const CLONES = {
   DOMException: [v => [v.message, v.name, str(v.stack)], ([message, name, stack]) => { const e = new DOMException(message, name); hide(e, 'stack', stack); return e; }],
-  File: [v => [v._d, v.name, v.type, v.lastModified], ([d, name, type, at]) => makeFile(d, name, type, at)],
-  Blob: [v => [v._d, v.type], ([d, type]) => makeBlob(d, type)],
+  File: [v => [v[BLOB_BYTES], v.name, v.type, v.lastModified], ([d, name, type, at]) => makeFile(d, name, type, at)],
+  Blob: [v => [v[BLOB_BYTES], v.type], ([d, type]) => makeBlob(d, type)],
 };
 for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; return s.m ? [s.m.map(wireNumber), s.is2D] : s.p1 ? [s.p1, s.p2, s.p3, s.p4].map(p => ['x', 'y', 'z', 'w'].map(k => wireNumber(p[k]))) : Object.keys(s).map(k => wireNumber(s[k])); },
   l => {
@@ -23,7 +23,7 @@ for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; ret
     if (name === 'DOMQuad') return new cls(...l.map(p => { const [x, y, z, w] = p.map(Number); return { x, y, z, w }; }));
     return new cls(...l.map(Number));
   }];
-const clonesAs = v => (v[DOMEX] ? 'DOMException' : hasOwn(v, '_d') && v instanceof File ? 'File' : hasOwn(v, '_d') && v instanceof Blob ? 'Blob' : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
+const clonesAs = v => (v[DOMEX] ? 'DOMException' : hasOwn(v,BLOB_BYTES) ? (hasOwn(v,FILE_META) ? 'File' : 'Blob') : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
 // Whether an interface of the platform made an object.
 const isPlatform = v => { if (v === G) return true; for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) if (PLATFORM.has(p)) return true; return false; };
 
@@ -232,18 +232,22 @@ const undock = p => {
   return state;
 };
 const ship = state => {
+  // A transfer can run in another frame's realm. Its local port map
+  // cannot locate the peer, so route the handoff through the owner.
+  if (state.ship && state.ship !== ship) return state.ship(state);
   portsHere.delete(state.id);
   if (state.id) $.post('port', JSON.stringify({ out: state.id, other: state.other && portsHere.has(state.other) ? state.other : null, queue: state.queue.map(wire) }));
   return { id: state.id, other: state.other };
 };
 const land = ({ id, other }) => {
   const state = { id, other, queue: [], on: false, obj: null, inner: null };
-  if (id) { portsHere.set(id, state); $.post('port', JSON.stringify({ in: id })); }
+  if (id) { state.ship = ship; portsHere.set(id, state); $.post('port', JSON.stringify({ in: id })); }
   return state;
 };
 const newPorts = () => {
   const a = newId(), b = newId();
   const one = { id: a, other: b, queue: [], on: false, obj: null, inner: null }, two = { id: b, other: a, queue: [], on: false, obj: null, inner: null };
+  one.ship = two.ship = ship;
   portsHere.set(a, one);
   portsHere.set(b, two);
   return [dock(one), dock(two)];

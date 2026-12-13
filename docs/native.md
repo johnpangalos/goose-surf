@@ -201,6 +201,35 @@ Display names cover languages, scripts, regions, currencies, calendars
 and date fields. Localized text can vary with the installed ICU data.
 Use the Node adapter for additional key formats, algorithms and Intl options.
 
+### Workers
+
+Dedicated workers use separate engines. Documents of the same origin in
+one browser context can also connect to the same named `SharedWorker` and
+exchange messages over its ports. The last document to disconnect releases
+the shared worker.
+
+On a trusted local origin, register a service worker with
+`navigator.serviceWorker.register()`. The controller tracks registrations
+by scope and starts the installed script in a separate engine. It forwards
+same-origin requests from controlled pages, including request bodies,
+and pulls streamed responses in chunks of up to 64 KiB. A message port
+can carry replies across windows and workers. A blob URL stays owned by
+its creator. A same-origin reader in another engine requests the bytes
+when it fetches the URL.
+
+Registrations last until unregistration, clearing origin storage or closing
+the browser context. The last tab can close without keeping a worker
+engine alive. A later navigation starts the installed script again,
+without repeating install or activate. Use `event.waitUntil()` to keep
+pending work alive. An idle worker’s JavaScript globals can disappear.
+
+The implementation covers a subset of worker APIs. It has no persistent
+worker profile, background synchronization or push service. It does not
+intercept arbitrary cross-origin requests. A network response with
+`Clear-Site-Data: "storage"` on a trusted origin clears service workers and
+local storage. Other storage types are outside that implementation.
+The [loading policy](loading-policy.md) applies to workers as well as pages.
+
 ## Software WebGL
 
 A WebGL 1 canvas can draw triangles, triangle strips and triangle fans

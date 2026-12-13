@@ -14,11 +14,11 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 148 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 151 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, workers, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 195 have handlers and 2 are acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Web platform | On the first attempt 11,148 of 12,862 files passed, including 9,634 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
@@ -126,6 +126,33 @@ RESULTS=out/first.json node test/wpt-suite.mjs --groups
 # Optional repeat of the two files retried at c98db18
 node -p "JSON.stringify(require('./docs/wpt-snapshot.json').rerunTests)" >out/retry-list.json
 WORKERS=2 TIMEOUT=87000 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
+```
+
+## Workers and object URLs
+
+The [worker selection](test/service-worker-tests.json) passed all 48 files
+and 256 individual checks, including all 45 files marked as passing by
+Kitesurf. It covers installation, activation, registration changes,
+message timing, streamed fetches, storage clearing and object URL lifetime.
+This selection overlaps the main suite. The counts are separate.
+
+[Closing and revisiting tabs](test/worker-lifetime.mjs) checks that the
+last client releases its shared and service worker engines while preserving
+the registration. With a six-engine limit, each of 40 scopes served a
+request again on a new visit. The process count returned to the original
+single child after the last tab closed. In one Linux run, sampled process
+tree PSS went from 11.7 MiB before the first registration to 13.9 MiB
+with 40 registrations and no client tabs. The host can restart an idle
+worker from the [installed script](docs/native.md#workers).
+
+Use the same WPT checkout as the full run. The process check reads Linux
+`/proc` and uses the native adapter. Its `--chromium` mode checks the
+results returned to the page without counting child processes.
+
+```sh
+KS_MAX_ENGINES=6 ROUNDS=40 node test/worker-lifetime.mjs
+ONCE=1 WORKERS=3 TIMEOUT=20000 TESTS=test/service-worker-tests.json \
+  RESULTS=out/worker-tests.json node test/wpt-suite.mjs --groups
 ```
 
 ## Animation checks
@@ -1423,8 +1450,8 @@ require a fresh draw.
    and multiply blended layers remain expensive. Capture times describe
    a client seeking a paused animation. They do not measure display
    cadence under sustained script and layout work.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 195
-   handlers and 2 acknowledgments. Every pinned
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 196
+   handlers and one acknowledgment. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. [Debugger clients](CDP.md#pausing-javascript)
    can pause on exceptions and debugger statements and resume the page. Crypto, Intl and browser automation

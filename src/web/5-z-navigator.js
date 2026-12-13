@@ -75,7 +75,7 @@ class ClipboardItem {
   getType(type) {
     const s = navOwn(this, ClipboardItem);
     if (!(str(type) in s.items)) return Promise.reject(new DOMException('The type was not found', 'NotFoundError'));
-    return Promise.resolve(s.items[type]).then(v => (v instanceof Blob ? v : new Blob([str(v)], { type: str(type) })));
+    return Promise.resolve(s.items[type]).then(v => (isWebBlob(v) ? v : new Blob([str(v)], { type: str(type) })));
   }
   static supports(type) { return /^(text\/plain|text\/html|image\/png|image\/svg\+xml|web .+)$/.test(str(type)); }
 }
@@ -234,8 +234,6 @@ Navigator.prototype.setAppBadge = function setAppBadge() { return Promise.resolv
 Navigator.prototype.clearAppBadge = function clearAppBadge() { return Promise.resolve(); };
 Navigator.prototype.requestMediaKeySystemAccess = function requestMediaKeySystemAccess() { return Promise.reject(new DOMException('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError')); };
 Navigator.prototype.getInstalledRelatedApps = function getInstalledRelatedApps() { return Promise.resolve([]); };
-// Service workers aren't run: there is no navigator.serviceWorker, as where they're off.
-delete Navigator.prototype.serviceWorker;
 members(Navigator.prototype);
 
 // -- notifications: not allowed

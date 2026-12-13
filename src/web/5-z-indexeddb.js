@@ -57,8 +57,8 @@ const idbPathOf = p => (p === null || p === undefined ? null : Array.isArray(p) 
 const idbStep = (v, name) => {
   if (typeof v === 'string' && name === 'length') return { ok: true, v: v.length };
   if (Array.isArray(v) && name === 'length') return { ok: true, v: v.length };
-  if (v instanceof Blob && (name === 'size' || name === 'type')) return { ok: true, v: v[name] };
-  if (v instanceof File && (name === 'name' || name === 'lastModified')) return { ok: true, v: v[name] };
+  if (isWebBlob(v) && (name === 'size' || name === 'type')) return { ok: true, v: v[name] };
+  if (isWebFile(v) && (name === 'name' || name === 'lastModified')) return { ok: true, v: v[name] };
   if (v === null || typeof v !== 'object' || !Object.prototype.hasOwnProperty.call(v, name)) return { ok: false };
   return { ok: true, v: v[name] };
 };

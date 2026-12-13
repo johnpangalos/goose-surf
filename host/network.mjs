@@ -14,6 +14,8 @@ const BAD_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 
 const MAX_REDIRECTS = 20;
 const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
+export const javascriptMime = mime =>
+  /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i.test(mime);
 const TYPES = { document: 'Document', stylesheet: 'Stylesheet', image: 'Image', script: 'Script', font: 'Font', fetch: 'Fetch', xhr: 'XHR', eventsource: 'EventSource', worker: 'Script' };
 const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -139,6 +141,7 @@ export class PageNetwork {
   #bodies = new Map();
   #paused = new Map();
   #inflight = new Map();
+  bypass = new Set();
   #intercepts = new Map();
   extraHeaders = {};
   blocked = [];
@@ -156,7 +159,7 @@ export class PageNetwork {
   cancel(frame) { for (const r of this.#inflight.values()) if (r.frame === frame) r.control.abort(); }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, stream = false }) {
+  async load(frame, { kind, url, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = 'cors', cache = 'default', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, stream = false, bypassWorkers = false }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','font'].includes(kind);
@@ -235,6 +238,11 @@ export class PageNetwork {
           if (verdict.action === 'fulfill') response = verdict.response;
           else request = { ...request, ...verdict.request };
         }
+        if (!response && page.context.services && !this.bypass.size && !bypassWorkers &&
+            !frame.serviceWorker && !tainted && request.url === hop) {
+          response = await page.context.services.intercept(frame,request,kind,control.signal,loaderId);
+          if (response?.error) return fail(control.signal.aborted ? 'net::ERR_ABORTED' : 'net::ERR_FAILED');
+        }
         if (!response) {
           if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
             return fail('net::ERR_BLOCKED_BY_CLIENT');
@@ -291,6 +299,14 @@ export class PageNetwork {
             outbound = outbound.filter(([key]) => key.toLowerCase() !== 'authorization');
             outbound.push(['Authorization', 'Basic ' + Buffer.from(verdict.value).toString('base64')]);
           }
+          const clear = cookies && r.headers.get('clear-site-data');
+          if (clear && clear.split(',').some(t=>['"storage"','"*"'].includes(t.trim()))) {
+            const site = request.url === hop ? target : new URL(destination);
+            if (site.protocol === 'https:' || site.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(site.hostname)) {
+              page.context.services?.clear(site.origin);
+              page.browser.changeStorage(page.context,null,site.origin,{});
+            }
+          }
           const list = [...r.headers].filter(([k]) => k !== 'set-cookie');
           for (const c of r.headers.getSetCookie()) list.push(['set-cookie', c]);
           response = { status: r.status, statusText: r.statusText, headers: list, stream: r };
@@ -300,7 +316,7 @@ export class PageNetwork {
         const mime = get('content-type').split(';')[0].trim().toLowerCase();
         const described = {
           url: hop, status: response.status, statusText: response.statusText, headers: headerObject(response.headers), mimeType: mime, charset: /charset=([^;]+)/i.exec(get('content-type'))?.[1] ?? '',
-          connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: false, fromPrefetchCache: false, encodedDataLength: 0,
+          connectionReused: false, connectionId: 0, fromDiskCache: false, fromServiceWorker: !!response.worker, fromPrefetchCache: false, encodedDataLength: 0,
           timing: { requestTime: started, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: 0, sendEnd: 0, pushStart: 0, pushEnd: 0, receiveHeadersStart: 0, receiveHeadersEnd: (performance.now() / 1000 - started) * 1000 },
           responseTime: Date.now(), protocol: 'http/1.1', alternateProtocolUsage: 'unspecifiedReason', securityState: target.protocol === 'https:' ? 'secure' : 'insecure',
         };
@@ -378,10 +394,12 @@ export class PageNetwork {
   // `part` gets the pieces of a response that streams, and `control` the
   // means to abort it.
   async loadForPage(frame, o, { control, part }) {
+    if (o.url.startsWith('blob:')) return this.#page.context.readBlob(frame.origin,o);
     const abort = new AbortController();
     control(abort);
     const r = await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
     if (r.error) return { error: r.error };
+    if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
     if (o.stream) return { end: true };
     const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };

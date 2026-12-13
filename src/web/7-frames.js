@@ -117,6 +117,7 @@ K.frameRemote = key => {
 // This document goes away.
 K.leave = () => {
   if (K.left) return;
+  if (ownedURLs) for (const url of ownedURLs) blobs.delete(url);
   cancelRefresh();
   // The host discards child frames with their parent. Their elements
   // can still be connected to the old document, so framesGone won't run.
@@ -150,7 +151,7 @@ const loadFrame = (n, url, html, o, quiet) => {
   const f = frames.get(key), [width, height] = frameSize(n);
   if (f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
   f.size = width + 'x' + height;
-  if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b._d); o = { ...o, mime: b.type }; }
+  if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
   // the empty document a frame starts with is there at once
   const blank = first && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
@@ -317,6 +318,7 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  blob: ({url,method,range}) => blobResponse(url,method,range),
   asyncDepth: $.asyncDepth,
   debugMask: $.debugMask,
   watchViolations: K.watchViolations,
@@ -381,13 +383,36 @@ class Worker extends EventTarget {
     hide(this, '_id', id);
     workers.set(id, this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
-    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)._d) : null, name: str(o.name || ''), module: o.type === 'module' }));
+    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module' }));
   }
   postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
 }
 onHandlers(Worker.prototype, ['message', 'messageerror', 'error']);
 tag(Worker, 'Worker');
+class SharedWorker extends EventTarget {
+  constructor(input, options = {}) {
+    super();
+    need(1,arguments,"'SharedWorker'");
+    const url = new URL(str(input),K.baseURL());
+    if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError','Shared worker script is unavailable');
+    if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin)
+      fail('SecurityError','Shared worker script must be same-origin');
+    const name = typeof options === 'string' ? options : str(options?.name ?? '');
+    const type = options?.type ?? 'classic';
+    if (!['classic','module'].includes(type)) throw new TypeError('Invalid shared worker type');
+    const channel = new MessageChannel(), id = ++workerSeq;
+    const port = wire(serialize(null,[channel.port2],"'SharedWorker'"));
+    hide(this,'_port',channel.port1);
+    workers.set(id,this);
+    const data = url.protocol === 'data:' ? dataURL(url.href) : null;
+    const text = data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null;
+    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port}));
+  }
+  get port() { return this._port; }
+}
+onHandlers(SharedWorker.prototype,['error']);
+tag(SharedWorker,'SharedWorker');
 K.workerEvent = m => {
   const w = workers.get(m.id);
   if (!w) return;
@@ -398,6 +423,7 @@ K.workerEvent = m => {
 // This global is a worker's.
 K.enterWorker = o => {
   const name = o.worker.name;
+  delete G.SharedWorker;
   for (const k of ['document', 'window', 'parent', 'top', 'frames', 'alert', 'confirm', 'prompt', 'open', 'localStorage', 'sessionStorage', 'history', 'Worker', 'Window', 'Image', 'opener', 'frameElement', 'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'visualViewport', 'screen']) delete G[k];
   for (const k of Object.getOwnPropertyNames(G)) if (/^(HTML|SVG|CSSStyle)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|Range|Selection)$/.test(k)) delete G[k];
   class WorkerGlobalScope extends EventTarget {}
@@ -411,9 +437,21 @@ K.enterWorker = o => {
   Object.defineProperty(G, 'location', { value: Object.freeze(Object.assign(here, { toString() { return url; } })), configurable: true });
   Object.defineProperty(G, 'origin', { value: o.origin, configurable: true });
   if (!/^https?:/.test(url)) K.base = o.origin;
-  expose('name', name);
-  expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")) })); });
-  expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
+  if (o.worker.shared) {
+    class SharedWorkerGlobalScope extends WorkerGlobalScope {}
+    tag(SharedWorkerGlobalScope,'SharedWorkerGlobalScope');
+    onHandlers(SharedWorkerGlobalScope.prototype,['connect']);
+    Object.setPrototypeOf(G,SharedWorkerGlobalScope.prototype);
+    delete G.DedicatedWorkerGlobalScope;
+    K.inSharedWorker = true;
+    expose('name',name);
+    expose('close',()=>{ K.workerClosing = true; $.dropTimers(); $.post('close','{}'); });
+  } else if (o.worker.service) K.serviceGlobal(o.worker.service,WorkerGlobalScope);
+  else {
+    expose('name', name);
+    expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")) })); });
+    expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
+  }
   expose('importScripts', (...list) => {
     const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
@@ -427,14 +465,32 @@ K.enterWorker = o => {
 };
 // What arrives before the script has run waits for it.
 let unheard = [];
-K.workerMessage = data => { if (unheard) unheard.push(data); else if (!K.workerClosing) deliver(G, unwire(data)); };
+K.workerMessage = data => {
+  if (unheard) unheard.push(data);
+  else if (!K.workerClosing) {
+    if (K.inSharedWorker) {
+      const {ports} = deserialize(unwire(data));
+      fire(G,new MessageEvent('connect',{ports,source:ports[0],origin:G.origin,data:''}));
+    } else deliver(G,unwire(data));
+  }
+};
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
 K.workerRun = async ({ text, module }) => {
   let ran = false;
-  try { if (module) { const m = inlineModule(text); await loadGraph(m); ran = true; await runModule(m); } else { $.run(text, K.url); } } catch (f) {
+  try {
+    if (module) {
+      const m = inlineModule(text);
+      if (K.inServiceWorker && m.async) throw new TypeError('Top-level await is not available in a service worker');
+      await loadGraph(m);
+      ran = true;
+      await runModule(m);
+    } else $.run(text, K.url);
+  } catch (f) {
+    if (K.inServiceWorker) { $.post('service', '{"type":"failed"}'); return; }
     const e = f && f.e ? f.e : f;
     // a script that can't be parsed or loaded fails the worker itself
     if (f && f.fetch || (!ran && e instanceof SyntaxError && !/:\d+:\d+\)?$/m.test(e.stack))) $.post('workerFailed', '{}'); else report(e);
   }
+  if (K.inServiceWorker) $.post('service', '{"type":"loaded"}');
   listening();
 };

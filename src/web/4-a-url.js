@@ -353,8 +353,22 @@ class URL {
     hide(u, UD, r);
     return u;
   }
-  static createObjectURL(b) { need(1, arguments, "'createObjectURL' on 'URL'"); if (!(b instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed."); const id = `blob:${G.location.origin}/${blobId()}`; blobs.set(id, b); return id; }
-  static revokeObjectURL(id) { need(1, arguments, "'revokeObjectURL' on 'URL'"); blobs.delete(str(id)); }
+  static createObjectURL(b) {
+    need(1, arguments, "'createObjectURL' on 'URL'");
+    if (!(isWebBlob(b))) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+    const url = `blob:${G.origin}/${blobId()}`;
+    blobs.set(url,b);
+    if (embedder) (ownedURLs ??= new Set()).add(url);
+    $.post('blobURL',JSON.stringify({url}));
+    return url;
+  }
+  static revokeObjectURL(id) {
+    need(1, arguments, "'revokeObjectURL' on 'URL'");
+    const url = str(id);
+    blobs.delete(url);
+    ownedURLs?.delete(url);
+    if (url.startsWith('blob:')) $.post('blobURL',JSON.stringify({url,revoke:true}));
+  }
   get href() { return hrefOf(urlState(this)); }
   set href(v) { urlState(this); const r = parseURL(usv(v)); if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL"); this[UD] = r; if (this._sp) this._sp._l = parseQS(r.query || ''); }
   get origin() { return originOf(urlState(this)); }
@@ -370,6 +384,7 @@ for (const k of ['canParse', 'parse', 'createObjectURL', 'revokeObjectURL']) Obj
 tag(URL, 'URL');
 // The parts of the URL an element or location has.
 const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { const u = read(this); if (!u) return; urlParts[k][1](u, usv(v), 'UTF-8'); write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
+let ownedURLs;
 const blobs = K.blobs = embedder ? embedder.blobs : new Map();
 
 const decodeForm = s => unutf8(unpct(s.replace(/\+/g, ' ')));

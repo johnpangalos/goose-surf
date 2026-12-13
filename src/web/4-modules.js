@@ -131,6 +131,7 @@ const runModule = m => {
 // import() for code whose URL is base().
 const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
 const importer = base => async (spec, o) => {
+  if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   spec = str(spec);
   if (o !== undefined && (o === null || typeof o !== 'object')) throw new TypeError('The second argument of import() must be an object');
   const w = o && o.with;
