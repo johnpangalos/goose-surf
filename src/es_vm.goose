@@ -614,6 +614,15 @@ recursive fn throw_not_iterable(es: Es&, v: Val) -> bool {
     return throw_type(es, b[..]);
 }
 recursive fn get(es: Es&, base: Val, key: i64) -> Val, bool {
+    if private_key(es, key) {
+        let p = if base.k == VK_OBJ { own_prop(es, base.r, key) } else { -1 };
+        if p < 0 { return v_undef(), throw_type(es, "Cannot read private member from this object"); }
+        let pr = es.props[p];
+        if (pr.flags & PF_ACCESSOR) == 0 { return val_unpack(pr.v), true; }
+        let getter = es.accessors[prop_access(pr)].getter;
+        if getter < 0 { return v_undef(), throw_type(es, "Private accessor has no getter"); }
+        return call0(es, v_obj(getter), base);
+    }
     if base.k == VK_OBJ { return get_from(es, base.r, key, base); }
     if base.k == VK_STR {
         if key == A_LENGTH { return v_int(es.strs[base.r].len), true; }
@@ -851,6 +860,22 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
 }
 
 recursive fn set(es: Es&, base: Val, key: i64, v: Val) -> bool {
+    if private_key(es, key) {
+        es.set_failed = false;
+        let p = if base.k == VK_OBJ { own_prop(es, base.r, key) } else { -1 };
+        if p < 0 { return throw_type(es, "Cannot write private member on this object"); }
+        let pr = es.props[p];
+        if (pr.flags & PF_ACCESSOR) != 0 {
+            let setter = es.accessors[prop_access(pr)].setter;
+            if setter < 0 { return throw_type(es, "Private accessor has no setter"); }
+            let _, ok = call1(es, v_obj(setter), base, v);
+            es.set_failed = false;
+            return ok;
+        }
+        if (pr.flags & PF_WRITE) == 0 { return throw_type(es, "Private method is not writable"); }
+        es.props[p].v = val_pack(v);
+        return true;
+    }
     if base.k == VK_OBJ { return set_on(es, base.r, key, v, base); }
     if is_nullish(base) {
         return throw_null_prop(es, base, key, true);
@@ -1073,7 +1098,7 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
         var p = es.objs[obj].first;
         while p >= 0 {
             let pr = es.props[p];
-            if key_is_sym(pr.key) && (!enum_only || (pr.flags & PF_ENUM) != 0) { es.ktmp.push(pr.key); }
+            if key_is_sym(pr.key) && !private_key(es, pr.key) && (!enum_only || (pr.flags & PF_ENUM) != 0) { es.ktmp.push(pr.key); }
             p = pr.next;
         }
     }
@@ -2528,12 +2553,19 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
                 es.stack[es.sp - 1] = v_bool(found);
             }
         },
+        OP_PRIVATE_NAME => {
+            let name = code_operand(es, pc);
+            let kind = code_operand(es, pc + 1);
+            pc += 2;
+            let k = sym_new(es, name);
+            es.syms[k].private_kind = kind as! u8;
+            push(es, v_sym(k));
+        },
         OP_HAS_PRIVATE => {
-            let key = code_operand(es, pc);
-            pc += 1;
-            let b = es.stack[es.sp - 1];
+            let b = pop(es);
+            let k = es.stack[es.sp - 1];
             if b.k != VK_OBJ { ok = throw_type(es, "Cannot use 'in' operator to search for a private field in a non-object"); }
-            else { let has = own(es, b.r, key) >= 0; es.stack[es.sp - 1] = v_bool(has); }
+            else { let has = k.k == VK_SYM && own_prop(es, b.r, key_sym(k.r)) >= 0; es.stack[es.sp - 1] = v_bool(has); }
         },
         OP_CALL_SPREAD, OP_NEW_SPREAD => {
             let arr = pop(es);
@@ -2723,9 +2755,16 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             if !ok2 { ok = false; }
             else {
                 es.objs[f.r].c = target;
-                if kind == CM_METHOD {
+                if st == 0 && private_key(es, key) {
+                    // Instance methods and accessors are branded on each
+                    // receiver, never inherited from its public prototype.
+                    let ctor = es.stack[es.sp - 2].r;
+                    if kind == CM_METHOD { set_fn_name_from_key(es, f.r, k, A_EMPTY); }
+                    else { set_accessor_name(es, f.r, key, if kind == CM_GET { 1 } else { 2 }); }
+                    add_class_field(es, ctor, k, f);
+                } else if kind == CM_METHOD {
                     set_fn_name_from_key(es, f.r, key_to_val(es, key), A_EMPTY);
-                    put_prop(es, target, key, f, PF_HIDDEN);
+                    put_prop(es, target, key, f, if private_key(es, key) { 0 } else { PF_HIDDEN });
                 } else if kind == CM_GET {
                     set_accessor_name(es, f.r, key, 1);
                     put_accessor(es, target, key, f.r, -1, PF_CONF);
@@ -2754,13 +2793,10 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
                     v = r;
                     if ok && v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { set_fn_name_from_key(es, v.r, key_to_val(es, key), A_EMPTY); }
                 }
-                if ok { define_own(es, ctor, key, v, PF_DEFAULT); }
+                if ok { define_own(es, ctor, key, v, if private_key(es, key) { PF_WRITE } else { PF_DEFAULT }); }
             } else {
                 if f.k == VK_OBJ { es.objs[f.r].c = proto; }
-                var list = es.objs[ctor].d;
-                if list < 0 { list = array_new(es); es.objs[ctor].d = list; }
-                el_push(es, list, key_to_val(es, key));
-                el_push(es, list, f);
+                add_class_field(es, ctor, key_to_val(es, key), f);
             }
         },
         OP_CLASS_STATIC_BLOCK => {
@@ -4857,6 +4893,12 @@ fn unwind(es: Es&, floor: i64) -> bool {
     return false;
 }
 
+fn add_class_field(es: Es&, ctor: i64, key: Val, init: Val) {
+    var list = es.objs[ctor].d;
+    if list < 0 { list = array_new(es); es.objs[ctor].d = list; }
+    el_push(es, list, key);
+    el_push(es, list, init);
+}
 recursive fn init_fields(es: Es&, f: i64, thisv: Val) -> bool {
     let list = es.objs[f].d;
     if list < 0 || thisv.k != VK_OBJ { return true; }
@@ -4865,6 +4907,24 @@ recursive fn init_fields(es: Es&, f: i64, thisv: Val) -> bool {
     while i < n {
         let k = val_unpack(es.els[es.objs[list].el_start + i]);
         let init = val_unpack(es.els[es.objs[list].el_start + i + 1]);
+        if k.k == VK_SYM && es.syms[k.r].private_kind == 2 {
+            let key = key_sym(k.r);
+            let flags = es.tmpls[es.objs[init.r].a].flags;
+            let existing = own_prop(es, thisv.r, key);
+            if existing >= 0 {
+                let prop = es.props[existing];
+                if (prop.flags & PF_ACCESSOR) == 0 { return throw_type(es, "Cannot initialize private method twice"); }
+                let pair = es.accessors[prop_access(prop)];
+                if ((flags & TF_GETTER) != 0 && pair.getter >= 0) || ((flags & TF_SETTER) != 0 && pair.setter >= 0) {
+                    return throw_type(es, "Cannot initialize private accessor twice");
+                }
+            }
+            if (flags & TF_GETTER) != 0 { put_accessor(es, thisv.r, key, init.r, -1, 0); }
+            else if (flags & TF_SETTER) != 0 { put_accessor(es, thisv.r, key, -1, init.r, 0); }
+            else { put_prop(es, thisv.r, key, init, 0); }
+            i += 2;
+            continue;
+        }
         var v = v_undef();
         if init.k == VK_OBJ {
             let r, ok = call0(es, init, thisv);
@@ -4874,7 +4934,10 @@ recursive fn init_fields(es: Es&, f: i64, thisv: Val) -> bool {
         }
         let key, ok2 = to_key(es, k);
         if !ok2 { return false; }
-        define_own(es, thisv.r, key, v, PF_DEFAULT);
+        if private_key(es, key) {
+            if own_prop(es, thisv.r, key) >= 0 { return throw_type(es, "Cannot initialize private field twice"); }
+            put_prop(es, thisv.r, key, v, PF_WRITE);
+        } else { define_own(es, thisv.r, key, v, PF_DEFAULT); }
         i += 2;
     }
     return true;
@@ -4895,7 +4958,8 @@ fn set_fn_name_from_key(es: Es&, f: i64, k: Val, prefix: i64) {
     else if k.k == VK_NUM { name = num_to_str(es, k.n); }
     else if k.k == VK_SYM {
         let d = es.syms[k.r].desc;
-        if d >= 0 {
+        if es.syms[k.r].private_kind != 0 { name = d; }
+        else if d >= 0 {
             es.ubuf.clear();
             es.ubuf.push('[' as u16);
             for u in str_units(es, d) { es.ubuf.push(u); }

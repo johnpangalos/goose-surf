@@ -830,6 +830,7 @@ fn freeze_obj(es: Es&, o: i64, freeze: bool) {
     es.objs[o].extensible = false;
     var p = es.objs[o].first;
     while p >= 0 {
+        if private_key(es, es.props[p].key) { p = es.props[p].next; continue; }
         var fl = es.props[p].flags & ~PF_CONF;
         if freeze && (fl & PF_ACCESSOR) == 0 { fl = fl & ~PF_WRITE; }
         es.props[p].flags = fl as u8;
@@ -843,6 +844,7 @@ fn is_frozen(es: Es&, o: i64, check_write: bool) -> bool {
     if has_elements(es, o) && es.objs[o].el_len > 0 && check_write && pv_k(es.objs[o].pv) != VK_BOOL { return false; }
     var p = es.objs[o].first;
     while p >= 0 {
+        if private_key(es, es.props[p].key) { p = es.props[p].next; continue; }
         let fl = es.props[p].flags;
         if (fl & PF_CONF) != 0 { return false; }
         if check_write && (fl & PF_ACCESSOR) == 0 && (fl & PF_WRITE) != 0 { return false; }

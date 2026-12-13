@@ -94,6 +94,7 @@ const N_TEMPLATE: i64 = 3;
 const N_TAGGED: i64 = 4;
 const N_REGEX: i64 = 5;
 const N_IDENT: i64 = 6;
+const IDENT_PRIVATE: i64 = 16;
 const N_THIS: i64 = 7;
 const N_SUPER: i64 = 8;
 const N_NEW_TARGET: i64 = 9;
@@ -420,6 +421,12 @@ fn lex_ident(p: Ps&, es: Es&) {
             break;
         }
         if c >= 0x80 {
+            // U+200C and U+200D can continue an identifier.
+            if c == 0xE2 && p.pos + 2 < p.s.len && p.s[p.pos + 1] == 0x80 && (p.s[p.pos + 2] == 0x8C || p.s[p.pos + 2] == 0x8D) {
+                if p.ub.len == 0 { ps_error(p, "Invalid identifier start"); return; }
+                lex_utf8_char(p, p.ub);
+                continue;
+            }
             // Accept non-ASCII letters; stop at known whitespace/line separators.
             if c == 0xE2 && p.pos + 2 < p.s.len && p.s[p.pos + 1] == 0x80 && (p.s[p.pos + 2] >= 0x80 && p.s[p.pos + 2] <= 0xAF) { break; }
             if c == 0xC2 && p.pos + 1 < p.s.len && p.s[p.pos + 1] == 0xA0 { break; }
@@ -432,6 +439,7 @@ fn lex_ident(p: Ps&, es: Es&) {
         p.ub.push(c as u16);
         p.pos += 1;
     }
+    if p.pos == start { ps_error(p, "Invalid identifier"); return; }
     p.tok.t = T_IDENT;
     p.tok.escaped = escaped;
     if p.collect_literals { p.tok.sv = script_atom(es, p.ub[..]); }
@@ -712,7 +720,7 @@ recursive fn next(p: Ps&, es: Es&) {
         p.pos += 1;
         if p.pos < p.s.len && id_start(p.s[p.pos]) {
             lex_ident(p, es);
-            // Private names are keyed as "#name".
+            // The spelling, including #, names a binding in the class scope.
             p.ub.clear();
             p.ub.push('#' as u16);
             for u in str_units(es, p.tok.sv) { p.ub.push(u); }
@@ -1195,7 +1203,15 @@ const BOP_IN: i64 = 101;
 
 recursive fn parse_binary(p: Ps&, es: Es&, min_prec: i64) -> i64 {
     let pos = p.tok.start;
-    var left = parse_unary(p, es);
+    var left: i64 = -1;
+    if p.tok.t == T_PRIVATE {
+        // PrivateIdentifier in ShiftExpression is a relational production.
+        left = node(p, N_IDENT, pos);
+        p.nodes[left].f = IDENT_PRIVATE as i32;
+        p.nodes[left].a = p.tok.sv as i32;
+        next(p, es);
+        if p.no_in || min_prec >= 10 || !is_kw(p, es, "in") { ps_error(p, "Expected 'in' after private name"); }
+    } else { left = parse_unary(p, es); }
     loop {
         let prec = bin_prec(p, es);
         if prec == 0 || prec <= min_prec { break; }
@@ -1242,6 +1258,14 @@ recursive fn parse_unary(p: Ps&, es: Es&) -> i64 {
         if op != 0 {
             next(p, es);
             let x = parse_unary(p, es);
+            if op == 202 {
+                var target = x;
+                while p.nodes[target].k == N_PAREN || p.nodes[target].k == N_CHAIN { target = p.nodes[target].a; }
+                if p.nodes[target].k == N_INDEX {
+                    let k = p.nodes[p.nodes[target].b];
+                    if k.k == N_IDENT && (k.f & IDENT_PRIVATE) != 0 { ps_error(p, "Private fields cannot be deleted"); }
+                }
+            }
             if op == 203 && (p.in_func_flags & FN_MODULE) != 0 { p.tla = true; }
             if op == 203 { return node2(p, N_AWAIT, pos, x, -1); }
             return node2(p, N_UNARY, pos, op, x);
@@ -1396,6 +1420,17 @@ recursive fn parse_new_callee(p: Ps&, es: Es&) -> i64 {
 fn parse_dot_name(p: Ps&, es: Es&, obj: i64, pos: i64, f: i64) -> i64 {
     if p.tok.t != T_IDENT && p.tok.t != T_PRIVATE { ps_error(p, "Unexpected token"); return obj; }
     let name = p.tok.sv;
+    if p.tok.t == T_PRIVATE {
+        if p.nodes[obj].k == N_SUPER { ps_error(p, "Unexpected private field"); return obj; }
+        // obj.#x loads the hidden key from the lexically enclosing class.
+        let key = node(p, N_IDENT, p.tok.start);
+        p.nodes[key].a = name as i32;
+        p.nodes[key].f = IDENT_PRIVATE as i32;
+        next(p, es);
+        let id = node2(p, N_INDEX, pos, obj, key);
+        p.nodes[id].f = f as i32;
+        return id;
+    }
     next(p, es);
     let id = node2(p, N_DOT, pos, obj, name);
     p.nodes[id].f = f as i32;
@@ -1546,6 +1581,7 @@ recursive fn parse_object(p: Ps&, es: Es&) -> i64 {
         let key_tok_t = p.tok.t;
         let key_atom = p.tok.sv;
         let key_pos = p.tok.start;
+        if p.tok.t == T_PRIVATE { ps_error(p, "Unexpected private field"); break; }
         let key, computed = parse_property_name(p, es);
         p.nodes[pr].a = key as i32;
         if computed { p.nodes[pr].f = PF_COMPUTED as i32; }
@@ -1696,6 +1732,10 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
             }
         }
         let key_is_private = p.tok.t == T_PRIVATE;
+        if key_is_private && str_eq_ascii(es, p.tok.sv, "#constructor") {
+            ps_error(p, "Classes may not have a private field named '#constructor'");
+            break;
+        }
         let key, computed = parse_property_name(p, es);
         p.nodes[m].a = key as i32;
         var mf: i64 = 0;
@@ -1733,6 +1773,17 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 p.nodes[m].b = fnode as i32;
             }
             semicolon(p, es);
+        }
+        if key_is_private {
+            // The only legal pair shares a name and a receiver, and has
+            // exactly one getter and one setter.
+            for j in mark..p.stk.len {
+                let prior = p.nodes[p.stk[j]];
+                if (prior.f & 4) == 0 || p.nodes[prior.a].a != kname { continue; }
+                let pair = (prior.c == CM_GET && p.nodes[m].c == CM_SET)
+                    || (prior.c == CM_SET && p.nodes[m].c == CM_GET);
+                if !pair || (prior.f & 1) != (mf & 1) { ps_error(p, "Duplicate private name"); break; }
+            }
         }
         finish(p, m);
         p.stk.push(m);
@@ -1859,13 +1910,6 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
         next(p, es);
         let id = node(p, N_IDENT, pos);
         p.nodes[id].a = a as i32;
-        return id;
-    }
-    if t == T_PRIVATE {
-        // `#x in obj`
-        let id = node(p, N_STR, pos);
-        p.nodes[id].a = p.tok.sv as i32;
-        next(p, es);
         return id;
     }
     if t == T_EOF { ps_error(p, "Unexpected end of input"); }

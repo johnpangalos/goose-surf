@@ -11,8 +11,8 @@ extern fn ks_prelude_slice(off: i64, dst: u8[:]);
 extern fn ks_prelude_digest(dst: u8[:]);
 extern fn ks_prelude_release(off: i64, len: i64);
 
-const HOST_MAGIC: i64 = 0x3248534B; // "KSH2"
-const PRELUDE_MAGIC: i64 = 0x3450534B; // "KSP4"
+const HOST_MAGIC: i64 = 0x3348534B; // "KSH3"
+const PRELUDE_MAGIC: i64 = 0x3550534B; // "KSP5"
 
 // Detect local edits before restoring a compiled script. Both recording and
 // source comparison use the same fingerprint. Packed assets omit the
@@ -205,7 +205,7 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
             let hit = es.hidden_syms.get(desc);
             if hit && hit == id { hidden = 1; }
         }
-        enc_uv(sec0, ((desc + 1) << 1) | hidden);
+        enc_uv(sec0, ((desc + 1) << 3) | ((es.syms[id].private_kind as i64) << 1) | hidden);
     }
 
     // Block 1. Constants + Templates (delta code_start + compact slot layout)
@@ -386,8 +386,8 @@ fn load_program(es: Es&, base: PreludeBase, magic: i64, program: Program&) -> bo
             let id = base.syms + k;
             let tag = dec_uv(src, r);
             let hidden = (tag & 1) != 0;
-            let desc = (tag >> 1) - 1;
-            es.syms[id] = Sym { desc: desc, registered: false };
+            let desc = (tag >> 3) - 1;
+            es.syms[id] = Sym { desc: desc, private_kind: ((tag >> 1) & 3) as! u8 };
             if hidden && desc >= 0 { es.hidden_syms.insert(desc, id); }
         }
         if r.bad || r.pos != src.len { return false; }

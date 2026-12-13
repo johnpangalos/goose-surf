@@ -188,6 +188,7 @@ const OP_CHECK_TDZ_THIS: i64 = 174;
 const OP_PROLOGUE_DONE: i64 = 175;
 const OP_SET_HOME: i64 = 176;     // obj fn -> obj fn (sets fn home object)
 const OP_NEW_TARGET_CHECK: i64 = 177;
+const OP_PRIVATE_NAME: i64 = 178; // spelling kind -> hidden symbol
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -689,6 +690,12 @@ fn emit_load_name(c: Cs&, es: Es&, name: i64) {
     }
     load_plain(c, name);
 }
+fn load_private(c: Cs&, name: i64) {
+    let hops, slot, b = resolve(c, name);
+    if b < 0 { cs_error(c, "Private name must be declared in an enclosing class"); return; }
+    emit_get_var(c, hops, slot);
+}
+
 fn load_plain(c: Cs&, name: i64) {
     let hops, slot, b = resolve(c, name);
     if b < 0 {
@@ -987,7 +994,8 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
                 if b < 0 { emit(c, OP_UNDEF); return; }
             }
             mark_at(c, n.pos);
-            emit_load_name(c, es, n.a);
+            if (n.f & IDENT_PRIVATE) != 0 { load_private(c, n.a); }
+            else { emit_load_name(c, es, n.a); }
         },
         N_THIS => { emit_this(c, es); },
         N_NEW_TARGET => { emit_load_name(c, es, A_NEWTARGET_PSEUDO); },
@@ -1015,10 +1023,11 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         N_UNARY => { compile_unary(c, p, es, id); },
         N_UPDATE => { compile_update(c, p, es, id); },
         N_BINARY => {
-            if n.a == BOP_IN && p.nodes[n.b].k == N_STR && es.strs[p.nodes[n.b].a].len > 0 && str_units(es, p.nodes[n.b].a)[0] == ('#' as u16) {
+            if n.a == BOP_IN && p.nodes[n.b].k == N_IDENT && (p.nodes[n.b].f & IDENT_PRIVATE) != 0 {
                 // #priv in obj
+                load_private(c, p.nodes[n.b].a);
                 compile_expr(c, p, es, n.c);
-                emit1(c, OP_HAS_PRIVATE, p.nodes[n.b].a);
+                emit(c, OP_HAS_PRIVATE);
                 return;
             }
             compile_expr(c, p, es, n.b);
@@ -2736,6 +2745,8 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     if (fr.flags & FN_GEN) != 0 { tf = tf | TF_GEN; }
     if (fr.flags & FN_CTOR) != 0 { tf = tf | TF_CTOR; }
     if (fr.flags & FN_DERIVED) != 0 { tf = tf | TF_DERIVED; }
+    if (fr.flags & FN_GETTER) != 0 { tf = tf | TF_GETTER; }
+    if (fr.flags & FN_SETTER) != 0 { tf = tf | TF_SETTER; }
     if (fr.flags & (FN_METHOD | FN_GETTER | FN_SETTER)) != 0 && (fr.flags & FN_CTOR) == 0 { tf = tf | TF_METHOD; }
     let parent_strict = c.fctx.len > 0 && (es.tmpls[c.fctx[c.fctx.len - 1].tmpl].flags & TF_STRICT) != 0;
     if (fr.flags & FN_STRICT) != 0 || parent_strict || (fr.flags & (FN_METHOD | FN_CTOR)) != 0 { tf = tf | TF_STRICT; }
@@ -2837,16 +2848,37 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
     let s = push_scope(c, false, true);
     var inner_name: i64 = -1;
     if n.a >= 0 { inner_name = declare(c, s, n.a, BK_CONST); }
-    emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
+    emit1(c, OP_PUSH_ENV, 0);
+    let slots = c.code.len - 1;
     push_target(c, -1, 4, false);
+    // The heritage expression can still see an enclosing class's names.
+    if n.b >= 0 { compile_expr(c, p, es, n.b); }
+    // Reserve all slots before compiling any member, including forward
+    // references. A getter and its setter use the same private name.
+    for i in n.d {
+        let m = p.nodes[p.lists[n.c + i]];
+        if (m.f & 4) != 0 { declare(c, s, p.nodes[m.a].a, BK_CONST); }
+    }
+    c.code[slots] = c.scopes[s].nslots;
+    var next_slot = if inner_name >= 0 { 1 } else { 0 };
+    for i in n.d {
+        let m = p.nodes[p.lists[n.c + i]];
+        if (m.f & 4) == 0 { continue; }
+        let spelling = p.nodes[m.a].a;
+        let slot = c.binds[scope_find(c, s, spelling)].slot;
+        if slot < next_slot { continue; }
+        next_slot = slot + 1;
+        emit2(c, OP_PRIVATE_NAME, spelling, if m.c == CM_FIELD { 1 } else { 2 });
+        emit2(c, OP_SET_VAR, 0, slot);
+        emit(c, OP_POP);
+    }
     var has_fields = false;
     var ctor_m: i64 = -1;
     for i in n.d {
         let m = p.nodes[p.lists[n.c + i]];
-        if m.c == CM_FIELD && (m.f & 1) == 0 { has_fields = true; }
+        if (m.c == CM_FIELD || (m.f & 4) != 0) && (m.f & 1) == 0 { has_fields = true; }
         if m.d == 1 { ctor_m = p.lists[n.c + i]; }
     }
-    if n.b >= 0 { compile_expr(c, p, es, n.b); }
     var ctor_t: i64 = -1;
     if ctor_m >= 0 {
         ctor_t = compile_function(c, p, es, p.nodes[p.nodes[ctor_m].b].a);
@@ -2869,10 +2901,12 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
         emit2(c, OP_SET_VAR, 0, c.binds[inner_name].slot);
         emit(c, OP_SWAP);
     }
-    for i in n.d {
+    // Install private methods before running any field initializers.
+    for pass in 2 { for i in n.d {
         let mi = p.lists[n.c + i];
         let m = p.nodes[mi];
         if m.d == 1 { continue; }
+        if (pass == 0) != ((m.f & 4) != 0 && m.c != CM_FIELD) { continue; }
         let is_static = (m.f & 1) != 0;
         let computed = (m.f & 2) != 0;
         var st: i64 = 0;
@@ -2882,7 +2916,8 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
             emit(c, OP_CLASS_STATIC_BLOCK);
             continue;
         }
-        compile_key(c, p, es, m.a, computed);
+        if (m.f & 4) != 0 { load_plain(c, p.nodes[m.a].a); }
+        else { compile_key(c, p, es, m.a, computed); }
         if m.c == CM_FIELD {
             if m.b >= 0 {
                 let t = compile_function(c, p, es, p.nodes[m.b].a);
@@ -2896,7 +2931,7 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
         let t = compile_function(c, p, es, p.nodes[m.b].a);
         emit1(c, OP_CLOSURE, t);
         emit2(c, OP_CLASS_METHOD, m.c, st);
-    }
+    } }
     emit(c, OP_POP); // proto
     emit(c, OP_POP_ENV);
     c.targets.pop();
