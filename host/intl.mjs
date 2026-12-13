@@ -39,6 +39,11 @@ const run = ({ cls, method, locales, options, args }) => {
   if (!CLASSES.has(cls)) throw new TypeError('not a constructor');
   if (method === 'supportedLocalesOf') return Intl[cls].supportedLocalesOf(locales, options);
   const f = formatter(cls, locales, options);
+  if (cls === 'Collator' && method === 'order') {
+    const items = args[0];
+    if (!Array.isArray(items) || items.length > 8192 || items.some(v => typeof v !== 'string')) throw new TypeError('Invalid sort input');
+    return items.map((_, i) => i).sort((a, b) => f.compare(items[a], items[b]));
+  }
   if (method === 'segment') return [...f.segment(args[0])].map(s => [s.index, s.isWordLike]);
   if (!METHODS.has(method) || typeof f[method] !== 'function') throw new TypeError('not a function');
   return f[method](...args);

@@ -110,23 +110,6 @@ var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
 var html_proto_arr: i32[512] = [0; 512];
 
-fn realm_proto(es: Es&, r: i64, rel_key: i64) -> i64 {
-    let key = rel_key + (r << 40);
-    let hit = es.protos.get(key);
-    if hit { return hit; }
-    if r > 0 && es.realms[r].seed_dir >= 0 {
-        let sref = es.seed_proto_map.get(rel_key);
-        if sref {
-            let obj = seed_obj_for(es, r, sref);
-            es.gc_owned.push(RealmRoot { realm: r, key: key, obj: obj });
-            es.protos.insert(key, obj);
-            proto_cache_gen += 1;
-            return obj;
-        }
-    }
-    return -1;
-}
-
 fn node_interface(es: Es&, n: i64, nr: i64) -> i64 {
     let kind = es.nodes[n].kind;
     let ns = es.nodes[n].ns;
@@ -270,6 +253,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "realm", 1507);
     web_fn(es, o, "incumbent", 1508);
     web_fn(es, o, "symbol", 1509);
+    web_fn(es, o, "collatorSort", 1615);
     web_fn(es, o, "wipe", 1510);
     web_fn(es, o, "realmGone", 1511);
     web_fn(es, o, "addFont", 1520);
@@ -1135,6 +1119,18 @@ fn pending_images(es: Es&, doc: i64) -> Val {
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
+    if id == 1615 {
+        // Only the prelude can supply a side-effect-free bulk comparator.
+        let sort = arg(es, ab, argc, 1);
+        if a0.k == VK_OBJ && is_callable(es, sort) {
+            if es.sort_key == 0 {
+                es.sort_key = key_sym(es.syms.len);
+                es.syms.push(Sym { private_kind: 2 });
+            }
+            put_prop(es, a0.r, es.sort_key, sort, 0);
+        }
+        return v_undef(), true;
+    }
     // A read of pending image URLs or motion state need not evict
     // another document's current styles. Mutations invalidate styled_ver.
     if id == 1476 || id == 1515 {
@@ -1740,6 +1736,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1400 {
         var key: i64 = 0;
         if a0.k == VK_STR { key = intern(es, a0.r); } else { key = a0.n as! i64; }
+        // A prelude constructor may need the matching intrinsic in
+        // the new target's realm when its prototype is a primitive.
+        if a2.k == VK_OBJ && es.objs[a2.r].cls == OC_FUNC {
+            let name = atom(es, "constructorDefault");
+            let prior = es.hidden_syms.get(name);
+            var sym: i64 = -1;
+            if prior { sym = prior; } else {
+                sym = sym_new(es, name);
+                es.syms[sym].private_kind = 2;
+                es.hidden_syms.insert(name, sym);
+            }
+            put_prop(es, a2.r, key_sym(sym), v_int(key), 0);
+        }
         key += realm_now(es) << 40;
         es.gc_owned.push(RealmRoot { realm: realm_now(es), key: key, obj: a1.r });
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }

@@ -3007,6 +3007,33 @@ T.intl = async ({ page }) => {
     date:'05/12/2026', numeric:true, plurals:['one','few','many'], graphemes:[0,2,4],
   });
 };
+T.collation = async ({page}) => {
+  const values = () => {
+    const { compare } = new Intl.Collator('de-u-co-phonebk', {numeric:true, sensitivity:'base'});
+    const words = ['A11','ä','a2','ae','A1','a02','Ö','oE','o','Z','12','2','ä'];
+    const copy = words.toSorted(compare);
+    const before = words[0];
+    words.sort(compare);
+    const upper = new Intl.Collator('en-u-kn', {caseFirst:'upper', numeric:false});
+    const options = upper.resolvedOptions();
+    const search = new Intl.Collator('en', {ignorePunctuation:true});
+    const inherited = Object.create(Object.defineProperty({}, 'numeric', {value:true}));
+    const object = {toString() { return 'a10'; }};
+    const mixed = ['a2','a20','a100','a22','a7','a9',object,'a6'].sort(compare);
+    const failure = fn => { try { fn(); } catch (e) { return e.name; } };
+    return [copy, before, words, mixed.indexOf(object), compare.name, compare.length,
+      new Intl.Collator('da').resolvedOptions().caseFirst,
+      new Intl.Collator('de', {collation:'phonebk'}).resolvedOptions().collation,
+      options.caseFirst, options.numeric, Math.sign(upper.compare('A', 'a')),
+      new Intl.Collator('en', inherited).compare('a2','a10') < 0,
+      search.compare('a.b','ab'), search.compare('ä\u0323','a\u0323\u0308'),
+      Intl.Collator.supportedLocalesOf(['zxx','en-GB','de-DE','en-gb']),
+      failure(() => new Intl.Collator('en', {caseFirst:'yes'})),
+      failure(() => 'x'.localeCompare('x', 'en', {usage:'bad'})),
+      failure(() => 'a'.localeCompare('b', undefined, null))];
+  };
+  assert.deepEqual(await page.evaluate(values),values());
+};
 T.displayNames = async ({page}) => {
   const values = () => {
     const label = (l,type,code,options) => new Intl.DisplayNames(l,{type,...options}).of(code);

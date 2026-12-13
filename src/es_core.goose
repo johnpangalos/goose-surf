@@ -794,6 +794,7 @@ root struct Es {
     free_realms: i64[>..] = [],
     out_slot: i64 = 0,        // the place that the last line of output was about
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
+    sort_key: i64 = 0, // private key for a built-in bulk comparison
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
     web_methods: i64 = -1,    // private stateless bindings shared by all page realms
     // Bound once by the trusted prelude before the first page command.
@@ -2379,6 +2380,24 @@ fn builtin_world(es: const Es&) -> i64 {
     if es.builtin_fp == es.fp { return es.builtin_realm; }
     return realm_now(es);
 }
+var proto_cache_gen: i64 = 1;
+fn realm_proto(es: Es&, r: i64, rel_key: i64) -> i64 {
+    let key = rel_key + (r << 40);
+    let hit = es.protos.get(key);
+    if hit { return hit; }
+    if r > 0 && es.realms[r].seed_dir >= 0 {
+        let sref = es.seed_proto_map.get(rel_key);
+        if sref {
+            let obj = seed_obj_for(es, r, sref);
+            es.gc_owned.push(RealmRoot { realm: r, key: key, obj: obj });
+            es.protos.insert(key, obj);
+            proto_cache_gen += 1;
+            return obj;
+        }
+    }
+    return -1;
+}
+
 fn intrinsic_in(es: const Es&, r: i64, root: i64) -> i64 {
     if r <= 0 || root < 0 || root >= es.intrinsic_slot.len { return root; }
     let slot = es.intrinsic_slot[root];

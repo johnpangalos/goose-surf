@@ -1288,12 +1288,26 @@ recursive fn constructor_realm(es: Es&, target: i64) -> i64, bool {
     return builtin_world(es), true;
 }
 recursive fn constructor_proto(es: Es&, newtarget: Val, fallback: i64) -> i64, bool {
+    return constructor_proto_for(es, newtarget, fallback, -1);
+}
+recursive fn constructor_proto_for(es: Es&, newtarget: Val, fallback: i64, f: i64) -> i64, bool {
     if newtarget.k != VK_OBJ { return js_intrinsic(es, fallback), true; }
     let pv, ok = get(es, newtarget, A_PROTOTYPE);
     if !ok { return -1, false; }
     if pv.k == VK_OBJ { return pv.r, true; }
     let r, rok = constructor_realm(es, newtarget.r);
     if !rok { return -1, false; }
+    if f >= 0 && is_prelude(es, es.objs[f].a) {
+        let marker = es.hidden_syms.get(atom(es, "constructorDefault"));
+        if marker {
+            let p = own_prop(es, f, key_sym(marker));
+            if p >= 0 {
+                let key = val_unpack(es.props[p].v);
+                let obj = realm_proto(es, r, key.n as! i64);
+                if obj >= 0 { return obj, true; }
+            }
+        }
+    }
     return intrinsic_in(es, r, fallback), true;
 }
 recursive fn ordinary_create_from(es: Es&, newtarget: Val, fallback: i64, cls: i64) -> i64, bool {
@@ -1321,9 +1335,9 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         if construct {
             if (flags & TF_DERIVED) != 0 { thisv = v_tdz(); }
             else {
-                let o, ok = ordinary_create_from(es, newtarget, P_OBJECT, OC_PLAIN);
+                let proto, ok = constructor_proto_for(es, newtarget, P_OBJECT, f);
                 if !ok { return false; }
-                thisv = v_obj(o);
+                thisv = v_obj(obj_new(es, proto, OC_PLAIN));
             }
         } else if (flags & TF_STRICT) == 0 && thisv.k != VK_OBJ {
             let world = fn_world(es.objs[f].pv);

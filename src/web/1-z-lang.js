@@ -361,10 +361,38 @@ adds(G.Math, {
     for (const k in Object(o)) { const v = o[k]; if (v !== undefined) out[k] = typeof v === 'number' || typeof v === 'boolean' ? v : str(v); }
     return out;
   };
+  // Get the collator options in order, even when inherited or non-enumerable.
+  const collatorOptions = o => {
+    if (o === null) throw new TypeError('Cannot convert undefined or null to object');
+    const out = Object.create(null);
+    if (o === undefined) return out;
+    const choice = (k, choices) => {
+      const v = o[k];
+      if (v === undefined) return;
+      const text = str(v);
+      if (!choices.includes(text)) throw new RangeError('Invalid option ' + k);
+      out[k] = text;
+    };
+    choice('usage', ['sort', 'search']);
+    choice('localeMatcher', ['lookup', 'best fit']);
+    const co = o.collation;
+    if (co !== undefined) {
+      const text = str(co);
+      if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) throw new RangeError('Invalid collation');
+      out.collation = text;
+    }
+    const num = o.numeric;
+    if (num !== undefined) out.numeric = !!num;
+    choice('caseFirst', ['upper', 'lower', 'false']);
+    choice('sensitivity', ['base', 'accent', 'case', 'variant']);
+    const punct = o.ignorePunctuation;
+    if (punct !== undefined) out.ignorePunctuation = !!punct;
+    return out;
+  };
   // Formats alike share what they worked out.
   const shared = new Map();
   const setUp = (self, cls, l, o) => {
-    const list = locales(l), options = plain(o) || {};
+    const list = locales(l), options = cls === 'Collator' ? collatorOptions(o) : plain(o) || {};
     if (cls === 'DateTimeFormat' && options.timeZone === undefined) options.timeZone = 'UTC';
     const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
@@ -387,6 +415,7 @@ adds(G.Math, {
   };
   const stateOf = (o, cls) => { const s = o !== null && o !== undefined && o[STATE]; if (!s || s.cls !== cls) throw new TypeError(`Method Intl.${cls} called on incompatible receiver ${String(o)}`); return s; };
   const copy = v => (v !== null && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
+  let intlProto = -117;
   const define = (cls, plainCall, methods) => {
     const C = { [cls]: function (l, o) {
       if (!new.target) { if (plainCall) return new C(l, o); throw new TypeError(`Constructor Intl.${cls} requires 'new'`); }
@@ -395,7 +424,8 @@ adds(G.Math, {
     } }[cls];
     Object.defineProperty(C, 'length', { value: cls === 'DisplayNames' ? 2 : 0, configurable: true });
     Object.defineProperty(C, 'prototype', { writable: false, enumerable: false });
-    adds(C, { supportedLocalesOf(l, o) { return ask({ cls, locales: locales(l), options: plain(o), method: 'supportedLocalesOf' }); } });
+    $.proto(intlProto--, C.prototype, C);
+    adds(C, { supportedLocalesOf(l, o = undefined) { return ask({ cls, locales: locales(l), options: plain(o), method: 'supportedLocalesOf' }); } });
     adds(C.prototype, { resolvedOptions() { return copy(stateOf(this, cls).resolved); } });
     adds(C.prototype, methods);
     named(C.prototype, `Intl.${cls}`);
@@ -418,7 +448,12 @@ adds(G.Math, {
   }), 'format'));
   const date = v => { const t = v === undefined ? Date.now() : Number(v); if (t !== t || Math.abs(t) > 8.64e15) throw new RangeError('Invalid time value'); return t; };
   const DateTimeFormat = define('DateTimeFormat', true, withGetter(parts('DateTimeFormat', date), bound('DateTimeFormat', 'format', s => v => run(s, 'format', [date(v)])), 'format'));
-  const Collator = define('Collator', true, withGetter({}, bound('Collator', 'compare', s => (a, b) => run(s, 'compare', [str(a), str(b)])), 'compare'));
+  const Collator = define('Collator', true, withGetter({}, bound('Collator', 'compare', s => {
+    const compare = (a, b) => run(s, 'compare', [str(a), str(b)]);
+    Object.defineProperty(compare, 'name', { value: '', configurable: true });
+    $.collatorSort(compare, items => ask({ ...head(s), method: 'order', args: [items] }));
+    return compare;
+  }), 'compare'));
   define('PluralRules', false, { select(v) { return run(stateOf(this, 'PluralRules'), 'select', [Number(v)]); }, selectRange(a, b) { return run(stateOf(this, 'PluralRules'), 'selectRange', [Number(a), Number(b)]); } });
   define('RelativeTimeFormat', false, { format(v, unit) { return run(stateOf(this, 'RelativeTimeFormat'), 'format', [Number(v), str(unit)]); }, formatToParts(v, unit) { return copy(run(stateOf(this, 'RelativeTimeFormat'), 'formatToParts', [Number(v), str(unit)])); } });
   const strings = l => Array.from(l === undefined ? [] : l, x => { if (typeof x !== 'string') throw new TypeError('Iterable yielded a non-String value'); return x; });
@@ -483,11 +518,11 @@ adds(G.Math, {
     toLocaleTimeString(l, o) { return local(timeOf.call(this), 'toLocaleTimeString', l, o); },
   });
   const simple = String.prototype.localeCompare, PLAIN = /^[A-Za-z0-9 ]*$/;
-  replace(String.prototype, { localeCompare(that, l, o) {
+  replace(String.prototype, { localeCompare(that, l = undefined, o = undefined) {
     if (this === null || this === undefined) throw new TypeError('String.prototype.localeCompare called on null or undefined');
     const a = str(this), b = str(that);
-    if (a === b) return 0;
-    return l === undefined && o === undefined && PLAIN.test(a) && PLAIN.test(b) ? simple.call(a, b) : same(Collator, l, o).compare(a, b);
+    if (l === undefined && o === undefined && PLAIN.test(a) && PLAIN.test(b)) return simple.call(a, b);
+    return (o === undefined ? same(Collator, l, o) : new Collator(l, o)).compare(a, b);
   } });
 })();
 })();

@@ -29,7 +29,6 @@ var font_cache_gen: i64 = 1;
 var style_building: bool = false;
 var cur_style_root: i64 = -1;
 var cls_cache_gen: i64 = 1;
-var proto_cache_gen: i64 = 1;
 
 struct StyleRowCache {
     sgen: i64 = 0, sflags: i64 = 0,

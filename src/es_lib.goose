@@ -1669,6 +1669,39 @@ recursive fn throw_not_fn(es: Es&, v: Val) {
     throw_type(es, b[..]);
 }
 // Merge sort helper with JS comparator. Returns false on exception.
+// A built-in collator on primitive strings can cross the host boundary
+// once. Objects need individual comparisons for their observable coercions.
+recursive fn sort_strings(es: Es&, cmp: Val, vb: i64, tb: i64, n: i64) -> bool, bool {
+    if n < 8 || n > 8192 || es.sort_key == 0 || cmp.k != VK_OBJ || es.objs[cmp.r].cls != OC_FUNC { return false, true; }
+    let p = own_prop(es, cmp.r, es.sort_key);
+    if p < 0 { return false, true; }
+    var units: i64 = 0;
+    for i in n {
+        let v = es.stack[vb + i];
+        if v.k != VK_STR { return false, true; }
+        units += str_len(es, v.r);
+        if units > 131072 { return false, true; }
+    }
+    let items = array_new(es);
+    for i in n { el_push(es, items, es.stack[vb + i]); }
+    let ab = es.sp;
+    push(es, val_unpack(es.props[p].v)); push(es, v_undef()); push(es, v_obj(items));
+    let order, ok = call_at(es, ab + 2, 1);
+    es.sp = ab;
+    if !ok { return false, false; }
+    if order.k != VK_OBJ || es.objs[order.r].cls != OC_ARRAY || es.objs[order.r].el_len != n { return false, true; }
+    for i in n {
+        let at = el_get(es, order.r, i);
+        if at.k != VK_NUM || !(at.n >= 0.0 && at.n < (n as f64)) || floor(at.n) != at.n { return false, true; }
+        let j = at.n as! i64;
+        if es.stack[tb + j].k == VK_HOLE { return false, true; }
+        es.stack[tb + j] = v_hole();
+    }
+    for i in n { es.stack[tb + i] = es.stack[vb + (el_get(es, order.r, i).n as! i64)]; }
+    for i in n { es.stack[vb + i] = es.stack[tb + i]; }
+    return true, true;
+}
+
 recursive fn sort_compare(es: Es&, cmp: Val, a: Val, b: Val) -> i64, bool {
     if a.k == VK_UNDEF && b.k == VK_UNDEF { return 0, true; }
     if a.k == VK_UNDEF { return 1, true; }
@@ -2466,7 +2499,8 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             let n = es.sp - vb;
             let tb = es.sp;
             for i in n { push(es, es.stack[vb + i]); }
-            if !merge_sort(es, vb, tb, 0, n, a0) { es.sp = vb; return v_undef(), false; }
+            let sorted, valid = sort_strings(es, a0, vb, tb, n);
+            if !valid || (!sorted && !merge_sort(es, vb, tb, 0, n, a0)) { es.sp = vb; return v_undef(), false; }
             var target = o;
             if id == 344 { target = v_obj(array_new(es)); }
             for i in n { if !set_index(es, target, i as f64, es.stack[vb + i]) { es.sp = vb; return v_undef(), false; } }

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|collation|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -453,6 +453,25 @@ async function measureScript(page) {
   return {total};
 }
 
+// Sort mixed-script labels with accents and numbered suffixes. Vary the
+// input each time so prior pairwise comparisons cannot answer a new run.
+async function measureCollation(page, seed) {
+  function labels(seed) {
+    const names = ['Öster','Ada','Log','Goose','AI','Application','Ğör','Henri','Zeus','Ånd','çin',
+      'Açaí','𐐒','ärger','Олег','Δίκη','aço','Basil','きん','李','ópera','Peter','Emma'];
+    return Array.from({length:400}, (_, i) =>
+      names[(i*213+seed) % names.length] + ((i*493+19) % 841) + ' ' + seed);
+  }
+  const input = labels(seed);
+  const start = performance.now();
+  const result = await page.evaluate(items => {
+    return items.sort(new Intl.Collator('de-u-co-phonebk', {numeric:true}).compare);
+  }, input);
+  const total = performance.now()-start;
+  assert.deepEqual(result, input.sort(new Intl.Collator('de-u-co-phonebk', {numeric:true}).compare));
+  return {total};
+}
+
 async function measureArray(page) {
   const start = performance.now();
   const result = await page.evaluate(() => {
@@ -655,7 +674,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, collation:measureCollation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.

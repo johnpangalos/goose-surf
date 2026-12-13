@@ -1,5 +1,5 @@
 /* Locale data for the native adapter. The page owns Intl objects and caches
- * their results. Each call here owns only a single ICU operation. */
+ * their results. Keep only the most recently used collator per thread. */
 #include <glib.h>
 #include <json-c/json.h>
 #include <unicode/ubrk.h>
@@ -413,6 +413,193 @@ static json_object *display_name(const char *loc, json_object *o, const char *co
     return formatted(buf, n, status);
 }
 
+// Lookup truncates subtags, while ICU may also infer a script, e.g. zh-TW
+// matches zh-Hant-TW. Preserve the requested spelling in the latter case.
+static gboolean collator_locale(const char *loc, char *base, UErrorCode *status) {
+    uloc_getBaseName(loc, base, ULOC_FULLNAME_CAPACITY, status);
+    if (U_FAILURE(*status)) return FALSE;
+    while (*base) {
+        for (int32_t i = 0; i < ucol_countAvailable(); ++i) {
+            const char *available = ucol_getAvailable(i);
+            if (!strcmp(base, available)) return TRUE;
+            const char *script = strchr(available, '_');
+            if (script && strlen(script) > 5 && script[5] == '_' &&
+                (size_t)(script - available) == strcspn(base, "_") &&
+                !strncmp(base, available, script - available) && !strcmp(base + (script - available), script + 5)) return TRUE;
+        }
+        char *end = strrchr(base, '_');
+        if (!end) break;
+        *end = '\0';
+    }
+    g_strlcpy(base, "en_US", ULOC_FULLNAME_CAPACITY);
+    return FALSE;
+}
+
+// Only the three relevant Unicode extensions participate in collation.
+// Other ICU keywords must not override sensitivity or punctuation.
+typedef struct {
+    char locale[ULOC_FULLNAME_CAPACITY];
+    char name[ULOC_FULLNAME_CAPACITY];
+    UCollator *value;
+    char *key;
+    char requested[ULOC_FULLNAME_CAPACITY];
+} Collation;
+
+static gboolean open_collator(Collation *c, const char *loc, json_object *o, UErrorCode *status) {
+    char id[ULOC_FULLNAME_CAPACITY], co[ULOC_FULLNAME_CAPACITY] = {0};
+    char order[ULOC_FULLNAME_CAPACITY] = {0}, num[ULOC_FULLNAME_CAPACITY] = {0};
+    if (collator_locale(loc, id, status)) {
+        uloc_getKeywordValue(loc, "collation", co, sizeof co, status);
+        uloc_getKeywordValue(loc, "colcasefirst", order, sizeof order, status);
+        uloc_getKeywordValue(loc, "colnumeric", num, sizeof num, status);
+    }
+    if (U_FAILURE(*status)) return FALSE;
+    g_strlcpy(c->locale, id, sizeof c->locale);
+    const char *want = field(o, "collation");
+    const char *option = *want ? uloc_toLegacyType("co", want) : NULL;
+    gboolean search = !strcmp(field(o, "usage"), "search");
+    gboolean from_tag = FALSE, supported = FALSE;
+    g_strlcpy(c->name, "default", sizeof c->name);
+    UEnumeration *types = ucol_getKeywordValuesForLocale("collation", id, FALSE, status);
+    if (!types) return FALSE;
+    const char *type;
+    gboolean first = TRUE;
+    while ((type = uenum_next(types, NULL, status))) {
+        if (strcmp(type, "standard") && strcmp(type, "search")) {
+            if (first && !search) {
+                const char *value = uloc_toUnicodeLocaleType("co", type);
+                if (value) g_strlcpy(c->name, value, sizeof c->name);
+            }
+            if (!strcmp(type, co)) from_tag = TRUE;
+            if (option && !g_ascii_strcasecmp(type, option)) supported = TRUE;
+        }
+        first = FALSE;
+    }
+    uenum_close(types);
+    const char *selection = supported ? option : from_tag ? co : NULL;
+    if (selection) {
+        const char *value = uloc_toUnicodeLocaleType("co", selection);
+        if (!search && value) g_strlcpy(c->name, value, sizeof c->name);
+        // An overriding option changes the comparison but drops the
+        // overridden extension from the reported locale.
+        gboolean keep_tag = !supported || (!g_ascii_strcasecmp(co, option) && value && !strcmp(value, want));
+        if (from_tag ? keep_tag : !search)
+            uloc_setKeywordValue("collation", selection, c->locale, sizeof c->locale, status);
+    }
+    if (search || selection)
+        uloc_setKeywordValue("collation", search ? "search" : selection, id, sizeof id, status);
+
+    const char *kf = field(o, "caseFirst"), *kn = field(o, "numeric");
+    if (!strcmp(order, "lower") || !strcmp(order, "upper") || !strcmp(order, "no")) {
+        const char *v = !strcmp(order, "no") ? "false" : order;
+        if (!*kf || !strcmp(kf, v)) {
+            kf = v;
+            uloc_setKeywordValue("colcasefirst", order, c->locale, sizeof c->locale, status);
+        }
+    }
+    if (!strcmp(num, "yes") || !strcmp(num, "no")) {
+        const char *v = !strcmp(num, "yes") ? "true" : "false";
+        if (!*kn || !strcmp(kn, v)) {
+            kn = v;
+            uloc_setKeywordValue("colnumeric", num, c->locale, sizeof c->locale, status);
+        }
+    }
+    UCollator *collator = ucol_open(id, status);
+    if (!collator) return FALSE;
+    ucol_setAttribute(collator, UCOL_NORMALIZATION_MODE, UCOL_ON, status);
+    if (*kf) ucol_setAttribute(collator, UCOL_CASE_FIRST,
+        !strcmp(kf, "upper") ? UCOL_UPPER_FIRST : !strcmp(kf, "lower") ? UCOL_LOWER_FIRST : UCOL_OFF, status);
+    if (*kn) ucol_setAttribute(collator, UCOL_NUMERIC_COLLATION, !strcmp(kn, "true") ? UCOL_ON : UCOL_OFF, status);
+    const char *punct = field(o, "ignorePunctuation");
+    if (*punct) ucol_setAttribute(collator, UCOL_ALTERNATE_HANDLING,
+        !strcmp(punct, "true") ? UCOL_SHIFTED : UCOL_NON_IGNORABLE, status);
+    const char *s = field(o, "sensitivity");
+    if (!strcmp(s, "base") || !strcmp(s, "case")) ucol_setStrength(collator, UCOL_PRIMARY);
+    if (!strcmp(s, "accent")) ucol_setStrength(collator, UCOL_SECONDARY);
+    if (!strcmp(s, "case")) ucol_setAttribute(collator, UCOL_CASE_LEVEL, UCOL_ON, status);
+    if (U_FAILURE(*status)) { ucol_close(collator); return FALSE; }
+    c->value = collator;
+    return TRUE;
+}
+
+static void free_collator(void *ptr) {
+    Collation *c = ptr;
+    ucol_close(c->value);
+    g_free(c->key);
+    g_free(c);
+}
+
+static Collation *get_collator(const char *loc, json_object *o, UErrorCode *status) {
+    static GPrivate previous = G_PRIVATE_INIT(free_collator);
+    Collation *cached = g_private_get(&previous);
+    const char *key = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
+    if (cached && !strcmp(cached->requested, loc) && !strcmp(cached->key, key)) return cached;
+    Collation *c = g_new0(Collation, 1);
+    if (!open_collator(c, loc, o, status)) { g_free(c); return NULL; }
+    g_strlcpy(c->requested, loc, sizeof c->requested);
+    c->key = g_strdup(key);
+    g_private_replace(&previous, c);
+    return c;
+}
+
+static json_object *collator_options(const Collation *config, json_object *o) {
+    UErrorCode status = U_ZERO_ERROR;
+    UCollator *c = config->value;
+    char tag[ULOC_FULLNAME_CAPACITY];
+    UColAttributeValue order = ucol_getAttribute(c, UCOL_CASE_FIRST, &status);
+    const char *first = order == UCOL_UPPER_FIRST ? "upper" : order == UCOL_LOWER_FIRST ? "lower" : "false";
+    gboolean numeric = ucol_getAttribute(c, UCOL_NUMERIC_COLLATION, &status) == UCOL_ON;
+    gboolean punct = ucol_getAttribute(c, UCOL_ALTERNATE_HANDLING, &status) == UCOL_SHIFTED;
+    uloc_toLanguageTag(config->locale, tag, sizeof tag, TRUE, &status);
+    if (U_FAILURE(status)) return NULL;
+    json_object *resolved = json_object_new_object();
+    json_object_object_add(resolved, "locale", json_object_new_string(tag));
+    json_object_object_add(resolved, "usage", json_object_new_string(field(o, "usage")));
+    json_object_object_add(resolved, "sensitivity", json_object_new_string(field(o, "sensitivity")));
+    json_object_object_add(resolved, "ignorePunctuation", json_object_new_boolean(punct));
+    json_object_object_add(resolved, "collation", json_object_new_string(config->name));
+    json_object_object_add(resolved, "numeric", json_object_new_boolean(numeric));
+    json_object_object_add(resolved, "caseFirst", json_object_new_string(first));
+    return resolved;
+}
+
+// The caller owns the strings. Return a permutation so a stable sort keeps
+// the original code units, including distinct strings that collate equally.
+typedef struct {
+    const char *text;
+    int32_t len;
+    int32_t index;
+} CollatedString;
+
+static gint collated_compare(gconstpointer a, gconstpointer b, gpointer user) {
+    const CollatedString *x = a, *y = b;
+    const Collation *c = user;
+    UErrorCode status = U_ZERO_ERROR;
+    UCollationResult r = ucol_strcollUTF8(c->value, x->text, x->len, y->text, y->len, &status);
+    return U_SUCCESS(status) && r != UCOL_EQUAL ? r : x->index - y->index;
+}
+
+static json_object *collator_order(Collation *c, json_object *values) {
+    if (!json_object_is_type(values, json_type_array)) return NULL;
+    size_t n = json_object_array_length(values);
+    if (!n || n > 8192) return NULL;
+    CollatedString *entries = g_new(CollatedString, n);
+    for (size_t i = 0; i < n; ++i) {
+        json_object *v = json_object_array_get_idx(values, i);
+        if (!json_object_is_type(v, json_type_string)) { g_free(entries); return NULL; }
+        entries[i] = (CollatedString){json_object_get_string(v), json_object_get_string_len(v), i};
+    }
+#if GLIB_CHECK_VERSION(2, 82, 0)
+    g_sort_array(entries, n, sizeof *entries, collated_compare, c);
+#else
+    g_qsort_with_data(entries, n, sizeof *entries, collated_compare, c);
+#endif
+    json_object *out = json_object_new_array();
+    for (size_t i = 0; i < n; ++i) json_object_array_add(out, json_object_new_int(entries[i].index));
+    g_free(entries);
+    return out;
+}
+
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
     UErrorCode status = U_ZERO_ERROR;
@@ -420,6 +607,11 @@ static json_object *operate(json_object *req) {
     int32_t used;
     uloc_forLanguageTag(tag, loc, sizeof loc, &used, &status);
     if (status != U_ZERO_ERROR || used == 0 || (size_t)used != strlen(tag)) return NULL;
+    if (!strcmp(method, "collatorLocale")) {
+        char base[ULOC_FULLNAME_CAPACITY];
+        gboolean supported = collator_locale(loc, base, &status);
+        return U_SUCCESS(status) ? json_object_new_boolean(supported) : NULL;
+    }
     if (!strcmp(method, "canonical")) {
         char out[ULOC_FULLNAME_CAPACITY];
         uloc_toLanguageTag(loc, out, sizeof out, TRUE, &status);
@@ -435,6 +627,22 @@ static json_object *operate(json_object *req) {
     json_object *o = json_object_object_get(req, "options");
     json_object *a = json_object_object_get(req, "a");
     if (!json_object_is_type(o, json_type_object)) return NULL;
+    if (!strcmp(method, "collatorOptions") || !strcmp(method, "compare") || !strcmp(method, "order")) {
+        Collation *c = get_collator(loc, o, &status);
+        if (!c) return NULL;
+        json_object *out = NULL;
+        if (!strcmp(method, "collatorOptions")) out = collator_options(c, o);
+        else if (!strcmp(method, "order")) out = collator_order(c, a);
+        else {
+            json_object *b = json_object_object_get(req, "b");
+            if (json_object_is_type(a, json_type_string) && json_object_is_type(b, json_type_string)) {
+                UCollationResult r = ucol_strcollUTF8(c->value, json_object_get_string(a), json_object_get_string_len(a),
+                    json_object_get_string(b), json_object_get_string_len(b), &status);
+                if (U_SUCCESS(status)) out = json_object_new_int(r);
+            }
+        }
+        return out;
+    }
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
@@ -463,21 +671,6 @@ static json_object *operate(json_object *req) {
         int32_t n = uplrules_select(rules, g_ascii_strtod(input, NULL), buf, G_N_ELEMENTS(buf), &status);
         uplrules_close(rules);
         return formatted(buf, n, status);
-    }
-    if (!strcmp(method, "compare")) {
-        json_object *b = json_object_object_get(req, "b");
-        if (!json_object_is_type(b, json_type_string)) return NULL;
-        UCollator *collator = ucol_open(loc, &status);
-        if (!collator) return NULL;
-        const char *s = field(o, "sensitivity");
-        if (!strcmp(s, "base") || !strcmp(s, "case")) ucol_setStrength(collator, UCOL_PRIMARY);
-        if (!strcmp(s, "accent")) ucol_setStrength(collator, UCOL_SECONDARY);
-        if (!strcmp(s, "case")) ucol_setAttribute(collator, UCOL_CASE_LEVEL, UCOL_ON, &status);
-        if (!strcmp(field(o, "numeric"), "true")) ucol_setAttribute(collator, UCOL_NUMERIC_COLLATION, UCOL_ON, &status);
-        UCollationResult r = ucol_strcollUTF8(collator, input, json_object_get_string_len(a),
-            json_object_get_string(b), json_object_get_string_len(b), &status);
-        ucol_close(collator);
-        return U_SUCCESS(status) ? json_object_new_int(r) : NULL;
     }
     return NULL;
 }

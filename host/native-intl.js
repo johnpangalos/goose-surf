@@ -10,7 +10,8 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
   try {
     const tags = [...new Set(locales.map(l => call('canonical', l)))];
     if (method === 'getCanonicalLocales') return {value:tags};
-    const locale = tags[0] || 'en-US';
+    const accepts = tag => call('collatorLocale', tag);
+    const locale = (cls === 'Collator' && tags.length > 1 ? tags.find(accepts) : tags[0]) || 'en-US';
     const o = {locale};
     const resolved = method === 'resolvedOptions';
     const arg = args[0];
@@ -135,8 +136,21 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
         return {value:call('relative', locale, o, String(value), unit)};
       }
     } else if (cls === 'Collator') {
-      o.numeric = !!options.numeric;
+      choice('localeMatcher', ['lookup','best fit'], 'best fit');
+      if (method === 'supportedLocalesOf') return {value:tags.filter(accepts)};
+      o.usage = choice('usage', ['sort','search'], 'sort');
+      if (options.collation !== undefined) {
+        const co = String(options.collation);
+        if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(co)) throw new RangeError('Invalid collation');
+        o.collation = co;
+      }
+      if (options.numeric !== undefined) o.numeric = !!options.numeric;
+      if (options.caseFirst !== undefined)
+        o.caseFirst = choice('caseFirst', ['upper','lower','false']);
       o.sensitivity = choice('sensitivity', ['base','accent','case','variant'], 'variant');
+      if (options.ignorePunctuation !== undefined) o.ignorePunctuation = !!options.ignorePunctuation;
+      if (resolved) return {value:call('collatorOptions', locale, o)};
+      if (method === 'order') return {value:call('order', locale, o, arg)};
       if (method === 'compare') return run('compare');
     } else if (cls === 'Segmenter') {
       o.granularity = choice('granularity',['grapheme','word','sentence'],'grapheme');
