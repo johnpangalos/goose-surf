@@ -401,7 +401,13 @@ T.domArguments = async ({ page }) => {
     const node = el.getAttributeNode('class');
     const observer = new MutationObserver(() => {});
     observer.observe(el, { attributes:true, attributeOldValue:true });
+    let intercepted = 0;
+    el.setAttribute = () => { intercepted++; };
     el.className = 'new';
+    el.id = {toString() { return 'reflected'; }};
+    el.slot = 'action';
+    const records = observer.takeRecords().map(r => [r.attributeName, r.oldValue]);
+    observer.disconnect();
     const calls = [];
     customElements.define('x-attrs', class extends HTMLElement {
       static get observedAttributes() { return ['id']; }
@@ -409,13 +415,15 @@ T.domArguments = async ({ page }) => {
     });
     const custom = document.createElement('x-attrs');
     custom.setAttribute('ID', 'one');
+    custom.id = 'two';
     return [errors, el.localName, document.createElement(undefined).localName,
             el.getAttribute('data-Ä'), el.getAttribute('data-ä'), node.value,
-            observer.takeRecords().map(r => r.oldValue), calls];
+            el.getAttribute('id'), el.getAttribute('slot'), intercepted, records, calls];
   });
   assert.deepEqual(values, [
     ['TypeError', 'TypeError', 'TypeError', 'TypeError', 'InvalidCharacterError'],
-    'div', 'undefined', 'undefined', null, 'new', ['old'], [['id', null, 'one']]
+    'div', 'undefined', 'undefined', null, 'new', 'reflected', 'action', 0,
+    [['class', 'old'], ['id', null], ['slot', null]], [['id', null, 'one'], ['id', 'one', 'two']]
   ]);
 };
 T.webgl = async ({page}) => {

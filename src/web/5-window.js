@@ -19,7 +19,9 @@ const domWatch = [observers, ranges, iterators, customs, false];
 $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
   Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
   Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get,
-  Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get);
+  Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
+  Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
+  Object.getOwnPropertyDescriptor(Element.prototype, 'id').set);
 const document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);

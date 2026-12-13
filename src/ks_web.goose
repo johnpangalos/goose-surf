@@ -720,6 +720,33 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
     }
     return true;
 }
+// Attribute writes with no type-specific follow-up. Keep conversion,
+// observer delivery, existing Attr wrappers and custom element reactions
+// in JS. Named attribute setters do not dispatch through this.setAttribute.
+fn simple_attribute(es: Es&, op: i64, base: i64, argc: i64, n: i64) -> bool {
+    let receiver = es.stack[base - 1];
+    if es.nodes[n].kind != NK_ELEMENT || es.objs[receiver.r].count != 0 { return false; }
+    let watch = el_get(es, es.dom_watch, 0);
+    if watch.k != VK_OBJ || es.objs[watch.r].cls != OC_ARRAY || es.objs[watch.r].el_len != 0 { return false; }
+    let value = arg(es, base, argc, if op == 6 { 1 } else { 0 });
+    if value.k != VK_STR { return false; }
+    var key = if op == 7 { A_CLASS } else { A_ID };
+    if op == 6 {
+        let v = arg(es, base, argc, 0);
+        if v.k != VK_STR || !attr_name_valid(es, v.r) { return false; }
+        let name = if es.nodes[n].ns == 0 { web_lower(es, v.r) } else { v.r };
+        if str_eq_ascii(es, name, "class") { key = A_CLASS; }
+        else if str_eq_ascii(es, name, "id") { key = A_ID; }
+        else if str_starts_ascii(es, name, "data-") || str_starts_ascii(es, name, "aria-") ||
+            str_eq_ascii(es, name, "title") || str_eq_ascii(es, name, "role") { key = intern(es, name); }
+        else { return false; }
+    }
+    text_escape(es, value);
+    attr_set(es, n, key, value.r);
+    es.stack[base - 2] = v_undef();
+    es.sp = base - 1;
+    return true;
+}
 // Only original prelude templates can reach this tier. Method lookup and
 // argument evaluation have already run. A guard miss resumes at the JS
 // entry point without invoking any getter or mutating the tree.
@@ -738,6 +765,7 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || truthy(es, el_get(es, w, 4)) { return false; }
     let parent = node_of(es, es.stack[base - 1]);
     if parent < 0 { return false; }
+    if op >= 6 && op <= 8 { return simple_attribute(es, op, base, argc, parent); }
     let map = el_get(es, w, 3);
     if map.k != VK_OBJ || es.objs[map.r].cls != OC_MAP || es.maptabs[es.objs[map.r].a].size != 0 { return false; }
     // A user-defined Map.size getter must still run in the slow path.
@@ -844,10 +872,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
     if id == 1587 {
-        if !es.hosted && es.dom_watch < 0 && argc == 7 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+        if !es.hosted && es.dom_watch < 0 && argc == 10 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");
-            for i in 6 {
+            for i in 9 {
                 let v = es.stack[ab + 1 + i];
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpls[es.objs[v.r].a].tier = -2 - i; }
             }

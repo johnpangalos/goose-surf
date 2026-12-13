@@ -757,6 +757,21 @@ const adjacent = (el, where, node, m) => {
   fail('SyntaxError', `Failed to execute '${m}' on 'Element': The value provided ('${where}') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'.`);
 };
 const nullStr = v => (v === null ? '' : str(v));
+// Reflected attributes use the same DOM steps even when a page
+// provides its own setAttribute method.
+const setStringAttribute = (el, n, v) => {
+  v = str(v);
+  // These names have no element-specific insertion steps. Preserve
+  // attribute node identity, observer records and upgrade callbacks.
+  if ((n === 'class' || n === 'id') && !observers.length && !el[ATTRS] && !el[UP]) {
+    $.setAttr(el, n, v);
+    return;
+  }
+  const old = $.attr(el, n);
+  if (el[ATTRS] && old !== null) { const x = findAttr(el, n); if (x.i) { putAttr(el, x, v); return; } }
+  $.setAttr(el, n, v);
+  attrChanged(el, n, old, v, null);
+};
 class Element extends Node {
   get customElementRegistry() { return registryFor(this); }
   constructor() { illegal(); }
@@ -765,11 +780,11 @@ class Element extends Node {
   get localName() { return $.name(this); }
   get tagName() { const n = qualified(this); return htmlNames(this) ? uc(n) : n; }
   get id() { return $.attr(this, 'id') || ''; }
-  set id(v) { this.setAttribute('id', v); }
+  set id(v) { setStringAttribute(this, 'id', v); }
   get className() { return $.attr(this, 'class') || ''; }
-  set className(v) { this.setAttribute('class', v); }
+  set className(v) { setStringAttribute(this, 'class', v); }
   get slot() { return $.attr(this, 'slot') || ''; }
-  set slot(v) { this.setAttribute('slot', v); }
+  set slot(v) { setStringAttribute(this, 'slot', v); }
   hasAttributes() { return $.attrNames(this).length > 0; }
   get attributes() { return cached(this, 'attributes', () => attributeMap(this)); }
   getAttributeNames() { return $.attrNames(this); }
@@ -780,17 +795,7 @@ class Element extends Node {
     n = str(n);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
-    v = str(v);
-    // These names have no element-specific insertion steps. Preserve
-    // attribute node identity, observer records and upgrade callbacks.
-    if ((n === 'class' || n === 'id') && !observers.length && !this[ATTRS] && !this[UP]) {
-      $.setAttr(this, n, v);
-      return;
-    }
-    const old = $.attr(this, n);
-    if (this[ATTRS] && old !== null) { const x = findAttr(this, n); if (x.i) { putAttr(this, x, v); return; } }
-    $.setAttr(this, n, v);
-    attrChanged(this, n, old, v, null);
+    setStringAttribute(this, n, v);
   }
   setAttributeNS(ns, n, v) { need(3, arguments, "'setAttributeNS' on 'Element'"); const [uri, , local] = extract(ns, n, false); v = str(v); const x = findAttrNS(this, uri, local); putAttr(this, x || { name: str(n), local, i: attrNs(uri), ns: uri }, v); }
   removeAttribute(n) { need(1, arguments, "'removeAttribute' on 'Element'"); n = htmlNames(this) ? lc(n) : str(n); if ($.attr(this, n) === null) return; dropAttr(this, findAttr(this, n)); }
