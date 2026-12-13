@@ -1091,6 +1091,23 @@ a fresh screenshot. The wire version is 18. The recorder sends the
 composited pixels in a single image fill. Vector paths, separate glyph
 runs, terminal-specific layout and scroll-shift deltas remain unsupported.
 
+When a label changes length, the painter now compares the unchanged
+glyphs at both ends of the paint list. The [nine-run comparison](docs/scene-capture.json)
+edited 60 labels on a 500-row page at 1280 × 720. The time includes
+the script edits and scene replies. The bytes include both base64
+fields, including the first full scene. The players reconstructed all
+60 frames with the same pixels as forced full captures.
+
+| Browser | 60 edits and captures | Median capture after the first | Partial replies | Encoded bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Goose `aed6006` | 344.13 ms | 6.87 ms | 26 | 4,256,252 |
+| Goose `cab149b` | 160.94 ms | 2.06 ms | 59 | 625,992 |
+| Kitesurf | 130.06 ms | 1.25 ms | 0 | 724,272 |
+
+Kitesurf recorded drawing commands and resource references. Goose sent
+compressed pixels. These times exclude client replay and later resource
+requests. See the [benchmark instructions](docs/benchmarks.md).
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native

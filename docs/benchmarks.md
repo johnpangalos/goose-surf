@@ -42,6 +42,16 @@ separates loading, the 20 updates and screenshot time. Each run uses
 full layout, including text measurement. Run `node test/retained.mjs`
 to compare resizes across wrapping thresholds with fresh layout.
 
+Run `KS_HOST=out/ks-serve node tools/bench-browser.mjs goose scene` to
+record 60 changes to the first 24 labels of a 500-row list. The total
+includes edits and CDP replies. The per-capture median excludes the
+first capture and the edits. The transfer count adds the two base64
+fields from every response. Client replay, later resource requests and
+page setup are outside the timer. The `compare scene` command runs
+Goose and Kitesurf. Chromium has no `Kitesurf.recordScene` command.
+[The nine-run measurements](scene-capture.json) include both Goose
+revisions and the reference container digest.
+
 The `lifetime` workload records process tree PSS in KiB in one tab
 after every 100,000 padded values, then after every 20 navigations.
 It runs once per browser and checks each result along the way.

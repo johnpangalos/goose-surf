@@ -1,0 +1,279 @@
+{
+  "method": "tools/bench-browser.mjs compare scene with RUNS=9 and CPU_TIME=1. Warm Linux x64 processes, a fresh 1280 by 720 page for each iteration, rotating order. Total milliseconds include 60 text updates and CDP scene replies. The per-capture median excludes the first capture and each edit. Encoded bytes count both base64 string lengths including the first frame. Replay and subsequent resource lookups excluded. Browser tree PSS in KiB.",
+  "builds": {
+    "baseline": "aed600679df51449b76d27127057016f64c7ebac",
+    "goose": "cab149bcd0ad449c1c24f3513815d85b78884eda",
+    "kitesurf": "ghcr.io/cloudflare/kitesurf@sha256:a2933d7a4f7491203095d300c3dc4b7dff59fda7976df443aed0afc54381e503"
+  },
+  "files": {
+    "application": 9914129,
+    "sharedLibraries": 72473480,
+    "scenePlayer": 59167
+  },
+  "measurements": [
+    {
+      "kind": "baseline",
+      "workload": "scene",
+      "runs": 9,
+      "median": {
+        "total": 344.1293679999999,
+        "medianUpdateSceneMs": 6.8713030000008075,
+        "encodedBytes": 4256252,
+        "partial": 26,
+        "cpuMs": 330.39348999999993,
+        "pss": 37459
+      },
+      "peakSampleKiB": 37481,
+      "data": [
+        {
+          "total": 339.2065560000001,
+          "medianUpdateSceneMs": 6.8330530000000635,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 324.823918,
+          "pss": 37419
+        },
+        {
+          "total": 343.7546510000002,
+          "medianUpdateSceneMs": 6.996792000000369,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 329.87083299999995,
+          "pss": 37443
+        },
+        {
+          "total": 346.5096870000002,
+          "medianUpdateSceneMs": 6.782474000000093,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 332.76398100000006,
+          "pss": 37455
+        },
+        {
+          "total": 344.1293679999999,
+          "medianUpdateSceneMs": 7.14234099999976,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 330.39348999999993,
+          "pss": 37459
+        },
+        {
+          "total": 359.29263700000047,
+          "medianUpdateSceneMs": 7.263460000000123,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 343.799843,
+          "pss": 37459
+        },
+        {
+          "total": 389.4018950000009,
+          "medianUpdateSceneMs": 6.8713030000008075,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 364.134644,
+          "pss": 37463
+        },
+        {
+          "total": 327.68492699999933,
+          "medianUpdateSceneMs": 6.795893000000433,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 316.628818,
+          "pss": 37471
+        },
+        {
+          "total": 344.9816839999994,
+          "medianUpdateSceneMs": 6.839462999999341,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 331.2235319999999,
+          "pss": 37471
+        },
+        {
+          "total": 340.5924070000001,
+          "medianUpdateSceneMs": 7.153371999999763,
+          "encodedBytes": 4256252,
+          "partial": 26,
+          "cpuMs": 327.8743669999999,
+          "pss": 37473
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "scene",
+      "runs": 9,
+      "median": {
+        "total": 160.9405540000007,
+        "medianUpdateSceneMs": 2.059468999999808,
+        "encodedBytes": 625992,
+        "partial": 59,
+        "cpuMs": 148.51176400000003,
+        "pss": 37870
+      },
+      "peakSampleKiB": 37888,
+      "data": [
+        {
+          "total": 163.65351999999984,
+          "medianUpdateSceneMs": 2.09188899999981,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 147.897392,
+          "pss": 37798
+        },
+        {
+          "total": 161.334742,
+          "medianUpdateSceneMs": 2.059468999999808,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 149.873396,
+          "pss": 37862
+        },
+        {
+          "total": 158.30469900000026,
+          "medianUpdateSceneMs": 2.0359990000001744,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 147.007106,
+          "pss": 37866
+        },
+        {
+          "total": 160.43218699999989,
+          "medianUpdateSceneMs": 2.018528999999944,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 149.47409800000003,
+          "pss": 37870
+        },
+        {
+          "total": 158.54731700000048,
+          "medianUpdateSceneMs": 2.041929999999411,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 146.33916,
+          "pss": 37870
+        },
+        {
+          "total": 161.73173000000043,
+          "medianUpdateSceneMs": 2.1204289999996035,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 148.51176400000003,
+          "pss": 37874
+        },
+        {
+          "total": 160.9405540000007,
+          "medianUpdateSceneMs": 2.0785690000002432,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 149.03511,
+          "pss": 37874
+        },
+        {
+          "total": 163.9983570000004,
+          "medianUpdateSceneMs": 2.154497999999876,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 152.454553,
+          "pss": 37878
+        },
+        {
+          "total": 158.898596,
+          "medianUpdateSceneMs": 2.047269000000597,
+          "encodedBytes": 625992,
+          "partial": 59,
+          "cpuMs": 146.387518,
+          "pss": 37884
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "scene",
+      "runs": 9,
+      "median": {
+        "total": 130.06242999999995,
+        "medianUpdateSceneMs": 1.2465529999990395,
+        "encodedBytes": 724272,
+        "partial": 0,
+        "cpuMs": 313.4915420000001,
+        "pss": 581312
+      },
+      "peakSampleKiB": 590108,
+      "data": [
+        {
+          "total": 139.749908,
+          "medianUpdateSceneMs": 1.2964730000001055,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 499.8356719999998,
+          "pss": 576048
+        },
+        {
+          "total": 129.67816200000016,
+          "medianUpdateSceneMs": 1.24269299999969,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 359.6759059999998,
+          "pss": 577704
+        },
+        {
+          "total": 133.73915099999977,
+          "medianUpdateSceneMs": 1.2688740000003236,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 379.87397,
+          "pss": 580848
+        },
+        {
+          "total": 133.82856100000026,
+          "medianUpdateSceneMs": 1.2625339999999596,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 362.10448399999984,
+          "pss": 580988
+        },
+        {
+          "total": 130.06242999999995,
+          "medianUpdateSceneMs": 1.234983000000284,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 291.212007,
+          "pss": 581312
+        },
+        {
+          "total": 131.31107299999985,
+          "medianUpdateSceneMs": 1.2735529999999926,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 281.69458499999996,
+          "pss": 581708
+        },
+        {
+          "total": 126.40124000000014,
+          "medianUpdateSceneMs": 1.2241629999998622,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 280.8738560000001,
+          "pss": 584336
+        },
+        {
+          "total": 129.19805499999984,
+          "medianUpdateSceneMs": 1.2442030000001978,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 313.4915420000001,
+          "pss": 586464
+        },
+        {
+          "total": 128.77478800000063,
+          "medianUpdateSceneMs": 1.2465529999990395,
+          "encodedBytes": 724272,
+          "partial": 0,
+          "cpuMs": 288.62650800000006,
+          "pss": 590108
+        }
+      ]
+    }
+  ]
+}
