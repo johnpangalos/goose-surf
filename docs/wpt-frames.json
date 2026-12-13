@@ -1,26 +1,27 @@
 {
-  "engine": "37da821a60bac66bf1bd33ed35b4093e090c65a1",
+  "engine": "5521a75099a25ddb1a426a640d3ab81785610b11",
   "adapter": "node",
   "suite": "7c050cb21480ae52cc9a811806bcdf9bc76f69be",
   "wpt": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
-  "workers": 6,
-  "timeoutMs": 25000,
+  "timeoutMs": 55000,
+  "workers": 4,
+  "rerunSettings": {},
   "first": {
     "files": 12862,
     "actual": {
       "CRASH": 1,
-      "ERROR": 39,
-      "FAIL": 1609,
-      "PASS": 11088,
-      "TIMEOUT": 125
+      "ERROR": 38,
+      "FAIL": 1516,
+      "PASS": 11200,
+      "TIMEOUT": 107
     },
     "upstreamPass": 9695,
-    "bothPass": 9629,
+    "bothPass": 9638,
     "additionalPassesByUpstreamStatus": {
-      "ERROR": 10,
-      "FAIL": 1323,
+      "ERROR": 12,
+      "FAIL": 1414,
       "SKIP": 17,
-      "TIMEOUT": 109
+      "TIMEOUT": 119
     }
   },
   "rerun": {
@@ -34,26 +35,24 @@
     "files": 12862,
     "actual": {
       "CRASH": 1,
-      "ERROR": 39,
-      "FAIL": 1609,
-      "PASS": 11088,
-      "TIMEOUT": 125
+      "ERROR": 38,
+      "FAIL": 1516,
+      "PASS": 11200,
+      "TIMEOUT": 107
     },
     "upstreamPass": 9695,
-    "bothPass": 9629,
+    "bothPass": 9638,
     "additionalPassesByUpstreamStatus": {
-      "ERROR": 10,
-      "FAIL": 1323,
+      "ERROR": 12,
+      "FAIL": 1414,
       "SKIP": 17,
-      "TIMEOUT": 109
+      "TIMEOUT": 119
     }
   },
   "rerunTests": [],
   "rerunOutcomes": {},
   "remainingUpstreamPasses": {
     "/cors/access-control-expose-headers-parsing.window.html": "FAIL",
-    "/css/css-align/blocks/align-content-block-005.html": "FAIL",
-    "/css/css-align/inheritance.html": "FAIL",
     "/css/css-anchor-position/anchor-animation-iacvt.html": "FAIL",
     "/css/css-anchor-position/anchor-name-shadow-lower-tree.html": "FAIL",
     "/css/css-anchor-position/at-position-try-invalidation-shadow-dom.html": "FAIL",
@@ -66,9 +65,6 @@
     "/css/css-grid/alignment/grid-baseline-001.html": "FAIL",
     "/css/css-grid/grid-model/grid-gutters-and-flex-content-001.html": "FAIL",
     "/css/css-images/image-set/image-set-computed.sub.html": "FAIL",
-    "/css/css-masking/animations/clip-path-interpolation-shape-control-points.html": "FAIL",
-    "/css/css-masking/clip-path/animations/clip-path-shape-interpolation-with-zoom.html": "FAIL",
-    "/css/css-masking/hit-test/clip-path-shape-polygon-and-box-shadow.html": "FAIL",
     "/css/css-position/multicol/static-position/vlr-ltr-ltr-in-multicol.html": "FAIL",
     "/css/css-position/multicol/static-position/vlr-ltr-rtl-in-multicol.tentative.html": "FAIL",
     "/css/css-position/multicol/static-position/vrl-ltr-ltr-in-multicol.html": "FAIL",
@@ -89,7 +85,6 @@
     "/css/css-values/attr-security-transition-interpolated.html": "FAIL",
     "/css/css-values/calc-infinity-nan-computed.html": "FAIL",
     "/css/css-values/calc-infinity-nan-serialize-length.html": "FAIL",
-    "/css/css-values/calc-size/calc-size-no-body-height-quirk-001.html": "FAIL",
     "/css/css-values/exp-log-compute.html": "FAIL",
     "/css/css-values/progress-computed.html": "FAIL",
     "/css/css-values/typed_arithmetic.html": "FAIL",
@@ -100,9 +95,6 @@
     "/css/css-writing-modes/bidi-line-break-001.html": "FAIL",
     "/css/cssom-view/scrollIntoView-stuck.tentative.html": "FAIL",
     "/css/filter-effects/backdrop-filter-corner-shape-change.html": "FAIL",
-    "/css/filter-effects/backdrop-filter-edge-behavior.html": "FAIL",
-    "/css/filter-effects/backdrop-filter-root-element.html": "FAIL",
-    "/css/filter-effects/blur-text.html": "FAIL",
     "/css/printing/huge-font-crash-print.html": "ERROR",
     "/css/printing/pseudo-animations-print.html": "FAIL",
     "/fetch/api/cors/cors-preflight-not-cors-safelisted.any.html": "FAIL",
