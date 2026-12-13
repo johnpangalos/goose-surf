@@ -1,4 +1,4 @@
-// Save the built-in web.js bytecode and the first window after collection.
+// Save web.js or host.js with its initial objects after collection.
 // Only this executable's read-only data can supply the snapshot. Its four
 // blocks hold strings, templates, instructions and heap records. Addresses
 // are arena offsets. Process-specific state is created at startup.
@@ -15,21 +15,32 @@ fn valid_heap_class(cls: i64) -> bool {
         cls == OC_BUFFER || cls == OC_NODE || gc_is_collection(cls);
 }
 
+// Most saved bindings point to an object or a string. Store the kind
+// beside the descriptor flags and give the arena index a variable width.
+// The escape also preserves every bit of doubles, including negative zero.
+fn saved_kind(v: u64) -> i64 {
+    let k = pv_k(v);
+    if k <= VK_OBJ && k != VK_NUM && pv_r(v) >= 0 { return k; }
+    return VK_NUM;
+}
+
 fn encode_props(es: const Es&, o: const Obj&, origin_old: i64, out: u8[>..]&) {
     enc_uv(out, o.count);
     var p = o.first;
     while p >= 0 {
         let pr = es.props[p];
         enc_sv(out, pr.key);
-        out.push(pr.flags as! u8);
         if (pr.flags & PF_ACCESSOR) != 0 {
+            out.push(pr.flags as! u8);
             let pair = es.accessors[prop_access(pr)];
             enc_sv(out, pair.getter);
             enc_sv(out, pair.setter);
-        } else if p == origin_old {
-            enc_u64(out, 0);
         } else {
-            enc_u64(out, pr.v);
+            let v = if p == origin_old { 0 as u64 } else { pr.v };
+            let kind = saved_kind(v);
+            out.push(((kind << 4) | pr.flags) as! u8);
+            if kind == VK_NUM { enc_u64(out, v); }
+            else { enc_uv(out, pv_r(v)); }
         }
         p = pr.next;
     }
@@ -39,12 +50,14 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     // Strict invariant checks on post-GC realm-0 state before emitting snapshot.
     if es.timers.len != 0 || es.page_tasks.len != 0 || es.jobs.len != 0 || es.promises.len != 0 || es.susp.len != 0 { return prelude_error("async state"); }
     if es.gc_templates.len != 0 || es.global_lex_env != -1 || es.leaves.len != 0 { return prelude_error("gc_templates/lex/leaves"); }
-    if es.nodes.len != 1 || es.attrs.len != 0 || es.decls.len != 0 || es.rules.len != 0 || es.sheets.len != 0 { return prelude_error("dom/css"); }
+    if es.nodes.len != (if es.gc_host { 0 } else { 1 }) || es.attrs.len != 0 || es.decls.len != 0 || es.rules.len != 0 || es.sheets.len != 0 { return prelude_error("dom/css"); }
     if es.css_regs.len != 0 || es.web_fonts.len != 0 || es.faces.len != 0 || es.imgs.len != 0 { return prelude_error("fonts/imgs"); }
     if es.w_mods.len != 0 || es.w_insts.len != 0 || es.handles.len != 0 || es.realms.len != 1 || es.slots.len != 1 { return prelude_error("wasm/realms"); }
     if es.rooms.len != 0 || es.gc_candidates.len != 0 || es.gc_text_free.len != 0 { return prelude_error("gc_text"); }
-    let nd = es.nodes[0];
-    if nd.first != -1 || nd.last != -1 || nd.attr != -1 || nd.parent != -1 || nd.data != -1 || nd.ext != -1 || nd.state != 0 { return prelude_error("doc node"); }
+    if !es.gc_host {
+        let nd = es.nodes[0];
+        if nd.first != -1 || nd.last != -1 || nd.attr != -1 || nd.parent != -1 || nd.data != -1 || nd.ext != -1 || nd.state != 0 { return prelude_error("doc node"); }
+    }
     for e in es.envs {
         if env_gkey(es, e) >= 0 { return prelude_error("env global_key"); }
     }
@@ -79,8 +92,11 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     }
 
     let hooks_id = es.realms[0].hooks;
-    let origin_key = atom(es, "origin");
-    let origin_old = if hooks_id >= 0 { own_prop(es, hooks_id, origin_key) } else { -1 };
+    var origin_old: i64 = -1;
+    if hooks_id >= 0 {
+        let origin_key = atom(es, "origin");
+        origin_old = own_prop(es, hooks_id, origin_key);
+    }
 
     // Block 3. Post-GC Heap Snapshot
     var origin_out: i64 = -1;
@@ -113,7 +129,7 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     enc_sv(sec3, es.dom_document);
     enc_sv(sec3, es.realms[0].hooks);
     enc_sv(sec3, es.realms[0].alone);
-    enc_sv(sec3, es.nodes[0].wrap);
+    enc_sv(sec3, if es.gc_host { -1 } else { es.nodes[0].wrap as i64 });
     enc_sv(sec3, origin_out);
 
     var prev_fn_a: i64 = 0;
@@ -206,7 +222,12 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     for e in es.envs {
         enc_sv(sec3, e.parent);
         enc_uv(sec3, e.len);
-        for j in e.len { enc_u64(sec3, es.env_vals[e.start + j]); }
+        for j in e.len {
+            let v = es.env_vals[e.start + j];
+            let kind = saved_kind(v);
+            if kind == VK_NUM { sec3.push(VK_NUM as u8); enc_u64(sec3, v); }
+            else { enc_uv(sec3, ((pv_r(v) as i64) << 3) | kind); }
+        }
     }
     enc_uv(sec3, es.bytes.len);
     sec3.append(es.bytes[..]);
@@ -236,7 +257,8 @@ fn decode_props(es: Es&, src: const u8[:], r: Reader&, id: i64, indexed: bool, n
         let pid = p_cur + j;
         let key = dec_sv(src, r);
         if r.pos >= src.len { return false; }
-        let pflags = src[r.pos] as i64;
+        let tag = src[r.pos] as i64;
+        let pflags = tag & 15;
         r.pos += 1;
         var value = PV_UNDEF;
         if (pflags & PF_ACCESSOR) != 0 {
@@ -248,7 +270,9 @@ fn decode_props(es: Es&, src: const u8[:], r: Reader&, id: i64, indexed: bool, n
             a_cur += 1;
             es.accessors[access] = Accessor { getter: getter as i32, setter: setter as i32 };
         } else {
-            value = dec_u64(src, r);
+            let kind = tag >> 4;
+            if kind == VK_NUM { value = dec_u64(src, r); }
+            else { value = pv_tag(kind as i32, dec_uv(src, r) as i32); }
         }
         es.props[pid] = Prop {
             key: key as i32, v: value, flags: pflags as u8,
@@ -262,7 +286,8 @@ fn decode_props(es: Es&, src: const u8[:], r: Reader&, id: i64, indexed: bool, n
 
 fn prelude_load(es: Es&, base: PreludeBase) -> bool {
     var program = Program {};
-    if es.nodes.len != 1 || !load_program(es, base, PRELUDE_MAGIC, program) { return false; }
+    let magic = if es.gc_host { HOST_MAGIC } else { PRELUDE_MAGIC };
+    if es.nodes.len != (if es.gc_host { 0 } else { 1 }) || !load_program(es, base, magic, program) { return false; }
     es.prelude = program.entry;
 
     // Block 3. Post-GC Heap Snapshot
@@ -363,8 +388,8 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
                 if tag == OC_REGEXP {
                     oa = dec_sv(src, r);
                     ob = dec_sv(src, r);
-                    oc = re_compile(es, oa, ob);
-                    if oc < 0 { return false; }
+                    // The recorder already compiled and validated the expression.
+                    // Defer recreating the program until a page first uses it.
                 } else if gc_is_collection(tag) {
                     let tab = map_new_tab(es);
                     let n_ent = dec_uv(src, r);
@@ -414,7 +439,11 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
             let elen = dec_uv(src, r);
             if ev_cur + elen > n_envv { return false; }
             es.envs[i] = Env { parent: parent as i32, start: ev_cur as i32, len: elen as i32 };
-            for j in elen { es.env_vals[ev_cur + j] = dec_u64(src, r); }
+            for j in elen {
+                let v = dec_uv(src, r);
+                let kind = (v & 7) as i32;
+                es.env_vals[ev_cur + j] = if kind == VK_NUM { dec_u64(src, r) } else { pv_tag(kind, (v >> 3) as i32) };
+            }
             ev_cur += elen;
         }
         if ev_cur != n_envv { return false; }
@@ -444,15 +473,15 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.dom_document = dom_doc;
         es.realms[0].hooks = hooks;
         es.realms[0].alone = alone;
-        es.nodes[0].wrap = doc_wrap as i32;
+        if !es.gc_host { es.nodes[0].wrap = doc_wrap as i32; }
         if origin_prop >= 0 && origin_prop < es.props.len {
             es.props[origin_prop].v = val_pack_num(floor((time_ns() as f64) / 1000000.0));
         }
         es.proto_ver += 1;
         es.proto_bits.clear();
         pin_scripts(es);
-        es.gc_floor = base.objects;
-        es.gc_base_objs = es.objs.len;
+        es.gc_floor = if es.gc_host { es.objs.len } else { base.objects };
+        if !es.gc_host { es.gc_base_objs = es.objs.len; }
         es.recent_text.clear();
         gc_budget(es);
     }

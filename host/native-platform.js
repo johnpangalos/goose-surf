@@ -1,4 +1,4 @@
-const process = {env:{KS_TOUCH:bridge(20)}};
+const process = {env:{get KS_TOUCH() { return bridge(20); }}};
 const performance = {now: () => Date.now()};
 const setImmediate = fn => setTimeout(fn, 0);
 const now = () => performance.now() / 1000;

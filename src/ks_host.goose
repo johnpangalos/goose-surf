@@ -7,7 +7,7 @@ import es_regex;
 import es_run;
 import es_gc;
 import ks_encoding;
-import ks_snapshot;
+import ks_prelude;
 import os;
 
 extern fn transport(op: i64, id: i64, data: const u8[:]) -> i64;
@@ -61,25 +61,26 @@ fn flush_logs(es: Es&) {
 }
 // Compile only. Top-level code reads launch-specific options and must run
 // once in the serving process, with a live transport.
-fn record_host(es: Es&, source: const u8[:]) -> bool {
+// Save the initialized controller like the first window. Launch settings
+// such as KS_TOUCH are read by accessors when a page needs them.
+recursive fn record_host(es: Es&, source: const u8[:]) -> bool {
     let base = prelude_base(es);
     let start = es.src.len;
     es.src.append(source);
     es.ktmp.clear();
     let entry = compile_source(es, start, es.src.len, false);
     if entry < 0 { return prelude_error("cannot compile host.js"); }
-    if es.objs.len != base.objects || es.props.len != base.props ||
-       es.accessors.len != base.accessors || es.syms.len != base.syms {
-        return prelude_error("unexpected heap mutation during compile");
-    }
-    if es.script_literals.len != 0 || es.script_refs.len != 0 ||
-       es.leaves.len != 0 || es.gc_templates.len != 0 ||
-       es.global_lex_env != -1 || es.env_gkeys.len != 0 {
-        return prelude_error("unexpected host compile side tables");
-    }
-    for tier in es.tmpl_tier { if tier != 0 { return prelude_error("host template tier"); } }
-    gc_boot_text(es);
-    return record_program(es, base, entry, source, "");
+    es.quiet_tmpls = es.tmpls.len;
+    es.prelude = entry;
+    let f = closure_in_world(es, entry, -1, 0);
+    es.objs[f].ctor = false;
+    let _v, ran = call0(es, v_obj(f), v_obj(realm_this(es, 0)));
+    if !ran { return prelude_error("cannot initialize host.js"); }
+    run_microtasks(es);
+    let dispatch, found = get(es, v_obj(es.global), atom(es, "dispatch"));
+    if !found || dispatch.k != VK_OBJ { return prelude_error("missing host dispatch"); }
+    gc_init(es, base.objects);
+    return prelude_record(es, base, source);
 }
 recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> bool {
     var path: u8[>..] = [];
@@ -88,18 +89,12 @@ recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> boo
     var src: u8[>..] = [];
     let found = read_file(path[..], src);
     if !recording && use_snapshot(directory, src[..], found, "/host.seal") {
-        var program = Program {};
         let base = prelude_base(es);
-        if !load_program(es, base, HOST_MAGIC, program) {
+        if !prelude_load(es, base) {
             write_stderr("ks-serve: cannot restore the embedded controller\n");
             return false;
         }
-        let f = closure_in_world(es, program.entry, -1, 0);
-        es.objs[f].ctor = false;
-        let _v, ran = call0(es, v_obj(f), v_obj(realm_this(es, 0)));
-        if !ran { let e = es.exc; report_uncaught(es, e); }
-        run_microtasks(es);
-        return ran;
+        return true;
     }
     if !found {
         write_stderr("ks-serve: expected host.js or the matching host.seal\n");
@@ -107,6 +102,7 @@ recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> boo
     }
     if recording { return record_host(es, src[..]); }
     let _v, ran = run_script_text(es, src[..]);
+    if ran { let roots = es.objs.len; gc_init(es, roots); }
     return ran;
 }
 fn main() {
@@ -135,11 +131,9 @@ fn main() {
     if recording || !ok { return; }
     let dispatch, found = get(es, v_obj(es.global), atom(es, "dispatch"));
     if !found || dispatch.k != VK_OBJ { return; }
-    let roots = es.objs.len;
-    gc_init(es, roots);
     // Release temporary decoding or compiler pages before the first client.
     let _trimmed = trim_memory();
-    let _listening = transport(1, 0, "");
+    if transport(1, 0, "") < 0 { return; }
     loop {
         var due: i64 = -1;
         for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }

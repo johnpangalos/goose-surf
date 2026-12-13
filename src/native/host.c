@@ -48,6 +48,11 @@ static const char *program = "out/ks-engine", *assets = "out/assets";
 static char *socket_path;
 static SoupServer *server;
 static SoupSession *http;
+static GSubprocess *factory;
+static SoupSession *ensure_http(void) {
+    if (!http) http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, NULL);
+    return http;
+}
 #define KEY(n) GINT_TO_POINTER((int)(n))
 
 static void post(int kind, int id, GBytes *data) {
@@ -92,12 +97,26 @@ static void connected(SoupServer *s, SoupServerMessage *m, const char *path, Sou
     g_signal_connect(ws, "closed", G_CALLBACK(closed), KEY(id));
     post(1, id, NULL);
 }
+static gboolean is_browser_ws_path(const char *path) {
+    if (strncmp(path, "/devtools/browser", 17) != 0) return FALSE;
+    const char *p = path + 17;
+    if (*p == '\0') return TRUE;
+    if (*p != '/') return FALSE;
+    for (p++; *p; p++) {
+        if (!g_ascii_isalnum(*p) && *p != '_' && *p != '-') return FALSE;
+    }
+    return TRUE;
+}
+static gboolean is_json_list_path(const char *path) {
+    return !strcmp(path, "/json") || !strcmp(path, "/json/") ||
+           !strcmp(path, "/json/list") || !strcmp(path, "/json/list/");
+}
 static void route(SoupServer *s, SoupServerMessage *m, const char *path, GHashTable *q, gpointer p) {
     SoupMessageHeaders *h = soup_server_message_get_request_headers(m);
     if (soup_message_headers_get_one(h, "Upgrade")) {
         if (soup_message_headers_get_one(h, "Origin"))
             soup_server_message_set_status(m, 403, NULL);
-        else if (!g_regex_match_simple("^/devtools/browser(/[a-zA-Z0-9_-]*)?$", path, 0, 0))
+        else if (!is_browser_ws_path(path))
             soup_server_message_set_status(m, 404, NULL);
         return;
     }
@@ -106,7 +125,7 @@ static void route(SoupServer *s, SoupServerMessage *m, const char *path, GHashTa
     if (!strcmp(path, "/json/version") || !strcmp(path, "/json/version/"))
         body = version = g_strdup_printf("{\"Browser\":\"Chrome/148.0.0.0\",\"Protocol-Version\":\"1.3\",\"User-Agent\":\"Kitesurf-Goose\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}", port);
     else if (!strcmp(path, "/health") || !strcmp(path, "/")) body = "{\"ok\":true}";
-    else if (g_regex_match_simple("^/json(/list)?/?$", path, 0, 0)) body = "[]";
+    else if (is_json_list_path(path)) body = "[]";
     soup_server_message_set_status(m, body ? 200 : 404, NULL);
     if (body) soup_server_message_set_response(m, "application/json", SOUP_MEMORY_COPY, body, strlen(body));
 }
@@ -277,13 +296,9 @@ static int start(void) {
         const char *value = g_getenv(limits[i]);
         if (value) g_subprocess_launcher_setenv(launch, limits[i], value, TRUE);
     }
-    GSubprocess *factory = g_subprocess_launcher_spawn(launch, &err, program, "--from", socket_path, assets, NULL);
+    factory = g_subprocess_launcher_spawn(launch, &err, program, "--from", socket_path, assets, NULL);
     g_object_unref(launch);
     if (!factory) goto failed;
-    char ready;
-    if (g_input_stream_read(g_subprocess_get_stdout_pipe(factory), &ready, 1, NULL, &err) != 1) goto failed;
-    if (g_getenv("KS_BROWSER_RSS_MIB"))
-        g_thread_unref(g_thread_new("ks-factory", watch_factory, factory));
     clients = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
     pages = g_hash_table_new_full(NULL, NULL, NULL, drop_page);
     server = soup_server_new(NULL, NULL);
@@ -296,7 +311,6 @@ static int start(void) {
     GSList *uris = soup_server_get_uris(server);
     port = g_uri_get_port(uris->data);
     g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
-    http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, NULL);
     current.data = g_bytes_new(assets, strlen(assets));
     return 0;
 failed:
@@ -404,7 +418,7 @@ static int request(Slice data) {
     r->busy = TRUE;
     if (!requests) requests = g_hash_table_new(NULL, NULL);
     g_hash_table_insert(requests, KEY(r->id), r);
-    soup_session_send_async(http, msg, 0, r->cancel, response, r);
+    soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
     return r->id;
 }
 
@@ -499,7 +513,7 @@ static int open_socket(Slice data) {
     c->cancel = g_cancellable_new();
     if (!channels) channels = g_hash_table_new_full(NULL, NULL, NULL, drop_channel);
     g_hash_table_insert(channels, KEY(c->id), c);
-    soup_session_websocket_connect_async(http, msg, origin, n ? protocols : NULL, 0, c->cancel, socket_connected, c);
+    soup_session_websocket_connect_async(ensure_http(), msg, origin, n ? protocols : NULL, 0, c->cancel, socket_connected, c);
     json_object_put(j);
     return c->id;
 }
@@ -519,6 +533,14 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     }
     if (op == 0) return start();
     if (op == 1) {
+        g_autoptr(GError) err = NULL;
+        char ready;
+        if (!factory || g_input_stream_read(g_subprocess_get_stdout_pipe(factory), &ready, 1, NULL, &err) != 1) {
+            g_printerr("ks-serve: %s\n", err ? err->message : "engine did not start");
+            return -1;
+        }
+        if (g_getenv("KS_BROWSER_RSS_MIB"))
+            g_thread_unref(g_thread_new("ks-factory", watch_factory, factory));
         g_print("kitesurf-goose listening on ws://127.0.0.1:%d/devtools/browser\n", port);
         fflush(stdout);
     }

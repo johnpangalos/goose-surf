@@ -1,5 +1,5 @@
 // The page engine and the native controller use one representation for
-// compiled scripts. Only the engine restores a fourth block of live objects.
+// compiled scripts and a fourth block for the initial live objects.
 // All blocks are linked into the executable that recorded the program.
 import es_run;
 import ks_assets;
@@ -11,8 +11,8 @@ extern fn ks_prelude_slice(off: i64, dst: u8[:]);
 extern fn ks_prelude_digest(dst: u8[:]);
 extern fn ks_prelude_release(off: i64, len: i64);
 
-const HOST_MAGIC: i64 = 0x3148534B; // "KSH1"
-const PRELUDE_MAGIC: i64 = 0x3350534B; // "KSP3"
+const HOST_MAGIC: i64 = 0x3248534B; // "KSH2"
+const PRELUDE_MAGIC: i64 = 0x3450534B; // "KSP4"
 
 // Detect local edits before restoring a compiled script. Both recording and
 // source comparison use the same fingerprint. Packed assets omit the
@@ -278,11 +278,11 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
 
     // The build packs each section using the same codec as bundled fonts.
     var hdr: u8[>..] = [];
-    enc_u32(hdr, if heap.len == 0 { HOST_MAGIC } else { PRELUDE_MAGIC });
+    enc_u32(hdr, if es.gc_host { HOST_MAGIC } else { PRELUDE_MAGIC });
     enc_u32(hdr, sec0.len);
     enc_u32(hdr, sec1.len);
     enc_u32(hdr, sec2.len);
-    if heap.len > 0 { enc_u32(hdr, heap.len); }
+    enc_u32(hdr, heap.len);
 
     var dig: u8[32] = [0; 32];
     prelude_hash(source, dig);
@@ -291,26 +291,29 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
     write_stdout(sec0[..]);
     write_stdout(sec1[..]);
     write_stdout(sec2[..]);
-    if heap.len > 0 { write_stdout(heap); }
+    write_stdout(heap);
     return true;
 }
 
+// Read compressed bytes directly from this executable. Only byte and
+// word arrays cross this boundary, never the VM's record layouts.
+extern fn ks_prelude_expand(off: i64, size: i64, dst: u8[:]) -> i64;
+extern fn ks_prelude_words(src: const u8[:], dst: u16[:]) -> i64;
 fn load_section(off: i64, comp_len: i64, raw: u8[>..]&) -> bool {
     if comp_len < 5 { return false; }
-    var comp: u8[>..] = [];
-    comp.resize(comp_len, 0);
-    ks_prelude_slice(off, comp[..]);
-    let raw_len = binary::u32le(comp[..], 0) as i64;
+    var hdr: u8[4] = [0; 4];
+    ks_prelude_slice(off, hdr[..]);
+    let raw_len = binary::u32le(hdr[..], 0) as i64;
     if raw_len <= 0 || raw_len > 16777216 { return false; }
     raw.resize(raw_len, 0);
-    return asset_block(comp[4..], raw[..]);
+    return ks_prelude_expand(off + 4, comp_len - 4, raw[..]) != 0;
 }
 
 struct Program { entry: i64 = -1, heap: i64 = 0, heap_len: i64 = 0 }
 
 fn load_program(es: Es&, base: PreludeBase, magic: i64, program: Program&) -> bool {
     let bsz = ks_prelude_size();
-    let header = if magic == HOST_MAGIC { 16 } else { 20 };
+    let header: i64 = 20;
     if bsz < header + 4 || es.tmpls.len != 0 || es.code.len != 0 || es.consts.len != 0 {
         return false;
     }
@@ -452,42 +455,9 @@ fn load_program(es: Es&, base: PreludeBase, magic: i64, program: Program&) -> bo
         let n_wide = dec_u32(src, r);
         if r.bad || n_code <= 0 || n_wide < 0 { return false; }
         es.code.resize(n_code, 0);
-        let slen = src.len;
-        let fast_lim = slen - 2;
-        var p = r.pos;
-        var i: i64 = 0;
-        while i < n_code && p < fast_lim {
-            let b = src[p] as i64;
-            p += 1;
-            if b < 224 {
-                es.code[i] = b as! u16;
-            } else if b < 255 {
-                es.code[i] = (224 + ((b - 224) << 8) + (src[p] as i64)) as! u16;
-                p += 1;
-            } else {
-                es.code[i] = binary::u16le(src, p);
-                p += 2;
-            }
-            i += 1;
-        }
-        while i < n_code {
-            if p >= slen { return false; }
-            let b = src[p] as i64;
-            p += 1;
-            if b < 224 {
-                es.code[i] = b as! u16;
-            } else if b < 255 {
-                if p >= slen { return false; }
-                es.code[i] = (224 + ((b - 224) << 8) + (src[p] as i64)) as! u16;
-                p += 1;
-            } else {
-                if p + 2 > slen { return false; }
-                es.code[i] = binary::u16le(src, p);
-                p += 2;
-            }
-            i += 1;
-        }
-        r.pos = p;
+        let used = ks_prelude_words(src[r.pos..], es.code[..]);
+        if used < 0 { return false; }
+        r.pos += used;
         let n_wb = (n_code + 255) / 256;
         es.wide_base.resize(n_wb, 0);
         es.wide_code.resize(n_wide, 0);

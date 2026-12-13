@@ -1299,9 +1299,17 @@ fn re_set_last_index(es: Es&, re: i64, v: i64) {
     if p >= 0 { es.props[p].v = val_pack_num(v as f64); } else { add_prop(es, re, A_LAST_INDEX, v_int(v), PF_WRITE); }
 }
 
+fn re_prog(es: Es&, re: i64) -> i64 {
+    let c = es.objs[re].c;
+    if c >= 0 { return c; }
+    let id = re_compile(es, es.objs[re].a, es.objs[re].b);
+    es.objs[re].c = id;
+    return id;
+}
+
 // Build the match result array from es.re_caps.
 fn re_build_result(es: Es&, re: i64, s: i64, caps: const i64[:]) -> Val {
-    let prog = es.objs[re].c;
+    let prog = re_prog(es, re);
     let base = prog * RP_STRIDE;
     let ncap = es.re_progs[base + 1];
     let names_start = es.re_progs[base + 3];
@@ -1356,7 +1364,7 @@ recursive fn regexp_builtin_exec(es: Es&, re: i64, s: i64) -> Val, bool {
         if gy { re_set_last_index(es, re, 0); }
         return v_null(), true;
     }
-    let m = re_exec_at(es, es.objs[re].c, s, li, (bits & RE_STICKY) != 0);
+    let m = re_exec_at(es, re_prog(es, re), s, li, (bits & RE_STICKY) != 0);
     if m < 0 {
         if gy { re_set_last_index(es, re, 0); }
         return v_null(), true;
@@ -1600,7 +1608,7 @@ recursive fn regexp_split(es: Es&, re: i64, s: i64, limv: Val) -> Val, bool {
     if limv.k != VK_UNDEF { let n, ok = to_number(es, limv); if !ok { return v_undef(), false; } lim = to_uint32(n); }
     let out = array_new(es);
     if lim == 0 { return v_obj(out), true; }
-    let prog = es.objs[re].c;
+    let prog = re_prog(es, re);
     let size = es.strs[s].len;
     let uni = (es.objs[re].b & (RE_UNICODE | RE_VSETS)) != 0;
     if size == 0 {

@@ -21,7 +21,7 @@ def pack(data):
 def embed(raw, dest, seal, host):
     # The source fingerprint is made by Goose for ordinary builds. When
     # distributing without source, identify the matching build by SHA-256.
-    fmt, expected = ("<4s3I", b"KSH1") if host else ("<4s4I", b"KSP3")
+    fmt, expected = "<4s4I", b"KSH2" if host else b"KSP4"
     magic, *sizes = struct.unpack_from(fmt, raw, 32)
     pos = 32 + struct.calcsize(fmt)
     if magic != expected or pos + sum(sizes) != len(raw):

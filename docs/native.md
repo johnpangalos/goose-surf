@@ -37,10 +37,17 @@ launching it through a symbolic link. Changing `--assets` has no effect
 on the module location.
 
 When the build machine can run the binaries and has `liblz4.so.1`,
-it records two [compiled programs](../src/ks_snapshot.goose). The page
-engine embeds the browser scripts and the initial window. The controller
-embeds its own bytecode and runs the script at each launch so it can read
-the current settings. The Goose decoder runs without liblz4.
+it records [both JavaScript programs](../src/ks_snapshot.goose) after
+initialization. The engine saves the first window. The controller saves its
+dispatch function and the objects it needs. Each executable reads its own
+embedded bytes at launch. A small [native decoder](../src/native/prelude.c)
+expands the compressed blocks and unpacks bytecode. [Goose](../src/ks_prelude.goose)
+reconstructs the VM objects. Neither program needs liblz4 at runtime.
+
+The controller reads launch settings such as `KS_TOUCH` at runtime.
+It waits for the page factory before advertising the CDP endpoint.
+Regular expressions from the embedded program compile on first use,
+and the controller creates its HTTP session on the first request.
 
 The development directory retains `web.js` and `host.js`. Each executable
 checks its script on launch and compiles locally edited source. For a smaller
