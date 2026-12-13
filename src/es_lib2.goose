@@ -1247,7 +1247,7 @@ recursive fn json_revive(es: Es&, holder: Val, key: i64, reviver: Val) -> Val, b
             }
         } else {
             let kmark = es.ktmp.len;
-            own_keys(es, v.r, true, false, true);
+            if !own_keys(es, v.r, true, false, true) { return v_undef(), false; }
             let kend = es.ktmp.len;
             for kix in kmark..kend {
                 let k = es.ktmp[kix];
@@ -1337,7 +1337,9 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     let gl = es.strs[gap].len;
     let ind_len = es.jind.len;
     for i in gl { es.jind.push(es.units[es.strs[gap].start + i]); }
-    if is_array(es, v) || (es.objs[v.r].cls == OC_PROXY && is_array(es, v_obj(es.objs[v.r].a))) {
+    let array, checked = array_receiver(es, v);
+    if !checked { return false, false; }
+    if array {
         es.jout.push(91);
         let len, ok = len_of(es, v);
         if !ok { return false, false; }
@@ -1359,7 +1361,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
         if allow >= 0 {
             for i in es.objs[allow].el_len { es.ktmp.push(pv_r(es.els[es.objs[allow].el_start + i])); }
         } else {
-            own_keys(es, v.r, true, false, true);
+            if !own_keys(es, v.r, true, false, true) { return false, false; }
         }
         let kend = es.ktmp.len;
         var any = false;
@@ -1392,24 +1394,31 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Va
     var gap = A_EMPTY;
     if replacer_in.k == VK_OBJ {
         if is_callable(es, replacer_in) { replacer = replacer_in; }
-        else if is_array(es, replacer_in) {
-            let al = array_new(es);
-            let len, ok = len_of(es, replacer_in);
-            for i in len {
-                let e, ok2 = get_index(es, replacer_in, i as f64);
-                var item: i64 = -1;
-                if e.k == VK_STR { item = intern(es, e.r); }
-                else if e.k == VK_NUM || (e.k == VK_OBJ && (es.objs[e.r].cls == OC_NUMBER || es.objs[e.r].cls == OC_STRING)) {
-                    let s, ok3 = to_string(es, e);
-                    item = intern(es, s);
+        else {
+            let is_list, checked = array_receiver(es, replacer_in);
+            if !checked { return v_undef(), false; }
+            if is_list {
+                let al = array_new(es);
+                let len, ok = len_of(es, replacer_in);
+                if !ok { return v_undef(), false; }
+                for i in len {
+                    let e, ok2 = get_index(es, replacer_in, i as f64);
+                    if !ok2 { return v_undef(), false; }
+                    var item: i64 = -1;
+                    if e.k == VK_STR { item = intern(es, e.r); }
+                    else if e.k == VK_NUM || (e.k == VK_OBJ && (es.objs[e.r].cls == OC_NUMBER || es.objs[e.r].cls == OC_STRING)) {
+                        let s, ok3 = to_string(es, e);
+                        if !ok3 { return v_undef(), false; }
+                        item = intern(es, s);
+                    }
+                    if item >= 0 {
+                        var dup = false;
+                        for j in es.objs[al].el_len { if pv_r(es.els[es.objs[al].el_start + j]) == item { dup = true; } }
+                        if !dup { el_push(es, al, v_str(item)); }
+                    }
                 }
-                if item >= 0 {
-                    var dup = false;
-                    for j in es.objs[al].el_len { if pv_r(es.els[es.objs[al].el_start + j]) == item { dup = true; } }
-                    if !dup { el_push(es, al, v_str(item)); }
-                }
+                allow = al;
             }
-            allow = al;
         }
     }
     var sp = space;

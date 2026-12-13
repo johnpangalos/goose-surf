@@ -753,25 +753,78 @@ recursive fn define_from_descriptor(es: Es&, o: i64, key: i64, desc: Val) -> boo
 // looking up the target property. A hole distinguishes absent from undefined.
 // The second result separates a JS exception from a rejected definition.
 recursive fn define_result(es: Es&, o: i64, key: i64, desc: Val) -> bool, bool {
-    if desc.k != VK_OBJ { return false, throw_type(es, "Property description must be an object"); }
-    let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
     var d: Val[6] = [v_hole(); 6];
+    if !read_descriptor(es, desc, d) { return false, false; }
+    return apply_descriptor(es, o, key, d);
+}
+recursive fn read_descriptor(es: Es&, desc: Val, d: Val[6]&) -> bool {
+    if desc.k != VK_OBJ { return throw_type(es, "Property description must be an object"); }
+    let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
     for i in 6 {
         let has, ok = has_property(es, desc.r, names[i]);
-        if !ok { return false, false; }
+        if !ok { return false; }
         if !has { continue; }
         let v, read = get(es, desc, names[i]);
-        if !read { return false, false; }
+        if !read { return false; }
         if i >= 4 && v.k != VK_UNDEF && !is_callable(es, v) {
-            return false, throw_type(es, "Accessor must be a function");
+            return throw_type(es, "Accessor must be a function");
         }
         d[i] = if i < 2 || i == 3 { v_bool(truthy(es, v)) } else { v };
     }
     if (d[4].k != VK_HOLE || d[5].k != VK_HOLE) && (d[2].k != VK_HOLE || d[3].k != VK_HOLE) {
-        return false, throw_type(es, "Invalid property descriptor");
+        return throw_type(es, "Invalid property descriptor");
     }
-    return apply_descriptor(es, o, key, d);
+    return true;
 }
+fn descriptor_object(es: Es&, d: Val[6]) -> i64 {
+    let copy = plain_obj(es);
+    let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
+    let order: i64[6] = [2,3,4,5,0,1];
+    for i in order {
+        if d[i].k != VK_HOLE { add_prop(es, copy, names[i], d[i], PF_DEFAULT); }
+    }
+    return copy;
+}
+
+// Read only fields created by FromPropertyDescriptor. Inherited properties
+// on Object.prototype have no part in checking internal descriptors.
+fn descriptor_field(es: Es&, descriptor: Val, field: i64) -> Val {
+    let p = own_prop(es, descriptor.r, field);
+    if p < 0 { return v_hole(); }
+    return val_unpack(es.props[p].v);
+}
+
+// Both proxy property traps must respect the target after the trap has
+// run. A non-configurable or non-writable transition must really occur.
+fn proxy_compatible(es: Es&, current: Val, d: Val[6], ext: bool) -> bool {
+    let fixed = d[1].k != VK_HOLE && !truthy(es, d[1]);
+    if current.k == VK_UNDEF {
+        if ext && !fixed { return true; }
+        return throw_type(es, "Proxy reported an incompatible new property");
+    }
+    if truthy(es, descriptor_field(es, current, A_CONFIGURABLE)) {
+        if fixed { return throw_type(es, "Proxy reported a configurable property as non-configurable"); }
+        return true;
+    }
+    if (d[1].k != VK_HOLE && !fixed) ||
+       (d[0].k != VK_HOLE && !same_value(es, d[0], descriptor_field(es, current, A_ENUMERABLE))) {
+        return throw_type(es, "Proxy changed a non-configurable property");
+    }
+    let old = descriptor_field(es, current, A_WRITABLE);
+    if old.k == VK_HOLE {
+        if d[2].k != VK_HOLE || d[3].k != VK_HOLE ||
+           (d[4].k != VK_HOLE && !same_value(es, d[4], descriptor_field(es, current, A_GET))) ||
+           (d[5].k != VK_HOLE && !same_value(es, d[5], descriptor_field(es, current, A_SET))) {
+            return throw_type(es, "Proxy changed a non-configurable accessor");
+        }
+    } else if d[4].k != VK_HOLE || d[5].k != VK_HOLE ||
+              (d[3].k != VK_HOLE && !same_value(es, old, d[3])) ||
+              (!truthy(es, old) && d[2].k != VK_HOLE && !same_value(es, d[2], descriptor_field(es, current, A_VALUE))) {
+        return throw_type(es, "Proxy changed a protected data property");
+    }
+    return true;
+}
+
 recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, bool {
     if es.objs[o].cls == OC_PROXY {
         let target = es.objs[o].a;
@@ -779,14 +832,15 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         let trap, ok = proxy_trap(es, o, atom(es, "defineProperty"));
         if !ok { return false, false; }
         if trap.k == VK_UNDEF { return apply_descriptor(es, target, key, d); }
-        let copy = plain_obj(es);
-        let names: i64[6] = [A_ENUMERABLE, A_CONFIGURABLE, A_VALUE, A_WRITABLE, A_GET, A_SET];
-        let order: i64[6] = [2,3,4,5,0,1];
-        for i in order {
-            if d[i].k != VK_HOLE { add_prop(es, copy, names[i], d[i], PF_DEFAULT); }
-        }
+        let copy = descriptor_object(es, d);
         let r, called = call3(es, trap, v_obj(handler), v_obj(target), key_to_val(es, key), v_obj(copy));
-        return called && truthy(es, r), called;
+        if !called || !truthy(es, r) { return false, called; }
+        let current, got = from_property_descriptor(es, target, key);
+        if !got { return false, false; }
+        let ext, checked = is_extensible(es, target);
+        if !checked { return false, false; }
+        let valid = proxy_compatible(es, current, d, ext);
+        return valid, valid;
     }
     let has_e = d[0].k != VK_HOLE;
     let has_c = d[1].k != VK_HOLE;
@@ -797,6 +851,18 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     // existing property flags
     var flags: i64 = 0;
     let cls = es.objs[o].cls;
+    if cls == OC_STRING && !key_is_sym(key) {
+        let index = str_index(es, key);
+        let text = pv_r(es.objs[o].pv);
+        if key == A_LENGTH || (index >= 0 && index < es.strs[text].len) {
+            if has_get || has_set || (has_c && truthy(es, d[1])) || (has_w && truthy(es, d[3])) ||
+               (has_e && truthy(es, d[0]) != (key != A_LENGTH)) { return false, true; }
+            if !has_value { return true, true; }
+            var value = v_int(es.strs[text].len);
+            if key != A_LENGTH { value = v_str(str_slice(es, text, index, index + 1)); }
+            return same_value(es, d[2], value), true;
+        }
+    }
     // A read-only length prevents extensions but leaves existing elements writable.
     if cls == OC_ARRAY && key == A_LENGTH {
         if has_get || has_set || (has_c && truthy(es, d[1])) || (has_e && truthy(es, d[0])) { return false, true; }
@@ -1045,7 +1111,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let o, ok = to_object(es, a0);
             if !ok { return v_undef(), false; }
             let kmark = es.ktmp.len;
-            own_keys(es, o, true, false, true);
+            if !own_keys(es, o, true, false, true) { es.ktmp.resize(kmark); return v_undef(), false; }
             let kend = es.ktmp.len;
             let out = array_new(es);
             for kix in kmark..kend {
@@ -1073,7 +1139,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 let so, ok2 = to_object(es, src);
                 if !ok2 { return v_undef(), false; }
                 let kmark = es.ktmp.len;
-                own_keys(es, so, true, true, true);
+                if !own_keys(es, so, true, true, true) { es.ktmp.resize(kmark); return v_undef(), false; }
                 let kend = es.ktmp.len;
                 for kix in kmark..kend {
                     let k = es.ktmp[kix];
@@ -1112,7 +1178,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let o, ok = to_object(es, a0);
             if !ok { return v_undef(), false; }
             let kmark = es.ktmp.len;
-            own_keys(es, o, id == 108, id == 119, false);
+            if !own_keys(es, o, id == 108, id == 119, false) { es.ktmp.resize(kmark); return v_undef(), false; }
             let kend = es.ktmp.len;
             let out = array_new(es);
             for kix in kmark..kend {
@@ -1131,7 +1197,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let o, ok = to_object(es, a0);
             if !ok { return v_undef(), false; }
             let kmark = es.ktmp.len;
-            own_keys(es, o, true, true, false);
+            if !own_keys(es, o, true, true, false) { es.ktmp.resize(kmark); return v_undef(), false; }
             let kend = es.ktmp.len;
             let out = plain_obj(es);
             for kix in kmark..kend {
@@ -1146,19 +1212,14 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         110 => {
             let o, ok = to_object(es, a0);
             if !ok { return v_undef(), false; }
-            if es.objs[o].cls == OC_PROXY { return proxy_get_proto(es, o); }
-            let p = es.objs[o].proto;
-            if p < 0 { return v_null(), true; }
-            return v_obj(p), true;
+            return object_prototype(es, o);
         },
         111 => {
             let p = arg(es, ab, argc, 1);
+            if is_nullish(a0) { return v_undef(), throw_type(es, "Cannot change prototype of null or undefined"); }
+            if p.k != VK_OBJ && p.k != VK_NULL { return v_undef(), throw_type(es, "Object prototype may only be an object or null"); }
             if a0.k != VK_OBJ { return a0, true; }
-            proto_touch(es, a0.r);
-            if p.k == VK_OBJ { es.objs[a0.r].proto = p.r; }
-            else if p.k == VK_NULL { es.objs[a0.r].proto = -1; }
-            else { throw_type(es, "Object prototype may only be an Object or null"); return v_undef(), false; }
-            return a0, true;
+            return a0, set_prototype_or_throw(es, a0.r, p);
         },
         112, 114 => {
             if a0.k == VK_OBJ { freeze_obj(es, a0.r, id == 112); }
@@ -1169,12 +1230,16 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return v_bool(is_frozen(es, a0.r, id == 113)), true;
         },
         116 => {
-            if a0.k == VK_OBJ { es.objs[a0.r].extensible = false; }
+            if a0.k != VK_OBJ { return a0, true; }
+            let accepted, ok = prevent_extensions(es, a0.r);
+            if !ok { return v_undef(), false; }
+            if !accepted { return v_undef(), throw_type(es, "Cannot prevent extensions"); }
             return a0, true;
         },
         117 => {
             if a0.k != VK_OBJ { return v_bool(false), true; }
-            return v_bool(es.objs[a0.r].extensible), true;
+            let r, ok = is_extensible(es, a0.r);
+            return v_bool(r), ok;
         },
         118 => {
             let o = plain_obj(es);
@@ -1231,13 +1296,11 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return owns(es, o, key);
         },
         131 => {
-            if a0.k != VK_OBJ || this.k != VK_OBJ { return v_bool(false), true; }
-            var x = es.objs[a0.r].proto;
-            while x >= 0 {
-                if x == this.r { return v_bool(true), true; }
-                x = es.objs[x].proto;
-            }
-            return v_bool(false), true;
+            if a0.k != VK_OBJ { return v_bool(false), true; }
+            let o, ok = to_object(es, this);
+            if !ok { return v_undef(), false; }
+            let r, found = has_prototype(es, a0.r, o);
+            return v_bool(r), found;
         },
         132 => {
             let key, ok2 = to_key(es, a0);
@@ -1275,15 +1338,12 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         136 => {
             let o, ok = to_object(es, this);
             if !ok { return v_undef(), false; }
-            let p = es.objs[o].proto;
-            if p < 0 { return v_null(), true; }
-            return v_obj(p), true;
+            return object_prototype(es, o);
         },
         137 => {
-            if this.k == VK_OBJ {
-                proto_touch(es, this.r);
-                if a0.k == VK_OBJ { es.objs[this.r].proto = a0.r; }
-                else if a0.k == VK_NULL { es.objs[this.r].proto = -1; }
+            if is_nullish(this) { return v_undef(), throw_type(es, "Cannot change prototype of null or undefined"); }
+            if this.k == VK_OBJ && (a0.k == VK_OBJ || a0.k == VK_NULL) {
+                return v_undef(), set_prototype_or_throw(es, this.r, a0);
             }
             return v_undef(), true;
         },
@@ -1317,7 +1377,7 @@ recursive fn define_properties(es: Es&, o: i64, props: Val) -> bool {
     let po, ok = to_object(es, props);
     if !ok { return false; }
     let kmark = es.ktmp.len;
-    own_keys(es, po, true, true, true);
+    if !own_keys(es, po, true, true, true) { es.ktmp.resize(kmark); return false; }
     let kend = es.ktmp.len;
     for kix in kmark..kend {
         let k = es.ktmp[kix];
@@ -1752,7 +1812,9 @@ recursive fn splice_write(es: Es&, o: i64, i: i64, v: Val) -> bool {
     if v.k == VK_HOLE {
         let key, ok = to_key(es, v_int(i));
         if !ok { return false; }
-        if delete_prop(es, o, key) { return true; }
+        let removed, deleted = delete_result(es, o, key);
+        if !deleted { return false; }
+        if removed { return true; }
         throw_type(es, "Cannot delete array element");
         return false;
     }

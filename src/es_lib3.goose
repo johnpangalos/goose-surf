@@ -694,7 +694,8 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
         1103 => {
             let key, ok = to_key(es, a1);
             if !ok { return v_undef(), false; }
-            return v_bool(delete_prop(es, a0.r, key)), true;
+            let removed, done = delete_result(es, a0.r, key);
+            return v_bool(removed), done;
         },
         1104 => {
             let key, ok = to_key(es, a1);
@@ -708,22 +709,17 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             if !ok { return v_undef(), false; }
             return from_property_descriptor(es, a0.r, key);
         },
-        1106 => {
-            if es.objs[a0.r].cls == OC_PROXY { return proxy_get_proto(es, a0.r); }
-            let p = es.objs[a0.r].proto;
-            if p < 0 { return v_null(), true; }
-            return v_obj(p), true;
-        },
+        1106 => { return object_prototype(es, a0.r); },
         1107 => {
             let key, ok = to_key(es, a1);
             if !ok { return v_undef(), false; }
             let r, ok2 = has_property(es, a0.r, key);
             return v_bool(r), ok2;
         },
-        1108 => { return v_bool(es.objs[a0.r].extensible), true; },
+        1108 => { let r, ok = is_extensible(es, a0.r); return v_bool(r), ok; },
         1109 => {
             let kmark = es.ktmp.len;
-            own_keys(es, a0.r, true, true, false);
+            if !own_keys(es, a0.r, true, true, false) { es.ktmp.resize(kmark); return v_undef(), false; }
             let kend = es.ktmp.len;
             let out = array_new(es);
             for kix in kmark..kend {
@@ -731,7 +727,7 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             es.ktmp.resize(kmark);
             return v_obj(out), true;
         },
-        1110 => { es.objs[a0.r].extensible = false; return v_bool(true), true; },
+        1110 => { let r, ok = prevent_extensions(es, a0.r); return v_bool(r), ok; },
         1111 => {
             let key, ok = to_key(es, a1);
             if !ok { return v_undef(), false; }
@@ -742,13 +738,7 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             es.set_failed = false;
             return v_bool(kept), r;
         },
-        1112 => {
-            proto_touch(es, a0.r);
-            if a1.k == VK_OBJ { es.objs[a0.r].proto = a1.r; }
-            else if a1.k == VK_NULL { es.objs[a0.r].proto = -1; }
-            else { throw_type(es, "Object prototype may only be an Object or null"); return v_undef(), false; }
-            return v_bool(true), true;
-        },
+        1112 => { let r, ok = set_prototype(es, a0.r, a1); return v_bool(r), ok; },
         _ => { return v_undef(), true; },
     }
 }
@@ -760,73 +750,184 @@ recursive fn proxy_trap(es: Es&, p: i64, name: i64) -> Val, bool {
     let t, ok = get_from(es, h, name, v_obj(h));
     if !ok { return v_undef(), false; }
     if is_nullish(t) { return v_undef(), true; }
+    if !is_callable(es, t) { return v_undef(), throw_type(es, "Proxy trap must be callable"); }
     return t, true;
 }
 
+recursive fn proxy_check_value(es: Es&, target: i64, key: i64, value: Val, write: bool) -> bool {
+    if es.objs[target].cls == OC_PLAIN {
+        let p = own(es, target, key);
+        if p < 0 || (es.props[p].flags & PF_CONF) != 0 { return true; }
+    }
+    let current, ok = from_property_descriptor(es, target, key);
+    if !ok { return false; }
+    if current.k == VK_UNDEF || truthy(es, descriptor_field(es, current, A_CONFIGURABLE)) { return true; }
+    let writable = descriptor_field(es, current, A_WRITABLE);
+    if writable.k == VK_HOLE {
+        let method = descriptor_field(es, current, if write { A_SET } else { A_GET });
+        if method.k != VK_UNDEF || (!write && value.k == VK_UNDEF) { return true; }
+    } else if truthy(es, writable) || same_value(es, value, descriptor_field(es, current, A_VALUE)) { return true; }
+    return throw_type(es, "Proxy returned an incompatible value for a non-configurable property");
+}
+
+recursive fn proxy_can_hide(es: Es&, target: i64, current: Val) -> bool {
+    if current.k == VK_UNDEF { return true; }
+    if !truthy(es, descriptor_field(es, current, A_CONFIGURABLE)) { return throw_type(es, "Proxy cannot hide a non-configurable property"); }
+    let ext, ok = is_extensible(es, target);
+    if !ok { return false; }
+    if !ext { return throw_type(es, "Proxy cannot hide a property of a non-extensible target"); }
+    return true;
+}
+
 recursive fn proxy_get(es: Es&, p: i64, key: i64, receiver: Val) -> Val, bool {
+    let handler = es.objs[p].b;
     let t, ok = proxy_trap(es, p, atom(es, "get"));
     if !ok { return v_undef(), false; }
     let target = es.objs[p].a;
     if t.k == VK_UNDEF { return get_from(es, target, key, receiver); }
     let base = es.sp;
-    push(es, t); push(es, v_obj(es.objs[p].b));
+    push(es, t); push(es, v_obj(handler));
     push(es, v_obj(target)); push(es, key_to_val(es, key)); push(es, receiver);
-    return call_at(es, base + 2, 3);
+    let r, done = call_at(es, base + 2, 3);
+    if !done { return v_undef(), false; }
+    return r, proxy_check_value(es, target, key, r, false);
 }
 recursive fn proxy_set(es: Es&, p: i64, key: i64, v: Val, receiver: Val) -> bool {
+    let handler = es.objs[p].b;
     let t, ok = proxy_trap(es, p, atom(es, "set"));
     if !ok { return false; }
     let target = es.objs[p].a;
     if t.k == VK_UNDEF { return set_on(es, target, key, v, receiver); }
     let base = es.sp;
-    push(es, t); push(es, v_obj(es.objs[p].b));
+    push(es, t); push(es, v_obj(handler));
     push(es, v_obj(target)); push(es, key_to_val(es, key)); push(es, v); push(es, receiver);
     let r, ok2 = call_at(es, base + 2, 4);
-    es.set_failed = ok2 && !truthy(es, r);
-    return ok2;
+    if !ok2 { return false; }
+    es.set_failed = !truthy(es, r);
+    if es.set_failed { return true; }
+    return proxy_check_value(es, target, key, v, true);
 }
 recursive fn proxy_has(es: Es&, p: i64, key: i64) -> bool, bool {
+    let handler = es.objs[p].b;
     let t, ok = proxy_trap(es, p, atom(es, "has"));
     if !ok { return false, false; }
     let target = es.objs[p].a;
     if t.k == VK_UNDEF { return has_property(es, target, key); }
-    let r, ok2 = call2(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key));
+    let r, ok2 = call2(es, t, v_obj(handler), v_obj(target), key_to_val(es, key));
     if !ok2 { return false, false; }
-    return truthy(es, r), true;
+    if truthy(es, r) { return true, true; }
+    let current, read = from_property_descriptor(es, target, key);
+    if !read { return false, false; }
+    return false, proxy_can_hide(es, target, current);
 }
-recursive fn proxy_delete(es: Es&, p: i64, key: i64) -> bool {
+
+recursive fn delete_result(es: Es&, p: i64, key: i64) -> bool, bool {
+    if es.objs[p].cls != OC_PROXY { return delete_prop(es, p, key), true; }
+    let handler = es.objs[p].b;
+    let target = es.objs[p].a;
     let t, ok = proxy_trap(es, p, atom(es, "deleteProperty"));
-    if !ok { return false; }
-    let target = es.objs[p].a;
-    if t.k == VK_UNDEF { return delete_prop(es, target, key); }
-    let r, ok2 = call2(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key));
-    if !ok2 { return false; }
-    return truthy(es, r);
+    if !ok { return false, false; }
+    if t.k == VK_UNDEF { return delete_result(es, target, key); }
+    let r, called = call2(es, t, v_obj(handler), v_obj(target), key_to_val(es, key));
+    if !called || !truthy(es, r) { return false, called; }
+    let current, read = from_property_descriptor(es, target, key);
+    if !read { return false, false; }
+    let valid = proxy_can_hide(es, target, current);
+    return valid, valid;
 }
-recursive fn proxy_own_keys(es: Es&, p: i64, strings: bool, symbols: bool, enum_only: bool) {
-    let t, ok = proxy_trap(es, p, atom(es, "ownKeys"));
-    let target = es.objs[p].a;
-    if !ok || t.k == VK_UNDEF { if target >= 0 { own_keys(es, target, strings, symbols, enum_only); } return; }
-    let r, ok2 = call1(es, t, v_obj(es.objs[p].b), v_obj(target));
-    if !ok2 || r.k != VK_OBJ { return; }
-    let len, ok3 = len_of(es, r);
-    for i in len {
-        let v, ok4 = get_index(es, r, i as f64);
-        if enum_only {
-            let key, ok5 = to_key(es, v);
-            let d, ok6 = proxy_get_own_descriptor(es, p, key);
-            if !ok6 { return; }
-            if d.k != VK_OBJ { continue; }
-            let e, ok7 = get(es, d, A_ENUMERABLE);
-            if !ok7 || !truthy(es, e) { continue; }
-        }
-        if v.k == VK_STR && strings { let k = intern(es, v.r); es.ktmp.push(k); }
-        if v.k == VK_SYM && symbols { es.ktmp.push(key_sym(v.r)); }
+
+// These temporary sets are local to a single pass, so a trap which
+// enumerates another proxy can never see the outer invocation's keys.
+fn proxy_duplicates(es: Es&, start: i64) -> bool {
+    var seen = dictionary<i64, i32> {};
+    for i in start..es.ktmp.len {
+        let key = es.ktmp[i];
+        if seen.contains(key) { return true; }
+        seen.insert(key, 1);
     }
+    return false;
 }
+fn proxy_includes_keys(es: Es&, start: i64, base: i64, end: i64) -> bool {
+    if base == end { return true; }
+    var seen = dictionary<i64, i32> {};
+    for i in start..base { seen.insert(es.ktmp[i], 1); }
+    for i in base..end {
+        if !seen.contains(es.ktmp[i]) { return false; }
+    }
+    return true;
+}
+
+recursive fn proxy_own_keys(es: Es&, p: i64, strings: bool, symbols: bool, enum_only: bool) -> bool {
+    let handler = es.objs[p].b;
+    let target = es.objs[p].a;
+    let t, ok = proxy_trap(es, p, atom(es, "ownKeys"));
+    if !ok { return false; }
+    let start = es.ktmp.len;
+    if t.k == VK_UNDEF {
+        if !own_keys(es, target, true, true, false) { return false; }
+    } else {
+        let r, called = call1(es, t, v_obj(handler), v_obj(target));
+        if !called { return false; }
+        if r.k != VK_OBJ { return throw_type(es, "Proxy ownKeys must return an array-like object"); }
+        let len, sized = len_of(es, r);
+        if !sized { return false; }
+        for i in len {
+            let v, read = get_index(es, r, i as f64);
+            if !read { return false; }
+            if v.k == VK_STR { let k = intern(es, v.r); es.ktmp.push(k); }
+            else if v.k == VK_SYM { es.ktmp.push(key_sym(v.r)); }
+            else { return throw_type(es, "Proxy ownKeys must contain only strings and symbols"); }
+        }
+        // Check for duplicates after reading all entries. A later getter
+        // can throw before a duplicate is reported.
+        if proxy_duplicates(es, start) { return throw_type(es, "Proxy ownKeys returned duplicate entries"); }
+        let ext, checked = is_extensible(es, target);
+        if !checked { return false; }
+        let base = es.ktmp.len;
+        if !own_keys(es, target, true, true, false) { return false; }
+        let end = es.ktmp.len;
+        var required = base;
+        for i in base..end {
+            let key = es.ktmp[i];
+            var fixed = false;
+            if es.objs[target].cls == OC_PLAIN {
+                let item = own(es, target, key);
+                fixed = item >= 0 && (es.props[item].flags & PF_CONF) == 0;
+            } else {
+                let d, got = from_property_descriptor(es, target, key);
+                if !got { return false; }
+                fixed = d.k == VK_OBJ && !truthy(es, descriptor_field(es, d, A_CONFIGURABLE));
+            }
+            if !ext || fixed {
+                es.ktmp[required] = key;
+                required += 1;
+            }
+        }
+        let valid = (ext || end - base == base - start) && proxy_includes_keys(es, start, base, required);
+        es.ktmp.resize(base);
+        if !valid { return throw_type(es, "Proxy ownKeys returned keys inconsistent with its target"); }
+    }
+    let end = es.ktmp.len;
+    var at = start;
+    for i in start..end {
+        let key = es.ktmp[i];
+        if (key_is_sym(key) && !symbols) || (!key_is_sym(key) && !strings) { continue; }
+        if enum_only {
+            let d, got = proxy_get_own_descriptor(es, p, key);
+            if !got { return false; }
+            if d.k != VK_OBJ || !truthy(es, descriptor_field(es, d, A_ENUMERABLE)) { continue; }
+        }
+        es.ktmp[at] = key;
+        at += 1;
+    }
+    es.ktmp.resize(at);
+    return true;
+}
+
 recursive fn proxy_call(es: Es&, p: i64, argbase: i64, argc: i64, construct: bool, newtarget: Val) -> bool {
     var name = atom(es, "apply");
     if construct { name = atom(es, "construct"); }
+    let handler = es.objs[p].b;
     let t, ok = proxy_trap(es, p, name);
     if !ok { es.sp = argbase - 2; return false; }
     let target = es.objs[p].a;
@@ -841,10 +942,10 @@ recursive fn proxy_call(es: Es&, p: i64, argbase: i64, argc: i64, construct: boo
     var r = v_undef();
     var okc = false;
     if construct {
-        let x, ok2 = call3(es, t, v_obj(es.objs[p].b), v_obj(target), v_obj(arr), newtarget);
+        let x, ok2 = call3(es, t, v_obj(handler), v_obj(target), v_obj(arr), newtarget);
         r = x; okc = ok2;
     } else {
-        let x, ok2 = call3(es, t, v_obj(es.objs[p].b), v_obj(target), thisv, v_obj(arr));
+        let x, ok2 = call3(es, t, v_obj(handler), v_obj(target), thisv, v_obj(arr));
         r = x; okc = ok2;
     }
     if !okc { return false; }
@@ -853,22 +954,152 @@ recursive fn proxy_call(es: Es&, p: i64, argbase: i64, argc: i64, construct: boo
     return true;
 }
 recursive fn proxy_get_own_descriptor(es: Es&, p: i64, key: i64) -> Val, bool {
+    let handler = es.objs[p].b;
+    let target = es.objs[p].a;
     let t, ok = proxy_trap(es, p, atom(es, "getOwnPropertyDescriptor"));
     if !ok { return v_undef(), false; }
-    let target = es.objs[p].a;
     if t.k == VK_UNDEF { return from_property_descriptor(es, target, key); }
-    return call2(es, t, v_obj(es.objs[p].b), v_obj(target), key_to_val(es, key));
+    let r, called = call2(es, t, v_obj(handler), v_obj(target), key_to_val(es, key));
+    if !called { return v_undef(), false; }
+    if r.k != VK_OBJ && r.k != VK_UNDEF { return v_undef(), throw_type(es, "Proxy property description must be an object or undefined"); }
+    let current, read = from_property_descriptor(es, target, key);
+    if !read { return v_undef(), false; }
+    if r.k == VK_UNDEF { return v_undef(), proxy_can_hide(es, target, current); }
+    let ext, checked = is_extensible(es, target);
+    if !checked { return v_undef(), false; }
+    var d: Val[6] = [v_hole(); 6];
+    if !read_descriptor(es, r, d) { return v_undef(), false; }
+    if d[0].k == VK_HOLE { d[0] = v_bool(false); }
+    if d[1].k == VK_HOLE { d[1] = v_bool(false); }
+    if d[4].k != VK_HOLE || d[5].k != VK_HOLE {
+        if d[4].k == VK_HOLE { d[4] = v_undef(); }
+        if d[5].k == VK_HOLE { d[5] = v_undef(); }
+    } else {
+        if d[2].k == VK_HOLE { d[2] = v_undef(); }
+        if d[3].k == VK_HOLE { d[3] = v_bool(false); }
+    }
+    if !proxy_compatible(es, current, d, ext) { return v_undef(), false; }
+    return v_obj(descriptor_object(es, d)), true;
 }
 recursive fn proxy_get_proto(es: Es&, p: i64) -> Val, bool {
+    let handler = es.objs[p].b;
+    let target = es.objs[p].a;
     let t, ok = proxy_trap(es, p, atom(es, "getPrototypeOf"));
     if !ok { return v_undef(), false; }
-    let target = es.objs[p].a;
-    if t.k == VK_UNDEF {
-        let pr = es.objs[target].proto;
-        if pr < 0 { return v_null(), true; }
-        return v_obj(pr), true;
+    if t.k == VK_UNDEF { return object_prototype(es, target); }
+    let value, seen = call1(es, t, v_obj(handler), v_obj(target));
+    if !seen { return v_undef(), false; }
+    if value.k != VK_OBJ && value.k != VK_NULL { return v_undef(), throw_type(es, "Proxy reported an invalid prototype"); }
+    let extensible, checked = is_extensible(es, target);
+    if !checked { return v_undef(), false; }
+    if !extensible {
+        let actual, read = object_prototype(es, target);
+        if !read { return v_undef(), false; }
+        if !same_value(es, actual, value) { return v_undef(), throw_type(es, "Proxy reported a different prototype for a non-extensible target"); }
     }
-    return call1(es, t, v_obj(es.objs[p].b), v_obj(target));
+    return value, true;
+}
+
+recursive fn object_prototype(es: Es&, o: i64) -> Val, bool {
+    if es.objs[o].cls == OC_PROXY { return proxy_get_proto(es, o); }
+    let proto = es.objs[o].proto;
+    if proto < 0 { return v_null(), true; }
+    return v_obj(proto), true;
+}
+
+// The result and the completion are separate. Reflect exposes rejection
+// as false. Object turns it into a TypeError. Either can propagate a throw.
+recursive fn is_extensible(es: Es&, o: i64) -> bool, bool {
+    if es.objs[o].cls != OC_PROXY { return es.objs[o].extensible, true; }
+    let target = es.objs[o].a;
+    let handler = es.objs[o].b;
+    let t, ok = proxy_trap(es, o, atom(es, "isExtensible"));
+    if !ok { return false, false; }
+    if t.k == VK_UNDEF { return is_extensible(es, target); }
+    let r, called = call1(es, t, v_obj(handler), v_obj(target));
+    if !called { return false, false; }
+    let actual, read = is_extensible(es, target);
+    if !read { return false, false; }
+    if actual != truthy(es, r) { return false, throw_type(es, "Proxy reported incompatible extensibility"); }
+    return actual, true;
+}
+
+recursive fn prevent_extensions(es: Es&, o: i64) -> bool, bool {
+    if es.objs[o].cls != OC_PROXY { es.objs[o].extensible = false; return true, true; }
+    let target = es.objs[o].a;
+    let handler = es.objs[o].b;
+    let t, ok = proxy_trap(es, o, atom(es, "preventExtensions"));
+    if !ok { return false, false; }
+    if t.k == VK_UNDEF { return prevent_extensions(es, target); }
+    let r, called = call1(es, t, v_obj(handler), v_obj(target));
+    if !called || !truthy(es, r) { return false, called; }
+    let actual, read = is_extensible(es, target);
+    if !read { return false, false; }
+    if actual { return false, throw_type(es, "Proxy target is still extensible"); }
+    return true, true;
+}
+
+recursive fn set_prototype(es: Es&, o: i64, v: Val) -> bool, bool {
+    if v.k != VK_OBJ && v.k != VK_NULL { return false, throw_type(es, "Object prototype may only be an object or null"); }
+    if es.objs[o].cls == OC_PROXY {
+        let target = es.objs[o].a;
+        let handler = es.objs[o].b;
+        let t, ok = proxy_trap(es, o, atom(es, "setPrototypeOf"));
+        if !ok { return false, false; }
+        if t.k == VK_UNDEF { return set_prototype(es, target, v); }
+        let r, called = call2(es, t, v_obj(handler), v_obj(target), v);
+        if !called || !truthy(es, r) { return false, called; }
+        let ext, checked = is_extensible(es, target);
+        if !checked { return false, false; }
+        if ext { return true, true; }
+        let actual, read = object_prototype(es, target);
+        if !read { return false, false; }
+        if !same_value(es, actual, v) { return false, throw_type(es, "Proxy cannot change prototype of a non-extensible target"); }
+        return true, true;
+    }
+    let next = if v.k == VK_OBJ { v.r as i64 } else { -1 };
+    if es.objs[o].proto == next { return true, true; }
+    if !es.objs[o].extensible || o == P_OBJECT { return false, true; }
+    if es.objs[o].proto < 0 {
+        for r in 1..es.realms.len {
+            if o == intrinsic_in(es, r, P_OBJECT) { return false, true; }
+        }
+    }
+    // OrdinarySetPrototypeOf stops checking for cycles at exotic objects.
+    var p = next;
+    while p >= 0 {
+        if p == o { return false, true; }
+        if es.objs[p].cls == OC_PROXY { break; }
+        p = es.objs[p].proto;
+    }
+    proto_touch(es, o);
+    es.objs[o].proto = next as i32;
+    return true, true;
+}
+
+recursive fn set_prototype_or_throw(es: Es&, o: i64, v: Val) -> bool {
+    let changed, ok = set_prototype(es, o, v);
+    if !ok { return false; }
+    if !changed { return throw_type(es, "Cannot set object prototype"); }
+    return true;
+}
+
+recursive fn has_prototype(es: Es&, obj: i64, wanted: i64) -> bool, bool {
+    var p = obj;
+    var depth = 0;
+    while depth < 100000 {
+        if es.objs[p].cls == OC_PROXY {
+            let v, ok = proxy_get_proto(es, p);
+            if !ok || v.k == VK_NULL { return false, ok; }
+            p = v.r;
+        } else {
+            p = es.objs[p].proto;
+            if p < 0 { return false, true; }
+        }
+        if p == wanted { return true, true; }
+        depth += 1;
+    }
+    return false, throw_range(es, "Prototype chain is too deep");
 }
 
 // ---------------------------------------------------------------------------

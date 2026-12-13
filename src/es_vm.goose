@@ -977,7 +977,11 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
         }
         if key == A_LENGTH && cls == OC_ARRAY { return false; }
     }
-    if cls == OC_PROXY { return proxy_delete(es, obj, key); }
+    if cls == OC_STRING && !key_is_sym(key) {
+        let index = str_index(es, key);
+        if key == A_LENGTH || (index >= 0 && index < es.strs[pv_r(es.objs[obj].pv)].len) { return false; }
+    }
+    if cls == OC_PROXY { let removed, ok = delete_result(es, obj, key); return removed && ok; }
     if cls == OC_NODE && es.objs[obj].b > 0 {
         let _v, h, _ok = node_named(es, obj, key);
         if h { return false; }
@@ -1002,8 +1006,15 @@ recursive fn define_own(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
 
 // Own enumerable/all keys in spec order. include: 1 strings, 2 symbols; enum_only.
 // Appends keys to es.ktmp. Callers take a mark before and resize back after use.
-recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only: bool) {
+recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only: bool) -> bool {
+    if es.objs[obj].cls == OC_PROXY {
+        let start = es.ktmp.len;
+        let ok = proxy_own_keys(es, obj, strings, symbols, enum_only);
+        if !ok { es.ktmp.resize(start); }
+        return ok;
+    }
     own_keys_prefix(es, obj, strings, symbols, enum_only, -1);
+    return true;
 }
 // Dense elements already come first in index order. Inspector previews
 // only need a prefix and one more key to report overflow.
@@ -1011,7 +1022,7 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
     if es.objs[obj].seed_idx >= 0 { seed_materialize_all_props(es, obj); }
     let cls = es.objs[obj].cls;
     if es.objs[obj].callable { materialize(es, obj); }
-    if cls == OC_PROXY { proxy_own_keys(es, obj, strings, symbols, enum_only); return; }
+    if cls == OC_PROXY { own_keys(es, obj, strings, symbols, enum_only); return; }
     if strings {
         let first = es.ktmp.len;
         if cls == OC_ARRAY || cls == OC_ARGUMENTS {
@@ -1117,6 +1128,12 @@ fn index_atom(es: Es&, i: i64) -> i64 {
     return atom(es, es.buf[..]);
 }
 // Is own property enumerable (for keys already known to exist)?
+recursive fn check_enumerable(es: Es&, obj: i64, key: i64) -> bool, bool {
+    if es.objs[obj].cls != OC_PROXY { return own_enumerable(es, obj, key), true; }
+    let d, ok = proxy_get_own_descriptor(es, obj, key);
+    if !ok || d.k != VK_OBJ { return false, ok; }
+    return truthy(es, descriptor_field(es, d, A_ENUMERABLE)), true;
+}
 recursive fn own_enumerable(es: Es&, obj: i64, key: i64) -> bool {
     let cls = es.objs[obj].cls;
     if ((cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key)) {
@@ -2348,14 +2365,7 @@ recursive fn ordinary_has_instance(es: Es&, c: Val, o: Val) -> bool, bool {
     let pv, ok = get(es, c, A_PROTOTYPE);
     if !ok { return false, false; }
     if pv.k != VK_OBJ { throw_type(es, "Function has non-object prototype in instanceof check"); return false, false; }
-    var x = es.objs[o.r].proto;
-    var depth = 0;
-    while x >= 0 && depth < 100000 {
-        if x == pv.r { return true, true; }
-        x = es.objs[x].proto;
-        depth += 1;
-    }
-    return false, true;
+    return has_prototype(es, o.r, pv.r);
 }
 recursive fn instance_of(es: Es&, o: Val, c: Val) -> bool, bool {
     if c.k != VK_OBJ { throw_type(es, "Right-hand side of 'instanceof' is not an object"); return false, false; }
@@ -2374,11 +2384,11 @@ var FN_HAS_INSTANCE_OBJ: i64 = -1;
 // ---------------------------------------------------------------------------
 // for-in enumeration
 
-recursive fn for_in_keys(es: Es&, v: Val) -> i64 {
+recursive fn for_in_keys(es: Es&, v: Val) -> i64, bool {
     let a = array_new(es);
-    if is_nullish(v) { return a; }
+    if is_nullish(v) { return a, true; }
     let o0, ok = to_object(es, v);
-    if !ok { return a; }
+    if !ok { return -1, false; }
     // keys seen so far are tracked in es.ktmp above the mark
     let mark = es.ktmp.len;
     var o = o0;
@@ -2393,7 +2403,7 @@ recursive fn for_in_keys(es: Es&, v: Val) -> i64 {
             if !has_enum { break; }
         }
         let st = es.ktmp.len;
-        own_keys(es, o, true, false, false);
+        if !own_keys(es, o, true, false, false) { es.ktmp.resize(mark); return -1, false; }
         let en = es.ktmp.len;
         for ki in st..en {
             let k = es.ktmp[ki];
@@ -2403,16 +2413,19 @@ recursive fn for_in_keys(es: Es&, v: Val) -> i64 {
                 for j in st..ki { if es.ktmp[j] == k { dup = true; break; } }
             }
             if dup { continue; }
-            if own_enumerable(es, o, k) { el_push(es, a, v_str(k)); }
+            let visible, found = check_enumerable(es, o, k);
+            if !found { es.ktmp.resize(mark); return -1, false; }
+            if visible { el_push(es, a, v_str(k)); }
         }
         if es.objs[o].cls == OC_PROXY {
             let pv, ok2 = proxy_get_proto(es, o);
             o = -1;
-            if ok2 && pv.k == VK_OBJ { o = pv.r; }
+            if !ok2 { es.ktmp.resize(mark); return -1, false; }
+            if pv.k == VK_OBJ { o = pv.r; }
         } else { o = es.objs[o].proto; }
     }
     es.ktmp.resize(mark);
-    return a;
+    return a, true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2452,8 +2465,9 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             pc += 1;
             let b = pop(es);
             if b.k == VK_OBJ {
-                let r = delete_prop(es, b.r, key);
-                if !r && (es.tmpls[es.frames[fi].tmpl].flags & TF_STRICT) != 0 { ok = throw_type(es, "Cannot delete property"); }
+                let r, deleted = delete_result(es, b.r, key);
+                if !deleted { ok = false; }
+                else if !r && (es.tmpls[es.frames[fi].tmpl].flags & TF_STRICT) != 0 { ok = throw_type(es, "Cannot delete property"); }
                 else { push(es, v_bool(r)); }
             } else if is_nullish(b) { ok = throw_type(es, "Cannot convert undefined or null to object"); }
             else { push(es, v_bool(true)); }
@@ -2464,8 +2478,9 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let key, ok2 = to_key(es, k);
             if !ok2 { ok = false; }
             else if b.k == VK_OBJ {
-                let r = delete_prop(es, b.r, key);
-                if !r && (es.tmpls[es.frames[fi].tmpl].flags & TF_STRICT) != 0 { ok = throw_type(es, "Cannot delete property"); }
+                let r, deleted = delete_result(es, b.r, key);
+                if !deleted { ok = false; }
+                else if !r && (es.tmpls[es.frames[fi].tmpl].flags & TF_STRICT) != 0 { ok = throw_type(es, "Cannot delete property"); }
                 else { push(es, v_bool(r)); }
             } else if is_nullish(b) { ok = throw_type(es, "Cannot convert undefined or null to object"); }
             else { push(es, v_bool(true)); }
@@ -4559,13 +4574,16 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             OP_FOR_IN => {
                 let v = pop(es);
                 es.frames[fi].pc = pc;
-                let keys = for_in_keys(es, v);
-                let en = obj_new(es, -1, OC_ITER);
-                es.objs[en].a = ITK_ARRAY_VALUES;
-                es.objs[en].b = keys;
-                es.objs[en].c = 0;
-                es.objs[en].d = if v.k == VK_OBJ { v.r } else { -1 };
-                push(es, v_obj(en));
+                let keys, ready = for_in_keys(es, v);
+                if !ready { ok = false; }
+                else {
+                    let en = obj_new(es, -1, OC_ITER);
+                    es.objs[en].a = ITK_ARRAY_VALUES;
+                    es.objs[en].b = keys;
+                    es.objs[en].c = 0;
+                    es.objs[en].d = if v.k == VK_OBJ { v.r } else { -1 };
+                    push(es, v_obj(en));
+                }
             },
             OP_FOR_IN_NEXT => {
                 let tw = es.code[pc] as i64;
@@ -5052,14 +5070,16 @@ recursive fn copy_data_properties(es: Es&, target: i64, src: Val, ex_base: i64, 
         es.ktmp.push(k);
     }
     let kst = es.ktmp.len;
-    own_keys(es, o, true, true, false);
+    if !own_keys(es, o, true, true, false) { es.ktmp.resize(mark); return false; }
     let ken = es.ktmp.len;
     for ki in kst..ken {
         let k = es.ktmp[ki];
         var skip = false;
         for j in mark..kst { if es.ktmp[j] == k { skip = true; } }
         if skip { continue; }
-        if !own_enumerable(es, o, k) { continue; }
+        let visible, found = check_enumerable(es, o, k);
+        if !found { es.ktmp.resize(mark); return false; }
+        if !visible { continue; }
         let v, ok3 = get_from(es, o, k, v_obj(o));
         if !ok3 { es.ktmp.resize(mark); return false; }
         define_own(es, target, k, v, PF_DEFAULT);
