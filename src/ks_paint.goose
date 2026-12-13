@@ -4283,7 +4283,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);
     // A highlight is paint-only. If it is the first consumer of container
     // sizes, make the completed layout available to its style resolution.
-    if es.hi_spans.len > 0 { highlight_measure(es); }
+    if es.hi_spans.len > 0 || es.sel_lo.len > 0 { highlight_measure(es); }
     es.p_x = x;
     es.p_y = y;
     es.p_s = scale;
