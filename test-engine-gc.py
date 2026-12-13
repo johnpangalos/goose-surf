@@ -122,6 +122,35 @@ def rss_kib(page):
     return int(status.split('VmRSS:')[1].split()[0])
 
 
+# A script can touch many empty documents before yielding to the host.
+# Setting up all browser interfaces from scratch for each one used to
+# exhaust the default page limit during the URL parser suite.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html><body>', metrics={'width': 640, 'height': 480})
+    result = exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
+      (() => {
+        let count = 0;
+        for (let i=0; i<36; i++) {
+          const frame = document.body.appendChild(document.createElement('iframe'));
+          const w = frame.contentWindow;
+          if (w.document.body && w.document.defaultView === w && !w.document.hasFocus()) count++;
+          frame.remove();
+        }
+        return count;
+      })()
+    """, 'returnByValue':True})
+    assert result['value'] == 36, result
+    status = Path(f'/proc/{page.pid}/status').read_text()
+    peak = int(status.split('VmHWM:')[1].split()[0])
+    print('36 child documents in one script, peak RSS (KiB)', peak)
+    if len(sys.argv) == 1:
+        assert peak < 160 * 1024, 'synchronous frame creation used too much memory'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0
+
+
 with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, text=True, env={}) as page:
     exchange(page, t='commit', url='https://fixture.invalid/',

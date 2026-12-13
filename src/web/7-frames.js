@@ -41,7 +41,7 @@ K.frameRealm = (place, hooks) => {
 // A same-process frame tree has one focused window. Its ancestors report
 // focus too, with each document exposing its own immediate child as the
 // active element. Focusing a child window does not give its frame :focus.
-const focusOwner = K.focusOwner = embedder && !localPopup ? embedder.focusOwner : { current: K };
+let focusOwner = K.focusOwner = { current: K };
 K.focusedFrame = () => {
   for (let child = focusOwner.current; child && child !== K; child = child.frameParent) {
     if (child.frameParent === K) return K.elementAt(child.framePlace);
@@ -273,7 +273,14 @@ K.hostCall = ({ name, argument }) => JSON.stringify(forHost[name](argument) ?? n
 // This document is in a frame.
 K.enterFrame = f => {
   K.inFrame = true;
-  if (embedder) { K.frameParent = embedder; K.framePlace = $.embedder()[1]; }
+  if (embedder) {
+    // Bind the live focus state after restoring the reusable realm.
+    // Capturing the parent's object during setup would tie the image
+    // to the first tree that created a frame.
+    focusOwner = K.focusOwner = embedder.focusOwner;
+    K.frameParent = embedder;
+    K.framePlace = $.embedder()[1];
+  }
   G.name = f.name;
   getter('parent', () => (!embedder ? windowFor('parent', '') : K.left ? null : embedder.window()));
   getter('top', () => (!embedder ? windowFor('top', '') : K.left ? null : embedder.top()));
