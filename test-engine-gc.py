@@ -637,14 +637,16 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
       window.labels = () => {
         let item;
         for (let i=0; i<1200; i++) {
-          const s = ('item-' + (++tick)).toUpperCase();
+          tick++;
+          const s = (tick % 2 ? 'item-' + tick : `item-${tick}`).toUpperCase();
           item = s.slice(1);
           if (tick === 11234) {
             const box = document.createElement('span');
             box.title = item;
             const keys = new Map([[s, item]]);
             const stem = item.slice(1);
-            window.again = () => [box.title, keys.get('ITEM-11234'), stem, s];
+            const label = `${-tick}`;
+            window.again = () => [box.title, keys.get('ITEM-11234'), stem, s, label];
           }
         }
         return item;
@@ -660,7 +662,7 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
             labels.append(rss_kib(page))
     result = exchange(page, t='cdp', id=34, method='Runtime.evaluate',
                       params={'expression':'again()', 'returnByValue':True})
-    assert result['value'] == ['TEM-11234', 'TEM-11234', 'EM-11234', 'ITEM-11234'], result
+    assert result['value'] == ['TEM-11234', 'TEM-11234', 'EM-11234', 'ITEM-11234', '-11234'], result
     print('38,400 distinct short labels, RSS (KiB) every four batches', labels)
     if len(sys.argv) == 1:
         assert max(labels[1:]) - min(labels[1:]) < 8 * 1024, 'short labels kept growing'

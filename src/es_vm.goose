@@ -1804,8 +1804,8 @@ recursive fn iterable_to_array(es: Es&, v: Val) -> i64, bool {
 // ---------------------------------------------------------------------------
 // Operators
 
-// A decimal string created by JS addition or String() is temporary unless
-// retained by the result, interned as a key or reused from the cache.
+// A decimal string created by JS addition, interpolation or String() is
+// temporary unless retained, interned as a key or reused from the cache.
 recursive fn js_conversion_text(es: Es&, v: Val) -> i64, bool {
     if v.k != VK_NUM || es.gc_floor == 0 { return to_string(es, v); }
     return number_text(es, v.n, true), true;
@@ -2525,7 +2525,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 let a = es.stack[es.sp - 1];
                 if a.k != VK_STR {
                     es.frames[fi].pc = pc;
-                    let s, ok2 = to_string(es, a);
+                    let s, ok2 = js_conversion_text(es, a);
                     if ok2 { es.stack[es.sp - 1] = v_str(s); } else { ok = false; }
                 }
             },
