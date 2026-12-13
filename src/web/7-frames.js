@@ -205,6 +205,7 @@ const forHost = {
   styleText(id) { return inspectSheets.text(id); },
   watchScripts(enabled) { watchingScripts = enabled; return enabled ? recentScripts : []; },
   composition: K.composition,
+  externalDrag: K.externalDrag,
   clearImageCache: K.clearImageCache,
   images() { K.cssImages(true); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },

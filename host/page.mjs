@@ -46,6 +46,7 @@ export class Page {
   #diagnosticUnits = 0;
   #bindings = new Map(); // session -> name -> registration
   #media = {};
+  #dragFrame = null;
   #grab = null; // the frame the mouse button went down in
   #dialog = null;
   #streams = new Map();
@@ -130,6 +131,7 @@ export class Page {
     this.#frames.delete(frame.number);
     if (this.focused === frame) this.focused = this.main;
     if (this.#grab === frame) this.#grab = null;
+    if (this.#dragFrame === frame) this.#dragFrame = null;
     this.dropDialog(frame);
   }
   crashed(frame) {
@@ -887,6 +889,23 @@ export class Page {
         if (p.ignore) this.#ignoreInput.add(sessionId);
         else this.#ignoreInput.delete(sessionId);
         return {};
+      case 'Input.dispatchDragEvent': {
+        const { type, x, y, data } = p;
+        if (!['dragEnter','dragOver','drop','dragCancel'].includes(type) ||
+            !Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(data?.items) ||
+            !data.items.every(i => typeof i?.mimeType === 'string' && typeof i.data === 'string') ||
+            !Number.isInteger(data.dragOperationsMask)) throw Error('Invalid drag event');
+        if (data.files?.length) throw Error('File drags are not supported');
+        const target = await this.main.hit(x, y);
+        const old = this.#dragFrame;
+        if (old?.engine && old !== target.frame) {
+          const at = await old.offset();
+          await old.hook('externalDrag',{ ...p, type:'leaveFrame', x:x-at.x, y:y-at.y });
+        }
+        this.#dragFrame = type === 'dragCancel' || type === 'drop' ? null : target.frame;
+        await target.frame.hook('externalDrag',{ ...p, x:target.x, y:target.y });
+        return {};
+      }
       case 'Input.imeSetComposition': {
         if (typeof p.text !== 'string' || !Number.isInteger(p.selectionStart) || !Number.isInteger(p.selectionEnd))
           throw Error('Invalid composition');

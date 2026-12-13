@@ -2989,6 +2989,52 @@ T.contenteditable = async ({ page }) => {
     return [document.querySelector('div').textContent, s.isCollapsed, s.anchorOffset, caret.width, caret.height > 0];
   }), ['foo bar', true, 7, 0, true]);
 };
+T.externalDrag = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  await page.setContent(`<style>body{margin:0}div{width:90px;display:inline-block;height:80px}</style>
+    <div id="a"></div><div id="b"></div><iframe style="position:absolute;left:200px;top:0;border:0" srcdoc="<body style='margin:0'><div id='b' style='height:80px'></div>"></iframe>`);
+  const observe = () => {
+    window.log = [];
+    for (const type of ['dragenter','dragover','drop','dragleave']) document.addEventListener(type, e => {
+      const dt = e.dataTransfer;
+      dt.setData('text/plain','overwritten');
+      dt.items.clear();
+      log.push([e.type,e.target.id,e.relatedTarget?.id || '',e.clientX,e.ctrlKey,e.cancelable,e.isTrusted,
+        [...dt.types].join(),dt.getData('text/plain'),dt.effectAllowed,dt.dropEffect]);
+      if (e.target.id === 'b' && type === 'dragover') { dt.dropEffect = 'copy'; e.preventDefault(); }
+      if (type === 'drop') e.preventDefault();
+    });
+  };
+  await page.evaluate(observe);
+  const child = page.frames()[1];
+  await child.evaluate(observe);
+  const data = {items:[{mimeType:'text/plain',data:'Hello'},{mimeType:'text/html',data:'<b>Hello</b>'}],dragOperationsMask:3};
+  const send = (type,x) => c.send('Input.dispatchDragEvent',{type,x,y:5,data,modifiers:2});
+  const expect = (type,id,x,related='') => [type,id,related,x,type!=='dragleave'||!!related,type!=='dragleave',true,
+    'text/plain,text/html',type==='drop'?'Hello':'','copyLink',type==='dragleave'?'none':'copy'];
+  await send('dragEnter',12);
+  await send('dragOver',26);
+  await send('dragOver',132);
+  await send('drop',143);
+  assert.deepEqual(await page.evaluate(()=>log.splice(0)), [
+    expect('dragenter','a',12),expect('dragover','a',26),
+    expect('dragenter','b',132,'a'),expect('dragleave','a',132,'b'),
+    expect('dragover','b',143),expect('drop','b',143)
+  ]);
+  await send('dragEnter',12);
+  await send('drop',12);
+  assert.deepEqual(await page.evaluate(()=>log.splice(0)), [
+    expect('dragenter','a',12),expect('dragover','a',12),expect('dragleave','a',12)
+  ]);
+  await send('dragEnter',212);
+  await send('drop',218);
+  assert.deepEqual(await child.evaluate(()=>log.splice(0)),[
+    expect('dragenter','b',12),expect('dragover','b',18),expect('drop','b',18)
+  ]);
+  await send('dragEnter',120);
+  await send('dragCancel',120);
+  assert.deepEqual(await page.evaluate(()=>log.map(e=>e[0])),['dragenter']);
+};
 T.drag = async ({ page }) => {
   await page.setContent('<div id=a draggable=true style="width:50px;height:50px;background:red"></div><div id=b style="width:90px;height:90px;background:blue"></div><script>a.ondragstart=e=>e.dataTransfer.setData("text/plain","payload");b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.textContent=e.dataTransfer.getData("text/plain")}</script>');
   await page.dragAndDrop('#a', '#b');

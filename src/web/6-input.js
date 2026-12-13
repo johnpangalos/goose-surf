@@ -677,6 +677,7 @@ class DataTransferItemList {
   constructor(d) { hide(this, '_t', d); hide(this, '_l', []); }
   get length() { return this._l.length; }
   add(v, type) {
+    if (this._t._external) return null;
     const file = v instanceof File;
     if (!file && this._l.some(i => i.kind === 'string' && i.type === lc(type))) fail('NotSupportedError', `Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '${lc(type)}'.`);
     const i = file ? new DataTransferItem('file', v.type, v) : new DataTransferItem('string', lc(type), str(v));
@@ -684,7 +685,11 @@ class DataTransferItemList {
     hide(this._t, '_files', null);
     return i;
   }
-  remove(n) { this._reset(this._l.filter((_, i) => i !== n)); } clear() { this._reset([]); }
+  remove(n) {
+    if (this._t._external) fail('InvalidStateError', 'The data store is read-only.');
+    this._reset(this._l.filter((_, i) => i !== n));
+  }
+  clear() { if (!this._t._external) this._reset([]); }
   _reset(l) { for (let i = 0; i < this._l.length; i++) delete this[i]; hide(this, '_l', l); hide(this._t, '_files', null); l.forEach((x, i) => { this[i] = x; }); }
   [Symbol.iterator]() { return this._l[Symbol.iterator](); }
 }
@@ -695,11 +700,49 @@ class DataTransfer {
   get types() { const l = this.items._l; return [...l.filter(i => i.kind === 'string').map(i => i.type), ...(l.some(i => i.kind === 'file') ? ['Files'] : [])]; }
   get files() { if (!this._files) hide(this, '_files', fileList(this.items._l.filter(i => i.kind === 'file').map(i => i._v))); return this._files; }
   getData(t) { const i = this.items._l.find(x => x.kind === 'string' && x.type === dataType(t)); return i ? i._v : ''; }
-  setData(t, v) { t = dataType(t); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || i.type !== t)); this.items.add(v, t); }
-  clearData(t) { this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
+  setData(t, v) { if (this._external) return; t = dataType(t); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || i.type !== t)); this.items.add(v, t); }
+  clearData(t) { if (this._external) return; this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
   setDragImage() {}
 }
 tag(DataTransfer, 'DataTransfer');
+// CDP can bring a drag from outside the page. A different DataTransfer
+// goes with each event. Only drop exposes the source text to the page.
+let dragTarget = null;
+const dragAllowed = {
+  0:'none', 1:'copy', 2:'link', 3:'copyLink', 16:'move', 17:'copyMove', 18:'linkMove', 19:'all'
+};
+K.externalDrag = p => {
+  const {type, data} = p;
+  if (type === 'dragCancel') { dragTarget = null; return; }
+  const ops = data.dragOperationsMask & 19;
+  const preferred = ops & 1 ? 'copy' : ops & 2 ? 'link' : ops & 16 ? 'move' : 'none';
+  const send = (target, name, related = null, effect = preferred) => {
+    const dt = new DataTransfer();
+    dt.effectAllowed = dragAllowed[ops];
+    dt.dropEffect = effect;
+    for (const item of data.items) dt.setData(item.mimeType, name === 'drop' ? item.data : '');
+    hide(dt, '_external', true);
+    // An unaccepted drop exits the drag with no keyboard state.
+    const init = name === 'dragleave' && !related ? { ...p, modifiers:0 } : p;
+    const ev = new DragEvent(name, mouseInit(init, {dataTransfer:dt, relatedTarget:related, cancelable:name !== 'dragleave'}));
+    const accepted = !fire(target,ev);
+    dt.items._reset([]);
+    return accepted ? dt.dropEffect : 'none';
+  };
+  const target = type === 'leaveFrame' ? null : K.hitTest(p.x,p.y);
+  if (target !== dragTarget) {
+    if (target) send(target,'dragenter',dragTarget);
+    if (dragTarget) send(dragTarget,'dragleave',target,'none');
+    dragTarget = target;
+    if (type !== 'drop') return;
+  }
+  if (!target) return;
+  const effect = send(target,'dragover');
+  if (type !== 'drop') return;
+  dragTarget = null;
+  if (({copy:1,link:2,move:16}[effect] || 0) & ops) send(target,'drop',null,effect);
+  else send(target,'dragleave',null,'none');
+};
 const dragEv = (type, p, o) => new DragEvent(type, mouseInit(p, { dataTransfer: dragging.data, ...o }));
 const dragMove = (t, p) => {
   if (dragging.over !== t) { if (t) fire(t, dragEv('dragenter', p)); if (dragging.over) fire(dragging.over, dragEv('dragleave', p)); dragging.over = t; }
