@@ -1041,7 +1041,6 @@ fn grid_shims(es: Es&, b: i64, gm: i64, rt: i64) {
         es.gi[i].shim = 0.0;
         let g = es.gi[i];
         if g.ghost != 0 { continue; }
-        let al = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
         es.gi[i].mn = -1.0;
         if !es.boxes[g.box].anon && s_pct(es, es.boxes[g.box].st, X_HEIGHT) {
             // whose size hangs on the rows' takes no part
@@ -1049,6 +1048,13 @@ fn grid_shims(es: Es&, b: i64, gm: i64, rt: i64) {
             for k in g.r..g.r + g.rs { let t = es.gt[rt + k]; if t.mink != GK_PX || t.maxk != GK_PX { hangs = true; } }
             if hangs { es.gi[i].mn = -2.0; continue; }
         }
+    }
+    // Establish the complete exclusion set before measuring a group. An
+    // item later in tree order can otherwise shift an earlier baseline.
+    for i in gm..es.gi.len {
+        let g = es.gi[i];
+        if g.ghost != 0 || g.mn == -2.0 { continue; }
+        let al = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
         if (al != W_BASELINE && al != W_LAST_BASELINE) || margin_auto(es, g.box, X_MARGIN_TOP) || margin_auto(es, g.box, X_MARGIN_BOTTOM) { continue; }
         let last = al == W_LAST_BASELINE;
         let own = grid_line_of(es, g.box, last);

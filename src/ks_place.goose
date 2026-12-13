@@ -684,7 +684,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var mb = ay + x.h;
     let saw = es.saw_sticky;
     let ext_l = es.ext_l; let ext_t = es.ext_t; let ext_tf = es.ext_tf;
-    let back = if clips { scrolls_back(es, b) } else { 0 };
+    let back = if clips || x.vertical_stack { scrolls_back(es, b) } else { 0 };
     es.boxes[b].back = back;
     if clips { es.ext_tf = es.cur_tf; }
     // what is on the border doesn't scroll
@@ -770,13 +770,21 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if x.parent < 0 { return at, 0.0, 0.0; }
     let b = x.parent;
     let p = es.boxes[b];
-    if !col && p.vertical_stack && is_rtl(es, b) { return at, 0.0, 1.0; }
+    if !col && p.vertical_stack && p.kind != BX_GRID && is_rtl(es, b) { return at, 0.0, 1.0; }
     if p.kind != BX_GRID && p.kind != BX_FLEX { if col && static_rtl(es, c) { return at, 0.0, 1.0; } return at, 0.0, 0.0; }
     var size = p.h - vedge(es, b);
     if col { size = p.w - hedge(es, b); }
     let rtl = is_rtl(es, b);
     let own = col && is_rtl(es, c);
     if p.kind == BX_GRID {
+        if p.vertical_stack {
+            let reverse = s_kw(es, p.st, X_WRITING_MODE) == W_VERTICAL_RL;
+            if col {
+                let left = if reverse { at - size } else { at };
+                return left, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), reverse, s_kw(es, x.st, X_WRITING_MODE) == W_VERTICAL_RL);
+            }
+            return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, is_rtl(es, c));
+        }
         if col { return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, own); }
         return at, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), false, false);
     }
@@ -898,6 +906,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             else if share == 1.0 && sw > 0.0 { avail = max(0.0, at - x0 - m); }
         }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
+        else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, ch), cw); }
         else { w = fit_width(es, c, cw, avail); }
         es.ih = -1.0;
     }
@@ -1355,7 +1364,8 @@ fn placed_rects(es: Es&, n: i64) {
             if f.k == 1 && es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
                 // the same line: extend
                 let o = es.rect_out.len - 4;
-                es.rect_out[o + 2] = fx + f.w - es.rect_out[o];
+                if x.vertical_stack { es.rect_out[o + 3] = fy + f.h - es.rect_out[o + 1]; }
+                else { es.rect_out[o + 2] = fx + f.w - es.rect_out[o]; }
             } else {
                 es.rect_out.push(fx); es.rect_out.push(fy); es.rect_out.push(f.w); es.rect_out.push(f.h);
             }
@@ -1430,6 +1440,7 @@ fn doc_runs_left(es: Es&, r: i64) -> bool {
 fn scrolls_back(es: Es&, b: i64) -> i64 {
     let x = es.boxes[b];
     let rtl = is_rtl(es, b);
+    if x.vertical_stack { return (if s_kw(es, x.st, X_WRITING_MODE) == W_VERTICAL_RL { 1 } else { 0 }) | (if rtl { 2 } else { 0 }); }
     if x.kind != BX_FLEX { return if rtl { 1 } else { 0 }; }
     let row = flex_is_row(es, b);
     let dir = s_kw(es, x.st, X_FLEX_DIRECTION);
@@ -1534,13 +1545,21 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         let z = max(a, min(f.n, hi - f.d0));
         var xa = text_upto(es, face, fs, sp, f.s, a, f.n);
         var xz = text_upto(es, face, fs, sp, f.s, z, f.n);
-        if f.rev { xa = f.w - text_width(es, face, fs, sp, f.s + f.n - a, a); xz = f.w - text_width(es, face, fs, sp, f.s + f.n - z, z); }
-        if z == f.n && f.dn >= f.n { xz = f.w; if f.rev { xz = 0.0; } }
+        let extent = if x.vertical_stack { f.h } else { f.w };
+        if f.rev { xa = extent - text_width(es, face, fs, sp, f.s + f.n - a, a); xz = extent - text_width(es, face, fs, sp, f.s + f.n - z, z); }
+        if z == f.n && f.dn >= f.n { xz = if f.rev { 0.0 } else { extent }; }
         if xz < xa { let t = xa; xa = xz; xz = t; }
-        let fx = x.ax + f.x + xa - es.doc_sx;
         let w = max(0.0, xz - xa);
-        if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 { let o = es.rect_out.len - 4; es.rect_out[o + 2] = fx + w - es.rect_out[o]; }
-        else if !(lo == hi && es.rect_out.len > mark) { es.rect_out.push(fx); es.rect_out.push(x.ay + f.y - es.doc_sy); es.rect_out.push(w); es.rect_out.push(f.h); }
+        let fx = x.ax + f.x - es.doc_sx;
+        let fy = x.ay + f.y - es.doc_sy;
+        if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
+            let o = es.rect_out.len - 4;
+            if x.vertical_stack { es.rect_out[o + 3] = fy + xz - es.rect_out[o + 1]; }
+            else { es.rect_out[o + 2] = fx + xz - es.rect_out[o]; }
+        } else if !(lo == hi && es.rect_out.len > mark) {
+            if x.vertical_stack { es.rect_out.push(fx); es.rect_out.push(fy + xa); es.rect_out.push(f.w); es.rect_out.push(w); }
+            else { es.rect_out.push(fx + xa); es.rect_out.push(fy); es.rect_out.push(w); es.rect_out.push(f.h); }
+        }
         base = f.base;
     }
     rects_out(es, b, mark);
@@ -1591,7 +1610,12 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
             let y0 = q.ay + f.y;
             let dy = max(0.0, max(y0 - y, y - (y0 + f.h)));
             let dx = max(0.0, max(x0 - x, x - (x0 + f.w)));
-            if dy < best_y || dy == best_y && dx < best_x { best_y = dy; best_x = dx; best = i; into = x - x0; }
+            let line = if q.vertical_stack { dx } else { dy };
+            let along = if q.vertical_stack { dy } else { dx };
+            if line < best_y || line == best_y && along < best_x {
+                best_y = line; best_x = along; best = i;
+                into = if q.vertical_stack { y - y0 } else { x - x0 };
+            }
         }
     }
     if best < 0 { return -1, 0; }
@@ -2289,7 +2313,15 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         var sw = x.sw;
         var sh = x.sh;
         if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
-        else if !clips_content(es, b) || x.kind == BX_REPL { let mr, mb = visible_extent(es, b); sw = max(cw, mr - x.ax - x.bl); sh = max(ch, mb - x.ay - x.bt); }
+        else if !clips_content(es, b) || x.kind == BX_REPL {
+            let mr, mb = visible_extent(es, b);
+            sw = max(cw, mr - x.ax - x.bl);
+            sh = max(ch, mb - x.ay - x.bt);
+            if x.vertical_stack {
+                if x.back & 1 != 0 { sw = max(cw, x.ax + x.w - x.br - reverse_edge(es, b, true)); }
+                if x.back & 2 != 0 { sh = max(ch, x.ay + x.h - x.bb - reverse_edge(es, b, false)); }
+            }
+        }
         el_push(es, o, v_num(cw)); el_push(es, o, v_num(ch)); el_push(es, o, v_num(x.bt - x.leg)); el_push(es, o, v_num(x.bl));
         el_push(es, o, v_num(sw)); el_push(es, o, v_num(sh)); el_push(es, o, v_num(es.nodes[n].sy)); el_push(es, o, v_num(es.nodes[n].sx));
         el_push(es, o, v_num(fw)); el_push(es, o, v_num(fh));

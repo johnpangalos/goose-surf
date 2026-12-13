@@ -14,6 +14,7 @@ import ks_ruby;
 import ks_letters;
 import ks_fallback;
 import ks_fieldset;
+import ks_vertical;
 import ks_approx;
 import ks_damage;
 
@@ -98,6 +99,7 @@ fn flow_plain(es: const Es&) -> bool {
     for b in es.boxes.len {
         let x = es.boxes[b];
         if x.kind == BX_TEXT { continue; }
+        if x.vertical_stack { return false; }
         if x.node < 0 || x.anon || x.out != 0 || x.ruby != 0 || x.lettered || x.marker >= 0 ||
             es.nodes[x.node].ns != 0 || es.nodes[x.node].shadow >= 0 || es.nodes[x.node].name == A_FIELDSET { return false; }
         if x.kind != BX_BLOCK && x.kind != BX_INLINE { return false; }
@@ -196,6 +198,8 @@ fn layout_pass(es: Es&, size_only: bool) {
     if r < 0 { return; }
     if es.tops.len > 0 { build_tops(es, r); }
     es.root_box = r;
+    let axis = document_axis(es, r);
+    if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
     box_edges(es, r, es.vw);
     let bw = block_width(es, r, es.vw);
     lay(es, r, bw, -1.0, es.vh);
@@ -208,7 +212,9 @@ fn layout_place(es: Es&) {
     es.placement_pending = false;
     let r = es.root_box;
     let b = es.boxes[r];
-    let mt = collapsed_top(es, r, es.vw);
+    let axis = if b.vertical_stack { document_axis(es, r) } else { 0 };
+    let mt = if axis == 0 { collapsed_top(es, r, es.vw) } else { b.mt };
+    let left = if axis < 0 { es.vw - b.w - b.mr } else { b.ml };
     es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 });
     es.stx = -1;
     es.sty = -1;
@@ -217,9 +223,9 @@ fn layout_place(es: Es&) {
     es.unstuck = 1;
     es.saw_sticky = false;
     es.ext_l = 0.0; es.ext_t = 0.0; es.ext_tf = -1;
-    let mr, mb = place(es, r, b.ml, mt, 0, 0, -1, 1.0);
+    let mr, mb = place(es, r, left, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
-    es.doc_back = doc_runs_left(es, r);
+    es.doc_back = if axis != 0 { axis < 0 } else { doc_runs_left(es, r) };
     es.doc_w = max(es.vw, if es.doc_back { es.vw - es.ext_l } else { mr });
     es.doc_h = max(es.vh, max(mb, mt + b.h + b.mb));
     let x0, x1 = scroll_span(es.doc_w - es.vw, es.doc_back);
@@ -227,7 +233,7 @@ fn layout_place(es: Es&) {
         es.doc_sx = max(x0, min(es.doc_sx, x1));
         es.doc_sy = max(0.0, min(es.doc_sy, es.doc_h - es.vh));
     }
-    if es.saw_sticky { let _r, _d = place(es, r, b.ml, mt, 0, 0, -1, 1.0); }
+    if es.saw_sticky { let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0); }
 }
 
 // ---------------------------------------------------------------- box tree
@@ -916,6 +922,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if w < 0.0 && x.kind == BX_REPL { w = replaced_width(es, b, cbw); }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 && x.kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - x.ml - x.mr)); if endless_table(es, b) { w = max(lo, cbw - x.ml - x.mr); } }
+    if w < 0.0 && vertical_context(es, b) { w = vertical_size(es, b, -1.0, -1.0, es.ih); }
     let auto_w = w < 0.0;
     if auto_w { w = cbw - x.ml - x.mr; }
     w = clamp_w(es, b, w, cbw);
@@ -967,6 +974,11 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
 
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
+    let w, h = physical_size(es, b);
+    if es.axis_box >= 0 { return h, w; }
+    return w, h;
+}
+fn physical_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = natural_own(es, b);
     let z = es.styles[es.boxes[b].st].zoom;
     let c = es.boxes[b].ctl;
@@ -1115,6 +1127,11 @@ fn img_shape(es: Es&, b: i64) -> i64 {
     return -1;
 }
 fn aspect_of(es: Es&, b: i64) -> f64 {
+    let r = physical_ratio(es, b);
+    if es.axis_box >= 0 && r > 0.0 { return 1.0 / r; }
+    return r;
+}
+fn physical_ratio(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
     let v = sv(es, st, X_ASPECT_RATIO);
     if v.k == CV_STR {
@@ -1134,7 +1151,7 @@ fn aspect_of(es: Es&, b: i64) -> f64 {
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
         let shape = img_shape(es, b);
         if shape >= 0 { return (shape / 4) as f64 / 1000000.0; }
-        let w, h = natural_size(es, b);
+        let w, h = physical_size(es, b);
         if w > 0.0 && h > 0.0 { return w / h; }
     }
     return 0.0;
@@ -1188,6 +1205,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     var fixed = if free { -1.0 } else { width_prop(es, b, X_WIDTH, -1.0) };
     if !free && fixed < 0.0 && es.boxes[b].kind != BX_REPL && !es.boxes[b].anon && !s_pct(es, es.boxes[b].st, X_WIDTH) { fixed = ratio_width(es, b, ih); }
     if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) { lo = e; } }
+    else if vertical_context(es, b) {
+        lo = vertical_size(es, b, -1.0, -1.0, ih);
+        hi = lo;
+    }
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;
@@ -1343,6 +1364,7 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.kind != BX_BLOCK { return true; }
     if x.anon { return false; }
+    if es.axis_box == b || vertical_context(es, b) { return true; }
     if x.out != 0 || x.inl || x.parent < 0 || is_el(es, x.node, A_FIELDSET) || is_legend(es, b) { return true; }
     let pk = es.boxes[x.parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
@@ -1412,7 +1434,8 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let misses = es.pct_miss;
     let cl = es.clamp;
     if bfc { es.clamp = -1; }
-    lay_new(es, b, bw, bh, cbh, bfc);
+    if vertical_context(es, b) { let _w = vertical_size(es, b, bw, bh, cbh); }
+    else { lay_new(es, b, bw, bh, cbh, bfc); }
     if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
 }
@@ -1481,10 +1504,6 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     else if x0.kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if x0.kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if bfc && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
-    else if ch >= 0.0 && x0.kind == BX_BLOCK && !x0.anon && vertical_stack(es, b) {
-        es.boxes[b].vertical_stack = true;
-        content = lay_vertical_blocks(es, b, cw, ch);
-    }
     else if x0.ifc { content = lay_inline(es, b, cw, ch); }
     else { content = lay_blocks(es, b, cw, ch, h < 0.0); }
     es.ih = ih;
@@ -1551,51 +1570,6 @@ fn replaced_baseline(es: Es&, b: i64) {
         es.boxes[b].b0 = y;
         es.boxes[b].b1 = y;
     }
-}
-// A definite vertical block containing sized blocks and out-of-flow
-// descendants. Inline lines, floats and intrinsic sizing use the general path.
-fn vertical_stack(es: const Es&, b: i64) -> bool {
-    let mode = s_kw(es, es.boxes[b].st, X_WRITING_MODE);
-    if mode != W_VERTICAL_RL && mode != W_VERTICAL_LR { return false; }
-    var c = es.boxes[b].first;
-    while c >= 0 {
-        let x = es.boxes[c];
-        if x.out < 3 && (x.out != 0 || x.anon || x.inl || x.kind != BX_BLOCK ||
-            s_auto(es, x.st, X_WIDTH) || s_auto(es, x.st, X_HEIGHT)) { return false; }
-        c = x.next;
-    }
-    return true;
-}
-recursive fn lay_vertical_blocks(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
-    let p = es.boxes[b];
-    let backward = s_kw(es, p.st, X_WRITING_MODE) == W_VERTICAL_RL;
-    let rtl = is_rtl(es, b);
-    let left = p.bl + p.pl;
-    let top = p.bt + p.pt;
-    var advance = 0.0;
-    var pending = 0.0;
-    var extent = 0.0;
-    var c = p.first;
-    while c >= 0 {
-        if es.boxes[c].out >= 3 {
-            let at = advance + pending;
-            es.boxes[c].sux = if backward { left + cw - at } else { left + at };
-            es.boxes[c].suy = if rtl { top + ch } else { top };
-        } else {
-            box_edges(es, c, cw);
-            let bw = clamp_w(es, c, width_prop(es, c, X_WIDTH, cw), cw);
-            lay(es, c, bw, -1.0, ch);
-            let x = es.boxes[c];
-            advance += margin_join(pending, if backward { x.mr } else { x.ml });
-            es.boxes[c].x = if backward { left + cw - advance - x.w } else { left + advance };
-            es.boxes[c].y = if rtl { top + ch - x.mb - x.h } else { top + x.mt };
-            advance += x.w;
-            pending = if backward { x.ml } else { x.mr };
-            extent = max(extent, x.mt + x.h + x.mb);
-        }
-        c = es.boxes[c].next;
-    }
-    return extent;
 }
 // Block children. Returns the content height.
 recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 {
@@ -2262,8 +2236,9 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in om..es.opens.len { let o = es.opens[j]; inline_frag(es, o.box, x0 + o.x, x0 + cx, y0 + base + o.shift, o.cont, true); }
         }
         if !blank {
-            if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = y0 + base; }
-            es.boxes[b].b1 = y0 + base;
+            let baseline = if es.axis_lr { y0 + y + d } else { y0 + base };
+            if es.boxes[b].b0 < 0.0 { es.boxes[b].b0 = baseline; }
+            es.boxes[b].b1 = baseline;
         }
         if ellipsis && lw > r - l + 0.02 { let f1 = es.frags.len; cut_line(es, b, lf, f1, if rtl { x0 + l } else { x0 + r }, dots, p, e, rtl); }
         es.line_blank = false;
@@ -2499,6 +2474,7 @@ fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64,
     var up = full;
     let scrolls = s_kw(es, x.st, X_OVERFLOW_Y) != W_VISIBLE;
     if x.b1 >= 0.0 && (!scrolls || x.kind == BX_REPL) { up = x.mt + x.b1; if x.kind == BX_FLEX || x.kind == BX_TABLE || x.kind == BX_GRID { up = x.mt + x.b0; } }
+    if es.axis_box >= 0 && x.b1 < 0.0 { up = full / 2.0 + (asc - desc) / 2.0; }
     let v = sv(es, x.st, X_VERTICAL_ALIGN);
     if v.k == CV_LEN { up = up + v.a; }
     else if v.k == CV_KW {

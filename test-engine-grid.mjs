@@ -37,6 +37,14 @@ const cases = [
   ['a float after a cleared item starts in the same row',
     build('display:block;width:160px','<i></i><i></i><i></i><i></i>',
       'i{float:left;width:40px;height:18px}i:nth-child(3){clear:left}')],
+  ...['vertical-lr','vertical-rl'].flatMap(mode=>[
+    ['vertical grid runs '+mode,build('writing-mode:'+mode+';width:100px;height:150px;grid:30px 40px/40px 50px;gap:4px')],
+    ['vertical document columns run '+mode,build('display:block;width:60px;height:160px;column-count:2;column-fill:auto;column-gap:0',
+      '<i></i><i></i><i></i><i></i>','body{writing-mode:'+mode+'}i{width:30px;height:80px}')],
+    ['static position and physical borders in '+mode,
+      build('display:block;position:relative;writing-mode:'+mode+';width:100px;height:120px;border:6px solid;border-style:solid none',
+        '<i style="width:20px;height:15px"></i><i style="position:absolute;width:30px;height:10px"></i>')],
+  ]),
 ];
 const expression = `[document.getElementById('grid'), ...document.querySelectorAll('i')].map(e=>{
   const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height];

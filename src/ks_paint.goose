@@ -1,5 +1,6 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
 import ks_place;
+import ks_vertical;
 import os;
 import ks_image;
 import ks_vp8enc;
@@ -572,14 +573,20 @@ fn fill_circle(es: Es&, cx: f64, cy: f64, r: f64, color: i64, alpha: f64) {
 
 // -------------------------------------------------------------------- text
 // Draw es.ltext[lo..lo+n] with its baseline at document (x, y).
-fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64) {
+recursive fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64) {
+    draw_glyph_run(es, st, lo, n, x, y, color, alpha, extra, false);
+}
+// The pen advances along the inline axis, and the baseline is a position
+// along the block axis. Sideways glyphs reuse horizontal coverage masks.
+recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
+    if down && es.record_spans { es.span_failed = true; return; }
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0) + extra;
     let size = fs * es.p_s;
-    let by = r0(dev_y(es, y)) as! i64;
+    let by = r0(if down { dev_x(es, y) } else { dev_y(es, y) }) as! i64;
     var pen = x;
     var prev: i64 = -1;
     var pf: i64 = -1;
@@ -590,10 +597,18 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * fs; }
         prev = g;
         pf = shown;
-        let dx = dev_x(es, pen);
-        pen += adv_px(es, shown, g, c, fs) + sp;
+        let dx = if down { dev_y(es, pen) } else { dev_x(es, pen) };
+        let advance = adv_px(es, shown, g, c, fs);
+        pen += advance + sp;
         if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
         if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
+        if down && (is_cjk(c) || es.faces[shown].cblc > 0) {
+            let asc = face_asc(es, shown, fs);
+            let desc = face_desc(es, shown, fs);
+            let middle = y + (asc - desc) * 0.5;
+            draw_text(es, st, lo + i - used, used, middle - advance * 0.5, pen - sp - (advance - asc + desc) * 0.5, color, alpha, 0.0);
+            continue;
+        }
         if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a); continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
@@ -602,6 +617,16 @@ fn draw_text(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alph
         let m = es.gimgs[gi];
         let gx = (ix as! i64) + m.left;
         let gy = by - m.top;
+        if down {
+            let right = by + m.top;
+            for yy in max(0, right - es.cx1)..min(m.h, right - es.cx0) {
+                for xx in max(0, es.cy0 - gx)..min(m.w, es.cy1 - gx) {
+                    let cov = es.gcov[m.at + yy * m.w + xx] as f64;
+                    if cov > 0.0 { blend(es, right - yy - 1, gx + xx, color, a * cov / 255.0); }
+                }
+            }
+            continue;
+        }
         if es.sh_on {
             for yy in m.h { for xx in m.w {
                 let bx = gx + xx - es.sh_x;
@@ -1664,11 +1689,17 @@ fn paint_item(es: Es&, d: DItem) {
             let face = style_face(es, q.st);
             let fs = s_fs(es, q.st);
             let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
+            let extent = if q.vertical_stack { f.h } else { f.w };
             var xa = text_width(es, face, fs, sp, f.s, sa);
             var xz = text_width(es, face, fs, sp, f.s, sz);
-            if sz == f.n { xz = f.w; }
-            if f.rev { let t = xa; xa = f.w - xz; xz = f.w - t; }
-            fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0);
+            if sz == f.n { xz = extent; }
+            if f.rev { let t = xa; xa = extent - xz; xz = extent - t; }
+            if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), CHOSEN, 1.0); }
+            else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0); }
+        }
+        if q.vertical_stack {
+            draw_glyph_run(es, q.st, f.s, f.n, y, q.ax + f.base, s_color_own(es, q.st), 1.0, 0.0, true);
+            return;
         }
         // justified spaces and letters carry their own widths
         if es.record_spans && sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { es.span_failed = true; return; }
@@ -1696,6 +1727,14 @@ fn paint_item(es: Es&, d: DItem) {
         for i in q.sl..q.sl + q.sl_n {
             let s = es.slices[i];
             set_clip(es, q.clip);
+            if q.vertical_stack {
+                let left = r0(dev_x(es, q.ax + s.x)) as! i64;
+                let right = r0(dev_x(es, q.ax + s.x + s.w)) as! i64;
+                if s.off > 0.0 { es.cx0 = max(es.cx0, left); }
+                if s.off + s.w < s.all - 0.01 { es.cx1 = min(es.cx1, right); }
+                draw_decor(es, d.box, q.ax + s.x - s.off, q.ay + s.y, s.all, s.h, false, false);
+                continue;
+            }
             let a = r0(dev_y(es, q.ay + s.y)) as! i64; let z = r0(dev_y(es, q.ay + s.y + s.h)) as! i64;
             if s.off > 0.0 { es.cy0 = max(es.cy0, a); }
             if s.off + s.h < s.all - 0.01 { es.cy1 = min(es.cy1, z); }

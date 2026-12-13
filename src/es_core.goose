@@ -331,6 +331,7 @@ struct Realm {
 }
 
 // CSS values, declarations, rules and computed styles (ks_css).
+struct AxisStyles { at: i64, mode: CVal }
 struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
@@ -850,6 +851,7 @@ root struct Es {
     mkeys: i64[>..] = [],
     styles: Style[>..] = [],
     cvals: CVal[>..] = [],
+    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, axis_lr: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],

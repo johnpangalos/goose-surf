@@ -322,7 +322,7 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
     return lo, max(lo, hi);
 }
 // How little a table's border box may be.
-fn table_least(es: Es&, b: i64) -> f64 {
+recursive fn table_least(es: Es&, b: i64) -> f64 {
     let lo, _hi = table_intrinsic(es, b);
     return lo + hedge(es, b);
 }

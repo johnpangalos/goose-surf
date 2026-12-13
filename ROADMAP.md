@@ -1044,6 +1044,21 @@ redraws on all 336 captures, including 72 canvas updates at three device
 scales. All 937 selected image, text and canvas WPT files kept their
 previous result, including 689 of 691 upstream passes.
 
+## Vertical writing
+
+Documents and embedded sections can use `vertical-lr` or `vertical-rl`.
+The engine runs block, inline, flex, grid and column layout on the
+writing axes. It converts the resulting boxes and text fragments to
+screen coordinates before positioning, scrolling and hit testing.
+
+In a selection of 1,734 files covering vertical writing, grid, positioning,
+selection and overflow, passes rose from 1,384 to 1,407. All earlier
+passes held. Of the 1,287 files recorded as passing upstream, 1,272 passed
+here. The [grid](test-engine-grid.mjs) and [scrolling](test-engine-overflow-scroll.mjs)
+checks compare with Chromium directly. Font metrics, vertical decorations
+and nested changes of writing direction still differ. A grid with
+orthogonal child tracks can still use physical sizing.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1614,9 +1629,10 @@ byte-for-byte. The fixture is a single opaque same-origin frame at device
 scale 1; it does not exercise the network host or nested/cross-origin frames.
 
 `node test-engine-grid.mjs <playwright-package> <chrome-headless-shell>`
-checks 15 trusted local layouts. The fixtures cover track sizing and
+checks 21 trusted local layouts. The fixtures cover track sizing and
 repetition, gaps, spanning and named lines, areas, implicit rows,
-alignment, aspect ratios and float clearance. Fourteen match exact
+alignment, aspect ratios, float clearance, vertical grids, columns and
+absolute positioning in both vertical directions. Twenty match exact
 rectangles. The fractional case matches each edge within 1/64 CSS pixel.
 A separate rerun of 888 grid WPT files after the baseline went from 714
 to 722 passes, including 673 of the 680 upstream passes. None of the
@@ -1726,7 +1742,8 @@ rounded SVG clipping and device-pixel-ratio variants are not covered.
 
 `node test-engine-overflow-scroll.mjs <playwright-package> <chrome-headless-shell>`
 compares local scroll state, computed overflow values, child geometry and
-screenshot pixels against Chromium. `overflow: clip` prevents programmatic
+screenshot pixels against Chromium on ten pages, including vertical
+writing with negative horizontal offsets. `overflow: clip` prevents programmatic
 scrolling, including on only one axis while the other can scroll. Changing a
 scrolling box to `clip` clears the disabled axes’ offsets; `hidden` stays
 programmatically scrollable. These are rectangular element fixtures, not a

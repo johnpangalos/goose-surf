@@ -24,6 +24,10 @@ const cases=[
   ['switching hidden to clip clears the scroll offset','overflow:hidden',[0,0,'clip','clip'],"s.style.overflow='clip';"],
   ['switching clip to hidden allows scrolling','overflow:clip',[72,70,'hidden','hidden'],"s.style.overflow='hidden';s.scrollBy(72,70);"],
   ['clip rejects the scrollTo method','overflow:clip',[0,0,'clip','clip'],"s.scrollTo(52,55);"],
+  ['a right-to-left block axis accepts negative horizontal offsets',
+    'writing-mode:vertical-rl;overflow:hidden',[-72,70,'hidden','hidden'],"s.scrollLeft=-72;"],
+  ['a vertical inline axis scrolls independently of the block axis',
+    'writing-mode:vertical-lr;overflow:auto',[72,70,'auto','auto']],
 ];
 const expression = change => `(()=>{const s=document.getElementById('scroll'),e=document.getElementById('art');
   s.scrollLeft=72;s.scrollTop=70;

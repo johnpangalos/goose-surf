@@ -557,7 +557,9 @@ fn css_flows(es: const Es&, name: i64) -> bool {
         if c != 'b' && c != 'i' && c != 's' && c != 'e' { continue; }
         if i > 0 && es.units[z.start + i - 1] as i64 != '-' { continue; }
         if units_at(es, name, i, W_INLINE, false) || units_at(es, name, i, W_BLOCK, false) { return true; }
-        if i == 7 && (c == 's' || c == 'e') && es.units[z.start] as i64 == 'b' { return true; }
+        // Only the logical radius shorthands begin with border-start-
+        // or border-end-. A physical border-style also starts with an s.
+        if i == 7 && es.units[z.start] as i64 == 'b' && (units_at(es, name, i, W_START, false) || units_at(es, name, i, W_END, false)) { return true; }
     }
     return false;
 }

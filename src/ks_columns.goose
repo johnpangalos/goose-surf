@@ -346,8 +346,14 @@ fn draw_rules(es: Es&, b: i64) {
     for i in q.cr..q.cr + q.cr_n {
         let r = es.col_runs[i];
         for k in 1..r.n {
-            let mid = q.ax + r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
-            let x0 = r0(dev_x(es, mid - width / 2.0));
+            let mid = r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
+            if q.vertical_stack {
+                let left = if s_kw(es, q.st, X_WRITING_MODE) == W_VERTICAL_RL { q.w - r.y - r.h } else { r.y };
+                let y = r0(dev_y(es, q.ay + mid - width / 2.0));
+                draw_side(es, r0(dev_x(es, q.ax + left)), y, r0(dev_x(es, q.ax + left + r.h)), y + t, style, color, 1.0, true);
+                continue;
+            }
+            let x0 = r0(dev_x(es, q.ax + mid - width / 2.0));
             draw_side(es, x0, r0(dev_y(es, q.ay + r.y)), x0 + t, r0(dev_y(es, q.ay + r.y + r.h)), style, color, 1.0, false);
         }
     }
