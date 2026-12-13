@@ -237,6 +237,7 @@ const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct DNode {
+    creation_trace: i32 = -1,
     exposed: bool = false, // CDP clients can retain numeric IDs without a JS handle
     kind: i64,
     name: i64 = -1,      // atom: local name
@@ -263,7 +264,8 @@ struct DNode {
     csrc: i64 = -1,      // the class attribute its class atoms are of
     c0: i64 = 0,         // and where they are in es.cls_pool
     cn: i64 = 0,
-    sdirty: i64 = 0,     // 1: it and what's under it need styles again; 2: and have them
+    trace_epoch: i32 = 0,
+    sdirty: i32 = 0,     // 1: it and what's under it need styles again; 2: and have them
 }
 const NS_CHECKED: i64 = 1;
 const NS_CHECK_DIRTY: i64 = 2;
@@ -304,6 +306,7 @@ struct FrameLayer {
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
 struct Realm {
+    trace_nodes: i32 = 0,
     damage_mark: i64 = 0,
     layout_off: bool = false,
     retired: bool = false, // frame removed, slot cannot navigate again

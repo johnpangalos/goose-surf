@@ -355,7 +355,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "document", 1437);
     web_fn(es, o, "isNode", 1438);
     web_fn(es, o, "backendId", 1588);
-    web_fn(es, o, "inspectedElement", 1590);
+    web_fn(es, o, "inspectedNode", 1590);
     web_fn(es, o, "isConstructor", 1591);
     web_fn(es, o, "callbackReporter", 1592);
     web_fn(es, o, "listSnapshot", 1593);
@@ -884,7 +884,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1590 {
         if a0.k == VK_NUM && a0.n >= 1.0 && a0.n <= es.nodes.len as f64 {
             let n = (a0.n as! i64) - 1;
-            if es.nodes[n].exposed && es.nodes[n].kind == NK_ELEMENT && node_realm(es, n) == realm_now(es) {
+            if es.nodes[n].exposed && node_realm(es, n) == realm_now(es) && (es.nodes[n].kind == NK_ELEMENT || truthy(es, arg(es, ab, argc, 1))) {
                 return v_node(es, n), true;
             }
         }

@@ -92,6 +92,7 @@ fn gc_text(es: Es&) {
     for file in es.file_faces { gc_keep_text(es, file.name); }
     for i in es.nodes.len {
         let node = es.nodes[i];
+        if node.creation_trace >= 0 { gc_keep_text(es, node.creation_trace as i64); }
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
     }
     for a in es.attrs { gc_keep_text(es, a.val); gc_keep_text(es, a.resolved); }

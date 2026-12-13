@@ -27,6 +27,9 @@ export class Page {
   userAgent = USER_AGENT;
   touch = +(process.env.KS_TOUCH ?? 0); // touch points; WPT's runs of Chrome have touch events
   #ignoreInput = new Set();
+  #nodeTraces = new Set();
+  #traceEpoch = 0;
+  #traceRanges = new Map();
   #frames = new Map(); // number -> frame
   #nextFrame = 0;
   #nextEntry = 0;
@@ -149,7 +152,31 @@ export class Page {
     for (const entries of this.#bindings.values()) for (const binding of entries.values()) {
       if (binding.contextId === undefined) bindings.push(binding);
     }
-    return { media: this.#media, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+    return { media: this.#media, traceNodes:this.#nodeTraces.size ? this.#traceEpoch : 0, bindings, scripts: scripts.filter(s => !s.world).map(s => s.source), worldScripts: scripts.filter(s => s.world).map(s => s.source) };
+  }
+  // Every change of subscribers starts a new interval. A node stores
+  // one number even if several inspectors were watching its creation.
+  async #traceNodes(sessionId, enable) {
+    if (this.#nodeTraces.has(sessionId) === enable) return {};
+    const epoch = ++this.#traceEpoch;
+    const ranges = this.#traceRanges.get(sessionId) ?? [];
+    if (enable) {
+      this.#nodeTraces.add(sessionId);
+      ranges.push({start:epoch,end:Infinity});
+      this.#traceRanges.set(sessionId,ranges);
+    } else {
+      this.#nodeTraces.delete(sessionId);
+      ranges[ranges.length-1].end = epoch;
+    }
+    const settings = {enable:this.#nodeTraces.size > 0,epoch};
+    await Promise.all([...this.main.tree()].filter(f => f.engine && f.base).map(
+      f => f.call('DOM.setNodeStackTracesEnabled',settings)));
+    return {};
+  }
+  #stopTracing(sessionId) {
+    const stopping = this.#traceNodes(sessionId,false);
+    this.#traceRanges.delete(sessionId);
+    return stopping;
   }
   #updates(sessionId) {
     if (!this.#styleUpdates.has(sessionId)) {
@@ -477,7 +504,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopTracing(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -580,6 +607,7 @@ export class Page {
         await this.cacheOverride(sessionId,false);
       }
       if (domain === 'DOM') {
+        await this.#stopTracing(sessionId);
         this.#styleUpdates.get(sessionId)?.stop(true);
         this.#styleUpdates.delete(sessionId);
       }
@@ -818,6 +846,12 @@ export class Page {
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
         return this.#call(this.#frameOf(p), method, { ...p, data });
       }
+      case 'DOM.getNodeStackTraces': {
+        const {epoch,creation} = await this.#call(this.#frameOf(p),method,p);
+        const tracked = this.#traceRanges.get(sessionId)?.some(r => epoch >= r.start && epoch < r.end);
+        return tracked ? {creation} : {};
+      }
+      case 'DOM.setNodeStackTracesEnabled': return this.#traceNodes(sessionId, !!p.enable);
       case 'DOM.getDocument':
       case 'DOM.querySelector': case 'DOM.querySelectorAll': case 'DOM.requestNode': {
         const frame = this.#frameOf(p);

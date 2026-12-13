@@ -51,17 +51,30 @@ fn backend_id(es: Es&, n: i64) -> i64 {
     return n + 1;
 }
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
+    var trace: i32 = -1;
+    var epoch: i32 = 0;
+    if es.fp > 0 && es.realm >= 0 && es.realm < es.realms.len && es.realms[es.realm].trace_nodes > 0 {
+        epoch = es.realms[es.realm].trace_nodes;
+        // The parser may already be filling the shared text buffer.
+        let mark = es.ubuf.len;
+        push_stack(es, es.ubuf, es.fp - 1);
+        let before = es.strs.len;
+        var text = str_new_units(es, es.ubuf[mark..]);
+        if text == before { text = manage_result(es, text); }
+        trace = text as! i32;
+        es.ubuf.resize(mark);
+    }
     // The parser expects comments (including processing instructions)
     // at the tail. Never put them into recycled slots.
     if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT || kind == NK_DOCUMENT || kind == NK_DOCTYPE) {
         let n = es.free_node;
         es.free_node = es.nodes[n].next;
         if n < es.damage_samples.len { es.damage_samples[n] = PaintSample {}; }
-        es.nodes[n] = DNode { kind: kind, name: name };
+        es.nodes[n] = DNode { kind: kind, name: name, creation_trace: trace, trace_epoch: epoch };
         return n;
     }
     let id = es.nodes.len;
-    es.nodes.push(DNode { kind: kind, name: name });
+    es.nodes.push(DNode { kind: kind, name: name, creation_trace: trace, trace_epoch: epoch });
     return id;
 }
 fn text_new(es: Es&, data: i64) -> i64 {

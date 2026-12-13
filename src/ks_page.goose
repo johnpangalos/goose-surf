@@ -1026,6 +1026,11 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
         reply_close(es);
         return true;
     }
+    if str_eq_ascii(es, m, "DOM.setNodeStackTracesEnabled") {
+        es.realms[es.realm].trace_nodes = if param_true(es, p, "enable") { param_num(es, p, "epoch", 1.0) as! i32 } else { 0 };
+        reply_empty(es, id);
+        return true;
+    }
     if str_eq_ascii(es, m, "DOM.getDocument") {
         reply_open(es, id);
         out(es, "{\"root\":");
@@ -1070,6 +1075,17 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     // The rest name one node.
     let n = node_param(es, p);
     if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
+    if str_eq_ascii(es, m, "DOM.getNodeStackTraces") {
+        let t = es.nodes[n].creation_trace;
+        if t < 0 { reply_empty(es, id); return true; }
+        reply_open(es, id);
+        out(es, "{\"epoch\":"); out_int(es, es.nodes[n].trace_epoch as i64);
+        out(es, ",\"creation\":{\"callFrames\":[");
+        out_frames(es, es.strs[t as i64]);
+        out(es, "]}}");
+        reply_close(es);
+        return true;
+    }
     if str_eq_ascii(es, m, "CSS.getPlatformFontsForNode") { cdp_fonts(es, id, n); return true; }
     let matched = str_eq_ascii(es, m, "CSS.getMatchedStylesForNode");
     if matched || str_eq_ascii(es, m, "CSS.getComputedStyleForNode") || str_eq_ascii(es, m, "CSS.getInlineStylesForNode") {

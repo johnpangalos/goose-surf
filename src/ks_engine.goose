@@ -73,6 +73,7 @@ recursive fn run_list(es: Es&, list: Val) {
 recursive fn commit(es: Es&, msg: Val, keep: bool) {
     let r = es.realm;
     es.realms[r].ctx = param_num(es, msg, "ctx", 1.0) as! i64;
+    es.realms[r].trace_nodes = param_num(es, msg, "traceNodes", 0.0) as! i32;
     set_layout_mode(es, param_true(es, msg, "layoutOff"));
     let met = param(es, msg, "metrics");
     if met.k == VK_OBJ { set_viewport(es, met); }

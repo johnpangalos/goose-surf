@@ -132,11 +132,11 @@ const observedValues = (element, filters) => filters.map(p => COMPUTED.get(eleme
 function observeStyles({session, selected, properties, ids}) {
   styleObservers.delete(session);
   if (!selected && !ids.length) return;
-  const target = selected && $.inspectedElement(selected);
+  const target = selected && $.inspectedNode(selected);
   const snapshot = target && K.inspectStyle(target, false);
   const rows = new Map();
   if (properties.length) for (const id of ids) {
-    const element = $.inspectedElement(id);
+    const element = $.inspectedNode(id);
     if (element) rows.set(id, {element, values:observedValues(element, properties)});
   }
   styleObservers.set(session, {selected, target, snapshot, properties, rows});

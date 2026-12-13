@@ -670,6 +670,48 @@ T.flowGeometry = async ({ page }) => {
   assert.deepEqual(result, [[74,94,74,94,74,94,74,94], true, 70, [79,31.5],
                             100, 47, 10, 32, 64]);
 };
+T.nodeTraces = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  await c.send('DOM.enable');
+  await page.setContent('<main id="pre"></main>');
+  const {root} = await c.send('DOM.getDocument',{depth:-1});
+  const trace = async selector => {
+    const {nodeId} = await c.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    return (await c.send('DOM.getNodeStackTraces',{nodeId})).creation;
+  };
+  await c.send('DOM.setNodeStackTracesEnabled',{enable:true});
+  await page.evaluate(function makePanel() {
+    const p = document.createElement('p');
+    p.id='after';
+    document.body.appendChild(p);
+  });
+  await c.send('DOM.setNodeStackTracesEnabled',{enable:false});
+  await page.evaluate(() => {
+    const p = document.createElement('p');
+    p.id='later';
+    document.body.appendChild(p);
+  });
+  await c.send('HeapProfiler.collectGarbage');
+  assert.equal(await trace('#pre'),undefined);
+  assert.equal(await trace('#later'),undefined);
+  const [top] = (await trace('#after')).callFrames;
+  assert.equal(top.functionName,'makePanel');
+  assert.equal(top.lineNumber,1);
+  assert.ok(top.columnNumber > 10);
+  const b = await context.newCDPSession(page);
+  await b.send('DOM.enable');
+  await b.send('DOM.setNodeStackTracesEnabled',{enable:true});
+  await page.goto('data:text/html,' + encodeURIComponent(
+    '<body><script>function addSpan(){document.body.appendChild(document.createElement("span"))}addSpan()</script>'));
+  const spanTrace = async client => {
+    const {root} = await client.send('DOM.getDocument',{depth:-1});
+    const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'span'});
+    return (await client.send('DOM.getNodeStackTraces',{nodeId})).creation;
+  };
+  assert.equal((await spanTrace(b)).callFrames[0].functionName,'addSpan');
+  assert.equal(await spanTrace(c),undefined);
+  await b.detach();
+};
 T.domRetention = async ({page,context}) => {
   await page.setContent('<main><span id="keep">saved</span></main>');
   const client = await context.newCDPSession(page);
