@@ -437,7 +437,7 @@ const writeHistory = (url, state, push) => {
     historyOffset = Math.min(historyOffset, 50 - hist.length);
     K.histLen = historyOffset + hist.length;
   } else hist[histAt] = entry;
-  K.url = url;
+  K.url = fragmentURL(url);
   $.sameDocument(url, push ? 1 : 0);
 };
 // A string completion replaces the document. An initial empty frame
@@ -482,21 +482,32 @@ const goTo = (u, replace, source = null, user = false) => {
 // before repeating that lookup with its percent-decoded value.
 const indicated = id => id && (document.getElementById(id) ||
   $.query(document, 'a[name]', true).find(a => $.attr(a, 'name') === id));
-const updateFragmentTarget = href => {
-  const raw = new URL(href).hash.slice(1);
+let pendingDirective = null;
+const updateFragmentTarget = (href, restore = false) => {
+  const visible = fragmentURL(href);
+  const raw = new URL(visible).hash.slice(1);
   let id = raw;
   try { id = decodeURIComponent(raw); } catch {}
-  const n = indicated(raw) || (id !== raw && indicated(id));
-  K.fragmentTarget=!!n;
-  $.target(n ? $.attr(n, 'id') || null : null);
-  return { n, id };
+  const directive = !restore && visible !== href;
+  const ranges = directive ? K.matchFragments(href) : [];
+  pendingDirective = !restore && !K.loaded && directive && !ranges.length ? href : null;
+  K.setTextTarget(ranges);
+  const range = ranges[0];
+  let n;
+  if (range) {
+    const {sc, ec} = range[R];
+    n = $.parent(sc);
+    while (n && !$.contains(n, ec)) n = $.parent(n);
+  } else n = indicated(raw) || (id !== raw && indicated(id));
+  K.fragmentTarget = !!n;
+  $.target(n || null);
+  return { n, id, range };
 };
 const hashTo = (href, replace, source = null, user = false) => {
   if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !K.times.loadEventEnd) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
   if (href !== old) sameDoc(href, null, !replace);
-  const { n, id } = updateFragmentTarget(href);
-  if (n) K.reveal(n, { block: 'start' }); else if (!id || /^top$/i.test(id)) K.scroll(document, 0, 0);
+  K.revealFragment(updateFragmentTarget(href));
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
@@ -550,7 +561,7 @@ const traverseHistory = (n, changed, intercepted = false) => {
   saveHistoryScroll(hist[histAt]);
   histAt += n;
   const old = K.url;
-  K.url = h.url;
+  K.url = fragmentURL(h.url);
   $.sameDocument(h.url, 2);
   if (changed) changed();
   const pop = () => fire(G, new PopStateEvent('popstate', { state: h.state }));
@@ -558,7 +569,7 @@ const traverseHistory = (n, changed, intercepted = false) => {
   else pop();
   // Restore target styling without jumping to the fragment's scroll position.
   // State writes alone leave the target untouched.
-  updateFragmentTarget(h.url);
+  updateFragmentTarget(h.url, true);
   if (!intercepted && h.restoration === 'auto') K.scroll(document, h.x, h.y);
   if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
     fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url }));
@@ -1162,7 +1173,11 @@ const WRITTEN = $.symbol('written');
 const finishLoad = () => {
   const firstFrame = initialScript;
   initialScript = false;
-  if (K.url.includes('#')) K.fragmentTarget=!!updateFragmentTarget(K.url).n;
+  if (pendingDirective) {
+    const target = updateFragmentTarget(pendingDirective);
+    pendingDirective = null;
+    if (target.n) K.revealFragment(target);
+  } else if (K.url.includes('#')) updateFragmentTarget(K.url);
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
@@ -1209,10 +1224,13 @@ K.start = (url, html, o) => {
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();
-  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null; const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
-  if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
+  // Only process initial text directives in a top-level browsing context.
+  // Same-document navigations can subsequently indicate text in a frame.
+  pendingDirective = url !== K.url && !embedder && !o.frame && !o.opener ? url : null;
+  if (K.url.includes('#')) { let id = K.url.slice(K.url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
   if (!embedder || localPopup) for (const kind of ['localStorage', 'sessionStorage']) {
     const s = G[kind];

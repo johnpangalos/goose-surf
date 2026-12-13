@@ -925,15 +925,16 @@ const selectFrom = (s, a, ao, b, bo) => {
 const selAnchor = s => { const { c, back } = s[SEL]; return back ? [c.ec, c.eo] : [c.sc, c.so]; };
 // Words, lines and characters, over the text of a document as it is shown.
 const UNSEEN = ['script', 'style', 'head', 'template', 'title', 'textarea', 'select', 'option'];
-const textRun = (root = document) => {
+const textRun = (root = document, visible = false) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
   const visit = n => {
     const k = $.kind(n);
+    if (k === 3 && visible && $.style($.parent(n), 'visibility') !== 'visible') return;
     if (k === 3) { starts.set(n, text.length); list.push({ n, at: text.length, len: $.data(n).length, text: true }); text += $.data(n); return; }
     if (k !== 1 || UNSEEN.includes($.name(n))) return;
     const d = $.style(n, 'display');
-    if (d === 'none') return;
+    if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
     starts.set(n, text.length);
     if ($.name(n) === 'br') { breaks.add(text.length); list.push({ n, at: text.length, len: 1, text: false }); text += '\n'; breaks.add(text.length); return; }
     const line = !/^(inline|ruby|contents|none)/.test(d);

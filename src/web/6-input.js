@@ -82,7 +82,7 @@ const snapPosition = (el, root, x, y) => {
   }
   return result;
 };
-K.reveal = (n, o) => {
+K.reveal = (n, o, area) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
   // A real zero-size box can scroll into view; an element without a box cannot.
@@ -92,12 +92,12 @@ K.reveal = (n, o) => {
   // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.
   const margin = side => o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
   const mt = margin('top'), mr = margin('right'), mb = margin('bottom'), ml = margin('left');
-  let p = $.parent(n);
+  let p = area ? n : $.parent(n);
   for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
     if (!isRoot && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
-    const m = $.metrics(p, 'scrollport'), r = $.rect(n), stuck = $.offset(n, null, true);
+    const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, null, true);
     r[0] -= stuck[0]; r[1] -= stuck[1];
     let vx, vy;
     if (isRoot) { vx = m[3]; vy = m[2]; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
@@ -106,7 +106,11 @@ K.reveal = (n, o) => {
     const css = o.ifNeeded ? null : getComputedStyle(p);
     const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;
     const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
-    const dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
+    let dy = alignTo(block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
+    if (area) {
+      const scale = G.devicePixelRatio || 1;
+      dy = Math.round(dy * scale) / scale;
+    }
     if (dx || dy) { if (isRoot) K.scroll(document, vp()[2] + dx, vp()[3] + dy); else K.scroll(p, m[7] + dx, m[6] + dy); }
     // Nearest stops at the first scrollport even if alignment is already satisfied.
     if (o.container === 'nearest') break;

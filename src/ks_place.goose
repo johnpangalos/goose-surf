@@ -2213,8 +2213,8 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     let st = es.nodes[n].style;
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
-        if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") {
-            var name = atom(es, "selection");
+        if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") {
+            var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") } else { atom(es, "selection") };
             if pe_starts(es, pe, "highlight(") {
                 let t = es.strs[pe];
                 var sp = SelP { pos: t.start + 10, end: t.start + t.len };
@@ -2406,6 +2406,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         // do not permanently intern arbitrary page strings.
         es.hi_used = true;
         if a0.k == VK_STR { es.hi_pe = highlight_pe(es, a0.r, false); }
+        else if a0.k == VK_NULL { es.hi_pe = atom(es, "target-text"); }
         else {
             let n = node_of(es, a0);
             if n >= 0 && es.hi_pe >= 0 && a2.n > a1.n {

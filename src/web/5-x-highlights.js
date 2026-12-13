@@ -115,11 +115,22 @@
   // Sample live ranges once per capture, before any transparency passes.
   // Sort on priority first, preserving registration order for ties. Overlaps
   // of the same highlight must not compound translucent backgrounds.
+  let textTarget;
+  K.setTextTarget = ranges => {
+    textTarget = null;
+    if (ranges.length) {
+      textTarget = new Highlight();
+      for (const range of ranges) sets.add(textTarget[ITEMS], range);
+      $.highlight();
+    }
+  };
   K.paintHighlights = () => {
-    if (!maps.size(registry[ITEMS])) return;
+    if (!textTarget && !maps.size(registry[ITEMS])) return;
     const layers = [];
     maps.forEach(registry[ITEMS], (h, name) => layers.push({h, name}));
     layers.sort((a, b) => a.h[INFO].priority - b.h[INFO].priority);
+    // The target marker is above all author highlights and below selection.
+    if (textTarget) layers.push({h:textTarget, name:null});
     for (const {h, name} of layers) {
       $.highlight(name);
       const groups = new Map();

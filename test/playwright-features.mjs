@@ -2015,6 +2015,38 @@ T.navigationDuringFrameCreation = async ({ page, context }) => {
   await session.detach();
 };
 
+T.textFragments = async ({page}) => {
+  const url = base + '/passage';
+  await page.route('**/passage*', r => r.fulfill({ contentType:'text/html; charset=utf-8', body:`<!doctype html>
+    <style>body{font:20px/32px Arial}article{margin:200vh 0}::target-text{background-color:lime}</style>
+    <header id="top">Top</header>
+    <p hidden>Start the Green Train here.</p>
+    <p>Start the Green Train there.</p>
+    <article>Start the <em>Green</em>   Train here. See Ångström.</article>
+    <script>window.seen = [location.href,document.URL,document.baseURI,navigation.currentEntry.url];</script>` }));
+  const fragment = '#top:~:text=the-,Green%20Train,-here';
+  await page.goto(url + fragment);
+  await page.waitForFunction(() => document.querySelector('article:target') && scrollY > innerHeight);
+  assert.deepEqual(await page.evaluate(() => {
+    const d = document.fragmentDirective;
+    const rect = document.querySelector('article').getBoundingClientRect();
+    return [seen, d === document.fragmentDirective, String(d), Object.keys(d).length,
+      CSS.highlights.size, getSelection().rangeCount, Math.abs(rect.top - innerHeight/2) < 40];
+  }), [[url+'#top',url+'#top',url+'#top',url+fragment],true,'[object FragmentDirective]',0,0,0,true]);
+
+  const result = await page.evaluate(async () => {
+    const setHash = hash => new Promise(resolve => {
+      addEventListener('hashchange', e => resolve([e.newURL,location.hash]), {once:true});
+      location.hash = hash;
+    });
+    const text = await setHash(':~:text=missing&text=angstrom');
+    const target = document.querySelector(':target')?.localName;
+    const fallback = await setHash('top:~:text=,,,');
+    return [text, target, fallback, document.querySelector(':target')?.id];
+  });
+  assert.deepEqual(result, [[url+'#:~:text=missing&text=angstrom',''],'article',
+    [url+'#top:~:text=,,,','#top'],'top']);
+};
 T.fragments = async ({ page }) => {
   await page.goto(base + '/');
   await page.click('#frag');

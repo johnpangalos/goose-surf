@@ -183,9 +183,7 @@
       K.scroll(document,job.to.x,job.to.y);
       return;
     }
-    const {n,id} = updateFragmentTarget(job.url);
-    if (n) K.reveal(n,{block:'start'});
-    else if (job.intercepted || !id || /^top$/i.test(id)) K.scroll(document,0,0);
+    K.revealFragment(updateFragmentTarget(job.url), job.intercepted);
   };
   const success = job => {
     if (active !== job) return;

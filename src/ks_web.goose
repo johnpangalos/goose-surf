@@ -1663,10 +1663,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through
     if id == 1566 { let u = web_str(es, a0); return v_int(ns_index(es, u)), true; }
-    if id == 1565 { // target(id or null)
+    if id == 1565 { // target(id before parsing, matched element, or null)
         let r = es.shown;
         if es.targets.contains(r) { let _o = es.targets.remove(r); }
         if a0.k == VK_STR { es.targets.insert(r, web_str(es, a0)); }
+        else if a0.k == VK_OBJ {
+            let n = node_of(es, a0);
+            if n >= 0 { es.targets.insert(r, -2 - n); }
+        }
         touch_shown(es);
         return v_undef(), true;
     }

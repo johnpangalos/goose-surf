@@ -1334,7 +1334,12 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_INDETERMINATE => { return (es.nodes[n].state & NS_INDETERMINATE) != 0; },
         PS_ALWAYS => { return true; },
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
-        PS_TARGET => { let t = dict_or(es.targets, node_realm(es, n), -1); let v = attr_get(es, n, A_ID); return t >= 0 && v >= 0 && str_eq(es, v, t); },
+        PS_TARGET => {
+            let t = dict_or(es.targets, node_realm(es, n), -1);
+            if t < 0 { return t == -2 - n; }
+            let v = attr_get(es, n, A_ID);
+            return v >= 0 && str_eq(es, v, t);
+        },
         PS_DEFINED => { return es.nodes[n].ns != 0 || !has_dash(es, nm) || es.protos.contains(nm); },
         PS_POPOVER => { return (es.nodes[n].state & 256) != 0; },
         PS_MODAL => { return (es.nodes[n].state & 512) != 0; },

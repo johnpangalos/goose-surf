@@ -1413,6 +1413,15 @@ fn gc_scripts(es: Es&) {
 // Do not recycle IDs referenced by the previous layout or animation state.
 // Free slots have kind zero and use next as a free list link.
 fn gc_dom(es: Es&) {
+    // A detached fragment target is weak. Never transfer its :target
+    // state to an unrelated element reusing the same node slot.
+    for r in es.realms.len {
+        let target = es.targets.get(r);
+        if target {
+            let n = -2 - target;
+            if n >= 0 && !es.gc_nodes[n] { es.targets.remove(r); }
+        }
+    }
     // Class spans are a lookup cache. The attribute holds the source.
     let classes = es.cls_pool.len > max(2048, es.nodes.len * 4);
     if classes { es.cls_pool.clear(); }

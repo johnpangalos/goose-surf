@@ -973,7 +973,7 @@ root struct Es {
     adopted: i64 = -1,          // text of the adopted style sheets
     img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
     img_shape: dictionary<i64, i64> = dictionary<i64, i64> {},   // a drawing's ratio, in millionths, times 4; plus 1 and 2 for a width and height of its own
-    targets: dictionary<i64, i64> = dictionary<i64, i64> {}, // each realm's :target, by id
+    targets: dictionary<i64, i64> = dictionary<i64, i64> {}, // each realm's :target, an ID or -2 minus the indicated node
     ns_uris: i64[>..] = [], // namespaces from the seventh on, as atoms
     vw: f64 = 1280.0,
     vh: f64 = 720.0,

@@ -1152,7 +1152,7 @@ fn fill_text_part(es: Es&, f: Frag, x: f64, y: f64, sa: i64, sz: i64, color: i64
     if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), color, 1.0); }
     else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), color, 1.0); }
 }
-struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle }
+struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
 fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], through: bool) {
     let f = es.frags[fi];
     let q = es.boxes[f.box];
@@ -1160,7 +1160,7 @@ fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], thro
         draw_lines(es, fi, x, through);
         for i in parts.len {
             let v = parts[parts.len - i - 1];
-            if sv(es, v.st.st, X_TEXT_DECORATION_LINE).a > 0.0 {
+            if v.st.st >= 0 && sv(es, v.st.st, X_TEXT_DECORATION_LINE).a > 0.0 {
                 let left, right = part_bounds(es, f, v.lo, v.hi);
                 draw_line_part(es, v.st.st, fi, fi, x, left, right, through);
             }
@@ -1188,14 +1188,18 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         let b = min(f.n as i64, v.hi - (f.d0 as i64));
         if b > a {
             let h = highlight_style(es, q.st, v.pe);
-            if h.st >= 0 { parts.push(HighlightPart { lo: a, hi: b, st: h }); }
+            // Paint the UA color pair only when neither color was specified.
+            // These colors are not author declarations in computed style.
+            let ua = !h.fg && !h.bg && str_eq_ascii(es, v.pe, "target-text");
+            if h.st >= 0 || ua { parts.push(HighlightPart { lo: a, hi: b, st: h, default_target: ua }); }
         }
         at = v.next;
     }
     if parts.len == 0 { return false; }
     for i in parts.len {
         let v = parts[parts.len - i - 1];
-        if v.st.bg {
+        if v.default_target { fill_text_part(es, f, x, y, v.lo, v.hi, 0xE9D2FDFF); }
+        else if v.st.bg {
             let color = s_color(es, v.st.st, X_BACKGROUND_COLOR);
             if (color & 255) != 0 { fill_text_part(es, f, x, y, v.lo, v.hi, color); }
         }
@@ -1213,11 +1217,12 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         var shadow: i64 = -1;
         for i in parts.len {
             let v = parts[i];
-            if !v.st.fg && !v.st.shadow { continue; }
+            if !v.st.fg && !v.st.shadow && !v.default_target { continue; }
             if v.lo > start { end = min(end, v.lo); }
             else if v.hi > start {
                 end = min(end, v.hi);
-                if v.st.fg && fg < 0 { fg = v.st.st; }
+                if v.default_target && fg == -1 { fg = -2; }
+                if v.st.fg && fg == -1 { fg = v.st.st; }
                 if v.st.shadow && shadow < 0 { shadow = v.st.st; }
             }
         }
@@ -1234,7 +1239,7 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         }
         if es.cx1 > es.cx0 && es.cy1 > es.cy0 {
             if shadow >= 0 { draw_shadows_at(es, shadow, f, base_x, base_y); }
-            let color = s_color_own(es, if fg >= 0 { fg } else { q.st as i64 });
+            let color = if fg == -2 { 0x000000FF } else { s_color_own(es, if fg >= 0 { fg } else { q.st as i64 }) };
             draw_oriented_run(es, q.st, f, base_x, base_y, color);
         }
         es.cx0 = c0; es.cx1 = c1; es.cy0 = d0; es.cy1 = d1;
