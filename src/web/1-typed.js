@@ -1,5 +1,5 @@
 // ------------------------------------------- array buffers and typed arrays
-const toIndex = (v, what) => { const n = v === undefined ? 0 : Math.trunc(Number(v)) || 0; if (n < 0 || n > 2147483647) throw new RangeError(`Invalid ${what}`); return n; };
+const toIndex = (v, what, cap = 2147483647) => { const n = v === undefined ? 0 : Math.trunc(+v) || 0; if (n < 0 || n > cap) throw new RangeError(`Invalid ${what}`); return n; };
 const relative = (v, len, dflt) => { if (v === undefined) return dflt; v = Math.trunc(+v) || 0; return v < 0 ? Math.max(len + v, 0) : Math.min(v, len); };
 // A buffer of one kind or the other.
 const isBuffer = (v, shared) => $.bufferLength(v) >= 0 && (shared === undefined || $.bufferInfo(v, 1) === shared);
@@ -12,10 +12,11 @@ const intrinsicPrototype = (target, key) => {
   return (typeof p === 'object' && p !== null) || typeof p === 'function' ? p : $.intrinsicPrototype(target, key);
 };
 const makeBuffer = (n, o, shared, proto, target) => {
-  n = toIndex(n, 'array buffer length');
+  n = toIndex(n, 'array buffer length', 9007199254740991);
   let max = o !== null && typeof o === 'object' ? o.maxByteLength : undefined;
-  if (max !== undefined) { max = toIndex(max, 'array buffer max length'); if (n > max) throw new RangeError('Invalid array buffer max length'); }
+  if (max !== undefined) { max = toIndex(max, 'array buffer max length', 9007199254740991); if (n > max) throw new RangeError('Invalid array buffer max length'); }
   if (target) proto = intrinsicPrototype(target, shared ? -101 : -100);
+  if (n > 2147483647 || max > 2147483647) throw new RangeError('Invalid array buffer length');
   const b = $.buffer(max === undefined ? n : max, proto);
   if (max !== undefined || shared) $.bufferMark(b, max === undefined ? -1 : max, shared ? 2 : 0);
   if (max !== undefined && max !== n) $.bufferResize(b, n);
@@ -49,8 +50,8 @@ class ArrayBuffer extends null {
     if ($.bufferInfo(this, 3)) return $.resizeMemory(this, n);
     $.bufferResize(this, n);
   }
-  transfer(n) { bufferOf(this, false, 'transfer'); return moveBuffer(this, n === undefined ? undefined : toIndex(n, 'length'), false, 'ArrayBuffer.prototype.transfer'); }
-  transferToFixedLength(n) { bufferOf(this, false, 'transferToFixedLength'); return moveBuffer(this, n === undefined ? undefined : toIndex(n, 'length'), true, 'ArrayBuffer.prototype.transferToFixedLength'); }
+  transfer(n = undefined) { bufferOf(this, false, 'transfer'); return moveBuffer(this, n === undefined ? undefined : toIndex(n, 'length'), false, 'ArrayBuffer.prototype.transfer'); }
+  transferToFixedLength(n = undefined) { bufferOf(this, false, 'transferToFixedLength'); return moveBuffer(this, n === undefined ? undefined : toIndex(n, 'length'), true, 'ArrayBuffer.prototype.transferToFixedLength'); }
   slice(a, b) {
     living(bufferOf(this, false, 'slice'), 'ArrayBuffer.prototype.slice');
     const len = $.bufferLength(this), from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0), C = speciesOf(this, ArrayBuffer);
@@ -122,6 +123,14 @@ const viewFromLength = (C, n) => {
   if ($.typedInfo(usable(out), 3) < n) throw new TypeError('Typed array result is too short');
   return out;
 };
+const listFrom = Array.from;
+const viewInput = src => {
+  const iter = src[Symbol.iterator];
+  if (iter == null) return src;
+  if (typeof iter !== 'function') throw new TypeError('Expected an iterator method');
+  // Consume the iterable before converting any values to elements.
+  return listFrom({[Symbol.iterator]() { return applyViewCallback(iter, src, []); }});
+};
 const intrinsicView = view => MAKERS[$.typedInfo(view, 0)];
 const applyViewCallback = Reflect.apply;
 const arraySort = Array.prototype.sort;
@@ -146,7 +155,7 @@ class TypedArray {
   constructor() { throw new TypeError('Abstract class TypedArray not directly constructable'); }
   get buffer() { return $.typedInfo(info(this), 1); }
   get byteOffset() { return $.typedInfo(info(this), 2); }
-  get byteLength() { return $.typedInfo(info(this), 3) * this.BYTES_PER_ELEMENT; }
+  get byteLength() { return $.typedInfo(info(this), 3) * KINDS[$.typedInfo(this, 0)][1]; }
   get length() { return $.typedInfo(info(this), 3); }
   get [Symbol.toStringTag]() { const k = $.typedInfo(this, 0); return k < 0 ? undefined : KINDS[k][0]; }
   at(index) {
@@ -293,8 +302,7 @@ class TypedArray {
   }
   static from(src, f = undefined, t = undefined) {
     if (f !== undefined && typeof f !== 'function') throw new TypeError('Mapper is not a function');
-    const iter = src[Symbol.iterator];
-    const input = iter == null ? src : Array.from({[Symbol.iterator]() { return applyViewCallback(iter, src, []); }});
+    const input = viewInput(src);
     const n = Math.min(9007199254740991, Math.max(0, Math.trunc(+input.length) || 0));
     const out = viewFromLength(this, n);
     for (let i = 0; i < n; i++) out[i] = f === undefined ? input[i] : applyViewCallback(f, t, [input[i], i]);
@@ -313,12 +321,18 @@ hide(TypedArray.prototype, Symbol.iterator, TypedArray.prototype.values);
 for (const k of Object.getOwnPropertyNames(TypedArray.prototype)) { const d = Object.getOwnPropertyDescriptor(TypedArray.prototype, k); if (d.enumerable) Object.defineProperty(TypedArray.prototype, k, { ...d, enumerable: false }); }
 
 const KINDS = [['Uint8Array', 1], ['Int8Array', 1], ['Uint16Array', 2], ['Int16Array', 2], ['Uint32Array', 4], ['Int32Array', 4], ['Float32Array', 4], ['Float64Array', 8], ['Uint8ClampedArray', 1], ['BigInt64Array', 8], ['BigUint64Array', 8], ['Float16Array', 2]];
+const setView = TypedArray.prototype.set;
 const MAKERS = [];
 KINDS.forEach(([name, size], kind) => {
   const C = class extends TypedArray {
     constructor(a, off, len) {
+      const primitive = a === null || typeof a !== 'object' && typeof a !== 'function';
+      const count = primitive ? toIndex(a, 'typed array length', 9007199254740991) : 0;
       const proto = intrinsicPrototype(new.target, -103 - kind);
-      if (typeof a !== 'object' || a === null) { const n = toIndex(a, 'typed array length'); return $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, proto); }
+      if (primitive) {
+        if (count * size > 2147483647) throw new RangeError('Invalid typed array length');
+        return $.typed(kind, $.buffer(count * size, ArrayBuffer.prototype), 0, count, proto);
+      }
       if ($.bufferLength(a) >= 0) {
         off = toIndex(off, 'offset');
         if (off % size) throw new RangeError(`start offset of ${name} should be a multiple of ${size}`);
@@ -333,10 +347,15 @@ KINDS.forEach(([name, size], kind) => {
         } else if (off + len * size > total) throw new RangeError(`Invalid typed array length: ${len}`);
         return $.typed(kind, a, off, len, proto);
       }
-      if ($.typedInfo(a, 0) >= 0) usable(a);
-      const l = $.typedInfo(a, 0) < 0 && typeof a[Symbol.iterator] === 'function' && !Array.isArray(a) ? [...a] : a;
-      const n = l.length >>> 0, out = $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, proto);
-      if (n) TypedArray.prototype.set.call(out, l);
+      const packed = $.typedNumbers(a, kind, proto, ArrayBuffer.prototype);
+      if (packed) return packed;
+      const sourceKind = $.typedInfo(a, 0);
+      const input = sourceKind >= 0 ? usable(a) : viewInput(a);
+      const n = sourceKind >= 0 ? $.typedInfo(input, 3) : Math.max(0, Math.trunc(+input.length) || 0);
+      if (n * size > 2147483647) throw new RangeError('Invalid typed array length');
+      const out = $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, proto);
+      if (sourceKind >= 0) applyViewCallback(setView, out, [input]);
+      else for (let i = 0; i < n; i++) out[i] = input[i];
       return out;
     }
   };
@@ -365,6 +384,7 @@ class DataView extends null {
     if (off + len > total) throw new RangeError(`Invalid DataView length ${len}`);
     const proto = intrinsicPrototype(new.target, -102);
     living(buffer, 'DataView');
+    if (off + Math.max(0, len) > $.bufferLength(buffer)) throw new RangeError('DataView exceeds its buffer');
     const out = Object.create(proto);
     hide(out, VIEW, [buffer, off, len]);
     return out;
@@ -377,7 +397,7 @@ class DataView extends null {
   const at = (v, i, n) => { const len = viewLength(v); if (len < 0) throw new TypeError('Cannot perform the operation on a detached ArrayBuffer'); if (i + size > len) throw new RangeError('Offset is outside the bounds of the DataView'); return v[1] + i; };
   const big = kind === 9 || kind === 10;
   hide(DataView.prototype, 'get' + n, { ['get' + n](byteOffset) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), little = !!arguments[1]; return $.bytesGet(v[0], at(v, i), kind, little); } }['get' + n]);
-  hide(DataView.prototype, 'set' + n, { ['set' + n](byteOffset, value) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), x = big ? value : Number(value), little = !!arguments[2]; $.bytesSet(v[0], at(v, i), kind, x, little); } }['set' + n]);
+  hide(DataView.prototype, 'set' + n, { ['set' + n](byteOffset, value) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), x = big ? BigInt.asUintN(64, value) : +value, little = !!arguments[2]; $.bytesSet(v[0], at(v, i), kind, x, little); } }['set' + n]);
 });
 builtin(DataView, 'DataView');
 Object.setPrototypeOf(DataView.prototype, Object.prototype);

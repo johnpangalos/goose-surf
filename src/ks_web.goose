@@ -253,6 +253,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "buffer", 1464);
     web_fn(es, o, "bufferLength", 1465);
     web_fn(es, o, "typed", 1466);
+    web_fn(es, o, "typedNumbers", 1614);
     web_fn(es, o, "typedInfo", 1467);
     web_fn(es, o, "bytesCopy", 1468);
     web_fn(es, o, "bytesGet", 1469);
@@ -1463,7 +1464,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
-    if (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
+    if id == 1614 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
         for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
         // A listener dispatched by a promise reaction must finish before

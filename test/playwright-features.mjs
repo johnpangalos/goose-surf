@@ -1476,6 +1476,33 @@ T.typedViews = async ({page}) => {
     [1, 2, -1, -1], [1, 2, 42, 42], true, [1, 2], 2]);
 };
 
+T.typedInputs = async ({page}) => {
+  const actual = await page.evaluate(() => {
+    // Read the iterator to completion before converting the first item.
+    const source = [{valueOf() { source[1] = 0; return 279; }}, 41];
+    const values = new Uint8Array(source);
+    const custom = [1, 2, 3];
+    custom[Symbol.iterator] = function* () { yield 37; yield 42; };
+    const order = new Uint16Array(custom);
+    const changed = [1, 2, 3];
+    Object.defineProperty(changed, '1', {get() { changed[2] = 0; return 23; }});
+    const fromGetter = new Uint8Array(changed);
+    const view = new Uint8Array([5]);
+    Object.setPrototypeOf(view, {1: 'inherited', '-0': 'inherited', '01': 'ordinary'});
+    const receiver = Object.create(view);
+    let converted = 0;
+    const value = {valueOf() { converted++; return 6; }};
+    const inherited = Reflect.set(view, '0', value, receiver);
+    const missing = Reflect.set(view, '1', value, receiver);
+    return [[...values], [...order], [...fromGetter], inherited, receiver[0] === value,
+      missing, Object.hasOwn(receiver, '1'), converted, '1' in view, '-0' in view, view['01'],
+      Reflect.deleteProperty(view, '0'), Reflect.defineProperty(view, '0', {enumerable: false}),
+      Reflect.defineProperty(view, '0', {value: 260}), view[0]];
+  });
+  assert.deepEqual(actual, [[23, 41], [37, 42], [1, 23, 0], true, true,
+    true, false, 0, false, false, 'ordinary', false, false, true, 4]);
+};
+
 T.arrayResults = async ({page}) => {
   const values = await page.evaluate(() => {
     const handlers = Array.prototype.concat(null, 'ready').filter(Boolean);

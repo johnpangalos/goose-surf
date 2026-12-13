@@ -182,6 +182,7 @@ recursive fn to_bigint(es: Es&, v: Val) -> i64, bool {
 // The element a key names: -1 for other names; a number that cannot be an
 // index names an element that is never there.
 fn view_index(es: Es&, key: i64) -> i64 {
+    if key_is_sym(key) { return -1; }
     let i = str_index(es, key);
     if i >= 0 { return i; }
     let s = es.strs[key];
@@ -293,6 +294,33 @@ fn buffer_copy(es: Es&, from: i64, to: i64, n: i64) {
     if from < to { for i in n { es.bytes[to + n - 1 - i] = es.bytes[from + n - 1 - i]; } }
     else { for i in n { es.bytes[to + i] = es.bytes[from + i]; } }
 }
+fn typed_new(es: Es&, kind: i64, buf: i64, offset: i64, length: i64, proto: i64) -> i64 {
+    let o = obj_new(es, proto, OC_HOST);
+    es.objs[o].a = kind;
+    es.objs[o].b = buf;
+    es.objs[o].c = offset;
+    es.objs[o].d = length;
+    return o;
+}
+// Reading a packed array of numbers needs no observable calls, so it is
+// already the snapshot required by IterableToList. Bail out before allocating
+// for accessors, custom iteration, holes and values with conversion hooks.
+fn typed_numbers(es: Es&, src: Val, kind: i64, proto: i64, buffer_proto: i64) -> Val {
+    if src.k != VK_OBJ || es.objs[src.r].cls != OC_ARRAY || kind == TK_I64 || kind == TK_U64 { return v_undef(); }
+    let a = es.objs[src.r];
+    let n: i64 = a.el_len;
+    let size = typed_size(kind);
+    if n > a.el_cap || n * size > 2147483647 || !array_iter_pristine(es, src.r) { return v_undef(); }
+    let next = own_prop(es, P_ARRAY_ITER, A_NEXT);
+    if next < 0 || es.props[next].v != pv_tag(VK_OBJ, NATIVE_ITER_NEXT_OBJ as i32) { return v_undef(); }
+    for i in n { if es.els[a.el_start + i] >= PV_TAG { return v_undef(); } }
+    let buf = buffer_new(es, n * size, buffer_proto);
+    let at = es.objs[buf].a;
+    for i in n {
+        bytes_write(es, at + i * size, kind, binary::f64_of_bits(es.els[a.el_start + i]), true);
+    }
+    return v_obj(typed_new(es, kind, buf, 0, n, proto));
+}
 // Primitives for web/1-typed.js, which checks every argument.
 recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
@@ -309,13 +337,9 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_int(es.objs[a0.r].b), true;
     }
     if id == 1466 { // typed(kind, buffer, offset, length, proto)
-        let o = obj_new(es, a4.r, OC_HOST);
-        es.objs[o].a = a0.n as! i64;
-        es.objs[o].b = a1.r;
-        es.objs[o].c = a2.n as! i64;
-        es.objs[o].d = a3.n as! i64;
-        return v_obj(o), true;
+        return v_obj(typed_new(es, a0.n as! i64, a1.r, a2.n as! i64, a3.n as! i64, a4.r)), true;
     }
+    if id == 1614 { return typed_numbers(es, a0, a1.n as! i64, a2.r, a3.r), true; }
     if id == 1467 { // typedInfo(x, 0 kind | 1 buffer | 2 offset | 3 length); kind -1 when not a view
         if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_HOST { return v_int(-1), true; }
         let x = es.objs[a0.r];

@@ -805,10 +805,6 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
         }
     }
     if cls == OC_PROXY { return proxy_set(es, obj, key, v, receiver); }
-    if cls == OC_HOST {
-        let handled, ok = host_set(es, obj, key, v, receiver);
-        if handled { return ok; }
-    }
     if cls == OC_NODE && es.objs[obj].b > 0 {
         let handled, ok = node_named_set(es, obj, key, v);
         if handled { return ok; }
@@ -842,8 +838,19 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
             }
             break;
         }
-        if es.objs[o].cls == OC_HOST && o != obj {
-            // host prototypes expose accessors through host_get/set
+        // With a distinct receiver, only a valid integer index
+        // supplies a writable inherited property. Invalid numeric
+        // indices end the lookup without converting the value.
+        if es.objs[o].cls == OC_HOST {
+            let i = view_index(es, key);
+            if i >= 0 {
+                if receiver.k == VK_OBJ && receiver.r == o {
+                    let handled, ok = host_set(es, o, key, v, receiver);
+                    return ok;
+                }
+                if i >= typed_len(es, o) { return true; }
+                break;
+            }
         }
         o = es.objs[o].proto;
         depth += 1;
@@ -852,6 +859,14 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     if receiver.k != VK_OBJ { es.set_failed = true; return true; }
     let r = receiver.r;
     if es.objs[r].cls == OC_PROXY { return proxy_receive(es, r, key, v); }
+    if es.objs[r].cls == OC_HOST {
+        let i = view_index(es, key);
+        if i >= 0 {
+            if i >= typed_len(es, r) { es.set_failed = true; return true; }
+            let handled, ok = host_set(es, r, key, v, receiver);
+            return ok;
+        }
+    }
     let p = own(es, r, key);
     if p >= 0 {
         if (es.props[p].flags & (PF_ACCESSOR | PF_WRITE)) == PF_WRITE { es.props[p].v = val_pack(v); }
@@ -936,6 +951,10 @@ recursive fn set_index(es: Es&, base: Val, n: f64, v: Val) -> bool {
 recursive fn has_property(es: Es&, obj: i64, key: i64) -> bool, bool {
     var o = obj;
     while o >= 0 {
+        if es.objs[o].cls == OC_HOST {
+            let i = view_index(es, key);
+            if i >= 0 { return i < typed_len(es, o), true; }
+        }
         if has_own(es, o, key) { return true, true; }
         if es.objs[o].cls == OC_PROXY { return proxy_has(es, o, key); }
         o = es.objs[o].proto;
@@ -968,6 +987,10 @@ recursive fn has_own(es: Es&, o: i64, key: i64) -> bool {
 
 recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
     let cls = es.objs[obj].cls;
+    if cls == OC_HOST {
+        let i = view_index(es, key);
+        if i >= 0 { return i >= typed_len(es, obj); }
+    }
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) {
         let idx = str_index(es, key);
         if idx >= 0 && el_get(es, obj, idx).k != VK_HOLE {

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -573,6 +573,24 @@ async function measureWasmDecode(page, seed) {
 
 // Convert an unsigned sample block, retain the even results and verify their
 // sum. Construction and both callback loops are included in the timing.
+// Include source creation and check both ends of each new backing store.
+async function measureTypedInputs(page, seed) {
+  const count = 65536;
+  const start = performance.now();
+  const result = await page.evaluate(({count, seed}) => {
+    const source = Array.from({length: count}, (_, i) => (i + seed) & 65535);
+    let sum = 0;
+    for (let i = 0; i < 5; i++) {
+      const view = new Uint16Array(source);
+      sum += view[0] + view[view.length - 1];
+    }
+    return sum;
+  }, {count, seed});
+  const total = performance.now() - start;
+  assert.equal(result, 5 * ((seed & 65535) + ((seed - 1) & 65535)));
+  return {total};
+}
+
 async function measureTypedArrays(page, seed) {
   const count = 65536;
   let check = 0;
@@ -637,7 +655,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.

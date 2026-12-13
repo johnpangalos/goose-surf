@@ -870,6 +870,22 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     // existing property flags
     var flags: i64 = 0;
     let cls = es.objs[o].cls;
+    if cls == OC_HOST {
+        let index = view_index(es, key);
+        if index >= 0 {
+            // Integer-indexed properties always keep the view's standard
+            // attributes. A value change goes through element conversion.
+            if index >= typed_len(es, o) || has_get || has_set ||
+                has_e && !truthy(es, d[0]) || has_c && !truthy(es, d[1]) || has_w && !truthy(es, d[3]) {
+                return false, true;
+            }
+            if has_value {
+                let handled, ok = host_set(es, o, key, d[2], v_obj(o));
+                return ok, ok;
+            }
+            return true, true;
+        }
+    }
     if cls == OC_STRING && !key_is_sym(key) {
         let index = str_index(es, key);
         let text = pv_r(es.objs[o].pv);
