@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { sceneAsset } from './encoding.mjs';
 import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
+import { IndexedDatabases } from './indexeddb.mjs';
 import { CookieJar } from './cookies.mjs';
 import { Page, USER_AGENT } from './page.mjs';
 import { newId } from './common.mjs';
@@ -71,6 +72,7 @@ class Context {
   windows = [];
   ports = new Ports();
   cookies = new CookieJar();
+  indexedDB = new IndexedDatabases();
   localStorage = new Map(); // origin -> items
   // Keep the bytes in the creating document or worker. Only reads from a
   // different engine need a trip through the host.
@@ -605,6 +607,7 @@ export class Browser {
         const context = this.#context(page?.context.id);
         const types = p.storageTypes.split(',').map(t=>t.trim());
         if (types.includes('all') || types.includes('local_storage')) this.changeStorage(context,null,origin,{});
+        if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
         return {};
       }

@@ -1,5 +1,5 @@
-// IndexedDB, kept in memory for as long as the document lives. Values are
-// stored as structured-clone records; keys as their own sorted lists.
+// Browser contexts keep committed IndexedDB data per origin. Standalone
+// documents without a host use the same local transaction implementation.
 const IDB = new WeakMap();
 const idbOwn = (o, C) => { const s = IDB.get(o); if (!s || !(o instanceof C)) throw new TypeError('Illegal invocation'); return s; };
 const idbMake = (C, state, base) => { const o = base || Object.create(C.prototype); IDB.set(o, state); return o; };
@@ -102,6 +102,94 @@ const idbFind = (list, key, pk) => {
 };
 const idbClone = v => serialize(v, [], "'put' on 'IDBObjectStore'");
 const idbValue = rec => deserialize(rec).value;
+
+// Wire each key and value separately. Transfers and JSON substitution of
+// the application objects would lose binary keys, dates and cycles.
+const idbRecordKey = rec => rec.wireKey ??= wire(idbClone(rec.key));
+const idbUpdate = t => {
+  const schema = t.mode === 'versionchange';
+  if (!schema && !t.undo.size) return null;
+  const stores = [];
+  for (const store of t.db.stores.values()) {
+    const saved = t.undo.get(store);
+    if (!schema && !saved) continue;
+    const {name, keyPath, autoIncrement, next} = store;
+    const indexes = [...store.indexes.values()].map(({name,keyPath,multiEntry,unique}) =>
+      ({name,keyPath,multiEntry,unique}));
+    const metadata = {name,keyPath,autoIncrement,next,indexes};
+    const old = new Set(schema ? [] : saved.records);
+    const put = [], remove = [];
+    for (const rec of store.records) {
+      if (!old.delete(rec)) put.push([idbRecordKey(rec),wire(rec.value)]);
+    }
+    for (const rec of old) remove.push(idbRecordKey(rec));
+    stores.push({key:name,metadata,put,remove});
+  }
+  return {version:t.db.version,schema,stores};
+};
+
+// Object stores and indexes may already have handles when the transaction
+// gets its turn. Refresh them in place before performing any requests.
+const idbRestore = (db, snapshot) => {
+  if (snapshot.stores) {
+    const stores = new Map();
+    for (const [meta, records] of snapshot.stores) {
+      const {name,keyPath,autoIncrement,next} = meta;
+      const store = db.stores.get(name) || idbStore(name,keyPath,autoIncrement);
+      Object.assign(store,{name,keyPath,autoIncrement,next});
+      store.records = records.map(([wireKey,v]) =>
+        ({key:idbValue(unwire(wireKey)),wireKey,value:unwire(v)}));
+      store.records.sort((a,b) => idbCmp(a.key,b.key));
+      const indexes = new Map();
+      for (const info of meta.indexes) {
+        const ix = Object.assign(store.indexes.get(info.name) || {},info);
+        idbBuildIndex(store,ix);
+        indexes.set(ix.name,ix);
+      }
+      store.indexes = indexes;
+      stores.set(name,store);
+    }
+    db.stores = stores;
+  }
+  db.version = snapshot.version;
+  db.revision = snapshot.revision;
+};
+const idbBegin = (name,db) => K.hostAsk('indexedDB',{op:'begin',name,revision:db?.revision});
+const idbEndHost = (name,token,update) => K.hostAsk('indexedDB',{op:'end',name,token,update});
+const idbStartRequest = (req,name,go) => {
+  if (!K.hostIDB) { setTimeout(go,0); return; }
+  idbBegin(name,idbDatabases.get(name)).then(r => {
+    if (r.error) {
+      const s = IDB.get(req);
+      s.state = 'done'; s.error = idbErr(r.error,'Could not open database.');
+      req.dispatchEvent(new Event('error',{bubbles:true,cancelable:true}));
+      return;
+    }
+    let db = idbDatabases.get(name);
+    if (!r.version) idbDatabases.delete(name);
+    else {
+      if (!db) db = {name,stores:new Map(),conns:new Set()};
+      idbRestore(db,r);
+      idbDatabases.set(name,db);
+    }
+    setTimeout(() => go(r.token),0);
+  });
+};
+const idbStartTransaction = (tx,t) => {
+  idbBegin(t.db.name,t.db).then(r => {
+    if (t.state === 'finished') {
+      if (r.token) idbEndHost(t.db.name,r.token);
+      return;
+    }
+    t.token = r.token;
+    if (r.error || r.version !== t.db.version) {
+      idbAbort(tx,idbErr(r.error || 'AbortError','The database version has changed.'));
+      return;
+    }
+    idbRestore(t.db,r);
+    idbSoon(tx);
+  });
+};
 
 // -- key ranges
 class IDBKeyRange {
@@ -210,7 +298,8 @@ const idbTx = (conn, scope, mode, durability) => {
   IDB.set(tx, t);
   tx[K.PARENT] = conn;
   c.txs.add(tx);
-  idbSoon(tx);
+  if (K.hostIDB && mode !== 'versionchange') idbStartTransaction(tx,t);
+  else idbSoon(tx);
   return tx;
 };
 const idbSoon = tx => { const t = IDB.get(tx); if (t.running) return; t.running = true; setTimeout(() => { t.running = false; idbStep_(tx); }, 0); };
@@ -255,6 +344,20 @@ const idbStep_ = tx => {
   }
   // nothing left to do: done
   t.state = 'committing';
+  if (t.token) {
+    let update;
+    try { update = idbUpdate(t); }
+    catch (e) { idbAbort(tx,e); return; }
+    const token = t.token;
+    t.token = null;
+    idbEndHost(t.db.name,token,update).then(r => {
+      if (r.error) { idbAbort(tx,idbErr(r.error,'Database commit failed.')); return; }
+      t.db.revision = r.revision;
+      idbComplete(tx,t);
+    });
+  } else idbComplete(tx,t);
+};
+const idbComplete = (tx,t) => {
   t.undo.clear();
   if (t.mode === 'versionchange') IDB.get(t.conn).upgrading = null;
   idbEnd(tx);
@@ -272,6 +375,7 @@ const idbEnd = tx => {
 const idbAbort = (tx, error) => {
   const t = IDB.get(tx);
   if (t.state === 'finished') return;
+  if (t.token) { idbEndHost(t.db.name,t.token); t.token = null; }
   // put back what it changed
   for (const [store, saved] of t.undo) { store.records = saved.records; store.next = saved.next; store.indexes = saved.ixmap; for (const [ix, entries] of saved.indexes) ix.entries = entries; }
   t.undo.clear();
@@ -685,11 +789,12 @@ const idbRunWaiting = () => { const list = idbWaiting.splice(0); for (const w of
 
 const idbOpen = (req, name, version) => {
   const rs = IDB.get(req);
-  const go = () => {
+  const go = token => {
     let db = idbDatabases.get(name);
     const existed = !!db;
     if (!db) { db = { name, version: 0, stores: new Map(), conns: new Set() }; idbDatabases.set(name, db); }
     const want = version === undefined ? db.version || 1 : version;
+    if (token && want <= db.version) idbEndHost(name,token);
     if (want < db.version) {
       if (!existed) idbDatabases.delete(name);
       rs.state = 'done'; rs.error = idbErr('VersionError', `The requested version (${want}) is less than the existing version (${db.version}).`);
@@ -708,6 +813,7 @@ const idbOpen = (req, name, version) => {
       const old = db.version;
       const tx = idbTx(conn, [], 'versionchange');
       const t = IDB.get(tx);
+      t.token = token;
       t.oldVersion = old; t.existed = existed; t.oldStores = new Map(db.stores);
       t.undo = new Map();
       for (const s of db.stores.values()) idbSave(tx, s);
@@ -732,7 +838,7 @@ const idbOpen = (req, name, version) => {
       setTimeout(() => { if ([...db.conns].some(x => !IDB.get(x).closed)) req.dispatchEvent(idbVersionEvent('blocked', db.version, want)); upgrade(); }, 0);
     } else upgrade();
   };
-  setTimeout(go, 0);
+  idbStartRequest(req,name,go);
 };
 const idbVersionEvent = (type, oldVersion, newVersion) => new IDBVersionChangeEvent(type, { oldVersion, newVersion });
 
@@ -759,14 +865,23 @@ class IDBFactory {
     idbAllowed('deleteDatabase');
     const req = idbRequest(null, null, IDBOpenDBRequest);
     const rs = IDB.get(req);
-    const go = () => {
+    const go = token => {
       const db = idbDatabases.get(name);
       const old = db ? db.version : 0;
       const finish = () => {
         if (db && [...db.conns].some(x => !IDB.get(x).closed)) { idbWaiting.push(finish); return; }
-        idbDatabases.delete(name);
-        rs.state = 'done'; rs.result = undefined;
-        req.dispatchEvent(idbVersionEvent('success', old, null));
+        const done = r => {
+          rs.state = 'done'; rs.result = undefined;
+          if (r?.error) {
+            rs.error = idbErr(r.error,'Database deletion failed.');
+            req.dispatchEvent(new Event('error',{bubbles:true,cancelable:true}));
+          } else {
+            idbDatabases.delete(name);
+            req.dispatchEvent(idbVersionEvent('success', old, null));
+          }
+        };
+        if (token) idbEndHost(name,token,{version:0,schema:true,stores:[]}).then(done);
+        else done();
       };
       if (db) {
         const open = [...db.conns].filter(x => !IDB.get(x).closed);
@@ -775,10 +890,14 @@ class IDBFactory {
       }
       finish();
     };
-    setTimeout(go, 0);
+    idbStartRequest(req,name,go);
     return req;
   }
-  databases() { idbOwn(this, IDBFactory); return Promise.resolve([...idbDatabases.values()].filter(d => d.version > 0).map(d => ({ name: d.name, version: d.version }))); }
+  databases() {
+    idbOwn(this, IDBFactory);
+    if (K.hostIDB) return K.hostAsk('indexedDB',{op:'list'});
+    return Promise.resolve([...idbDatabases.values()].filter(d => d.version > 0).map(d => ({ name: d.name, version: d.version })));
+  }
   cmp(a, b) {
     idbOwn(this, IDBFactory);
     if (arguments.length < 2) throw new TypeError(`Failed to execute 'cmp' on 'IDBFactory': 2 arguments required, but only ${arguments.length} present.`);

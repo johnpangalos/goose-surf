@@ -3728,6 +3728,70 @@ T.inspect = async ({page, context}) => {
     assert.deepEqual(nodes.map(n=>n.nodeName),['html','HEAD','#text','DIV','SECTION','BODY','HTML','#document']);
   } finally { await client.detach(); }
 };
+T.indexedStorage = async ({page,context,browser}) => {
+  const name = 'notes';
+  const open = p => p.evaluate(name => new Promise((resolve,reject) => {
+    const req = indexedDB.open(name,1);
+    req.onupgradeneeded = () => {
+      const store=req.result.createObjectStore('drafts',{autoIncrement:true});
+      store.createIndex('byName','name',{unique:true});
+      const draft={name:'moon',revision:1,bytes:new Uint8Array([0,5,255]),date:new Date(1860)};
+      draft.self=draft;
+      store.add(draft);
+      req.result.createObjectStore('other').put('ok',[new Date(5),new Uint8Array([3,5])]);
+    };
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { window.notes=req.result; resolve(); };
+  }),name);
+  const edit = (p,abort=false) => p.evaluate(abort => new Promise((resolve,reject) => {
+    const tx=notes.transaction('drafts','readwrite'), store=tx.objectStore('drafts');
+    const req=store.index('byName').get('moon');
+    req.onsuccess = () => {
+      const draft=req.result;
+      draft.revision++;
+      store.put(draft,1).onsuccess = () => { if (abort) tx.abort(); };
+    };
+    tx.onabort = () => abort ? resolve('abort') : reject(tx.error);
+    tx.oncomplete = () => resolve('commit');
+  }),abort);
+  const read = p => p.evaluate(() => new Promise((resolve,reject) => {
+    const tx=notes.transaction(['drafts','other']);
+    const first=tx.objectStore('drafts').get(1);
+    const other=tx.objectStore('other').get([new Date(5),new Uint8Array([3,5])]);
+    tx.oncomplete = () => {
+      const d=first.result;
+      resolve([d.revision,d.self===d,d.date.getTime(),[...d.bytes],other.result]);
+    };
+    tx.onabort = () => reject(tx.error);
+  }));
+  const other=await context.newPage(), isolated=await browser.newContext();
+  try {
+    await page.goto(base+'/');
+    await open(page);
+    assert.equal(await edit(page),'commit');
+    assert.equal(await edit(page,true),'abort');
+    await page.reload();
+    await open(page);
+    assert.deepEqual(await read(page),[2,true,1860,[0,5,255],'ok']);
+    await other.goto(base+'/two');
+    await open(other);
+    assert.deepEqual(await Promise.all([edit(page),edit(other)]),['commit','commit']);
+    assert.deepEqual(await read(page),[4,true,1860,[0,5,255],'ok']);
+    assert.deepEqual(await read(other),[4,true,1860,[0,5,255],'ok']);
+    const privatePage=await isolated.newPage();
+    await privatePage.goto(base+'/');
+    assert.deepEqual(await privatePage.evaluate(() => indexedDB.databases()),[]);
+    await other.close();
+    await page.evaluate(() => notes.close());
+    await page.evaluate(name => new Promise((resolve,reject) => {
+      const r=indexedDB.deleteDatabase(name);
+      r.onsuccess=()=>resolve();
+      r.onerror=()=>reject(r.error);
+    }),name);
+    assert.deepEqual(await page.evaluate(() => indexedDB.databases()),[]);
+  } finally { await isolated.close(); if (!other.isClosed()) await other.close(); }
+};
+
 T.storage = async ({ page, context }) => {
   await page.goto(base + '/');
   await page.evaluate(() => { localStorage.setItem('k', 'v'); localStorage.other = 'x'; sessionStorage.s = '1'; });

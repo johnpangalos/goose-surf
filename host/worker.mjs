@@ -12,6 +12,7 @@ export class Worker {
   sessions = new Map(); // sessionId -> Set of enabled domains
   parents = new Map(); // sessionId -> session of the page that it hangs off
   #frame;
+  #origin;
   #service;
   #shared;
   #number;
@@ -27,13 +28,14 @@ export class Worker {
     this.#service = service;
     Object.assign(this, { url, name, context: frame.page.context });
     this.#frame = frame;
+    this.#origin = frame.origin;
     this.#number = id;
     const { page } = frame;
     this.#engine = new Engine(page.browser.program, page.browser.assets);
     this.#engine.onevent = m => this.#event(m);
     this.#engine.onexit = () => this.close();
     this.#engine.commit({
-      url, html: '', ctx: CONTEXT, opts: { worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
+      url, html: '', ctx: CONTEXT, opts: { hostIDB: !!this.#origin && this.#origin !== 'null', worker: { name, shared:!!shared, service:service?.registration }, userAgent: page.userAgent, origin: frame.origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
     if (!service && !shared) for (const [session,wait] of page.autoAttach) page.browser.attach(this,wait,session,true);
@@ -87,7 +89,8 @@ export class Worker {
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
-    const r = this.#service && data.what === 'service' ? await this.#service.request(data)
+    const r = data.what === 'indexedDB' ? await this.context.indexedDB.ask(this.#engine, this.#origin, data)
+      : this.#service && data.what === 'service' ? await this.#service.request(data)
       : await answer(this.#frame.page.network, this.#frame, data);
     if (!this.#closed) this.#engine.fetched(data.id, { answer: r });
   }
@@ -106,6 +109,7 @@ export class Worker {
     this.#service?.closed();
     this.#shared?.closed();
     this.context.ports.release(this.#engine);
+    this.context.indexedDB.release(this.#engine);
     this.context.releaseURLs(this.#engine);
     for (const c of this.#streams.values()) c.abort();
     this.#sockets.drop();

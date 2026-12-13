@@ -1164,6 +1164,7 @@ K.start = (url, html, o) => {
   K.disableScripts(!!o.scriptsDisabled);
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
+  K.hostIDB = !!o.hostIDB;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();

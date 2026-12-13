@@ -84,6 +84,7 @@ export class Frame {
       shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
+      this.page.context.indexedDB.release(engine);
       if (this.#closed || engine !== this.engine) return;
       this.engine = null;
       this.page.crashed(this);
@@ -117,6 +118,7 @@ export class Frame {
     this.page.context.shared?.leave(this);
     if (this.engine) {
       this.page.context.ports.release(this.engine);
+      this.page.context.indexedDB.release(this.engine);
       this.page.context.releaseURLs(this.engine);
     }
     this.page.network.cancel(this);
@@ -265,7 +267,9 @@ export class Frame {
   async #ask(data) {
     const { engine, base } = this;
     let r;
-    if (data.what === 'service') {
+    if (data.what === 'indexedDB') {
+      r = await this.page.context.indexedDB.ask(engine, this.origin, data);
+    } else if (data.what === 'service') {
       const services = this.page.context.services ??= new ServiceWorkers(this.page.context);
       try { r = await services.request(this,data); }
       catch (err) { r = {error:err.message}; }
@@ -504,6 +508,7 @@ export class Frame {
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerReachable && page.opener ? 'about:blank' : null,
         histLen: page.main.history.length, histIndex: page.main.at, sandbox: this.sandbox, cookies: this.opaque ? [] : page.context.cookies.forScript(this.site),
+        hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
         ...(this.main ? {} : { frame: { name: this.name, parent: this.parent.site }, base: /^about:/.test(url) ? this.parent.site : null }),
