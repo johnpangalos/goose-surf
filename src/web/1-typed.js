@@ -7,7 +7,7 @@ const bufferOf = (v, shared, what) => { if (v === null || typeof v !== 'object' 
 const living = (v, what) => { if ($.bufferInfo(v, 0)) throw new TypeError(`Cannot perform ${what} on a detached ArrayBuffer`); return v; };
 // Derived constructors allocate their own result so a proxy new.target sees
 // only the required prototype read. The default belongs to new.target's realm.
-const binaryPrototype = (target, key) => {
+const intrinsicPrototype = (target, key) => {
   const p = target.prototype;
   return (typeof p === 'object' && p !== null) || typeof p === 'function' ? p : $.intrinsicPrototype(target, key);
 };
@@ -15,7 +15,7 @@ const makeBuffer = (n, o, shared, proto, target) => {
   n = toIndex(n, 'array buffer length');
   let max = o !== null && typeof o === 'object' ? o.maxByteLength : undefined;
   if (max !== undefined) { max = toIndex(max, 'array buffer max length'); if (n > max) throw new RangeError('Invalid array buffer max length'); }
-  if (target) proto = binaryPrototype(target, shared ? -101 : -100);
+  if (target) proto = intrinsicPrototype(target, shared ? -101 : -100);
   const b = $.buffer(max === undefined ? n : max, proto);
   if (max !== undefined || shared) $.bufferMark(b, max === undefined ? -1 : max, shared ? 2 : 0);
   if (max !== undefined && max !== n) $.bufferResize(b, n);
@@ -177,7 +177,7 @@ const MAKERS = [];
 KINDS.forEach(([name, size], kind) => {
   const C = class extends TypedArray {
     constructor(a, off, len) {
-      const proto = binaryPrototype(new.target, -103 - kind);
+      const proto = intrinsicPrototype(new.target, -103 - kind);
       if (typeof a !== 'object' || a === null) { const n = toIndex(a, 'typed array length'); return $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, proto); }
       if ($.bufferLength(a) >= 0) {
         off = toIndex(off, 'offset');
@@ -223,7 +223,7 @@ class DataView extends null {
     const follows = len === undefined && $.bufferInfo(buffer, 2) >= 0;
     len = follows ? -1 : len === undefined ? total - off : toIndex(len, 'DataView length');
     if (off + len > total) throw new RangeError(`Invalid DataView length ${len}`);
-    const proto = binaryPrototype(new.target, -102);
+    const proto = intrinsicPrototype(new.target, -102);
     living(buffer, 'DataView');
     const out = Object.create(proto);
     hide(out, VIEW, [buffer, off, len]);

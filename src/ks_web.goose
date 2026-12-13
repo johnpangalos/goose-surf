@@ -1148,7 +1148,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1611 {
         let key = arg(es, ab, argc, 1);
-        if !is_ctor(es, a0) || key.k != VK_NUM || !(key.n >= -114 && key.n <= -100) { return v_undef(), true; }
+        if !is_ctor(es, a0) || key.k != VK_NUM || !(key.n >= -116 && key.n <= -100) { return v_undef(), true; }
         let r, ok = constructor_realm(es, a0.r);
         if !ok { return v_undef(), false; }
         let o = realm_proto(es, r, key.n as! i64);

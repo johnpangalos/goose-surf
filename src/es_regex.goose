@@ -659,6 +659,8 @@ fn rp_class(es: Es&, rp: RParse&) -> i64 {
     if (rp.flags & RE_VSETS) != 0 {
         rp.vs.clear();
         vs_set(rp);
+        // Membership uses binary search, including for simple unions.
+        vs_tidy(rp.vs);
         let at = re_list(es, rp.vs[..]);
         return re_node(es, RN_CLASS, at, rp.vs.len / 2, 0, 0);
     }
@@ -784,7 +786,8 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     // resolve named backrefs: walk nodes created in this compile
     re_fix_named(es, root, rp.names[..]);
     let names_start = re_list(es, rp.names[..]);
-    let first = re_first_char(es, root);
+    var first = re_first_char(es, root);
+    if (flags & (RE_UNICODE | RE_VSETS)) != 0 && first >= 0xDC00 && first < 0xE000 { first = -1; }
     let id = es.re_progs.len / RP_STRIDE;
     es.re_progs.push(root as i32);
     es.re_progs.push(rp.ncap as i32);
@@ -801,10 +804,16 @@ recursive fn re_fix_named(es: Es&, n: i64, names: const i64[:]) {
     let k = es.re_code[n];
     if k == RN_NAMED_BACKREF {
         let nm = es.re_code[n + 1];
-        var idx: i64 = 0;
-        for x, i in names { if x == nm { idx = i; } }
+        var indices: i64[>..] = [];
+        for x, i in names { if x == nm { indices.push(i); } }
         es.re_code[n] = RN_BACKREF as i32;
-        es.re_code[n + 1] = idx as i32;
+        es.re_code[n + 1] = 0;
+        if indices.len == 1 { es.re_code[n + 1] = indices[0] as i32; }
+        if indices.len > 1 {
+            let start = re_list(es, indices[..]);
+            es.re_code[n + 2] = start as i32;
+            es.re_code[n + 3] = indices.len as i32;
+        }
         return;
     }
     if k == RN_SEQ || k == RN_ALT {
@@ -981,7 +990,15 @@ recursive fn re_m_node(es: Es&, nd: i64, pos: i64, k: i64) -> bool {
         return false;
     }
     if kind == RN_BACKREF {
-        let n = es.re_code[nd + 1];
+        var n = es.re_code[nd + 1];
+        // Alternatives may use the same name. Only one capture can be live.
+        if es.re_code[nd + 3] > 0 {
+            let start = es.re_code[nd + 2];
+            for i in es.re_code[nd + 3] {
+                let idx = es.re_code[start + i];
+                if es.re_caps[idx * 2] >= 0 { n = idx; break; }
+            }
+        }
         let s = es.re_caps[n * 2];
         let e = es.re_caps[n * 2 + 1];
         if s < 0 || e < 0 { return re_k(es, k, pos); }
@@ -1170,6 +1187,13 @@ fn re_exec_at(es: Es&, prog: i64, s: i64, from: i64, sticky: bool) -> i64 {
     es.re_depth = 0;
     es.re_stack.clear();
     var st = from;
+    if (es.re_flags & (RE_UNICODE | RE_VSETS)) != 0 && st > 0 && st < es.re_s_len {
+        let c = re_unit(es, st);
+        if c >= 0xDC00 && c < 0xE000 {
+            let prev = re_unit(es, st - 1);
+            if prev >= 0xD800 && prev < 0xDC00 { st -= 1; }
+        }
+    }
     while st <= es.re_s_len {
         if first >= 0 && !sticky {
             while st < es.re_s_len && re_unit(es, st) != first { st += 1; }
@@ -1257,6 +1281,7 @@ fn regexp_create(es: Es&, src: i64, flags: i64) -> i64, bool {
 
 fn init_regexp(es: Es&) {
     let c = def_ctor(es, "RegExp", 950, 2, P_REGEXP);
+    C_REGEXP = c;
     def_fn(es, P_REGEXP, "exec", 951, 1);
     def_fn(es, P_REGEXP, "test", 952, 1);
     def_fn(es, P_REGEXP, "toString", 953, 0);
@@ -1283,16 +1308,26 @@ fn init_regexp(es: Es&) {
 }
 
 recursive fn re_get_last_index(es: Es&, re: i64) -> i64, bool {
-    let p = own_prop(es, re, A_LAST_INDEX);
-    var v = v_int(0);
-    if p >= 0 { v = val_unpack(es.props[p].v); }
-    if v.k == VK_NUM { let x = to_integer_f(v.n); if x < 0.0 { return 0, true; } return x as! i64, true; }
+    let v, read = get_from(es, re, A_LAST_INDEX, v_obj(re));
+    if !read { return 0, false; }
     let n, ok = to_number(es, v);
     if !ok { return 0, false; }
     let x = to_integer_f(n);
-    if x < 0.0 { return 0, true; }
+    if x <= 0.0 { return 0, true; }
     if x > 9007199254740991.0 { return 9007199254740991, true; }
     return x as! i64, true;
+}
+recursive fn re_write_index(es: Es&, re: i64, n: i64) -> bool {
+    return re_assign_index(es, re, v_int(n));
+}
+recursive fn re_assign_index(es: Es&, re: i64, v: Val) -> bool {
+    es.set_failed = false;
+    if !set(es, v_obj(re), A_LAST_INDEX, v) { return false; }
+    if es.set_failed {
+        es.set_failed = false;
+        return throw_type(es, "Cannot assign to RegExp lastIndex");
+    }
+    return true;
 }
 fn re_set_last_index(es: Es&, re: i64, v: i64) {
     let p = own_prop(es, re, A_LAST_INDEX);
@@ -1305,6 +1340,21 @@ fn re_prog(es: Es&, re: i64) -> i64 {
     let id = re_compile(es, es.objs[re].a, es.objs[re].b);
     es.objs[re].c = id;
     return id;
+}
+
+// Give groups and indices.groups the same property order. An unmatched
+// alternative must not overwrite an earlier participating capture.
+fn re_groups(es: Es&, array: i64, names: i64, count: i64) -> Val {
+    let g = obj_new(es, -1, OC_PLAIN);
+    for i in 1..count {
+        let key = es.re_code[names + i];
+        if key < 0 { continue; }
+        let value = el_get(es, array, i);
+        let p = own_prop(es, g, key);
+        if p < 0 { add_prop(es, g, key, value, PF_DEFAULT); }
+        else if value.k != VK_UNDEF { es.props[p].v = val_pack(value); }
+    }
+    return v_obj(g);
 }
 
 // Build the match result array from es.re_caps.
@@ -1324,14 +1374,7 @@ fn re_build_result(es: Es&, re: i64, s: i64, caps: const i64[:]) -> Val {
     add_prop(es, arr, A_INDEX, v_int(caps[0]), PF_DEFAULT);
     add_prop(es, arr, A_INPUT, v_str(s), PF_DEFAULT);
     var groups = v_undef();
-    if has_names {
-        let g = obj_new(es, -1, OC_PLAIN);
-        for i in 1..ncap {
-            let nm = es.re_code[names_start + i];
-            if nm >= 0 { add_prop(es, g, nm, el_get(es, arr, i), PF_DEFAULT); }
-        }
-        groups = v_obj(g);
-    }
+    if has_names { groups = re_groups(es, arr, names_start, ncap); }
     add_prop(es, arr, A_GROUPS, groups, PF_DEFAULT);
     if (es.objs[re].b & RE_INDICES) != 0 {
         let ind = array_new(es);
@@ -1344,6 +1387,9 @@ fn re_build_result(es: Es&, re: i64, s: i64, caps: const i64[:]) -> Val {
             el_push(es, pair, v_int(ce));
             el_push(es, ind, v_obj(pair));
         }
+        var spans = v_undef();
+        if has_names { spans = re_groups(es, ind, names_start, ncap); }
+        add_prop(es, ind, A_GROUPS, spans, PF_DEFAULT);
         add_prop(es, arr, atom(es, "indices"), v_obj(ind), PF_DEFAULT);
     }
     return v_obj(arr);
@@ -1353,25 +1399,22 @@ fn re_build_result(es: Es&, re: i64, s: i64, caps: const i64[:]) -> Val {
 recursive fn regexp_builtin_exec(es: Es&, re: i64, s: i64) -> Val, bool {
     let bits = es.objs[re].b;
     let gy = (bits & (RE_GLOBAL | RE_STICKY)) != 0;
-    var li: i64 = 0;
-    if gy {
-        let x, ok = re_get_last_index(es, re);
-        if !ok { return v_undef(), false; }
-        li = x;
-    }
+    let index, read = re_get_last_index(es, re);
+    if !read { return v_undef(), false; }
+    let li = if gy { index } else { 0 };
     let len = es.strs[s].len;
     if li > len {
-        if gy { re_set_last_index(es, re, 0); }
+        if gy && !re_write_index(es, re, 0) { return v_undef(), false; }
         return v_null(), true;
     }
     let m = re_exec_at(es, re_prog(es, re), s, li, (bits & RE_STICKY) != 0);
     if m < 0 {
-        if gy { re_set_last_index(es, re, 0); }
+        if gy && !re_write_index(es, re, 0) { return v_undef(), false; }
         return v_null(), true;
     }
+    if gy && !re_write_index(es, re, es.re_caps[1]) { return v_undef(), false; }
     var caps: i64[>..] = [];
     for x in es.re_caps { caps.push(x); }
-    if gy { re_set_last_index(es, re, caps[1]); }
     return re_build_result(es, re, s, caps[..]), true;
 }
 
@@ -1379,7 +1422,8 @@ recursive fn regexp_builtin_exec(es: Es&, re: i64, s: i64) -> Val, bool {
 recursive fn regexp_exec(es: Es&, re: i64, s: i64) -> Val, bool {
     let ex, ok = get_from(es, re, atom(es, "exec"), v_obj(re));
     if !ok { return v_undef(), false; }
-    if ex.k == VK_OBJ && es.objs[ex.r].cls == OC_NATIVE && es.objs[ex.r].a == 951 && es.objs[re].cls == OC_REGEXP {
+    if ex.k == VK_OBJ && es.objs[ex.r].cls == OC_NATIVE && es.objs[ex.r].a == 951 && es.objs[re].cls == OC_REGEXP &&
+       !child_builtin(es.objs[ex.r]) && builtin_world(es) == 0 {
         return regexp_builtin_exec(es, re, s);
     }
     if is_callable(es, ex) {
@@ -1402,10 +1446,37 @@ fn advance_index(es: const Es&, s: i64, i: i64, unicode: bool) -> i64 {
     return i + 1;
 }
 
+// Ordinary, unmodified RegExps already carry the bits. Read and
+// coerce the public flags property for overrides and borrowed methods.
+recursive fn regexp_public_flags(es: Es&, re: i64, required: bool) -> i64, bool {
+    if regexp_intrinsics_intact(es, re) { return es.objs[re].b, true; }
+    let f, ok = get(es, v_obj(re), A_FLAGS);
+    if !ok { return 0, false; }
+    if required && is_nullish(f) { return 0, throw_type(es, "RegExp flags are null or undefined"); }
+    let fs, coerced = to_string(es, f);
+    if !coerced { return 0, false; }
+    var bits: i64 = 0;
+    for c in str_units(es, fs) {
+        if c == 103 { bits = bits | RE_GLOBAL; }
+        if c == 117 || c == 118 { bits = bits | RE_UNICODE; }
+    }
+    return bits, true;
+}
+
+recursive fn require_global_regexp(es: Es&, v: Val) -> bool {
+    let re, checked = is_regexp(es, v);
+    if !checked || !re { return checked; }
+    let bits, ok = regexp_public_flags(es, v.r, true);
+    if !ok { return false; }
+    if (bits & RE_GLOBAL) == 0 { return throw_type(es, "Expected a global regular expression"); }
+    return true;
+}
+
 recursive fn regexp_match(es: Es&, re: i64, s: i64) -> Val, bool {
-    let bits = es.objs[re].b;
+    let bits, read = regexp_public_flags(es, re, false);
+    if !read { return v_undef(), false; }
     if (bits & RE_GLOBAL) == 0 { return regexp_exec(es, re, s); }
-    re_set_last_index(es, re, 0);
+    if !re_write_index(es, re, 0) { return v_undef(), false; }
     let out = array_new(es);
     let uni = (bits & (RE_UNICODE | RE_VSETS)) != 0;
     loop {
@@ -1419,7 +1490,7 @@ recursive fn regexp_match(es: Es&, re: i64, s: i64) -> Val, bool {
         el_push(es, out, v_str(ms));
         if es.strs[ms].len == 0 {
             let li, ok4 = re_get_last_index(es, re);
-            re_set_last_index(es, re, advance_index(es, s, li, uni));
+            if !ok4 || !re_write_index(es, re, advance_index(es, s, li, uni)) { return v_undef(), false; }
         }
     }
     if es.objs[out].el_len == 0 { return v_null(), true; }
@@ -1427,56 +1498,100 @@ recursive fn regexp_match(es: Es&, re: i64, s: i64) -> Val, bool {
 }
 
 recursive fn regexp_search(es: Es&, re: i64, s: i64) -> Val, bool {
-    let prev, okp = get_from(es, re, A_LAST_INDEX, v_obj(re));
-    re_set_last_index(es, re, 0);
+    let prev, okp = get(es, v_obj(re), A_LAST_INDEX);
+    if !okp { return v_undef(), false; }
+    if !same_value(es, prev, v_int(0)) && !re_write_index(es, re, 0) { return v_undef(), false; }
     let r, ok = regexp_exec(es, re, s);
     if !ok { return v_undef(), false; }
-    let p = own_prop(es, re, A_LAST_INDEX);
-    if p >= 0 { es.props[p].v = val_pack(prev); }
+    let current, read = get(es, v_obj(re), A_LAST_INDEX);
+    if !read { return v_undef(), false; }
+    if !same_value(es, current, prev) && !re_assign_index(es, re, prev) { return v_undef(), false; }
     if r.k == VK_NULL { return v_int(-1), true; }
     return get(es, r, A_INDEX);
 }
 
+const RE_CUSTOM_MATCHER: i64 = 256;
+
+// Symbol.split and Symbol.matchAll create a fresh matcher. Species, flags,
+// construction and lastIndex are all separately observable operations.
+recursive fn regexp_matcher(es: Es&, re: i64, split: bool) -> i64, i64, bool {
+    let rx = v_obj(re);
+    let ctor, got = get(es, rx, A_CONSTRUCTOR);
+    if !got { return -1, 0, false; }
+    var c = v_obj(js_intrinsic(es, C_REGEXP));
+    if ctor.k != VK_UNDEF {
+        if ctor.k != VK_OBJ { return -1, 0, throw_type(es, "RegExp constructor must be an object"); }
+        let species, ok = get(es, ctor, key_sym(SYM_SPECIES));
+        if !ok { return -1, 0, false; }
+        if !is_nullish(species) {
+            if !is_ctor(es, species) { return -1, 0, throw_type(es, "RegExp species must be a constructor"); }
+            c = species;
+        }
+    }
+    let fv, read = get(es, rx, atom(es, "flags"));
+    if !read { return -1, 0, false; }
+    let fs, coerced = to_string(es, fv);
+    if !coerced { return -1, 0, false; }
+    var bits: i64 = 0;
+    for ch in str_units(es, fs) {
+        if ch == 103 { bits = bits | RE_GLOBAL; }
+        if ch == 117 || ch == 118 { bits = bits | RE_UNICODE; }
+        if ch == 121 { bits = bits | RE_STICKY; }
+    }
+    var flags = fs;
+    if split && (bits & RE_STICKY) == 0 { flags = str_concat(es, fs, atom(es, "y")); }
+    let base = es.sp;
+    push(es, c); push(es, v_undef()); push(es, rx); push(es, v_str(flags));
+    let matcher, made = construct_at(es, base + 2, 2, c);
+    if !made { return -1, 0, false; }
+    // Only the built-in constructor is guaranteed to return a fresh,
+    // unobservable matcher. A custom species can retain its lastIndex.
+    if split && c.r != js_intrinsic(es, C_REGEXP) { bits = bits | RE_CUSTOM_MATCHER; }
+    return matcher.r, bits, true;
+}
+
 recursive fn regexp_match_all(es: Es&, re: i64, s: i64) -> Val, bool {
-    let flags = re_flags_string(es, es.objs[re].b);
-    let clone, ok = regexp_create(es, es.objs[re].a, flags);
+    let clone, bits, ok = regexp_matcher(es, re, false);
     if !ok { return v_undef(), false; }
     let li, ok2 = re_get_last_index(es, re);
-    re_set_last_index(es, clone, li);
+    if !ok2 || !re_write_index(es, clone, li) { return v_undef(), false; }
     let it = obj_new(es, js_intrinsic(es, P_REGEXP_ITER), OC_ITER);
     es.objs[it].a = ITK_REGEXP;
     es.objs[it].b = clone;
     es.objs[it].c = s;
-    es.objs[it].d = 0;
+    es.objs[it].d = bits;
     return v_obj(it), true;
 }
 
 recursive fn regexp_iter_step(es: Es&, it: i64) -> Val, bool, bool {
-    if es.objs[it].d != 0 { return v_undef(), true, true; }
+    let bits = es.objs[it].d;
+    if bits < 0 { return v_undef(), true, true; }
     let re = es.objs[it].b;
     let s = es.objs[it].c;
     let r, ok = regexp_exec(es, re, s);
     if !ok { return v_undef(), true, false; }
-    if r.k == VK_NULL { es.objs[it].d = 1; return v_undef(), true, true; }
-    let bits = es.objs[re].b;
-    if (bits & RE_GLOBAL) == 0 { es.objs[it].d = 1; return r, false, true; }
+    if r.k == VK_NULL { es.objs[it].d = -1; return v_undef(), true, true; }
+    if (bits & RE_GLOBAL) == 0 { es.objs[it].d = -1; return r, false, true; }
     let m, ok2 = get_index(es, r, 0.0);
+    if !ok2 { return v_undef(), true, false; }
     let ms, ok3 = to_string(es, m);
-    if ok3 && es.strs[ms].len == 0 {
+    if !ok3 { return v_undef(), true, false; }
+    if es.strs[ms].len == 0 {
         let li, ok4 = re_get_last_index(es, re);
-        re_set_last_index(es, re, advance_index(es, s, li, (bits & (RE_UNICODE | RE_VSETS)) != 0));
+        if !ok4 || !re_write_index(es, re, advance_index(es, s, li, (bits & RE_UNICODE) != 0)) { return v_undef(), true, false; }
     }
     return r, false, true;
 }
 
 recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
-    let bits = es.objs[re].b;
-    let global = (bits & RE_GLOBAL) != 0;
-    let uni = (bits & (RE_UNICODE | RE_VSETS)) != 0;
     let fnrep = is_callable(es, rep);
     var rs = A_EMPTY;
     if !fnrep { let x, ok = to_string(es, rep); if !ok { return v_undef(), false; } rs = x; }
-    if global { re_set_last_index(es, re, 0); }
+    let bits, read = regexp_public_flags(es, re, false);
+    if !read { return v_undef(), false; }
+    let global = (bits & RE_GLOBAL) != 0;
+    let uni = (bits & (RE_UNICODE | RE_VSETS)) != 0;
+    if global && !re_write_index(es, re, 0) { return v_undef(), false; }
     // collect match results on the value stack
     let rb = es.sp;
     loop {
@@ -1486,11 +1601,12 @@ recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
         push(es, r);
         if !global { break; }
         let m, ok2 = get_index(es, r, 0.0);
+        if !ok2 { es.sp = rb; return v_undef(), false; }
         let ms, ok3 = to_string(es, m);
         if !ok3 { es.sp = rb; return v_undef(), false; }
         if es.strs[ms].len == 0 {
             let li, ok4 = re_get_last_index(es, re);
-            re_set_last_index(es, re, advance_index(es, s, li, uni));
+            if !ok4 || !re_write_index(es, re, advance_index(es, s, li, uni)) { es.sp = rb; return v_undef(), false; }
         }
     }
     let nres = es.sp - rb;
@@ -1500,15 +1616,17 @@ recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
     for ri in nres {
         let r = es.stack[rb + ri];
         let nc, okn = len_of(es, r);
+        if !okn { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
         let mv, ok1 = get_index(es, r, 0.0);
+        if !ok1 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
         let matched, ok2 = to_string(es, mv);
         if !ok2 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
         let mlen = es.strs[matched].len;
         let pv, ok3 = get(es, r, A_INDEX);
+        if !ok3 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
         let pn, ok4 = to_number(es, pv);
-        var pos = to_integer_f(pn) as! i64;
-        if pos < 0 { pos = 0; }
-        if pos > slen { pos = slen; }
+        if !ok4 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
+        let pos = rel_index_pos(pn, slen);
         // captures on the stack: [rep, undefined, matched, caps..., pos, s, groups?]
         let cb0 = es.sp;
         push(es, rep);
@@ -1518,10 +1636,15 @@ recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
         for i in 1..max(nc, 1) {
             let cv, ok5 = get_index(es, r, i as f64);
             if !ok5 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
-            if cv.k != VK_UNDEF { let x, ok6 = to_string(es, cv); push(es, v_str(x)); } else { push(es, v_undef()); }
+            if cv.k != VK_UNDEF {
+                let x, ok6 = to_string(es, cv);
+                if !ok6 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
+                push(es, v_str(x));
+            } else { push(es, v_undef()); }
         }
         let ncaps = es.sp - cb;
         let gv, ok7 = get(es, r, A_GROUPS);
+        if !ok7 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
         var replacement = A_EMPTY;
         if fnrep {
             push(es, v_int(pos));
@@ -1534,9 +1657,15 @@ recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
             if !ok9 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
             replacement = xs;
         } else {
-            let st = es.units.len;
-            if !expand_replacement_vals(es, rs, s, pos, mlen, cb, ncaps, gv) { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
-            replacement = str_from_tail(es, st);
+            var groups = gv;
+            if gv.k != VK_UNDEF && gv.k != VK_OBJ {
+                let obj, boxed = to_object(es, gv);
+                if !boxed { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
+                groups = v_obj(obj);
+            }
+            let expanded, ok8 = expand_replacement_vals(es, rs, s, pos, matched, cb, ncaps, groups);
+            if !ok8 { es.sp = rb; es.ktmp.resize(mark); return v_undef(), false; }
+            replacement = expanded;
         }
         es.sp = cb0;
         if pos >= next_pos {
@@ -1552,18 +1681,25 @@ recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {
 
 // Replacement template expansion with capture values (strings or undefined).
 // Captures are es.stack[cb..cb+m] (strings or undefined).
-recursive fn expand_replacement_vals(es: Es&, repl: i64, s: i64, pos: i64, mlen: i64, cb: i64, m: i64, groups: Val) -> bool {
+recursive fn expand_replacement_vals(es: Es&, repl: i64, s: i64, pos: i64, matched: i64, cb: i64, m: i64, groups: Val) -> i64, bool {
+    // Named capture getters and coercion can append arbitrary strings to
+    // the engine's string store. Keep partial output private until done.
+    let mlen = es.strs[matched].len;
+    let mark = es.ktmp.len;
     let rl = es.strs[repl].len;
     let slen = es.strs[s].len;
     var i: i64 = 0;
+    while i < rl && unit_at(es, repl, i) != 36 { i += 1; }
+    if i == rl { return repl, true; }
+    for k in i { es.ktmp.push(es.units[es.strs[repl].start + k]); }
     while i < rl {
         let c = unit_at(es, repl, i);
         if c == 36 && i + 1 < rl {
             let d = unit_at(es, repl, i + 1);
-            if d == 36 { es.units.push(36); i += 2; continue; }
-            if d == 38 { for k in mlen { es.units.push(es.units[es.strs[s].start + pos + k]); } i += 2; continue; }
-            if d == 96 { for k in pos { es.units.push(es.units[es.strs[s].start + k]); } i += 2; continue; }
-            if d == 39 { var k = pos + mlen; while k < slen { es.units.push(es.units[es.strs[s].start + k]); k += 1; } i += 2; continue; }
+            if d == 36 { es.ktmp.push(36); i += 2; continue; }
+            if d == 38 { for k in mlen { es.ktmp.push(es.units[es.strs[matched].start + k]); } i += 2; continue; }
+            if d == 96 { for k in pos { es.ktmp.push(es.units[es.strs[s].start + k]); } i += 2; continue; }
+            if d == 39 { var k = pos + mlen; while k < slen { es.ktmp.push(es.units[es.strs[s].start + k]); k += 1; } i += 2; continue; }
             if d >= 48 && d <= 57 {
                 var num = d - 48;
                 var used: i64 = 2;
@@ -1573,7 +1709,7 @@ recursive fn expand_replacement_vals(es: Es&, repl: i64, s: i64, pos: i64, mlen:
                 }
                 if num >= 1 && num <= m {
                     let cv = es.stack[cb + num - 1];
-                    if cv.k == VK_STR { let g = es.strs[cv.r]; for k in g.len { es.units.push(es.units[g.start + k]); } }
+                    if cv.k == VK_STR { let g = es.strs[cv.r]; for k in g.len { es.ktmp.push(es.units[g.start + k]); } }
                     i += used;
                     continue;
                 }
@@ -1585,29 +1721,136 @@ recursive fn expand_replacement_vals(es: Es&, repl: i64, s: i64, pos: i64, mlen:
                     let name = str_slice(es, repl, i + 2, j);
                     let key = intern(es, name);
                     let gv, ok = get(es, groups, key);
-                    if !ok { return false; }
+                    if !ok { es.ktmp.resize(mark); return -1, false; }
                     if gv.k != VK_UNDEF {
                         let gs, ok2 = to_string(es, gv);
-                        if !ok2 { return false; }
+                        if !ok2 { es.ktmp.resize(mark); return -1, false; }
                         let g = es.strs[gs];
-                        for k in g.len { es.units.push(es.units[g.start + k]); }
+                        for k in g.len { es.ktmp.push(es.units[g.start + k]); }
                     }
                     i = j + 1;
                     continue;
                 }
             }
         }
-        es.units.push(c as! u16);
+        es.ktmp.push(c as! u16);
         i += 1;
     }
-    return true;
+    let start = es.units.len;
+    for k in mark..es.ktmp.len { es.units.push(es.ktmp[k] as! u16); }
+    es.ktmp.resize(mark);
+    return js_tail(es, start), true;
 }
 
-recursive fn regexp_split(es: Es&, re: i64, s: i64, limv: Val) -> Val, bool {
+fn regexp_getter(es: Es&, obj: i64, key: i64, id: i64) -> bool {
+    let p = own(es, obj, key);
+    if p < 0 || (es.props[p].flags & PF_ACCESSOR) == 0 { return false; }
+    let g = es.accessors[prop_access(es.props[p])].getter;
+    return g >= 0 && es.objs[g].cls == OC_NATIVE && es.objs[g].a == id;
+}
+
+// The prototype version covers property additions,
+// removals, descriptor changes and GC. Assignment to writable data
+// properties can keep the same slots, so always read their values.
+fn regexp_intrinsics_intact(es: Es&, rx: i64) -> bool {
+    if es.objs[rx].cls != OC_REGEXP || es.objs[rx].count != 1 || es.objs[rx].seed_idx >= 0 { return false; }
+    let proto = js_intrinsic(es, P_REGEXP);
+    if es.objs[rx].proto != proto { return false; }
+    let ctor = js_intrinsic(es, C_REGEXP);
+    if es.regexp_proto != proto || es.regexp_proto_ver != es.proto_ver {
+        let cp = own(es, proto, A_CONSTRUCTOR);
+        let ep = own(es, proto, atom(es, "exec"));
+        let mp = own(es, proto, key_sym(SYM_MATCH));
+        if cp < 0 || ep < 0 || mp < 0 || ((es.props[cp].flags | es.props[ep].flags | es.props[mp].flags) & PF_ACCESSOR) != 0 { return false; }
+        if !regexp_getter(es, ctor, key_sym(SYM_SPECIES), 870) ||
+           !regexp_getter(es, proto, A_FLAGS, 955) || !regexp_getter(es, proto, A_GLOBAL, 956) ||
+           !regexp_getter(es, proto, atom(es, "ignoreCase"), 957) || !regexp_getter(es, proto, atom(es, "multiline"), 958) ||
+           !regexp_getter(es, proto, atom(es, "sticky"), 959) || !regexp_getter(es, proto, atom(es, "unicode"), 960) ||
+           !regexp_getter(es, proto, atom(es, "dotAll"), 961) || !regexp_getter(es, proto, atom(es, "hasIndices"), 962) ||
+           !regexp_getter(es, proto, atom(es, "unicodeSets"), 970) { return false; }
+        mark_proto(es, proto);
+        mark_proto(es, ctor);
+        es.regexp_proto = proto;
+        es.regexp_proto_ver = es.proto_ver;
+        es.regexp_ctor_slot = cp;
+        es.regexp_exec_slot = ep;
+    }
+    let exec = val_unpack(es.props[es.regexp_exec_slot].v);
+    return es.props[es.regexp_ctor_slot].v == val_pack(v_obj(ctor)) &&
+        exec.k == VK_OBJ && es.objs[exec.r].cls == OC_NATIVE && es.objs[exec.r].a == 951;
+}
+
+recursive fn regexp_split(es: Es&, rx: i64, s: i64, limv: Val) -> Val, bool {
+    // An object limit can run code between creating and using the splitter.
+    if (limv.k == VK_UNDEF || limv.k == VK_NUM) && regexp_intrinsics_intact(es, rx) {
+        let limit = if limv.k == VK_UNDEF { 4294967295 } else { to_uint32(limv.n) };
+        let result = array_new(es);
+        if limit == 0 { return v_obj(result), true; }
+        return regexp_split_native(es, rx, s, limit, result);
+    }
+    let re, flags, ok = regexp_matcher(es, rx, true);
+    if !ok { return v_undef(), false; }
     var lim: i64 = 4294967295;
-    if limv.k != VK_UNDEF { let n, ok = to_number(es, limv); if !ok { return v_undef(), false; } lim = to_uint32(n); }
+    if limv.k != VK_UNDEF {
+        let n, converted = to_number(es, limv);
+        if !converted { return v_undef(), false; }
+        lim = to_uint32(n);
+    }
     let out = array_new(es);
     if lim == 0 { return v_obj(out), true; }
+    let proto = js_intrinsic(es, P_REGEXP);
+    // Retain bulk scanning only for a native sticky matcher with no
+    // observable overrides. A species constructor can return any object.
+    if (flags & RE_CUSTOM_MATCHER) == 0 && es.objs[re].cls == OC_REGEXP &&
+       es.objs[re].proto == proto && es.objs[re].count == 1 &&
+       (es.objs[re].b & RE_STICKY) != 0 && (es.objs[re].b & (RE_UNICODE | RE_VSETS) != 0) == ((flags & RE_UNICODE) != 0) {
+        let p = own(es, proto, atom(es, "exec"));
+        if p >= 0 && (es.props[p].flags & PF_ACCESSOR) == 0 {
+            let v = val_unpack(es.props[p].v);
+            let last = own_prop(es, re, A_LAST_INDEX);
+            if v.k == VK_OBJ && es.objs[v.r].cls == OC_NATIVE && es.objs[v.r].a == 951 &&
+               last >= 0 && (es.props[last].flags & PF_WRITE) != 0 {
+                return regexp_split_native(es, re, s, lim, out);
+            }
+        }
+    }
+    let size = es.strs[s].len;
+    let uni = (flags & RE_UNICODE) != 0;
+    if size == 0 {
+        let match_value, read = regexp_exec(es, re, s);
+        if !read { return v_undef(), false; }
+        if match_value.k == VK_NULL { el_push(es, out, v_str(s)); }
+        return v_obj(out), true;
+    }
+    var p: i64 = 0;
+    var q: i64 = 0;
+    while q < size {
+        if !re_write_index(es, re, q) { return v_undef(), false; }
+        let result, done = regexp_exec(es, re, s);
+        if !done { return v_undef(), false; }
+        if result.k == VK_NULL { q = advance_index(es, s, q, uni); continue; }
+        let index, read = re_get_last_index(es, re);
+        if !read { return v_undef(), false; }
+        let end = min(index, size);
+        if end == p { q = advance_index(es, s, q, uni); continue; }
+        el_push(es, out, v_str(str_slice(es, s, p, q)));
+        if es.objs[out].el_len >= lim { return v_obj(out), true; }
+        p = end;
+        let len, sized = len_of(es, result);
+        if !sized { return v_undef(), false; }
+        for i in 1..len {
+            let cap, got = get_index(es, result, i as f64);
+            if !got { return v_undef(), false; }
+            el_push(es, out, cap);
+            if es.objs[out].el_len >= lim { return v_obj(out), true; }
+        }
+        q = p;
+    }
+    el_push(es, out, v_str(str_slice(es, s, p, size)));
+    return v_obj(out), true;
+}
+
+recursive fn regexp_split_native(es: Es&, re: i64, s: i64, lim: i64, out: i64) -> Val, bool {
     let prog = re_prog(es, re);
     let size = es.strs[s].len;
     let uni = (es.objs[re].b & (RE_UNICODE | RE_VSETS)) != 0;
@@ -1624,14 +1867,12 @@ recursive fn regexp_split(es: Es&, re: i64, s: i64, limv: Val) -> Val, bool {
         var e = es.re_caps[1];
         if e > size { e = size; }
         if e == p { q = advance_index(es, s, ms, uni); continue; }
-        var caps: i64[>..] = [];
-        for x in es.re_caps { caps.push(x); }
         el_push(es, out, v_str(str_slice(es, s, p, ms)));
         if es.objs[out].el_len >= lim { return v_obj(out), true; }
-        let ncap = caps.len / 2;
+        let ncap = es.re_caps.len / 2;
         for i in 1..ncap {
-            if caps[i * 2] < 0 { el_push(es, out, v_undef()); }
-            else { el_push(es, out, v_str(str_slice(es, s, caps[i * 2], caps[i * 2 + 1]))); }
+            if es.re_caps[i * 2] < 0 { el_push(es, out, v_undef()); }
+            else { el_push(es, out, v_str(str_slice(es, s, es.re_caps[i * 2], es.re_caps[i * 2 + 1]))); }
             if es.objs[out].el_len >= lim { return v_obj(out), true; }
         }
         p = e;
@@ -1675,51 +1916,108 @@ recursive fn this_regexp(es: Es&, this: Val, name: const u8[:]) -> i64, bool {
     return -1, false;
 }
 
+recursive fn is_regexp(es: Es&, v: Val) -> bool, bool {
+    if v.k != VK_OBJ { return false, true; }
+    let matcher, ok = get(es, v, key_sym(SYM_MATCH));
+    if !ok { return false, false; }
+    if matcher.k != VK_UNDEF { return truthy(es, matcher), true; }
+    return es.objs[v.r].cls == OC_REGEXP, true;
+}
+
+fn regexp_escape(es: Es&, s: i64) -> i64 {
+    let hex = "0123456789abcdef";
+    let start = es.units.len;
+    let len = es.strs[s].len;
+    var i: i64 = 0;
+    while i < len {
+        let c = unit_at(es, s, i);
+        let first = i == 0 && ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+        let syntax = c == '^' || c == '$' || c == 92 || c == '.' || c == '*' || c == '+' || c == '?' ||
+                     c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '|' || c == '/';
+        let punct = c == ',' || c == '-' || c == '=' || c == '<' || c == '>' || c == '#' || c == '&' ||
+                    c == '!' || c == '%' || c == ':' || c == ';' || c == '@' || c == '~' || c == 39 || c == 96 || c == 34;
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < len {
+            let lo = unit_at(es, s, i + 1);
+            if lo >= 0xDC00 && lo < 0xE000 {
+                es.units.push(c as! u16); es.units.push(lo as! u16); i += 2; continue;
+            }
+        }
+        if syntax { es.units.push(92); es.units.push(c as! u16); }
+        else if c >= 9 && c <= 13 {
+            es.units.push(92); es.units.push("tnvfr"[c - 9] as u16);
+        } else if first || punct || is_space_unit(c) || (c >= 0xD800 && c < 0xE000) {
+            es.units.push(92);
+            if c > 255 {
+                es.units.push('u');
+                es.units.push(hex[c >> 12] as u16);
+                es.units.push(hex[(c >> 8) & 15] as u16);
+            } else { es.units.push('x'); }
+            es.units.push(hex[(c >> 4) & 15] as u16);
+            es.units.push(hex[c & 15] as u16);
+        } else { es.units.push(c as! u16); }
+        i += 1;
+    }
+    return js_tail(es, start);
+}
+
 recursive fn native_regexp(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     if id == 950 {
-        let is_re = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_REGEXP;
+        let native = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_REGEXP;
+        let is_re, checked = is_regexp(es, a0);
+        if !checked { return v_undef(), false; }
         if !construct && is_re && a1.k == VK_UNDEF {
             let cv, ok = get(es, a0, A_CONSTRUCTOR);
-            if ok && cv.k == VK_OBJ && cv.r == f { return a0, true; }
+            if !ok { return v_undef(), false; }
+            if cv.k == VK_OBJ && cv.r == f { return a0, true; }
+        }
+        var pattern = a0;
+        var options = a1;
+        if native {
+            pattern = v_str(es.objs[a0.r].a);
+            if a1.k == VK_UNDEF { options = v_str(re_flags_string(es, es.objs[a0.r].b)); }
+        } else if is_re {
+            let source, ok = get(es, a0, A_SOURCE);
+            if !ok { return v_undef(), false; }
+            pattern = source;
+            if a1.k == VK_UNDEF {
+                let flags, got = get(es, a0, A_FLAGS);
+                if !got { return v_undef(), false; }
+                options = flags;
+            }
+        }
+        var proto = js_intrinsic(es, P_REGEXP);
+        if construct && nt.k == VK_OBJ && nt.r != f {
+            let p, ok = constructor_proto(es, nt, P_REGEXP);
+            if !ok { return v_undef(), false; }
+            proto = p;
         }
         var src = A_EMPTY;
         var flags = A_EMPTY;
-        if is_re {
-            src = es.objs[a0.r].a;
-            if a1.k == VK_UNDEF { flags = re_flags_string(es, es.objs[a0.r].b); }
-        } else if a0.k != VK_UNDEF {
-            let s, ok = to_string(es, a0);
-            if !ok { return v_undef(), false; }
-            src = s;
-        }
-        if a1.k != VK_UNDEF { let s, ok = to_string(es, a1); if !ok { return v_undef(), false; } flags = s; }
+        if pattern.k != VK_UNDEF { let s, ok = to_string(es, pattern); if !ok { return v_undef(), false; } src = s; }
+        if options.k != VK_UNDEF { let s, ok = to_string(es, options); if !ok { return v_undef(), false; } flags = s; }
         let r, ok = regexp_create(es, src, flags);
         if !ok { return v_undef(), false; }
-        if construct && nt.k == VK_OBJ && nt.r != f {
-            let proto, ok2 = constructor_proto(es, nt, P_REGEXP);
-            if !ok2 { return v_undef(), false; }
-            es.objs[r].proto = proto as i32;
-        }
+        es.objs[r].proto = proto as i32;
         return v_obj(r), true;
     }
     if id == 969 {
-        let s, ok = to_string(es, a0);
-        if !ok { return v_undef(), false; }
-        var out: u16[>..] = [];
-        for i in es.strs[s].len {
-            let c = unit_at(es, s, i);
-            let special = c == 94 || c == 36 || c == 92 || c == 46 || c == 42 || c == 43 || c == 63 || c == 40 || c == 41 || c == 91 || c == 93 || c == 123 || c == 125 || c == 124 || c == 47;
-            if special { out.push(92); }
-            out.push(c as! u16);
-        }
-        return v_str(str_new_units(es, out[..])), true;
+        if a0.k != VK_STR { return v_undef(), throw_type(es, "RegExp.escape requires a string"); }
+        return v_str(regexp_escape(es, a0.r)), true;
     }
     if id == 955 {
         if this.k != VK_OBJ { throw_type(es, "RegExp.prototype.flags getter called on non-object"); return v_undef(), false; }
-        if es.objs[this.r].cls == OC_REGEXP { return v_str(re_flags_string(es, es.objs[this.r].b)), true; }
-        return v_str(A_EMPTY), true;
+        let names: i64[8] = [atom(es, "hasIndices"), atom(es, "global"), atom(es, "ignoreCase"), atom(es, "multiline"),
+                             atom(es, "dotAll"), atom(es, "unicode"), atom(es, "unicodeSets"), atom(es, "sticky")];
+        let flags: i64[8] = [RE_INDICES, RE_GLOBAL, RE_ICASE, RE_MULTI, RE_DOTALL, RE_UNICODE, RE_VSETS, RE_STICKY];
+        var bits: i64 = 0;
+        for key, i in names {
+            let v, read = get(es, this, key);
+            if !read { return v_undef(), false; }
+            if truthy(es, v) { bits = bits | flags[i]; }
+        }
+        return v_str(re_flags_string(es, bits)), true;
     }
     if id >= 954 && id <= 962 || id == 970 {
         if this.k == VK_OBJ && this.r == js_intrinsic(es, P_REGEXP) {
@@ -1775,16 +2073,8 @@ recursive fn native_regexp(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         963 => { return regexp_match(es, this.r, s); },
         964 => { return regexp_replace(es, this.r, s, a1); },
         965 => { return regexp_search(es, this.r, s); },
-        966 => {
-            let re, ok2 = this_regexp(es, this, "[Symbol.split]");
-            if !ok2 { return v_undef(), false; }
-            return regexp_split(es, re, s, a1);
-        },
-        967 => {
-            let re, ok2 = this_regexp(es, this, "[Symbol.matchAll]");
-            if !ok2 { return v_undef(), false; }
-            return regexp_match_all(es, re, s);
-        },
+        966 => { return regexp_split(es, this.r, s, a1); },
+        967 => { return regexp_match_all(es, this.r, s); },
         968 => {
             let re, ok2 = this_regexp(es, this, "compile");
             if !ok2 { return v_undef(), false; }

@@ -77,19 +77,14 @@ fn str_trim(es: Es&, s: i64, start: bool, end: bool) -> i64 {
 }
 
 recursive fn string_replace(es: Es&, this: Val, pat: Val, rep: Val, all: bool) -> Val, bool {
-    if pat.k == VK_OBJ && es.objs[pat.r].cls == OC_REGEXP {
-        if all {
-            let fl = es.objs[pat.r].b;
-            if (fl & RE_GLOBAL) == 0 { throw_type(es, "replaceAll must be called with a global RegExp"); return v_undef(), false; }
-        }
-        let s, ok = to_string(es, this);
-        if !ok { return v_undef(), false; }
-        return regexp_replace(es, pat.r, s, rep);
-    }
     if pat.k == VK_OBJ {
+        if all && !require_global_regexp(es, pat) { return v_undef(), false; }
         let m, ok = get(es, pat, key_sym(SYM_REPLACE));
         if !ok { return v_undef(), false; }
-        if is_callable(es, m) { return call2(es, m, pat, this, rep); }
+        if !is_nullish(m) {
+            if !is_callable(es, m) { return v_undef(), throw_type(es, "Symbol.replace must be callable"); }
+            return call2(es, m, pat, this, rep);
+        }
     }
     let s, ok1 = this_string(es, this, "replace");
     if !ok1 { return v_undef(), false; }
@@ -123,9 +118,9 @@ recursive fn string_replace(es: Es&, this: Val, pat: Val, rep: Val, all: bool) -
             if !ok5 { es.ktmp.resize(mark); return v_undef(), false; }
             es.ktmp.push(x);
         } else {
-            let st = es.units.len;
-            if !expand_replacement_vals(es, rs, s, p, plen, es.sp, 0, v_undef()) { es.ktmp.resize(mark); return v_undef(), false; }
-            es.ktmp.push(str_from_tail(es, st));
+            let expanded, ok4 = expand_replacement_vals(es, rs, s, p, ps, es.sp, 0, v_undef());
+            if !ok4 { es.ktmp.resize(mark); return v_undef(), false; }
+            es.ktmp.push(expanded);
         }
         last = p + plen;
     }
@@ -155,25 +150,35 @@ fn concat_parts(es: Es&, parts: const i64[:]) -> i64 {
 }
 
 recursive fn string_split(es: Es&, this: Val, sepv: Val, limv: Val) -> Val, bool {
-    if sepv.k == VK_OBJ && es.objs[sepv.r].cls == OC_REGEXP {
-        let s, ok = to_string(es, this);
-        if !ok { return v_undef(), false; }
-        return regexp_split(es, sepv.r, s, limv);
-    }
+    if is_nullish(this) { return v_undef(), throw_type(es, "String.prototype.split called on null or undefined"); }
     if sepv.k == VK_OBJ {
         let m, ok = get(es, sepv, key_sym(SYM_SPLIT));
         if !ok { return v_undef(), false; }
-        if is_callable(es, m) { return call2(es, m, sepv, this, limv); }
+        if !is_nullish(m) {
+            // Dispatch a local built-in directly once @@split has been read.
+            // A foreign method must allocate results in its own realm.
+            if this.k == VK_STR && sepv.k == VK_OBJ && m.k == VK_OBJ &&
+               es.objs[m.r].cls == OC_NATIVE && es.objs[m.r].a == 966 &&
+               !child_builtin(es.objs[m.r]) && builtin_world(es) == 0 {
+                return regexp_split(es, sepv.r, this.r, limv);
+            }
+            if !is_callable(es, m) { return v_undef(), throw_type(es, "Symbol.split must be callable"); }
+            return call2(es, m, sepv, this, limv);
+        }
     }
     let s, ok1 = this_string(es, this, "split");
     if !ok1 { return v_undef(), false; }
     var lim: i64 = 4294967295;
-    if limv.k != VK_UNDEF { let n, ok = to_number(es, limv); lim = to_uint32(n); }
+    if limv.k != VK_UNDEF {
+        let n, ok = to_number(es, limv);
+        if !ok { return v_undef(), false; }
+        lim = to_uint32(n);
+    }
+    let sep, ok2 = to_string(es, sepv);
+    if !ok2 { return v_undef(), false; }
     let out = array_new(es);
     if lim == 0 { return v_obj(out), true; }
     if sepv.k == VK_UNDEF { el_push(es, out, v_str(s)); return v_obj(out), true; }
-    let sep, ok2 = to_string(es, sepv);
-    if !ok2 { return v_undef(), false; }
     let len = es.strs[s].len;
     let sl = es.strs[sep].len;
     if sl == 0 {
@@ -285,29 +290,26 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         var sym = SYM_MATCH;
         if id == 430 { sym = SYM_MATCH_ALL; }
         if id == 431 { sym = SYM_SEARCH; }
-        if a0.k == VK_OBJ && es.objs[a0.r].cls != OC_REGEXP {
+        if a0.k == VK_OBJ {
+            if id == 430 && !require_global_regexp(es, a0) { return v_undef(), false; }
             let m, ok = get(es, a0, key_sym(sym));
             if !ok { return v_undef(), false; }
-            if is_callable(es, m) { return call1(es, m, a0, this); }
+            if !is_nullish(m) {
+                if !is_callable(es, m) { return v_undef(), throw_type(es, "RegExp method must be callable"); }
+                return call1(es, m, a0, this);
+            }
         }
         let s, ok = to_string(es, this);
         if !ok { return v_undef(), false; }
-        var re: i64 = -1;
-        if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_REGEXP {
-            re = a0.r;
-            if id == 430 && (es.objs[re].b & RE_GLOBAL) == 0 { throw_type(es, "String.prototype.matchAll called with a non-global RegExp argument"); return v_undef(), false; }
-        } else {
-            var src = A_EMPTY;
-            if a0.k != VK_UNDEF { let x, ok2 = to_string(es, a0); if !ok2 { return v_undef(), false; } src = x; }
-            var flags = A_EMPTY;
-            if id == 430 { flags = atom(es, "g"); }
-            let r, ok3 = regexp_create(es, intern(es, src), flags);
-            if !ok3 { return v_undef(), false; }
-            re = r;
-        }
-        if id == 429 { return regexp_match(es, re, s); }
-        if id == 431 { return regexp_search(es, re, s); }
-        return regexp_match_all(es, re, s);
+        var src = A_EMPTY;
+        if a0.k != VK_UNDEF { let x, ok2 = to_string(es, a0); if !ok2 { return v_undef(), false; } src = x; }
+        var flags = A_EMPTY;
+        if id == 430 { flags = atom(es, "g"); }
+        let r, ok3 = regexp_create(es, src, flags);
+        if !ok3 { return v_undef(), false; }
+        let method, ok4 = get(es, v_obj(r), key_sym(sym));
+        if !ok4 { return v_undef(), false; }
+        return call1(es, method, v_obj(r), v_str(s));
     }
     if id == 439 {
         let s, ok = this_string(es, this, "[Symbol.iterator]");
@@ -342,10 +344,14 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return v_int(c), true;
         },
         413, 415 => {
-            if id == 415 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_REGEXP { throw_type(es, "First argument to String.prototype.includes must not be a regular expression"); return v_undef(), false; }
+            if id == 415 && a0.k == VK_OBJ {
+                let re, read = is_regexp(es, a0);
+                if !read { return v_undef(), false; }
+                if re { return v_undef(), throw_type(es, "First argument to String.prototype.includes must not be a regular expression"); }
+            }
             let needle, ok2 = to_string(es, a0);
             if !ok2 { return v_undef(), false; }
-            let n, ok3 = to_number(es, a1);
+            let n, ok3 = to_number(es, a1); if !ok3 { return v_undef(), false; }
             let from = rel_index_pos(n, len);
             let p = str_find(es, s, needle, from);
             if id == 415 { return v_bool(p >= 0), true; }
@@ -355,20 +361,22 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let needle, ok2 = to_string(es, a0);
             if !ok2 { return v_undef(), false; }
             var from = len;
-            if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); if n == n { from = rel_index_pos(n, len); } }
+            if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); if !ok3 { return v_undef(), false; } if n == n { from = rel_index_pos(n, len); } }
             return v_int(str_rfind(es, s, needle, from)), true;
         },
         416, 417 => {
-            if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_REGEXP { throw_type(es, "First argument must not be a regular expression"); return v_undef(), false; }
+            let re, read = is_regexp(es, a0);
+            if !read { return v_undef(), false; }
+            if re { return v_undef(), throw_type(es, "First argument must not be a regular expression"); }
             let needle, ok2 = to_string(es, a0);
             if !ok2 { return v_undef(), false; }
             let nl = es.strs[needle].len;
             var pos: i64 = 0;
             if id == 416 {
-                if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); pos = rel_index_pos(n, len); }
+                if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); if !ok3 { return v_undef(), false; } pos = rel_index_pos(n, len); }
             } else {
                 pos = len;
-                if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); pos = rel_index_pos(n, len); }
+                if a1.k != VK_UNDEF { let n, ok3 = to_number(es, a1); if !ok3 { return v_undef(), false; } pos = rel_index_pos(n, len); }
                 pos = pos - nl;
             }
             if pos < 0 || pos + nl > len { return v_bool(false), true; }
@@ -1761,7 +1769,7 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
         let v = arg(es, ab, argc, 0);
         return v_bool(v.k == VK_OBJ && es.objs[v.r].cls == OC_ERROR), true;
     }
-    if id >= 750 && id <= 757 {
+    if (id >= 750 && id <= 757) || id == 759 {
         var proto = P_ERROR;
         if id == 751 { proto = P_TYPE_ERROR; }
         if id == 752 { proto = P_RANGE_ERROR; }
@@ -1770,18 +1778,12 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
         if id == 755 { proto = P_EVAL_ERROR; }
         if id == 756 { proto = P_URI_ERROR; }
         if id == 757 { proto = P_AGGREGATE_ERROR; }
+        if id == 759 { proto = P_SUPPRESSED_ERROR; }
         var ntv = nt;
         if !construct || nt.k != VK_OBJ { ntv = v_obj(f); }
         let o, ok = ordinary_create_from(es, ntv, proto, OC_ERROR);
         if !ok { return v_undef(), false; }
-        var mi: i64 = 0;
-        if id == 757 {
-            mi = 1;
-            let errs = arg(es, ab, argc, 0);
-            let arr, ok2 = iterable_to_array(es, errs);
-            if !ok2 { return v_undef(), false; }
-            put_prop(es, o, A_ERRORS, v_obj(arr), PF_HIDDEN);
-        }
+        let mi = if id == 759 { 2 } else if id == 757 { 1 } else { 0 };
         let msg = arg(es, ab, argc, mi);
         if msg.k != VK_UNDEF {
             let s, ok3 = to_string(es, msg);
@@ -1789,12 +1791,23 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
             put_prop(es, o, A_MESSAGE, v_str(s), PF_HIDDEN);
         }
         let opts = arg(es, ab, argc, mi + 1);
-        if opts.k == VK_OBJ {
+        if id != 759 && opts.k == VK_OBJ {
             let has, ok4 = has_property(es, opts.r, A_CAUSE);
+            if !ok4 { return v_undef(), false; }
             if has {
                 let c, ok5 = get(es, opts, A_CAUSE);
+                if !ok5 { return v_undef(), false; }
                 put_prop(es, o, A_CAUSE, c, PF_HIDDEN);
             }
+        }
+        if id == 757 {
+            let errs = arg(es, ab, argc, 0);
+            let arr, ok2 = iterable_to_array(es, errs);
+            if !ok2 { return v_undef(), false; }
+            put_prop(es, o, A_ERRORS, v_obj(arr), PF_HIDDEN);
+        } else if id == 759 {
+            put_prop(es, o, atom(es, "error"), arg(es, ab, argc, 0), PF_HIDDEN);
+            put_prop(es, o, atom(es, "suppressed"), arg(es, ab, argc, 1), PF_HIDDEN);
         }
         // stack: "Name: message\n    at ..."
         let nm, okn = get(es, v_obj(o), A_NAME);

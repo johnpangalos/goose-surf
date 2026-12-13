@@ -314,17 +314,7 @@ adds(G.Math, {
 // -- disposal
 (() => {
   const { dispose, asyncDispose } = G.Symbol, { ReferenceError } = G;
-  class SuppressedError extends Error {
-    constructor(error, suppressed, message) {
-      super(message);
-      if (message === undefined) delete this.message;
-      hide(this, 'error', error);
-      hide(this, 'suppressed', suppressed);
-    }
-  }
-  hide(SuppressedError.prototype, 'name', 'SuppressedError');
-  hide(SuppressedError.prototype, 'message', '');
-  expose('SuppressedError', SuppressedError);
+  const { SuppressedError } = G;
   const STACK = $.symbol('disposable stack');
   const open = (o, later) => { const s = o[STACK]; if (!s || s.later !== later) throw new TypeError('incompatible receiver'); if (s.done) throw new ReferenceError('Cannot use a disposed stack'); return s; };
   const method = (v, later) => { let f = later ? v[asyncDispose] : undefined; if (f === undefined || f === null) f = v[dispose]; return callable(f, 'The disposer'); };
@@ -335,8 +325,12 @@ adds(G.Math, {
     defer(f) { const s = open(this, later); callable(f); s.list.push(() => f.call(undefined)); },
     move() { const s = open(this, later), o = Object.create((later ? AsyncDisposableStack : DisposableStack).prototype); hide(o, STACK, { later, done: false, list: s.list }); s.list = []; s.done = true; return o; },
   });
-  class DisposableStack {
-    constructor() { hide(this, STACK, { later: false, done: false, list: [] }); }
+  class DisposableStack extends null {
+    constructor() {
+      const result = Object.create(intrinsicPrototype(new.target, -115));
+      hide(result, STACK, { later: false, done: false, list: [] });
+      return result;
+    }
     dispose() {
       const s = this[STACK];
       if (!s || s.later) throw new TypeError('incompatible receiver');
@@ -347,8 +341,12 @@ adds(G.Math, {
       if (failed) throw error;
     }
   }
-  class AsyncDisposableStack {
-    constructor() { hide(this, STACK, { later: true, done: false, list: [] }); }
+  class AsyncDisposableStack extends null {
+    constructor() {
+      const result = Object.create(intrinsicPrototype(new.target, -116));
+      hide(result, STACK, { later: true, done: false, list: [] });
+      return result;
+    }
     async disposeAsync() {
       const s = this[STACK];
       if (!s || !s.later) throw new TypeError('incompatible receiver');
@@ -360,6 +358,8 @@ adds(G.Math, {
     }
   }
   for (const [C, later, main, key] of [[DisposableStack, false, 'dispose', dispose], [AsyncDisposableStack, true, 'disposeAsync', asyncDispose]]) {
+    Object.setPrototypeOf(C.prototype, Object.prototype);
+    $.proto(later ? -116 : -115, C.prototype);
     adds(C.prototype, shared(later));
     hide(C.prototype, key, C.prototype[main]);
     named(C.prototype, C.name);

@@ -739,15 +739,27 @@ recursive fn next(p: Ps&, es: Es&) {
     p.tok.end = p.pos;
 }
 
+fn regex_line_end(p: const Ps&) -> bool {
+    if p.pos >= p.s.len { return true; }
+    let c = p.s[p.pos];
+    return c == 10 || c == 13 || (c == 0xE2 && p.pos + 2 < p.s.len &&
+        p.s[p.pos + 1] == 0x80 && (p.s[p.pos + 2] == 0xA8 || p.s[p.pos + 2] == 0xA9));
+}
+
 // Re-lex current '/' or '/=' token as a regex literal.
 fn lex_regex(p: Ps&, es: Es&) {
     p.pos = p.tok.start + 1;
     var in_class = false;
     let start = p.pos;
     loop {
-        if p.pos >= p.s.len || p.s[p.pos] == '\n' { ps_error(p, "Invalid regular expression: missing /"); return; }
+        if regex_line_end(p) { ps_error(p, "Invalid regular expression: missing /"); return; }
         let c = p.s[p.pos];
-        if c == '\\' { p.pos += 2; continue; }
+        if c == 92 {
+            p.pos += 1;
+            if regex_line_end(p) { ps_error(p, "Invalid regular expression: missing /"); return; }
+            p.pos += 1;
+            continue;
+        }
         if c == '[' { in_class = true; }
         else if c == ']' { in_class = false; }
         else if c == '/' && !in_class { break; }

@@ -5076,7 +5076,8 @@ T.frameIntrinsics = async ({page,context}) => {
       F.prototype = null;
       let reads = 0;
       const target = new Proxy(F, {get(f,k) { if (k === 'prototype') reads++; return f[k]; }});
-      const made = [Array, Map, Error, ArrayBuffer, Uint16Array, DataView].map(C => {
+      const made = [Array, Map, Error, ArrayBuffer, Uint16Array, DataView,
+        RegExp, SuppressedError, DisposableStack, AsyncDisposableStack].map(C => {
         const args = C === DataView ? [new ArrayBuffer(8)] : [];
         return Object.getPrototypeOf(Reflect.construct(C,args,target)) === w[C.name].prototype;
       });
@@ -5088,6 +5089,9 @@ T.frameIntrinsics = async ({page,context}) => {
         w.Array.prototype.slice.call([1]) instanceof w.Array, w.eval('[1]').map(Number) instanceof w.Array,
         w.eval('(class C {})') instanceof w.Function, (new w.Function('return this')).call(2) instanceof w.Number,
         childError,
+        w.RegExp.prototype[Symbol.split].call(/,/, 'a,b') instanceof w.Array,
+        w.RegExp.prototype.exec.call(/a/, 'a') instanceof w.Array,
+        new w.SuppressedError(1,2) instanceof w.Error,
       ];
     });
     // Retaining a single native method must keep its defining realm alive.
@@ -5096,7 +5100,7 @@ T.frameIntrinsics = async ({page,context}) => {
     a.frameElement.remove();
     return [samples, [][marker] || '-', b.Array !== c.Array];
   });
-  const expected = name => [true,true,name,true,true,6,true,true,true,true,true];
+  const expected = name => [true,true,name,true,true,10,true,true,true,true,true,true,true,true];
   assert.deepEqual(results, [[expected('first'),expected('-'),expected('-')],'-',true]);
   const c = await context.newCDPSession(page);
   await c.send('HeapProfiler.collectGarbage');

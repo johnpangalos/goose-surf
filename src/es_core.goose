@@ -386,7 +386,7 @@ struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // SeedProp packs data values in v; for PF_ACCESSOR, v packs (getter as u32) | ((setter as u32) << 32).
 struct SeedProp { key: i32, v: u64, flags: u8 }
 struct SeedEntry { key: u64, v: u64 }
-const INTRINSICS: i64 = 42;
+const INTRINSICS: i64 = 44;
 struct Realm {
     embedded: bool = false,
     frame_owner: i64 = -1, frame_ver: i64 = -1,
@@ -703,6 +703,10 @@ root struct Es {
     field_ic: FieldCache[>..] = [],
     proto_ver: i64 = 1,
     array_proto_ver: i64 = -1,
+    regexp_proto_ver: i64 = -1,
+    regexp_proto: i64 = -1,
+    regexp_ctor_slot: i64 = -1,
+    regexp_exec_slot: i64 = -1,
     proto_ic: ProtoCache[>..] = [],
     global_ic: GlobalCache[>..] = [],
     proto_bits: u64[>..] = [],
@@ -1361,6 +1365,8 @@ var C_OBJECT: i64 = -1;
 var C_FUNCTION: i64 = -1;
 var C_ARRAY: i64 = -1;
 var C_PROMISE: i64 = -1;
+var P_SUPPRESSED_ERROR: i64 = -1;
+var C_REGEXP: i64 = -1;
 
 // Well-known symbols.
 var SYM_ITERATOR: i64 = -1;

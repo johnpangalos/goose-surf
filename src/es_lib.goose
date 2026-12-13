@@ -157,7 +157,7 @@ fn intrinsic_roots() -> i64[INTRINSICS] {
         P_GENERATOR, P_ASYNC_GENERATOR, P_ARRAY_ITER, P_MAP_ITER,
         P_SET_ITER, P_STRING_ITER, P_REGEXP_ITER, P_ITERATOR,
         P_ASYNC_FUNCTION, P_GENERATOR_FUNCTION, C_OBJECT, C_FUNCTION,
-        C_ARRAY, C_PROMISE
+        C_ARRAY, C_PROMISE, P_SUPPRESSED_ERROR, C_REGEXP
     ];
 }
 fn restore_intrinsics(roots: i64[INTRINSICS]) {
@@ -175,6 +175,7 @@ fn restore_intrinsics(roots: i64[INTRINSICS]) {
     P_STRING_ITER = roots[33]; P_REGEXP_ITER = roots[34]; P_ITERATOR = roots[35];
     P_ASYNC_FUNCTION = roots[36]; P_GENERATOR_FUNCTION = roots[37]; C_OBJECT = roots[38];
     C_FUNCTION = roots[39]; C_ARRAY = roots[40]; C_PROMISE = roots[41];
+    P_SUPPRESSED_ERROR = roots[42]; C_REGEXP = roots[43];
 }
 // The installer only defines native properties. No script runs until
 // the process-wide root IDs and the main global have been restored.
@@ -541,6 +542,7 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     P_URI_ERROR = error_subclass(es, "URIError", 756, c_error);
     P_AGGREGATE_ERROR = error_subclass(es, "AggregateError", 757, c_error);
     def_fn(es, c_error, "isError", 758, 1);
+    P_SUPPRESSED_ERROR = error_subclass(es, "SuppressedError", 759, c_error);
 
     // Iterators
     def_sym_fn(es, P_ITERATOR, SYM_ITERATOR, "[Symbol.iterator]", 871, 0);
@@ -582,7 +584,7 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
 
 fn error_subclass(es: Es&, name: const u8[:], id: i64, parent: i64) -> i64 {
     let proto = obj_new(es, P_ERROR, OC_PLAIN);
-    let c = def_ctor(es, name, id, 1, proto);
+    let c = def_ctor(es, name, id, if id == 759 { 3 } else if id == 757 { 2 } else { 1 }, proto);
     es.objs[c].proto = parent as i32;
     put_prop(es, proto, A_NAME, v_str(atom(es, name)), PF_HIDDEN);
     put_prop(es, proto, A_MESSAGE, v_str(A_EMPTY), PF_HIDDEN);
