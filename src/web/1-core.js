@@ -593,7 +593,13 @@ const liveHandler = {
     return Reflect.get(t, k, r);
   },
   has(t, k) { const i = indexKey(k); if (i >= 0) return i < t[ITEMS]().length; return k in t || (typeof k === 'string' && !!t[NAMES] && !!t[NAMES].get(k)); },
-  set(t, k, v, r) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return t[NAMES] && t[NAMES].set ? t[NAMES].set(k, v) : false; return Reflect.set(t, k, v); },
+  set(t, k, v, r) {
+    // A derived object can shadow a collection's virtual entries.
+    if (r !== t[SELF_LIST]) return Reflect.set(t, k, v, r);
+    if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !(k in t) && t[NAMES].get(k)))
+      return t[NAMES]?.set ? t[NAMES].set(k, v) : false;
+    return Reflect.set(t, k, v);
+  },
   deleteProperty(t, k) { const i = indexKey(k); if (i >= 0) return i >= t[ITEMS]().length; if (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k)) return false; return Reflect.deleteProperty(t, k); },
   defineProperty(t, k, d) { if (indexKey(k) >= 0 || (typeof k === 'string' && t[NAMES] && !Object.hasOwn(t, k) && !(k in t) && t[NAMES].get(k))) return false; return Reflect.defineProperty(t, k, d); },
   ownKeys(t) { const out = t[ITEMS]().map((_, i) => String(i)); if (t[NAMES]) for (const n of t[NAMES].all()) if (!out.includes(n)) out.push(n); for (const k of Reflect.ownKeys(t)) if (k !== ITEMS && k !== NAMES && k !== SELF_LIST && !out.includes(k)) out.push(k); return out; },
