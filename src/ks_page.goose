@@ -1,6 +1,7 @@
 // The page side of the engine: output lines, prelude hooks, remote objects
 // and the CDP domains that act on a document.
 import ks_web;
+import es_gc;
 import ks_canvas;
 import ks_layout;
 import ks_paint;
@@ -721,15 +722,43 @@ fn compile_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:], unique: b
     es.compile_world = 0;
     return t;
 }
+// An ordinary script entered directly by the command dispatcher can
+// give control back at loop boundaries. Do not pause a nested native
+// call, an async activation, a generator, or a call with borrowed data.
+recursive fn call_command(es: Es&, request: Val, f: Val, this: Val, arr: i64) -> Val, bool {
+    if request.k != VK_OBJ || es.fp != 0 || es.sp != 0 || es.hp != 0 || es.depth != 0 || es.in_jobs ||
+       es.w_fp != 0 || es.w_sp != 0 || f.k != VK_OBJ || es.objs[f.r].cls != OC_FUNC ||
+       (es.tmpls[es.objs[f.r].a].flags & (TF_CTOR | TF_GEN | TF_ASYNC)) != 0 {
+        if arr < 0 { return call0(es, f, this); }
+        return call_with_array(es, f, this, arr);
+    }
+    push(es, f); push(es, this);
+    let argc = if arr < 0 { 0 } else { push_array_args(es, arr) };
+    if try_leaf(es, es.objs[f.r].a, 2, argc) { return pop(es), true; }
+    if !enter_frame(es, f.r, 2, argc, false, v_undef(), true) { es.sp = 0; return v_undef(), false; }
+    es.depth = 1;
+    var status = run_loop(es, 0, true);
+    while status == VM_COLLECT {
+        es.heap_peak = max(es.heap_peak, heap_slots(es));
+        gc_paused(es, request);
+        status = run_loop(es, 0, true);
+    }
+    es.depth = 0;
+    if status != 0 { es.sp = 0; return v_undef(), false; }
+    return pop(es), true;
+}
 recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
+    return eval_command(es, v_undef(), sid, pre, post);
+}
+recursive fn eval_command(es: Es&, request: Val, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
     let t = compile_str(es, sid, pre, post, false);
     if t < 0 { return v_undef(), false; }
-    return run_template(es, t);
+    return run_template(es, request, t);
 }
-recursive fn run_template(es: Es&, t: i64) -> Val, bool {
+recursive fn run_template(es: Es&, request: Val, t: i64) -> Val, bool {
     let f = closure_in_world(es, t, -1, es.world);
     es.objs[f].ctor = false;
-    return call0(es, v_obj(f), v_obj(realm_this(es, es.world)));
+    return call_command(es, request, v_obj(f), v_obj(realm_this(es, es.world)), -1);
 }
 // Which world a call naming an execution context means.
 recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
@@ -779,7 +808,7 @@ recursive fn cdp_run_script(es: Es&, id: i64, p: Val) {
         reply_error(es, id, "No script with given id"); return;
     }
     es.cdp_scripts.remove(t);
-    let v, ok = run_template(es, t);
+    let v, ok = run_template(es, p, t);
     reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
 }
 recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
@@ -794,7 +823,9 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     let target = realm_this(es, es.world);
     var keys: i64[5] = [-1; 5];
     var picks: Val[5] = [v_undef(); 5];
-    if param_true(es, p, "includeCommandLineAPI") && es.objs[target].extensible {
+    let selections = param_true(es, p, "includeCommandLineAPI") && es.objs[target].extensible;
+    let request = if selections { v_undef() } else { p };
+    if selections {
         let list = param(es, p, "inspectedNodes");
         let labels: const u8[:][5] = ["$0", "$1", "$2", "$3", "$4"];
         for i in labels.len {
@@ -817,9 +848,9 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     var k: i64 = 0;
     while k < st.len && is_ws_unit(es.units[st.start + k] as i64) { k += 1; }
     if k < st.len && es.units[st.start + k] as i64 == '{' && param_true(es, p, "replMode") {
-        v, ok = eval_str(es, src, "(", ")");
-        if !ok { v, ok = eval_str(es, src, "", ""); }
-    } else { v, ok = eval_str(es, src, "", ""); }
+        v, ok = eval_command(es, request, src, "(", ")");
+        if !ok { v, ok = eval_command(es, request, src, "", ""); }
+    } else { v, ok = eval_command(es, request, src, "", ""); }
     for i in keys.len {
         if keys[i] < 0 { continue; }
         let slot = own_prop(es, target, keys[i]);
@@ -864,7 +895,7 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
             el_push(es, arr, a);
         }
     }
-    let v, ok = call_with_array(es, f, this, arr);
+    let v, ok = call_command(es, p, f, this, arr);
     reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group);
 }
 recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {

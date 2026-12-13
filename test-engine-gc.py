@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise collection between page commands, including CDP-only roots."""
+"""Exercise collection during and between page commands, including CDP-only roots."""
 import json
 from pathlib import Path
 import subprocess
@@ -132,7 +132,7 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     result = exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
       (() => {
         let count = 0;
-        for (let i=0; i<36; i++) {
+        for (let i=0; i<72; i++) {
           const frame = document.body.appendChild(document.createElement('iframe'));
           const w = frame.contentWindow;
           if (w.document.body && w.document.defaultView === w && !w.document.hasFocus()) count++;
@@ -141,12 +141,74 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         return count;
       })()
     """, 'returnByValue':True})
-    assert result['value'] == 36, result
+    assert result['value'] == 72, result
     status = Path(f'/proc/{page.pid}/status').read_text()
     peak = int(status.split('VmHWM:')[1].split()[0])
-    print('36 child documents in one script, peak RSS (KiB)', peak)
+    print('72 child documents in one script, peak RSS (KiB)', peak)
     if len(sys.argv) == 1:
-        assert peak < 160 * 1024, 'synchronous frame creation used too much memory'
+        assert peak < 96 * 1024, 'synchronous frame creation used too much memory'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0
+
+
+# The receiver, stack operands, catch and finally blocks must stay valid
+# across frame churn. The caller also keeps a suspended generator and
+# the first detached document while all later documents become garbage.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html><body>', metrics={'width': 640, 'height': 480})
+    receiver = exchange(page, t='cdp', id=1, method='Runtime.evaluate',
+                        params={'expression':'({token: 7})'})
+    result = exchange(page, t='cdp', id=2, method='Runtime.callFunctionOn', params={
+        'objectId':receiver['objectId'], 'arguments':[{'value':{'count':72}}],
+        'returnByValue':True, 'awaitPromise':True, 'functionDeclaration':"""
+        function (options) {
+          const saved = [], token = this;
+          const paused = (function*() {
+            try { yield 1; } catch (e) { yield e === token; }
+          })();
+          paused.next();
+          const then = Promise.resolve(token).then(x => x.token);
+          const bytes = new Uint8Array(new WebAssembly.Memory({initial:1}).buffer);
+          bytes[65535] = 87;
+          const context = document.createElement('canvas').getContext('2d');
+          context.fillStyle = '#ab1122';
+          context.fillRect(0,0,1,1);
+          function Worker() {
+            let removed;
+            try {
+              for (let i=0; i<options.count; i++) {
+                const f = document.body.appendChild(document.createElement('iframe'));
+                const d = f.contentDocument;
+                d.body.textContent = String(i);
+                if (i % 6 === 0) {
+                  new WebAssembly.Memory({initial:1});
+                  d.createElement('canvas').getContext('2d').fillRect(0,0,1,1);
+                }
+                if (!i) removed = d.body;
+                if (i % 15 === 0) saved.push(() => i);
+                f.remove();
+              }
+              this.doc = removed;
+              throw token;
+            } catch (e) {
+              this.ok = e === token && new.target === Worker;
+            } finally { this.done = true; }
+          }
+          function join(left, right) {
+            return [left.n, right.doc.textContent, right.ok, right.done, saved.map(f => f())];
+          }
+          const results = join({n: this.token}, new Worker());
+          results.push(paused.throw(token).value);
+          results.push(bytes[65535], context.getImageData(0,0,1,1).data[0]);
+          return then.then(value => [value, results]);
+        }
+    """})
+    assert result['value'] == [7, [7, '0', True, True, [0,15,30,45,60], True, 87, 171]], result
+    assert exchange(page, t='cdp', id=3, method='Runtime.callFunctionOn',
+                    params={'objectId':receiver['objectId'], 'returnByValue':True,
+                            'functionDeclaration':'function () { return this.token; }'})['value'] == 7
     page.stdin.close()
     assert page.wait(timeout=10) == 0
 

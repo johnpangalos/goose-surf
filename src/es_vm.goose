@@ -959,13 +959,17 @@ recursive fn call3(es: Es&, f: Val, this: Val, a: Val, b: Val, c: Val) -> Val, b
 recursive fn call_with_array(es: Es&, f: Val, this: Val, arr: i64) -> Val, bool {
     let base = es.sp;
     push(es, f); push(es, this);
+    let n = push_array_args(es, arr);
+    return call_at(es, base + 2, n);
+}
+fn push_array_args(es: Es&, arr: i64) -> i64 {
     let n = es.objs[arr].el_len;
     for i in n {
         var v = el_get(es, arr, i);
         if v.k == VK_HOLE { v = v_undef(); }
         push(es, v);
     }
-    return call_at(es, base + 2, n);
+    return n;
 }
 // Invoke callee at stack[argbase-2] with this at [argbase-1]; pops all.
 recursive fn call_at(es: Es&, argbase: i64, argc: i64) -> Val, bool {
@@ -2079,8 +2083,14 @@ recursive fn for_in_keys(es: Es&, v: Val) -> i64 {
 // ---------------------------------------------------------------------------
 // The interpreter loop. Returns 0 on return (value pushed), 1 on throw,
 // 2 on yield/await suspension (value pushed for yield), 3 on await.
-
+// Only the outermost command can opt into pausing at a loop backedge.
+// Reentrant calls may have native code with unregistered references.
+const VM_COLLECT: i64 = 4;
+const RETIRED_FRAME_LIMIT: i64 = 524288;
 recursive fn run(es: Es&, floor: i64) -> i64 {
+    return run_loop(es, floor, false);
+}
+recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
     var fi = es.fp - 1;
     var pc = es.frames[fi].pc;
     var env = es.frames[fi].env;
@@ -2681,14 +2691,22 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 scan_loop(es, env, top, code_base + code_operand(es, pc + 1));
                 pc = top;
             },
-            OP_JMP => { pc = code_base + code_operand(es, pc); },
+            OP_JMP, OP_JT => {
+                if op == OP_JT {
+                    let v = pop(es);
+                    if !truthy(es, v) { pc += 1; continue; }
+                }
+                let next = code_base + code_operand(es, pc);
+                if es.gc_retired >= RETIRED_FRAME_LIMIT && can_pause && next < pc {
+                    es.frames[fi].pc = next;
+                    es.frames[fi].env = env;
+                    return VM_COLLECT;
+                }
+                pc = next;
+            },
             OP_JF => {
                 let v = pop(es);
                 if !truthy(es, v) { pc = code_base + code_operand(es, pc); } else { pc += 1; }
-            },
-            OP_JT => {
-                let v = pop(es);
-                if truthy(es, v) { pc = code_base + code_operand(es, pc); } else { pc += 1; }
             },
             OP_JF_KEEP => {
                 if !truthy(es, es.stack[es.sp - 1]) { pc = code_base + code_operand(es, pc); } else { es.sp -= 1; pc += 1; }

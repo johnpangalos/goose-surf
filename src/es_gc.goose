@@ -1,6 +1,6 @@
-// The event driver calls this collector only between top-level commands.
-// A native function can hold unregistered object and property indices until
-// it returns. Never collect inside a call, a dialog or a microtask checkpoint.
+// Full collection runs between commands. A top-level script may also
+// yield its entire bytecode stack for partial collection. Native callers
+// can hold unregistered indices until they return. Never pause inside one.
 import es_vm;
 import os;
 import es_lib3;
@@ -27,7 +27,6 @@ fn gc_init(es: Es&, roots: i64) {
     // roots, then trace from the window and its hooks before forking. The
     // descriptor objects and scopes used during installation can go away.
     if roots < es.objs.len && gc_reclaim(es) {
-        gc_drop_tail(es);
         gc_scratch(es);
     }
     gc_budget(es);
@@ -454,7 +453,7 @@ fn gc_compact_maps(es: Es&) {
         }
     }
 }
-fn gc_trace(es: Es&) {
+fn gc_trace(es: Es&, request: Val) {
     es.gc_susp.clear();
     es.gc_susp.resize(es.susp.len, -1);
     es.gc_await.clear();
@@ -483,6 +482,18 @@ fn gc_trace(es: Es&) {
     gc_node(es, es.focus); gc_node(es, es.hover);
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
+    if es.fp > 0 {
+        gc_val(es, request);
+        for i in es.sp { gc_val(es, es.stack[i]); }
+        for i in es.fp {
+            let frame = es.frames[i];
+            gc_mark(es, frame.fobj);
+            gc_mark(es, es.realms[frame.world >> 1].global);
+            gc_scope(es, frame.env); gc_scope(es, frame.entry_env);
+            gc_val(es, frame.thisv); gc_val(es, frame.newtarget);
+        }
+        for i in es.hp { gc_scope(es, es.handlers[i].env); }
+    }
     gc_drain(es);
     // A window, DOM tree, callback or remote handle can keep a removed
     // frame live. Retain all its globals and prototypes together. Following
@@ -683,6 +694,15 @@ fn gc_scopes(es: Es&) {
             es.objs[i].b = es.gc_env[o.b];
         }
     }
+    for i in es.fp {
+        let f = es.frames[i];
+        if f.env >= 0 { es.frames[i].env = es.gc_env[f.env]; }
+        if f.entry_env >= 0 { es.frames[i].entry_env = es.gc_env[f.entry_env]; }
+    }
+    for i in es.hp {
+        let env = es.handlers[i].env;
+        if env >= 0 { es.handlers[i].env = es.gc_env[env]; }
+    }
     for i in es.susp.len {
         let s = es.susp[i];
         if s.state == GEN_DONE { continue; }
@@ -752,6 +772,10 @@ fn gc_sweep(es: Es&) {
     es.gc_index.resize(0);
     es.gc_index.resize(es.props.len, -1);
     es.gc_free = -1;
+    // A discarded suffix needs no free list entries or tombstone writes.
+    // Drop its side table entries before shrinking the object store.
+    var end = es.objs.len;
+    while end > es.gc_floor && !es.gc_live[end - 1] { end -= 1; }
     for i in es.objs.len {
         if !es.gc_live[i] {
             if es.objs[i].cls == OC_NODE { es.nodes[es.objs[i].a].wrap = -1; }
@@ -768,6 +792,7 @@ fn gc_sweep(es: Es&) {
                     p = es.props[p].next;
                 }
             }
+            if i >= end { continue; }
             if es.objs[i].cls != -1 || es.objs[i].a != es.gc_free {
                 es.objs[i] = Obj { cls: -1, a: es.gc_free };
             }
@@ -779,6 +804,7 @@ fn gc_sweep(es: Es&) {
         var p = es.objs[i].first;
         while p >= 0 { es.gc_index[p] = 0; p = es.props[p].next; }
     }
+    es.objs.resize(end);
     var n: i64 = 0;
     for i in es.props.len {
         if es.gc_index[i] < 0 { continue; }
@@ -793,6 +819,7 @@ fn gc_sweep(es: Es&) {
     es.field_ic.resize(0);
     es.field_ic.resize(FIELD_SITES, FieldCache {});
     for i in es.objs.len {
+        if !es.gc_live[i] { continue; }
         let o = es.objs[i];
         if o.first < 0 { continue; }
         let last = es.gc_index[o.last];
@@ -835,6 +862,7 @@ fn gc_sweep(es: Es&) {
     es.gc_index.resize(0);
     es.gc_index.resize(es.els.len, -1);
     for i in es.objs.len {
+        if !es.gc_live[i] { continue; }
         let o = es.objs[i];
         if o.el_cap > 0 { es.gc_index[o.el_start] = i; }
     }
@@ -852,8 +880,8 @@ fn gc_sweep(es: Es&) {
     }
     es.els.resize(n);
 }
-// Buffers and Wasm memories share a byte arena. At an idle point there are
-// no borrowed addresses on either VM stack. Compact in 256-byte blocks so
+// Buffers and Wasm memories share a byte arena. Collection requires that
+// neither VM holds a borrowed address. Compact in 256-byte blocks so
 // overlapping views only need one move and metadata costs 1/32 of the arena.
 fn gc_byte_range(es: Es&, start: i64, size: i64) {
     if size <= 0 { return; }
@@ -1067,7 +1095,7 @@ fn gc_declarations(es: Es&) {
 // With another frame still on screen, bound the accumulated allowance.
 fn gc_frames_due(es: const Es&) -> bool {
     if es.gc_retired < 65536 { return false; }
-    if es.gc_retired >= 524288 { return true; }
+    if es.gc_retired >= RETIRED_FRAME_LIMIT { return true; }
     for i in 1..es.realms.len {
         if es.realms[i].embedded && !es.realms[i].gone { return false; }
     }
@@ -1075,7 +1103,7 @@ fn gc_frames_due(es: const Es&) -> bool {
 }
 fn gc_idle(es: Es&) {
     let used = gc_slots(es);
-    let within = es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
@@ -1089,16 +1117,6 @@ fn gc_idle(es: Es&) {
     }
     let _collected = gc_collect(es);
 }
-// Free IDs are linked in reverse order by the last sweep. No live
-// object is renumbered when the free range at the very end is dropped.
-fn gc_drop_tail(es: Es&) {
-    var end = es.objs.len;
-    while end > es.gc_floor && es.gc_free == end - 1 {
-        end -= 1;
-        es.gc_free = es.objs[end].a;
-    }
-    es.objs.resize(end);
-}
 fn gc_scratch(es: Es&) {
     es.gc_index.clear(); es.gc_live.clear(); es.gc_env.clear(); es.gc_tables.clear();
     es.gc_strings.clear(); es.gc_susp.clear(); es.gc_await.clear(); es.gc_drop.clear();
@@ -1111,10 +1129,10 @@ fn gc_weight(es: const Es&) -> i64 {
 fn gc_collect(es: Es&) -> bool {
     let before = gc_weight(es);
     if !gc_reclaim(es) { return false; }
-    gc_drop_tail(es);
     // Keep scratch resident for small allocations. Give whole pages back
     // after a large document, script or group of frames has gone away.
-    if before - gc_weight(es) > 33554432 {
+    if es.gc_finish || before - gc_weight(es) > 33554432 {
+        es.gc_finish = false;
         gc_scratch(es);
         let _trimmed = trim_memory();
     }
@@ -1123,12 +1141,30 @@ fn gc_collect(es: Es&) -> bool {
     es.collections += 1;
     return true;
 }
+// The command owns the only live interpreter activation. Leave compiled
+// code and text in place. Buffers and images must release dead owner IDs
+// before any object slot can be reused.
+fn gc_paused(es: Es&, request: Val) {
+    gc_trace(es, request);
+    gc_suspensions(es);
+    gc_compact_maps(es);
+    gc_bytes(es);
+    gc_images(es);
+    gc_scopes(es);
+    gc_sweep(es);
+    gc_dom(es);
+    // Reuse storage while the script runs, then trim the whole batch
+    // once the stack and command parameters are no longer roots.
+    es.gc_retired = 0;
+    es.gc_finish = true;
+    es.collections += 1;
+}
 fn gc_reclaim(es: Es&) -> bool {
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
     // At a command boundary there is no unwinding call. Caught values
     // are already in their actual owners (bindings, promises, handles).
     es.exc = v_undef();
-    gc_trace(es);
+    gc_trace(es, v_undef());
     gc_suspensions(es);
     gc_scripts(es);
     gc_compact_maps(es);
