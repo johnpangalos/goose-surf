@@ -332,6 +332,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "callbackReporter", 1592);
     web_fn(es, o, "listSnapshot", 1593);
     web_fn(es, o, "interfaceNames", 1596);
+    web_fn(es, o, "publishMembers", 1599);
+    web_fn(es, o, "publishHandlers", 1600);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -778,7 +780,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585 => { return; }, // asciiLower only reads the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -828,6 +830,38 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1599 && a0.k == VK_OBJ {
+        // Only used on freshly constructed interface prototypes. Update
+        // their own class descriptors without materializing JS copies.
+        var p = es.objs[a0.r].first;
+        while p >= 0 {
+            let item = es.props[p];
+            if (item.flags & (PF_CONF | PF_ENUM)) == PF_CONF && !key_is_sym(item.key) {
+                let key = str_units(es, item.key);
+                if (key.len == 0 || key[0] != 95) && !str_eq_ascii(es, item.key, "constructor") {
+                    es.props[p].flags = (item.flags | PF_ENUM) as i32;
+                }
+            }
+            p = item.next;
+        }
+        return v_undef(), true;
+    }
+    if id == 1600 && a0.k == VK_OBJ {
+        // The prelude supplies a literal with named getter/setter pairs.
+        // Each target gets its own descriptors and function identities.
+        let source = arg(es, ab, argc, 1);
+        if source.k != VK_OBJ { return v_undef(), true; }
+        var p = es.objs[source.r].first;
+        while p >= 0 {
+            let item = es.props[p];
+            if (item.flags & PF_ACCESSOR) != 0 {
+                let pair = es.accessors[item.access];
+                put_accessor(es, a0.r, item.key, pair.getter, pair.setter, item.flags);
+            }
+            p = item.next;
+        }
+        return v_undef(), true;
+    }
     if id == 1596 && a0.k == VK_OBJ {
         // The prelude also installs accessors with defineProperty. Name
         // those at interface setup, leaving user-defined descriptors alone.

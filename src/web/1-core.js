@@ -19,7 +19,7 @@ K.realms = !!embedder; // is there another document here?
 
 const expose = (name, value) => Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
 // Publish an interface: its members are enumerable, unlike a class's own.
-const members = p => { for (const k of Object.getOwnPropertyNames(p)) if (k !== 'constructor' && k[0] !== '_') { const d = Object.getOwnPropertyDescriptor(p, k); if (!d.enumerable && d.configurable) { d.enumerable = true; Object.defineProperty(p, k, d); } } };
+const members = $.publishMembers;
 const PLATFORM = new Set(); // the prototypes of the platform's interfaces
 const tag = (cls, name) => {
   PLATFORM.add(cls.prototype);
@@ -471,23 +471,23 @@ tag(EventTarget, 'EventTarget');
 Object.setPrototypeOf(Event.prototype, Object.prototype);
 const ON_TOUCH = ['touchcancel', 'touchend', 'touchmove', 'touchstart'];
 const ON = ['abort', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'mousewheel', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
+const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' };
+// Some of body's handlers are really the window's.
+const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
 const onHandlers = (proto, names) => {
   const owns = proto === G ? function (o) { return o === G || o instanceof Window; } : Object.prototype.isPrototypeOf;
   for (const n of names) {
-    const type = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' }[n] || n;
-    // Some of body's handlers are really the window's.
-    const at = t => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
-    const pair = {
-      get ['on' + n]() { if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation'); return handlerOf(at(this || G), type) || null; },
+    const type = handlerTypes[n] || n;
+    $.publishHandlers(proto, {
+      get ['on' + n]() { if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation'); return handlerOf(handlerTarget(this || G, n), type) || null; },
       set ['on' + n](v) {
         if (owns && !owns.call(proto, this) && (proto !== G || this)) throw new TypeError('Illegal invocation');
-        const t = at(this || G), h = t[HAND] || hide(t, HAND, {});
+        const t = handlerTarget(this || G, n), h = t[HAND] || hide(t, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
         const arr = listOf(t, type), i = arr.findIndex(l => l.handler);
         if (h[type] === null) { if (i >= 0) arr[i].gone = true, arr.splice(i, 1); } else if (i < 0) arr.push({ handler: true, capture: false });
       },
-    };
-    Object.defineProperty(proto, 'on' + n, Object.getOwnPropertyDescriptor(pair, 'on' + n));
+    });
   }
 };
 
