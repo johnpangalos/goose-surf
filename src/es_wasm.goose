@@ -147,7 +147,13 @@ fn w_name(es: Es&) -> i64 {
 // -------------------------------------------------------------------- types
 fn w_mod(es: const Es&) -> WMod { return es.w_mods[es.w_mods.len - 1]; }
 fn w_ntypes(es: const Es&) -> i64 { return es.w_tix.len - w_mod(es).types; }
-fn w_heap_code(b: i64) -> i64 {
+// A module can use legacy try/catch or exception references. The throw
+// instruction and tag declarations are common to both encodings.
+fn w_exception_mode(es: Es&, mode: i64) {
+    if es.v_eh != 0 && es.v_eh != mode { w_fail(es, "mixed exception handling encodings"); }
+    es.v_eh = mode;
+}
+fn w_heap_code(es: Es&, b: i64) -> i64 {
     match b {
         0x70 => { return HT_FUNC; },
         0x73 => { return HT_NOFUNC; },
@@ -159,8 +165,8 @@ fn w_heap_code(b: i64) -> i64 {
         0x6B => { return HT_STRUCT; },
         0x6A => { return HT_ARRAY; },
         0x71 => { return HT_NONE; },
-        0x69 => { return HT_EXN; },
-        0x74 => { return HT_NOEXN; },
+        0x69 => { w_exception_mode(es, 2); return HT_EXN; },
+        0x74 => { w_exception_mode(es, 2); return HT_NOEXN; },
         _ => { return -1; },
     }
     return -1;
@@ -172,7 +178,7 @@ fn w_heap(es: Es&) -> i64 {
         if v >= w_ntypes(es) { w_fail(es, "unknown type"); return HT_FUNC; }
         return 16 + es.w_tix[w_mod(es).types + v];
     }
-    let h = w_heap_code(v + 128);
+    let h = w_heap_code(es, v + 128);
     if h < 0 { w_fail(es, "malformed heap type"); return HT_FUNC; }
     return h;
 }
@@ -188,7 +194,7 @@ fn w_valtype(es: Es&) -> i64 {
         0x64 => { let h = w_heap(es); return 16 + 2 * h; },
         _ => {},
     }
-    let h = w_heap_code(b);
+    let h = w_heap_code(es, b);
     if h < 0 { w_fail(es, "malformed value type"); return T_I32; }
     return 17 + 2 * h;
 }
@@ -436,6 +442,7 @@ fn w_module(es: Es&, from: i64) -> i64 {
     es.w_pos = from;
     es.w_end = fin;
     es.w_bad = false;
+    es.v_eh = 0;
     let magic: u8[8] = [0, 'a', 's', 'm', 1, 0, 0, 0];
     for i in 8 { let b = w_u8(es); if b != magic[i] as i64 { w_fail(es, "expected magic word 00 61 73 6d and version 1"); } }
     var last: i64 = 0;
@@ -996,7 +1003,7 @@ fn w_op(es: Es&) {
             v_push(es, t);
             w_emit2(es, op, x);
         },
-        0x1F => { w_try(es); },
+        0x1F => { w_exception_mode(es, 2); if !es.w_bad { w_try(es); } },
         0x41 => { let v = w_sleb(es, 32); v_push(es, T_I32); w_emit2(es, 0x41, ((v as! u64) & 4294967295) as! i64); },
         0x42 => { let v = w_sleb(es, 64); v_push(es, T_I64); w_emit2(es, 0x41, v); },
         0x43, 0x44 => {
@@ -1014,13 +1021,16 @@ fn w_op_control(es: Es&, op: i64) {
     match op {
         0x00 => { v_dead(es); w_emit(es, op); },
         0x01 => {},
-        0x02, 0x03, 0x04 => {
+        0x02, 0x03, 0x04, 0x06 => {
+            if op == 6 { w_exception_mode(es, 1); if es.w_bad { return; } }
             let ps, pn, rs, rn = w_blocktype(es);
             if es.w_bad { return; }
             if op == 4 { v_need(es, T_I32); }
             v_need_all(es, ps, pn);
             if es.w_bad { return; }
             v_open(es, op, ps, pn, rs, rn);
+            // Give adjacent nested tries distinct start PCs for delegate.
+            if op == 6 { w_emit(es, 0x01); }
             if op == 4 { w_emit(es, WO_UNLESS); es.v_c[es.v_c.len - 1].alt = es.w_code.len; w_emit(es, 0); }
         },
         0x05 => {
@@ -1034,6 +1044,7 @@ fn w_op_control(es: Es&, op: i64) {
             v_open(es, 5, c.ps, c.pn, c.rs, c.rn);
             es.v_c[es.v_c.len - 1].patch = at;
         },
+        0x07, 0x19 => { w_legacy_catch(es, op); },
         0x08 => {
             let x = w_u32(es);
             if x >= es.w_mtags.len - w_mod(es).tags { w_fail(es, "unknown tag"); return; }
@@ -1042,7 +1053,18 @@ fn w_op_control(es: Es&, op: i64) {
             v_dead(es);
             w_emit2(es, op, x);
         },
-        0x0A => { v_need(es, T_EXNREF); v_dead(es); w_emit(es, op); },
+        0x09 => {
+            let d = w_u32(es);
+            if d >= es.v_c.len { w_fail(es, "unknown label"); return; }
+            let c = es.v_c[es.v_c.len - 1 - d];
+            if c.op != 7 && c.op != 0x19 { w_fail(es, "rethrow must target a catch"); return; }
+            // Load the hidden reference, then use the regular throw_ref.
+            w_emit2(es, 0x20, c.sh);
+            w_emit(es, 0x0A);
+            v_dead(es);
+        },
+        0x18 => { w_delegate(es); },
+        0x0A => { w_exception_mode(es, 2); v_need(es, T_EXNREF); v_dead(es); w_emit(es, op); },
         0x0B => {
             let c = v_close(es);
             if es.w_bad { return; }
@@ -1053,6 +1075,12 @@ fn w_op_control(es: Es&, op: i64) {
                 es.w_code[c.alt] = es.w_code.len;
             }
             if c.op == 0x1F { es.w_tries.push(WTry { from: c.pc, to: es.w_code.len + 1, at: c.clauses, n: c.nclauses }); w_emit(es, 0x01); }
+            if c.op == 7 || c.op == 0x19 {
+                // Fallthrough, like a branch to this label, drops the
+                // exception reference below the visible result values.
+                w_emit(es, 0x0C);
+                w_emit3(es, es.w_code.len + 3, w_slots(es, c.rs, c.rn), c.sh);
+            }
             if c.op != 3 { w_patch(es, c.patch); }
             if es.v_c.len == 0 { w_emit2(es, 0x0F, w_slots(es, c.rs, c.rn)); return; }
             v_push_all(es, c.rs, c.rn);
@@ -1119,6 +1147,61 @@ fn w_op_control(es: Es&, op: i64) {
         },
         _ => { w_fail(es, "illegal opcode"); },
     }
+}
+// In the older encoding, handlers follow the body they guard. Store each
+// clause next to its handler in try_table's format. Only the original try
+// body is protected, so a handler cannot catch its own exceptions.
+fn w_legacy_catch(es: Es&, op: i64) {
+    let prev = v_ctl(es).op;
+    if prev != 6 && prev != 7 { w_fail(es, "catch must follow try or catch"); return; }
+    let c = v_close(es);
+    if es.w_bad { return; }
+    var stop = c.alt;
+    if prev == 6 { stop = es.w_code.len; }
+    var tag: i64 = -1;
+    if op == 7 {
+        tag = w_u32(es);
+        if tag >= es.w_mtags.len - w_mod(es).tags { w_fail(es, "unknown tag"); return; }
+    }
+    // Both the normal result and earlier handlers skip the next clause.
+    w_emit(es, 0x0C);
+    let patch = es.w_code.len;
+    w_emit3(es, c.patch, w_slots(es, c.rs, c.rn), c.sh);
+    let at = es.w_code.len;
+    es.w_tries.push(WTry { from: c.pc, to: stop, at: at, n: 1 });
+    // Kinds 4 and 6 put the caught reference below the payload. This
+    // leaves it available to rethrow even after the payload is consumed.
+    if op == 7 { w_emit2(es, 4, tag); } else { w_emit2(es, 6, -1); }
+    w_emit3(es, at + 5, 0, c.sh);
+    v_open(es, op, 0, 0, c.rs, c.rn);
+    let i = es.v_c.len - 1;
+    es.v_c[i].pc = c.pc;
+    es.v_c[i].alt = stop;
+    es.v_c[i].patch = patch;
+    es.v_h += 1;
+    es.v_max = max(es.v_max, es.v_h);
+    if op == 7 {
+        let t = es.w_types[es.w_mtags[w_mod(es).tags + tag]];
+        v_push_all(es, t.start, t.np);
+    }
+}
+// delegate closes the try. Its depth counts enclosing labels, including
+// ordinary blocks. Find the first eligible enclosing try at that depth.
+fn w_delegate(es: Es&) {
+    let d = w_u32(es);
+    if v_ctl(es).op != 6 || d >= es.v_c.len - 1 { w_fail(es, "invalid delegate target"); return; }
+    let c = v_close(es);
+    if es.w_bad { return; }
+    var target: i64 = -1;
+    var i = es.v_c.len - d;
+    while i > 0 {
+        i -= 1;
+        let outer = es.v_c[i];
+        if outer.op == 6 || outer.op == 0x1F { target = outer.pc; break; }
+    }
+    es.w_tries.push(WTry { from: c.pc, to: es.w_code.len, at: target, n: -1 });
+    w_patch(es, c.patch);
+    v_push_all(es, c.rs, c.rn);
 }
 // try_table: its clauses go before the code it guards, jumped over.
 fn w_try(es: Es&) {

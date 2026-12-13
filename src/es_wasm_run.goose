@@ -1572,6 +1572,8 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
                 es.w_sp = sp;
                 if w_host(es, fid) { sp = sp - f.ps + f.rs; pc = next; }
                 else {
+                    // A tail call has already left the caller's handlers.
+                    if tail { es.w_fp -= 1; }
                     let e = es.exc;
                     es.w_thrown = w_exn_of_js(es, e);
                     err = -1;
@@ -1617,8 +1619,11 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
         pc = es.w_code[found + 2];
         sp = base + es.w_code[found + 4];
         let kind = es.w_code[found];
-        if kind < 2 { for i in x.n { es.w_st[sp] = es.w_od[x.start + i]; sp += 1; } }
-        if kind == 1 || kind == 3 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+        // Legacy catch saves the reference below the visible operands.
+        // try_table catch_ref passes it on top of them.
+        if (kind & 4) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+        if (kind & 2) == 0 { for i in x.n { es.w_st[sp] = es.w_od[x.start + i]; sp += 1; } }
+        if (kind & 1) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
     }
     return false;
 }
@@ -1628,12 +1633,14 @@ fn w_catcher(es: const Es&, fr: WFrame) -> i64 {
     let c = es.w_codes[fr.code];
     let at = fr.pc - 1;
     let tag = es.w_exns[es.w_thrown].tag;
+    var limit = at;
     for i in c.t0..c.t1 {
         let t = es.w_tries[i];
-        if at >= t.from && at < t.to {
+        if limit >= t.from && at < t.to {
+            if t.n < 0 { limit = t.at; continue; } // delegate
             for k in t.n {
                 let cl = t.at + k * 5;
-                if es.w_code[cl] >= 2 { return cl; }
+                if (es.w_code[cl] & 2) != 0 { return cl; }
                 if es.w_links[es.w_insts[fr.inst].tags + es.w_code[cl + 1]] == tag { return cl; }
             }
         }

@@ -1084,6 +1084,7 @@ root struct Es {
     v_h: i64 = 0,
     v_max: i64 = 0,
     v_const: bool = false,
+    v_eh: i64 = 0, // exception encoding for the module being read
     v_rs: i64 = 0,
     v_rn: i64 = 0,
     // what there is while they run

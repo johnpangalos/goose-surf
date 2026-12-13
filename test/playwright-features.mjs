@@ -1587,6 +1587,53 @@ T.debuggerSources = async ({page, context}) => {
   await other.detach();
   await client.detach();
 };
+T.wasmExceptions = async ({page}) => {
+  const rows = await page.evaluate(async () => {
+    const W = WebAssembly;
+    const t = new W.Tag({parameters:['i32']}), u = new W.Tag({parameters:['i32']});
+    const values = [null, new W.Exception(t, [42]), new W.Exception(u, [13]), {}];
+    let value;
+    const c = () => { if (!value) return 7; throw value; };
+    // Import c: () -> i32 and two distinct tags carrying i32. Export f.
+    const section = (id, bytes) => [id, bytes.length, ...bytes];
+    const moduleBytes = body => {
+      const code = [0, ...body, 0x0b];
+      return new Uint8Array([0,97,115,109,1,0,0,0,
+        ...section(1, [2,0x60,0,1,0x7f,0x60,1,0x7f,0]),
+        ...section(2, [3,1,109,1,99,0,0,1,109,1,116,4,0,1,1,109,1,117,4,0,1]),
+        ...section(3, [1,0]), ...section(7, [1,1,102,0,1]), ...section(10, [1,code.length,...code])]);
+    };
+    const start = [6,0x7f], call = [0x10,0], end = 0x0b;
+    const catchT = [7,0], catchU = [7,1], catchAll = 0x19, rethrow = 9, drop = 0x1a;
+    const results = [];
+    for (const body of [
+      [...start,...call,...catchU,0x41,4,0x6a,...catchT,0x41,3,0x6a,catchAll,0x41,17,end],
+      [...start,...call,...catchT,drop,rethrow,0,end],
+      [...start,...call,catchAll,rethrow,0,end],
+      // The inner catch rethrows the outer exception after dropping its payload.
+      [...start,...call,...catchT,drop,...start,0x41,2,8,1,...catchU,rethrow,1,end,end],
+      // Delegate past one handler. Only the outer add should run.
+      [...start,...start,...start,...call,0x18,1,...catchT,0x41,3,0x6a,end,...catchT,0x41,2,0x6a,end],
+      [...start,0x12,0,...catchT,end], // tail call
+      [2,0x7f,0x1f,0x7f,1,0,0,0,...call,end,end], // try_table
+    ]) {
+      const {instance} = await W.instantiate(moduleBytes(body), {m:{c,t,u}});
+      const row = [];
+      for (value of values) {
+        try { row.push(instance.exports.f()); }
+        catch (e) { if (e !== value) throw e; row.push('same'); }
+      }
+      results.push(row);
+    }
+    results.push([[rethrow,0], [...start,...call,catchAll,rethrow,1,end],
+      [...start,...call,catchAll,0x41,1,...catchU,end],
+      [...start,0x1f,0x7f,0,...call,end,...catchT,end]].map(body => W.validate(moduleBytes(body))));
+    return results;
+  });
+  const unchanged = [7, 'same', 'same', 'same'];
+  assert.deepEqual(rows, [[7,45,17,17], unchanged, unchanged, unchanged, [7,44,'same','same'],
+    unchanged, [7,42,'same','same'], [false,false,false,false]]);
+};
 T.compiledScripts = async ({page, context}) => {
   const client = await context.newCDPSession(page);
   const other = await context.newCDPSession(page);
