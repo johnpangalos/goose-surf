@@ -307,6 +307,7 @@ const makeStorage = kind => {
   K.stores[kind] = m;
   const api = Object.create(Storage.prototype);
   hide(api, '_m', m);
+  if (embedder && !localPopup) hide(api, '_local', kind);
   return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' || k in t ? Reflect.get(t, k, t) : m.has(k) ? m.get(k) : undefined), set: (t, k, v) => { t.setItem(k, v); return true; }, has: (t, k) => k in t || m.has(k), deleteProperty: (t, k) => { t.removeItem(k); return true; }, ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined) });
 };
 class Storage {
@@ -393,7 +394,7 @@ K.beforeUnload = () => {
   if (unloading) return false;
   unloading = true;
   try {
-    fire(G, new BeforeUnloadEvent('beforeunload', { cancelable:true }));
+    if (hasWinListener('beforeunload')) fire(G, new BeforeUnloadEvent('beforeunload', { cancelable:true }));
     cancelRefresh();
     if (K.readyState !== 'complete') stopParsing();
     return true;
@@ -1046,7 +1047,9 @@ const parse = () => {
       }
       if (K.parsed) return;
       const generation = loadGeneration;
-      K.times.domContentLoadedEventStart = K.now(); $.lifecycle('DOMContentLoaded'); fireSimple(document, 'DOMContentLoaded', true); K.times.domContentLoadedEventEnd = K.now();
+      K.times.domContentLoadedEventStart = K.now(); $.lifecycle('DOMContentLoaded');
+      if (document[LIST]?.get('DOMContentLoaded')?.length || G[LIST]?.get('DOMContentLoaded')?.length) fireSimple(document, 'DOMContentLoaded', true);
+      K.times.domContentLoadedEventEnd = K.now();
       if (generation !== loadGeneration) return;
       K.parsed = true;
       K.startWorkerMessages();
@@ -1059,8 +1062,8 @@ K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
 // Scripts the page is sure to ask for are fetched side by side.
 const early = new Map(); // URL -> {result} or {then}
 const fetchAhead = html => {
-  if (K.scriptsDisabled) return;
-  if (policies.length || /<base\b|<meta[^>]*security-policy/i.test(html)) return;
+  if (K.scriptsDisabled || policies.length || html.length < 32 || !/<script\b[^>]*\ssrc\s*=/i.test(html)) return;
+  if (/<base\b|<meta[^>]*security-policy/i.test(html)) return;
   const urls = new Set();
   for (const m of html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b([^>]*)>|<(template|noscript|textarea|style|xmp)\b[^]*?<\/\2\s*>/gi)) {
     if (!m[1] || /\s(type|nomodule|async|integrity)\b/i.test(m[1])) continue;
@@ -1121,9 +1124,9 @@ const finishLoad = () => {
   initialScript = false;
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
-  K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
+  K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
   $.lifecycle('load');
-  fire(G, new Event('pageshow'));
+  if (hasWinListener('pageshow')) fire(G, new Event('pageshow'));
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
   if (K.loaded) armRefresh();
 };
@@ -1164,12 +1167,12 @@ K.start = (url, html, o) => {
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
   originTicks = $.clockTicks();
-  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   if (url.includes('#')) { let id = url.slice(url.indexOf('#') + 1); try { id = decodeURIComponent(id); } catch {} $.target(id || null); } else $.target(null);
   for (const [k, v] of o.cookies || []) cookies.set(k, v);
-  for (const kind of ['localStorage', 'sessionStorage']) {
+  if (!embedder || localPopup) for (const kind of ['localStorage', 'sessionStorage']) {
     const s = G[kind];
     const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
     if (restore) s._m.clear();

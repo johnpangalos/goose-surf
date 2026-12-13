@@ -127,8 +127,12 @@ recursive fn commit(es: Es&, msg: Val, keep: bool) {
     if b.k == VK_OBJ { for i in es.objs[b.r].el_len { add_binding(es, el_get(es, b.r, i)); } }
     es.world = r * 2;
     run_list(es, param(es, msg, "scripts"));
-    es.world = r * 2 + 1;
-    run_list(es, param(es, msg, "worldScripts"));
+    let ws = param(es, msg, "worldScripts");
+    if ws.k == VK_OBJ && es.objs[ws.r].el_len > 0 {
+        ensure_world(es, r);
+        es.world = r * 2 + 1;
+        run_list(es, ws);
+    }
     es.world = r * 2;
     if !keep { hook0(es, "boot"); }
 }
@@ -158,10 +162,11 @@ recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { ret
 // es_core's native records. These exclude allocator slack, hash indexes,
 // rendering buffers and the process hosting CDP.
 fn heap_slots(es: const Es&) -> i64 {
-    return es.seed_objs.len * 77 + es.seed_props.len * 36 + es.seed_vals.len * 16 +
-        es.seed_envs.len * 12 + es.seed_entries.len * 32 + es.seed_protos.len * 25 +
+    return es.seed_objs.len * 85 + es.seed_props.len * 13 + es.seed_vals.len * 8 +
+        es.seed_envs.len * 12 + es.seed_entries.len * 16 + es.seed_proto_map.count * 16 +
+        (es.seed_dirs.len + es.seed_chunks.len) * 4 +
         (es.seed_refs.len + es.seed_pins.len + es.script_literals.len + es.sel_names.len) * 8 +
-        es.objs.len * 77 + es.props.len * 17 + es.accessors.len * 8 +
+        es.objs.len * 85 + es.props.len * 17 + es.accessors.len * 8 +
         (es.els.len + es.env_vals.len + es.consts.len) * 8 + es.envs.len * 12 +
         es.maptabs.len * 12 + es.mapents.len * 29 + es.strs.len * 30 +
         es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len + es.script_refs.len) * 4;
@@ -170,7 +175,7 @@ fn heap_used(es: const Es&) -> i64 {
     var free: i64 = 0;
     var o = es.gc_free;
     while o >= 0 { free += 1; o = es.objs[o].a; }
-    return heap_slots(es) - free * 77 - es.gc_text_free.len * 30;
+    return heap_slots(es) - free * 85 - es.gc_text_free.len * 30;
 }
 fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     let used = heap_used(es);
@@ -366,6 +371,22 @@ fn main() {
         }
     }
     web_bytes.clear();
+    // Preserve clean namespace copies for lazy child isolated worlds before any page script runs.
+    let jp = own_prop(es, es.global, atom(es, "JSON"));
+    if jp >= 0 && pv_k(es.props[jp].v) == VK_OBJ {
+        es.clean_json = plain_obj(es);
+        copy_props(es, pv_r(es.props[jp].v), es.clean_json);
+    }
+    let mp = own_prop(es, es.global, atom(es, "Math"));
+    if mp >= 0 && pv_k(es.props[mp].v) == VK_OBJ {
+        es.clean_math = plain_obj(es);
+        copy_props(es, pv_r(es.props[mp].v), es.clean_math);
+    }
+    let rp = own_prop(es, es.global, atom(es, "Reflect"));
+    if rp >= 0 && pv_k(es.props[rp].v) == VK_OBJ {
+        es.clean_reflect = plain_obj(es);
+        copy_props(es, pv_r(es.props[rp].v), es.clean_reflect);
+    }
     es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.

@@ -520,6 +520,10 @@ async function measureLiveFrames({kind, context, pid}) {
     await page.setViewportSize({width:800,height:64});
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
     const heap = await heapSampler(context, page);
+    // Sample the browser separately from the Playwright client and fixture
+    // server. Threads that exit before the second snapshot are excluded.
+    const cpu = env.CPU_TIME === '1' ? new Map() : null;
+    if (cpu) treeSample(pid, cpu);
     for (let batch=0;batch<=batches;batch++) {
       const start = performance.now();
       const names = await page.evaluate(async batch => {
@@ -560,8 +564,9 @@ async function measureLiveFrames({kind, context, pid}) {
       }
       data.push(sample);
     }
+    const cpuMs = cpu ? treeSample(pid, cpu) : undefined;
     if (heap) await heap.close();
-    console.log(JSON.stringify({kind,workload:'live',unit:'KiB',data}));
+    console.log(JSON.stringify({kind,workload:'live',unit:'KiB',cpuMs,data}));
   } finally {
     server.close();
     await page.close();

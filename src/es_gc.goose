@@ -379,6 +379,27 @@ fn gc_realm(es: Es&, r: Realm) {
     gc_mark(es, es.realms[r.parent].global);
     for id in r.w_hooks { gc_mark(es, id); }
     for id in r.iter_protos { gc_mark(es, id); }
+    if r.seed_dir >= 0 {
+        for i in SEED_LINKS { gc_mark(es, r.seed_links[i]); }
+        let base: i64 = r.seed_dir;
+        for i in es.seed_obj_dir_len {
+            let ch: i64 = es.seed_dirs[base + i];
+            if ch < 0 { continue; }
+            for k in SEED_CHUNK {
+                let id: i64 = es.seed_chunks[ch + k];
+                if id >= 0 { gc_mark(es, id); }
+            }
+        }
+        let ebase = base + es.seed_obj_dir_len;
+        for i in es.seed_env_dir_len {
+            let ch: i64 = es.seed_dirs[ebase + i];
+            if ch < 0 { continue; }
+            for k in SEED_CHUNK {
+                let id: i64 = es.seed_chunks[ch + k];
+                if id >= 0 { gc_scope(es, id); }
+            }
+        }
+    }
 }
 // A global lexical binding or cached CDP function is reachable through
 // its realm. It cannot by itself keep a detached frame alive.
@@ -477,6 +498,7 @@ fn gc_roots(es: Es&) {
     }
     gc_realm_roots(es);
     gc_mark(es, es.global); gc_mark(es, es.basics);
+    gc_mark(es, es.clean_json); gc_mark(es, es.clean_math); gc_mark(es, es.clean_reflect);
     gc_val(es, es.exc);
     for i in es.consts.len { gc_pv(es, es.consts[i]); }
     // CDP invalidates remote objects when their execution context
@@ -704,6 +726,7 @@ fn gc_trace(es: Es&, request: Val) {
             es.css_decode_bytes.remove(r.doc);
             es.doc_realm.remove(r.doc);
         }
+        if r.seed_dir >= 0 { seed_map_free(es, i); }
         es.realms[i] = Realm { retired: true, slot: -1, gone: true };
         es.free_realms.push(i);
     }
@@ -741,6 +764,7 @@ fn gc_drain(es: Es&) {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
+        if o.seed_idx >= 0 { gc_mark(es, es.realms[o.seed_realm].global); }
         if o.cls == OC_FUNC {
             if es.w_fns.len > 0 {
                 let fnid = es.w_fn_of.get(id);
@@ -872,6 +896,21 @@ fn gc_scopes(es: Es&) {
             es.objs[i].b = es.gc_env[o.b];
         }
     }
+    for r_idx in es.realms.len {
+        let r = es.realms[r_idx];
+        if !r.marked || r.seed_dir < 0 { continue; }
+        let ebase: i64 = (r.seed_dir as i64) + es.seed_obj_dir_len;
+        for i in es.seed_env_dir_len {
+            let ch: i64 = es.seed_dirs[ebase + i];
+            if ch < 0 { continue; }
+            for k in SEED_CHUNK {
+                let id: i64 = es.seed_chunks[ch + k];
+                if id >= 0 && es.gc_env[id] != id {
+                    es.seed_chunks[ch + k] = es.gc_env[id] as i32;
+                }
+            }
+        }
+    }
     for i in es.fp {
         let f = es.frames[i];
         if f.env >= 0 { es.frames[i].env = es.gc_env[f.env]; }
@@ -956,7 +995,12 @@ fn gc_sweep(es: Es&) {
     while end > es.gc_floor && !es.gc_live[end - 1] { end -= 1; }
     for i in es.objs.len {
         if !es.gc_live[i] {
-            if es.objs[i].cls == OC_NODE { es.nodes[es.objs[i].a].wrap = -1; }
+            // Replaying the first frame's snapshot replaces its document
+            // wrapper. The discarded wrapper must not unbind the live one.
+            if es.objs[i].cls == OC_NODE {
+                let node = es.objs[i].a;
+                if es.nodes[node].wrap == i { es.nodes[node].wrap = -1; }
+            }
             if es.objs[i].cls == OC_PROMISE {
                 let rec = es.objs[i].a;
                 release_reactions(es, rec);
@@ -1273,7 +1317,7 @@ fn gc_declarations(es: Es&) {
 // Revisit a group of departed frames once the last one has left.
 // With another frame still on screen, bound the accumulated allowance.
 fn gc_frames_due(es: const Es&) -> bool {
-    if es.gc_retired < 65536 { return false; }
+    if es.gc_retired < 16384 { return false; }
     if es.gc_retired >= RETIRED_FRAME_LIMIT { return true; }
     for i in 1..es.realms.len {
         if es.realms[i].embedded && !es.realms[i].gone { return false; }
@@ -1303,7 +1347,7 @@ fn gc_scratch(es: Es&) {
     es.gc_nodes.clear();
 }
 fn gc_weight(es: const Es&) -> i64 {
-    return es.objs.len * 77 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
+    return es.objs.len * 85 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
         es.envs.len * 12 + es.mapents.len * 29 + es.strs.len * 30 +
         es.units.len * 2 + es.bytes.len + es.ipix.len;
 }

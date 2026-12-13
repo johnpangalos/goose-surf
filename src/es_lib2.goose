@@ -1901,6 +1901,7 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
         return;
     }
     if cls == OC_ARRAY {
+        if es.objs[o].seed_idx >= 0 { seed_materialize_all_props(es, o); }
         let n = es.objs[o].el_len;
         es.ibuf.append("[");
         if n == 0 && es.objs[o].count == 0 { es.ibuf.append("]"); return; }

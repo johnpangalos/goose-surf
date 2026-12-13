@@ -4456,6 +4456,89 @@ T.frameConstructors = async ({page}) => {
   assert.deepEqual(results, ['CompileError','LinkError','RuntimeError'].map(name =>
     [name,1,true,true,name,'bad',true,true,'wrong',true,true,'child']));
 };
+T.framePrototypeLifetime = async ({page,context}) => {
+  await page.goto(base + '/');
+  // Touch methods out of order before enumerating, then remove and
+  // reinsert one. Descriptor identity and key order survive collection.
+  assert.deepEqual(await page.evaluate(() => {
+    const make = () => document.body.appendChild(document.createElement('iframe'));
+    const f = make(), g = make();
+    const a = f.contentWindow, b = g.contentWindow;
+    const A = a.Document.prototype, B = b.Document.prototype;
+    const create = A.createElement;
+    const title = Object.getOwnPropertyDescriptor(A, 'title');
+    const before = Reflect.ownKeys(B);
+    A.fresh = 42;
+    const keys = Reflect.ownKeys(A).filter(k => typeof k === 'string');
+    const strings = before.filter(k => typeof k === 'string');
+    const order = JSON.stringify(keys) === JSON.stringify([...strings,'fresh']);
+    delete A.createElement;
+    const missing = !('createElement' in a.document);
+    Object.defineProperty(A, 'createElement', {value:create, configurable:true});
+    const last = Object.getOwnPropertyNames(A).at(-1);
+    const el = a.document.createElement('em');
+    a.document.body.append(el);
+    const seen = [];
+    el.addEventListener('ping', function(e) { seen.push(this === el && e.detail); });
+    const proto = a.HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    Object.freeze(proto);
+    const factory = a.document.createElement.bind(a.document);
+    window.testPrototypes = {f, g, a, b, el, seen, desc, create, title, factory};
+    return [order,missing,last,el instanceof a.HTMLElement,el instanceof b.HTMLElement,
+      A !== B, create !== B.createElement, title.get !== Object.getOwnPropertyDescriptor(B, 'title').get,
+      Object.isFrozen(proto), Object.isFrozen(b.HTMLInputElement.prototype), b.document.fresh === undefined];
+  }), [true,true,'createElement',true,false,true,true,true,true,false,true]);
+  const c = await context.newCDPSession(page);
+  try {
+    await c.send('HeapProfiler.collectGarbage');
+    assert.deepEqual(await page.evaluate(() => {
+      const {f, a, b, el, seen, desc, create, title, factory} = testPrototypes;
+      const field = factory('input');
+      desc.set.call(field,'collected');
+      title.set.call(a.document, 'first');
+      el.dispatchEvent(new a.CustomEvent('ping', {detail:23}));
+      const answer = [field instanceof a.HTMLInputElement, desc.get.call(field),
+        Object.getOwnPropertyDescriptor(a.HTMLInputElement.prototype,'value').get === desc.get,
+        title.get.call(a.document), b.document.title, a.document.createElement === create,
+        a.document.fresh, seen.slice()];
+      f.remove();
+      return answer;
+    }), [true,'collected',true,'first','',true,42,[23]]);
+    await c.send('HeapProfiler.collectGarbage');
+    assert.deepEqual(await page.evaluate(() => {
+      const {b, el, seen, factory} = testPrototypes;
+      const field = factory('input');
+      const sent = el.dispatchEvent(new CustomEvent('ping', {detail:31}));
+      const h = document.body.appendChild(document.createElement('iframe')).contentWindow;
+      return [field.ownerDocument === el.ownerDocument, sent, seen.slice(),
+        h.document.fresh === undefined, Object.isFrozen(h.HTMLInputElement.prototype),
+        h.Document.prototype !== b.Document.prototype];
+    }), [true,false,[23],true,false,true]);
+  } finally { await c.detach(); }
+};
+T.frameListenerLifetime = async ({page}) => {
+  await page.goto(base + '/');
+  assert.deepEqual(await page.evaluate(() => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const d = frame.contentDocument, before = d.createElement('p'), after = d.createElement('b');
+    const loose = d.createElement('span');
+    const inert = document.implementation.createHTMLDocument('').body;
+    const seen = [];
+    d.body.append(before, after);
+    for (const [i, node] of [before,after,loose,inert].entries()) {
+      node.addEventListener('ping', () => seen.push(i));
+    }
+    document.body.append(before);
+    frame.remove();
+    const ping = el => el.dispatchEvent(new Event('ping'));
+    const offline = [before,after,loose,inert].map(ping);
+    loose.addEventListener('ping', () => seen.push(4));
+    document.body.append(after, loose);
+    after.addEventListener('ping', () => seen.push(5));
+    return [offline, ping(after), ping(loose), seen];
+  }), [[true,false,false,true],true,true,[0,3,5,2]]);
+};
 T.frameIsolation = async ({page,context}) => {
   await page.goto(base + '/');
   const first = await page.evaluate(() => {

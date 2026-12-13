@@ -283,10 +283,12 @@ const inlineFunction = (node, type, src) => {
 const handlerOf = (t, type) => {
   const h = t[HAND];
   if (h && type in h) return h[type];
-  if (t === G) { const b = G.document && G.document.body; return b && BODY_EVENTS.has(type) ? inlineHandler(b, type) : null; }
+  if (t === G) { if (!BODY_EVENTS.has(type)) return null; const b = G.document && G.document.body; return b ? inlineHandler(b, type) : null; }
+  if (t === G.document) return null;
   if (BODY_EVENTS.has(type) && $.isNode(t) && t === (G.document && G.document.body)) return null;
   return inlineHandler(t, type);
 };
+const hasWinListener = type => !!(G[LIST]?.get(type)?.length || handlerOf(G, type));
 const LEGACY = { animationend: 'webkitAnimationEnd', animationiteration: 'webkitAnimationIteration', animationstart: 'webkitAnimationStart', transitionend: 'webkitTransitionEnd' };
 const callHandler = (t, ev, fn) => {
   const e = ev[EV];
@@ -302,6 +304,7 @@ const runListeners = (ev, t, capture, type, inShadow) => {
   let found = false;
   // an inline handler nothing has looked at yet comes before any listener
   const late = !capture && !(arr && arr.some(l => l.handler)) ? handlerOf(t, type) : null;
+  if ((!arr || !arr.length) && !late) return false;
   const list = arr ? arr.slice() : [];
   if (late) list.unshift({ handler: true, capture: false });
   for (const l of list) {
@@ -382,6 +385,18 @@ const pathParent = (t, e, origin) => {
 };
 // Dispatch with capture, target and bubble phases. Returns !defaultPrevented.
 const PRESSES = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
+const inShadowRoot = n => $.isNode(n) && isShadow($.root(n));
+const dispatchStep = (ev, e, path, i, phase, capture) => {
+  let j = i;
+  while (!path[j].target) j--;
+  e.target = path[j].target;
+  e.related = path[i].related;
+  if (e.stop) return;
+  const s = path[i];
+  e.current = s.at;
+  e.phase = phase;
+  if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
+};
 const dispatch = (target, ev, shown) => {
   const e = ev[EV];
   e.dispatching = true;
@@ -411,23 +426,11 @@ const dispatch = (target, ev, shown) => {
     let last = path.length - 1;
     while (last > 0 && !path[last].target) last--;
     if (last < 0) { e.dispatching = false; e.path = []; e.target = target; return !e.prevented; }
-    const inShadow = n => $.isNode(n) && isShadow($.root(n));
-    clear = K.shadows && (inShadow(path[last].target) || inShadow(path[last].related));
-    const at = (i, phase, capture) => {
-      let j = i;
-      while (!path[j].target) j--;
-      e.target = path[j].target;
-      e.related = path[i].related;
-      if (e.stop) return;
-      const s = path[i];
-      e.current = s.at;
-      e.phase = phase;
-      if (!runListeners(ev, s.at, capture, e.type, s.shadow) && e.trusted && LEGACY[e.type]) { const type = e.type; e.type = LEGACY[type]; runListeners(ev, s.at, capture, e.type, s.shadow); e.type = type; }
-    };
-    for (let i = path.length - 1; i >= 0; i--) at(i, path[i].target ? 2 : 1, true);
+    clear = K.shadows && (inShadowRoot(path[last].target) || inShadowRoot(path[last].related));
+    for (let i = path.length - 1; i >= 0; i--) dispatchStep(ev, e, path, i, path[i].target ? 2 : 1, true);
     for (let i = 0; i < path.length; i++) {
-      if (path[i].target) at(i, 2, false);
-      else if (e.bubbles) at(i, 3, false);
+      if (path[i].target) dispatchStep(ev, e, path, i, 2, false);
+      else if (e.bubbles) dispatchStep(ev, e, path, i, 3, false);
     }
     let j = path.length - 1;
     while (j > 0 && !path[j].target) j--;
@@ -457,6 +460,10 @@ const addListener = (t, type, l) => {
   if (!arr.some(x => x.handler) && handlerOf(t, type)) arr.push({ handler: true, capture: false });
   arr.push(l);
 };
+// Nodes consult their current document, including after adoption. An
+// inert HTML document is usable even though it also has no defaultView.
+const LEFT_DOC = $.symbol('document left');
+const inactiveTarget = t => K.realms && $.isNode(t) && docOf(t)[LEFT_DOC];
 class EventTarget {
   addEventListener(type, cb, opts) {
     need(2, arguments, "'addEventListener' on 'EventTarget'");
@@ -467,7 +474,7 @@ class EventTarget {
       capture = !!opts.capture; once = !!opts.once; if (opts.passive !== undefined) passive = !!opts.passive; signal = opts.signal;
       if (signal !== undefined && !(signal instanceof G.AbortSignal)) throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': member signal is not of type 'AbortSignal'.");
     } else capture = !!opts;
-    if (cb === null || cb === undefined || (signal && signal.aborted)) return;
+    if (cb === null || cb === undefined || (signal && signal.aborted) || inactiveTarget(t) || (K.left && t === G)) return;
     if (passive === null) passive = SCROLLS.has(key) && (t === G || (!!G.document && (t === G.document || t === G.document.body || t === G.document.documentElement)));
     const l = { cb, capture, once, passive, gone: false };
     addListener(t, key, l);
@@ -490,6 +497,7 @@ class EventTarget {
     if (e.dispatching || !e.ready) fail('InvalidStateError', "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.");
     e.trusted = false;
     const t = this || G;
+    if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
     if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t) && $.kind(t) === 1) return K.click(t, ev);
     return dispatch(t, ev);

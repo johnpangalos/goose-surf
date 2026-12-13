@@ -337,7 +337,7 @@ fn scan_items(es: Es&, o: i64) -> i64 {
         if items < 0 { return -1; }
         target = es.objs[o].a;
     } else if cls != OC_ARGUMENTS || es.objs[o].d != 1 { return -1; }
-    if es.objs[target].count > 0 && own_prop(es, target, A_LENGTH) >= 0 { return -1; }
+    if (es.objs[target].count > 0 || es.objs[target].seed_idx >= 0) && own_prop(es, target, A_LENGTH) >= 0 { return -1; }
     let proto: i64 = es.objs[target].proto;
     if proto < 0 || es.objs[proto].cls != OC_PLAIN { return -1; }
     let tier = if es.scan_proto == proto && es.scan_proto_ver == es.proto_ver {
@@ -393,6 +393,7 @@ fn scan_loop(es: Es&, env: i64, top: i64, operand: i64, body: i64, exit: i64, ke
         needle_u = es.consts[if w < CODE_WIDE { w } else { code_wide(es, operand + 1, w) }];
     } else { let nslot, _ = var_slot(es, env, operand); needle_u = es.env_vals[nslot]; }
     let needle = val_unpack(needle_u);
+    if needle.k == VK_SEED { return top; }
     var i = start_i;
     let limit = min(len, i + 4096);
     if needle.k == VK_OBJ && len <= es.objs[items].el_cap {
@@ -527,7 +528,7 @@ fn own(es: Es&, o: i64, key: i64) -> i64 {
 // A world's key in Es.global_lex.
 fn lex_key(world: i64, name: i64) -> i64 { return ((world >> 1) << 40) + name; }
 // The property holding global `name` for code of a world, or -1.
-fn world_prop(es: const Es&, w: i64, name: i64) -> i64 {
+fn world_prop(es: Es&, w: i64, name: i64) -> i64 {
     if (w & 1) == 0 { return -1; }
     return own_prop(es, es.realms[w >> 1].alone, name);
 }
@@ -644,6 +645,7 @@ recursive fn get_index(es: Es&, base: Val, n: f64) -> Val, bool {
 // Array elements with special descriptors use the ordinary property
 // list. A missing element can also resolve to an inherited setter.
 fn indexed_properties(es: Es&, o: i64) -> bool {
+    if es.objs[o].seed_idx >= 0 { seed_materialize_all_props(es, o); }
     var p = es.objs[o].first;
     while p >= 0 {
         let key = es.props[p].key;
@@ -666,12 +668,13 @@ fn direct_array_write(es: Es&, o: i64, i: i64) -> bool {
     let ob = es.objs[o];
     if pv_k(ob.pv) == VK_BOOL { return false; } // frozen
     if i >= ob.el_len && pv_r(ob.pv) != 0 { return false; } // non-writable length
-    if ob.extensible && ob.count == 0 && (ob.proto < 0 ||
+    if ob.extensible && ob.count == 0 && ob.seed_idx < 0 && (ob.proto < 0 ||
         (ob.proto == P_ARRAY && plain_array_prototypes(es))) { return true; }
     return i < ob.el_len && el_get(es, o, i).k != VK_HOLE;
 }
 // The highest non-configurable index blocks truncation past that point.
 fn truncate_indices(es: Es&, o: i64, n: i64) -> i64 {
+    if es.objs[o].seed_idx >= 0 { seed_materialize_all_props(es, o); }
     var limit = n;
     var p = es.objs[o].first;
     while p >= 0 {
@@ -696,7 +699,7 @@ recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
     if n < 0.0 || n != floor(n) || n > 4294967295.0 { return throw_range(es, "Invalid array length"); }
     let len = n as! i64;
     if len < es.objs[o].el_len {
-        let limit = if es.objs[o].count > 0 { truncate_indices(es, o, len) } else { len };
+        let limit = if es.objs[o].count > 0 || es.objs[o].seed_idx >= 0 { truncate_indices(es, o, len) } else { len };
         el_truncate(es, o, limit);
         if limit != len { es.set_failed = true; }
     }
@@ -958,6 +961,7 @@ recursive fn own_keys(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only
 // only need a prefix and one more key to report overflow.
 recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, enum_only: bool, limit: i64) {
     let cls = es.objs[obj].cls;
+    if es.objs[obj].seed_idx >= 0 { seed_materialize_all_props(es, obj); }
     if es.objs[obj].callable { materialize(es, obj); }
     if cls == OC_PROXY { proxy_own_keys(es, obj, strings, symbols, enum_only); return; }
     if strings {
@@ -1197,7 +1201,12 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
     // A user callback during the first frame's setup makes that result
     // unsuitable as a template for subsequent frames.
     if es.loading_prelude && !is_prelude(es, t) { es.seed_custom = true; }
-    let env = env_new(es, es.objs[f].b, tm.nslots);
+    var outer_env = es.objs[f].b;
+    if outer_env <= -2 {
+        outer_env = seed_env_for(es, fn_world(es.objs[f].pv) >> 1, -2 - outer_env);
+        es.objs[f].b = outer_env;
+    }
+    let env = env_new(es, outer_env, tm.nslots);
     let ev = es.envs[env].start;
     var thisv = es.stack[argbase - 1];
     if (tm.flags & TF_ARROW) == 0 {
@@ -1867,7 +1876,7 @@ var NATIVE_ITER_NEXT_OBJ: i64 = -1;
 var ARRAY_VALUES_FN: i64 = -1;
 fn array_iter_pristine(es: Es&, a: i64) -> bool {
     if es.objs[a].proto != P_ARRAY || !plain_array_prototypes(es) || indexed_properties(es, a) { return false; }
-    if es.objs[a].count > 0 && own_prop(es, a, key_sym(SYM_ITERATOR)) >= 0 { return false; }
+    if (es.objs[a].count > 0 || es.objs[a].seed_idx >= 0) && own_prop(es, a, key_sym(SYM_ITERATOR)) >= 0 { return false; }
     let p = own_prop(es, P_ARRAY, key_sym(SYM_ITERATOR));
     return p >= 0 && es.props[p].v == pv_tag(VK_OBJ, ARRAY_VALUES_FN as i32);
 }
@@ -2409,18 +2418,33 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 var e = env;
                 var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                push(es, val_unpack(es.env_vals[es.envs[e].start + code_operand(es, pc + 1)]));
+                let slot = es.envs[e].start + code_operand(es, pc + 1);
+                var u = es.env_vals[slot];
+                if pv_k(u) == VK_SEED {
+                    let obj = seed_obj_for(es, es.frames[fi].world >> 1, pv_r(u));
+                    u = pv_tag(VK_OBJ, obj as i32);
+                    es.env_vals[slot] = u;
+                }
+                push(es, val_unpack(u));
                 pc += 2;
             },
             OP_GET_VAR_CHK => {
                 var e = env;
                 var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                let u = es.env_vals[es.envs[e].start + code_operand(es, pc + 1)];
+                let slot = es.envs[e].start + code_operand(es, pc + 1);
+                var u = es.env_vals[slot];
                 if u == PV_TDZ {
                     if code_operand(es, pc + 2) == A_THIS_PSEUDO { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
                     else { ok = throw_ref(es, "Cannot access variable before initialization"); }
-                } else { push(es, val_unpack(u)); }
+                } else {
+                    if pv_k(u) == VK_SEED {
+                        let obj = seed_obj_for(es, es.frames[fi].world >> 1, pv_r(u));
+                        u = pv_tag(VK_OBJ, obj as i32);
+                        es.env_vals[slot] = u;
+                    }
+                    push(es, val_unpack(u));
+                }
                 pc += 3;
             },
             OP_SET_VAR => {
@@ -2588,14 +2612,14 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         if key == A_LENGTH {
                             v = v_int(ob.el_len);
                             hit = true;
-                        } else if ob.count == 0 && (key_is_sym(key) || str_index(es, key) < 0) {
+                        } else if ob.count == 0 && ob.seed_idx < 0 && (key_is_sym(key) || str_index(es, key) < 0) {
                             let pp = cached_proto_prop(es, pc, ob.proto, key);
                             if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { v = val_unpack(es.props[pp].v); hit = true; }
                         }
                     } else if (ob.cls == OC_NODE && ob.b <= 0) ||
-                              (ob.cls == OC_ARGUMENTS && ob.count == 0 && (key == A_LENGTH || key_is_sym(key) || str_index(es, key) < 0)) {
+                              (ob.cls == OC_ARGUMENTS && ob.count == 0 && ob.seed_idx < 0 && (key == A_LENGTH || key_is_sym(key) || str_index(es, key) < 0)) {
                         var op_own: i64 = -1;
-                        if ob.count > 0 { op_own = cached_field(es, pc, b.r, key); }
+                        if ob.count > 0 || ob.seed_idx >= 0 { op_own = cached_field(es, pc, b.r, key); }
                         if op_own >= 0 {
                             if (es.props[op_own].flags & PF_ACCESSOR) == 0 { v = val_unpack(es.props[op_own].v); hit = true; }
                         } else {
@@ -2654,7 +2678,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             es.props[p].v = val_pack(v);
                             done = true;
                         }
-                    } else if ob.cls == OC_NODE && ob.b <= 0 && ob.count == 0 {
+                    } else if ob.cls == OC_NODE && ob.b <= 0 && ob.count == 0 && ob.seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, ob.proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) != 0 {
                             let setter: i64 = es.accessors[prop_access(es.props[pp])].setter;
@@ -3054,7 +3078,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 pc += 1;
                 let b = es.stack[es.sp - 1];
                 if b.k != VK_OBJ { ok = throw_type(es, "Cannot use 'in' operator to search for a private field in a non-object"); }
-                else { es.stack[es.sp - 1] = v_bool(own(es, b.r, key) >= 0); }
+                else { let has = own(es, b.r, key) >= 0; es.stack[es.sp - 1] = v_bool(has); }
             },
             OP_NEG => {
                 let a = es.stack[es.sp - 1];

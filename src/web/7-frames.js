@@ -125,8 +125,10 @@ K.leave = () => {
     if (f.inner) f.inner.leave();
     if (f.place) $.realmGone(f.place, true);
   }
-  fire(G, new Event('pagehide'));
-  fire(G, new Event('unload'));
+  if (hasWinListener('pagehide')) fire(G, new Event('pagehide'));
+  if (hasWinListener('unload')) fire(G, new Event('unload'));
+  // Only the nodes still in the outgoing tree lose their listeners.
+  clearDocumentListeners(document);
   K.left = true;
   if (focusOwner.current === K) {
     K.leftFocused = true;

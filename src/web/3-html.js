@@ -214,6 +214,7 @@ class CaretPosition {
 }
 tag(CaretPosition, 'CaretPosition');
 class Document extends Node {
+  get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
   caretPositionFromPoint(x, y, options = {}) {
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");

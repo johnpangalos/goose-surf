@@ -254,7 +254,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let ad = web_str(es, a0);
             let at = node_of(es, a1);
             if at >= 0 && at != es.doc { es.shadow_sheets.insert(at, ad); } else { es.adopted = ad; }
-            dom_touch(es);
+            touch_shown(es);
             return v_undef(), true;
         },
         1496 => {
@@ -980,7 +980,10 @@ recursive fn run_template(es: Es&, request: Val, t: i64) -> Val, bool {
 // Which world a call naming an execution context means.
 recursive fn world_of(es: Es&, p: Val, name: const u8[:]) -> i64 {
     let ctx = es.realms[es.realm].ctx as f64;
-    if param_num(es, p, name, ctx) > ctx { return es.realm * 2 + 1; }
+    if param_num(es, p, name, ctx) > ctx {
+        ensure_world(es, es.realm);
+        return es.realm * 2 + 1;
+    }
     return es.realm * 2;
 }
 recursive fn group_of(es: Es&, p: Val) -> i64 {
@@ -1676,6 +1679,7 @@ recursive fn add_binding(es: Es&, binding: Val) {
     let k = intern(es, name);
     let f = make_native_anon(es, 1499, 1);
     es.objs[f].b = k;
+    if offset > 0 { ensure_world(es, es.realm); }
     let r = es.realms[es.realm];
     es.objs[f].c = r.ctx + offset;
     let target = if offset > 0 { r.alone } else { r.global };
@@ -1689,7 +1693,7 @@ recursive fn set_viewport(es: Es&, p: Val) {
     if h > 0.0 { es.vh = h; }
     if d > 0.0 { es.dpr = d; }
     es.mobile = param_true(es, p, "mobile");
-    dom_touch(es);
+    touch_shown(es);
 }
 recursive fn set_media(es: Es&, p: Val) {
     let m = param_str(es, p, "media");
@@ -1705,7 +1709,7 @@ recursive fn set_media(es: Es&, p: Val) {
             if str_eq_ascii(es, n, "prefers-reduced-motion") { es.reduced = str_eq_ascii(es, v, "reduce"); }
         }
     }
-    dom_touch(es);
+    touch_shown(es);
 }
 fn cdp_layout_metrics(es: Es&, id: i64) {
     layout_update(es);

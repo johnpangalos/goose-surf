@@ -821,6 +821,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
 // Make array-like elements frozen/sealed etc.
 fn freeze_obj(es: Es&, o: i64, freeze: bool) {
     proto_touch(es, o);
+    if es.objs[o].seed_idx >= 0 { seed_materialize_all_props(es, o); }
     if es.objs[o].callable { materialize(es, o); }
     es.objs[o].extensible = false;
     var p = es.objs[o].first;
@@ -834,6 +835,7 @@ fn freeze_obj(es: Es&, o: i64, freeze: bool) {
 }
 fn is_frozen(es: Es&, o: i64, check_write: bool) -> bool {
     if es.objs[o].extensible { return false; }
+    if es.objs[o].seed_idx >= 0 { seed_materialize_all_props(es, o); }
     if has_elements(es, o) && es.objs[o].el_len > 0 && check_write && pv_k(es.objs[o].pv) != VK_BOOL { return false; }
     var p = es.objs[o].first;
     while p >= 0 {
@@ -1588,7 +1590,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
     let o = this;
     let fast = o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].extensible &&
         pv_r(es.objs[o.r].pv) == 0 && es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) &&
-        (es.objs[o.r].count == 0 || !indexed_properties(es, o.r));
+        (es.objs[o.r].count == 0 && es.objs[o.r].seed_idx < 0 || !indexed_properties(es, o.r));
     match id {
         310 => {
             if fast && pv_k(es.objs[o.r].pv) != VK_BOOL {

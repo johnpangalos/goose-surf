@@ -2931,7 +2931,10 @@ fn style_update(es: Es&) {
         let extra_rows = if es.css_motion { 192 } else { 4000 };
         if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 &&
             es.styles.len < es.sd_styles * 3 + extra &&
-            es.cvals.len < es.sd_cvals * 2 + extra_rows * NX { style_partial(es); return; }
+            es.cvals.len < es.sd_cvals * 2 + extra_rows * NX {
+            style_partial(es);
+            return;
+        }
     }
     es.act.clear();
     es.rule_stale = true;
@@ -3050,6 +3053,7 @@ fn style_update(es: Es&) {
     es.cx_st = -1;
     es.cx_lh = -1;
     es.cx_zoom = 1.0;
+    es.realms[es.shown].styled_ver = max(es.render_all, es.realms[es.shown].render_ver);
 }
 // Styles that may depend on the sizes of containers.
 fn style_now(es: Es&) { if es.cq_used { layout_update(es); } style_update(es); if es.cq_used { layout_update(es); } }
@@ -3273,6 +3277,7 @@ fn style_partial(es: Es&) {
     es.cx_st = -1;
     es.cx_lh = -1;
     es.cx_zoom = 1.0;
+    es.realms[es.shown].styled_ver = max(es.render_all, es.realms[es.shown].render_ver);
 }
 recursive fn style_walk(es: Es&, n: i64, forced: bool) {
     var c = es.nodes[n].first;

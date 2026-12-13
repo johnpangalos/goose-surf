@@ -3,40 +3,8 @@ import es_vm;
 import es_typed;
 
 // ---------------------------------------------------------------------------
-// Hash tables for Map/Set
+// Hash tables for Map/Set (map_key_hash_pv, map_slot, map_new_tab, map_rehash live in es_core)
 
-fn map_key_hash_pv(es: Es&, u: u64) -> u64 {
-    if u < PV_TAG {
-        if u == PV_NAN { return 0x7FF8000000000001; }
-        if (u << 1) == 0 { return 0x51; }
-        // The low mantissa bits of most integers are zero. Fold in the
-        // exponent and high mantissa before masking to a bucket index.
-        return pmap_hash(u);
-    }
-    let k = ((u >> 32) & 0xFFFF) as! i64;
-    let r: i64 = pv_r(u);
-    if k == VK_STR { return str_hash(es, r) ^ 0x5BD1E9955BD1E995; }
-    return ((k as u64) << 48) ^ ((r as u64) * 0x9E3779B97F4A7C15) ^ 0xABCDEF;
-}
-fn map_slot(tab: i64, h: u64) -> u64 { return h ^ ((tab as u64) * 0xC2B2AE3D27D4EB4F); }
-
-fn map_new_tab(es: Es&) -> i64 {
-    let t = es.maptabs.len;
-    es.maptabs.push(MapTab {});
-    return t;
-}
-fn map_rehash(es: Es&, cap: i64) {
-    es.map_buckets.clear();
-    es.map_buckets.resize(cap, -1);
-    let mask = (cap - 1) as u64;
-    for i in es.mapents.len {
-        let ent = es.mapents[i];
-        if !ent.live { continue; }
-        let slot = (map_slot(ent.tab, map_key_hash_pv(es, ent.key)) & mask) as! i64;
-        es.mapents[i].chain = es.map_buckets[slot];
-        es.map_buckets[slot] = i as i32;
-    }
-}
 fn map_find(es: Es&, tab: i64, key: Val) -> i64 {
     if es.map_buckets.len == 0 { return -1; }
     let pk = val_pack(key);

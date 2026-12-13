@@ -140,6 +140,13 @@ fn template_content(es: Es&, n: i64) -> i64 {
 
 // Dirty the tree: anything cached about style or layout is stale.
 fn dom_touch(es: Es&) { es.dom_ver += 1; es.render_all = es.dom_ver; es.sd_full = true; }
+// Dirty only the currently shown document's tree without invalidating unrelated realms.
+fn touch_shown(es: Es&) {
+    es.dom_ver += 1;
+    es.realms[es.shown].render_ver = es.dom_ver;
+    es.render_tree = es.dom_ver;
+    es.sd_full = true;
+}
 // -- what styles a change to the document can change
 fn style_mark(es: Es&, n: i64) {
     if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }

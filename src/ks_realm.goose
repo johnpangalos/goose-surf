@@ -1,5 +1,5 @@
 // Record the live part of the unstarted document's Web API setup once.
-// Every replay creates new JS objects, environments and property records.
+// Each replay creates its own objects, environments and properties on demand.
 // No frame document or window is itself retained by the image.
 import es_gc;
 import es_lib3;
@@ -12,7 +12,6 @@ fn seed_link(es: Es&, obj: i64, name: const u8[:]) -> i64 {
 }
 // Only these references lead back to the embedding document. Resolve
 // them for each instance, including children of frames and popups.
-const SEED_LINKS: i64 = 4;
 fn seed_links(es: Es&, r: i64) -> bool {
     let h = es.realms[es.realms[r].parent].hooks;
     let stores = seed_link(es, h, "stores");
@@ -39,15 +38,23 @@ fn seed_id(es: Es&, id: i64) -> i64 {
     }
     return id;
 }
-fn seed_val(es: Es&, v: Val) -> Val {
-    if v.k == VK_OBJ { return v_obj(seed_id(es, v.r)); }
-    if v.k == VK_STR && es.strs[v.r].managed { return v_str(intern(es, v.r)); }
-    return v;
+fn seed_pack_pv(es: Es&, u: u64) -> u64 {
+    let k = pv_k(u);
+    if k == VK_OBJ { return pv_tag(VK_OBJ, seed_id(es, pv_r(u)) as i32); }
+    if k == VK_STR {
+        let s: i64 = pv_r(u);
+        if es.strs[s].managed { return pv_tag(VK_STR, intern(es, s) as i32); }
+    }
+    return u;
 }
 fn seed_reject(es: Es&) {
     es.seed_valid = false;
+    es.seed_doc_idx = -1;
+    es.seed_obj_dir_len = 0;
+    es.seed_env_dir_len = 0;
     es.seed_objs.clear(); es.seed_props.clear(); es.seed_vals.clear(); es.seed_envs.clear();
-    es.seed_index.clear(); es.seed_entries.clear(); es.seed_protos.clear(); es.seed_pins.clear(); es.seed_refs.clear();
+    es.seed_index.clear(); es.seed_proto_map.clear(); es.seed_entries.clear();
+    es.seed_pins.clear(); es.seed_refs.clear();
 }
 // This is a local graph walk. It neither moves nor releases any active
 // storage. Already existing objects are stops, including the parent.
@@ -77,6 +84,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         es.gc_index[id] = i;
     }
     es.seed_valid = true;
+    es.seed_doc_idx = -1;
     es.gc_index[g] = SEED_LINKS;
     var n = SEED_LINKS + 1;
     for id in base..es.objs.len {
@@ -93,7 +101,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         es.gc_env[i] = es.seed_envs.len;
         let start = e.start;
         e.start = es.seed_vals.len as i32;
-        for j in e.len { es.seed_vals.push(seed_val(es, val_unpack(es.env_vals[start + j]))); }
+        for j in e.len { es.seed_vals.push(seed_pack_pv(es, es.env_vals[start + j])); }
         es.seed_envs.push(e);
     }
     for j in (base - 1)..es.objs.len {
@@ -110,6 +118,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
             if o.a != 718 { seed_reject(es); return; }
         } else if o.cls == OC_NODE {
             if o.a != realm.doc { seed_reject(es); return; }
+            es.seed_doc_idx = es.seed_objs.len;
         } else if o.cls == OC_PROXY {
             o.a = seed_id(es, o.a); o.b = seed_id(es, o.b);
         } else if gc_is_collection(o.cls) {
@@ -119,19 +128,19 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
                 var k = es.maptabs[tab].first;
                 while k >= 0 {
                     let pair = es.mapents[k];
-                    if pair.live { es.seed_entries.push(SeedEntry { key: seed_val(es, val_unpack(pair.key)), v: seed_val(es, val_unpack(pair.v)) }); }
+                    if pair.live { es.seed_entries.push(SeedEntry { key: seed_pack_pv(es, pair.key), v: seed_pack_pv(es, pair.v) }); }
                     k = pair.next;
                 }
             }
             o.b = es.seed_entries.len;
         } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
-            o.pv = val_pack(seed_val(es, val_unpack(o.pv)));
+            o.pv = seed_pack_pv(es, o.pv);
             if o.a >= 0 || o.b >= 0 || o.c >= 0 || o.d >= 0 { seed_reject(es); return; }
         } else if o.cls != OC_REGEXP { seed_reject(es); return; }
         let start = o.el_start;
         o.el_start = es.seed_vals.len as u32;
         o.el_cap = o.el_len;
-        for i in o.el_len { es.seed_vals.push(seed_val(es, val_unpack(es.els[start + i]))); }
+        for i in o.el_len { es.seed_vals.push(seed_pack_pv(es, es.els[start + i])); }
         var p = o.first;
         o.first = es.seed_props.len as i32;
         if o.indexed {
@@ -141,10 +150,16 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         while p >= 0 {
             let item = es.props[p];
             if o.shape >= 0 { es.seed_index.insert(pkey(o.shape, item.key), (es.seed_props.len - o.first) as i32); }
-            let pair = es.accessors[prop_access(item)];
-            let sv = if (item.flags & PF_ACCESSOR) != 0 { v_undef() } else { seed_val(es, val_unpack(item.v)) };
-            es.seed_props.push(SeedProp { key: item.key, v: sv, flags: item.flags,
-                getter: seed_id(es, pair.getter) as i32, setter: seed_id(es, pair.setter) as i32 });
+            var sv: u64 = PV_UNDEF;
+            if (item.flags & PF_ACCESSOR) != 0 {
+                let pair = es.accessors[prop_access(item)];
+                let g_id = seed_id(es, pair.getter) as i32;
+                let s_id = seed_id(es, pair.setter) as i32;
+                sv = ((g_id as! u32) as u64) | (((s_id as! u32) as u64) << 32);
+            } else {
+                sv = seed_pack_pv(es, item.v);
+            }
+            es.seed_props.push(SeedProp { key: item.key, v: sv, flags: item.flags });
             p = item.next;
         }
         es.seed_objs.push(o);
@@ -152,95 +167,52 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
     for i in pins..es.gc_owned.len {
         let pin = es.gc_owned[i];
         if pin.realm != r || pin.cdp { seed_reject(es); return; }
-        es.seed_protos.push(RealmRoot { realm: 0, key: pin.key - (r << 40), obj: seed_id(es, pin.obj) });
+        let rel_key = pin.key - (r << 40);
+        let obj_ref = seed_id(es, pin.obj);
+        if es.seed_proto_map.contains(rel_key) { es.seed_proto_map.update(rel_key, obj_ref) { it = obj_ref; }; }
+        else { es.seed_proto_map.insert(rel_key, obj_ref); }
     }
-    if !es.seed_valid { seed_reject(es); }
+    if !es.seed_valid || es.seed_doc_idx < 0 || es.seed_objs.len == 0 {
+        seed_reject(es);
+        return;
+    }
+    es.seed_obj_dir_len = (es.seed_objs.len + SEED_CHUNK - 1) / SEED_CHUNK;
+    es.seed_env_dir_len = (es.seed_envs.len + SEED_CHUNK - 1) / SEED_CHUNK;
 }
-fn seed_resolve(es: const Es&, ref: i64) -> i64 {
-    if ref < -1 { return es.seed_refs[-2 - ref]; }
-    return ref;
-}
-fn seed_value(es: const Es&, v: Val) -> Val {
-    if v.k == VK_OBJ { return v_obj(seed_resolve(es, v.r)); }
-    return v;
-}
+// Create a fresh per-realm lazy shell from the immutable seed image.
+// Objects, properties, closure environments and DOM prototypes are
+// materialized on first use with strict per-realm object identity.
 fn seed_restore(es: Es&, r: i64) -> bool {
     if !seed_links(es, r) { return false; }
-    let realm = es.realms[r];
-    let before = gc_slots(es);
-    // Allocate all identities before resolving cyclic references. Keep
-    // the existing window identity if this is a navigation.
-    es.seed_refs.push(realm.global);
-    for i in 1..es.seed_objs.len { es.seed_refs.push(obj_new(es, -1, OC_PLAIN)); }
-    let base = es.envs.len;
-    for i in es.seed_envs.len {
-        var e = es.seed_envs[i];
-        if e.parent >= 0 { e.parent = (e.parent + base) as i32; }
-        let start = e.start;
-        e.start = es.env_vals.len as i32;
-        for j in e.len { es.env_vals.push(val_pack(seed_value(es, es.seed_vals[start + j]))); }
-        es.envs.push(e);
+    for i in SEED_LINKS { es.realms[r].seed_links[i] = es.seed_refs[i] as i32; }
+    seed_map_alloc(es, r);
+    let g = es.realms[r].global;
+    seed_obj_set(es, r, 0, g);
+    let so = es.seed_objs[0];
+    var o = so;
+    o.first = -1;
+    o.last = -1;
+    o.count = 0;
+    o.shape = -1;
+    o.indexed = false;
+    o.el_start = 0;
+    o.el_len = 0;
+    o.el_cap = 0;
+    o.pv = PV_UNDEF;
+    if so.count > 0 {
+        o.seed_idx = 0;
+        o.seed_realm = r as i32;
+    } else {
+        o.seed_idx = -1;
+        o.seed_realm = -1;
     }
-    for j in es.seed_objs.len {
-        let id = es.seed_refs[SEED_LINKS + j];
-        var o = es.seed_objs[j];
-        o.proto = seed_resolve(es, o.proto) as i32;
-        if o.cls == OC_FUNC {
-            if o.b >= 0 { o.b += base; }
-            o.c = seed_resolve(es, o.c); o.d = seed_resolve(es, o.d);
-            o.pv = fn_pv(r * 2, fn_mat(o.pv), fn_pending(o.pv));
-        } else if o.cls == OC_NATIVE {
-            o.pv = pv_tag(1, (r * 2) as i32);
-        } else if o.cls == OC_NODE {
-            o.a = realm.doc; es.nodes[realm.doc].wrap = id as i32;
-        } else if o.cls == OC_PROXY {
-            o.a = seed_resolve(es, o.a); o.b = seed_resolve(es, o.b);
-        } else if gc_is_collection(o.cls) {
-            let tab = map_new_tab(es);
-            for k in o.a..o.b {
-                let item = es.seed_entries[k];
-                map_put(es, tab, seed_value(es, item.key), seed_value(es, item.v));
-            }
-            o.a = tab; o.b = -1;
-        } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
-            o.pv = val_pack(seed_value(es, val_unpack(o.pv)));
-        }
-        let start = o.el_start;
-        o.el_start = es.els.len as u32;
-        for i in o.el_len { es.els.push(val_pack(seed_value(es, es.seed_vals[start + i]))); }
-        let first = o.first;
-        o.first = -1; o.last = -1;
-        if o.count > 0 {
-            o.first = es.props.len as i32;
-            o.last = o.first + o.count - 1;
-            for i in o.count {
-                let p = es.seed_props[first + i];
-                let pos = es.props.len as i32;
-                var v = val_pack(seed_value(es, p.v));
-                if (p.flags & PF_ACCESSOR) != 0 {
-                    let access = es.accessors.len as i32;
-                    es.accessors.push(Accessor { getter: seed_resolve(es, p.getter) as i32, setter: seed_resolve(es, p.setter) as i32 });
-                    v = pv_tag(VK_UNDEF, access);
-                }
-                es.props.push(Prop { key: p.key as i32, v: v, flags: p.flags as u8,
-                    next: if pos == o.last { -1 } else { pos + 1 } });
-            }
-        }
-        es.objs[id] = o;
-    }
-    for pin in es.seed_protos {
-        let key = pin.key + (r << 40);
-        let obj = seed_resolve(es, pin.obj);
-        es.gc_owned.push(RealmRoot { realm: r, key: key, obj: obj });
-        if es.protos.contains(key) { es.protos.update(key, obj) { it = obj; }; } else { es.protos.insert(key, obj); }
-        proto_cache_gen += 1;
-    }
-    es.realms[r].hooks = seed_resolve(es, es.seed_hooks);
-    for i in 7 { es.realms[r].iter_protos[i] = seed_resolve(es, es.seed_iter[i]); }
-    for i in 4 { es.realms[r].w_hooks[i] = seed_resolve(es, es.seed_w_hooks[i]); }
-    // These records were traced when the image was built. The new
-    // window still owns them all, so exclude the initial copy from
-    // allocation pressure. realm_end accounts for retired frames.
-    es.gc_next += gc_slots(es) - before;
+    es.objs[g] = o;
+    let gproto = seed_obj_for(es, r, so.proto);
+    es.objs[g].proto = gproto as i32;
+    let gpv = seed_pv_for(es, r, so.pv);
+    es.objs[g].pv = gpv;
+    let _doc = seed_obj_for(es, r, -2 - SEED_LINKS - es.seed_doc_idx);
+    let hooks = seed_obj_for(es, r, es.seed_hooks);
+    es.realms[r].hooks = hooks;
     return true;
 }

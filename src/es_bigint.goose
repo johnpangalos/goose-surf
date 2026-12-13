@@ -4,7 +4,6 @@
 // in es.bc (and remainders in es.bd).
 import es_core;
 
-const VK_BIG: i32 = 9;
 const MIX_ERROR = "Cannot mix BigInt and other types, use explicit conversions";
 
 fn v_big(a: i64) -> Val { return Val { k: VK_BIG, r: a as i32, n: 0.0 }; }

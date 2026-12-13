@@ -19,6 +19,8 @@ const VK_OBJ: i32 = 6;
 const VK_HOLE: i32 = 7;   // array hole / missing
 const VK_RETSIG: i32 = 50;  // generator return() completion unwinding as es.exc
 const VK_TDZ: i32 = 8;    // uninitialized lexical binding
+const VK_BIG: i32 = 9;
+const VK_SEED: i32 = 10;   // deferred seed object ref (only inside es.env_vals)
 
 // A 16-byte value holds a tag, a checked arena index and a full JS Number.
 // The VM keeps logical lengths and arithmetic on offsets in i64.
@@ -124,6 +126,8 @@ struct Obj {
     shape: i32 = -1, // shared index of a contiguous set of built-in properties
     el_len: u32 = 0,
     el_cap: u32 = 0,
+    seed_idx: i32 = -1,
+    seed_realm: i32 = -1,
     a: i64 = -1,
     b: i64 = -1,
     c: i64 = -1,
@@ -369,8 +373,9 @@ struct FrameLayer {
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
-struct SeedProp { key: i64, v: Val, flags: i32, getter: i32, setter: i32 }
-struct SeedEntry { key: Val, v: Val }
+// SeedProp packs data values in v; for PF_ACCESSOR, v packs (getter as u32) | ((setter as u32) << 32).
+struct SeedProp { key: i32, v: u64, flags: u8 }
+struct SeedEntry { key: u64, v: u64 }
 struct Realm {
     embedded: bool = false,
     trace_nodes: i32 = 0,
@@ -388,11 +393,15 @@ struct Realm {
     w_hooks: i64[4] = [-1; 4], // JS factories for Wasm traps, functions, exceptions and result lists
     alone: i64 = -1,       // globals of the isolated world, in front of the page's own
     hooks: i64 = -1,       // prelude hook object
+    seed_dir: i32 = -1,    // base offset in es.seed_dirs for lazy realm materialization, or -1
+    seed_slots: i32 = 0,   // slots lazily materialized for this realm
+    seed_links: i32[4] = [-1; 4], // parent hooks, blobs, localStorage, sessionStorage
     ctx: i64 = 1,          // id of its execution context
     slot: i64 = 0,
     parent: i64 = 0,       // the realm of the frame's element
     gone: bool = false,    // another document took its place
     render_ver: i64 = 0,   // last change to this document's connected tree
+    styled_ver: i64 = -1,  // last render_ver/render_all styled for this document
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
@@ -658,15 +667,20 @@ root struct Es {
     // The first same-origin frame can supply an immutable image of the
     // browser's built-in JS. Empty in workers and pages without frames.
     seed_custom: bool = false,
-    seed_tried: bool = false, seed_valid: bool = false, seed_hooks: i64 = -1,
+    seed_tried: bool = false, seed_valid: bool = false, seed_hooks: i64 = -1, seed_doc_idx: i64 = -1,
     builtin_iter: i64[7] = [-1; 7],
     seed_iter: i64[7] = [-1; 7],
     seed_w_hooks: i64[4] = [-1; 4],
     seed_index: dictionary<u64, i32> = dictionary<u64, i32> {},
+    seed_proto_map: dictionary<i64, i64> = dictionary<i64, i64> {},
     seed_objs: Obj[>..] = [], seed_props: SeedProp[>..] = [],
-    seed_vals: Val[>..] = [], seed_envs: Env[>..] = [],
-    seed_entries: SeedEntry[>..] = [], seed_protos: RealmRoot[>..] = [],
+    seed_vals: u64[>..] = [], seed_envs: Env[>..] = [],
+    seed_entries: SeedEntry[>..] = [],
     seed_refs: i64[>..] = [], seed_pins: i64[>..] = [],
+    seed_obj_dir_len: i64 = 0, seed_env_dir_len: i64 = 0,
+    seed_dirs: i32[>..] = [], seed_chunks: i32[>..] = [],
+    free_seed_dir: i32 = -1, free_seed_chunk: i32 = -1,
+    clean_json: i64 = -1, clean_math: i64 = -1, clean_reflect: i64 = -1,
     gc_templates: TemplateSite[>..] = [], gc_work: i64[>..] = [],
     gc_live: bool[>..] = [], gc_index: i64[>..] = [],
     props: Prop[>..] = [],
@@ -2217,9 +2231,17 @@ fn realm_now(es: const Es&) -> i64 {
 // These seven native prototypes are allocated consecutively in es_init.
 // The main realm uses the originals. Child realms have their own helpers,
 // brand accessors and constructors over copies of the native methods.
-fn iter_proto(es: const Es&, r: i64, base: i64) -> i64 {
+fn iter_proto(es: Es&, r: i64, base: i64) -> i64 {
     if r <= 0 { return base; }
-    return es.realms[r].iter_protos[base - P_ITERATOR];
+    let idx = base - P_ITERATOR;
+    let cur = es.realms[r].iter_protos[idx];
+    if cur >= 0 { return cur; }
+    if es.realms[r].seed_dir >= 0 {
+        let o = seed_obj_for(es, r, es.seed_iter[idx]);
+        es.realms[r].iter_protos[idx] = o;
+        return o;
+    }
+    return cur;
 }
 fn realm_this(es: const Es&, world: i64) -> i64 {
     if (world & 1) != 0 { return es.realms[world >> 1].alone; }
@@ -2356,12 +2378,380 @@ fn pmap_freeze(es: Es&) {
     es.pmap_slots.clear();
     es.pmap_count = 0;
 }
+// ---------------------------------------------------------------------------
+// Shared Map/Set hash helpers and lazy per-realm seed materialization
+
+fn map_key_hash_pv(es: Es&, u: u64) -> u64 {
+    if u < PV_TAG {
+        if u == PV_NAN { return 0x7FF8000000000001; }
+        if (u << 1) == 0 { return 0x51; }
+        // The low mantissa bits of most integers are zero. Fold in the
+        // exponent and high mantissa before masking to a bucket index.
+        return pmap_hash(u);
+    }
+    let k = ((u >> 32) & 0xFFFF) as! i64;
+    let r: i64 = pv_r(u);
+    if k == VK_STR { return str_hash(es, r) ^ 0x5BD1E9955BD1E995; }
+    return ((k as u64) << 48) ^ ((r as u64) * 0x9E3779B97F4A7C15) ^ 0xABCDEF;
+}
+fn map_slot(tab: i64, h: u64) -> u64 { return h ^ ((tab as u64) * 0xC2B2AE3D27D4EB4F); }
+fn map_new_tab(es: Es&) -> i64 {
+    let t = es.maptabs.len;
+    es.maptabs.push(MapTab {});
+    return t;
+}
+fn map_rehash(es: Es&, cap: i64) {
+    es.map_buckets.clear();
+    es.map_buckets.resize(cap, -1);
+    let mask = (cap - 1) as u64;
+    for i in es.mapents.len {
+        let ent = es.mapents[i];
+        if !ent.live { continue; }
+        let slot = (map_slot(ent.tab, map_key_hash_pv(es, ent.key)) & mask) as! i64;
+        es.mapents[i].chain = es.map_buckets[slot];
+        es.map_buckets[slot] = i as i32;
+    }
+}
+fn seed_map_put_pv(es: Es&, tab: i64, pk_in: u64, pv: u64) {
+    var pk = pk_in;
+    if pk < PV_TAG && (pk << 1) == 0 { pk = 0; }
+    if es.map_buckets.len == 0 { es.map_buckets.resize(64, -1); }
+    else if es.map_live >= es.map_buckets.len { map_rehash(es, es.map_buckets.len * 2); }
+    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
+    let id = es.mapents.len;
+    let chain = es.map_buckets[slot];
+    es.map_buckets[slot] = id as i32;
+    es.map_live += 1;
+    es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
+    let last = es.maptabs[tab].last;
+    if last >= 0 { es.mapents[last].next = id as i32; }
+    if es.maptabs[tab].first < 0 { es.maptabs[tab].first = id as i32; }
+    es.maptabs[tab].last = id as i32;
+    es.maptabs[tab].size += 1;
+}
+
+const SEED_LINKS: i64 = 4;
+const SEED_CHUNK: i64 = 64;
+
+fn seed_map_alloc(es: Es&, r: i64) {
+    let stride = es.seed_obj_dir_len + es.seed_env_dir_len;
+    var base: i64 = 0;
+    if es.free_seed_dir >= 0 {
+        base = es.free_seed_dir;
+        es.free_seed_dir = es.seed_dirs[base];
+        for i in stride { es.seed_dirs[base + i] = -1; }
+    } else {
+        base = es.seed_dirs.len;
+        for _ in stride { es.seed_dirs.push(-1); }
+    }
+    es.realms[r].seed_dir = base as i32;
+}
+fn seed_map_free(es: Es&, r: i64) {
+    let base: i64 = es.realms[r].seed_dir;
+    if base < 0 { return; }
+    let stride = es.seed_obj_dir_len + es.seed_env_dir_len;
+    for i in stride {
+        let ch: i64 = es.seed_dirs[base + i];
+        if ch >= 0 {
+            es.seed_chunks[ch] = es.free_seed_chunk;
+            es.free_seed_chunk = ch as i32;
+            es.seed_dirs[base + i] = -1;
+        }
+    }
+    es.seed_dirs[base] = es.free_seed_dir;
+    es.free_seed_dir = base as i32;
+    es.realms[r].seed_dir = -1;
+}
+fn seed_chunk_alloc(es: Es&) -> i64 {
+    if es.free_seed_chunk >= 0 {
+        let ch: i64 = es.free_seed_chunk;
+        es.free_seed_chunk = es.seed_chunks[ch];
+        for i in SEED_CHUNK { es.seed_chunks[ch + i] = -1; }
+        return ch;
+    }
+    let ch = es.seed_chunks.len;
+    for _ in SEED_CHUNK { es.seed_chunks.push(-1); }
+    return ch;
+}
+fn seed_obj_get(es: const Es&, r: i64, j: i64) -> i64 {
+    let dir: i64 = es.realms[r].seed_dir;
+    let ch: i64 = es.seed_dirs[dir + (j >> 6)];
+    if ch < 0 { return -1; }
+    return es.seed_chunks[ch + (j & 63)];
+}
+fn seed_obj_set(es: Es&, r: i64, j: i64, id: i64) {
+    let slot: i64 = (es.realms[r].seed_dir as i64) + (j >> 6);
+    var ch: i64 = es.seed_dirs[slot];
+    if ch < 0 {
+        ch = seed_chunk_alloc(es);
+        es.seed_dirs[slot] = ch as i32;
+    }
+    es.seed_chunks[ch + (j & 63)] = id as i32;
+}
+fn seed_env_get(es: const Es&, r: i64, e: i64) -> i64 {
+    let dir: i64 = (es.realms[r].seed_dir as i64) + es.seed_obj_dir_len;
+    let ch: i64 = es.seed_dirs[dir + (e >> 6)];
+    if ch < 0 { return -1; }
+    return es.seed_chunks[ch + (e & 63)];
+}
+fn seed_env_set(es: Es&, r: i64, e: i64, id: i64) {
+    let slot: i64 = (es.realms[r].seed_dir as i64) + es.seed_obj_dir_len + (e >> 6);
+    var ch: i64 = es.seed_dirs[slot];
+    if ch < 0 {
+        ch = seed_chunk_alloc(es);
+        es.seed_dirs[slot] = ch as i32;
+    }
+    es.seed_chunks[ch + (e & 63)] = id as i32;
+}
+recursive fn seed_pv_for(es: Es&, r: i64, u: u64) -> u64 {
+    if pv_k(u) == VK_OBJ {
+        let ref: i64 = pv_r(u);
+        if ref < -1 { return pv_tag(VK_OBJ, seed_obj_for(es, r, ref) as i32); }
+    }
+    return u;
+}
+recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
+    if ref >= -1 { return ref; }
+    let local = -2 - ref;
+    if local < SEED_LINKS { return es.realms[r].seed_links[local]; }
+    let j = local - SEED_LINKS;
+    let existing = seed_obj_get(es, r, j);
+    if existing >= 0 { return existing; }
+    let id = obj_new(es, -1, OC_PLAIN);
+    seed_obj_set(es, r, j, id);
+    let so = es.seed_objs[j];
+    var o = so;
+    o.first = -1;
+    o.last = -1;
+    o.count = 0;
+    o.shape = -1;
+    o.indexed = false;
+    o.el_start = 0;
+    o.el_len = 0;
+    o.el_cap = 0;
+    if so.count > 0 {
+        o.seed_idx = j as i32;
+        o.seed_realm = r as i32;
+    } else {
+        o.seed_idx = -1;
+        o.seed_realm = -1;
+    }
+    if o.cls == OC_FUNC {
+        o.b = if so.b >= 0 { -2 - so.b } else { -1 };
+        o.c = -1;
+        o.d = -1;
+        o.pv = fn_pv(r * 2, fn_mat(so.pv), fn_pending(so.pv));
+    } else if o.cls == OC_NATIVE {
+        o.pv = pv_tag(1, (r * 2) as i32);
+    } else if o.cls == OC_NODE {
+        o.a = es.realms[r].doc;
+        es.nodes[es.realms[r].doc].wrap = id as i32;
+    } else if o.cls == OC_PROXY || o.cls == OC_MAP || o.cls == OC_SET || o.cls == OC_WEAKMAP || o.cls == OC_WEAKSET {
+        o.a = -1;
+        o.b = -1;
+    } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
+        o.pv = PV_UNDEF;
+    }
+    es.objs[id] = o;
+    es.realms[r].seed_slots += 1;
+
+    let proto = seed_obj_for(es, r, so.proto);
+    es.objs[id].proto = proto as i32;
+    if so.cls == OC_FUNC {
+        let c = seed_obj_for(es, r, so.c);
+        let d = seed_obj_for(es, r, so.d);
+        es.objs[id].c = c;
+        es.objs[id].d = d;
+    } else if so.cls == OC_PROXY {
+        let a = seed_obj_for(es, r, so.a);
+        let b = seed_obj_for(es, r, so.b);
+        es.objs[id].a = a;
+        es.objs[id].b = b;
+    } else if so.cls == OC_MAP || so.cls == OC_SET || so.cls == OC_WEAKMAP || so.cls == OC_WEAKSET {
+        let tab = map_new_tab(es);
+        es.objs[id].a = tab;
+        for k in so.a..so.b {
+            let item = es.seed_entries[k];
+            let mk = seed_pv_for(es, r, item.key);
+            let mv = seed_pv_for(es, r, item.v);
+            seed_map_put_pv(es, tab, mk, mv);
+        }
+        es.realms[r].seed_slots += (so.b - so.a + 1) as i32;
+    } else if so.cls == OC_PLAIN || so.cls == OC_ARRAY {
+        let pv = seed_pv_for(es, r, so.pv);
+        es.objs[id].pv = pv;
+    }
+    if so.el_len > 0 {
+        let n: i64 = so.el_len;
+        let dst = es.els.len;
+        for _ in n { es.els.push(PV_UNDEF); }
+        es.objs[id].el_start = dst as u32;
+        es.objs[id].el_len = so.el_len;
+        es.objs[id].el_cap = so.el_len;
+        let src: i64 = so.el_start;
+        for i in n {
+            let v = seed_pv_for(es, r, es.seed_vals[src + i]);
+            es.els[dst + i] = v;
+        }
+        es.realms[r].seed_slots += n as i32;
+    }
+    return id;
+}
+recursive fn seed_env_for(es: Es&, r: i64, e_idx: i64) -> i64 {
+    if e_idx < 0 { return -1; }
+    let existing = seed_env_get(es, r, e_idx);
+    if existing >= 0 { return existing; }
+    let se = es.seed_envs[e_idx];
+    // Materialize parent first so parents precede children in es.envs (required by gc_scopes).
+    var parent: i64 = -1;
+    if se.parent >= 0 { parent = seed_env_for(es, r, se.parent); }
+    let id = es.envs.len;
+    let start = es.env_vals.len;
+    let src: i64 = se.start;
+    let n: i64 = se.len;
+    for j in n {
+        let u = es.seed_vals[src + j];
+        if pv_k(u) == VK_OBJ && pv_r(u) < -1 {
+            es.env_vals.push(pv_tag(VK_SEED, pv_r(u)));
+        } else {
+            es.env_vals.push(u);
+        }
+    }
+    es.envs.push(Env { parent: parent as i32, start: start as i32, len: se.len });
+    seed_env_set(es, r, e_idx, id);
+    es.realms[r].seed_slots += (1 + n) as i32;
+    return id;
+}
+fn seed_find_prop(es: const Es&, sidx: i64, key: i64) -> i64 {
+    let so = es.seed_objs[sidx];
+    if so.shape >= 0 {
+        let at = es.seed_index.get(pkey(so.shape, key));
+        if at { return (so.first as i64) + (at as i64); }
+        return -1;
+    }
+    let first: i64 = so.first;
+    let n: i64 = so.count;
+    for i in n {
+        if es.seed_props[first + i].key == key { return first + i; }
+    }
+    return -1;
+}
+fn seed_materialize_one_prop(es: Es&, obj: i64, key: i64) -> i64 {
+    let sidx: i64 = es.objs[obj].seed_idx;
+    let sp_idx = seed_find_prop(es, sidx, key);
+    if sp_idx < 0 { return -1; }
+    let r: i64 = es.objs[obj].seed_realm;
+    let sp = es.seed_props[sp_idx];
+    if (sp.flags & PF_ACCESSOR) != 0 {
+        let gref = ((sp.v as! u32) as! i32) as i64;
+        let sref = (((sp.v >> 32) as! u32) as! i32) as i64;
+        let g = seed_obj_for(es, r, gref);
+        let s = seed_obj_for(es, r, sref);
+        let id = add_prop(es, obj, key, v_undef(), (sp.flags as i64) | PF_ACCESSOR);
+        set_access(es, id, g, s);
+        es.realms[r].seed_slots += 2;
+        return id;
+    }
+    let pv = seed_pv_for(es, r, sp.v);
+    let id = add_prop(es, obj, key, val_unpack(pv), sp.flags as i64);
+    es.realms[r].seed_slots += 1;
+    return id;
+}
+fn seed_materialize_all_props(es: Es&, obj: i64) {
+    let sidx: i64 = es.objs[obj].seed_idx;
+    if sidx < 0 { return; }
+    let r: i64 = es.objs[obj].seed_realm;
+    es.objs[obj].seed_idx = -1;
+    es.objs[obj].seed_realm = -1;
+    proto_touch(es, obj);
+
+    let so = es.seed_objs[sidx];
+    let sfirst: i64 = so.first;
+    let scount: i64 = so.count;
+    var reuse: i32[>..] = [];
+    var extras: i32[>..] = [];
+    var p: i64 = es.objs[obj].first;
+    if p >= 0 {
+        reuse.resize(scount, -1);
+        let was_idx = es.objs[obj].indexed;
+        while p >= 0 {
+            let pr = es.props[p];
+            if was_idx { pmap_remove(es, pkey(obj, pr.key)); }
+            let sp_idx = seed_find_prop(es, sidx, pr.key);
+            if sp_idx >= 0 { reuse[sp_idx - sfirst] = p as i32; }
+            else { extras.push(p as i32); }
+            p = pr.next;
+        }
+    }
+    es.objs[obj].first = -1;
+    es.objs[obj].last = -1;
+    es.objs[obj].count = 0;
+    es.objs[obj].shape = -1;
+    es.objs[obj].indexed = false;
+
+    var out_props: Prop[>..] = [];
+    var added: i64 = 0;
+    for i in scount {
+        let existing: i64 = if reuse.len > 0 { reuse[i] } else { -1 };
+        if existing >= 0 {
+            let pr = es.props[existing];
+            out_props.push(Prop { key: pr.key, v: pr.v, flags: pr.flags, next: -1 });
+            es.props[existing].flags = PF_DELETED as u8;
+            es.props[existing].next = -1;
+        } else {
+            let sp = es.seed_props[sfirst + i];
+            var v: u64 = PV_UNDEF;
+            if (sp.flags & PF_ACCESSOR) != 0 {
+                let gref = ((sp.v as! u32) as! i32) as i64;
+                let sref = (((sp.v >> 32) as! u32) as! i32) as i64;
+                let g = seed_obj_for(es, r, gref);
+                let s = seed_obj_for(es, r, sref);
+                let acc = es.accessors.len as i32;
+                es.accessors.push(Accessor { getter: g as i32, setter: s as i32 });
+                v = pv_tag(VK_UNDEF, acc);
+                added += 2;
+            } else {
+                v = seed_pv_for(es, r, sp.v);
+                added += 1;
+            }
+            out_props.push(Prop { key: sp.key, v: v, flags: sp.flags, next: -1 });
+        }
+    }
+    for ep in extras {
+        let pr = es.props[ep];
+        out_props.push(Prop { key: pr.key, v: pr.v, flags: pr.flags, next: -1 });
+        es.props[ep].flags = PF_DELETED as u8;
+        es.props[ep].next = -1;
+    }
+    es.realms[r].seed_slots += added as i32;
+
+    let n = out_props.len;
+    if n > 0 {
+        let first = es.props.len as i32;
+        let last = (es.props.len + n - 1) as i32;
+        for i in n {
+            var pr = out_props[i];
+            pr.next = if i + 1 == n { -1 } else { first + (i as i32) + 1 };
+            es.props.push(pr);
+        }
+        es.objs[obj].first = first;
+        es.objs[obj].last = last;
+        es.objs[obj].count = n as i32;
+        if extras.len == 0 && so.shape >= 0 {
+            es.objs[obj].shape = so.shape;
+        } else if n > SMALL_PROPS {
+            pmap_detach(es, obj);
+        }
+    }
+}
+
 // Small objects already have an ordered list. Avoid allocating a second
 // index for each short-lived descriptor, result or function. Once promoted,
 // keep the index even after deletions so repeated edits never rebuild it.
 // shape == -2 marks a pre-fork indexed object backed by read-only base_pmap.
 const SMALL_PROPS: i64 = 6;
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
+    var hit: i64 = -1;
     if !es.objs[obj].indexed {
         let sh = es.objs[obj].shape;
         if sh == -2 { return pmap_get_base(es, pkey(obj, key)); }
@@ -2377,9 +2767,12 @@ fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
             if es.props[p].key == key { return p; }
             p = es.props[p].next;
         }
-        return -1;
+    } else {
+        hit = pmap_get(es, pkey(obj, key));
+        if hit >= 0 { return hit; }
     }
-    return pmap_get(es, pkey(obj, key));
+    if es.objs[obj].seed_idx >= 0 { return seed_materialize_one_prop(es, obj, key); }
+    return -1;
 }
 // Only for ordinary objects. Props append in order, and removal leaves
 // a tombstone. An unbroken range therefore belongs entirely to this object.
@@ -2389,7 +2782,14 @@ fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
     let ic = es.field_ic[at];
     let first = es.objs[o].first;
     let last = es.objs[o].last;
-    if first < 0 { return -1; }
+    if first < 0 {
+        if es.objs[o].seed_idx >= 0 {
+            let p = own_prop(es, o, key);
+            if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - es.objs[o].first) as i32 }; }
+            return p;
+        }
+        return -1;
+    }
     var p: i64 = ic.prop;
     if ic.object != o {
         if ic.offset < 0 || last - first + 1 != es.objs[o].count { p = -1; }
@@ -2397,7 +2797,7 @@ fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
     }
     if p >= first && p <= last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
     p = own_prop(es, o, key);
-    if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - first) as i32 }; }
+    if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - es.objs[o].first) as i32 }; }
     return p;
 }
 fn mark_proto(es: Es&, o: i64) {
@@ -2463,7 +2863,14 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     }
     return id;
 }
-fn remove_prop(es: Es&, obj: i64, p: i64) {
+fn remove_prop(es: Es&, obj: i64, p_in: i64) {
+    var p = p_in;
+    if es.objs[obj].seed_idx >= 0 {
+        let key: i64 = es.props[p].key;
+        seed_materialize_all_props(es, obj);
+        p = own_prop(es, obj, key);
+        if p < 0 { return; }
+    }
     proto_touch(es, obj);
     let was_base = es.objs[obj].shape == -2;
     if !was_base { es.objs[obj].shape = -1; }

@@ -58,10 +58,21 @@ fn w_trap_text(k: i64) -> const u8[:] {
     }
     return "";
 }
+fn realm_w_hook(es: Es&, idx: i64) -> i64 {
+    let r = realm_now(es);
+    let cur = es.realms[r].w_hooks[idx];
+    if cur >= 0 { return cur; }
+    if r > 0 && es.realms[r].seed_dir >= 0 {
+        let o = seed_obj_for(es, r, es.seed_w_hooks[idx]);
+        es.realms[r].w_hooks[idx] = o;
+        return o;
+    }
+    return cur;
+}
 // The trap as es.exc.
 recursive fn w_trap(es: Es&, k: i64) {
     if k == WT_STACK { throw_range(es, "Maximum call stack size exceeded"); return; }
-    let f = v_obj(es.realms[realm_now(es)].w_hooks[0]);
+    let f = v_obj(realm_w_hook(es, 0));
     let m = v_str(str_new(es, w_trap_text(k)));
     let e, ok = call1(es, f, v_undef(), m);
     if ok { es.exc = e; }
@@ -217,7 +228,7 @@ recursive fn w_fn_js(es: Es&, f: i64) -> Val, bool {
     if es.w_fns[f].js >= 0 { return v_obj(es.w_fns[f].js), true; }
     let np = es.w_types[es.w_fns[f].ty].np;
     let idx = es.w_fns[f].idx;
-    let v, ok = call3(es, v_obj(es.realms[realm_now(es)].w_hooks[1]), v_undef(), v_int(f), v_int(idx), v_int(np));
+    let v, ok = call3(es, v_obj(realm_w_hook(es, 1)), v_undef(), v_int(f), v_int(idx), v_int(np));
     if !ok { return v, false; }
     es.w_fns[f].js = v.r;
     es.w_fn_of.insert(v.r, f);
@@ -307,7 +318,7 @@ fn w_exn_of_js(es: Es&, v: Val) -> i64 {
 // What scripts see of an exception.
 recursive fn w_exn_js(es: Es&, x: i64) -> Val, bool {
     if es.w_exns[x].has { return es.w_exns[x].js, true; }
-    let v, ok = call1(es, v_obj(es.realms[realm_now(es)].w_hooks[2]), v_undef(), v_int(x));
+    let v, ok = call1(es, v_obj(realm_w_hook(es, 2)), v_undef(), v_int(x));
     if !ok { return v, false; }
     es.w_exns[x].js = v;
     es.w_exns[x].has = true;
@@ -360,7 +371,7 @@ recursive fn w_host(es: Es&, fid: i64) -> bool {
         return true;
     }
     // several results come as an iterable
-    let l, ok3 = call2(es, v_obj(es.realms[realm_now(es)].w_hooks[3]), v_undef(), r, v_int(t.nr));
+    let l, ok3 = call2(es, v_obj(realm_w_hook(es, 3)), v_undef(), r, v_int(t.nr));
     if !ok3 { return false; }
     push(es, l);
     slot = at;
