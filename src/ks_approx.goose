@@ -16,10 +16,10 @@ fn rough_break(l: RoughLine&) {
 }
 
 fn rough_children(es: Es&, n: i64) -> i64, bool {
-    let root = es.nodes[n].shadow;
+    let root = nd_shadow(es, n);
     if root >= 0 { return es.nodes[root].first, false; }
     if is_el(es, n, A_SLOT) {
-        let host = es.nodes[node_root(es, n)].host;
+        let host = nd_host(es, node_root(es, n));
         if host >= 0 {
             var c = es.nodes[host].first;
             while c >= 0 {
@@ -62,6 +62,9 @@ fn rough_layout(es: Es&) {
     es.flow_checked = false;
     es.flow_reuse = false;
     es.boxes.clear();
+    es.b_edges.clear();
+    es.b_lay.clear();
+    es.b_ext.clear();
     es.frags.clear();
     es.clips.clear();
     es.tforms.clear();

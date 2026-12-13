@@ -169,7 +169,7 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     if es.w_mods.len != 0 || es.w_insts.len != 0 || es.handles.len != 0 || es.realms.len != 1 || es.slots.len != 1 { return prelude_error("wasm/realms"); }
     if es.rooms.len != 0 || es.gc_candidates.len != 0 || es.gc_text_free.len != 0 { return prelude_error("gc_text"); }
     let nd = es.nodes[0];
-    if nd.first != -1 || nd.last != -1 || nd.attr != -1 || nd.parent != -1 || nd.data != -1 || nd.value != -1 || nd.state != 0 { return prelude_error("doc node"); }
+    if nd.first != -1 || nd.last != -1 || nd.attr != -1 || nd.parent != -1 || nd.data != -1 || nd.ext != -1 || nd.state != 0 { return prelude_error("doc node"); }
     var n_atoms: i64 = 0;
     for i in es.strs.len {
         if es.strs[i].managed { return prelude_error("managed str"); }
@@ -940,7 +940,7 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.dom_document = dom_doc;
         es.realms[0].hooks = hooks;
         es.realms[0].alone = alone;
-        es.nodes[0].wrap = doc_wrap;
+        es.nodes[0].wrap = doc_wrap as i32;
         if origin_prop >= 0 && origin_prop < es.props.len {
             es.props[origin_prop].v = val_pack_num(floor((time_ns() as f64) / 1000000.0));
         }

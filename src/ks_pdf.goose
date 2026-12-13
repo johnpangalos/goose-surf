@@ -78,11 +78,11 @@ fn pdf_string(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, s: i64, x: f64, 
 }
 fn pdf_decor(es: Es&, o: u8[>..]&, g: const PdfPage&, b: i64, x: f64, y: f64, w: f64, h: f64, bg: bool) {
     let q = es.boxes[b];
-    if bg && b != es.root_box { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, q.alpha); }
-    pdf_rect(es, o, g, x, y, x + w, y + q.bt, s_color(es, q.st, X_BORDER_TOP_COLOR), q.alpha);
-    pdf_rect(es, o, g, x, y + h - q.bb, x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), q.alpha);
-    pdf_rect(es, o, g, x, y, x + q.bl, y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), q.alpha);
-    pdf_rect(es, o, g, x + w - q.br, y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), q.alpha);
+    if bg && b != es.root_box { let c = s_color(es, q.st, X_BACKGROUND_COLOR); pdf_rect(es, o, g, x, y, x + w, y + h, c, lb_alpha(es, q)); }
+    pdf_rect(es, o, g, x, y, x + w, y + lb_bt(es, q), s_color(es, q.st, X_BORDER_TOP_COLOR), lb_alpha(es, q));
+    pdf_rect(es, o, g, x, y + h - lb_bb(es, q), x + w, y + h, s_color(es, q.st, X_BORDER_BOTTOM_COLOR), lb_alpha(es, q));
+    pdf_rect(es, o, g, x, y, x + lb_bl(es, q), y + h, s_color(es, q.st, X_BORDER_LEFT_COLOR), lb_alpha(es, q));
+    pdf_rect(es, o, g, x + w - lb_br(es, q), y, x + w, y + h, s_color(es, q.st, X_BORDER_RIGHT_COLOR), lb_alpha(es, q));
 }
 fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
     if d.k >= 3 { return; }
@@ -91,39 +91,39 @@ fn pdf_item(es: Es&, o: u8[>..]&, g: const PdfPage&, d: DItem, bg: bool) {
         let q = es.boxes[f.box];
         if is_hidden(es, q.st) { return; }
         if f.k == 2 { pdf_decor(es, o, g, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h, bg); return; }
-        pdf_text(es, o, g, q.st, f.s, f.n, q.ax + f.x, q.ay + f.base, s_color_own(es, q.st), q.alpha);
+        pdf_text(es, o, g, q.st, f.s, f.n, q.ax + f.x, q.ay + f.base, s_color_own(es, q.st), lb_alpha(es, q));
         // underlines of links
-        if (sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) % 2 == 1 { let y = q.ay + f.base + s_fs(es, q.st) * 0.11; pdf_rect(es, o, g, q.ax + f.x, y, q.ax + f.x + f.w, y + 1.0, s_color_own(es, q.st), q.alpha); }
+        if (sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) % 2 == 1 { let y = q.ay + f.base + s_fs(es, q.st) * 0.11; pdf_rect(es, o, g, q.ax + f.x, y, q.ax + f.x + f.w, y + 1.0, s_color_own(es, q.st), lb_alpha(es, q)); }
         return;
     }
     let q = es.boxes[d.box];
     if q.kind == BX_REPL && q.ctl == CT_MARK && !is_hidden(es, q.st) {
         let u0 = es.units.len;
         es.units.push(0x2022 as u16);
-        pdf_string(es, o, g, q.st, str_from_tail(es, u0), q.ax, q.ay + q.h, s_color_own(es, q.st), q.alpha);
+        pdf_string(es, o, g, q.st, str_from_tail(es, u0), q.ax, q.ay + q.h, s_color_own(es, q.st), lb_alpha(es, q));
         return;
     }
     if q.anon || is_hidden(es, q.st) { return; }
     pdf_decor(es, o, g, d.box, q.ax, q.ay, q.w, q.h, bg);
     if q.kind == BX_REPL && q.node >= 0 {
-        let x = q.ax + q.bl + q.pl;
+        let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
         var s: i64 = -1;
         if q.ctl == CT_TEXT && !input_type_is(es, q.node, "password") { s = control_value(es, q.node); }
         else if q.ctl == CT_BUTTON { s = button_label(es, q.node); }
         else if q.ctl == CT_SELECT { let op = select_shown(es, q.node); if op >= 0 { s = option_text(es, op); } }
-        if s >= 0 { pdf_string(es, o, g, q.st, s, x, q.ay + q.b0, s_color_own(es, q.st), q.alpha); }
+        if s >= 0 { pdf_string(es, o, g, q.st, s, x, q.ay + lb_b0(es, q), s_color_own(es, q.st), lb_alpha(es, q)); }
     }
-    if q.marker >= 0 {
-        var base = q.b0;
+    if lb_marker(es, q) >= 0 {
+        var base = lb_b0(es, q);
         let fs = s_fs(es, q.st);
         let face = style_face(es, q.st);
-        if base < 0.0 { base = q.bt + q.pt + face_asc(es, face, fs); }
-        var s = q.marker;
-        if q.mkind > 0 { let u0 = es.units.len; es.units.push(0x2022 as u16); s = str_from_tail(es, u0); }
+        if base < 0.0 { base = lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs); }
+        var s = lb_marker(es, q);
+        if lb_mkind(es, q) > 0 { let u0 = es.units.len; es.units.push(0x2022 as u16); s = str_from_tail(es, u0); }
         let w = text_advance(es, q.st, s);
         var off = 0.0;
-        if q.mkind > 0 { off = fs * 0.45; }
-        pdf_string(es, o, g, q.st, s, q.ax - w - off, q.ay + base, s_color_own(es, q.st), q.alpha);
+        if lb_mkind(es, q) > 0 { off = fs * 0.45; }
+        pdf_string(es, o, g, q.st, s, q.ax - w - off, q.ay + base, s_color_own(es, q.st), lb_alpha(es, q));
     }
 }
 fn pdf_obj(o: u8[>..]&, at: i64[>..]&) { at.push(o.len); push_int(o, at.len); o.append(" 0 obj\n"); }

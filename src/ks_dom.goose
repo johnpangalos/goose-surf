@@ -72,12 +72,12 @@ fn dom_init(es: Es&) {
 // with its document, keeping stale IDs distinct when DOM slots are reused.
 fn backend_id(es: Es&, n: i64) -> i64 {
     if n < 0 { return 0; }
-    let prev = es.nodes[n].backend as i64;
+    let prev = nd_backend(es, n);
     if prev > 0 { return prev; }
     let id = es.next_backend;
     if id > 0xFFFFFFFF { return 0; }
     es.next_backend += 1;
-    es.nodes[n].backend = id as! u32;
+    nd_set_backend(es, n, id);
     es.backend_nodes.insert(id, BackendNode { node: n as i32, realm: realm_now(es) as i32 });
     return id;
 }
@@ -106,26 +106,36 @@ fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
         let n = es.free_node;
         es.free_node = es.nodes[n].next;
         if n < es.damage_samples.len { es.damage_samples[n] = PaintSample {}; }
-        es.nodes[n] = DNode { kind: kind, name: name, creation_trace: trace, trace_epoch: epoch };
+        es.nodes[n] = DNode { kind: kind as u8, name: name as i32 };
+        if trace >= 0 || epoch != 0 {
+            let ex = nd_ext_at(es, n);
+            es.node_ext[ex].creation_trace = trace;
+            es.node_ext[ex].trace_epoch = epoch;
+        }
         return n;
     }
     let id = es.nodes.len;
-    es.nodes.push(DNode { kind: kind, name: name, creation_trace: trace, trace_epoch: epoch });
+    es.nodes.push(DNode { kind: kind as u8, name: name as i32 });
+    if trace >= 0 || epoch != 0 {
+        let ex = nd_ext_at(es, id);
+        es.node_ext[ex].creation_trace = trace;
+        es.node_ext[ex].trace_epoch = epoch;
+    }
     return id;
 }
 fn text_new(es: Es&, data: i64) -> i64 {
     let id = node_new(es, NK_TEXT, A_TEXT);
-    es.nodes[id].data = data;
+    es.nodes[id].data = data as i32;
     return id;
 }
 
 // Children live in a template's content fragment when parsing or cloning.
 fn template_content(es: Es&, n: i64) -> i64 {
-    if es.nodes[n].content < 0 {
+    if nd_content(es, n) < 0 {
         let f = node_new(es, NK_FRAGMENT, A_DOC_FRAG);
-        es.nodes[n].content = f;
+        nd_set_content(es, n, f);
     }
-    return es.nodes[n].content;
+    return nd_content(es, n);
 }
 
 // Dirty the tree: anything cached about style or layout is stale.
@@ -141,7 +151,7 @@ fn style_mark(es: Es&, n: i64) {
 recursive fn styles_doc(es: Es&, n: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT { return false; }
     let k = es.nodes[n].name;
-    if k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || es.nodes[n].shadow >= 0 { return true; }
+    if k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || nd_shadow(es, n) >= 0 { return true; }
     if es.nodes[n].ns == 0 && (k == A_META || k == A_BASE) { return true; }
     var c = es.nodes[n].first;
     while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
@@ -154,7 +164,7 @@ fn touch_node(es: Es&, n: i64) -> bool {
     if es.sd_full && es.realms.len == 1 { es.render_all = es.dom_ver; return false; }
     let root = node_root(es, n);
     var doc = root;
-    while es.nodes[doc].host >= 0 { doc = node_root(es, es.nodes[doc].host); }
+    while nd_host(es, doc) >= 0 { doc = node_root(es, nd_host(es, doc)); }
     let realm = es.doc_realm.get(doc);
     if realm {
         es.realms[realm].render_ver = es.dom_ver;
@@ -214,7 +224,7 @@ fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
-    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
     style_mark(es, n);
     if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
@@ -246,7 +256,7 @@ fn touch_empty(es: Es&, parent: i64) {
 fn touch_direction(es: Es&, parent: i64) {
     var n = parent;
     while n >= 0 && es.nodes[n].kind == NK_ELEMENT {
-        if es.nodes[n].shadow >= 0 { es.sd_full = true; return; }
+        if nd_shadow(es, n) >= 0 { es.sd_full = true; return; }
         if dir_apart(es, n) {
             let d = attr_get(es, n, atom(es, "dir"));
             if is_el(es, n, atom(es, "bdi")) || (d >= 0 && str_is_fold(es, d, "auto")) {
@@ -269,7 +279,7 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
         if !seen && es.has_struct { var s = es.nodes[parent].first; while s >= 0 && !seen { seen = has_sees(es, s); s = es.nodes[s].next; } }
         if seen { es.sd_full = true; return; }
     }
-    if es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].shadow >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
+    if es.nodes[parent].kind != NK_ELEMENT || nd_shadow(es, parent) >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
     if !gone { style_mark(es, n); }
     if es.nodes[n].kind != NK_ELEMENT {
         if is_text(es.nodes[n].kind) && es.strs[es.nodes[n].data].len > 0 { touch_empty(es, parent); }
@@ -305,7 +315,7 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
 // The data of text node n changed.
 fn change_text(es: Es&, n: i64, data: i64) {
     let old = es.nodes[n].data;
-    es.nodes[n].data = data;
+    es.nodes[n].data = data as i32;
     let p = es.nodes[n].parent;
     if !touch_node(es, n) || p < 0 { return; }
     if es.sx_auto_dir { touch_direction(es, p); }
@@ -323,7 +333,7 @@ fn change_text(es: Es&, n: i64, data: i64) {
 fn node_detach(es: Es&, n: i64) {
     let d = es.nodes[n];
     if d.parent < 0 { return; }
-    if es.hp_observe || (es.hp_slots && es.nodes[d.parent].shadow >= 0) {
+    if es.hp_observe || (es.hp_slots && nd_shadow(es, d.parent) >= 0) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }
     touch_tree(es, d.parent, n, true);
@@ -337,14 +347,14 @@ fn node_detach(es: Es&, n: i64) {
 fn node_insert(es: Es&, parent: i64, n: i64, before: i64) {
     var prev: i64 = -1;
     if before >= 0 { prev = es.nodes[before].prev; } else { prev = es.nodes[parent].last; }
-    if es.hp_observe || (es.hp_slots && es.nodes[parent].shadow >= 0) {
+    if es.hp_observe || (es.hp_slots && nd_shadow(es, parent) >= 0) {
         es.hp_changes.push(ParseChange { parent: parent, node: n, prev: prev, next: before, added: true });
     }
-    es.nodes[n].parent = parent;
-    es.nodes[n].prev = prev;
-    es.nodes[n].next = before;
-    if prev >= 0 { es.nodes[prev].next = n; } else { es.nodes[parent].first = n; }
-    if before >= 0 { es.nodes[before].prev = n; } else { es.nodes[parent].last = n; }
+    es.nodes[n].parent = parent as i32;
+    es.nodes[n].prev = prev as i32;
+    es.nodes[n].next = before as i32;
+    if prev >= 0 { es.nodes[prev].next = n as i32; } else { es.nodes[parent].first = n as i32; }
+    if before >= 0 { es.nodes[before].prev = n as i32; } else { es.nodes[parent].last = n as i32; }
     touch_tree(es, parent, n, false);
 }
 fn node_append(es: Es&, parent: i64, n: i64) { node_insert(es, parent, n, -1); }
@@ -365,8 +375,8 @@ fn node_connected(es: const Es&, n: i64) -> bool {
     var r = n;
     loop {
         while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
-        if es.nodes[r].host < 0 { break; }
-        r = es.nodes[r].host;
+        if nd_host(es, r) < 0 { break; }
+        r = nd_host(es, r);
     }
     return es.nodes[r].kind == NK_DOCUMENT;
 }
@@ -449,7 +459,7 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
         touch_attr(es, n, name, -1, val);
         if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
         if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
-        es.nodes[n].attr = attr_new(es, DAttr { name: name, val: val });
+        es.nodes[n].attr = attr_new(es, DAttr { name: name as i32, val: val as i32 }) as i32;
         return;
     }
     let was = attr_get(es, n, name);
@@ -457,14 +467,14 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
-    var a = a0;
+    var a: i64 = a0;
     while a >= 0 {
-        if es.attrs[a].name == name { es.attrs[a].val = val; es.attrs[a].resolved = -1; return; }
+        if es.attrs[a].name == name { es.attrs[a].val = val as i32; es.attrs[a].resolved = -1; return; }
         last = a;
         a = es.attrs[a].next;
     }
-    let id = attr_new(es, DAttr { name: name, val: val });
-    if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
+    let id = attr_new(es, DAttr { name: name as i32, val: val as i32 });
+    if last >= 0 { es.attrs[last].next = id as i32; } else { es.nodes[n].attr = id as i32; }
 }
 // Attributes by namespace and local name.
 fn attr_is(es: const Es&, a: i64, ns: i64, local: i64) -> bool {
@@ -479,16 +489,16 @@ fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
-    var a = es.nodes[n].attr;
+    var a: i64 = es.nodes[n].attr;
     while a >= 0 {
-        if attr_is(es, a, ns, local) { es.attrs[a].val = val; es.attrs[a].resolved = -1; return; }
+        if attr_is(es, a, ns, local) { es.attrs[a].val = val as i32; es.attrs[a].resolved = -1; return; }
         last = a;
         a = es.attrs[a].next;
     }
     var lo: i64 = -1;
     if local != name { lo = local; }
-    let id = attr_new(es, DAttr { name: name, val: val, ns: ns, local: lo });
-    if last >= 0 { es.attrs[last].next = id; } else { es.nodes[n].attr = id; }
+    let id = attr_new(es, DAttr { name: name as i32, val: val as i32, ns: ns as i32, local: lo as i32 });
+    if last >= 0 { es.attrs[last].next = id as i32; } else { es.nodes[n].attr = id as i32; }
 }
 fn attr_drop(es: Es&, n: i64, ns: i64, local: i64) {
     var last: i64 = -1;
@@ -568,9 +578,9 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
     let id = node_new(es, src.kind, src.name);
     es.nodes[id].ns = src.ns;
     es.nodes[id].data = src.data;
-    es.nodes[id].value = src.value;
+    nd_set_value(es, id, nd_value(es, n));
     es.nodes[id].state = src.state & 255;
-    var a = src.attr;
+    var a: i64 = src.attr;
     while a >= 0 {
         attr_set(es, id, es.attrs[a].name, es.attrs[a].val);
         if es.attrs[a].ns != 0 || es.attrs[a].local >= 0 {
@@ -581,15 +591,16 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
         a = es.attrs[a].next;
     }
     if deep {
-        var c = src.first;
+        var c: i64 = src.first;
         while c >= 0 {
             let k = node_clone(es, c, true);
             node_append(es, id, k);
             c = es.nodes[c].next;
         }
-        if src.content >= 0 {
-            let copy = node_clone(es, src.content, true);
-            es.nodes[id].content = copy;
+        let scont = nd_content(es, n);
+        if scont >= 0 {
+            let copy = node_clone(es, scont, true);
+            nd_set_content(es, id, copy);
         }
     }
     return id;
@@ -649,7 +660,8 @@ recursive fn serialize_node(es: Es&, n: i64) {
 }
 recursive fn serialize_children(es: Es&, n: i64) {
     var from = n;
-    if es.nodes[n].content >= 0 { from = es.nodes[n].content; }
+    let nc = nd_content(es, n);
+    if nc >= 0 { from = nc; }
     var c = es.nodes[from].first;
     while c >= 0 { serialize_node(es, c); c = es.nodes[c].next; }
 }

@@ -408,8 +408,8 @@ recursive fn sel_parse_list(es: Es&, sp: SelP&, nested: bool, relative: bool, fo
     }
     let off = es.sel.len;
     let n = es.ktmp.len - lmark;
-    es.sel.push(n);
-    for i in n { es.sel.push(es.ktmp[lmark + i]); }
+    es.sel.push(n as i32);
+    for i in n { es.sel.push(es.ktmp[lmark + i] as i32); }
     es.ktmp.resize(lmark);
     return off;
 }
@@ -453,8 +453,8 @@ fn sp_langs(es: Es&, sp: SelP&) -> i64 {
         sp.pos += 1;
     }
     let off = es.sel.len;
-    es.sel.push(ids.len);
-    for i in ids.len { es.sel.push(ids[i]); }
+    es.sel.push(ids.len as i32);
+    for i in ids.len { es.sel.push(ids[i] as i32); }
     return off;
 }
 recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool) -> i64 {
@@ -587,7 +587,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if es.ktmp.len == smark { sp_simple(es, SK_UNIV, 0, 0, 0, 0); }
                     let k = es.ktmp.len - smark;
                     let soff = es.sel.len;
-                    for i in k { es.sel.push(es.ktmp[smark + i]); }
+                    for i in k { es.sel.push(es.ktmp[smark + i] as i32); }
                     es.ktmp.resize(smark);
                     es.ktmp.push(comb); es.ktmp.push(soff); es.ktmp.push(k / 5);
                     comb = 's';
@@ -727,7 +727,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         es.sx_key = key0;
         es.sx_key_rank = rank0;
         let soff = es.sel.len;
-        for i in ns * 5 { es.sel.push(es.ktmp[smark + i]); }
+        for i in ns * 5 { es.sel.push(es.ktmp[smark + i] as i32); }
         es.ktmp.resize(smark);
         es.ktmp.push(comb); es.ktmp.push(soff); es.ktmp.push(ns);
         // combinator
@@ -744,14 +744,14 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
     }
     let n = (es.ktmp.len - cmark) / 3;
     let off = es.sel.len;
-    es.sel.push(spec);
-    es.sel.push(pe);
-    es.sel.push(n);
+    es.sel.push(spec as i32);
+    es.sel.push(pe as i32);
+    es.sel.push(n as i32);
     var i = n - 1;
     while i >= 0 {
-        es.sel.push(es.ktmp[cmark + i * 3]);
-        es.sel.push(es.ktmp[cmark + i * 3 + 1]);
-        es.sel.push(es.ktmp[cmark + i * 3 + 2]);
+        es.sel.push(es.ktmp[cmark + i * 3] as i32);
+        es.sel.push(es.ktmp[cmark + i * 3 + 1] as i32);
+        es.sel.push(es.ktmp[cmark + i * 3 + 2] as i32);
         i -= 1;
     }
     es.ktmp.resize(cmark);
@@ -823,9 +823,9 @@ fn node_classes_v(es: Es&, n: i64, v: i64) -> i64, i64 {
     if active && nc_gen[slot] == cls_cache_gen && nc_v[slot] == v {
         let c0 = nc_c0[slot];
         let cn = nc_cn[slot];
-        es.nodes[n].csrc = v;
-        es.nodes[n].c0 = c0;
-        es.nodes[n].cn = cn;
+        es.nodes[n].csrc = v as i32;
+        es.nodes[n].c0 = c0 as i32;
+        es.nodes[n].cn = cn as i32;
         return c0, cn;
     }
     let c0 = es.cls_pool.len;
@@ -842,9 +842,9 @@ fn node_classes_v(es: Es&, n: i64, v: i64) -> i64, i64 {
         if !twice { es.cls_pool.push(a); }
     }
     let cn = es.cls_pool.len - c0;
-    es.nodes[n].csrc = v;
-    es.nodes[n].c0 = c0;
-    es.nodes[n].cn = cn;
+    es.nodes[n].csrc = v as i32;
+    es.nodes[n].c0 = c0 as i32;
+    es.nodes[n].cn = cn as i32;
     if active {
         nc_gen[slot] = cls_cache_gen;
         nc_v[slot] = v;
@@ -1141,7 +1141,8 @@ fn is_text_control(es: const Es&, n: i64) -> bool {
 }
 // Current value of a control as a string id.
 fn control_value(es: Es&, n: i64) -> i64 {
-    if es.nodes[n].value >= 0 { return es.nodes[n].value; }
+    let nv = nd_value(es, n);
+    if nv >= 0 { return nv; }
     if is_el(es, n, A_TEXTAREA) { return text_content(es, n); }
     let v = attr_get(es, n, A_VALUE_ATTR);
     if v < 0 { return A_EMPTY; }
@@ -1254,7 +1255,7 @@ fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
             if a >= 0 && es.attrs[a].ns == 5 { v = es.attrs[a].val; }
             if v < 0 { v = attr_get(es, c, a_lang); }
         }
-        if es.nodes[c].parent < 0 { c = es.nodes[c].host; } else { c = es.nodes[c].parent; }
+        if es.nodes[c].parent < 0 { c = nd_host(es, c); } else { c = es.nodes[c].parent; }
     }
     if v < 0 { return false; }
     for i in es.sel[l] { if lang_matches(es, v, es.sel[l + 1 + i]) { return true; } }
@@ -1294,7 +1295,7 @@ fn lang_matches(es: const Es&, tag: i64, range: i64) -> bool {
 // Is the element right to left?
 recursive fn node_rtl(es: Es&, n: i64) -> bool {
     if n < 0 { return false; }
-    if es.nodes[n].kind != NK_ELEMENT { if es.nodes[n].host >= 0 { return node_rtl(es, es.nodes[n].host); } return false; }
+    if es.nodes[n].kind != NK_ELEMENT { let h = nd_host(es, n); if h >= 0 { return node_rtl(es, h); } return false; }
     let d = attr_get(es, n, atom(es, "dir"));
     if d >= 0 && es.nodes[n].ns == 0 {
         if str_is_fold(es, d, "rtl") { return true; }
@@ -1331,7 +1332,7 @@ recursive fn auto_rtl(es: Es&, n: i64) -> bool {
     }
     if is_el(es, n, A_SLOT) {
         let root = node_root(es, n);
-        let host = es.nodes[root].host;
+        let host = nd_host(es, root);
         if host >= 0 {
             var any = false;
             let mine = attr_get(es, n, A_NAME_ATTR);
@@ -1355,7 +1356,7 @@ recursive fn text_dir(es: Es&, n: i64) -> i64 {
     while c >= 0 {
         if es.nodes[c].kind == NK_ELEMENT {
             if dir_apart(es, c) { c = node_skip(es, c, n); continue; }
-            if is_el(es, c, A_SLOT) { let h = es.nodes[node_root(es, c)].host; if h >= 0 { return css_yes(node_rtl(es, h)); } }
+            if is_el(es, c, A_SLOT) { let h = nd_host(es, node_root(es, c)); if h >= 0 { return css_yes(node_rtl(es, h)); } }
         }
         if is_text(es.nodes[c].kind) { let v = es.strs[es.nodes[c].data]; let d = units_dir(es, v.start, v.start + v.len); if d >= 0 { return d; } }
         c = node_next(es, c, n);
@@ -1383,7 +1384,7 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         SK_IS => { return sel_list_match(es, n, a, scope); },
         SK_NTH => { return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
         SK_HAS => { let was = es.sel_anchor; es.sel_anchor = n; let hit = sel_has(es, n, a, scope); es.sel_anchor = was; return hit; },
-        SK_HOST => { return es.nodes[n].shadow >= 0 && (a < 0 || sel_list_match(es, n, a, scope)); },
+        SK_HOST => { return nd_shadow(es, n) >= 0 && (a < 0 || sel_list_match(es, n, a, scope)); },
         _ => { return false; },
     }
 }
@@ -1407,8 +1408,8 @@ recursive fn sel_has(es: Es&, n: i64, l: i64, scope: i64) -> bool {
 // The slot element n is shown in, or -1.
 fn slot_of(es: Es&, n: i64) -> i64 {
     let p = es.nodes[n].parent;
-    if p < 0 || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].shadow < 0 { return -1; }
-    let root = es.nodes[p].shadow;
+    if p < 0 || es.nodes[p].kind != NK_ELEMENT || nd_shadow(es, p) < 0 { return -1; }
+    let root = nd_shadow(es, p);
     let s = attr_get(es, n, A_SLOT);
     var c = node_next(es, root, root);
     while c >= 0 {
@@ -1480,7 +1481,7 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
             var top = n;
             while es.nodes[top].parent >= 0 && es.nodes[es.nodes[top].parent].kind == NK_ELEMENT && comb == ' ' { top = es.nodes[top].parent; }
             let r = es.nodes[top].parent;
-            return r >= 0 && es.nodes[r].kind == NK_FRAGMENT && es.nodes[r].host >= 0 && sel_complex(es, es.nodes[r].host, c, i + 1, scope);
+            return r >= 0 && es.nodes[r].kind == NK_FRAGMENT && nd_host(es, r) >= 0 && sel_complex(es, nd_host(es, r), c, i + 1, scope);
         }
     }
     if comb == '>' {

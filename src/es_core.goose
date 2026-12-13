@@ -293,36 +293,39 @@ const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct BackendNode { node: i32, realm: i32 }
-struct DNode {
+struct DNodeExt {
     creation_trace: i32 = -1,
+    trace_epoch: i32 = 0,
     backend: u32 = 0, // CDP id within the process, never a reusable node index
-    kind: i64,
-    name: i64 = -1,      // atom: local name
-    ns: i64 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
-    parent: i64 = -1,
-    first: i64 = -1,
-    last: i64 = -1,
-    next: i64 = -1,
-    prev: i64 = -1,
-    attr: i64 = -1,      // first attribute
-    data: i64 = -1,      // string id of text/comment data
-    wrap: i64 = -1,
-    content: i64 = -1,   // template content fragment
-    shadow: i64 = -1,    // attached shadow root fragment
-    host: i64 = -1,      // for a shadow root fragment: its host element
-    value: i64 = -1,     // live control value (string id), -1 when pristine
-    state: i64 = 0,      // NS_* bits
+    content: i32 = -1,   // template content fragment (or free-list link when freed)
+    shadow: i32 = -1,    // attached shadow root fragment
+    host: i32 = -1,      // for a shadow root fragment: its host element
+    value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
-    values_prev: i64 = -1, // offset of the previous computed values
-    style_told: i64 = -1, // and when the page was last told what moves
-    style: i64 = -1,     // computed style and principal box in the current pass
-    box: i64 = -1,
-    csrc: i64 = -1,      // the class attribute its class atoms are of
-    c0: i64 = 0,         // and where they are in es.cls_pool
-    cn: i64 = 0,
-    trace_epoch: i32 = 0,
-    sdirty: i32 = 0,     // 1: it and what's under it need styles again; 2: and have them
+}
+struct DNode {
+    kind: u8 = 0,
+    sdirty: u8 = 0,      // 1: it and what's under it need styles again; 2: and have them
+    state: u16 = 0,      // NS_* bits
+    name: i32 = -1,      // atom: local name
+    ns: i32 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
+    parent: i32 = -1,
+    first: i32 = -1,
+    last: i32 = -1,
+    next: i32 = -1,
+    prev: i32 = -1,
+    attr: i32 = -1,      // first attribute
+    data: i32 = -1,      // string id of text/comment data
+    wrap: i32 = -1,
+    values_prev: i32 = -1, // offset of the previous computed values
+    style_told: i32 = -1, // and when the page was last told what moves
+    style: i32 = -1,     // computed style and principal box in the current pass
+    box: i32 = -1,
+    csrc: i32 = -1,      // the class attribute its class atoms are of
+    c0: i32 = 0,         // and where they are in es.cls_pool
+    cn: i32 = 0,
+    ext: i32 = -1,       // index into es.node_ext, -1 when rare fields are default
 }
 const NS_CHECKED: i64 = 1;
 const NS_CHECK_DIRTY: i64 = 2;
@@ -331,7 +334,7 @@ const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
-struct DAttr { name: i64, val: i64, resolved: i64 = -1, next: i64 = -1, ns: i64 = 0, local: i64 = -1 }
+struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
 // An HTML parse under way (ks_html).
 struct Hs {
@@ -394,13 +397,24 @@ struct Realm {
     h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
 }
 
+// CSS value kinds.
+const CV_NONE: u8 = 0;
+const CV_KW: u8 = 1;      // s = keyword atom
+const CV_LEN: u8 = 2;     // a px + b percent
+const CV_DIM: u8 = 3;     // a with unit s (specified values only)
+const CV_NUM: u8 = 4;     // a
+const CV_COLOR: u8 = 5;   // s = 0xRRGGBBAA (stored as i32 bits, read via cv_rgba)
+const CV_STR: u8 = 6;     // s = text
+const CV_CALC: u8 = 7;    // s = text of a math function; a = font size it resolves against
+const CV_VAR: u8 = 8;     // s = text holding var()
+
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal }
-struct CVal { k: i64 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i64 = -1 }
+struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
-struct CssDecl { prop: i64, name: i64, v: CVal, imp: bool, flow: bool = false }
-struct CssRule { sel: i64, spec: i64, pe: i64, d0: i64, dn: i64, media: i64, layer: i64, cont: i64 = -1 }
+struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false }
+struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1 }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
 // A custom property registered by @property or by script (syntax and initial
@@ -408,11 +422,11 @@ struct CssCont { text: i64, up: i64 }
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
 struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0 }
-struct ActRule { rule: i64, origin: i64, root: i64 }
+struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
-struct CssVar { name: i64, val: i64, next: i64, how: i64 = 0, lev: i64 = 0, taint: bool = false }
+struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, lev: i64 = 0 }
 // A cascade layer inside another (or -1), where it is named, and its place in
 // the order once sheets are collected.
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
@@ -424,8 +438,9 @@ struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
-struct SharedStyle { tag: i64, inherited: i64, start: i64, count: i64, template: Style }
-struct Style { node: i64, parent: i64, values: i64 = -1, full: i64 = -1, zoom: f64 = 1.0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, vars: i64 = -1, plain_vars: i64 = -2, before: i64 = -1, after: i64 = -1, marker: i64 = -1, bare_before: i64 = -1, bare_after: i64 = -1 }
+struct StyleExtra { full: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1 }
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false }
+struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
 // Fonts and layout (ks_font, ks_layout).
 struct Face {
@@ -459,59 +474,73 @@ struct SChar {
 }
 // One box of the layout tree. x/y are relative to the parent box's border box
 // (inline-level boxes: to the block container of their lines).
+// Edges (when non-zero), block layout caches and rare feature fields live in
+// parallel side arenas so common text/inline/block boxes stay compact.
+struct BoxEdges {
+    mt: f64 = 0.0, mr: f64 = 0.0, mb: f64 = 0.0, ml: f64 = 0.0,
+    pt: f64 = 0.0, pr: f64 = 0.0, pb: f64 = 0.0, pl: f64 = 0.0,
+    bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
+}
+struct BoxLay {
+    mbo: f64 = 0.0,           // bottom margin after collapsing through children
+    b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
+    line_fit: f64 = -1.0, // min border width for a single fixed run
+    flow_cw: f64 = -1.0, // content width last used for block children
+    lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
+}
+struct BoxExt {
+    top: i32 = 0,             // its place in the top layer, from 1
+    t0: i32 = 0, t1: i32 = -1, part: i32 = -1, // the part of its text a box has, and the box of the next part
+    imin: f64 = -1.0, imax: f64 = -1.0, imh: f64 = -1.0,
+    sw: f64 = 0.0, sh: f64 = 0.0,     // scrollable overflow size
+    sux: f64 = 0.0, suy: f64 = 0.0,   // static position of an out-of-flow box
+    cdy: f64 = 0.0,           // vertical shift of the content
+    alpha: f64 = 1.0,
+    cspan: i32 = 1, rspan: i32 = 1,
+    marker: i32 = -1, mkind: i32 = 0, mst: i32 = -1, // the mark of a list item, and its style
+    grid: i32 = -1,           // of es.ginfo, for a grid
+    garea: i32 = -1,          // of es.gabs, placement data for an out-of-flow box
+    tf: i32 = -1,             // the innermost transform it sits in
+    ln: i32 = 0, ln_n: i32 = 0,       // its lines on es.col_lines, in columns
+    sl: i32 = 0, sl_n: i32 = 0,       // what it's cut into, on es.slices
+    cr: i32 = 0, cr_n: i32 = 0,       // its columns, on es.col_runs
+    tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
+    m3: i32 = -1,                     // its transform, in es.form3
+    sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
+    leg: f64 = 0.0, leg_off: f64 = 0.0, // how much thicker a legend makes the top border, and how far down it puts it
+    cont: f64 = 0.0,          // how tall what is in it is
+    sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
+    ostx: i32 = -1, osty: i32 = -1,   // what scrolls it along each axis
+    stx: i32 = -1, sty: i32 = -1,     // what scrolls its contents along each axis
+}
 struct LBox {
-    node: i64 = -1, st: i64 = -1, kind: i64 = 0,
-    top: i64 = 0,             // its place in the top layer, from 1
-    parent: i64 = -1, first: i64 = -1, last: i64 = -1, next: i64 = -1,
-    t0: i64 = 0, t1: i64 = -1, part: i64 = -1, // the part of its text a box has, and the box of the next part
+    node: i32 = -1, st: i32 = -1,
+    parent: i32 = -1, first: i32 = -1, last: i32 = -1, next: i32 = -1,
+    f0: i32 = 0, fn_: i32 = 0,
+    txt: i32 = -1,            // text of a text box
+    clip: i32 = -1, iclip: i32 = -1,
+    edges: i32 = -1,          // index into es.b_edges, -1 when all edges are zero
+    lay: i32 = -1,            // index into es.b_lay, -1 before block layout
+    ext: i32 = -1,            // index into es.b_ext, -1 when all rare fields are default
+    kind: u8 = 0,
+    out: u8 = 0,              // 0 in flow, 1 float left, 2 float right, 3 absolute, 4 fixed
+    ctl: u8 = 0,              // form control or replaced element kind
+    known: u8 = 0,            // 1 a height known before its contents, 2 not
+    ruby: u8 = 0,             // 1 a base and what's written above it, 2 the base, 3 that text
+    back: u8 = 0,             // what it scrolls to is before its start: 1 to the left, 2 above
     lettered: bool = false,   // has a ::first-letter
     anon: bool = false,       // no style of its own; st supplies inherited values
     inl: bool = false,        // inline-level
     ifc: bool = false,        // children are lines of inline content
-    out: i64 = 0,             // 0 in flow, 1 float left, 2 float right, 3 absolute, 4 fixed
-    x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0,
-    mt: f64 = 0.0, mr: f64 = 0.0, mb: f64 = 0.0, ml: f64 = 0.0,
-    pt: f64 = 0.0, pr: f64 = 0.0, pb: f64 = 0.0, pl: f64 = 0.0,
-    bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
-    mbo: f64 = 0.0,           // bottom margin after collapsing through children
-    ax: f64 = 0.0, ay: f64 = 0.0,
-    imin: f64 = -1.0, imax: f64 = -1.0, imh: f64 = -1.0,
-    b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
-    f0: i64 = 0, fn_: i64 = 0,
-    sw: f64 = 0.0, sh: f64 = 0.0,     // scrollable overflow size
-    back: i64 = 0,                    // what it scrolls to is before its start: 1 to the left, 2 above
-    sux: f64 = 0.0, suy: f64 = 0.0,   // static position of an out-of-flow box
-    cdy: f64 = 0.0,           // vertical shift of the content
-    txt: i64 = -1,            // text of a text box
-    ctl: i64 = 0,             // form control or replaced element kind
-    clip: i64 = -1, iclip: i64 = -1, alpha: f64 = 1.0,
-    line_fit: f64 = -1.0, // min border width for a single fixed run
-    flow_cw: f64 = -1.0, // content width last used for block children
-    lw: f64 = -1.0, lh: f64 = -2.0, lc: f64 = -2.0,  // arguments of the last layout
-    cspan: i64 = 1, rspan: i64 = 1,
-    quirk_h: bool = false, // its height for percentages is of something further out
-    marker: i64 = -1, mkind: i64 = 0, mst: i64 = -1, // the mark of a list item, and its style
-    grid: i64 = -1,           // of es.ginfo, for a grid
+    quirk_h: bool = false,    // its height for percentages is of something further out
     vertical_stack: bool = false,
-    garea: i64 = -1,          // of es.gabs, placement data for an out-of-flow box
-    tf: i64 = -1,             // the innermost transform it sits in
-    known: i64 = 0,           // 1 a height known before its contents, 2 not
     pct: bool = false,        // has percentages of a height that is not known
-    ln: i64 = 0, ln_n: i64 = 0,       // its lines on es.col_lines, in columns
-    sl: i64 = 0, sl_n: i64 = 0,       // what it's cut into, on es.slices
-    cr: i64 = 0, cr_n: i64 = 0,       // its columns, on es.col_runs
-    tbl: i64 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
-    m3: i64 = -1,                     // its transform, in es.form3
-    sub: i64 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
-    leg: f64 = 0.0, leg_off: f64 = 0.0, // how much thicker a legend makes the top border, and how far down it puts it
-    ruby: i64 = 0,                    // 1 a base and what's written above it, 2 the base, 3 that text
-    cut: bool = false, bare: bool = false, hid: bool = false, cont: f64 = 0.0, // without borders of its own; with no background either; how tall what is in it is
-    sdx: f64 = 0.0, sdy: f64 = 0.0,   // how far a sticky box has moved
-    ostx: i64 = -1, osty: i64 = -1,   // what scrolls it along each axis
-    stx: i64 = -1, sty: i64 = -1,     // what scrolls its contents along each axis
+    cut: bool = false, bare: bool = false, hid: bool = false,
+    x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0,
+    ax: f64 = 0.0, ay: f64 = 0.0,
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
-struct Frag { k: i64, box: i64, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
+struct Frag { k: u8, box: i32, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
 struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
@@ -584,7 +613,7 @@ struct RasterLayer {
 }
 struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
-struct DItem { k: i64, box: i64, f: i64 = -1 }
+struct DItem { k: u8, box: i32, f: i32 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
@@ -777,11 +806,14 @@ root struct Es {
     random_state: u64 = 88172645463325252,
     // DOM
     nodes: DNode[>..] = [],
+    node_ext: DNodeExt[>..] = [],
+    free_node_ext: i32 = -1,
     backend_nodes: dictionary<i64, BackendNode> = dictionary<i64, BackendNode> {},
     next_backend: i64 = 1,
     free_node: i64 = -1, free_attr: i64 = -1, gc_node_next: i64 = 0,
     attrs: DAttr[>..] = [],
     doc: i64 = -1,
+    trimmed_doc: i64 = -1,
     dom_ver: i64 = 0,
     render_all: i64 = 0,   // last change that may affect any document
     render_tree: i64 = 0,  // last mutation in any connected document
@@ -794,6 +826,7 @@ root struct Es {
     sd_nodes: i64[>..] = [],       // if not, the elements whose subtrees must
     sd_inc: bool = false,
     sd_styles: i64 = 0,            // how many styles the last whole pass made          // a pass of only those is under way
+    sd_cvals: i64 = 0,             // how many computed values the last whole pass made
     sx_struct: i64 = 0,            // what selectors so far look at: where elements are among their siblings
     sx_reverse: bool = false,      // :last-child and other indices counted from the end
     sx_empty: bool = false,        // a text edit can affect :empty
@@ -816,7 +849,7 @@ root struct Es {
     focus_seen: bool = false, // is it :focus-visible?
     hover: i64 = -1,
     protos: dictionary<i64, i64> = dictionary<i64, i64> {},
-    sel: i64[>..] = [],
+    sel: i32[>..] = [],
     sel_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
     sel_names: i64[>..] = [], // source and class tokens held by compiled selectors
     sel_out: i64[>..] = [],
@@ -957,11 +990,13 @@ root struct Es {
     mlist: i64[>..] = [],       // matched rules of the element being styled
     mkeys: i64[>..] = [],
     styles: Style[>..] = [],
+    style_ext: StyleExtra[>..] = [],
     cvals: CVal[>..] = [],
     axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, axis_lr: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],
+    sh_cache_gen: i64 = 1,
     node_dependent: bool = false,
     cvars: CssVar[>..] = [],
     root_vars: i64 = -1,
@@ -1017,6 +1052,9 @@ root struct Es {
     damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
     boxes: LBox[>..] = [],
+    b_edges: BoxEdges[>..] = [],
+    b_lay: BoxLay[>..] = [],
+    b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
     flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},
@@ -2148,8 +2186,8 @@ fn node_realm(es: const Es&, n: i64) -> i64 {
     var r = n;
     loop {
         while es.nodes[r].parent >= 0 { r = es.nodes[r].parent; }
-        if es.nodes[r].host < 0 { break; }
-        r = es.nodes[r].host;
+        if nd_host(es, r) < 0 { break; }
+        r = nd_host(es, r);
     }
     let hit = es.doc_realm.get(r);
     if hit { return hit; }
@@ -2766,3 +2804,239 @@ fn pin_scripts(es: Es&) {
     es.script_refs.clear();
     es.gc_pack_at = 128;
 }
+
+// LBox side-arena accessors: allocate side records only when non-default values are written.
+fn bx_edges_at(es: Es&, b: i64) -> i64 {
+    var e: i64 = es.boxes[b].edges;
+    if e < 0 { e = es.b_edges.len; es.b_edges.push(BoxEdges {}); es.boxes[b].edges = e as i32; }
+    return e;
+}
+fn bx_lay_at(es: Es&, b: i64) -> i64 {
+    var l: i64 = es.boxes[b].lay;
+    if l < 0 { l = es.b_lay.len; es.b_lay.push(BoxLay {}); es.boxes[b].lay = l as i32; }
+    return l;
+}
+fn bx_ext_at(es: Es&, b: i64) -> i64 {
+    var x: i64 = es.boxes[b].ext;
+    if x < 0 { x = es.b_ext.len; es.b_ext.push(BoxExt {}); es.boxes[b].ext = x as i32; }
+    return x;
+}
+
+fn bx_mt(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].mt; }
+fn bx_mr(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].mr; }
+fn bx_mb(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].mb; }
+fn bx_ml(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].ml; }
+fn bx_pt(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].pt; }
+fn bx_pr(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].pr; }
+fn bx_pb(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].pb; }
+fn bx_pl(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].pl; }
+fn bx_bt(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].bt; }
+fn bx_br(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].br; }
+fn bx_bb(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].bb; }
+fn bx_bl(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].bl; }
+
+fn bx_set_mt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mt = v; }
+fn bx_set_mr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mr = v; }
+fn bx_set_mb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mb = v; }
+fn bx_set_ml(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].ml = v; }
+fn bx_set_pt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pt = v; }
+fn bx_set_pr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pr = v; }
+fn bx_set_pb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pb = v; }
+fn bx_set_pl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pl = v; }
+fn bx_set_bt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bt = v; }
+fn bx_set_br(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].br = v; }
+fn bx_set_bb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bb = v; }
+fn bx_set_bl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bl = v; }
+
+fn bx_mbo(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return 0.0; } return es.b_lay[l].mbo; }
+fn bx_b0(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].b0; }
+fn bx_b1(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].b1; }
+fn bx_line_fit(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].line_fit; }
+fn bx_flow_cw(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].flow_cw; }
+fn bx_lw(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].lw; }
+fn bx_lh(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -2.0; } return es.b_lay[l].lh; }
+fn bx_lc(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -2.0; } return es.b_lay[l].lc; }
+
+fn bx_set_mbo(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].mbo = v; }
+fn bx_set_b0(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].b0 = v; }
+fn bx_set_b1(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].b1 = v; }
+fn bx_set_line_fit(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].line_fit = v; }
+fn bx_set_flow_cw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].flow_cw = v; }
+fn bx_set_lw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lw = v; }
+fn bx_set_lh(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lh = v; }
+fn bx_set_lc(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lc = v; }
+
+fn bx_top(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].top; }
+fn bx_t0(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].t0; }
+fn bx_t1(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].t1; }
+fn bx_part(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].part; }
+fn bx_imin(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return -1.0; } return es.b_ext[x].imin; }
+fn bx_imax(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return -1.0; } return es.b_ext[x].imax; }
+fn bx_imh(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return -1.0; } return es.b_ext[x].imh; }
+fn bx_cdy(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].cdy; }
+fn bx_cspan(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 1; } return es.b_ext[x].cspan; }
+fn bx_marker(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].marker; }
+fn bx_grid(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].grid; }
+fn bx_tf(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].tf; }
+fn bx_ln_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].ln_n; }
+fn bx_sl_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].sl_n; }
+fn bx_cr_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].cr_n; }
+fn bx_tbl(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].tbl; }
+fn bx_m3(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].m3; }
+fn bx_sub(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].sub; }
+fn bx_leg(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].leg; }
+fn bx_leg_off(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].leg_off; }
+fn bx_sdx(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].sdx; }
+fn bx_sdy(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].sdy; }
+fn bx_stx(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].stx; }
+fn bx_sty(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].sty; }
+
+fn bx_set_top(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].top = v as i32; }
+fn bx_set_t0(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].t0 = v as i32; }
+fn bx_set_t1(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].t1 = v as i32; }
+fn bx_set_part(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].part = v as i32; }
+fn bx_set_imin(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imin = v; }
+fn bx_set_imax(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imax = v; }
+fn bx_set_imh(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imh = v; }
+fn bx_set_sw(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sw = v; }
+fn bx_set_sh(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sh = v; }
+fn bx_set_sux(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sux = v; }
+fn bx_set_suy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].suy = v; }
+fn bx_set_cdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cdy = v; }
+fn bx_set_alpha(es: Es&, b: i64, v: f64) { if v == 1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].alpha = v; }
+fn bx_set_cspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cspan = v as i32; }
+fn bx_set_rspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].rspan = v as i32; }
+fn bx_set_marker(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].marker = v as i32; }
+fn bx_set_mkind(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].mkind = v as i32; }
+fn bx_set_mst(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].mst = v as i32; }
+fn bx_set_grid(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].grid = v as i32; }
+fn bx_set_garea(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].garea = v as i32; }
+fn bx_set_tf(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].tf = v as i32; }
+fn bx_set_ln(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ln = v as i32; }
+fn bx_set_ln_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ln_n = v as i32; }
+fn bx_set_sl(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sl = v as i32; }
+fn bx_set_sl_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sl_n = v as i32; }
+fn bx_set_cr(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cr = v as i32; }
+fn bx_set_cr_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cr_n = v as i32; }
+fn bx_set_tbl(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].tbl = v as i32; }
+fn bx_set_cap_t(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cap_t = v; }
+fn bx_set_cap_b(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cap_b = v; }
+fn bx_set_m3(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].m3 = v as i32; }
+fn bx_set_sub(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sub = v as i32; }
+fn bx_set_leg(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].leg = v; }
+fn bx_set_leg_off(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].leg_off = v; }
+fn bx_set_cont(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cont = v; }
+fn bx_set_sdx(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sdx = v; }
+fn bx_set_sdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sdy = v; }
+fn bx_set_ostx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ostx = v as i32; }
+fn bx_set_osty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].osty = v as i32; }
+fn bx_set_stx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].stx = v as i32; }
+fn bx_set_sty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sty = v as i32; }
+
+// Direct readers from a loaded LBox value.
+fn lb_mt(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].mt; }
+fn lb_mr(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].mr; }
+fn lb_mb(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].mb; }
+fn lb_ml(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].ml; }
+fn lb_pt(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].pt; }
+fn lb_pr(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].pr; }
+fn lb_pb(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].pb; }
+fn lb_pl(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].pl; }
+fn lb_bt(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].bt; }
+fn lb_br(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].br; }
+fn lb_bb(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].bb; }
+fn lb_bl(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].bl; }
+fn lb_b0(es: const Es&, q: const LBox&) -> f64 { if q.lay < 0 { return -1.0; } return es.b_lay[q.lay].b0; }
+fn lb_b1(es: const Es&, q: const LBox&) -> f64 { if q.lay < 0 { return -1.0; } return es.b_lay[q.lay].b1; }
+fn lb_lh(es: const Es&, q: const LBox&) -> f64 { if q.lay < 0 { return -2.0; } return es.b_lay[q.lay].lh; }
+fn lb_lc(es: const Es&, q: const LBox&) -> f64 { if q.lay < 0 { return -2.0; } return es.b_lay[q.lay].lc; }
+fn lb_sw(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].sw; }
+fn lb_sh(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].sh; }
+fn lb_sux(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].sux; }
+fn lb_suy(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].suy; }
+fn lb_cdy(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].cdy; }
+fn lb_alpha(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 1.0; } return es.b_ext[q.ext].alpha; }
+fn lb_cspan(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 1; } return es.b_ext[q.ext].cspan; }
+fn lb_rspan(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 1; } return es.b_ext[q.ext].rspan; }
+fn lb_marker(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].marker; }
+fn lb_mkind(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].mkind; }
+fn lb_mst(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].mst; }
+fn lb_garea(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].garea; }
+fn lb_tf(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].tf; }
+fn lb_ln(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].ln; }
+fn lb_ln_n(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].ln_n; }
+fn lb_sl(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].sl; }
+fn lb_sl_n(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].sl_n; }
+fn lb_cr(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].cr; }
+fn lb_cr_n(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return 0; } return es.b_ext[q.ext].cr_n; }
+fn lb_tbl(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].tbl; }
+fn lb_cap_t(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].cap_t; }
+fn lb_cap_b(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].cap_b; }
+fn lb_m3(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].m3; }
+fn lb_sub(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].sub; }
+fn lb_leg(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].leg; }
+fn lb_cont(es: const Es&, q: const LBox&) -> f64 { if q.ext < 0 { return 0.0; } return es.b_ext[q.ext].cont; }
+fn lb_ostx(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].ostx; }
+fn lb_osty(es: const Es&, q: const LBox&) -> i64 { if q.ext < 0 { return -1; } return es.b_ext[q.ext].osty; }
+
+// Packed 32-bit RGBA color stored in CVal.s for CV_COLOR.
+fn cv_rgba(v: CVal) -> i64 { return (v.s as! u32) as i64; }
+
+// Side-arena accessors for rare DNode fields.
+fn nd_ext_at(es: Es&, n: i64) -> i64 {
+    var x: i64 = es.nodes[n].ext;
+    if x < 0 {
+        if es.free_node_ext >= 0 {
+            x = es.free_node_ext;
+            es.free_node_ext = es.node_ext[x].content;
+            es.node_ext[x] = DNodeExt {};
+        } else {
+            x = es.node_ext.len;
+            es.node_ext.push(DNodeExt {});
+        }
+        es.nodes[n].ext = x as i32;
+    }
+    return x;
+}
+fn nd_ext_free(es: Es&, x: i64) {
+    if x < 0 { return; }
+    es.node_ext[x] = DNodeExt { content: es.free_node_ext };
+    es.free_node_ext = x as i32;
+}
+fn nd_creation_trace(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].creation_trace; }
+fn nd_trace_epoch(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].trace_epoch; }
+fn nd_backend(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].backend as i64; }
+fn nd_content(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].content; }
+fn nd_shadow(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].shadow; }
+fn nd_host(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].host; }
+fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
+fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sx; }
+fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 { return 0.0; } return es.node_ext[x].sy; }
+fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].backend = v as! u32; }
+fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].content = v as i32; }
+fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow = v as i32; }
+fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].host = v as i32; }
+fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].value = v as i32; }
+fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sx = v; }
+fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sy = v; }
+
+// Side-arena accessors for rare Style fields.
+fn st_ext_at(es: Es&, st: i64) -> i64 {
+    var x: i64 = es.styles[st].extra;
+    if x < 0 { x = es.style_ext.len; es.style_ext.push(StyleExtra {}); es.styles[st].extra = x as i32; }
+    return x;
+}
+fn st_full(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].full; }
+fn st_zoom(es: const Es&, st: i64) -> f64 { let x = es.styles[st].extra; if x < 0 { return 1.0; } return es.style_ext[x].zoom; }
+fn st_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].before; }
+fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].after; }
+fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
+fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
+fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
+fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].full = v as i32; }
+fn st_set_zoom(es: Es&, st: i64, v: f64) { if v == 1.0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].zoom = v; }
+fn st_set_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].before = v as i32; }
+fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].after = v as i32; }
+fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].marker = v as i32; }
+fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_before = v as i32; }
+fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_after = v as i32; }

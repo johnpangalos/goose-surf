@@ -192,7 +192,7 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         } else if o.cls == OC_NATIVE {
             o.pv = pv_tag(1, (r * 2) as i32);
         } else if o.cls == OC_NODE {
-            o.a = realm.doc; es.nodes[realm.doc].wrap = id;
+            o.a = realm.doc; es.nodes[realm.doc].wrap = id as i32;
         } else if o.cls == OC_PROXY {
             o.a = seed_resolve(es, o.a); o.b = seed_resolve(es, o.b);
         } else if gc_is_collection(o.cls) {

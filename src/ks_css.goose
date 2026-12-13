@@ -7,16 +7,7 @@ import ks_css_tables;
 import ks_html;
 import es_math;
 
-// Value kinds.
-const CV_NONE: i64 = 0;
-const CV_KW: i64 = 1;      // s = keyword atom
-const CV_LEN: i64 = 2;     // a px + b percent
-const CV_DIM: i64 = 3;     // a with unit s (specified values only)
-const CV_NUM: i64 = 4;     // a
-const CV_COLOR: i64 = 5;   // s = 0xRRGGBBAA
-const CV_STR: i64 = 6;     // s = text
-const CV_CALC: i64 = 7;    // s = text of a math function; a = font size it resolves against
-const CV_VAR: i64 = 8;     // s = text holding var()
+// Value kinds CV_* are defined in es_core.goose.
 
 const U_CQW: i64 = 90; const U_CQH: i64 = 91; const U_CQMIN: i64 = 92; const U_CQMAX: i64 = 93;
 const U_PX: i64 = 0; const U_PCT: i64 = 1; const U_EM: i64 = 2; const U_REM: i64 = 3; const U_VW: i64 = 4;
@@ -277,7 +268,7 @@ fn dict_or(d: const dictionary<i64, i64>&, k: i64, other: i64) -> i64 {
     if hit { return hit; }
     return other;
 }
-fn cv_kw(a: i64) -> CVal { return CVal { k: CV_KW, s: a }; }
+fn cv_kw(a: i64) -> CVal { return CVal { k: CV_KW, s: a as i32 }; }
 fn cv_px(a: f64) -> CVal { return CVal { k: CV_LEN, a: a }; }
 
 // ---------------------------------------------------------------- tokens
@@ -485,20 +476,20 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
     if ty == 'c' {
         if t.t == VT_IDENT && t.s == W_CURRENTCOLOR { return cv_kw(W_CURRENTCOLOR); }
         let c = css_color(es, t);
-        if c >= 0 { return CVal { k: CV_COLOR, s: c }; }
+        if c >= 0 { return CVal { k: CV_COLOR as u8, s: c as! i32 }; }
         // kept as it is, when it's one
         es.col_cur = 255;
         es.col_night = false;
         if !col_token(es, t).ok { return CVal {}; }
         es.col_any = true;
-        if t.t == VT_IDENT { return CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) }; }
+        if t.t == VT_IDENT { return CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) as i32 }; }
         let nm = es.strs[t.s];
         let u0 = es.units.len;
         for i in nm.len { es.units.push(es.units[nm.start + i]); }
         es.units.push('(');
         for i in t.lo..t.hi { es.units.push(es.units[i]); }
         es.units.push(')');
-        return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+        return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
     }
     if t.t == VT_FUNC && css_is_math(es, t.s) && ty != 'k' {
         // keep the whole function text
@@ -508,7 +499,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         es.units.push('(');
         for i in t.lo..t.hi { es.units.push(es.units[i]); }
         es.units.push(')');
-        return CVal { k: CV_CALC, s: str_from_tail(es, u0) };
+        return CVal { k: CV_CALC, s: str_from_tail(es, u0) as i32 };
     }
     if ty == 'k' {
         if t.t == VT_IDENT { return cv_kw(t.s); }
@@ -522,14 +513,14 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
     }
     if ty == 'h' && t.t == VT_NUM { return CVal { k: CV_NUM, a: t.a }; }
     if ty == 'w' && t.t == VT_IDENT {
-        if t.s == W_THIN { return CVal { k: CV_DIM, a: 1.0, s: U_PX }; }
-        if t.s == W_MEDIUM { return CVal { k: CV_DIM, a: 3.0, s: U_PX }; }
-        if t.s == W_THICK { return CVal { k: CV_DIM, a: 5.0, s: U_PX }; }
+        if t.s == W_THIN { return CVal { k: CV_DIM, a: 1.0, s: U_PX as i32 }; }
+        if t.s == W_MEDIUM { return CVal { k: CV_DIM, a: 3.0, s: U_PX as i32 }; }
+        if t.s == W_THICK { return CVal { k: CV_DIM, a: 5.0, s: U_PX as i32 }; }
         return CVal {};
     }
     // l, f, w, h: lengths
-    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN || t.s == U_GRAD { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s }; }
-    if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX }; } return CVal {}; }
+    if t.t == VT_DIM { if t.s < 0 || t.s == U_FR || t.s == U_DEG || t.s == U_S || t.s == U_MS || t.s == U_RAD || t.s == U_TURN || t.s == U_GRAD { return CVal {}; } return CVal { k: CV_DIM, a: t.a, s: t.s as i32 }; }
+    if t.t == VT_NUM { if t.a == 0.0 { return CVal { k: CV_DIM, a: 0.0, s: U_PX as i32 }; } return CVal {}; }
     if t.t == VT_IDENT { return cv_kw(t.s); }
     if t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") { return cv_kw(W_FIT_CONTENT); }
     return CVal {};
@@ -630,7 +621,7 @@ fn css_push(es: Es&, prop: i64, v: CVal, imp: bool) {
     if v.k == CV_NONE || prop < 0 || prop >= es.css_types.len || !css_takes(es, prop, v) { return; }
     if (v.k == CV_DIM || v.k == CV_NUM) && v.a < css_least(prop) && prop != X_OPACITY { return; }
     if v.k == CV_NUM && css_whole(prop) && floor(v.a) != v.a { return; }
-    es.decls.push(CssDecl { prop: prop, name: -1, v: v, imp: imp, flow: es.css_flow });
+    es.decls.push(CssDecl { prop: prop as i16, name: -1, v: v, imp: imp, flow: es.css_flow });
 }
 fn css_text(es: Es&, lo: i64, hi: i64) -> i64 {
     let u0 = es.units.len;
@@ -771,7 +762,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
     if custom {
         if !css_value_sound(es, lo, hi0) { return; }
-        es.decls.push(CssDecl { prop: -2, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
+        es.decls.push(CssDecl { prop: -2, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
         return;
     }
     if lo >= hi { return; }
@@ -783,7 +774,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             let code = dict_or(es.css_short, name, 0);
             if code == SH_TRANSITION || code == SH_ANIMATION || code == SH_ALL { es.css_motion = true; }
         }
-        es.decls.push(CssDecl { prop: -3, name: name, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) }, imp: imp });
+        es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp });
         return;
     }
     let mark = es.vt.len;
@@ -796,7 +787,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             // layout takes less than all of these
             let t = es.vt[mark];
             if id == X_TEXT_TRANSFORM || id == X_TEXT_INDENT || id == X_TEXT_OVERFLOW || (id == X_MIN_WIDTH || id == X_MAX_WIDTH || id == X_MIN_HEIGHT || id == X_MAX_HEIGHT) && t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") {
-                es.decls.push(CssDecl { prop: -4, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
+                es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
             }
         }
         else {
@@ -804,7 +795,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             // what layout knows nothing of is kept for getComputedStyle
             if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_WRAP || code == SH_COLLAPSE {
-                es.decls.push(CssDecl { prop: -4, name: name, v: CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp: imp });
+                es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
             }
         }
     }
@@ -872,7 +863,7 @@ fn css_deco(lines: i64) -> CVal {
     if (lines & 4) != 0 { w = W_LINE_THROUGH; }
     if (lines & 2) != 0 { w = W_OVERLINE; }
     if lines % 2 == 1 { w = W_UNDERLINE; }
-    return CVal { k: CV_KW, s: w, a: lines as f64 };
+    return CVal { k: CV_KW, a: lines as f64, s: w as i32 };
 }
 // Is this word of white-space one for wrapping, 1, or for white space, 2?
 fn css_space_word(es: const Es&, t: VTok) -> i64 {
@@ -926,14 +917,14 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
     if ty == 's' {
         if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW) && !css_shadow_ok(es, id == X_BOX_SHADOW, m, n) { return; }
-        if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
+        if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
         if (id == X_BACKGROUND_IMAGE || id == X_MASK_IMAGE || id == X_LIST_STYLE_IMAGE || id == X_BORDER_IMAGE_SOURCE) && !css_images_ok(es, m, n) { return; }
         if n == 1 && t.t == VT_IDENT {
             // the names of lines keep their case
-            if id == X_FONT_FAMILY && !css_generic(es, t.s) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
+            if id == X_FONT_FAMILY && !css_generic(es, t.s) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
             if id == X_LIST_STYLE_TYPE { css_push(es, id, cv_kw(cnt_style_name(es, t)), imp); return; }
             if id >= X_COUNTER_RESET && id <= X_COUNTER_SET && t.s != W_NONE { let a = cnt_name(es, t); css_push(es, id, cv_kw(a), imp); return; }
-            if id == X_WILL_CHANGE && t.s != W_AUTO { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) }, imp); return; }
+            if id == X_WILL_CHANGE && t.s != W_AUTO { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
             if id >= X_GRID_COLUMN_START && id <= X_GRID_ROW_END && t.s != W_AUTO { let a = atom_units(es, es.units[t.lo..t.hi]); css_push(es, id, cv_kw(a), imp); return; }
             css_push(es, id, cv_kw(t.s), imp);
             return;
@@ -943,12 +934,12 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         if id == X_TRANSFORM {
             let at = es.units.len;
             for i in lo..hi { es.units.push(es.units[i]); }
-            css_push(es, id, CVal { k: CV_STR, s: js_tail(es, at) }, imp);
+            css_push(es, id, CVal { k: CV_STR, s: js_tail(es, at) as i32 }, imp);
             return;
         }
         var value = css_text(es, lo, hi);
         if id == X_BACKGROUND_IMAGE && hi - lo >= 512 { value = js_text(es, value); }
-        css_push(es, id, CVal { k: CV_STR, s: value }, imp);
+        css_push(es, id, CVal { k: CV_STR, s: value as i32 }, imp);
         return;
     }
     if id == X_DISPLAY {
@@ -1033,14 +1024,14 @@ fn css_align(es: const Es&, id: i64, m: i64, end: i64) -> CVal, i64 {
         if next == W_NORMAL || next == W_STRETCH || next == W_BASELINE || next == W_AUTO || next == W_SPACE_BETWEEN || next == W_SPACE_AROUND || next == W_SPACE_EVENLY || next == W_LEGACY { return CVal {}, 0; }
         var how = 1.0;
         if s == W_UNSAFE { how = 2.0; }
-        return CVal { k: CV_KW, a: how, s: next }, 2;
+        return CVal { k: CV_KW, a: how, s: next as i32 }, 2;
     }
     if next == W_BASELINE && str_eq_ascii(es, s, "last") { return cv_kw(W_LAST_BASELINE), 2; }
     if next == W_BASELINE && str_eq_ascii(es, s, "first") { return cv_kw(W_BASELINE), 2; }
     if id == X_JUSTIFY_ITEMS && next >= 0 && (s == W_LEGACY || next == W_LEGACY) {
         var o = s;
         if s == W_LEGACY { o = next; }
-        if o == W_LEFT || o == W_RIGHT || o == W_CENTER { return CVal { k: CV_KW, a: 3.0, s: o }, 2; }
+        if o == W_LEFT || o == W_RIGHT || o == W_CENTER { return CVal { k: CV_KW, a: 3.0, s: o as i32 }, 2; }
     }
     return cv_kw(s), 1;
 }
@@ -1082,7 +1073,7 @@ fn css_two(es: Es&, p0: i64, p1: i64, ty: u8, m: i64, n: i64, imp: bool) {
 fn css_is_bstyle(s: i64) -> bool { return s == W_NONE || s == W_HIDDEN || s == W_SOLID || s == W_DASHED || s == W_DOTTED || s == W_DOUBLE; }
 // "width style color" in any order for properties (pw, ps, pc).
 fn css_line(es: Es&, pw: i64, ps: i64, pc: i64, m: i64, n: i64, imp: bool) {
-    var w = CVal { k: CV_DIM, a: 3.0, s: U_PX };
+    var w = CVal { k: CV_DIM, a: 3.0, s: U_PX as i32 };
     var s = cv_kw(W_NONE);
     var c = cv_kw(W_CURRENTCOLOR);
     for i in m..(m + n) {
@@ -1230,7 +1221,7 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
             if f == 0 { prop = X_TRANSITION_PROPERTY; } else if f == 1 { prop = X_TRANSITION_DURATION; } else if f == 2 { prop = X_TRANSITION_TIMING_FUNCTION; } else if f == 3 { prop = X_TRANSITION_DELAY; } else { prop = X_TRANSITION_BEHAVIOR; }
         }
         if anim && f == 0 && str_eq_ascii(es, s, "none") { css_push(es, prop, cv_kw(W_NONE), imp); }
-        else { css_push(es, prop, CVal { k: CV_STR, s: s }, imp); }
+        else { css_push(es, prop, CVal { k: CV_STR, s: s as i32 }, imp); }
     }
 }
 // Which of n values of a four-sided property is side i's.
@@ -1247,7 +1238,7 @@ fn css_radii(es: Es&, prop: i64, h: i64, v: i64, imp: bool) {
     es.units.push(' ');
     css_tok_text(es, es.vt[v]);
     let s = str_from_tail(es, u0);
-    css_push(es, prop, CVal { k: CV_STR, s: s }, imp);
+    css_push(es, prop, CVal { k: CV_STR, s: s as i32 }, imp);
 }
 // The text of a function's token.
 fn css_func_text(es: Es&, t: VTok) -> i64 {
@@ -1312,7 +1303,7 @@ const BG_PARTS: i64[7] = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUN
 const MASK_PARTS: i64[8] = [X_MASK_IMAGE, X_MASK_POSITION, X_MASK_SIZE, X_MASK_REPEAT, X_MASK_ORIGIN, X_MASK_CLIP, X_MASK_COMPOSITE, X_MASK_MODE];
 fn css_layers(es: Es&, mask: bool, m: i64, n: i64, imp: bool) {
     let end = m + n;
-    var col = CVal { k: CV_COLOR, s: 0 };
+    var col = CVal { k: CV_COLOR as u8, s: 0 };
     var got: i64[9] = [0; 9];
     var last: i64 = -1;
     var any = false;
@@ -1375,7 +1366,7 @@ fn css_layers(es: Es&, mask: bool, m: i64, n: i64, imp: bool) {
         var prop: i64 = 0;
         if mask { prop = MASK_PARTS[f]; } else { prop = BG_PARTS[f]; }
         if f == 0 && plain && es.strs[s].len == 4 { css_push(es, prop, cv_kw(W_NONE), imp); }
-        else { css_push(es, prop, CVal { k: CV_STR, s: s }, imp); }
+        else { css_push(es, prop, CVal { k: CV_STR, s: s as i32 }, imp); }
     }
     if !mask { css_push(es, X_BACKGROUND_COLOR, col, imp); }
 }
@@ -1398,7 +1389,7 @@ fn css_border_image(es: Es&, m: i64, n: i64, imp: bool) {
         if es.units.len == u0 { if f == 0 { units_ascii(es, "none"); } else if f == 1 { units_ascii(es, "100%"); } else if f == 2 { units_ascii(es, "1"); } else if f == 3 { units_ascii(es, "0"); } else { units_ascii(es, "stretch"); } }
         let s = str_from_tail(es, u0);
         if f == 0 && es.strs[s].len == 4 { css_push(es, X_BORDER_IMAGE_SOURCE, cv_kw(W_NONE), imp); }
-        else { css_push(es, X_BORDER_IMAGE_SOURCE + f, CVal { k: CV_STR, s: s }, imp); }
+        else { css_push(es, X_BORDER_IMAGE_SOURCE + f, CVal { k: CV_STR, s: s as i32 }, imp); }
     }
 }
 fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
@@ -1442,7 +1433,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         if n > 2 { return; }
         for i in 2 {
             let s = css_tok_str(es, es.vt[m + min(i, n - 1)]);
-            css_push(es, corner_of(code, i), CVal { k: CV_STR, s: s }, imp);
+            css_push(es, corner_of(code, i), CVal { k: CV_STR, s: s as i32 }, imp);
         }
         return;
     }
@@ -1452,7 +1443,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
             let u0 = es.units.len;
             css_tok_text(es, es.vt[m + css_side(i, n)]);
             let s = str_from_tail(es, u0);
-            css_push(es, X_CORNER_TOP_LEFT_SHAPE + i, CVal { k: CV_STR, s: s }, imp);
+            css_push(es, X_CORNER_TOP_LEFT_SHAPE + i, CVal { k: CV_STR, s: s as i32 }, imp);
         }
         return;
     }
@@ -1497,7 +1488,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
             return;
         }
         var g = 1.0; var s = 1.0; var nums: i64 = 0;
-        var basis = CVal { k: CV_DIM, a: 0.0, s: U_PCT };
+        var basis = CVal { k: CV_DIM, a: 0.0, s: U_PCT as i32 };
         var based = false;
         var gv = CVal {};
         var sv2 = CVal {};
@@ -1514,7 +1505,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
                 if based { return; }
                 based = true;
                 basis = css_value(es, t, 'l');
-                if t.t == VT_NUM { if t.a != 0.0 || nums < 2 { return; } basis = CVal { k: CV_DIM, a: 0.0, s: U_PX }; }
+                if t.t == VT_NUM { if t.a != 0.0 || nums < 2 { return; } basis = CVal { k: CV_DIM, a: 0.0, s: U_PX as i32 }; }
                 if !css_takes(es, X_FLEX_BASIS, basis) || basis.k == CV_DIM && basis.a < 0.0 { return; }
             }
         }
@@ -1539,8 +1530,8 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         var kind = cv_kw(atom(es, "disc"));
         for i in m..(m + n) {
             let t = es.vt[i];
-            if t.t == VT_STR || t.t == VT_FUNC && str_eq_ascii(es, t.s, "symbols") { kind = CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) }; }
-            else if t.t == VT_FUNC && css_is_image(es, t) { pic = CVal { k: CV_STR, s: css_func_text(es, t) }; }
+            if t.t == VT_STR || t.t == VT_FUNC && str_eq_ascii(es, t.s, "symbols") { kind = CVal { k: CV_STR, s: css_text(es, t.lo, t.hi) as i32 }; }
+            else if t.t == VT_FUNC && css_is_image(es, t) { pic = CVal { k: CV_STR, s: css_func_text(es, t) as i32 }; }
             if t.t != VT_IDENT { continue; }
             if t.s == W_INSIDE || t.s == W_OUTSIDE { side = cv_kw(t.s); }
             else { let a = cnt_style_name(es, t); kind = cv_kw(a); }
@@ -1585,7 +1576,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
                 var b = i;
                 while a < b && is_css_space(es.units[a] as i64) { a += 1; }
                 while b > a && is_css_space(es.units[b - 1] as i64) { b -= 1; }
-                let v = CVal { k: CV_STR, s: css_text(es, a, b) };
+                let v = CVal { k: CV_STR, s: css_text(es, a, b) as i32 };
                 var p: i64 = -1;
                 if code == SH_GCOL { if part == 0 { p = X_GRID_COLUMN_START; } else if part == 1 { p = X_GRID_COLUMN_END; } }
                 else if code == SH_GROW { if part == 0 { p = X_GRID_ROW_START; } else if part == 1 { p = X_GRID_ROW_END; } }
@@ -1622,7 +1613,7 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
             kind_ = cv_kw(es.vt[m + n - 1].s);
         }
         let name = css_text(es, lo, cut);
-        css_push(es, X_CONTAINER_NAME, CVal { k: CV_STR, s: str_trim(es, name, true, true) }, imp);
+        css_push(es, X_CONTAINER_NAME, CVal { k: CV_STR, s: str_trim(es, name, true, true) as i32 }, imp);
         css_push(es, X_CONTAINER_TYPE, kind_, imp);
         return;
     }
@@ -1661,14 +1652,14 @@ fn css_grid(es: Es&, all: bool, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if cut >= 0 { b = css_flow(es, cut + 1, m + n); }
     if all && a >= 0 {
         // auto-flow [dense] rows / columns
-        if a / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "row dense") }; }
+        if a / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "row dense") as i32 }; }
         arows = css_tracks(es, a / 4, end, rend);
         if cut >= 0 { cols = css_tracks(es, cut + 1, m + n, hi); }
     } else if strs {
         // rows of areas, with their sizes and lines
         let u0 = es.units.len;
         for i in m..end { let t = es.vt[i]; if t.t == VT_STR { if es.units.len > u0 { es.units.push(32); } for k in t.lo..t.hi { es.units.push(es.units[k]); } } }
-        areas = CVal { k: CV_STR, s: str_from_tail(es, u0) };
+        areas = CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
         let v0 = es.units.len;
         var open = false;      // an area row without a size yet
         var inside = false;
@@ -1682,13 +1673,13 @@ fn css_grid(es: Es&, all: bool, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
             css_tok_text(es, t);
         }
         if open { units_ascii(es, " auto"); }
-        rows = CVal { k: CV_STR, s: str_from_tail(es, v0) };
+        rows = CVal { k: CV_STR, s: str_from_tail(es, v0) as i32 };
         if cut >= 0 { cols = css_tracks(es, cut + 1, m + n, hi); }
     } else if cut >= 0 {
         rows = css_tracks(es, m, end, rend);
         if all && b >= 0 {
             // rows / auto-flow [dense] columns
-            if b / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "column dense") }; } else { flow = cv_kw(W_COLUMN); }
+            if b / 2 % 2 == 1 { flow = CVal { k: CV_STR, s: css_ascii(es, "column dense") as i32 }; } else { flow = cv_kw(W_COLUMN); }
             acols = css_tracks(es, b / 4, m + n, hi);
         } else { cols = css_tracks(es, cut + 1, m + n, hi); }
     } else if !(n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s == W_NONE) { return; }
@@ -1732,7 +1723,7 @@ fn css_tracks(es: Es&, i: i64, j: i64, hi: i64) -> CVal {
     let u0 = es.units.len;
     let _h = hi;
     for k in i..j { if k > i { es.units.push(32); } css_tok_text(es, es.vt[k]); }
-    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
 }
 // `auto-flow [dense]` at the start of tokens i..j: 4 times the token after it
 // plus 2 for dense; -1 when there is none.
@@ -1760,7 +1751,7 @@ fn css_oblique(es: Es&, t: VTok) -> CVal {
     let u0 = es.units.len;
     units_ascii(es, "oblique ");
     css_tok_text(es, t);
-    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
 }
 fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
     var i = m;
@@ -1806,7 +1797,7 @@ fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
     css_push(es, X_FONT_WEIGHT, weight, imp);
     css_push(es, X_FONT_SIZE, size, imp);
     css_push(es, X_LINE_HEIGHT, lh, imp);
-    css_push(es, X_FONT_FAMILY, CVal { k: CV_STR, s: fam }, imp);
+    css_push(es, X_FONT_FAMILY, CVal { k: CV_STR, s: fam as i32 }, imp);
 }
 
 // ------------------------------------------------------------ style sheets
@@ -2106,7 +2097,7 @@ recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, la
     if l >= 0 && dn > 0 {
         for i in es.sel[l] {
             let c = es.sel[l + 1 + i];
-            es.rules.push(CssRule { sel: c, spec: es.sel[c], pe: es.sel[c + 1], d0: d0, dn: dn, media: media, layer: layer, cont: es.css_cont });
+            es.rules.push(CssRule { sel: c, spec: es.sel[c], pe: es.sel[c + 1], d0: d0 as i32, dn: dn as i32, media: media as i32, layer: layer as i32, cont: es.css_cont as i32 });
         }
     }
     // nested rules
@@ -2502,7 +2493,7 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
     var v = v0;
     if es.cx_zoom != 1.0 && !(u == U_EM || u == U_CH || u == U_EX || u == U_LH || u == U_CAP || u == U_IC || (u >= U_CQW && u <= U_CQMAX)) {
         v *= es.cx_zoom;
-        if es.root_st >= 0 && (u == U_REM || u == U_RLH || u == U_RCH || u == U_REX || u == U_RCAP || u == U_RIC) { v = v / es.styles[es.root_st].zoom; }
+        if es.root_st >= 0 && (u == U_REM || u == U_RLH || u == U_RCH || u == U_REX || u == U_RCAP || u == U_RIC) { v = v / st_zoom(es, es.root_st); }
     }
     match u {
         U_PX => { return v; },
@@ -2732,7 +2723,7 @@ fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     let v = es.cvals[es.styles[st].values + p];
     var r = 0.0;
     if v.k == CV_LEN { r = v.a + v.b * base / 100.0; }
-    else if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = es.styles[st].zoom; es.cx_node = es.styles[st].node; r = css_calc(es, v.s, v.a, base); }
+    else if v.k == CV_CALC { es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node; r = css_calc(es, v.s, v.a, base); }
     else { return 0.0; }
     // LayoutUnit truncates each margin, padding, size and inset toward
     // zero before box edges are added. Keep paint and font values precise.
@@ -2744,23 +2735,23 @@ fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
 }
 fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0); }
 // The font size of a style whose lengths are about to be told.
-fn fs_for(es: Es&, st: i64) -> f64 { es.cx_zoom = es.styles[st].zoom; return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
+fn fs_for(es: Es&, st: i64) -> f64 { es.cx_zoom = st_zoom(es, st); return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
 fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
 fn s_num(es: const Es&, st: i64, p: i64, d: f64) -> f64 { let v = es.cvals[es.styles[st].values + p]; if v.k == CV_NUM { return v.a; } return d; }
 fn s_color(es: Es&, st: i64, p: i64) -> i64 {
     let v = es.cvals[es.styles[st].values + p];
-    if v.k == CV_COLOR { return v.s; }
+    if v.k == CV_COLOR { return cv_rgba(v); }
     if v.k == CV_STR { let cur = s_color_own(es, st); return col_text(es, v.s, cur, st); }
     if v.k == CV_KW && v.s == W_CURRENTCOLOR && p != X_COLOR { return s_color_own(es, st); }
     return 0;
 }
-fn s_color_own(es: Es&, st: i64) -> i64 { let v = es.cvals[es.styles[st].values + X_COLOR]; if v.k == CV_COLOR { return v.s; } if v.k == CV_STR { return col_text(es, v.s, 255, st); } return 255; }
+fn s_color_own(es: Es&, st: i64) -> i64 { let v = es.cvals[es.styles[st].values + X_COLOR]; if v.k == CV_COLOR { return cv_rgba(v); } if v.k == CV_STR { return col_text(es, v.s, 255, st); } return 255; }
 
 // Style parent in the flat tree: shadow children hang off the host.
 fn style_parent(es: const Es&, n: i64) -> i64 {
     let p = es.nodes[n].parent;
     if p < 0 { return -1; }
-    if es.nodes[p].kind == NK_FRAGMENT { return es.nodes[p].host; }
+    if es.nodes[p].kind == NK_FRAGMENT { return nd_host(es, p); }
     if es.nodes[p].kind == NK_ELEMENT { return p; }
     return -1;
 }
@@ -2831,43 +2822,14 @@ fn style_update(es: Es&) {
         // Start with the last measured sizes. If layout finds a change,
         // cq_again will run the full cascade with the new measurements.
         // A partial restyle appends an entire NX-value row per target.
-        // On animated pages bound the extra space for small documents to
-        // roughly 3.5 MiB before reusing the buffers on the next full pass.
+        // On animated pages bound the extra computed-value space for small
+        // documents well below 2 MiB before reusing buffers on a full pass.
         let extra = if es.css_motion { 512 } else { 4000 };
-        if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 && es.styles.len < es.sd_styles * 3 + extra { style_partial(es); return; }
+        let extra_rows = if es.css_motion { 192 } else { 4000 };
+        if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 &&
+            es.styles.len < es.sd_styles * 3 + extra &&
+            es.cvals.len < es.sd_cvals * 2 + extra_rows * NX { style_partial(es); return; }
     }
-    // A partial pass appends to cvals, so its previous styles are still
-    // there on the first container retry. Later retries reuse this copy.
-    if !es.cq_again { remember_values(es); }
-    if !es.cq_again || es.sd_inc { freeze_values(es); }
-    es.flow_ver = -1;
-    es.sd_inc = false;
-    es.sd_full = false;
-    for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
-    es.sd_nodes.resize(0);
-    if es.css_told || !es.css_motion {
-        es.css_told = false;
-        es.told_vars.clear();
-        es.told_vars.append(es.cvars[..]);
-        es.told_styles.clear();
-        es.told_styles.append(es.styles[..]);
-        for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
-    }
-    es.shared_at.clear();
-    es.shared_styles.clear();
-    es.shared_rules.clear();
-    sh_cache_gen += 1;
-    es.styles.clear();
-    style_row_gen += 1;
-    font_cache_gen += 1;
-    es.feats_used = false;
-    es.feat_of.clear();
-    es.caps_st.clear();
-    es.cvals.clear();
-    es.cvars.clear();
-    es.root_vars = -1;
-    es.root_var_at.clear();
-    es.style_pes.clear();
     es.act.clear();
     es.rule_stale = true;
     es.css_seq = 0;
@@ -2903,6 +2865,49 @@ fn style_update(es: Es&) {
         if priority != w.priority { es.web_fonts[i].priority = priority; es.face_of.clear(); font_cache_gen += 1; }
     }
     css_named_rules(es);
+    // A partial pass appends to cvals, so its previous styles are still
+    // there on the first container retry. Later retries reuse this copy.
+    if es.css_motion {
+        if !es.cq_again { remember_values(es); }
+        if !es.cq_again || es.sd_inc { freeze_values(es); }
+    } else {
+        es.css_prev.clear();
+    }
+    es.flow_ver = -1;
+    es.sd_inc = false;
+    es.sd_full = false;
+    for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
+    es.sd_nodes.resize(0);
+    if es.css_motion {
+        if es.css_told {
+            es.css_told = false;
+            es.told_vars.clear();
+            es.told_vars.append(es.cvars[..]);
+            es.told_styles.clear();
+            es.told_styles.append(es.styles[..]);
+            for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
+        }
+    } else {
+        es.css_told = true;
+        es.told_vars.clear();
+        es.told_styles.clear();
+    }
+    es.shared_at.clear();
+    es.shared_styles.clear();
+    es.shared_rules.clear();
+    es.sh_cache_gen += 1;
+    es.styles.clear();
+    es.style_ext.clear();
+    style_row_gen += 1;
+    font_cache_gen += 1;
+    es.feats_used = false;
+    es.feat_of.clear();
+    es.caps_st.clear();
+    es.cvals.clear();
+    es.cvars.clear();
+    es.root_vars = -1;
+    es.root_var_at.clear();
+    es.style_pes.clear();
     css_registered(es);
     for i in es.nodes.len { es.nodes[i].style = -1; }
     es.css_moving.clear();
@@ -2930,6 +2935,15 @@ fn style_update(es: Es&) {
         }
     }
     es.sd_styles = es.styles.len;
+    es.sd_cvals = es.cvals.len;
+    if !es.cq_used { es.css_prev.clear(); }
+    es.vt.clear();
+    es.rule_cand.clear();
+    es.mlist.clear();
+    es.mkeys.clear();
+    es.ilist.clear();
+    es.ikeys.clear();
+    es.hints.clear();
     es.cx_st = -1;
     es.cx_lh = -1;
     es.cx_zoom = 1.0;
@@ -2959,7 +2973,7 @@ fn css_registered(es: Es&) {
         if r.initial < 0 { continue; }
         let v = reg_value(es, -1, r.initial, r.syntax);
         if v < 0 { continue; }
-        es.cvars.push(CssVar { name: r.name, val: v, next: -1, lev: 0, how: 3 });
+        es.cvars.push(CssVar { name: r.name as i32, val: v as i32, next: -1, lev: 0, how: 3 });
         es.regs[i].slot = es.cvars.len - 1;
     }
 }
@@ -2983,7 +2997,7 @@ fn reg_value(es: Es&, st: i64, text: i64, syntax: i64) -> i64 {
         if v.k == CV_NONE { return -1; }
         if v.k != CV_COLOR { return text; }
         let u0 = es.units.len;
-        css_units_color(es, v.s);
+        css_units_color(es, cv_rgba(v));
         return str_from_tail(es, u0);
     }
     var x = t.a;
@@ -2996,7 +3010,7 @@ fn reg_value(es: Es&, st: i64, text: i64, syntax: i64) -> i64 {
     es.cx_st = st;
     es.cx_lh = st;
     es.cx_zoom = 1.0;
-    if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st) / es.styles[st].zoom; }
+    if st >= 0 { es.cx_node = es.styles[st].node; fs = s_fs(es, st) / st_zoom(es, st); }
     if math { x = css_calc(es, text, fs, 0.0); }
     let u0 = es.units.len;
     if kind == 1 || kind == 2 {
@@ -3067,7 +3081,7 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
         if css_media(es, m) { es.named_use.push(sh.named + i); }
     }
     for i in sh.n {
-        if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: sh.first + i, origin: origin, root: root }); }
+        if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: (sh.first + i) as i32, origin: origin as i32, root: root as i32 }); }
     }
 }
 // A cached sheet can have several owners. Match each owner's loaded faces
@@ -3089,8 +3103,9 @@ recursive fn css_collect(es: Es&, root: i64) {
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT {
             let style = es.nodes[n].name == A_STYLE;
-            if style || es.nodes[n].name == A_LINK && es.nodes[n].value >= 0 && !attr_has(es, n, A_DISABLED) {
-                var text: i64 = es.nodes[n].value;
+            let nv = nd_value(es, n);
+            if style || es.nodes[n].name == A_LINK && nv >= 0 && !attr_has(es, n, A_DISABLED) {
+                var text: i64 = nv;
                 if text < 0 {
                     let c = es.nodes[n].first;
                     if c >= 0 && es.nodes[c].next < 0 { text = es.nodes[c].data; }
@@ -3103,7 +3118,8 @@ recursive fn css_collect(es: Es&, root: i64) {
                     if es.sheets[sh].nfonts > 0 { css_font_layers(es, es.sheets[sh], n); }
                 }
             }
-            if es.nodes[n].shadow >= 0 { css_collect(es, es.nodes[n].shadow); }
+            let nsh = nd_shadow(es, n);
+            if nsh >= 0 { css_collect(es, nsh); }
         }
         n = node_next(es, n, root);
     }
@@ -3177,10 +3193,11 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
                 !es.cq_used && !es.css_motion && es.css_moving.len == 0 && es.css_easing.len == 0 { return; }
         }
     }
-    if es.nodes[c].shadow >= 0 {
+    let csh = nd_shadow(es, c);
+    if csh >= 0 {
         let prev_root = cur_style_root;
-        if prev_root >= 0 { cur_style_root = es.nodes[c].shadow; }
-        style_walk(es, es.nodes[c].shadow, f);
+        if prev_root >= 0 { cur_style_root = csh; }
+        style_walk(es, csh, f);
         cur_style_root = prev_root;
     }
     if es.nodes[c].first >= 0 { style_walk(es, c, f); }
@@ -3193,7 +3210,7 @@ var psig_tab: PsigSlot[64] = [PsigSlot {}; 64];
 var el_sh_tab: ElShareSlot[64] = [ElShareSlot {}; 64];
 
 fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i64) -> i64 {
-    let g = sh_cache_gen as! i32;
+    let g = es.sh_cache_gen as! i32;
     let p32 = psig as! i32;
     let t32 = tag as! i32;
     let c32 = cls as! i32;
@@ -3223,13 +3240,13 @@ fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i6
     return 0;
 }
 fn psig_for_node(es: Es&, parent_sig: i64, n: i64, cls_known: bool, cls_atom0: i64) -> i64 {
-    if parent_sig <= 0 || !el_sh_active || es.nodes[n].ns != 0 || es.nodes[n].state != 0 || es.nodes[n].shadow >= 0 { return 0; }
+    if parent_sig <= 0 || !el_sh_active || es.nodes[n].ns != 0 || es.nodes[n].state != 0 || nd_shadow(es, n) >= 0 { return 0; }
     let nm = es.nodes[n].name;
     if (pe_el_mask & 64) != 0 && (pe_ptag_only < 0 || nm == pe_ptag_only) { return 0; }
     let st = es.nodes[n].style;
     if st < 0 { return 0; }
     let ss = es.styles[st];
-    if ss.zoom != 1.0 || ss.fabs || ss.parts || ss.cols || ss.broken || ss.deep { return 0; }
+    if st_zoom(es, st) != 1.0 || ss.fabs || ss.parts || ss.cols || ss.broken || ss.deep { return 0; }
     var cls_atom = cls_atom0;
     if !cls_known {
         let a0 = es.nodes[n].attr;
@@ -3246,14 +3263,15 @@ fn psig_for_node(es: Es&, parent_sig: i64, n: i64, cls_known: bool, cls_atom0: i
 recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
     let parent_st = if parent_sig > 0 { es.nodes[n].style } else { -1 };
     let rgen = rule_idx_gen as! i32;
-    let sgen = sh_cache_gen as! i32;
-    var c = es.nodes[n].first;
+    let sgen = es.sh_cache_gen as! i32;
+    var c: i64 = es.nodes[n].first;
     while c >= 0 {
         if es.nodes[c].kind == NK_ELEMENT {
             var hit_csig: i64 = -1;
             var c_cls_known = false;
             var c_cls_atom: i64 = -1;
-            if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && es.nodes[c].shadow < 0 {
+            let csh = nd_shadow(es, c);
+            if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
                 let nm = es.nodes[c].name;
                 let pe_ok = (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
                     (pe_after_mask == 0 || (pe_after_tag >= 0 && nm != pe_after_tag));
@@ -3290,11 +3308,11 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                         if found >= 0 {
                             let tpl = el_sh_tab[found].tpl_st as i64;
                             var s = es.styles[tpl];
-                            s.node = c;
-                            s.parent = parent_st;
+                            s.node = c as i32;
+                            s.parent = parent_st as i32;
                             let st = es.styles.len;
                             es.styles.push(s);
-                            es.nodes[c].style = st;
+                            es.nodes[c].style = st as i32;
                             hit_csig = el_sh_tab[found].csig as i64;
                         } else {
                             es.node_dependent = false;
@@ -3304,7 +3322,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                                 let st = es.nodes[c].style;
                                 if st >= 0 && !es.node_dependent && es.hints.len == 0 {
                                     let ss = es.styles[st];
-                                    if ss.before < 0 && ss.after < 0 && ss.marker < 0 && ss.bare_before < 0 && ss.bare_after < 0 && ss.full < 0 {
+                                    if ss.extra < 0 {
                                         let cs = psig_for_node(es, parent_sig, c, true, c_cls_atom);
                                         el_sh_tab[empty_slot].gen = sgen;
                                         el_sh_tab[empty_slot].psig = p32;
@@ -3329,16 +3347,16 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                 style_element(es, c);
                 if es.cq_used { el_sh_active = false; }
             }
-            if es.nodes[c].shadow >= 0 {
+            if csh >= 0 {
                 let prev_root = cur_style_root;
-                if prev_root >= 0 { cur_style_root = es.nodes[c].shadow; }
-                style_tree_sig(es, es.nodes[c].shadow, 0);
+                if prev_root >= 0 { cur_style_root = csh; }
+                style_tree_sig(es, csh, 0);
                 cur_style_root = prev_root;
             }
             let f = es.nodes[c].first;
             if f >= 0 && (es.nodes[f].kind == NK_ELEMENT || es.nodes[f].next >= 0) {
                 var csig: i64 = 0;
-                if el_sh_active && es.nodes[c].shadow < 0 {
+                if el_sh_active && csh < 0 {
                     if hit_csig >= 0 { csig = hit_csig; }
                     else {
                         let base_sig = if parent_sig > 0 { parent_sig } else if es.nodes[n].kind == NK_DOCUMENT { 1 } else { 0 };
@@ -3358,7 +3376,7 @@ recursive fn style_tree(es: Es&, n: i64) {
 // that aren't inherited.
 fn css_vars_start(es: Es&, up: i64) -> i64 {
     if es.regs.len == 0 { return up; }
-    es.cvars.push(CssVar { name: -2, val: -1, next: up, lev: 0, how: 3 });
+    es.cvars.push(CssVar { name: -2, val: -1, next: up as i32, lev: 0, how: 3 });
     return es.cvars.len - 1;
 }
 // Full cascades need the before-change values to start new transitions.
@@ -3381,7 +3399,7 @@ fn freeze_values(es: Es&) {
             es.ktmp[k] = es.css_prev.len;
             es.css_prev.append(es.cvals[start..start + NX]);
         }
-        es.nodes[i].values_prev = es.ktmp[k];
+        es.nodes[i].values_prev = es.ktmp[k] as i32;
     }
     es.ktmp.resize(base);
 }
@@ -3400,11 +3418,13 @@ fn style_reset(es: Es&, st: i64) {
     }
     // Reapplying the cascade for animation starts from the same
     // inherited scale. style_zoom applies the element's own zoom once.
-    es.styles[st].zoom = 1.0;
-    if parent >= 0 && es.styles[parent].zoom != 1.0 {
-        let z = es.styles[parent].zoom;
-        if in_drawing(es, es.styles[st].node, es.styles[parent].node) { style_scale(es, st, 1.0 / z, true); }
-        else { es.styles[st].zoom = z; style_scale(es, st, z, false); }
+    st_set_zoom(es, st, 1.0);
+    if parent >= 0 {
+        let z = st_zoom(es, parent);
+        if z != 1.0 {
+            if in_drawing(es, es.styles[st].node, es.styles[parent].node) { style_scale(es, st, 1.0 / z, true); }
+            else { st_set_zoom(es, st, z); style_scale(es, st, z, false); }
+        }
     }
 }
 // Start a style inheriting from `parent` (a style index or -1).
@@ -3413,7 +3433,7 @@ fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
     var vars: i64 = -1;
     if parent >= 0 { vars = es.styles[parent].vars; }
     vars = css_vars_start(es, vars);
-    es.styles.push(Style { node: node, parent: parent, values: es.cvals.len, vars: vars });
+    es.styles.push(Style { node: node as i32, parent: parent as i32, values: es.cvals.len as i32, vars: vars as i32 });
     let at = es.cvals.len;
     es.cvals.resize(at + NX, CVal {});
     style_reset(es, st);
@@ -3435,15 +3455,15 @@ fn style_zoom(es: Es&, st: i64) {
     let own = s_num(es, st, X_ZOOM, 1.0);
     let up = es.styles[st].parent;
     if own == 1.0 || own <= 0.0 || (up >= 0 && in_drawing(es, es.styles[st].node, es.styles[up].node)) { return; }
-    es.styles[st].zoom = es.styles[st].zoom * own;
+    st_set_zoom(es, st, st_zoom(es, st) * own);
     style_scale(es, st, own, true);
     style_scale(es, st, own, false);
 }
 // How much a style's lengths are its parent's.
 fn style_grown(es: const Es&, st: i64) -> f64 {
     let up = es.styles[st].parent;
-    if up < 0 { return es.styles[st].zoom; }
-    return es.styles[st].zoom / es.styles[up].zoom;
+    if up < 0 { return st_zoom(es, st); }
+    return st_zoom(es, st) / st_zoom(es, up);
 }
 var pe_el_mask: i64 = 0;
 var pe_before_mask: i64 = 0;
@@ -3827,9 +3847,9 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
     }
     if es.rule_cand.len == 0 { return; }
     let root = if cur_style_root >= 0 { cur_style_root } else { node_root(es, n) };
-    let host = es.nodes[n].shadow;
+    let host = nd_shadow(es, n);
     let np = es.nodes[n].parent;
-    let slot = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && es.nodes[np].shadow >= 0 { slot_of(es, n) } else { -1 };
+    let slot = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && nd_shadow(es, np) >= 0 { slot_of(es, n) } else { -1 };
     let filtered = es.rule_cand.len > 4 && bl_ready(es, n);
     for ci in es.rule_cand.len {
         let order = es.rule_cand[ci];
@@ -3857,13 +3877,13 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
             if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
             var layer = if r.layer < 0 { 4000 } else { css_layer_at(es, r.layer) };
             // what a shadow tree says of its host counts for less
-            var origin = ar.origin * 2;
+            var origin: i64 = (ar.origin as i64) * 2;
             if ar.root >= 0 && ar.root != root {
                 origin -= 1;
                 // and what that of the slot does comes before it
                 if slotted { layer += 4096; }
             }
-            let key = origin * 0x400000000000000 + layer * 0x200000000000 + r.spec;
+            let key = origin * 0x400000000000000 + layer * 0x200000000000 + (r.spec as i64);
             // Only sort matches. Break ties by sheet order across candidate lists.
             es.mlist.push(order);
             es.mkeys.push(key);
@@ -3883,61 +3903,62 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
 }
 fn style_element(es: Es&, n: i64) {
     var pn = style_parent(es, n);
-    if pn >= 0 && es.nodes[pn].shadow >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
+    if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
     var parent: i64 = -1;
     if pn >= 0 { parent = es.nodes[pn].style; }
     style_under(es, n, parent);
 }
 // The parent row identifies the entire inherited cascade, including variables.
-// Hash only to find candidates. Validate the ordered rules and their cascade
-// keys before reusing a row. Hints, inline styles and overrides stay private.
+// Hash only to find candidates. Validate the ordered rules, their cascade
+// keys and any inline declaration span before reusing a row.
 fn shared_key(es: const Es&, n: i64, parent: i64, inl: i64) -> i64 {
-    if parent < 0 || inl != 0 || es.hints.len > 0 || es.nodes[n].ns != 0 ||
+    if parent < 0 || es.hints.len > 0 || es.nodes[n].ns != 0 ||
         es.tops.len > 0 || (es.css_over.count > 0 && es.css_over.contains(n)) || es.mlist.len > 64 { return -1; }
-    var key = (es.styles[parent].values + 1) * 31 + es.nodes[n].name;
+    var key: i64 = (((es.styles[parent].values as i64) + 1) * 31 + (es.nodes[n].name as i64)) & 0x7FFFFFFF;
+    if inl != 0 { key = (key * 131 + (inl >> 16) * 17 + (inl & 65535)) & 0x7FFFFFFF; }
     for r in es.mlist { key = (key * 257 + r) & 0x7FFFFFFF; }
     return key;
 }
-var sh_cache_gen: i64 = 1;
 var sh_cgen: i64[256] = [0; 256];
 var sh_ckey: i64[256] = [0; 256];
 var sh_cslot: i64[256] = [0; 256];
 
-fn shared_find(es: const Es&, key: i64, n: i64, parent: i64) -> i64 {
+fn shared_find(es: const Es&, key: i64, n: i64, parent: i64, inl: i64) -> i64 {
     if key < 0 { return -1; }
     let bi = key & 255;
     var slot: i64 = -1;
-    if sh_cgen[bi] == sh_cache_gen && sh_ckey[bi] == key {
+    if sh_cgen[bi] == es.sh_cache_gen && sh_ckey[bi] == key {
         slot = sh_cslot[bi];
     } else {
         slot = dict_or(es.shared_at, key, -1);
         if slot >= 0 {
-            sh_cgen[bi] = sh_cache_gen;
+            sh_cgen[bi] = es.sh_cache_gen;
             sh_ckey[bi] = key;
             sh_cslot[bi] = slot;
         }
     }
     if slot < 0 { return -1; }
     let x = es.shared_styles[slot];
-    if x.tag != es.nodes[n].name || x.inherited != es.styles[parent].values || x.count != es.mlist.len { return -1; }
+    if x.tag != es.nodes[n].name || x.inherited != es.styles[parent].values || x.inl != inl || x.count != es.mlist.len { return -1; }
     for i in x.count {
         if es.shared_rules[x.start + 2 * i] != es.mlist[i] || es.shared_rules[x.start + 2 * i + 1] != es.mkeys[i] { return -1; }
     }
     return slot;
 }
-fn shared_save(es: Es&, key: i64, st: i64) {
+fn shared_save(es: Es&, key: i64, st: i64, inl: i64) {
     if key < 0 || es.node_dependent || es.shared_styles.len >= 2048 || es.shared_at.contains(key) { return; }
     let duration = sv(es, st, X_TRANSITION_DURATION);
     if duration.k == CV_STR && duration.s != es.css_init[X_TRANSITION_DURATION].s { return; }
     let s = es.styles[st];
+    if s.extra >= 0 { return; }
     let slot = es.shared_styles.len;
     es.shared_at.insert(key, slot);
     let bi = key & 255;
-    sh_cgen[bi] = sh_cache_gen;
+    sh_cgen[bi] = es.sh_cache_gen;
     sh_ckey[bi] = key;
     sh_cslot[bi] = slot;
     es.shared_styles.push(SharedStyle { tag: es.nodes[s.node].name, inherited: es.styles[s.parent].values,
-        start: es.shared_rules.len, count: es.mlist.len, template: s });
+        start: es.shared_rules.len as i32, count: es.mlist.len as i32, inl: inl, template: s });
     for i in es.mlist.len { es.shared_rules.push(es.mlist[i]); es.shared_rules.push(es.mkeys[i]); }
 }
 // Element n's style, inheriting from style `parent`.
@@ -3960,23 +3981,23 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         }
     }
     let key = shared_key(es, n, parent, inl);
-    let slot = shared_find(es, key, n, parent);
+    let slot = shared_find(es, key, n, parent, inl);
     let st = es.styles.len;
     if slot >= 0 {
         var s = es.shared_styles[slot].template;
-        s.node = n;
-        s.parent = parent;
+        s.node = n as i32;
+        s.parent = parent as i32;
         es.styles.push(s);
-        es.nodes[n].style = st;
+        es.nodes[n].style = st as i32;
     } else {
         let _st = style_new(es, n, parent);
-        es.nodes[n].style = st;
+        es.nodes[n].style = st as i32;
         es.node_dependent = false;
         style_building = true;
         style_apply(es, st, inl);
         style_building = false;
         style_fix(es, st, n);
-        shared_save(es, key, st);
+        shared_save(es, key, st, inl);
     }
     if es.css_motion { style_motion(es, st, n, inl); }
     if es.ua_sheet >= 0 && es.act.len > 0 {
@@ -3984,23 +4005,23 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         let nm = es.nodes[n].name;
         var b: i64 = -1;
         if pe_before_mask != 0 && (pe_before_tag < 0 || nm == pe_before_tag) { b = style_pseudo(es, st, n, W_BEFORE, false); }
-        es.styles[st].before = b;
+        st_set_before(es, st, b);
         var a: i64 = -1;
         if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) { a = style_pseudo(es, st, n, W_AFTER, false); }
-        es.styles[st].after = a;
-        if es.any_marker && s_kw(es, st, X_DISPLAY) == W_LIST_ITEM { let m = style_pseudo(es, st, n, atom(es, "marker"), false); es.styles[st].marker = m; }
+        st_set_after(es, st, a);
+        if es.any_marker && s_kw(es, st, X_DISPLAY) == W_LIST_ITEM { let m = style_pseudo(es, st, n, atom(es, "marker"), false); st_set_marker(es, st, m); }
     }
 }
 // The style that ::before or ::after has, though it may generate nothing.
 fn style_bare(es: Es&, st: i64, pe: i64) -> i64 {
-    var r = es.styles[st].before;
-    if pe == W_AFTER { r = es.styles[st].after; }
+    var r = st_before(es, st);
+    if pe == W_AFTER { r = st_after(es, st); }
     if r >= 0 { return r; }
-    r = es.styles[st].bare_before;
-    if pe == W_AFTER { r = es.styles[st].bare_after; }
+    r = st_bare_before(es, st);
+    if pe == W_AFTER { r = st_bare_after(es, st); }
     if r >= 0 { return r; }
     let b = style_pseudo(es, st, es.styles[st].node, pe, true);
-    if pe == W_AFTER { es.styles[st].bare_after = b; } else { es.styles[st].bare_before = b; }
+    if pe == W_AFTER { st_set_bare_after(es, st, b); } else { st_set_bare_before(es, st, b); }
     return b;
 }
 // Style of ::before or ::after, or -1 when it generates nothing (unless `all`).
@@ -4009,6 +4030,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     es.mkeys.clear();
     css_match_rules(es, n, pe);
     if es.mlist.len == 0 && !all { return -1; }
+    let se_mark = es.style_ext.len;
     let ps = style_new(es, n, st);
     es.hints.clear();
     style_building = true;
@@ -4019,6 +4041,7 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     if c.k == CV_KW && (c.s == W_NONE || c.s == W_NORMAL) && !all {
         es.cvals.resize(es.styles[ps].values);
         es.styles.resize(ps);
+        es.style_ext.resize(se_mark);
         style_row_gen += 1;
         font_cache_gen += 1;
         return -1;
@@ -4120,7 +4143,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         var vars: i64 = -1;
         if es.styles[st].parent >= 0 { vars = es.styles[es.styles[st].parent].vars; }
         vars = css_vars_start(es, vars);
-        es.styles[st].vars = vars;
+        es.styles[st].vars = vars as i32;
         es.over_d0 = m;
         es.over_dn = dn;
         style_building = true;
@@ -4140,7 +4163,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     let from = es.styles[src];
     let st = es.styles.len;
     es.styles.push(from);
-    es.styles[st].values = es.cvals.len;
+    es.styles[st].values = es.cvals.len as i32;
     for p in NX { let v = es.cvals[es.styles[src].values + p]; es.cvals.push(v); }
     es.fs_base = 16.0;
     if from.parent >= 0 { es.fs_base = s_fs(es, from.parent); }
@@ -4215,7 +4238,7 @@ fn counter_hint(es: Es&, what: const u8[:], k: i64) -> CVal {
     let u0 = es.units.len;
     units_ascii(es, what);
     units_num(es, k as f64);
-    return CVal { k: CV_STR, s: str_from_tail(es, u0) };
+    return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
 }
 fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
@@ -4226,7 +4249,7 @@ fn style_hints(es: Es&, n: i64) {
             if nm == A_OL {
                 let k, ok = attr_whole(es, n, A_START_ATTR);
                 let rev = attr_get(es, n, atom(es, "reversed")) >= 0;
-                if rev && !ok { let u0 = es.units.len; units_ascii(es, "reversed(list-item)"); style_hint(es, X_COUNTER_RESET, CVal { k: CV_STR, s: str_from_tail(es, u0) }); }
+                if rev && !ok { let u0 = es.units.len; units_ascii(es, "reversed(list-item)"); style_hint(es, X_COUNTER_RESET, CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 }); }
                 else if rev { style_hint(es, X_COUNTER_RESET, counter_hint(es, "reversed(list-item) ", k + 1)); }
                 else if ok { style_hint(es, X_COUNTER_RESET, counter_hint(es, "list-item ", k - 1)); }
             }
@@ -4504,7 +4527,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if d.prop == -2 {
             if pass == 0 {
                 es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars, lev: es.cur_key });
-                es.styles[st].vars = es.cvars.len - 1;
+                es.styles[st].vars = (es.cvars.len - 1) as i32;
             }
             continue;
         }
@@ -4550,8 +4573,8 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
 fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
-    es.cvars.push(CssVar { name: name, val: text, next: es.styles[st].vars, lev: es.cur_key });
-    es.styles[st].vars = es.cvars.len - 1;
+    es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key });
+    es.styles[st].vars = (es.cvars.len - 1) as i32;
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
@@ -4984,7 +5007,7 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     es.cvstack.push(i);
     let was_taint = es.sub_taint;
     es.sub_taint = false;
-    var val = v.val;
+    var val: i64 = v.val;
     if val >= 0 {
         let s = es.strs[val];
         if var_next(es, s.start, s.start + s.len) >= 0 { val = css_subst(es, val, vars, false); }
@@ -5004,7 +5027,7 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
         if es.regs[reg].inherits { val = css_var_value(es, up, v.name); }
         else if es.regs[reg].slot >= 0 { let w = es.cvars[es.regs[reg].slot].val; val = w; }
     }
-    es.cvars[i].val = val;
+    es.cvars[i].val = val as i32;
     es.cvars[i].how = 3;
 }
 // Work out the custom properties style st has of its own.
@@ -5070,14 +5093,14 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
             if p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { es.box_inherited = true; }
             var k = style_grown(es, st);
-            if parent >= 0 { es.cvals[at] = es.cvals[es.styles[parent].values + p]; } else { es.cvals[at] = es.css_init[p]; k = es.styles[st].zoom; }
+            if parent >= 0 { es.cvals[at] = es.cvals[es.styles[parent].values + p]; } else { es.cvals[at] = es.css_init[p]; k = st_zoom(es, st); }
             if es.cvals[at].k == CV_LEN { es.cvals[at].a *= k; }
             return;
         }
-        if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; if es.cvals[at].k == CV_LEN { es.cvals[at].a *= es.styles[st].zoom; } return; }
+        if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; if es.cvals[at].k == CV_LEN { es.cvals[at].a *= st_zoom(es, st); } return; }
         if css_reverts(w) { style_revert(es, st, p, w); return; }
-        if p == X_ZOOM { es.cvals[at] = CVal { k: CV_NUM, a: 1.0 }; return; }
-        if p == X_FONT_SIZE { var x = style_font_kw(es, w); if w != W_LARGER && w != W_SMALLER { x *= es.styles[st].zoom; } es.cvals[at] = cv_px(x); return; }
+        if p == X_ZOOM { es.cvals[at] = CVal { k: CV_NUM as u8, a: 1.0 }; return; }
+        if p == X_FONT_SIZE { var x = style_font_kw(es, w); if w != W_LARGER && w != W_SMALLER { x *= st_zoom(es, st); } es.cvals[at] = cv_px(x); return; }
         if p == X_FONT_WEIGHT {
             var pw = 400.0;
             if parent >= 0 { pw = s_num(es, parent, X_FONT_WEIGHT, 400.0); }
@@ -5091,7 +5114,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if p == X_ZOOM && v.k == CV_NUM && v.a <= 0.0 { if v.a == 0.0 { es.cvals[at] = CVal { k: CV_NUM, a: 1.0 }; } return; }
     var fs = es.fs_base;
-    es.cx_zoom = es.styles[st].zoom;
+    es.cx_zoom = st_zoom(es, st);
     es.cx_st = st;
     es.cx_lh = st;
     es.cx_node = es.styles[st].node;
@@ -5117,14 +5140,14 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if b - b != 0.0 { es.cvals[at] = cv_px(css_finite(b)); return; }
         let a = css_calc_raw(es, v.s, fs, 0.0);
         let c = css_calc_raw(es, v.s, fs, 1000.0);
-        if a == b && b == c { es.cvals[at] = CVal { k: CV_LEN, a: a, s: css_calc_percent(es, v.s) as i64 }; return; }
+        if a == b && b == c { es.cvals[at] = CVal { k: CV_LEN, a: a, s: css_calc_percent(es, v.s) as i32 }; return; }
         let slope = (b - a) / 100.0;
         if abs_f(a + slope * 1000.0 - c) < 0.001 { es.cvals[at] = CVal { k: CV_LEN, a: a, b: slope * 100.0, s: 1 }; return; }
         es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s };
         return;
     }
     es.cvals[at] = v;
-    if v.k == CV_LEN { es.cvals[at].a = v.a * es.styles[st].zoom; }
+    if v.k == CV_LEN { es.cvals[at].a = v.a * st_zoom(es, st); }
     if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE) { css_want(es, v.s); }
     if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s); }
 }
@@ -5372,7 +5395,7 @@ fn css_units_color(es: Es&, c: i64) {
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     var v = sv(es, st, p);
     if v.k == CV_STR { return v.s; }
-    let z = es.styles[st].zoom;
+    let z = st_zoom(es, st);
     if v.k == CV_LEN { v.a = v.a / z; }
     if p == X_BORDER_SPACING {
         var y = sv(es, st, X_BORDER_SPACING_Y);

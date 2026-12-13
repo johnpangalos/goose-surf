@@ -157,15 +157,18 @@ recursive fn cnt_scan(es: Es&, n: i64, name: i64) -> bool {
 recursive fn cnt_scan_in(es: Es&, n: i64, name: i64) {
     let st = es.nodes[n].style;
     if st < 0 { return; }
-    if es.styles[st].before >= 0 { if cnt_tally(es, es.styles[st].before, name, false, false) { return; } }
+    let bef = st_before(es, st);
+    if bef >= 0 { if cnt_tally(es, bef, name, false, false) { return; } }
     var root = n;
-    if es.nodes[n].shadow >= 0 { root = es.nodes[n].shadow; }
-    var c = es.nodes[root].first;
+    let sh = nd_shadow(es, n);
+    if sh >= 0 { root = sh; }
+    var c: i64 = es.nodes[root].first;
     while c >= 0 && !es.cnt_done {
         if cnt_scan(es, c, name) { return; }
         c = es.nodes[c].next;
     }
-    if es.styles[st].after >= 0 { cnt_tally(es, es.styles[st].after, name, false, false); }
+    let aft = st_after(es, st);
+    if aft >= 0 { cnt_tally(es, aft, name, false, false); }
 }
 
 // ---------------------------------------------------------------- numbers

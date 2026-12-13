@@ -64,7 +64,7 @@ recursive fn svg_chars(es: Es&, n: i64, path: i64, keep0: bool) {
                     if tt == W_UPPERCASE || tt == W_CAPITALIZE && (es.schars.len == 0 || es.schars[es.schars.len - 1].u == 32) { u = upper_unit(u); }
                     else if tt == W_LOWERCASE { u = lower_unit(u); }
                 }
-                var own = st;
+                var own: i64 = st;
                 if caps > 0 {
                     let small = caps_small(es, st, u, false);
                     if caps == 2 || small == (caps == 1) { own = caps_style(es, st); }
@@ -179,7 +179,7 @@ fn svg_collect_text(es: Es&, t: i64) -> i64 {
 // character ranges before document.fonts.ready, including text outlines
 // used by a clipPath. The rest of SVG text layout can wait for paint.
 fn svg_text_fonts(es: Es&, root: i64) {
-    var n = es.nodes[root].first;
+    var n: i64 = es.nodes[root].first;
     while n >= 0 {
         let q = es.nodes[n];
         if q.kind == NK_ELEMENT && q.ns == 1 && q.style >= 0 && svg_is(es, n, "text") && s_kw(es, q.style, X_DISPLAY) != W_NONE {
@@ -462,7 +462,8 @@ fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool) {
 }
 // How high and low a letter's cell goes.
 fn svg_cell(es: Es&, c: const SChar&) -> f64, f64 {
-    let st = if es.styles[c.st].full >= 0 { es.styles[c.st].full } else { c.st };
+    let cf = st_full(es, c.st);
+    let st = if cf >= 0 { cf } else { c.st };
     let face = style_face(es, st);
     let size = s_fs(es, st);
     return face_asc(es, face, size), face_desc(es, face, size);

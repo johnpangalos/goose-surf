@@ -621,7 +621,7 @@ fn svg_return(es: Es&, n: i64) {
     while es.svg_lent.len > 0 {
         let at = es.svg_lent.len - 2;
         let c = es.svg_lent[at];
-        es.nodes[c].style = es.svg_lent[at + 1];
+        es.nodes[c].style = es.svg_lent[at + 1] as i32;
         es.svg_lent.resize(at);
         if c == n { return; }
     }
@@ -688,7 +688,7 @@ fn svg_view_in(es: Es&, n: i64, w: f64, h: f64) -> bool {
     if k != 4 {
         // it is zoomed as a whole
         if es.nodes[n].style >= 0 {
-            let z = es.styles[es.nodes[n].style].zoom;
+            let z = st_zoom(es, es.nodes[n].style);
             if z != 1.0 { es.svg_w = w / z; es.svg_h = h / z; pm_mul(es, z, 0.0, 0.0, z, 0.0, 0.0); }
         }
         return true;
@@ -794,7 +794,7 @@ recursive fn svg_clip_cover(es: Es&, cp: i64, box: Rect, dest: ClipTarget, depth
     let unit = es.pm;
     var c = es.nodes[cp].first;
     while c >= 0 {
-        var t = c;
+        var t: i64 = c;
         c = es.nodes[c].next;
         if es.nodes[t].kind != NK_ELEMENT || es.nodes[t].style < 0 { continue; }
         let st = es.nodes[t].style;
@@ -949,7 +949,7 @@ fn svg_draw(es: Es&, n: i64, x: f64, y: f64, w: f64, h: f64, k: f64) {
 // An svg element in the page.
 fn svg_box_draw(es: Es&, b: i64) {
     let q = es.boxes[b];
-    let x = dev_x(es, q.ax + q.bl + q.pl); let y = dev_y(es, q.ay + q.bt + q.pt);
+    let x = dev_x(es, q.ax + lb_bl(es, q) + lb_pl(es, q)); let y = dev_y(es, q.ay + lb_bt(es, q) + lb_pt(es, q));
     svg_draw(es, q.node, x, y, (q.w - hedge(es, b)) * es.p_s, (q.h - vedge(es, b)) * es.p_s, es.p_s);
 }
 // An SVG image over w x h pixels of their own, into es.lay. (tw, th) is how
@@ -1104,7 +1104,7 @@ fn svg_place(es: Es&, n: i64) -> i64 {
 }
 fn svg_start(es: Es&, n: i64, b: i64) -> bool {
     let q = es.boxes[b];
-    es.pm = [1.0, 0.0, 0.0, 1.0, q.ax + q.bl + q.pl, q.ay + q.bt + q.pt];
+    es.pm = [1.0, 0.0, 0.0, 1.0, q.ax + lb_bl(es, q) + lb_pl(es, q), q.ay + lb_bt(es, q) + lb_pt(es, q)];
     return svg_view_in(es, n, q.w - hedge(es, b), q.h - vedge(es, b));
 }
 // The bounds on the page of an element in an svg one, and the box it is drawn

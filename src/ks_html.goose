@@ -356,7 +356,7 @@ fn h_text_units(es: Es&, lo: i64, hi: i64) {
 fn h_new(es: Es&, name: i64, ns: i64) -> i64 {
     if name == A_P && ns == 0 { es.h.saw_p = true; }
     let n = node_new(es, NK_ELEMENT, name);
-    es.nodes[n].ns = ns;
+    es.nodes[n].ns = ns as i32;
     return n;
 }
 // The element for the start tag at hand.
@@ -370,9 +370,9 @@ fn h_create(es: Es&, name: i64) -> i64 {
         es.hp_prebuilt = -1;
     }
     let c = tag_code(es, name);
-    if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | NS_CHECKED; }
-    if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | NS_SELECTED; }
-    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | NS_SCRIPT_DONE; }
+    if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | (NS_CHECKED as u16); }
+    if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | (NS_SELECTED as u16); }
+    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
     h_seen(es, n, c, name);
     return n;
 }
@@ -636,7 +636,7 @@ fn str_starts_nocase(es: const Es&, id: i64, b: const u8[:]) -> bool {
 // Is the token (0 start tag, 1 text, 2 anything else) for foreign content?
 fn h_foreign(es: const Es&, kind: i64, c: i64) -> bool {
     if h_len(es) <= 0 { return false; }
-    var ns = es.nodes[h_top(es)].ns;
+    var ns: i64 = es.nodes[h_top(es)].ns;
     let ctx = es.h.frag && h_len(es) == 1;
     if ctx { ns = es.h.ctx_ns; }
     if ns == 0 { return false; }
@@ -684,7 +684,7 @@ fn h_foreign_el(es: Es&, name: i64, ns: i64) {
     }
     h_put(es, n);
     es.hp_stack.push(n);
-    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | NS_SCRIPT_DONE; }
+    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
     if es.h.selfclose { h_pop(es); }
 }
 // xlink:, xml: and xmlns attributes of foreign elements have namespaces.
@@ -698,10 +698,10 @@ fn h_attr_ns(es: Es&, n: i64, an: i64) {
     else if str_eq_ascii(es, an, "xlink:href") || str_eq_ascii(es, an, "xlink:title") || str_eq_ascii(es, an, "xlink:show") || str_eq_ascii(es, an, "xlink:role") || str_eq_ascii(es, an, "xlink:type") || str_eq_ascii(es, an, "xlink:actuate") || str_eq_ascii(es, an, "xlink:arcrole") { ns = 4; cut = 6; }
     if ns == 0 { return; }
     let at = attr_find(es, n, an);
-    es.attrs[at].ns = ns;
+    es.attrs[at].ns = ns as i32;
     if cut > 0 {
         let local = intern(es, str_slice(es, an, cut, s.len));
-        es.attrs[at].local = local;
+        es.attrs[at].local = local as i32;
     }
 }
 fn h_foreign_end(es: Es&, name: i64, c: i64) -> bool {
@@ -1402,7 +1402,7 @@ fn h_eof(es: Es&) {
             IM_AFTER_HEAD => { h_keep_attrs_body(es); },
             IM_TEXT => {
                 let t = h_top(es);
-                if t >= 0 && node_code(es, t) == HT_SCRIPT { es.nodes[t].state = es.nodes[t].state | NS_SCRIPT_DONE; }
+                if t >= 0 && node_code(es, t) == HT_SCRIPT { es.nodes[t].state = es.nodes[t].state | (NS_SCRIPT_DONE as u16); }
                 h_pop(es);
                 es.h.mode = es.h.omode;
             },
@@ -1418,7 +1418,7 @@ fn h_eof(es: Es&) {
 }
 fn h_comment(es: Es&, data: i64) {
     let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
-    es.nodes[n].data = data;
+    es.nodes[n].data = data as i32;
     let m = es.h.mode;
     if m == IM_INITIAL || m == IM_BEFORE_HTML || m == IM_AFTER_AFTER_BODY || m == IM_AFTER_AFTER_FRAMESET { node_append(es, es.h.root, n); return; }
     if m == IM_AFTER_BODY { node_append(es, es.hp_stack[es.h.base], n); return; }
@@ -1428,8 +1428,8 @@ fn h_no_doctype(es: Es&) { if !es.h.frag { es.h.quirks = true; if es.h.root == e
 fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
     if es.h.mode != IM_INITIAL { return; }
     let n = node_new(es, NK_DOCTYPE, name);
-    es.nodes[n].data = pub;
-    es.nodes[n].value = sys;
+    es.nodes[n].data = pub as i32;
+    nd_set_value(es, n, sys);
     node_append(es, es.h.root, n);
     es.h.mode = IM_BEFORE_HTML;
     var quirks = force || !str_eq_ascii(es, name, "html");
@@ -1678,7 +1678,7 @@ fn h_markup(es: Es&) -> bool {
             h_comment(es, text);
             let pi = es.nodes.len - 1;
             es.nodes[pi].kind = 7;
-            es.nodes[pi].name = target;
+            es.nodes[pi].name = target as i32;
             return true;
         }
     }
@@ -1901,6 +1901,7 @@ fn h_begin(es: Es&, root: i64) {
 fn html_open(es: Es&, root: i64) {
     h_begin(es, root);
     es.h.frag = false;
+    if root == es.doc { es.trimmed_doc = -1; }
 }
 // Parse more of the open document: `src`, the end of it if final.
 fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
@@ -1921,6 +1922,12 @@ fn h_close(es: Es&) {
     es.hp_stack.resize(es.h.base);
     es.hp_fmt.resize(es.h.fbase);
     es.hp_tmodes.resize(es.h.tbase);
+    if es.h.base == 0 {
+        es.hp_vb.clear();
+        es.hp_nb.clear();
+        es.hp_an.clear();
+        es.hp_av.clear();
+    }
 }
 // Parse the string `src` into `root` in one go. `ctx` is the fragment context
 // element's name in namespace `ns`, or -1 to build a full document.

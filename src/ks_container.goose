@@ -37,7 +37,7 @@ fn sizeless(es: Es&, b: i64) -> i64 {
 // the shadow tree it's in, or its parent.
 fn flat_up(es: Es&, n: i64) -> i64 {
     let p = style_parent(es, n);
-    if p >= 0 && es.nodes[p].shadow >= 0 && es.nodes[n].parent == p { let s = slot_of(es, n); if s >= 0 { return s; } }
+    if p >= 0 && nd_shadow(es, p) >= 0 && es.nodes[n].parent == p { let s = slot_of(es, n); if s >= 0 { return s; } }
     return p;
 }
 // One hundredth of the container's width or height, for units such as cqw.

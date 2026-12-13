@@ -639,8 +639,8 @@ fn grad_at(es: const Es&, g: Grad, u: f64, v: f64) -> i64 {
 fn box_part(es: const Es&, b: i64, r: Rect, how: i64) -> Rect {
     let q = es.boxes[b];
     if how == 0 { return r; }
-    var t = q.bt; var rt = q.br; var bt = q.bb; var l = q.bl;
-    if how == 2 { t += q.pt; rt += q.pr; bt += q.pb; l += q.pl; }
+    var t = lb_bt(es, q); var rt = lb_br(es, q); var bt = lb_bb(es, q); var l = lb_bl(es, q);
+    if how == 2 { t += lb_pt(es, q); rt += lb_pr(es, q); bt += lb_pb(es, q); l += lb_pl(es, q); }
     return Rect { x: r.x + l, y: r.y + t, w: max(0.0, r.w - l - rt), h: max(0.0, r.h - t - bt) };
 }
 // Which box of its own a value names: 0 border, 1 padding, 2 content, 3 none of them.
@@ -654,8 +654,8 @@ fn named_box(es: const Es&, st: i64, p: i64, k: i64) -> i64 {
 fn shape_part(es: const Es&, b: i64, s: const Shape&, how: i64) -> Shape {
     let q = es.boxes[b];
     let z = es.p_s;
-    if how == 1 { return shape_inset(s, 0.0, r0(q.bt * z), r0(q.br * z), r0(q.bb * z), r0(q.bl * z)); }
-    if how == 2 { return shape_inset(s, 0.0, r0((q.bt + q.pt) * z), r0((q.br + q.pr) * z), r0((q.bb + q.pb) * z), r0((q.bl + q.pl) * z)); }
+    if how == 1 { return shape_inset(s, 0.0, r0(lb_bt(es, q) * z), r0(lb_br(es, q) * z), r0(lb_bb(es, q) * z), r0(lb_bl(es, q) * z)); }
+    if how == 2 { return shape_inset(s, 0.0, r0((lb_bt(es, q) + lb_pt(es, q)) * z), r0((lb_br(es, q) + lb_pr(es, q)) * z), r0((lb_bb(es, q) + lb_pb(es, q)) * z), r0((lb_bl(es, q) + lb_pl(es, q)) * z)); }
     return s;
 }
 // A box's background: its colour and images, in a shape.
@@ -741,7 +741,7 @@ fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: 
     if pic.k == 0 { return; }
     // where it goes
     var area = box_part(es, b, r, named_box(es, st, org_, k));
-    if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && es.boxes[b].tf < 0 { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
+    if !mask && list_is(es, st, X_BACKGROUND_ATTACHMENT, k, "fixed") && bx_tf(es, b) < 0 { area = Rect { x: es.doc_sx, y: es.doc_sy, w: es.vw, h: es.vh }; }
     let ax = r0(dev_x(es, area.x)); let ay = r0(dev_y(es, area.y));
     let w = r0(dev_x(es, area.x + area.w)) - ax; let h = r0(dev_y(es, area.y + area.h)) - ay;
     // how big a piece is
@@ -1076,7 +1076,7 @@ fn ref_box(es: Es&, b: i64, word: i64) -> Rect {
     if word < 0 { return r; }
     if str_eq_ascii(es, word, "padding-box") { return box_part(es, b, r, 1); }
     if str_eq_ascii(es, word, "content-box") || str_eq_ascii(es, word, "fill-box") { return box_part(es, b, r, 2); }
-    if str_eq_ascii(es, word, "margin-box") { return Rect { x: r.x - q.ml, y: r.y - q.mt, w: r.w + q.ml + q.mr, h: r.h + q.mt + q.mb }; }
+    if str_eq_ascii(es, word, "margin-box") { return Rect { x: r.x - lb_ml(es, q), y: r.y - lb_mt(es, q), w: r.w + lb_ml(es, q) + lb_mr(es, q), h: r.h + lb_mt(es, q) + lb_mb(es, q) }; }
     return r;
 }
 // A box's own rectangle; around all its pieces when it is inline.
@@ -1392,7 +1392,7 @@ recursive fn clip_cover(es: Es&, b: i64, dest: ClipTarget) -> bool {
         else if str_eq_ascii(es, word, "margin-box") {
             let x = es.boxes[b];
             s = Shape { x0: r0(dev_x(es, r.x)), y0: r0(dev_y(es, r.y)), x1: r0(dev_x(es, r.x + r.w)), y1: r0(dev_y(es, r.y + r.h)) };
-            if is_round(s0) { let g = shape_outset(s0, max(0.0, min(min(x.mt, x.mb), min(x.ml, x.mr))) * es.p_s); s.tl = g.tl; s.tr = g.tr; s.br = g.br; s.bl = g.bl; s.tlv = g.tlv; s.trv = g.trv; s.brv = g.brv; s.blv = g.blv; }
+            if is_round(s0) { let g = shape_outset(s0, max(0.0, min(min(lb_mt(es, x), lb_mb(es, x)), min(lb_ml(es, x), lb_mr(es, x)))) * es.p_s); s.tl = g.tl; s.tr = g.tr; s.br = g.br; s.bl = g.bl; s.tlv = g.tlv; s.trv = g.trv; s.brv = g.brv; s.blv = g.blv; }
         }
         let from = path_start(es);
         es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1633,7 +1633,7 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     let st = q.st;
     let opacity = s_num(es, st, X_OPACITY, 1.0);
     if opacity <= 0.0 { return; }
-    let x0, y0, x1, y1 = items_bounds(es, lo, hi, q.tf);
+    let x0, y0, x1, y1 = items_bounds(es, lo, hi, lb_tf(es, q));
     if x1 <= x0 || y1 <= y0 { return; }
     flt_of(es, b, lo, hi);
     let reach = filter_reach(es, st, X_FILTER);
@@ -1669,7 +1669,7 @@ fn flt_of(es: Es&, b: i64, lo: i64, hi: i64) {
     let r = own_rect(es, b);
     var x0 = r.x; var y0 = r.y; var x1 = x0 + r.w; var y1 = y0 + r.h;
     if sv(es, q.st, X_FILTER).k == CV_STR {
-        let a0, b0, a1, b1 = some_bounds(es, lo, hi, q.tf, b);
+        let a0, b0, a1, b1 = some_bounds(es, lo, hi, lb_tf(es, q), b);
         x0 = min(x0, a0); y0 = min(y0, b0); x1 = max(x1, a1); y1 = max(y1, b1);
     }
     es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: x0 - q.ax, by: y0 - q.ay, bw: x1 - x0, bh: y1 - y0, vw: es.vw, vh: es.vh };

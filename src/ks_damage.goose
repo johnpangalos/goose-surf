@@ -29,11 +29,12 @@ fn damage_signature(es: Es&, n: i64) -> u64 {
     h = damage_mix(h, f64_bits(r.h));
     let x = es.nodes[n];
     h = damage_mix(h, x.state as! u64);
-    if x.value >= 0 { h = damage_mix(h, str_hash(es, x.value)); }
+    let xv = nd_value(es, n);
+    if xv >= 0 { h = damage_mix(h, str_hash(es, xv)); }
     if x.style >= 0 {
         h = damage_style(es, h, x.style);
-        h = damage_style(es, h, es.styles[x.style].before);
-        h = damage_style(es, h, es.styles[x.style].after);
+        h = damage_style(es, h, st_before(es, x.style));
+        h = damage_style(es, h, st_after(es, x.style));
     }
     var c = x.first;
     while c >= 0 {

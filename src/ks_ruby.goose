@@ -65,7 +65,7 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     es.boxes[base].x = at;
     es.boxes[base].y = 0.0;
     box_edges(es, t, w);
-    lay(es, t, max(0.0, w - es.boxes[t].ml - es.boxes[t].mr), -1.0, -1.0);
+    lay(es, t, max(0.0, w - bx_ml(es, t) - bx_mr(es, t)), -1.0, -1.0);
     let st = es.boxes[b].st;
     let face = style_face(es, st);
     let fs = s_fs(es, st);
@@ -76,24 +76,24 @@ recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
     let tface = style_face(es, tst);
     let tf = s_fs(es, tst);
     let tup = tf * es.faces[tface].em;
-    var t0 = es.boxes[t].b0;
-    var t1 = es.boxes[t].b1;
+    var t0 = bx_b0(es, t);
+    var t1 = bx_b1(es, t);
     if t0 < 0.0 { t0 = face_asc(es, tface, tf); t1 = t0; }
     // the em of one ends where that of the other starts
-    var first = es.boxes[base].b0;
-    var last = es.boxes[base].b1;
+    var first = bx_b0(es, base);
+    var last = bx_b1(es, base);
     if first < 0.0 { first = asc; last = asc; }
-    es.boxes[t].x = es.boxes[t].ml;
+    es.boxes[t].x = bx_ml(es, t);
     es.boxes[t].y = if ruby_under(es, b) { floor(last + down - t0 + tup + 0.45) } else { floor(first - ceil(up) - t1 - face_desc(es, tface, tf) + 0.5) };
     let ba = ruby_empty_atom(es, base);
     let ta = ruby_empty_atom(es, t);
     if ba >= 0 && ta >= 0 {
         let q = es.boxes[ba];
         let r = es.boxes[ta];
-        es.boxes[t].y = if ruby_under(es, b) { q.y + q.h + q.mb - r.y } else { q.y - (r.y + r.h + r.mb) };
+        es.boxes[t].y = if ruby_under(es, b) { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
     }
-    es.boxes[b].b0 = first;
-    es.boxes[b].b1 = last;
+    bx_set_b0(es, b, first);
+    bx_set_b1(es, b, last);
     let _l = lo;
     return es.boxes[base].h;
 }
@@ -105,7 +105,7 @@ fn ruby_under(es: Es&, b: i64) -> bool {
 recursive fn ruby_hangs(es: Es&, mark: i64) {
     for i in mark..es.items.len {
         let it = es.items[i];
-        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || es.boxes[it.box].ml != 0.0 || es.boxes[it.box].mr != 0.0 { continue; }
+        if it.k != IT_ATOM || es.boxes[it.box].ruby != 1 || bx_ml(es, it.box) != 0.0 || bx_mr(es, it.box) != 0.0 { continue; }
         let b = it.box;
         let o = kept_of(es, es.boxes[b].st, "ruby-overhang", "", "", true);
         if o >= 0 && str_eq_ascii(es, o, "none") { continue; }
@@ -115,9 +115,9 @@ recursive fn ruby_hangs(es: Es&, mark: i64) {
         if tw <= bw { continue; }
         let hang = min((tw - bw) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
         let left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
-        if left > 0.0 { es.boxes[b].ml = -left; es.items[i].w -= left; }
+        if left > 0.0 { bx_set_ml(es, b, -left); es.items[i].w -= left; }
         let right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
-        if right > 0.0 { es.boxes[b].mr = -right; es.items[i].w -= right; }
+        if right > 0.0 { bx_set_mr(es, b, -right); es.items[i].w -= right; }
     }
 }
 // How much text there is next to item i for what's in it to hang over.
@@ -154,16 +154,16 @@ fn ruby_room(es: Es&, p: i64, e: i64, a: f64) -> f64, f64 {
         let ta = ruby_empty_atom(es, x.last);
         if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
             let r = es.boxes[ta];
-            let y = a - x.b1 + t.y + r.y;
-            if ruby_under(es, it.box) { under = max(under, y + r.h + r.mb); }
-            else { over = min(over, y - r.mt); }
+            let y = a - lb_b1(es, x) + t.y + r.y;
+            if ruby_under(es, it.box) { under = max(under, y + r.h + lb_mb(es, r)); }
+            else { over = min(over, y - lb_mt(es, r)); }
             continue;
         }
         // as far as its em
         let face = style_face(es, t.st);
         let fs = s_fs(es, t.st);
         let up = fs * es.faces[face].em;
-        if t.y < x.b0 { over = min(over, a - x.b1 + t.y + max(t.b0, 0.0) - up); } else { under = max(under, a - x.b1 + t.y + max(t.b1, 0.0) + fs - up); }
+        if t.y < lb_b0(es, x) { over = min(over, a - lb_b1(es, x) + t.y + max(lb_b0(es, t), 0.0) - up); } else { under = max(under, a - lb_b1(es, x) + t.y + max(lb_b1(es, t), 0.0) + fs - up); }
     }
     return over, under;
 }

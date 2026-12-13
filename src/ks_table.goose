@@ -7,9 +7,9 @@ fn table_spacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { ret
 fn table_rowspacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { return 0.0; } return s_px(es, es.boxes[b].st, X_BORDER_SPACING_Y); }
 // What a table has in it: es.tinfo's entry for b.
 fn table_info(es: Es&, b: i64) -> i64 {
-    if es.boxes[b].tbl >= 0 { return es.boxes[b].tbl; }
+    if bx_tbl(es, b) >= 0 { return bx_tbl(es, b); }
     let id = es.tinfo.len;
-    es.boxes[b].tbl = id;
+    bx_set_tbl(es, b, id);
     var t = TInfo { cells: es.tcells.len, rows: es.trows.len };
     for pass in 3 {
         var c = es.boxes[b].first;
@@ -40,10 +40,10 @@ fn table_info(es: Es&, b: i64) -> i64 {
             let x = es.boxes[c];
             if x.out < 3 {
                 var rs = last - r;
-                if x.rspan > 0 { rs = min(x.rspan, rs); }
-                while !grid_free(es, gm, at, r, x.cspan, rs) { at += 1; }
-                es.gi.push(GItem { box: c, c: at, r: r, cs: x.cspan, rs: rs });
-                at += x.cspan;
+                if lb_rspan(es, x) > 0 { rs = min(lb_rspan(es, x), rs); }
+                while !grid_free(es, gm, at, r, lb_cspan(es, x), rs) { at += 1; }
+                es.gi.push(GItem { box: c, c: at, r: r, cs: lb_cspan(es, x), rs: rs });
+                at += lb_cspan(es, x);
                 t.nc = max(t.nc, at);
             }
             c = x.next;
@@ -61,10 +61,10 @@ fn table_info(es: Es&, b: i64) -> i64 {
         if x.kind == BX_COL {
             var any = false;
             var k = x.first;
-            while k >= 0 { any = true; for i in es.boxes[k].cspan { es.tcols.push(k); es.tcols.push(c); n += 1; } k = es.boxes[k].next; }
+            while k >= 0 { any = true; for i in bx_cspan(es, k) { es.tcols.push(k); es.tcols.push(c); n += 1; } k = es.boxes[k].next; }
             if !any {
                 let d = s_kw(es, x.st, X_DISPLAY);
-                for i in x.cspan { if d == W_TABLE_COLUMN { es.tcols.push(c); es.tcols.push(-1); } else { es.tcols.push(-1); es.tcols.push(c); } n += 1; }
+                for i in lb_cspan(es, x) { if d == W_TABLE_COLUMN { es.tcols.push(c); es.tcols.push(-1); } else { es.tcols.push(-1); es.tcols.push(c); } n += 1; }
             }
         }
         c = x.next;
@@ -159,8 +159,8 @@ fn table_edges(es: Es&, b: i64, id: i64) {
 fn table_box_edges(es: Es&, b: i64) {
     let id = table_info(es, b);
     let t = es.tinfo[id];
-    es.boxes[b].bt = t.bt; es.boxes[b].br = t.br; es.boxes[b].bb = t.bb; es.boxes[b].bl = t.bl;
-    es.boxes[b].pt = 0.0; es.boxes[b].pr = 0.0; es.boxes[b].pb = 0.0; es.boxes[b].pl = 0.0;
+    bx_set_bt(es, b, t.bt); bx_set_br(es, b, t.br); bx_set_bb(es, b, t.bb); bx_set_bl(es, b, t.bl);
+    bx_set_pt(es, b, 0.0); bx_set_pr(es, b, 0.0); bx_set_pb(es, b, 0.0); bx_set_pl(es, b, 0.0);
     es.boxes[b].bare = true;
 }
 fn cell_edges(es: Es&, b: i64, t: const TInfo&, g: const GItem&, cw: f64) {
@@ -171,7 +171,7 @@ fn cell_edges(es: Es&, b: i64, t: const TInfo&, g: const GItem&, cw: f64) {
     for c in g.c..g.c + g.cs { w[0] = max(w[0], es.tedge[t.eh + g.r * t.nc + c].w); w[2] = max(w[2], es.tedge[t.eh + (g.r + g.rs) * t.nc + c].w); }
     for r in g.r..g.r + g.rs { w[3] = max(w[3], es.tedge[t.ev + r * (t.nc + 1) + g.c].w); w[1] = max(w[1], es.tedge[t.ev + r * (t.nc + 1) + g.c + g.cs].w); }
     if is_rtl(es, b) { let x = w[3]; w[3] = w[1]; w[1] = x; }
-    es.boxes[g.box].bt = w[0] / 2.0; es.boxes[g.box].br = w[1] / 2.0; es.boxes[g.box].bb = w[2] / 2.0; es.boxes[g.box].bl = w[3] / 2.0;
+    bx_set_bt(es, g.box, w[0] / 2.0); bx_set_br(es, g.box, w[1] / 2.0); bx_set_bb(es, g.box, w[2] / 2.0); bx_set_bl(es, g.box, w[3] / 2.0);
 }
 
 // ------------------------------------------------------------------ columns
@@ -318,7 +318,7 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
         es.tc.resize(m);
     }
     var c = es.boxes[b].first;
-    while c >= 0 { if is_caption(es, c) { box_edges(es, c, 0.0); let a, _z = intrinsic(es, c); let w = a + es.boxes[c].ml + es.boxes[c].mr - e; lo = max(lo, w); hi = max(hi, w); } c = es.boxes[c].next; }
+    while c >= 0 { if is_caption(es, c) { box_edges(es, c, 0.0); let a, _z = intrinsic(es, c); let w = a + bx_ml(es, c) + bx_mr(es, c) - e; lo = max(lo, w); hi = max(hi, w); } c = es.boxes[c].next; }
     return lo, max(lo, hi);
 }
 // How little a table's border box may be.
@@ -356,9 +356,9 @@ fn lay_captions(es: Es&, b: i64, y0: f64, bottom: bool) -> f64 {
             box_edges(es, c, bw);
             let w = block_width(es, c, bw);
             lay(es, c, w, -1.0, -1.0);
-            es.boxes[c].x = es.boxes[c].ml;
-            es.boxes[c].y = y + es.boxes[c].mt;
-            y += es.boxes[c].h + es.boxes[c].mt + es.boxes[c].mb;
+            es.boxes[c].x = bx_ml(es, c);
+            es.boxes[c].y = y + bx_mt(es, c);
+            y += es.boxes[c].h + bx_mt(es, c) + bx_mb(es, c);
         }
         c = es.boxes[c].next;
     }
@@ -372,15 +372,15 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     let m = es.tc.len;
     let sp = table_spacing(es, b);
     let vs = table_rowspacing(es, b);
-    let px = es.boxes[b].bl + es.boxes[b].pl;
+    let px = bx_bl(es, b) + bx_pl(es, b);
     let st = es.boxes[b].st;
     let rtl = is_rtl(es, b);
     let cap_t = lay_captions(es, b, 0.0, false);
-    es.boxes[b].cap_t = cap_t;
-    let py = cap_t + es.boxes[b].bt + es.boxes[b].pt;
+    bx_set_cap_t(es, b, cap_t);
+    let py = cap_t + bx_bt(es, b) + bx_pt(es, b);
     var ch = ch0;
     // a height it is made to have has room for them too
-    if ch >= 0.0 && es.boxes[b].lh >= 0.0 { ch = max(0.0, ch - cap_t); }
+    if ch >= 0.0 && bx_lh(es, b) >= 0.0 { ch = max(0.0, ch - cap_t); }
     if !es.boxes[b].anon { let least = height_prop(es, b, X_MIN_HEIGHT, -1.0); if least > 0.0 { ch = max(ch, least - vedge(es, b)); } }
     let inner = max(0.0, cw - sp * ((t.nc + 1) as f64));
     if s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !es.boxes[b].anon && !s_auto(es, st, X_WIDTH) {
@@ -432,9 +432,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         cell_edges(es, b, t, g, cw);
         var w = sp * ((g.cs - 1) as f64);
         for k in m + g.c..m + g.c + g.cs { w += es.tc[k].w; }
-        es.boxes[g.box].lw = -1.0;
+        bx_set_lw(es, g.box, -1.0);
         lay(es, g.box, w, -1.0, -1.0);
-        es.boxes[g.box].lw = -1.0;
+        bx_set_lw(es, g.box, -1.0);
         let q = es.boxes[g.box];
         let k = rt + g.r;
         if g.rs == 1 && es.gt[k].mink != 2 {
@@ -442,8 +442,8 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
             if !q.anon {
                 if s_pct(es, q.st, X_HEIGHT) { es.gt[k].limit = max(es.gt[k].limit, sv(es, q.st, X_HEIGHT).b); }
                 else if !s_auto(es, q.st, X_HEIGHT) { es.gt[k].mink = 1; }
-                let tall = q.cont + vedge(es, g.box);
-                if s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE && q.b0 >= 0.0 { es.gt[k].minv = max(es.gt[k].minv, q.b0); es.gt[k].maxv = max(es.gt[k].maxv, tall - q.b0); }
+                let tall = lb_cont(es, q) + vedge(es, g.box);
+                if s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE && lb_b0(es, q) >= 0.0 { es.gt[k].minv = max(es.gt[k].minv, lb_b0(es, q)); es.gt[k].maxv = max(es.gt[k].maxv, tall - lb_b0(es, q)); }
             }
             es.gt[k].base = max(es.gt[k].base, h);
         }
@@ -508,22 +508,22 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
             // what is in it may say how much of it to be, now
             let w = es.boxes[g.box].w;
             lay(es, g.box, w, h, -1.0);
-            es.boxes[g.box].lw = -1.0;
+            bx_set_lw(es, g.box, -1.0);
         }
         let q = es.boxes[g.box];
-        let tall = q.cont + vedge(es, g.box);
+        let tall = lb_cont(es, q) + vedge(es, g.box);
         var shift = 0.0;
         if !q.anon {
             let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
             if va == W_MIDDLE { shift = (h - tall) / 2.0; }
             else if va == W_BOTTOM { shift = h - tall; }
-            else if va == W_BASELINE && q.b0 >= 0.0 { shift = es.gt[k].minv - q.b0; }
+            else if va == W_BASELINE && lb_b0(es, q) >= 0.0 { shift = es.gt[k].minv - lb_b0(es, q); }
         }
         shift = max(0.0, shift);
-        es.boxes[g.box].cdy = shift;
-        if q.b0 >= 0.0 {
-            es.boxes[g.box].b0 = q.b0 + shift;
-            if es.boxes[b].b0 < 0.0 && g.r == 0 { es.boxes[b].b0 = py + es.gt[rt].pos + es.boxes[g.box].b0; es.boxes[b].b1 = es.boxes[b].b0; }
+        bx_set_cdy(es, g.box, shift);
+        if lb_b0(es, q) >= 0.0 {
+            bx_set_b0(es, g.box, lb_b0(es, q) + shift);
+            if bx_b0(es, b) < 0.0 && g.r == 0 { bx_set_b0(es, b, py + es.gt[rt].pos + bx_b0(es, g.box)); bx_set_b1(es, b, bx_b0(es, b)); }
         }
         es.boxes[g.box].h = h;
         es.boxes[g.box].x = es.tc[m + g.c].pos - sp;
@@ -532,7 +532,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         es.boxes[g.box].hid = false;
         if vs + sp > 0.0 || !table_collapsed(es, b) {
             let s, _w = kept_of(es, q.st, "empty-cells", "empty-cells", "empty-cells", true);
-            if s >= 0 && str_eq_ascii(es, s, "hide") && q.cont <= 0.0 && q.fn_ == 0 { es.boxes[g.box].hid = true; }
+            if s >= 0 && str_eq_ascii(es, s, "hide") && lb_cont(es, q) <= 0.0 && q.fn_ == 0 { es.boxes[g.box].hid = true; }
         }
     }
     // and its columns
@@ -567,9 +567,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     }
     es.gt.resize(rt);
     es.tc.resize(m);
-    let end = py + total + es.boxes[b].pb + es.boxes[b].bb;
+    let end = py + total + bx_pb(es, b) + bx_bb(es, b);
     let cap_b = lay_captions(es, b, end, true);
-    es.boxes[b].cap_b = cap_b;
+    bx_set_cap_b(es, b, cap_b);
     return cap_t + total + cap_b;
 }
 
@@ -577,8 +577,8 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
 // The borders the cells of table b share.
 fn draw_shared(es: Es&, b: i64) {
     let q = es.boxes[b];
-    if q.tbl < 0 { return; }
-    let t = es.tinfo[q.tbl];
+    if lb_tbl(es, q) < 0 { return; }
+    let t = es.tinfo[lb_tbl(es, q)];
     if t.nr == 0 || t.nc == 0 || t.lines < 0 { return; }
     set_clip(es, q.clip);
     let ky = t.lines + t.nc + 1;

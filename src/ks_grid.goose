@@ -372,7 +372,7 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     var s = GridS { t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
     let gm = s.gm;
     var sg = SubGrid {};
-    if es.boxes[b].sub >= 0 { sg = es.subs[es.boxes[b].sub]; }
+    if bx_sub(es, b) >= 0 { sg = es.subs[bx_sub(es, b)]; }
     s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh) };
     s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh) };
     s.sub = sg;
@@ -512,7 +512,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
         let g = es.gi[i];
         let b = g.box;
         if es.boxes[b].kind != BX_GRID { continue; }
-        es.boxes[b].sub = -1;
+        bx_set_sub(es, b, -1);
         let cols = g.ghost & 2 == 0 && is_subgrid(es, b, false);
         let rows = g.ghost & 1 == 0 && is_subgrid(es, b, true);
         if !cols && !rows { continue; }
@@ -520,7 +520,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
         if cols { hull += 1; }
         if rows { hull += 2; }
         es.gi[i].hull = hull;
-        es.boxes[b].sub = es.subs.len;
+        bx_set_sub(es, b, es.subs.len);
         es.subs.push(SubGrid { cs: if cols { g.cs } else { 0 }, rs: if rows { g.rs } else { 0 }, c: g.c - s.oc, r: g.r - s.orw, n0: s.nm, n1: nm1 });
         box_edges(es, b, 0.0);
         let x = es.boxes[b];
@@ -537,13 +537,13 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
             n.ghost = 4 + (if cols { 0 } else { 2 }) + (if rows { 0 } else { 1 });
             if cols {
                 n.c = g.c + o.c; n.cs = o.cs;
-                n.xl = if o.c == 0 { g.xl + x.ml + x.bl + x.pl } else { cg };
-                n.xr = if o.c + o.cs >= g.cs { g.xr + x.mr + x.br + x.pr } else { cg };
+                n.xl = if o.c == 0 { g.xl + lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x) } else { cg };
+                n.xr = if o.c + o.cs >= g.cs { g.xr + lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x) } else { cg };
             }
             if rows {
                 n.r = g.r + o.r; n.rs = o.rs;
-                n.yt = if o.r == 0 { g.yt + x.mt + x.bt + x.pt } else { rg };
-                n.yb = if o.r + o.rs >= g.rs { g.yb + x.mb + x.bb + x.pb } else { rg };
+                n.yt = if o.r == 0 { g.yt + lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else { rg };
+                n.yb = if o.r + o.rs >= g.rs { g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else { rg };
             }
             es.gi[j] = n;
         }
@@ -553,8 +553,8 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
                 var n = GItem { box: b, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
                 n.ghost = 12 + (if k == 0 { 1 } else { 2 });
                 var z = n;
-                if k == 0 { n.cs = 1; z.c = g.c + g.cs - 1; z.cs = 1; n.xl = g.xl + x.ml + x.bl + x.pl; z.xr = g.xr + x.mr + x.br + x.pr; }
-                else { n.rs = 1; z.r = g.r + g.rs - 1; z.rs = 1; n.yt = g.yt + x.mt + x.bt + x.pt; z.yb = g.yb + x.mb + x.bb + x.pb; }
+                if k == 0 { n.cs = 1; z.c = g.c + g.cs - 1; z.cs = 1; n.xl = g.xl + lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x); z.xr = g.xr + lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x); }
+                else { n.rs = 1; z.r = g.r + g.rs - 1; z.rs = 1; n.yt = g.yt + lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x); z.yb = g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x); }
                 if k == 0 && g.cs == 1 || k == 1 && g.rs == 1 { n.xr = z.xr; n.yb = z.yb; }
                 es.gi.push(n);
                 es.gi.push(z);
@@ -569,14 +569,14 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
 fn sub_sizes(es: Es&, g: GItem, t0: i64, rows: bool, gap: f64) {
     let b = g.box;
     let x = es.boxes[b];
-    if x.sub < 0 { return; }
-    let sg = es.subs[x.sub];
+    if lb_sub(es, x) < 0 { return; }
+    let sg = es.subs[lb_sub(es, x)];
     let n = if rows { sg.rs } else { sg.cs };
     if n <= 0 { return; }
     let d = sub_gap(es, b, rows, gap);
     let at = t0 + (if rows { g.r } else { g.c });
-    let before = if rows { x.mt + x.bt + x.pt } else { x.ml + x.bl + x.pl };
-    let after = if rows { x.mb + x.bb + x.pb } else { x.mr + x.br + x.pr };
+    let before = if rows { lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else { lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x) };
+    let after = if rows { lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else { lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x) };
     let o = es.gt[at].pos + before;
     let k = es.sub_at.len;
     for i in n {
@@ -588,8 +588,8 @@ fn sub_sizes(es: Es&, g: GItem, t0: i64, rows: bool, gap: f64) {
         es.sub_at.push(a - o);
         es.sub_at.push(max(0.0, z - a));
     }
-    if rows { es.subs[x.sub].rt = k; } else { es.subs[x.sub].ct = k; }
-    es.boxes[b].lw = -1.0;
+    if rows { es.subs[lb_sub(es, x)].rt = k; } else { es.subs[lb_sub(es, x)].ct = k; }
+    bx_set_lw(es, b, -1.0);
 }
 // Gives n tracks from t0 the sizes at k in es.sub_at.
 fn sub_tracks(es: Es&, t0: i64, n: i64, k: i64) -> f64 {
@@ -647,7 +647,7 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
             let sb = es.stretch_box;
             let sh = es.stretch_h;
             es.stretch_box = -1;
-            if known >= 0.0 && grid_tall(es, es.boxes[b].parent, b) { es.stretch_box = b; es.stretch_h = known - es.boxes[b].mt - es.boxes[b].mb; }
+            if known >= 0.0 && grid_tall(es, es.boxes[b].parent, b) { es.stretch_box = b; es.stretch_h = known - bx_mt(es, b) - bx_mb(es, b); }
             let a, z = intrinsic(es, b);
             es.ih = ih;
             es.stretch_box = sb;
@@ -658,13 +658,13 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
             if w >= 0.0 { lo = w; hi = w; }
         }
         let x = es.boxes[b];
-        var m = x.ml + x.mr;
+        var m = lb_ml(es, x) + lb_mr(es, x);
         var e = hedge(es, b);
         m += if rows { 0.0 } else { g.xl + g.xr };
         var pw = X_WIDTH;
         var pn = X_MIN_WIDTH;
         var po = X_OVERFLOW_X;
-        if rows { m = x.mt + x.mb + g.shim + g.yt + g.yb; e = vedge(es, b); pw = X_HEIGHT; pn = X_MIN_HEIGHT; po = X_OVERFLOW_Y; }
+        if rows { m = lb_mt(es, x) + lb_mb(es, x) + g.shim + g.yt + g.yb; e = vedge(es, b); pw = X_HEIGHT; pn = X_MIN_HEIGHT; po = X_OVERFLOW_Y; }
         var mn = lo;
         if !x.anon {
             let v = sv(es, x.st, pw);
@@ -701,7 +701,7 @@ fn grid_ratio_width(es: Es&, c: i64, known: f64) -> f64 {
     let r = aspect_of(es, c);
     if r <= 0.0 { return -1.0; }
     var h = height_prop(es, c, X_HEIGHT, known);
-    if h < 0.0 && known >= 0.0 && x.parent >= 0 && self_align(es, x.parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) { h = max(0.0, known - x.mt - x.mb); }
+    if h < 0.0 && known >= 0.0 && x.parent >= 0 && self_align(es, x.parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) { h = max(0.0, known - lb_mt(es, x) - lb_mb(es, x)); }
     if h < 0.0 { return -1.0; }
     return transfer_width(es, c, clamp_h(es, c, h, known), r);
 }
@@ -1076,16 +1076,16 @@ fn grid_shims(es: Es&, b: i64, gm: i64, rt: i64) {
 // one to the last baseline.
 fn grid_line_of(es: const Es&, b: i64, last: bool) -> f64 {
     let x = es.boxes[b];
-    if last { if x.b1 >= 0.0 { return x.h - x.b1 + x.mb; } return x.mb; }
-    if x.b0 >= 0.0 { return x.b0 + x.mt; }
-    return x.h + x.mt;
+    if last { if lb_b1(es, x) >= 0.0 { return x.h - lb_b1(es, x) + lb_mb(es, x); } return lb_mb(es, x); }
+    if lb_b0(es, x) >= 0.0 { return lb_b0(es, x) + lb_mt(es, x); }
+    return x.h + lb_mt(es, x);
 }
 // The border-box width of an item in an area aw wide.
 recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64) -> f64 {
     let x = es.boxes[c];
     let js = self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
     let autos = margin_auto(es, c, X_MARGIN_LEFT) || margin_auto(es, c, X_MARGIN_RIGHT);
-    let avail = aw - x.ml - x.mr;
+    let avail = aw - lb_ml(es, x) - lb_mr(es, x);
     // A non-replaced item with an unresolved block size stretches in
     // the inline axis first. Its aspect ratio can then grow an auto row.
     let fills = js == W_STRETCH || js == W_NORMAL && (!grid_keeps(es, c) || x.kind != BX_REPL && height_prop(es, c, X_HEIGHT, es.ih) < 0.0);
@@ -1111,7 +1111,7 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
         es.ih = known;
         var w = grid_item_width(es, b, g.box, aw);
         es.ih = ih;
-        if g.hull & 1 != 0 { w = max(0.0, aw - es.boxes[g.box].ml - es.boxes[g.box].mr); sub_sizes(es, g, t0, false, cgap); }
+        if g.hull & 1 != 0 { w = max(0.0, aw - bx_ml(es, g.box) - bx_mr(es, g.box)); sub_sizes(es, g, t0, false, cgap); }
         if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
         lay(es, g.box, w, -1.0, known);
     }
@@ -1119,11 +1119,11 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
 }
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
-    let px = es.boxes[b].bl + es.boxes[b].pl;
-    let py = es.boxes[b].bt + es.boxes[b].pt;
+    let px = bx_bl(es, b) + bx_pl(es, b);
+    let py = bx_bt(es, b) + bx_pt(es, b);
     let cgap = s_len(es, st, X_COLUMN_GAP, cw);
     var rgap = s_len(es, st, X_ROW_GAP, max(ch, 0.0));
-    let s = grid_setup(es, b, cw, ch, cgap, rgap, es.boxes[b].lc);
+    let s = grid_setup(es, b, cw, ch, cgap, rgap, bx_lc(es, b));
     let t0 = s.t0;
     let rt = t0 + s.nc;
     let gm = s.gm;
@@ -1169,7 +1169,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         }
         else {
             // lined up in no more than its greatest height
-            let mx = height_prop(es, b, X_MAX_HEIGHT, es.boxes[b].lc);
+            let mx = height_prop(es, b, X_MAX_HEIGHT, bx_lc(es, b));
             if room < 0.0 && mx >= 0.0 && mx - vedge(es, b) < total { room = max(0.0, mx - vedge(es, b)); }
             es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT));
         }
@@ -1209,9 +1209,9 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let keeps = grid_keeps(es, g.box);
         var auto_h = x.anon || s_kw(es, x.st, X_HEIGHT) == W_AUTO;
         if !auto_h { let k = s_kw(es, x.st, X_HEIGHT); auto_h = k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT && height_prop(es, g.box, X_HEIGHT, ah) < 0.0; }
-        if g.hull & 2 != 0 { lay(es, g.box, x.w, max(0.0, ah - x.mt - x.mb), ah); }
+        if g.hull & 2 != 0 { lay(es, g.box, x.w, max(0.0, ah - lb_mt(es, x) - lb_mb(es, x)), ah); }
         else if auto_h && (al == W_STRETCH || al == W_NORMAL && !keeps) && !ta && !ba {
-            let want = clamp_h(es, g.box, ah - x.mt - x.mb, ah);
+            let want = clamp_h(es, g.box, ah - lb_mt(es, x) - lb_mb(es, x), ah);
             var w = x.w;
             if keeps && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {
                 let r = aspect_of(es, g.box);
@@ -1222,7 +1222,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         } else if auto_h && al == W_NORMAL && js != W_STRETCH && js != W_NORMAL && keeps && x.kind != BX_REPL && !ta && !ba && s_auto(es, x.st, X_WIDTH) {
             // With both sizes automatic, a non-stretching inline alignment
             // can take its preferred width from the completed row instead.
-            let want = clamp_h(es, g.box, ah - x.mt - x.mb, ah);
+            let want = clamp_h(es, g.box, ah - lb_mt(es, x) - lb_mb(es, x), ah);
             let by = transfer_width(es, g.box, want, aspect_of(es, g.box));
             let w = clamp_w(es, g.box, max(by, x.w), aw);
             if abs_f(w - x.w) > 0.001 { lay(es, g.box, w, -1.0, ah); }
@@ -1244,10 +1244,10 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let y = es.boxes[g.box];
         var cell = x0;
         if rtl { cell = cw - x0 - aw; }
-        var cx = cell + y.ml;
-        var cy = y0 + y.mt;
-        let rx = aw - y.w - y.ml - y.mr;
-        let ry = ah - y.h - y.mt - y.mb;
+        var cx = cell + lb_ml(es, y);
+        var cy = y0 + lb_mt(es, y);
+        let rx = aw - y.w - lb_ml(es, y) - lb_mr(es, y);
+        let ry = ah - y.h - lb_mt(es, y) - lb_mb(es, y);
         if rx < 0.0 && self_safe(es, b, g.box, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) { js = W_START; }
         if ry < 0.0 && self_safe(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS) { al = W_START; }
         let la = margin_auto(es, g.box, X_MARGIN_LEFT);
@@ -1269,7 +1269,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
     es.ginfo.push(GInfo { at: g0, rat: g0 + s.nc, nc: shown, nr: s.nr, oc: s.oc, orw: s.orw, ac: s.ac, ar: s.ar });
-    es.boxes[b].grid = es.ginfo.len - 1;
+    bx_set_grid(es, b, es.ginfo.len - 1);
     grid_close(es, s);
     return total;
 }
@@ -1304,10 +1304,10 @@ fn grid_baseline(es: Es&, b: i64, s: GridS) {
         }
         if best < 0 { return; }
         let x = es.boxes[es.gi[best].box];
-        var l = x.b0;
-        if side == 1 { l = x.b1; }
+        var l = lb_b0(es, x);
+        if side == 1 { l = lb_b1(es, x); }
         if l < 0.0 { l = x.h; }
-        if side == 0 { es.boxes[b].b0 = x.y + l; } else { es.boxes[b].b1 = x.y + l; }
+        if side == 0 { bx_set_b0(es, b, x.y + l); } else { bx_set_b1(es, b, x.y + l); }
     }
 }
 // The static positions and the areas of absolutely positioned children.
@@ -1327,8 +1327,8 @@ fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
         if es.boxes[c].out >= 3 {
             let child = es.boxes[c].parent == b;
             if child {
-                es.boxes[c].sux = x.bl + x.pl;
-                es.boxes[c].suy = x.bt + x.pt;
+                bx_set_sux(es, c, lb_bl(es, x) + lb_pl(es, x));
+                bx_set_suy(es, c, lb_bt(es, x) + lb_pt(es, x));
             }
             if !es.boxes[c].anon {
                 let st = es.boxes[c].st;
@@ -1338,17 +1338,17 @@ fn grid_abs(es: Es&, b: i64, s: GridS, cw: f64) {
                     // offsets into the padding box; a side left out is its edge
                     var a = GAbs { l: 0.0, r: 0.0, t: 0.0, d: 0.0, col: l > -0.5e9 || r > -0.5e9, row: t > -0.5e9 || d > -0.5e9, box: b };
                     if rtl {
-                        if l > -0.5e9 { a.r = x.pr + l; }
-                        if r > -0.5e9 { a.l = x.pl + cw - r; }
+                        if l > -0.5e9 { a.r = lb_pr(es, x) + l; }
+                        if r > -0.5e9 { a.l = lb_pl(es, x) + cw - r; }
                     } else {
-                        if l > -0.5e9 { a.l = x.pl + l; }
-                        if r > -0.5e9 { a.r = x.pr + cw - r; }
+                        if l > -0.5e9 { a.l = lb_pl(es, x) + l; }
+                        if r > -0.5e9 { a.r = lb_pr(es, x) + cw - r; }
                     }
-                    if t > -0.5e9 { a.t = x.pt + t; }
+                    if t > -0.5e9 { a.t = lb_pt(es, x) + t; }
                     a.d = -1.0e9;
-                    if d > -0.5e9 { a.d = x.pt + d; }
+                    if d > -0.5e9 { a.d = lb_pt(es, x) + d; }
                     es.gabs.push(a);
-                    es.boxes[c].garea = es.gabs.len - 1;
+                    bx_set_garea(es, c, es.gabs.len - 1);
                 }
             }
         }
@@ -1393,7 +1393,7 @@ fn grid_abs_axis(es: Es&, st: i64, s: GridS, col: bool) -> f64, f64 {
 // What getComputedStyle says of a grid's columns or rows: every track's size,
 // with the names of the lines between them.
 fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
-    let g = es.ginfo[es.boxes[b].grid];
+    let g = es.ginfo[bx_grid(es, b)];
     let st = es.boxes[b].st;
     let nm = es.gn.len;
     let t0 = es.gt.len;
@@ -1422,7 +1422,7 @@ fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
         if open { es.units.push(']'); }
         if i == n { break; }
         if es.units.len > u0 { es.units.push(32); }
-        units_num(es, es.gsz[at + i] / es.styles[st].zoom);
+        units_num(es, es.gsz[at + i] / st_zoom(es, st));
         units_ascii(es, "px");
     }
     es.gn.resize(nm);

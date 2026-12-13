@@ -219,8 +219,12 @@ fn gc_text(es: Es&) {
         let node = es.nodes[i];
         let animated = es.css_over.get(i);
         if animated { gc_keep_text(es, animated); }
-        if node.creation_trace >= 0 { gc_keep_text(es, node.creation_trace as i64); }
-        gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
+        if node.kind != 0 && node.ext >= 0 {
+            let ex = es.node_ext[node.ext];
+            if ex.creation_trace >= 0 { gc_keep_text(es, ex.creation_trace); }
+            gc_keep_text(es, ex.value);
+        }
+        gc_keep_text(es, node.data); gc_keep_text(es, node.csrc);
         // Old spans remain in the class pool until it is cleared. Only a
         // node with a cached class attribute can still read its own span.
         if node.csrc >= 0 {
@@ -234,12 +238,12 @@ fn gc_text(es: Es&) {
         // Layout can still hold the previous text after a DOM edit.
         for i in es.boxes.len { gc_keep_text(es, es.boxes[i].txt); }
         for c in es.cssi { gc_keep_text(es, c.url); }
-        for d in es.decls { gc_keep_text(es, d.v.s); }
-        for v in es.cvals { gc_keep_text(es, v.s); }
-        for v in es.css_base { gc_keep_text(es, v.s); }
-        for v in es.css_base_was { gc_keep_text(es, v.s); }
-        for v in es.anim_base { gc_keep_text(es, v.s); }
-        for v in es.css_prev { gc_keep_text(es, v.s); }
+        for d in es.decls { if d.v.k != CV_COLOR { gc_keep_text(es, d.v.s); } }
+        for v in es.cvals { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for v in es.css_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for v in es.css_base_was { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for v in es.anim_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for v in es.css_prev { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for m in es.css_moves { gc_keep_text(es, m.was); gc_keep_text(es, m.now); }
         // This memo uses string IDs. Rebuild it on demand after recycling.
         es.css_img_seen.clear();
@@ -609,12 +613,13 @@ fn gc_trace(es: Es&, request: Val) {
     // documents, including parser results and replaced initial trees,
     // live as long as a wrapper, descendant or client handle reaches them.
     for i in es.nodes.len {
-        let id = es.nodes[i].backend as i64;
+        if es.nodes[i].kind == 0 || es.nodes[i].ext < 0 { continue; }
+        let id = nd_backend(es, i);
         if id == 0 { continue; }
         let entry = es.backend_nodes.get(id);
         if entry { if !es.realms[entry.realm].gone { gc_node(es, i); continue; } }
         es.backend_nodes.remove(id);
-        es.nodes[i].backend = 0;
+        nd_set_backend(es, i, 0);
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
@@ -661,13 +666,24 @@ fn gc_trace(es: Es&, request: Val) {
         if changed { gc_drain(es); }
     }
     var at: i64 = 0;
+    var removed_proto = false;
     for i in es.gc_owned.len {
         let pin = es.gc_owned[i];
         if es.realms[pin.realm].marked { es.gc_owned[at] = pin; at += 1; }
         else if pin.cdp { es.fn_cache.remove(pin.key); }
-        else { es.protos.remove(pin.key); }
+        else { es.protos.remove(pin.key); removed_proto = true; }
     }
     es.gc_owned.resize(at);
+    if removed_proto {
+        es.protos.clear();
+        for i in es.gc_owned.len {
+            let pin = es.gc_owned[i];
+            if !pin.cdp {
+                if es.protos.contains(pin.key) { es.protos.update(pin.key, pin.obj) { it = pin.obj; }; }
+                else { es.protos.insert(pin.key, pin.obj); }
+            }
+        }
+    }
     for i in es.cssi.len {
         let doc = es.cssi[i].doc;
         if doc < 0 { continue; }
@@ -718,7 +734,7 @@ fn gc_drain(es: Es&) {
             if svg { gc_node(es, svg); }
             gc_mark(es, d.wrap);
             gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
-            gc_node(es, d.content); gc_node(es, d.shadow); gc_node(es, d.host);
+            if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.host); }
             continue;
         }
         let id = es.gc_work[es.gc_work.len - 1];
@@ -1190,18 +1206,19 @@ fn gc_dom(es: Es&) {
         if es.gc_nodes[i] { continue; }
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
-        if d.style >= 0 || d.box >= 0 || d.shadow >= 0 || d.content >= 0 ||
+        if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 ||
             es.css_slot.contains(i) || es.anim_slot.contains(i) || es.css_over.contains(i) { continue; }
-        var a = d.attr;
+        var a: i64 = d.attr;
         while a >= 0 {
-            let next = es.attrs[a].next;
-            es.attrs[a] = DAttr { name: -1, val: -1, next: es.free_attr };
+            let next: i64 = es.attrs[a].next;
+            es.attrs[a] = DAttr { name: -1, val: -1, next: es.free_attr as i32 };
             es.free_attr = a;
             a = next;
         }
         es.node_img.remove(i); es.node_svg.remove(i);
         es.img_size.remove(i); es.img_shape.remove(i); es.tops_shown.remove(i);
-        es.nodes[i] = DNode { kind: 0, next: es.free_node };
+        if d.ext >= 0 { nd_ext_free(es, d.ext); }
+        es.nodes[i] = DNode { kind: 0, next: es.free_node as i32 };
         es.free_node = i;
         if d.sdirty != 0 { es.sd_full = true; }
     }
@@ -1239,7 +1256,11 @@ fn gc_declarations(es: Es&) {
     }
     es.gc_index[es.decls.len] = n;
     es.decls.resize(n);
-    for i in es.rules.len { es.rules[i].d0 = es.gc_index[es.rules[i].d0]; }
+    for i in es.rules.len { es.rules[i].d0 = es.gc_index[es.rules[i].d0] as i32; }
+    es.shared_styles.clear();
+    es.shared_at.clear();
+    es.shared_rules.clear();
+    es.sh_cache_gen += 1;
     es.inline_by_str.clear();
     es.inline_count = live.len / 2;
     for i in es.inline_count {

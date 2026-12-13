@@ -78,24 +78,28 @@ fn axis_box(es: Es&, b: i64, span: f64, back: bool) {
         es.frags[i].w = f.h; es.frags[i].h = f.w;
         es.frags[i].base = left + f.h - (f.base - f.y);
     }
-    for i in x.sl..x.sl + x.sl_n {
+    for i in lb_sl(es, x)..lb_sl(es, x) + lb_sl_n(es, x) {
         let s = es.slices[i];
         es.slices[i] = Slice { x: axis_start(s.y, s.h, x.h, back), y: s.x, w: s.h, h: s.w, off: axis_start(s.off, s.h, s.all, back), all: s.all };
     }
+    let sw = lb_sw(es, x); let sh = lb_sh(es, x);
+    let sux = lb_sux(es, x); let suy = lb_suy(es, x);
+    let e = if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} };
     es.boxes[b].vertical_stack = true;
     es.boxes[b].x = axis_start(x.y, x.h, span, back); es.boxes[b].y = x.x;
     es.boxes[b].w = x.h; es.boxes[b].h = x.w;
-    es.boxes[b].sw = x.sh; es.boxes[b].sh = x.sw;
-    es.boxes[b].mt = x.ml; es.boxes[b].mb = x.mr;
-    es.boxes[b].ml = if back { x.mb } else { x.mt }; es.boxes[b].mr = if back { x.mt } else { x.mb };
-    es.boxes[b].pt = x.pl; es.boxes[b].pb = x.pr;
-    es.boxes[b].pl = if back { x.pb } else { x.pt }; es.boxes[b].pr = if back { x.pt } else { x.pb };
-    es.boxes[b].bt = x.bl; es.boxes[b].bb = x.br;
-    es.boxes[b].bl = if back { x.bb } else { x.bt }; es.boxes[b].br = if back { x.bt } else { x.bb };
-    es.boxes[b].b0 = x.w / 2.0; es.boxes[b].b1 = x.w / 2.0;
-    es.boxes[b].sux = axis_start(x.suy, 0.0, span, back);
-    es.boxes[b].suy = x.sux;
-    es.boxes[b].cdy = 0.0;
+    bx_set_sw(es, b, sh); bx_set_sh(es, b, sw);
+    if x.edges >= 0 {
+        es.b_edges[x.edges] = BoxEdges {
+            mt: e.ml, mr: if back { e.mt } else { e.mb }, mb: e.mr, ml: if back { e.mb } else { e.mt },
+            pt: e.pl, pr: if back { e.pt } else { e.pb }, pb: e.pr, pl: if back { e.pb } else { e.pt },
+            bt: e.bl, br: if back { e.bt } else { e.bb }, bb: e.br, bl: if back { e.bb } else { e.bt },
+        };
+    }
+    bx_set_b0(es, b, x.w / 2.0); bx_set_b1(es, b, x.w / 2.0);
+    bx_set_sux(es, b, axis_start(suy, 0.0, span, back));
+    bx_set_suy(es, b, sux);
+    bx_set_cdy(es, b, 0.0);
 }
 recursive fn lay_vertical_root(es: Es&, r: i64, back: bool) {
     let mark = es.axis_styles.len;
@@ -144,9 +148,9 @@ recursive fn parallel_grid(es: const Es&, b: i64, mode: i64) -> bool {
 }
 recursive fn axis_open_subtree(es: Es&, b: i64, back: bool) {
     axis_enter(es, es.boxes[b].st, back);
-    es.boxes[b].lw = -1.0;
-    es.boxes[b].imin = -1.0;
-    es.boxes[b].imax = -1.0;
+    bx_set_lw(es, b, -1.0);
+    bx_set_imin(es, b, -1.0);
+    bx_set_imax(es, b, -1.0);
     var c = es.boxes[b].first;
     while c >= 0 {
         if es.boxes[c].out < 3 { axis_open_subtree(es, c, back); }
@@ -161,30 +165,35 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, back: bool) {
         let inner = if p.kind == BX_INLINE { span } else { p.h };
         if v.out < 3 { axis_close_subtree(es, c, inner, back); }
         else {
-            es.boxes[c].sux = axis_start(v.suy, 0.0, inner, back);
-            es.boxes[c].suy = v.sux;
-            if v.garea >= 0 {
+            let vsux = lb_sux(es, v);
+            let vsuy = lb_suy(es, v);
+            bx_set_sux(es, c, axis_start(vsuy, 0.0, inner, back));
+            bx_set_suy(es, c, vsux);
+            if lb_garea(es, v) >= 0 {
                 // Stored grid offsets are relative to the padding box.
                 // The end inset in the block direction is a coordinate.
-                let a = es.gabs[v.garea];
+                let a = es.gabs[lb_garea(es, v)];
                 let owner = es.boxes[a.box];
-                let after = if a.d > -0.5e9 { owner.h - owner.bt - owner.bb - a.d } else { 0.0 };
-                es.gabs[v.garea] = GAbs {
-                    box: a.box, col: a.row, row: a.col,
+                let after = if a.d > -0.5e9 { owner.h - lb_bt(es, owner) - lb_bb(es, owner) - a.d } else { 0.0 };
+                es.gabs[lb_garea(es, v)] = GAbs {
                     l: if back { after } else { a.t }, r: if back { a.t } else { after },
-                    t: a.l, d: owner.w - owner.bl - owner.br - a.r,
+                    t: a.l, d: owner.w - lb_bl(es, owner) - lb_br(es, owner) - a.r,
+                    col: a.row, row: a.col, box: a.box,
                 };
             }
         }
         c = v.next;
     }
     axis_box(es, b, span, back);
-    es.boxes[b].lw = -1.0;
-    es.boxes[b].imin = -1.0;
-    es.boxes[b].imax = -1.0;
+    bx_set_lw(es, b, -1.0);
+    bx_set_imin(es, b, -1.0);
+    bx_set_imax(es, b, -1.0);
 }
 recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
     let x = es.boxes[b];
+    let xsux = lb_sux(es, x); let xsuy = lb_suy(es, x);
+    let xmt = lb_mt(es, x); let xmr = lb_mr(es, x); let xmb = lb_mb(es, x); let xml = lb_ml(es, x);
+    let xsub = lb_sub(es, x);
     let back = s_kw(es, x.st, X_WRITING_MODE) == W_VERTICAL_RL;
     let ih = es.ih;
     var h = bh;
@@ -200,32 +209,32 @@ recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
     es.axis_box = b;
     es.axis_lr = !back;
     var old_grid = SubGrid {};
-    if x.sub >= 0 {
-        old_grid = es.subs[x.sub];
+    if xsub >= 0 {
+        old_grid = es.subs[xsub];
         let g = old_grid;
-        es.subs[x.sub] = SubGrid { c: g.r, r: g.c, cs: g.rs, rs: g.cs, ct: g.rt, rt: g.ct, n0: g.n0, n1: g.n1 };
+        es.subs[xsub] = SubGrid { c: g.r, r: g.c, cs: g.rs, rs: g.cs, ct: g.rt, rt: g.ct, n0: g.n0, n1: g.n1 };
     }
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back);
     box_edges(es, b, avail);
     es.ih = bw;
-    if h < 0.0 { h = fit_width(es, b, cbh, avail - x.mt - x.mb); }
+    if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }
     else { h = clamp_w(es, b, h, avail); }
     lay(es, b, h, bw, -1.0);
     es.ih = ih;
     es.axis_box = outer;
     es.axis_lr = was_lr;
-    if x.sub >= 0 { es.subs[x.sub] = old_grid; }
+    if xsub >= 0 { es.subs[xsub] = old_grid; }
     let natural = es.boxes[b].h;
     axis_leave(es, back, mark);
     axis_close_subtree(es, b, 0.0, back);
     // Outer dimensions, margins and the inline baseline are physical again.
     es.boxes[b].x = x.x; es.boxes[b].y = x.y;
-    es.boxes[b].sux = x.sux; es.boxes[b].suy = x.suy;
-    es.boxes[b].mt = x.mt; es.boxes[b].mr = x.mr; es.boxes[b].mb = x.mb; es.boxes[b].ml = x.ml;
-    es.boxes[b].mbo = x.mb;
-    es.boxes[b].b0 = -1.0; es.boxes[b].b1 = -1.0;
-    es.boxes[b].lw = bw; es.boxes[b].lh = bh; es.boxes[b].lc = cbh;
+    bx_set_sux(es, b, xsux); bx_set_suy(es, b, xsuy);
+    bx_set_mt(es, b, xmt); bx_set_mr(es, b, xmr); bx_set_mb(es, b, xmb); bx_set_ml(es, b, xml);
+    bx_set_mbo(es, b, xmb);
+    bx_set_b0(es, b, -1.0); bx_set_b1(es, b, -1.0);
+    bx_set_lw(es, b, bw); bx_set_lh(es, b, bh); bx_set_lc(es, b, cbh);
     return natural;
 }
 
@@ -233,7 +242,7 @@ recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
 // Stop at a descendant clip just as for rightward and downward overflow.
 recursive fn reverse_edge(es: const Es&, b: i64, horiz: bool) -> f64 {
     let x = es.boxes[b];
-    var edge = if horiz { x.ax + x.bl } else { x.ay + x.bt };
+    var edge = if horiz { x.ax + lb_bl(es, x) } else { x.ay + lb_bt(es, x) };
     for i in x.f0..x.f0 + x.fn_ {
         let f = es.frags[i];
         let q = es.boxes[f.box];

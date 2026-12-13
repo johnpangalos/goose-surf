@@ -555,6 +555,6 @@ fn style_colors(es: Es&, st: i64) {
         let parent = es.styles[st].parent;
         if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }
         let c = col_text(es, v.s, cur, st);
-        es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR, s: c };
+        es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR as u8, s: c as! i32 };
     }
 }

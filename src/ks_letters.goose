@@ -220,9 +220,11 @@ fn glyph_swap(es: const Es&, face: i64, g0: i64) -> i64 {
 fn box_span(es: const Es&, b: i64) -> Str {
     let x = es.boxes[b];
     var s = es.strs[x.txt];
-    if x.t1 >= 0 { s.len = x.t1; }
-    s.start += x.t0;
-    s.len -= x.t0;
+    let t0 = bx_t0(es, b);
+    let t1 = bx_t1(es, b);
+    if t1 >= 0 { s.len = t1; }
+    s.start += t0;
+    s.len -= t0;
     return s;
 }
 // A style like another but for its letters, which are small capitals.
@@ -232,13 +234,16 @@ fn caps_style(es: Es&, st: i64) -> i64 {
     let to = es.styles.len;
     let like = es.styles[st];
     es.styles.push(like);
-    es.styles[to].values = es.cvals.len;
+    es.styles[to].extra = -1;
+    es.styles[to].values = es.cvals.len as i32;
     es.cvals.resize(es.cvals.len + NX, CVal {});
     for p in NX { let v = es.cvals[es.styles[st].values + p]; es.cvals[es.styles[to].values + p] = v; }
-    es.styles[to].full = st;
+    let z = st_zoom(es, st);
+    if z != 1.0 { st_set_zoom(es, to, z); }
+    st_set_full(es, to, st);
     let size = floor(s_fs(es, st) * 0.7 + 0.5);
     es.cvals[es.styles[to].values + X_FONT_SIZE].a = size;
-    es.cvals[es.styles[to].values + X_TEXT_TRANSFORM] = CVal { k: CV_KW, s: W_UPPERCASE };
+    es.cvals[es.styles[to].values + X_TEXT_TRANSFORM] = CVal { k: CV_KW as u8, s: W_UPPERCASE as i32 };
     es.caps_st.insert(st, to);
     return to;
 }
@@ -266,10 +271,10 @@ fn caps_boxes(es: Es&, parent: i64, node: i64, st: i64, text: i64, caps: i64) {
             i += 1;
         }
         let b = text_piece(es, parent, node, if caps == 2 || kind == (caps == 1) { small } else { st }, text);
-        es.boxes[b].t0 = from;
-        es.boxes[b].t1 = i;
-        if was >= 0 { es.boxes[was].part = b; }
-        else if node >= 0 { es.nodes[node].box = b; }
+        bx_set_t0(es, b, from);
+        bx_set_t1(es, b, i);
+        if was >= 0 { bx_set_part(es, was, b); }
+        else if node >= 0 { es.nodes[node].box = b as i32; }
         was = b;
     }
 }
@@ -318,8 +323,10 @@ fn first_letter(es: Es&, b: i64) {
     es.boxes[b].lettered = true;
     let x = es.boxes[t];
     let s = es.strs[x.txt];
-    let end = if x.t1 >= 0 { x.t1 } else { s.len };
-    var i = x.t0;
+    let xt0 = bx_t0(es, t);
+    let xt1 = bx_t1(es, t);
+    let end = if xt1 >= 0 { xt1 } else { s.len };
+    var i = xt0;
     while i < end && is_css_space(es.units[s.start + i] as i64) { i += 1; }
     while i < end && letter_mark(es.units[s.start + i] as i64) { i += 1; }
     var letter: i64 = 0;
@@ -339,27 +346,27 @@ fn first_letter(es: Es&, b: i64) {
     let l = box_new(es, -1, y.node, st, BX_INLINE);
     es.boxes[l].parent = p;
     box_kind(es, l, st, if s_kw(es, st, X_FLOAT) == W_NONE { W_INLINE } else { W_BLOCK });
-    if es.boxes[l].out == 0 { es.boxes[l].inl = true; es.boxes[l].kind = BX_INLINE; } else { es.boxes[l].ifc = true; }
+    if es.boxes[l].out == 0 { es.boxes[l].inl = true; es.boxes[l].kind = BX_INLINE as u8; } else { es.boxes[l].ifc = true; }
     if es.boxes[l].out >= 3 { es.boxes[l].out = 0; }
-    es.boxes[l].next = t;
-    if es.boxes[p].first == t { es.boxes[p].first = l; }
+    es.boxes[l].next = t as i32;
+    if es.boxes[p].first == t { es.boxes[p].first = l as i32; }
     else {
-        var k = es.boxes[p].first;
+        var k: i64 = es.boxes[p].first;
         while k >= 0 && es.boxes[k].next != t { k = es.boxes[k].next; }
-        if k >= 0 { es.boxes[k].next = l; }
+        if k >= 0 { es.boxes[k].next = l as i32; }
     }
     let n = text_piece(es, l, x.node, own, x.txt);
-    es.boxes[n].t0 = x.t0;
-    es.boxes[n].t1 = i;
-    es.boxes[n].part = t;
-    es.boxes[t].t0 = i;
+    bx_set_t0(es, n, xt0);
+    bx_set_t1(es, n, i);
+    bx_set_part(es, n, t);
+    bx_set_t0(es, t, i);
     if x.node >= 0 {
         let first = es.nodes[x.node].box;
-        if first == t { es.nodes[x.node].box = n; }
+        if first == t { es.nodes[x.node].box = n as i32; }
         else {
-            var k = first;
-            while k >= 0 && es.boxes[k].part != t { k = es.boxes[k].part; }
-            if k >= 0 { es.boxes[k].part = n; }
+            var k: i64 = first;
+            while k >= 0 && bx_part(es, k) != t { k = bx_part(es, k); }
+            if k >= 0 { bx_set_part(es, k, n); }
         }
     }
 }

@@ -1009,8 +1009,9 @@ recursive fn out_node(es: Es&, n: i64, depth: i64) {
     }
     if key > 0 { out(es, ",\"frameKey\":"); out_int(es, key); }
     if d.kind == NK_DOCUMENT { out(es, ",\"documentURL\":\"\",\"baseURL\":\"\",\"xmlVersion\":\"\""); }
-    if d.shadow >= 0 { out(es, ",\"shadowRoots\":["); out_node(es, d.shadow, depth - 1); out(es, "]"); }
-    if d.host >= 0 { out(es, ",\"shadowRootType\":\"open\""); }
+    let dsh = nd_shadow(es, n);
+    if dsh >= 0 { out(es, ",\"shadowRoots\":["); out_node(es, dsh, depth - 1); out(es, "]"); }
+    if nd_host(es, n) >= 0 { out(es, ",\"shadowRootType\":\"open\""); }
     if depth != 0 && kids > 0 {
         out(es, ",\"children\":[");
         c = d.first;
@@ -1046,7 +1047,7 @@ fn cdp_fonts(es: Es&, id: i64, n: i64) {
         if q.node != n && parent != n && (parent < 0 || es.nodes[parent].parent != n) { continue; }
         let face = style_face(es, q.st);
         let join = s_len(es, q.st, X_LETTER_SPACING, 0.0) == 0.0;
-        var pos = f.s;
+        var pos: i64 = f.s;
         while pos < f.s + f.n {
             let shown, _glyph, used, _cp = next_glyph(es, face, pos, f.s + f.n, join);
             pos += used;
@@ -1155,12 +1156,12 @@ recursive fn cdp_dom(es: Es&, id: i64, m: i64, p: Val) -> bool {
     let n = node_param(es, p);
     if n < 0 { reply_error(es, id, "Could not find node with given id"); return true; }
     if str_eq_ascii(es, m, "DOM.getNodeStackTraces") {
-        let t = es.nodes[n].creation_trace;
+        let t = nd_creation_trace(es, n);
         if t < 0 { reply_empty(es, id); return true; }
         reply_open(es, id);
-        out(es, "{\"epoch\":"); out_int(es, es.nodes[n].trace_epoch as i64);
+        out(es, "{\"epoch\":"); out_int(es, nd_trace_epoch(es, n));
         out(es, ",\"creation\":{\"callFrames\":[");
-        out_frames(es, es.strs[t as i64]);
+        out_frames(es, es.strs[t]);
         out(es, "]}}");
         reply_close(es);
         return true;
@@ -1273,7 +1274,7 @@ fn scene_stats(es: Es&, id: i64) {
     let ready = time_ns();
     var ops: i64[6] = [0; 6];
     for item in es.dl {
-        if item.k >= 0 && item.k < 6 { ops[item.k] += 1; }
+        if item.k < 6 { ops[item.k] += 1; }
     }
     let end = time_ns();
     reply_open(es, id);

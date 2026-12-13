@@ -121,7 +121,7 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
             }
         }
     } else {
-        var key = -(10 + d.kind);
+        var key: i64 = -(10 + (d.kind as i64));
         if d.kind == NK_ELEMENT {
             key = PK_OTHER;
             if d.ns == 1 {
@@ -133,7 +133,7 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
             }
             if d.ns == 2 { key = -5; }
         }
-        if d.kind == NK_FRAGMENT && d.host >= 0 { key = PK_SHADOW; }
+        if d.kind == NK_FRAGMENT && nd_host(es, n) >= 0 { key = PK_SHADOW; }
         let hit = es.protos.get(key + pb);
         if hit { proto = hit; }
     }
@@ -144,7 +144,7 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
         if d.name == A_FORM { es.objs[o].b = NODE_FORM; }
         else if d.name == A_SELECT { es.objs[o].b = NODE_SELECT; }
     }
-    es.nodes[n].wrap = o;
+    es.nodes[n].wrap = o as i32;
     return o;
 }
 fn v_node(es: Es&, n: i64) -> Val {
@@ -167,7 +167,7 @@ fn finish_parse_changes(es: Es&, list: Val, slots: Val) {
     for i in es.hp_changes.len {
         let c = es.hp_changes[i];
         if slots.k == VK_OBJ {
-            let root = es.nodes[c.parent].shadow;
+            let root = nd_shadow(es, c.parent);
             if root >= 0 && root != last {
                 el_push(es, slots.r, v_node(es, root));
                 last = root;
@@ -708,7 +708,7 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
     if es.nodes[root].kind == NK_FRAGMENT {
         // Template contents and shadow roots have additional ancestors.
         let wrap = es.nodes[root].wrap;
-        if es.nodes[root].host >= 0 || wrap < 0 || es.objs[wrap].count != 0 { return false; }
+        if nd_host(es, root) >= 0 || wrap < 0 || es.objs[wrap].count != 0 { return false; }
     }
     if es.nodes[root].kind == NK_DOCUMENT {
         let name = es.nodes[parent].name;
@@ -724,7 +724,7 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
             n = node_next(es, n, child);
         }
     }
-    return ck != NK_FRAGMENT || es.nodes[child].host < 0;
+    return ck != NK_FRAGMENT || nd_host(es, child) < 0;
 }
 fn try_append(es: Es&, parent: i64, child: i64) -> bool {
     if !can_append(es, parent, child) { return false; }
@@ -1110,7 +1110,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         style_now(es);
         let n = node_of(es, a0);
         if n < 0 || es.nodes[n].style < 0 { return v_int(1), true; }
-        return v_num(es.styles[es.nodes[n].style].zoom), true;
+        return v_num(st_zoom(es, es.nodes[n].style)), true;
     }
     if id == 1575 { // fontWants(whether to lay out first): the numbers of fonts without a file that text goes by
         if truthy(es, a0) { layout_update(es); }
@@ -1492,18 +1492,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if id == 1482 { // attrNS(n, name, namespace, local name)
             let at = attr_find(es, n, intern(es, web_str(es, a1)));
             if at >= 0 {
-                es.attrs[at].ns = a2.n as! i64;
+                es.attrs[at].ns = a2.n as! i32;
                 let lo = intern(es, web_str(es, arg(es, ab, argc, 3)));
-                if lo != es.attrs[at].name { es.attrs[at].local = lo; }
+                if lo != es.attrs[at].name { es.attrs[at].local = lo as i32; }
             }
             return v_undef(), true;
         }
-        if id == 1483 { es.nodes[n].ns = a1.n as! i64; return v_undef(), true; }
+        if id == 1483 { es.nodes[n].ns = a1.n as! i32; return v_undef(), true; }
         // doctype(n, public id, system id)
-        if a1.k == VK_STR { es.nodes[n].data = a1.r; es.nodes[n].value = a2.r; }
+        if a1.k == VK_STR { es.nodes[n].data = a1.r as i32; nd_set_value(es, n, a2.r); }
         let l = array_new(es);
         if es.nodes[n].data >= 0 { el_push(es, l, v_str(es.nodes[n].data)); } else { el_push(es, l, v_str(A_EMPTY)); }
-        if es.nodes[n].value >= 0 { el_push(es, l, v_str(es.nodes[n].value)); } else { el_push(es, l, v_str(A_EMPTY)); }
+        let nv = nd_value(es, n);
+        if nv >= 0 { el_push(es, l, v_str(nv)); } else { el_push(es, l, v_str(A_EMPTY)); }
         return v_obj(l), true;
     }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
@@ -1525,8 +1526,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if kind == NK_DOCUMENT { name = atom(es, "#document"); }
         else { name = atom(es, "#document-fragment"); }
         let n = node_new(es, kind, name);
-        if a2.k == VK_NUM { es.nodes[n].ns = a2.n as! i64; }
-        if kind == NK_TEXT || kind == NK_COMMENT || kind == 4 || kind == 7 { es.nodes[n].data = A_EMPTY; }
+        if a2.k == VK_NUM { es.nodes[n].ns = a2.n as! i32; }
+        if kind == NK_TEXT || kind == NK_COMMENT || kind == 4 || kind == 7 { es.nodes[n].data = A_EMPTY as i32; }
         return v_node(es, n), true;
     }
     if id == 1435 {
@@ -1664,25 +1665,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         1426 => { return v_node(es, template_content(es, n)), true; },
         1427 => {
-            if truthy(es, a1) && es.nodes[n].shadow < 0 {
+            if truthy(es, a1) && nd_shadow(es, n) < 0 {
                 let fr = node_new(es, NK_FRAGMENT, atom(es, "#document-fragment"));
-                es.nodes[fr].host = n;
-                es.nodes[n].shadow = fr;
+                nd_set_host(es, fr, n);
+                nd_set_shadow(es, n, fr);
                 touch_document(es, n);
             }
-            return v_node(es, es.nodes[n].shadow), true;
+            return v_node(es, nd_shadow(es, n)), true;
         },
-        1428 => { return v_node(es, es.nodes[n].host), true; },
+        1428 => { return v_node(es, nd_host(es, n)), true; },
         1429 => { return v_bool(node_connected(es, n)), true; },
         1430 => { return v_node(es, node_root(es, n)), true; },
-        1431 => { return v_str_or_null(es.nodes[n].value), true; },
+        1431 => { return v_str_or_null(nd_value(es, n)), true; },
         1432 => {
-            if is_nullish(a1) { es.nodes[n].value = -1; } else { let vs = web_str(es, a1); es.nodes[n].value = vs; }
+            if is_nullish(a1) { nd_set_value(es, n, -1); } else { let vs = web_str(es, a1); nd_set_value(es, n, vs); }
             touch_document(es, n);
             return v_undef(), true;
         },
         1433 => { return v_int(es.nodes[n].state), true; },
-        1434 => { es.nodes[n].state = a1.n as! i64; touch_document(es, n); return v_undef(), true; },
+        1434 => { es.nodes[n].state = a1.n as! u16; touch_document(es, n); return v_undef(), true; },
         1439 => {
             // kids(n, elementsOnly)
             let out = array_new(es);
