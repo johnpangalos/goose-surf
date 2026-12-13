@@ -227,9 +227,24 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let w = es.objs[f].b;
             let aw = es.awaits[w];
             es.world = aw.world;
-            if id == 1497 { reply_result(es, aw.id, a0, aw.by_value, aw.group); }
+            if id == 1497 { reply_result(es, aw.id, a0, aw.by_value, aw.group, aw.preview); }
             else { reply_exception(es, aw.id, a0, aw.group); }
             return v_undef(), true;
+        },
+        1601, 1602 => {
+            // Private inspector hooks. Children and lazy body getters
+            // inherit the inspected handle's world and release group.
+            if a0.k != VK_STR { return v_undef(), true; }
+            let i = handle_index(es, a0.r);
+            if i < 0 || (es.handle_worlds[i] >> 1) != es.realm { return v_undef(), true; }
+            if id == 1601 { return es.handles[i], true; }
+            let world = es.world;
+            es.world = es.handle_worlds[i];
+            let start = es.out.len;
+            out_remote(es, a1, es.handle_group[i]);
+            es.world = world;
+            let text = take_output_string(es, start);
+            return parse_text(es, text), true;
         },
         1499 => {
             // A binding installed by Runtime.addBinding.
@@ -251,6 +266,8 @@ fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "sameDocument", 1494);
     web_fn(es, o, "adopted", 1495);
     web_fn(es, o, "natural", 1496);
+    web_fn(es, o, "inspectedValue", 1601);
+    web_fn(es, o, "previewRemote", 1602);
 }
 
 // alert/confirm/prompt block the page until the host answers; other input
@@ -274,6 +291,12 @@ recursive fn page_dialog(es: Es&, kind: i64, msg: i64, def: i64) -> Val, bool {
         if line == 2 { break; }
     }
     return answer, true;
+}
+fn take_output_string(es: Es&, start: i64) -> i64 {
+    var data: u8[>..] = [];
+    data.append(es.out[start..]);
+    es.out.resize(start);
+    return str_new(es, data[..]);
 }
 recursive fn parse_line(es: Es&, line: const u8[:]) -> Val {
     es.wire_text.clear();
@@ -628,7 +651,7 @@ fn reply_error(es: Es&, id: i64, msg: const u8[:]) {
     out_bytes_q(es, msg);
     out(es, "}}\n");
 }
-recursive fn reply_result(es: Es&, id: i64, v: Val, by_value: bool, group: i64) {
+recursive fn reply_result(es: Es&, id: i64, v: Val, by_value: bool, group: i64, preview: bool) {
     let at = es.out.len;
     reply_open(es, id);
     out(es, "{\"result\":");
@@ -638,7 +661,8 @@ recursive fn reply_result(es: Es&, id: i64, v: Val, by_value: bool, group: i64) 
             reply_error(es, id, "Object reference chain is too long");
             return;
         }
-    } else { out_remote(es, v, group); }
+    } else if preview { out_remote_preview(es, v, group); }
+    else { out_remote(es, v, group); }
     out(es, "}");
     reply_close(es);
 }
@@ -650,11 +674,11 @@ recursive fn reply_exception(es: Es&, id: i64, e: Val, group: i64) {
     reply_close(es);
 }
 // Reply now, or once the promise settles when `awaiting`.
-recursive fn reply_value(es: Es&, id: i64, v: Val, ok: bool, by_value: bool, awaiting: bool, group: i64) {
+recursive fn reply_value(es: Es&, id: i64, v: Val, ok: bool, by_value: bool, awaiting: bool, group: i64, preview: bool) {
     if !ok { let e = es.exc; reply_exception(es, id, e, group); return; }
     if awaiting && v.k == VK_OBJ {
         let p = to_promise(es, v);
-        es.awaits.push(Await { id: id, by_value: by_value, group: group, world: es.world });
+        es.awaits.push(Await { id: id, by_value: by_value, group: group, world: es.world, preview: preview });
         let w = es.awaits.len - 1;
         let fa = make_native_anon(es, 1497, 1);
         es.objs[fa].b = w;
@@ -663,7 +687,7 @@ recursive fn reply_value(es: Es&, id: i64, v: Val, ok: bool, by_value: bool, awa
         promise_then(es, p, v_obj(fa), v_obj(fb), -1);
         return;
     }
-    reply_result(es, id, v, by_value, group);
+    reply_result(es, id, v, by_value, group, preview);
 }
 
 // -------------------------------------------------------------- CDP helpers
@@ -809,7 +833,7 @@ recursive fn cdp_run_script(es: Es&, id: i64, p: Val) {
     }
     es.cdp_scripts.remove(t);
     let v, ok = run_template(es, p, t);
-    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p), param_true(es, p, "generatePreview"));
 }
 recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     if stale_context(es, p, "contextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
@@ -858,7 +882,7 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
             remove_prop(es, target, slot);
         }
     }
-    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p));
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group_of(es, p), param_true(es, p, "generatePreview"));
 }
 recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
     let decl = param_str(es, p, "functionDeclaration");
@@ -866,14 +890,15 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
     if stale_context(es, p, "executionContextId") { reply_error(es, id, "Cannot find context with specified id"); return; }
     es.world = world_of(es, p, "executionContextId");
     var this = v_obj(realm_this(es, es.world));
+    var group = group_of(es, p);
     if param_str(es, p, "objectId") >= 0 {
         let hi = handle_index(es, param_str(es, p, "objectId"));
         if hi >= 0 { es.world = es.handle_worlds[hi]; }
         let t, found = handle_of(es, p);
         if !found { reply_error(es, id, "Could not find object with given id"); return; }
         this = t;
+        if param_str(es, p, "objectGroup") < 0 { group = es.handle_group[hi]; }
     }
-    let group = group_of(es, p);
     let key = intern(es, decl) + es.world * 1000000000000;
     var f = v_undef();
     let hit = es.fn_cache.get(key);
@@ -896,11 +921,15 @@ recursive fn cdp_call_function(es: Es&, id: i64, p: Val) {
         }
     }
     let v, ok = call_command(es, p, f, this, arr);
-    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group);
+    reply_value(es, id, v, ok, param_true(es, p, "returnByValue"), param_true(es, p, "awaitPromise"), group, param_true(es, p, "generatePreview"));
 }
 recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
-    let v, found = handle_of(es, p);
-    if !found || v.k != VK_OBJ { reply_error(es, id, "Could not find object with given id"); return; }
+    let source = handle_index(es, param_str(es, p, "objectId"));
+    if source < 0 || es.handles[source].k != VK_OBJ { reply_error(es, id, "Could not find object with given id"); return; }
+    let v = es.handles[source];
+    es.world = es.handle_worlds[source];
+    let group = es.handle_group[source];
+    let preview = param_true(es, p, "generatePreview");
     reply_open(es, id);
     out(es, "{\"result\":[");
     let mark = es.ktmp.len;
@@ -915,10 +944,15 @@ recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
         n += 1;
         out(es, "{\"name\":"); out_q(es, key);
         let vp = own_prop(es, d.r, A_VALUE);
-        if vp >= 0 { out(es, ",\"value\":"); out_remote(es, es.props[vp].v, A_EMPTY); out(es, ",\"writable\":"); out_bool(es, truthy(es, param(es, d, "writable"))); }
+        if vp >= 0 {
+            out(es, ",\"value\":");
+            if preview { out_remote_preview(es, es.props[vp].v, group); }
+            else { out_remote(es, es.props[vp].v, group); }
+            out(es, ",\"writable\":"); out_bool(es, truthy(es, param(es, d, "writable")));
+        }
         else {
-            out(es, ",\"get\":"); out_remote(es, param(es, d, "get"), A_EMPTY);
-            out(es, ",\"set\":"); out_remote(es, param(es, d, "set"), A_EMPTY);
+            out(es, ",\"get\":"); out_remote(es, param(es, d, "get"), group);
+            out(es, ",\"set\":"); out_remote(es, param(es, d, "set"), group);
         }
         out(es, ",\"configurable\":"); out_bool(es, truthy(es, param(es, d, "configurable")));
         out(es, ",\"enumerable\":"); out_bool(es, truthy(es, param(es, d, "enumerable")));
@@ -1295,12 +1329,10 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     }
     if str_eq_ascii(es, m, "Runtime.addBinding") { add_binding(es, p); reply_empty(es, id); return; }
     if str_eq_ascii(es, m, "Runtime.awaitPromise") {
-        let s = param_str(es, p, "promiseObjectId");
-        let o = plain_obj(es);
-        put_named(es, o, "objectId", v_str(max(s, 0)));
-        let v, ok = handle_of(es, v_obj(o));
-        if !ok { reply_error(es, id, "Could not find promise with given id"); return; }
-        reply_value(es, id, v, true, param_true(es, p, "returnByValue"), true, A_EMPTY);
+        let source = handle_index(es, param_str(es, p, "promiseObjectId"));
+        if source < 0 { reply_error(es, id, "Could not find promise with given id"); return; }
+        es.world = es.handle_worlds[source];
+        reply_value(es, id, es.handles[source], true, param_true(es, p, "returnByValue"), true, es.handle_group[source], param_true(es, p, "generatePreview"));
         return;
     }
     if str_eq_ascii(es, m, "Runtime.globalLexicalScopeNames") { reply_open(es, id); out(es, "{\"names\":[]}"); reply_close(es); return; }

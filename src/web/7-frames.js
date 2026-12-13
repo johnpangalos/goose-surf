@@ -283,6 +283,7 @@ const forHost = {
   },
   fontFamilies() { return registeredFonts(); },
   inspectDom,
+  customPreviews,
   observeStyles,
   watchStyles(enabled) {
     inspectingStyles = enabled;

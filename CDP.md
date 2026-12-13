@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 179 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 180 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 7 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 6 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -36,7 +36,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
-| Runtime | addBinding, callFunctionOn, compileScript, disable, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript, discardConsoleEntries | runIfWaitingForDebugger, setAsyncCallStackDepth | setCustomObjectFormatterEnabled |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript, setCustomObjectFormatterEnabled | runIfWaitingForDebugger, setAsyncCallStackDepth | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
@@ -226,6 +226,23 @@ a binding stops event delivery and leaves the function in the current page.
 The [context binding test](test/playwright-features.mjs) checks the callback
 IDs, navigation and removal. Within a session, one registration per name is
 supported. Named worlds still share the same isolated global overlay.
+
+## Custom object previews
+
+Enable `Runtime.setCustomObjectFormatterEnabled` in the session that
+should run the page’s `devtoolsFormatters`. Request `generatePreview`
+when evaluating expressions, reading properties, calling functions or
+waiting for a promise. Console events request previews automatically.
+Nested objects have their own handles. To expand a body, call the
+function identified by `customPreview.bodyGetterId`. Release the object
+group to discard the handles together.
+
+The [preview check](test/playwright-features.mjs) compares two simultaneous
+clients with Chromium. A throwing formatter leaves the ordinary object
+available. Formatting stops at repeated object references along a path,
+20 nested previews, 100 levels of JSONML or 1,048,576 UTF-16 units per
+header. Error reporting and isolated world behavior can differ from
+Chromium.
 
 ## Inspector behavior
 

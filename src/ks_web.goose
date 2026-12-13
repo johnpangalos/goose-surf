@@ -864,7 +864,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
     }
-    if id >= 1490 && id < 1500 { return native_page(es, id, f, this, ab, argc); }
+    if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 { return native_page(es, id, f, this, ab, argc); }
     if id == 1574 { // fontGot(number, bytes): the file of a font that had none yet; false if it can't be read
         let t = web_str(es, arg(es, ab, argc, 1));
         let face = font_from(es, t);

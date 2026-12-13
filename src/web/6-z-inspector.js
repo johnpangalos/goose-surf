@@ -1,3 +1,49 @@
+// Invoke a page's DevTools formatters only for requested previews.
+// JSONML object tags carry actual remote handles, including their own
+// optional preview. The body stays lazy until the client expands it.
+function customPreviews(ids) {
+  const formatters = G.devtoolsFormatters;
+  if (!Array.isArray(formatters) || !formatters.length) return null;
+  const active = new Set();
+  const format = (id, value, config, depth) => {
+    if (depth >= 20 || active.has(value) || value === null || typeof value !== 'object' && typeof value !== 'function') return null;
+    for (const formatter of formatters) {
+      try {
+        active.add(value);
+        const header = formatter.header(value, config);
+        if (!Array.isArray(header) || !header.length) continue;
+        const body = typeof formatter.hasBody === 'function' && formatter.hasBody(value, config);
+        const render = (owner, node, level = 0) => {
+          if (!Array.isArray(node)) return node;
+          if (level >= 100) throw new TypeError('Formatter output is too deeply nested');
+          if (node[0] === 'object' && node[1] && 'object' in node[1]) {
+            const child = node[1].object;
+            const remote = $.previewRemote(owner, child);
+            const nested = format(owner, child, node[1].config, depth + 1);
+            if (nested) remote.customPreview = nested;
+            return ['object', remote];
+          }
+          return node.map(item => render(owner, item, level + 1));
+        };
+        // Each embedded header has another level of JSON escaping.
+        const preview = {header:JSON.stringify(render(id,header))};
+        if (preview.header.length > 1048576) return null;
+        if (body) {
+          const getter = () => {
+            try { return render(preview.bodyGetterId,formatter.body(value, config)); } catch { return null; }
+          };
+          preview.bodyGetterId = $.previewRemote(id, getter).objectId;
+        }
+        return preview;
+      } catch {
+        // A broken formatter must not prevent inspection of the object.
+      } finally { active.delete(value); }
+    }
+    return null;
+  };
+  return ids.map(id => format(id, $.inspectedValue(id), undefined, 0));
+}
+
 // Search snapshots and inverse edits keep JS wrappers alive only while
 // the inspector session still needs them. Materialize numeric node IDs on
 // retrieval, so discarding an unread search doesn't pin every result.

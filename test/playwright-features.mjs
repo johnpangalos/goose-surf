@@ -1722,6 +1722,67 @@ T.wasmExceptions = async ({page}) => {
   assert.deepEqual(rows, [[7,45,17,17], unchanged, unchanged, unchanged, [7,44,'same','same'],
     unchanged, [7,42,'same','same'], [false,false,false,false]]);
 };
+T.customPreviews = async ({page,context}) => {
+  const first = await context.newCDPSession(page), second = await context.newCDPSession(page);
+  for (const client of [first,second]) await client.send('Runtime.enable');
+  const enable = enabled => first.send('Runtime.setCustomObjectFormatterEnabled',{enabled});
+  const evaluate = async (expression, options={}, client=first) => {
+    const {result,exceptionDetails} = await client.send('Runtime.evaluate',{expression,objectGroup:'inspector',...options});
+    assert.equal(exceptionDetails,undefined);
+    return result;
+  };
+  const preview = {generatePreview:true};
+  const subject = 'globalThis.fixture';
+  const inspect = objectId => first.send('Runtime.callFunctionOn',{
+    objectId,functionDeclaration:'function(){return this()}',returnByValue:true
+  });
+  const definition = `
+    globalThis.calls = [];
+    globalThis.devtoolsFormatters = [{
+      header(value,config) {
+        if (!value?.tag) return null;
+        calls.push(value.tag);
+        if (value.tag === 'err') throw new Error('bad header');
+        return value.child ? ['span', {}, 'show', ['object', {object:value.child, config:{suffix:'!'}}]]
+          : ['div', {}, value.tag+(config?.suffix || '')];
+      },
+      hasBody(value) { return !!value.child; },
+      body(value) { calls.push('expand'); return ['div', {}, 'body', ['object',{object:value.child}]]; }
+    }];
+    globalThis.fixture = {tag:'parent',child:{tag:'nested'}};`;
+  assert.equal((await evaluate(definition,preview)).customPreview,undefined);
+  await enable(true);
+  assert.equal((await evaluate(subject)).customPreview,undefined);
+  assert.equal((await evaluate(subject,preview,second)).customPreview,undefined);
+  assert.equal((await evaluate(subject,{...preview,returnByValue:true})).customPreview,undefined);
+  const object = await evaluate(subject,preview);
+  assert.equal(object.preview.properties[0].name,'tag');
+  const header = JSON.parse(object.customPreview.header);
+  assert.deepEqual(header.slice(0,3),['span',{},'show']);
+  assert.deepEqual(JSON.parse(header[3][1].customPreview.header),['div',{},'nested!']);
+  assert.deepEqual((await evaluate('calls',{returnByValue:true})).value,['parent','nested']);
+  const getter = object.customPreview.bodyGetterId;
+  const body = (await inspect(getter)).result.value;
+  assert.deepEqual(body.slice(0,3),['div',{},'body']);
+  assert.deepEqual(JSON.parse(body[3][1].customPreview.header),['div',{},'nested']);
+  const props = await first.send('Runtime.getProperties',{objectId:object.objectId,ownProperties:true,...preview});
+  assert.deepEqual(JSON.parse(props.result.find(p=>p.name==='child').value.customPreview.header),['div',{},'nested']);
+  const promise = await evaluate('Promise.resolve(fixture.child)');
+  const awaited = await first.send('Runtime.awaitPromise',{promiseObjectId:promise.objectId,...preview});
+  assert.deepEqual(JSON.parse(awaited.result.customPreview.header),['div',{},'nested']);
+  const asyncResult = await evaluate('Promise.resolve(fixture.child)',{awaitPromise:true,...preview});
+  assert.deepEqual(JSON.parse(asyncResult.customPreview.header),['div',{},'nested']);
+  const log = client => new Promise(resolve=>client.once('Runtime.consoleAPICalled',e=>resolve(e.args[0])));
+  const a=log(first), b=log(second);
+  await evaluate('console.log(fixture)');
+  assert.ok((await a).customPreview.bodyGetterId);
+  assert.equal((await b).customPreview,undefined);
+  assert.equal((await evaluate('({tag:"err"})',preview)).customPreview,undefined);
+  await first.send('Runtime.releaseObjectGroup',{objectGroup:'inspector'});
+  await assert.rejects(inspect(getter));
+  await enable(false);
+  assert.equal((await evaluate(subject,preview)).customPreview,undefined);
+};
 T.compiledScripts = async ({page, context}) => {
   const client = await context.newCDPSession(page);
   const other = await context.newCDPSession(page);

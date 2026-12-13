@@ -40,6 +40,8 @@ export class Page {
   #scripts = new Map();
   #nextScript = 1;
   #inspected = new Map(); // CDP session -> last five selected nodes, newest first
+  #formatters = new Map(); // session -> pending console delivery
+  #formatting = new Map(); // frame -> active formatter calls
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
   #highlights = new Map();
@@ -109,6 +111,50 @@ export class Page {
       timestamp:Date.now(),url,networkRequestId};
     this.emit('Log','Log.entryAdded',{entry});
   }
+  // A preview can run page code. Only ask the owning frame when a client
+  // requested formatting, and don't recursively format logs from a formatter.
+  async #addPreviews(frame, args) {
+    const values = args.filter(v => v?.objectId && (v.type === 'object' || v.type === 'function'));
+    if (!values.length) return;
+    this.#formatting.set(frame,(this.#formatting.get(frame) || 0)+1);
+    try {
+      const previews = await frame.hook('customPreviews',values.map(v => v.objectId));
+      if (previews) for (let i=0; i<values.length; i++) if (previews[i]) values[i].customPreview = previews[i];
+    } catch {
+      // A navigation or a broken formatter must leave the ordinary preview usable.
+    } finally {
+      const n = this.#formatting.get(frame)-1;
+      if (n) this.#formatting.set(frame,n);
+      else this.#formatting.delete(frame);
+    }
+  }
+  #sendEvent(sessionId,method,params) {
+    const state = method === 'Runtime.consoleAPICalled' && this.#formatters.get(sessionId);
+    if (!state) return this.browser.send({sessionId,method,params});
+    const frame = this.#frameOf(params), base = frame.base;
+    const nested = this.#formatting.has(frame);
+    // Keep console order and leave the recorded event and other clients alone.
+    state.pending = state.pending.then(async () => {
+      if (frame.base !== base) return;
+      const args = params.args.map(v => ({...v}));
+      if (!nested) await this.#addPreviews(frame,args);
+      if (frame.base === base && this.sessions.get(sessionId)?.has('Runtime'))
+        this.browser.send({sessionId,method,params:{...params,args}});
+    });
+  }
+  #runtimeCall(sessionId,frame,method,p) {
+    const state = this.#formatters.get(sessionId), base = frame.base;
+    const request = frame.call(method,p);
+    if (!state) return request;
+    return request.then(async result => {
+      await state.pending;
+      if (p.generatePreview && !p.returnByValue && !result.exceptionDetails && frame.base === base) {
+        const values = method === 'Runtime.getProperties' ? result.result.map(d => d.value) : [result.result];
+        await this.#addPreviews(frame,values);
+      }
+      return result;
+    });
+  }
   // Sends an event to the sessions that enabled `domain` ('' for all).
   emit(domain, method, params) {
     if (method === 'Runtime.consoleAPICalled' || method === 'Log.entryAdded') {
@@ -125,7 +171,7 @@ export class Page {
         const expected = binding.contextId ?? (this.#frameOf(params).base + binding.world);
         if (params.executionContextId !== expected) continue;
       }
-      this.browser.send({ method, params, sessionId:id });
+      this.#sendEvent(id,method,params);
     }
   }
   infoChanged() { if (this.main) this.browser.emit('Target.targetInfoChanged', { targetInfo: this.info }); }
@@ -303,7 +349,7 @@ export class Page {
   }
   // The frame a call is about, told by the ids among its parameters.
   #frameOf(p) {
-    const object = p.objectId ?? p.arguments?.find(a => a.objectId)?.objectId;
+    const object = p.objectId ?? p.promiseObjectId ?? p.arguments?.find(a => a.objectId)?.objectId;
     const context = p.contextId ?? p.executionContextId ?? (p.uniqueContextId !== undefined ? parseInt(p.uniqueContextId, 10) : object !== undefined ? Math.floor(Number(object) / HANDLE_STEP) : undefined);
     if (context !== undefined) {
       for (const f of this.#frames.values()) if (context >= f.base && context < f.base + 1000) return f;
@@ -536,7 +582,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -634,7 +680,7 @@ export class Page {
       }
       if (fresh && (domain === 'Log' || domain === 'Runtime')) {
         for (const event of this.#diagnostics) if (event.domain === domain)
-          this.browser.send({sessionId,method:event.method,params:event.params});
+          this.#sendEvent(sessionId,event.method,event.params);
       }
       return {};
     }
@@ -653,7 +699,7 @@ export class Page {
       if (domain === 'Overlay') this.#highlights.delete(sessionId);
       if (domain === 'CSS') this.#stopStyles(sessionId);
       if (domain === 'Debugger') this.#stopDebugger(sessionId);
-      if (domain === 'Runtime') this.#compiled.delete(sessionId);
+      if (domain === 'Runtime') { this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); }
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
     }
@@ -766,6 +812,13 @@ export class Page {
         if (!entry) throw new Error('No script for id: ' + p.scriptId);
         return {scriptSource:entry.text};
       }
+      case 'Runtime.setCustomObjectFormatterEnabled':
+        if (typeof p.enabled !== 'boolean') throw new Error('enabled must be a boolean');
+        if (!p.enabled) this.#formatters.delete(sessionId);
+        else if (!this.#formatters.has(sessionId)) this.#formatters.set(sessionId,{pending:Promise.resolve()});
+        return {};
+      case 'Runtime.getProperties': case 'Runtime.awaitPromise':
+        return this.#runtimeCall(sessionId,this.#frameOf(p),method,p);
       case 'Runtime.compileScript': {
         const scripts = this.#compiled.get(sessionId);
         if (!scripts) throw new Error('Runtime agent is not enabled');
@@ -790,7 +843,7 @@ export class Page {
         if (p.executionContextId !== undefined && p.executionContextId !== entry.context)
           throw new Error('Cannot find context with specified id');
         scripts.delete(p.scriptId);
-        return entry.frame.call(method, {...p, scriptId: entry.template, executionContextId: entry.context});
+        return this.#runtimeCall(sessionId,entry.frame,method, {...p, scriptId: entry.template, executionContextId: entry.context});
       }
       case 'DOM.setInspectedNode': {
         const {nodeId} = p;
@@ -809,8 +862,9 @@ export class Page {
           const list = this.#inspected.get(sessionId) ?? [];
           p = {...p, inspectedNodes:list.map(item => item.base === frame.base ? item.id : 0)};
         }
-        if (!this.#debuggers.size) return frame.call(method,p);
-        const base = frame.base, result = await frame.call(method,p);
+        const base = frame.base, request = this.#runtimeCall(sessionId,frame,method,p);
+        if (!this.#debuggers.size) return request;
+        const result = await request;
         const text = method === 'Runtime.evaluate' ? p.expression : p.functionDeclaration;
         if (typeof text === 'string' && !result.exceptionDetails && frame.base === base)
           this.parsed(frame, {text,line:1}, String(this.#nextScript++), p.contextId ?? p.executionContextId ?? base);
