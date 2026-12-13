@@ -435,7 +435,7 @@ const testNode = (w, n) => {
 };
 const filterArg = f => { if (f !== null && f !== undefined && typeof f !== 'function' && typeof f !== 'object') throw new TypeError("parameter 3 is not of type 'NodeFilter'."); return f === undefined ? null : f; };
 const makeWalker = (root, show, filter) => { const w = Object.create(TreeWalker.prototype); hide(w, W, { root, show: show >>> 0, filter: filterArg(filter), at: root, active: false }); return w; };
-const makeIterator = (root, show, filter) => { const w = Object.create(NodeIterator.prototype), s = { root, show: show >>> 0, filter: filterArg(filter), at: root, before: true, active: false }; hide(w, W, s); iterators.push(s); if (iterators.length > 64) iterators.shift(); return w; };
+const makeIterator = (root, show, filter) => { const w = Object.create(NodeIterator.prototype), s = { root, show: show >>> 0, filter: filterArg(filter), at: root, before: true, active: false }; hide(w, W, s); iterators.push(s); return w; };
 class TreeWalker {
   constructor() { illegal(); }
   get root() { return this[W].root; }
@@ -548,7 +548,7 @@ tag(NodeIterator, 'NodeIterator');
 // ------------------------------------------------------------- ranges
 // Ranges follow the tree's changes; the most recent ones, at least, as
 // nothing says when the page is done with one.
-let ranges = [];
+const ranges = [];
 const iterators = [];
 const R = $.symbol('range');
 const nodeLen = n => { const k = $.kind(n); if (k === 10 || k === 2) return 0; if (k === 3 || k === 4 || k === 7 || k === 8) return $.data(n).length; let i = 0; for (let c = $.first(n); c; c = $.next(c)) i++; return i; };
@@ -630,7 +630,7 @@ const newRange = (sc, so, ec, eo) => { const r = new Range(); setBoundary(r, sc,
 const isData = n => { const k = $.kind(n); return k === 3 || k === 4 || k === 7 || k === 8; };
 const sliceOf = (n, s, e) => { const c = cloneNode(n, false, docOf(n)); $.setData(c, $.data(n).slice(s, e)); return c; };
 class Range extends AbstractRange {
-  constructor() { const r = Object.create(new.target.prototype), d = G.document, p = { sc: d, so: 0, ec: d, eo: 0 }; hide(r, R, p); if (ranges.length > 512) ranges = ranges.slice(256).concat(theSelection[SEL].r && !ranges.slice(256).includes(theSelection[SEL].r[R]) ? [theSelection[SEL].r[R]] : []); ranges.push(p); return r; }
+  constructor() { const r = Object.create(new.target.prototype), d = G.document, p = { sc: d, so: 0, ec: d, eo: 0 }; hide(r, R, p); ranges.push(p); return r; }
   get commonAncestorContainer() { const p = this[R]; let n = p.sc; while (n && !$.contains(n, p.ec)) n = $.parent(n); return n; }
   setStart(n, o) { need(2, arguments, "'setStart' on 'Range'"); setPoint(this, rangeNode(n, 'setStart'), o, true); }
   setEnd(n, o) { need(2, arguments, "'setEnd' on 'Range'"); setPoint(this, rangeNode(n, 'setEnd'), o, false); }

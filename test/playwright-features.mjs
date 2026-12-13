@@ -5155,6 +5155,57 @@ T.frameListenerLifetime = async ({page}) => {
     return [offline, ping(after), ping(loose), seen];
   }), [[true,false,false,true],true,true,[0,3,5,2]]);
 };
+T.weakCollections = async ({page}) => {
+  await page.setContent('<!doctype html><main><i>abc</i><b></b></main>');
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => {
+    const root = document.querySelector('main');
+    const it = document.createNodeIterator(root, NodeFilter.SHOW_ELEMENT);
+    it.nextNode();
+    it.nextNode();
+    const range = document.createRange();
+    range.setStart(root.firstChild.firstChild, 1);
+    range.collapse(true);
+    // Constructing more short-lived observers must not retire live ones.
+    for (let i = 0; i < 700; i++) {
+      document.createNodeIterator(root);
+      document.createRange();
+    }
+    const a = {}, b = {}, d = { a }, e = {};
+    window.graph = {
+      it, range, hold: a, refs: [a, b, d, e].map(x => new WeakRef(x)),
+      ab: new WeakMap([[a, b]]), bd: new WeakMap([[b, d]]),
+      be: new WeakMap([[b, e]]), seen: new WeakSet([d, e])
+    };
+  });
+  await cdp.send('HeapProfiler.collectGarbage');
+  assert.deepEqual(await page.evaluate(() => {
+    const {it, range, hold, refs, ab, bd, be, seen} = graph;
+    const [a, b, d, e] = refs.map(x => x.deref());
+    const root = document.querySelector('main');
+    root.firstChild.remove();
+    delete graph.hold;
+    return [hold === a, ab.get(a) === b, bd.get(b) === d, be.get(b) === e,
+      seen.has(d), seen.has(e), it.referenceNode === root, it.nextNode() === root.firstChild,
+      range.startContainer === root, range.startOffset];
+  }), [true, true, true, true, true, true, true, true, true, 0]);
+  await cdp.send('HeapProfiler.collectGarbage');
+  assert.deepEqual(await page.evaluate(() => {
+    const {ab, seen, refs} = graph;
+    const sym = Symbol();
+    ab.set(sym, 123);
+    const fresh = Array.from({length: 256}, () => ({}));
+    let errors = 0;
+    for (const fn of [() => new WeakRef(Symbol.for('x')), () => ab.set(Symbol.for('x'), 0),
+      () => seen.add(Symbol.for('x')), () => WeakRef.prototype.deref.call({})]) {
+      try { fn(); } catch (e) { if (e instanceof TypeError) errors++; }
+    }
+    return [refs.every(r => r.deref() === undefined), fresh.some(x => seen.has(x) || ab.has(x)),
+      ab.get(sym), new WeakRef(sym).deref() === sym, errors];
+  }), [true, false, 123, true, 4]);
+  await cdp.detach();
+};
+
 T.frameCallbacks = async ({page}) => {
   await page.setContent('<!doctype html><iframe></iframe><main><p>one</p></main>');
   const result = await page.evaluate(async () => {

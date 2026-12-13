@@ -496,7 +496,7 @@ fn gc_roots(es: Es&) {
         // properties can otherwise keep every removed document alive.
         if i >= es.gc_floor && (cls == OC_ERROR || cls == OC_DATE || cls == OC_STRING ||
             cls == OC_BOOLEAN || cls == OC_NUMBER || cls == OC_SYMBOL) { continue; }
-        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR ||
+        if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR || cls == OC_WEAKREF ||
             cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && (es.objs[i].a == 718 || child_builtin(es.objs[i])))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
@@ -562,8 +562,77 @@ fn gc_roots(es: Es&) {
         if j.kind == JOB_AWAIT { gc_suspended(es, j.d); }
     }
 }
+// Trace ephemerons by key. If a reachable key has already been marked,
+// follow its value now. Otherwise attach the edge to that key's work
+// item. This reaches a fixed point even for chains crossing several maps
+// without rescanning every table for every newly reachable key.
+fn gc_weak_head(es: const Es&, key: i64) -> i64 {
+    let edge = es.gc_weak_heads.get(key);
+    if edge { return edge; }
+    return -1;
+}
+fn gc_weak_table(es: Es&, tab: i64) {
+    if tab < 0 || es.gc_tables[tab] >= 0 { return; }
+    es.gc_tables[tab] = 0;
+    es.gc_weak_tabs.push(tab);
+    var e = es.maptabs[tab].first;
+    while e >= 0 {
+        let item = es.mapents[e];
+        e = item.next;
+        if !item.live || item.key == item.v { continue; }
+        let key: i64 = pv_r(item.key);
+        // Symbols live in a separate arena and have no recyclable object ID.
+        if pv_k(item.key) != VK_OBJ || es.gc_live[key] { gc_pv(es, item.v); continue; }
+        if pv_k(item.v) != VK_OBJ && pv_k(item.v) != VK_STR { continue; }
+        let next = gc_weak_head(es, key);
+        let id = es.gc_weak_edges.len;
+        es.gc_weak_edges.push(WeakEdge { value: item.v, next: next });
+        es.gc_weak_heads.update(key, id) { it = id; };
+    }
+}
+fn gc_follow_weak(es: Es&, key: i64) {
+    var id = gc_weak_head(es, key);
+    while id >= 0 {
+        let edge = es.gc_weak_edges[id];
+        gc_pv(es, edge.value);
+        id = edge.next;
+    }
+}
+// Only remove keys once marking is complete, including retained frames
+// and Wasm buffers. gc_compact_maps rebuilds sizes and the hash index.
+fn gc_end_weak(es: Es&) {
+    for tab in es.gc_weak_tabs {
+        var e = es.maptabs[tab].first;
+        while e >= 0 {
+            let item = es.mapents[e];
+            if item.live && pv_k(item.key) == VK_OBJ && !es.gc_live[pv_r(item.key)] {
+                es.mapents[e].live = false;
+            }
+            e = item.next;
+        }
+    }
+    // Range and NodeIterator wrappers own their records. These lists
+    // observe the records only while script or a selection keeps them.
+    for id in es.gc_weak_lists {
+        let o = es.objs[id];
+        var len: i64 = 0;
+        for i in min(o.el_len as i64, o.el_cap as i64) {
+            let item = es.els[o.el_start + i];
+            if pv_k(item) == VK_OBJ && es.gc_live[pv_r(item)] {
+                if len != i { es.els[o.el_start + len] = item; }
+                len += 1;
+            }
+        }
+        es.objs[id].el_len = len as u32;
+    }
+    es.gc_weak_lists.clear();
+    es.gc_weak = false;
+    es.gc_weak_tabs.clear();
+    es.gc_weak_heads.clear();
+    es.gc_weak_edges.clear();
+}
 // Collection iterators can outlive the wrapper, so trace each table once
-// from either owner. Keep weak keys conservative while their table lives.
+// from either owner.
 fn gc_collection(es: Es&, tab: i64) {
     if tab < 0 || es.gc_tables[tab] >= 0 { return; }
     es.gc_tables[tab] = 0;
@@ -691,6 +760,9 @@ fn gc_trace(es: Es&, request: Val) {
         }
         for i in es.hp { gc_scope(es, es.handlers[i].env); }
     }
+    // A paused script may dereference a weak reference again in the
+    // same job. Only a command boundary can end that keep-alive period.
+    es.gc_weak = es.fp == 0;
     gc_drain(es);
     // A window, DOM tree, callback or remote handle can keep a removed
     // frame live. Retain all its globals and prototypes together. Following
@@ -719,6 +791,7 @@ fn gc_trace(es: Es&, request: Val) {
         }
         if changed { gc_drain(es); }
     }
+    gc_end_weak(es);
     var at: i64 = 0;
     var removed_proto = false;
     for i in es.gc_owned.len {
@@ -795,6 +868,7 @@ fn gc_drain(es: Es&) {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
+        if es.gc_weak_edges.len > 0 { gc_follow_weak(es, id); }
         if o.owner_realm > 0 { gc_mark(es, es.realms[o.owner_realm].global); }
         if o.cls == OC_FUNC {
             if es.w_fns.len > 0 {
@@ -819,7 +893,7 @@ fn gc_drain(es: Es&) {
         if o.cls == OC_ITER && o.a == ITK_STRING { gc_keep_text(es, o.b); }
         if o.cls == OC_ITER && o.a == ITK_REGEXP { gc_keep_text(es, o.c); }
         gc_mark(es, o.proto);
-        if o.cls != OC_FUNC { gc_pv(es, o.pv); }
+        if o.cls != OC_FUNC && !(es.gc_weak && o.cls == OC_WEAKREF) { gc_pv(es, o.pv); }
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
         if o.cls == OC_PROMISE {
@@ -857,6 +931,7 @@ fn gc_drain(es: Es&) {
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }
         else if o.cls == OC_BUFFER || o.cls == OC_REGEXP { } // offsets, flags and program indices
+        else if es.gc_weak && (o.cls == OC_WEAKMAP || o.cls == OC_WEAKSET) { gc_weak_table(es, o.a); }
         else if gc_is_collection(o.cls) { gc_collection(es, o.a); }
         else if gc_collection_iterator(o) { gc_collection(es, o.b); }
         else if o.cls == OC_ITER {
@@ -874,7 +949,11 @@ fn gc_drain(es: Es&) {
             if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);
         }
-        for i in min(o.el_len as i64, o.el_cap as i64) { gc_pv(es, es.els[o.el_start + i]); }
+        if es.gc_weak && o.cls == OC_ARRAY && o.c == WEAK_RECORDS {
+            es.gc_weak_lists.push(id);
+        } else {
+            for i in min(o.el_len as i64, o.el_cap as i64) { gc_pv(es, es.els[o.el_start + i]); }
+        }
         var p = o.first;
         while p >= 0 {
             let item = es.props[p];
@@ -1052,6 +1131,10 @@ fn gc_sweep(es: Es&) {
             }
             es.gc_free = i;
             continue;
+        }
+        if es.objs[i].cls == OC_WEAKREF {
+            let value = es.objs[i].pv;
+            if pv_k(value) == VK_OBJ && !es.gc_live[pv_r(value)] { es.objs[i].pv = PV_UNDEF; }
         }
         if es.objs[i].cls == OC_GENERATOR { es.objs[i].a = es.gc_susp[es.objs[i].a]; }
         if gc_reply(es.objs[i]) { es.objs[i].b = es.gc_await[es.objs[i].b]; }

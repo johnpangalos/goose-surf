@@ -819,6 +819,48 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     assert page.wait(timeout=10) == 0
 
 
+# Each value points back to its weak key. Only the last key is reachable
+# outside the map. Retain the current batch of wrappers to check clearing
+# and release the previous batch to check the wrappers' own lifetime.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+
+    def weak_eval(expression):
+        reply = exchange(page, t='cdp', id=1, method='Runtime.evaluate',
+                         params={'expression':expression, 'returnByValue':True})
+        return reply['value']
+
+    weak_eval("""
+      window.map = new WeakMap();
+      window.seen = new WeakSet();
+      window.batch = () => {
+        const refs = [];
+        for (let i = 0; i < 4096; i++) {
+          const key = {i}, value = {key, data: new Array(24).fill(i)};
+          map.set(key, value);
+          seen.add(value);
+          refs.push(new WeakRef(key), new WeakRef(value));
+          if (i === 4095) window.hold = key;
+        }
+        window.refs = refs;
+        return refs.length;
+      };
+      true
+    """)
+    weak_heap = []
+    for _ in range(9):
+        assert weak_eval('batch()') == 8192
+        exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+        weak_heap.append(exchange(page, t='cdp', id=3, method='Runtime.getHeapUsage')['usedSize'])
+        assert weak_eval("""[
+          refs.reduce((n, ref) => n + Number(ref.deref() !== undefined), 0),
+          map.get(hold).key === hold, seen.has(map.get(hold)), map.get(hold).data[23]
+        ]""") == [2, True, True, 4095]
+    print('Weak collection heap after each batch (bytes)', weak_heap)
+    assert max(weak_heap[2:]) - min(weak_heap[2:]) < 256 * 1024, 'weak collections kept growing'
+
 # Keep the middle unit alive, drop a large earlier one and keep appending
 # newer ones. This moves a suspended PC and its catch/finally targets, turns
 # wide constant operands into small ones, and changes template-site keys.

@@ -1137,6 +1137,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
     if id == 1587 {
+        if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+            // domWatch[1] and [2] are the Range and NodeIterator lists.
+            for i in 1..3 {
+                let v = el_get(es, a0.r, i);
+                if v.k == VK_OBJ && es.objs[v.r].cls == OC_ARRAY { es.objs[v.r].c = WEAK_RECORDS; }
+            }
+        }
         if !es.hosted && es.dom_watch < 0 && argc == 11 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");

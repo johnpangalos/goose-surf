@@ -135,6 +135,7 @@ fn init_collections(es: Es&) {
     P_WEAKREF = pwr;
     def_ctor(es, "WeakRef", 861, 1, pwr);
     def_fn(es, pwr, "deref", 862, 0);
+    put_prop(es, pwr, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "WeakRef")), PF_CONF);
     let pfr = obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN);
     P_FINALIZATION = pfr;
     def_ctor(es, "FinalizationRegistry", 863, 1, pfr);
@@ -152,6 +153,9 @@ recursive fn this_coll(es: Es&, this: Val, cls: i64, name: const u8[:]) -> i64, 
     return -1, false;
 }
 
+fn weak_target(es: const Es&, x: Val) -> bool {
+    return x.k == VK_OBJ || x.k == VK_SYM && !es.syms[x.r].registered;
+}
 recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
@@ -184,7 +188,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if done { break; }
             if id == 820 || id == 850 {
                 if pristine {
-                    if id == 850 && e.k != VK_OBJ { iter_close(es, it); throw_type(es, "Invalid value used in weak set"); return v_undef(), false; }
+                    if id == 850 && !weak_target(es, e) { iter_close(es, it); throw_type(es, "Invalid value used in weak set"); return v_undef(), false; }
                     map_put(es, tab, e, e);
                 } else {
                     let r, ok4 = call1(es, adder, v_obj(o), e);
@@ -197,7 +201,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 let v, ok6 = get_index(es, e, 1.0);
                 if !ok6 { return v_undef(), false; }
                 if pristine {
-                    if id == 840 && k.k != VK_OBJ { iter_close(es, it); throw_type(es, "Invalid value used as weak map key"); return v_undef(), false; }
+                    if id == 840 && !weak_target(es, k) { iter_close(es, it); throw_type(es, "Invalid value used as weak map key"); return v_undef(), false; }
                     map_put(es, tab, k, v);
                 } else {
                     let r, ok7 = call2(es, adder, v_obj(o), k, v);
@@ -257,7 +261,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         842 => {
             let t, ok = this_coll(es, this, OC_WEAKMAP, "WeakMap.prototype.set");
             if !ok { return v_undef(), false; }
-            if a0.k != VK_OBJ && a0.k != VK_SYM { throw_type(es, "Invalid value used as weak map key"); return v_undef(), false; }
+            if !weak_target(es, a0) { throw_type(es, "Invalid value used as weak map key"); return v_undef(), false; }
             map_put(es, t, a0, a1);
             return this, true;
         },
@@ -266,7 +270,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         851 => {
             let t, ok = this_coll(es, this, OC_WEAKSET, "WeakSet.prototype.add");
             if !ok { return v_undef(), false; }
-            if a0.k != VK_OBJ && a0.k != VK_SYM { throw_type(es, "Invalid value used in weak set"); return v_undef(), false; }
+            if !weak_target(es, a0) { throw_type(es, "Invalid value used in weak set"); return v_undef(), false; }
             map_put(es, t, a0, a0);
             return this, true;
         },
@@ -293,13 +297,17 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return v_obj(m), true;
         },
         861 => {
-            if a0.k != VK_OBJ { throw_type(es, "WeakRef: target must be an object"); return v_undef(), false; }
-            let o, ok = ordinary_create_from(es, nt, P_WEAKREF, OC_PLAIN);
+            if !construct { return v_undef(), throw_type(es, "Constructor WeakRef requires 'new'"); }
+            if !weak_target(es, a0) { return v_undef(), throw_type(es, "Invalid WeakRef target"); }
+            let o, ok = ordinary_create_from(es, nt, P_WEAKREF, OC_WEAKREF);
             if !ok { return v_undef(), false; }
             es.objs[o].pv = val_pack(a0);
             return v_obj(o), true;
         },
-        862 => { if this.k == VK_OBJ { return val_unpack(es.objs[this.r].pv), true; } return v_undef(), true; },
+        862 => {
+            if this.k != VK_OBJ || es.objs[this.r].cls != OC_WEAKREF { return v_undef(), throw_type(es, "Invalid WeakRef receiver"); }
+            return val_unpack(es.objs[this.r].pv), true;
+        },
         863 => { let o, ok = ordinary_create_from(es, nt, P_FINALIZATION, OC_PLAIN); return v_obj(o), ok; },
         864 => { return v_undef(), true; },
         _ => { return v_undef(), true; },

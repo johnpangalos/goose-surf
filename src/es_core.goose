@@ -90,6 +90,9 @@ fn fn_pending(pv: u64) -> i64 { return (((pv >> 32) as! u32) as! i32) as i64; }
 // Object classes.
 const OC_PLAIN: i64 = 0;
 const OC_ARRAY: i64 = 1;
+// Only for the prelude's private dense arrays of live DOM records.
+// Ordinary arrays never carry this value in their c field.
+const WEAK_RECORDS: i64 = -2;
 const OC_FUNC: i64 = 2;      // a = template, b = env, c = home object, d = fields/class info
 const OC_NATIVE: i64 = 3;    // a = native id, b/c/d = data
 const OC_BOUND: i64 = 4;     // a = target, elements = [this, ...args]
@@ -110,6 +113,7 @@ const OC_HOST: i64 = 18;     // a typed array, see es_typed
 const OC_WEAKMAP: i64 = 19;
 const OC_WEAKSET: i64 = 20;
 const OC_PROXY: i64 = 21;
+const OC_WEAKREF: i64 = 23; // pv holds a weak target, cleared before slot reuse
 const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
@@ -243,6 +247,7 @@ struct Source { start: i64, len: i64, name: i64 }
 
 // Map/Set storage.
 struct MapEnt { key: u64, v: u64, tab: i32 = -1, next: i32 = -1, chain: i32 = -1, live: bool = true }
+struct WeakEdge { value: u64, next: i64 }
 struct MapTab { first: i32 = -1, last: i32 = -1, size: i32 = 0 }
 
 // Promise records.
@@ -675,6 +680,9 @@ root struct Es {
     gc_host: bool = false,
     gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
     gc_env: i64[>..] = [], gc_tables: i64[>..] = [],
+    gc_weak: bool = false, gc_weak_tabs: i64[>..] = [], gc_weak_lists: i64[>..] = [],
+    gc_weak_heads: dictionary<i64, i64> = dictionary<i64, i64> {},
+    gc_weak_edges: WeakEdge[>..] = [],
     gc_owned: RealmRoot[>..] = [],
     // The first same-origin frame can supply an immutable image of the
     // browser's built-in JS. Empty in workers and pages without frames.

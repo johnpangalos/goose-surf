@@ -17,7 +17,8 @@ onHandlers(G, [...ON, ...WINDOW_EVENTS]);
 const touchHandlers = () => { for (const p of [G, Document.prototype, HTMLElement.prototype, SVGElement.prototype, MathMLElement.prototype]) onHandlers(p, ON_TOUCH); onHandlers(G, ['orientationchange']); };
 onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // The VM checks these private live collections before entering a native
-// DOM method. A replaced ranges array always leaves the old one nonempty.
+// DOM method. The collector compacts ranges and iterators in place
+// after tracing their owning wrappers and any current selection.
 const domWatch = [observers, ranges, iterators, customs, false];
 $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChild,
   Element.prototype.append, Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set,
