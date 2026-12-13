@@ -124,7 +124,11 @@ fn sp_string(es: Es&, sp: SelP&) -> i64 {
 
 // Push a simple selector tuple on es.ktmp.
 fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
-    if kind == SK_NTH { es.sx_struct += 1; if d >= 0 { es.sx_nth_of = true; } }
+    if kind == SK_NTH {
+        es.sx_struct += 1;
+        if c == 1 || c == 3 { es.sx_reverse = true; }
+        if d >= 0 { es.sx_nth_of = true; }
+    }
     else if kind == SK_HAS { es.sx_has += 1; }
     else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; es.sx_empty = true; }
     else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }

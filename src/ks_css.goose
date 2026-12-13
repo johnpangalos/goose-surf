@@ -2795,10 +2795,8 @@ fn style_update(es: Es&) {
     }
     // A partial pass appends to cvals, so its previous styles are still
     // there on the first container retry. Later retries reuse this copy.
-    if !es.cq_again || es.sd_inc {
-        es.css_prev.clear();
-        es.css_prev.append(es.cvals[..]);
-    }
+    if !es.cq_again { remember_values(es); }
+    if !es.cq_again || es.sd_inc { freeze_values(es); }
     es.flow_ver = -1;
     es.sd_inc = false;
     es.sd_full = false;
@@ -2812,7 +2810,6 @@ fn style_update(es: Es&) {
         es.told_styles.append(es.styles[..]);
         for i in es.nodes.len { es.nodes[i].style_told = es.nodes[i].style; }
     }
-    if !es.cq_again { remember_values(es); }
     es.shared_at.clear();
     es.shared_styles.clear();
     es.shared_rules.clear();
@@ -3127,6 +3124,30 @@ fn css_vars_start(es: Es&, up: i64) -> i64 {
     if es.regs.len == 0 { return up; }
     es.cvars.push(CssVar { name: -2, val: -1, next: up, lev: 0, how: 3 });
     return es.cvars.len - 1;
+}
+// Full cascades need the before-change values to start new transitions.
+// A partial cascade appends rows, often many generations for a single
+// element. Only current node references can reach those values later.
+fn freeze_values(es: Es&) {
+    es.css_prev.clear();
+    let rows = es.cvals.len / NX;
+    if rows <= 64 || rows <= es.nodes.len {
+        es.css_prev.append(es.cvals[..]);
+        return;
+    }
+    let base = es.ktmp.len;
+    es.ktmp.resize(base + rows, -1);
+    for i in es.nodes.len {
+        let start = es.nodes[i].values_prev;
+        if start < 0 { continue; }
+        let k = base + start / NX;
+        if es.ktmp[k] < 0 {
+            es.ktmp[k] = es.css_prev.len;
+            es.css_prev.append(es.cvals[start..start + NX]);
+        }
+        es.nodes[i].values_prev = es.ktmp[k];
+    }
+    es.ktmp.resize(base);
 }
 fn remember_values(es: Es&) {
     for i in es.nodes.len {

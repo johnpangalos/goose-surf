@@ -246,10 +246,14 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
         }
         return;
     }
-    if es.sx_struct > 0 {
-        // where each is among them, and whether it's empty
+    // Adding or removing the last child cannot change earlier siblings'
+    // forward indices. The UA sheet itself uses :first-of-type, so treating
+    // all structural selectors alike would revisit every row on append.
+    let prev = es.nodes[n].prev;
+    let empty = es.sx_empty && (prev < 0 || es.nodes[prev].kind != NK_ELEMENT);
+    if empty || es.sx_reverse || (es.sx_struct > 0 && es.nodes[n].next >= 0) {
         style_mark(es, parent);
-        if es.sx_empty { style_siblings(es, parent); }
+        if empty { style_siblings(es, parent); }
     } else if es.sx_sib {
         var s = es.nodes[n].next;
         while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }

@@ -2006,6 +2006,28 @@ fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
 struct ScanMap {
     ink: i64[4], inner: i64[4], du: f64, dv: f64,
     red: i64, green: i64, blue: i64, under: i64,
+    uniform: bool = false,
+}
+// Every pixel in a solid span blends to the same RGB when no earlier
+// layer intersects this group. Build a single row in that case and copy
+// from it instead of reading and blending the backdrop at every pixel.
+fn prepare_row(es: Es&, scan: ScanMap, item: i64, left: i64, right: i64) -> bool {
+    if !es.frame_ready || scan.inner[2] <= scan.inner[0] || right <= left || right - left > 4096 { return false; }
+    var i: i64 = 0;
+    while i < es.frame_layers.len && es.frame_layers[i].item < item { i += 1; }
+    if i == es.frame_layers.len || es.frame_layers[i].item != item { return false; }
+    if scan.under != 0 {
+        let ink = es.frame_layers[i].ink;
+        for j in i { if ink_overlap(ink, es.frame_layers[j].ink) { return false; } }
+    }
+    let bg = es.frame_key[5] as! i64;
+    let r = (scan.red + ((bg >> 24) & 255) * scan.under) / 255;
+    let g = (scan.green + ((bg >> 16) & 255) * scan.under) / 255;
+    let b = (scan.blue + ((bg >> 8) & 255) * scan.under) / 255;
+    let n = right - left;
+    es.scan_row.resize(n * 3, 0);
+    span_rgb(es.scan_row, 0, (r << 24) | (g << 16) | (b << 8), n, n * 3, 1);
+    return true;
 }
 fn mapped_row(es: Es&, scan: ScanMap, y: i64, u0: f64, v0: f64, x0: i64, x1: i64) -> i64, i64, i64, i64 {
     let ink = scan.ink;
@@ -2017,6 +2039,10 @@ fn mapped_row(es: Es&, scan: ScanMap, y: i64, u0: f64, v0: f64, x0: i64, x1: i64
     let first, last = inner_columns(v0, scan.dv, inner[1], inner[3], l, r);
     if first >= last { return start, stop, stop, stop; }
     let row = es.fb_at + y * es.pw * 3;
+    if scan.uniform {
+        es.fb[row+first*3..row+last*3].copy_from(es.scan_row[..(last-first)*3]);
+        return start, stop, first, last;
+    }
     for x in first..last {
         let pos = row + x * 3;
         es.fb[pos] = ((scan.red + (es.fb[pos] as i64) * scan.under) / 255) as! u8;
@@ -2354,12 +2380,13 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let inner = es.fill_inner;
         let dx0 = 0.5 / ps + pdx - t.e;
         let du = t.d / ps / det * k; let dv = -t.b / ps / det * k;
-        let scan = ScanMap { ink: es.fill_ink, inner: inner, du: du, dv: dv,
+        var scan = ScanMap { ink: es.fill_ink, inner: inner, du: du, dv: dv,
             red: red, green: green, blue: blue, under: under };
         // Bound cancellation in the inverse for extreme coordinates and
         // nearly singular transforms. Those use per-pixel mapping throughout.
         let spans = direct && es.fill_ink[2] > es.fill_ink[0] && es.fill_ink[3] > es.fill_ink[1] && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
             max(abs_f(du), abs_f(dv)) * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
+        if spans { scan.uniform = prepare_row(es, scan, lo - 1, ox0, ox1); }
         for y in oy0..oy1 {
             let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
             var start = ox0;
@@ -2445,8 +2472,9 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         green = (es.lay[at+1] as i64) * weight + 127;
         blue = (es.lay[at+2] as i64) * weight + 127;
     }
-    let scan = ScanMap { ink: ink, inner: inner, du: du, dv: dv,
+    var scan = ScanMap { ink: ink, inner: inner, du: du, dv: dv,
         red: red, green: green, blue: blue, under: 255 - weight };
+    if spans { scan.uniform = prepare_row(es, scan, lo - 1, ox0, ox1); }
     for y in oy0..oy1 {
         let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
         var startx = ox0;

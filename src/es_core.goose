@@ -697,6 +697,7 @@ root struct Es {
     sd_inc: bool = false,
     sd_styles: i64 = 0,            // how many styles the last whole pass made          // a pass of only those is under way
     sx_struct: i64 = 0,            // what selectors so far look at: where elements are among their siblings
+    sx_reverse: bool = false,      // :last-child and other indices counted from the end
     sx_empty: bool = false,        // a text edit can affect :empty
     sx_auto_dir: bool = false,     // a descendant can set an ancestor's direction
     sx_struct_up: bool = false,    // and that above the one they're of
@@ -964,6 +965,7 @@ root struct Es {
     fb_at: i64 = 0,    // start of the active layer in the RGB stack
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
+    scan_row: u8[>..] = [],
     fill_ink: i64[4] = [0; 4],
     fill_inner: i64[4] = [0; 4],
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
