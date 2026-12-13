@@ -3276,6 +3276,22 @@ fn png_write(es: Es&, out_: u8[>..]&, height: i64) {
 fn out_base64(es: Es&, b: const u8[:]) {
     let abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     var i: i64 = 0;
+    // Encode whole 48-byte groups into one cache line, then append once.
+    // The short tail below also handles both padding cases.
+    var stripe: u8[64] = [0;64];
+    while i + 48 <= b.len {
+        let data = b[i..i+48];
+        for k in 16 {
+            let at = k * 3;
+            let x = data[at] as i64; let y = data[at+1] as i64; let z = data[at+2] as i64;
+            stripe[k*4] = abc[x >> 2];
+            stripe[k*4+1] = abc[((x & 3) << 4) | (y >> 4)];
+            stripe[k*4+2] = abc[((y & 15) << 2) | (z >> 6)];
+            stripe[k*4+3] = abc[z & 63];
+        }
+        es.out.append(stripe[..]);
+        i += 48;
+    }
     while i < b.len {
         var v = (b[i] as i64) << 16;
         if i + 1 < b.len { v = v | ((b[i + 1] as i64) << 8); }
