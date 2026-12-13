@@ -2127,6 +2127,48 @@ T.debuggerSources = async ({page, context}) => {
   await other.detach();
   await client.detach();
 };
+T.wasmModules = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    const W = WebAssembly;
+    // One exported function, one mutable global and one custom section.
+    const build = (body, mark) => {
+      const section = (id, data) => [id, data.length, ...data];
+      const code = [0, ...body, 0x0b];
+      return new Uint8Array([0,97,115,109,1,0,0,0,
+        ...section(1, [1,0x60,0,1,0x7f]), ...section(3, [1,0]),
+        ...section(6, [1,0x7f,1,0x41,0,0x0b]), ...section(7, [1,1,102,0,0]),
+        ...section(10, [1,code.length,...code]), ...section(0, [1,120,mark])]);
+    };
+    const source = build([0x23,0,0x41,1,0x6a,0x24,0,0x23,0], 7);
+    const valid = [W.validate(source)];
+    const original = new W.Module(source);
+    const a = new W.Instance(original).exports;
+    const runs = [a.f()];
+    for (let i=0; i<10; i++) {
+      const copy = source.slice();
+      copy[copy.length - 4] = 9;
+      if (W.validate(copy)) throw new Error('incomplete custom section');
+      try { new W.Module(copy); throw new Error('invalid module accepted'); }
+      catch (e) { if (!(e instanceof W.CompileError)) throw e; }
+      copy[copy.length - 4] = 3;
+      copy[copy.length - 1] = i;
+      if (!W.validate(copy)) throw new Error('input mutation ignored');
+    }
+    const duplicate = await W.compile(source);
+    source[source.length-1] = 8;
+    const changed = new W.Module(source);
+    const b = new W.Instance(duplicate).exports;
+    runs.push(a.f(), b.f(), a.f(), b.f());
+    const marks = [original, duplicate, changed].map(m => new Uint8Array(W.Module.customSections(m, 'x')[0])[0]);
+    // An unreachable enclosing block does not make the nested stack polymorphic.
+    valid.push(W.validate(build([0,2,0x40,0x45,0x1a,0x0b],0)));
+    // br_if leaves its target's result on the fall-through stack.
+    valid.push(W.validate(build([2,0x40,0,0x41,0,0x0d,1,0x0b,0x41,0],0)));
+    valid.push(W.validate(build([2,0x40,0,0x41,0,0x0d,1,0x1a,0x0b,0x41,0],0)));
+    return [original !== duplicate, runs, marks, valid];
+  });
+  assert.deepEqual(values, [true,[1,2,1,3,2],[7,7,8],[true,false,false,true]]);
+};
 T.wasmExceptions = async ({page}) => {
   const rows = await page.evaluate(async () => {
     const W = WebAssembly;

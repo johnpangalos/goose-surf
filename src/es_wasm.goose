@@ -324,6 +324,7 @@ fn w_key_type(es: Es&, t: i64, base: i64) {
 fn w_group(es: Es&) {
     var n: i64 = 1;
     if es.w_pos < es.w_end && es.w_src[es.w_pos] as i64 == 0x4E { es.w_pos += 1; n = w_count(es); }
+    let pool = es.w_pool.len;
     let base = es.w_types.len;
     let first = es.w_tix.len;
     for i in n { es.w_tix.push(base + i); }
@@ -351,10 +352,12 @@ fn w_group(es: Es&) {
     if hit {
         let b0: i64 = hit;
         es.w_types.resize(base);
+        es.w_pool.resize(pool);
         for i in n { es.w_tix[first + i] = b0 + i; }
         return;
     }
     es.w_groups.insert(key, base);
+    es.w_group_keys.push(key);
 }
 // A function type by its lists, for what is made by scripts: v_lt holds the
 // parameters and then the results.
@@ -372,7 +375,7 @@ fn w_make_type(es: Es&, np: i64) -> i64 {
     for i in es.v_lt.len { let t = es.v_lt[i]; w_key_type(es, t, base); }
     let key = atom(es, es.w_key[..]);
     let hit = es.w_groups.get(key);
-    if hit { return hit; }
+    if hit { es.w_pool.resize(start); return hit; }
     es.w_types.push(WType { kind: 0, start: start, np: np, nr: es.v_lt.len - np });
     es.w_groups.insert(key, base);
     return base;
@@ -434,6 +437,52 @@ fn w_rank(id: i64) -> i64 {
     return 0;
 }
 // The module of the bytes w_src[from..]; -1 when they are none, and w_msg says why.
+// A module number identifies immutable code. Instance state and the JS
+// Module wrapper are always new. Compare bytes, including custom sections.
+fn w_same_source(es: const Es&, at: i64, data: const u8[:]) -> bool {
+    for i in data.len { if es.bytes[at + i] != data[i] { return false; } }
+    return true;
+}
+fn w_recent_module(es: const Es&, at: i64, n: i64) -> i64 {
+    for i in min(es.w_mods.len, 4) {
+        let id = es.w_mods.len - i - 1;
+        let m = es.w_mods[id];
+        if m.len == n && w_same_source(es, at, es.w_src[m.src..m.src + n]) { return id; }
+    }
+    return -1;
+}
+// Parsing is synchronous and cannot call JS. No entry made by a failed
+// parse or a validation-only pass escapes, including its type groups.
+// Rewind all arenas to their pre-parse lengths, retaining capacity.
+fn w_read_module(es: Es&, from: i64, check: bool) -> i64 {
+    let types = es.w_types.len;
+    let pool = es.w_pool.len;
+    let code = es.w_code.len;
+    let tries = es.w_tries.len;
+    let inits = es.w_inits.len;
+    es.w_group_keys.clear();
+    let result = w_module(es, from);
+    if !check && result >= 0 { return result; }
+    let id = es.w_mods.len - 1;
+    let m = es.w_mods[id];
+    if check && m.len <= 524288 {
+        es.w_checked.clear();
+        es.w_checked.append(es.w_src[from..]);
+        es.w_valid = result >= 0;
+    }
+    for key in es.w_group_keys { es.w_groups.remove(key); }
+    es.w_types.resize(types); es.w_pool.resize(pool);
+    es.w_code.resize(code); es.w_tries.resize(tries);
+    es.w_inits.resize(inits); es.w_tix.resize(m.types);
+    es.w_imps.resize(m.imps); es.w_exps.resize(m.exps);
+    es.w_ftypes.resize(m.funcs); es.w_refs.resize(m.refs);
+    es.w_mtabs.resize(m.tabs); es.w_mmems.resize(m.mems);
+    es.w_mglobs.resize(m.globs); es.w_mtags.resize(m.tags);
+    es.w_melems.resize(m.elems); es.w_mdatas.resize(m.datas);
+    es.w_codes.resize(m.codes); es.w_customs.resize(m.customs);
+    es.w_mods.resize(id); es.w_src.resize(from);
+    return result;
+}
 fn w_module(es: Es&, from: i64) -> i64 {
     let id = es.w_mods.len;
     let n = es.w_src.len - from;

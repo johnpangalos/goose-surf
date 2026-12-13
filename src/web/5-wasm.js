@@ -338,7 +338,7 @@ const wasmBody = (source, what) => Promise.resolve(source).then(r => {
   return r.arrayBuffer();
 });
 const NAMESPACE = {
-  validate(bytes) { const l = bufferSource(bytes, 'WebAssembly.validate()'); return l[2] > 0 && typeof $.wasmModule(...l) !== 'string'; },
+  validate(bytes) { const l = bufferSource(bytes, 'WebAssembly.validate()'); return l[2] > 0 && $.wasmModule(...l, true); },
   compile(bytes) {
     try { const l = wasmCopy(bytes, 'WebAssembly.compile()'); return later(() => makeModule(wasmModule(l, 'WebAssembly.compile()'))); } catch (e) { return Promise.reject(e); }
   },

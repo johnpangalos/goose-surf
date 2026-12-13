@@ -1227,6 +1227,9 @@ root struct Es {
     root_box: i64 = -1,
     // WebAssembly: what the modules say
     w_src: u8[>..] = [],
+    w_group_keys: i64[>..] = [], // canonical types inserted by this parse
+    w_checked: u8[>..] = [], // last validated input, bounded independently of compiled modules
+    w_valid: bool = false,
     w_pos: i64 = 0,
     w_end: i64 = 0,
     w_bad: bool = false,

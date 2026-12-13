@@ -462,6 +462,36 @@ A separate [collector check](test-engine-gc.py)
 dropped 48,000 promise chains while retaining a resolver and a result.
 RSS grew by 3.0 MiB between samples, down from 13.4 MiB.
 
+### Repeated WebAssembly validation
+
+A page that probes WebAssembly support can validate many modules without
+instantiating any of them. The parser now releases the temporary code,
+metadata and type groups from each validation or failed compilation.
+The browser remembers one validation result for up to 512 KiB of input
+and checks the actual bytes before reuse. Compiling identical bytes can
+reuse one of the four most recent modules. JavaScript still gets distinct
+wrappers, and each instance owns its mutable state.
+
+The generated [benchmark](tools/bench-browser.mjs) validates 48 different
+inputs twice each, alternating valid and invalid custom sections. It then
+compiles the last input, instantiates it and checks the exported result.
+Each value below is a median of seven runs on Linux x86-64. CPU covers
+setup and execution in the surviving browser threads. Memory is total
+process-tree PSS at the end of each run, before closing the page.
+The two Goose builds ran in alternating order. Chromium ran separately.
+The machine was busy, so these numbers do not estimate elapsed time.
+
+| Browser | CPU | Memory |
+| --- | ---: | ---: |
+| Goose Surf before the change | 84.25 ms | 60.8 MiB |
+| Goose Surf with temporary storage released and repeated inputs reused | 42.68 ms | 17.2 MiB |
+| Chromium 159 | 38.74 ms | 177.8 MiB |
+
+```sh
+KS_HOST=out/ks-serve CPU_TIME=1 RUNS=7 node tools/bench-browser.mjs goose wasmValidation
+CHROMIUM=/path/to/chrome-headless-shell CPU_TIME=1 RUNS=7 node tools/bench-browser.mjs chromium wasmValidation
+```
+
 ### Paired experiments
 
 Focused experiments measured the impact of the engine changes.

@@ -1815,17 +1815,26 @@ recursive fn native_wasm(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a2 = arg(es, ab, argc, 2);
     let a3 = arg(es, ab, argc, 3);
     match id {
-        1540 => { // wasmModule(buffer, from, n): its number, or what is wrong with it
+        1540 => { // wasmModule(buffer, from, n[, validate]): number, error string or validation result
             let from = es.w_src.len;
             let at = es.objs[a0.r].a + (a1.n as! i64);
-            for i in a2.n as! i64 { let b = es.bytes[at + i]; es.w_src.push(b); }
+            let n = a2.n as! i64;
+            let check = argc > 3;
+            if check && es.w_checked.len == n && w_same_source(es, at, es.w_checked[..]) { return v_bool(es.w_valid), true; }
+            let recent = w_recent_module(es, at, n);
+            if recent >= 0 {
+                if check { return v_bool(true), true; }
+                return v_int(recent), true;
+            }
+            es.w_src.append(es.bytes[at..at + n]);
             if es.w_tags.len == 0 {
                 es.v_lt.clear();
                 es.v_lt.push(T_EXTERNREF);
                 let t = w_make_type(es, 1);
                 es.w_tags.push(t);
             }
-            let m = w_module(es, from);
+            let m = w_read_module(es, from, check);
+            if check { return v_bool(m >= 0), true; }
             if m < 0 {
                 es.w_msg.append(" @+");
                 format_int(es.w_msg, es.w_pos - from);
