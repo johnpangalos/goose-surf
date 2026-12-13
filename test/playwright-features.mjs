@@ -858,6 +858,28 @@ T.canvasCodec = async ({page}) => {
   });
   assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
 };
+T.fontRanges = async ({page}) => {
+  await page.goto(base);
+  await page.setContent(`<!doctype html><style>
+    @font-face { font-family: Fixture; src: url(/LiberationSans-Regular.ttf); unicode-range: U+0020-005F }
+    @font-face { font-family: Fixture; src: url(/LiberationMono-Regular.ttf); unicode-range: U+1F6??, U+1F9AA }
+    @font-face { font-family: Fixture; src: url(/missing-font.woff2); unicode-range: U+0400-049F }
+  </style>`);
+  const values = await page.evaluate(async () => {
+    const font = '16px Fixture', set = document.fonts;
+    const checks = () => [set.check(font), set.check(font, ''), set.check(font, 'z'), set.check(font, '🚏')];
+    const before = checks(), empty = await set.load(font, ''), afterEmpty = [...set].map(f => f.status);
+    const emoji = await set.load(font, '🦪'), afterEmoji = checks();
+    const space = await set.load(font);
+    let failure;
+    try { await set.load(font, 'Б'); } catch (e) { failure = e.name; }
+    return [before, empty.length, afterEmpty, emoji.length, afterEmoji, space.length, checks(), failure];
+  });
+  assert.deepEqual(values, [
+    [false, true, true, false], 0, ['unloaded', 'unloaded', 'unloaded'],
+    1, [false, true, true, true], 1, [true, true, true, true], 'NetworkError'
+  ]);
+};
 // Reorder already loaded faces without changing either @font-face rule.
 T.fontLayerOrder = async ({page}) => {
   await page.goto(base);

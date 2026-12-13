@@ -82,10 +82,10 @@ const charRanges = s => {
   const out = [];
   for (const r of s.split(',')) {
     const m = /^\s*u\+([0-9a-f]{0,6})(\?{0,6})(?:-([0-9a-f]{1,6}))?\s*$/i.exec(r);
-    if (!m || !(m[1] + m[2])) return '';
+    if (!m || !(m[1] + m[2])) return [];
     out.push(parseInt(m[1] + m[2].replace(/\?/g, '0'), 16), m[3] ? parseInt(m[3], 16) : parseInt(m[1] + m[2].replace(/\?/g, 'f'), 16));
   }
-  return out.length === 2 && out[0] === 0 && out[1] >= 0x10ffff ? '' : out.join(' ');
+  return out.length === 2 && out[0] === 0 && out[1] >= 0x10ffff ? [] : out;
 };
 // A WOFF2 file with its tables' one stream let out, which the host does.
 const letOut = s => {
@@ -103,7 +103,7 @@ const letOut = s => {
   return r && r.bytes ? s.slice(0, at) + r.bytes : '';
 };
 // Gives the loaded bytes to the engine. (`more`: there are other sources.)
-const fontFace = f => [lc(f.family), ...fontWeights(f.weight), /^(italic|oblique)/.test(f.style.trim()), charRanges(f.unicodeRange)];
+const fontFace = f => [lc(f.family), ...fontWeights(f.weight), /^(italic|oblique)/.test(f.style.trim()), charRanges(f.unicodeRange).join(' ')];
 // The fonts that get loaded once the page has text for them, by number.
 const waitingFonts = new Map();
 const awaitFont = (face, owner, offset) => {
@@ -163,8 +163,8 @@ class FontFaceSet extends EventTarget {
   forEach(cb, self) { for (const f of this[FACE].list) cb.call(self, f, f, this); }
   keys() { return this[FACE].list.values(); } values() { return this[FACE].list.values(); } entries() { return this[FACE].list.entries(); }
   [Symbol.iterator]() { return this[FACE].list.values(); }
-  check(font) { const l = fontsFor(this, font); return l.every(f => f.status === 'loaded'); }
-  load(font) { let l; try { l = fontsFor(this, font); } catch (e) { return Promise.reject(e); } return Promise.all(l.map(f => f.load())); }
+  check(font, text = ' ') { const l = fontsFor(this, str(font), str(text)); return l.every(f => f.status === 'loaded'); }
+  load(font, text = ' ') { let l; try { l = fontsFor(this, str(font), str(text)); } catch (e) { return Promise.reject(e); } return Promise.all(l.map(f => f.load())); }
 }
 onHandlers(FontFaceSet.prototype, ['loading', 'loadingdone', 'loadingerror']);
 tag(FontFaceSet, 'FontFaceSet');
@@ -172,16 +172,30 @@ class FontFaceSetLoadEvent extends Event { constructor(t, o = {}) { super(t, o);
 tag(FontFaceSetLoadEvent, 'FontFaceSetLoadEvent');
 const readySet = (s, set, now) => { s.ready = new Promise(r => { s.wake = r; }); if (now) s.wake(set); };
 const removeFont = (set, face) => { const f = face[FACE]; set[FACE].list.delete(face); f.sets.delete(set); if (f.id !== null && !f.sets.size) { $.dropFont(f.id); if (waitingFonts.delete(f.id) || f.status !== 'loaded') f.id = null; $.touch(); } fontsChanged(set); };
-const fontsFor = (set, font) => {
+// Match the family and face first. Its unicode-range can split it into
+// several downloads. An empty string needs none, even for an unrestricted face.
+const coversText = (face, text) => {
+  const ranges = charRanges(face.unicodeRange);
+  if (!ranges.length) return true;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    for (let i = 0; i < ranges.length; i += 2) {
+      if (cp >= ranges[i] && cp <= ranges[i + 1]) return true;
+    }
+  }
+  return false;
+};
+const fontsFor = (set, font, text) => {
   if (set === K.fonts) pageFonts();
-  const s = parseFont(str(font));
+  const s = parseFont(font);
   if (!s) fail('SyntaxError', `Could not resolve '${font}' as a font.`);
+  if (!text) return [];
   const names = s.families.map(lc), bold = s.weight, slant = s.style !== 'normal';
   const out = [];
   for (const n of names) {
     const l = [...set[FACE].list].filter(f => lc(f.family) === n), off = f => { const [a, b] = fontWeights(f.weight); return (slant !== /^(italic|oblique)/.test(f.style) ? 1000 : 0) + (bold < a ? a - bold : bold > b ? bold - b : 0); };
     const least = Math.min(...l.map(off));
-    out.push(...l.filter(f => off(f) === least));
+    out.push(...l.filter(f => off(f) === least && coversText(f, text)));
   }
   return out;
 };
