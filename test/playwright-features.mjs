@@ -3379,6 +3379,9 @@ T.detachedFrames = async ({page,context}) => {
     });
     const first = await load('node'), second = await load('closure'), third = await load('window');
     window.held = [first.contentDocument.querySelector('p'),second.contentWindow.sample,third.contentWindow];
+    window.heldDate = new third.contentWindow.Date(42);
+    window.heldDate.error = new second.contentWindow.DOMException('kept', 'DataError');
+    window.heldDate.label = new first.contentWindow.String('label');
     window.countersDistinct = third.contentWindow.console !== window.console;
     const {proxy,revoke} = Proxy.revocable({ answer:42 },{});
     window.liveProxy = proxy;
@@ -3395,7 +3398,14 @@ T.detachedFrames = async ({page,context}) => {
     const labels = await page.evaluate(() => Promise.all(Array.from({length:3}, () => new Promise(resolve => {
       const frame = document.createElement('iframe');
       frame.onload = () => {
-        const sample = frame.contentWindow.sample?.();
+        const win = frame.contentWindow;
+        const sample = win.sample?.();
+        // An exception keeps its prototype and document alive only if
+        // script still owns it. Exercise boxed values as indirect owners.
+        const error = new win.DOMException('ignored', 'DataError');
+        for (const value of [new Date(0), new String('x'), new Boolean(true), new Number(3), Object(Symbol())]) {
+          value.cause = error;
+        }
         frame.remove();
         resolve(sample);
       };
@@ -3421,11 +3431,12 @@ T.detachedFrames = async ({page,context}) => {
   assert.deepEqual(await page.evaluate(() => {
     const [node,fn,win] = window.held;
     const result = [node.textContent,node.ownerDocument.title,fn(),win.document.title,
-      window.bound(),window.countersDistinct,window.liveProxy.answer];
+      window.bound(),window.countersDistinct,window.liveProxy.answer,
+      heldDate.getTime(),heldDate.error.name,heldDate.error.message,heldDate.label.valueOf()];
     window.revoke();
     try { window.liveProxy.answer; } catch (e) { result.push(e.name); }
     return result;
-  }),['node','node','closure','window','closure',true,42,'TypeError']);
+  }),['node','node','closure','window','closure',true,42,42,'DataError','kept','label','TypeError']);
 };
 T.accessibilityTree = async ({page, context}) => {
   await page.setContent(`<title>Cart</title><main>

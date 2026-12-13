@@ -296,6 +296,11 @@ fn gc_roots(es: Es&) {
         // elements. A permanent root here would retain each frame's globals.
         // The resolver and its promise form an ordinary reachable graph.
         // Regexp programs cache the interned pattern, not the wrapper.
+        // Exceptions (including DOMException), dates and boxed primitives
+        // live through ordinary references. Their prototypes and custom
+        // properties can otherwise keep every removed document alive.
+        if i >= es.gc_floor && (cls == OC_ERROR || cls == OC_DATE || cls == OC_STRING ||
+            cls == OC_BOOLEAN || cls == OC_NUMBER || cls == OC_SYMBOL) { continue; }
         if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR ||
             cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
             gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && es.objs[i].a == 718)) { continue; }
