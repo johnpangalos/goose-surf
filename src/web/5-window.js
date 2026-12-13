@@ -679,20 +679,6 @@ const loadImage = (url, cb) => {
     for (const f of waiting) f(r);
   });
 };
-// A drawing's natural size: how large it's drawn, its ratio, and which of its
-// width (1) and height (2) are its own.
-const sizeOfSVG = s => {
-  const t = (/<svg\b[^>]*>/.exec((s || '').slice(0, 4096)) || [])[0];
-  if (!t) return null;
-  const UNITS = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 4 / 3, pc: 16 };
-  const size = k => { const m = new RegExp(`\\s${k}\\s*=\\s*["']\\s*([\\d.]+(?:e[-+]?\\d+)?)([a-z%]*)\\s*["']`, 'i').exec(t); return m && Object.hasOwn(UNITS, lc(m[2])) ? Number(m[1]) * UNITS[lc(m[2])] || 0 : 0; };
-  const box = ((/viewBox\s*=\s*["']([^"']+)/.exec(t) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
-  let w = size('width'), h = size('height');
-  const r = w && h ? w / h : box[2] / box[3] || 0;
-  if (r && !w) w = h * r;
-  if (r && !h) h = w / r;
-  return { r, has: (w ? 1 : 0) + (h ? 2 : 0), w: w || (r ? Math.min(300, 150 * r) : 300), h: h || (r ? Math.min(150, 300 / r) : 150) };
-};
 // The root of an SVG image.
 const drawingOf = r => {
   if (r.drawing !== undefined) return r.drawing;
@@ -739,13 +725,18 @@ K.image = n => {
     info.cors = $.attr(n, 'crossorigin') !== null;
     if (info.ok) {
       const image = r.image;
-      const svg = image ? null : sizeOfSVG(r.body);
-      [info.w, info.h] = image ? image.slice(1) : svg ? [Math.round(svg.w), Math.round(svg.h)] : [r.width || 0, r.height || 0];
-      if (svg) $.natural(n, info.w, info.h, svg.r, svg.has); else $.natural(n, info.w, info.h);
+      const svg = image ? null : drawingOf(r);
+      if (svg) {
+        const style = svg.style;
+        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize);
+      } else {
+        [info.w, info.h] = image ? image.slice(1) : [r.width || 0, r.height || 0];
+        $.natural(n, info.w, info.h);
+      }
       info.pixels = image;
       info.image = image ? image[0] : -1;
-      if (image) $.showImage(n, image[0]); else { const d = drawingOf(r); if (d) $.showImage(n, d); }
-      if (!info.w && !image) info.ok = false;
+      if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg);
+      if (!info.w && !image && !svg) info.ok = false;
     }
   };
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };

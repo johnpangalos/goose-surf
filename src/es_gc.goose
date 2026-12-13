@@ -1440,7 +1440,7 @@ fn gc_dom(es: Es&) {
             a = next;
         }
         es.node_img.remove(i); es.node_svg.remove(i);
-        es.img_size.remove(i); es.img_shape.remove(i); es.tops_shown.remove(i);
+        es.img_size.remove(i); es.tops_shown.remove(i);
         if d.ext >= 0 { nd_ext_free(es, d.ext); }
         es.nodes[i] = DNode { kind: 0, next: es.free_node as i32 };
         es.free_node = i;

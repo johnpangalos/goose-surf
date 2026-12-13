@@ -350,6 +350,8 @@ fn hints_of(es: Es&, n: i64) {
         if says(es, a, "left") { say(es, "clear:left;"); }
         else if says(es, a, "right") { say(es, "clear:right;"); }
         else if says(es, a, "all") || says(es, a, "both") { say(es, "clear:both;"); }
+        else if says(es, a, "inline-start") { say(es, "clear:inline-start;"); }
+        else if says(es, a, "inline-end") { say(es, "clear:inline-end;"); }
     }
     else if k == 28 {
         let rows = list_rows(es, n);

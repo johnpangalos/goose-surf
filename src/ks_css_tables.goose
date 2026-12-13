@@ -258,6 +258,8 @@ var W_STICKY: i64 = -1;
 var W_LEFT: i64 = -1;
 var W_RIGHT: i64 = -1;
 var W_BOTH: i64 = -1;
+var W_INLINE_START: i64 = -1;
+var W_INLINE_END: i64 = -1;
 var W_HIDDEN: i64 = -1;
 var W_VISIBLE: i64 = -1;
 var W_COLLAPSE: i64 = -1;
@@ -421,6 +423,8 @@ fn css_keywords(es: Es&) {
     W_LEFT = atom(es, "left");
     W_RIGHT = atom(es, "right");
     W_BOTH = atom(es, "both");
+    W_INLINE_START = atom(es, "inline-start");
+    W_INLINE_END = atom(es, "inline-end");
     W_HIDDEN = atom(es, "hidden");
     W_VISIBLE = atom(es, "visible");
     W_COLLAPSE = atom(es, "collapse");

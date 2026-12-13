@@ -39,6 +39,33 @@ fn track_is_auto_repeat(es: const Es&, t: VTok) -> bool {
     while p < t.hi && is_css_space(es.units[p] as i64) { p += 1; }
     return p < t.hi && (es.units[p] as i64 == 'a' || es.units[p] as i64 == 'A');
 }
+// A name repeat in a subgrid fills the available *lines*, including
+// the two outside edges. Fixed name lists on either side take priority.
+// Each bracket pair counts once even when it contains no names.
+fn sub_line_repeats(es: Es&, first: i64, end: i64, lines: i64, fs: f64) -> i64 {
+    var rest = lines;
+    var step: i64 = 0;
+    for i in first..end {
+        let t = es.vt[i];
+        if t.t == VT_CHAR && t.s == '[' { rest -= 1; }
+        if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "repeat") { continue; }
+        let mark = es.vt.len;
+        css_tokens(es, t.lo, t.hi);
+        var count: i64 = 0;
+        for j in mark..es.vt.len { if es.vt[j].t == VT_CHAR && es.vt[j].s == '[' { count += 1; } }
+        if es.vt.len > mark {
+            let item = es.vt[mark];
+            if item.t == VT_IDENT { step = count; }
+            else {
+                let v = if item.t == VT_NUM { item.a } else { css_calc_tok(es, item, fs, 0.0) };
+                if v == v { rest -= count * (floor(min(1000.0, max(1.0, v)) + 0.5) as! i64); }
+            }
+        }
+        es.vt.resize(mark);
+    }
+    if step <= 0 { return 0; }
+    return max(0, rest / step);
+}
 // Append the tracks in es.units[lo..hi] to es.gt, an automatic repetition
 // `autos` times; and, when es.gn_at says where the tracks start, the lines'
 // names to es.gn.
@@ -86,7 +113,10 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
                     let count = css_calc_tok(es, c, fs, 0.0);
                     if count == count { n = floor(min(1000.0, max(1.0, count)) + 0.5) as! i64; }
                 }
-                else if c.t == VT_IDENT { n = autos; fit = str_eq_ascii(es, c.s, "auto-fit"); }
+                else if c.t == VT_IDENT {
+                    n = if es.gn_sub >= 0 { sub_line_repeats(es, mark, end, autos, fs) } else { autos };
+                    fit = str_eq_ascii(es, c.s, "auto-fit");
+                }
             }
             es.vt.resize(m2);
             n = min(max(n, 0), 1000);
@@ -366,10 +396,10 @@ fn grid_free(es: const Es&, gm: i64, c: i64, r: i64, cs: i64, rs: i64) -> bool {
 // A grid laid out on es.gt (columns, then rows) and es.gi, with the lines'
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
-struct GridS { t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {} }
+struct GridS { owner: i64 = -1, t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {} }
 fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64) -> GridS {
     let st = es.boxes[b].st;
-    var s = GridS { t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
+    var s = GridS { owner: b, t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
     let gm = s.gm;
     var sg = SubGrid {};
     if bx_sub(es, b) >= 0 { sg = es.subs[bx_sub(es, b)]; }
@@ -379,8 +409,13 @@ fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64)
     // the parent's lines have the names it gives them here too
     for i in sg.n0..min(sg.n1, es.gn.len) {
         let n = es.gn[i];
-        if n.col && sg.cs > 0 && n.line >= sg.c && n.line <= sg.c + sg.cs { es.gn.push(GName { col: true, line: n.line - sg.c, name: n.name, area: n.area }); }
-        if !n.col && sg.rs > 0 && n.line >= sg.r && n.line <= sg.r + sg.rs { es.gn.push(GName { col: false, line: n.line - sg.r, name: n.name, area: n.area }); }
+        let col = n.col != sg.cross;
+        let span = if col { sg.cs } else { sg.rs };
+        let line = n.line - (if col { sg.c } else { sg.r });
+        if span > 0 && line >= 0 && line <= span {
+            let back = if col { sg.back_c } else { sg.back_r };
+            es.gn.push(GName { col: col, line: if back { span - line } else { line }, name: n.name, area: n.area });
+        }
     }
     let acols, arows = grid_areas(es, st);
     es.gn_at = s.t0;
@@ -500,10 +535,28 @@ fn is_subgrid(es: const Es&, b: i64, rows: bool) -> bool {
     return es.units[s.start + 3] as i64 == 'g';
 }
 // How much more of a gap than its parent's a subgrid has either side of a line.
-fn sub_gap(es: Es&, b: i64, rows: bool, gap: f64) -> f64 {
+fn sub_gap(es: Es&, b: i64, rows: bool, gap: f64, size: f64) -> f64 {
     let p = if rows { X_ROW_GAP } else { X_COLUMN_GAP };
     if s_kw(es, es.boxes[b].st, p) == W_NORMAL { return 0.0; }
-    return (s_len(es, es.boxes[b].st, p, 0.0) - gap) / 2.0;
+    return (s_len(es, es.boxes[b].st, p, size) - gap) / 2.0;
+}
+// A subgrid inherits tracks along physical axes. Its line names, spans
+// and layout use its own logical axes. The parent still measures the
+// projected descendant contributions in its original track order.
+fn sub_axes(es: const Es&, b: i64, root: i64) -> bool, bool, bool {
+    let v = sv(es, es.boxes[b].st, X_WRITING_MODE);
+    let cross = writing_axis(v.s) != 0;
+    let rtl = is_rtl(es, b);
+    let right = is_rtl(es, root);
+    if es.axis_box < 0 {
+        let axis = writing_axis(v.s);
+        if cross { return true, (axis < 0) != right, (axis == 2) != rtl; }
+        return false, rtl != right, false;
+    }
+    let up = es.axis_lr && es.axis_sideways;
+    if cross { return true, up != right, rtl != !es.axis_lr; }
+    let axis = if v.a > 0.0 { writing_axis(es.axis_styles[(v.a as! i64) - 1].mode.s) } else { 0 };
+    return false, (rtl != right) != (up != (axis == 2)), axis != 0 && (axis > 0) != es.axis_lr;
 }
 // The items of the subgrids among items gm..ge, which what is in a grid's
 // tracks takes into account, onto es.gi.
@@ -513,32 +566,54 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
         let b = g.box;
         if es.boxes[b].kind != BX_GRID { continue; }
         bx_set_sub(es, b, -1);
-        let cols = g.ghost & 2 == 0 && is_subgrid(es, b, false);
-        let rows = g.ghost & 1 == 0 && is_subgrid(es, b, true);
+        let cross, back_x, back_y = sub_axes(es, b, s.owner);
+        let cols = g.ghost & 2 == 0 && is_subgrid(es, b, cross);
+        let rows = g.ghost & 1 == 0 && is_subgrid(es, b, !cross);
         if !cols && !rows { continue; }
         var hull: i64 = 0;
         if cols { hull += 1; }
         if rows { hull += 2; }
         es.gi[i].hull = hull;
         bx_set_sub(es, b, es.subs.len);
-        es.subs.push(SubGrid { cs: if cols { g.cs } else { 0 }, rs: if rows { g.rs } else { 0 }, c: g.c - s.oc, r: g.r - s.orw, n0: s.nm, n1: nm1 });
+        let cs = if cols { g.cs } else { 0 };
+        let rs = if rows { g.rs } else { 0 };
+        es.subs.push(SubGrid {
+            projected: es.gi.len, cross: cross,
+            back_c: if cross { back_y } else { back_x },
+            back_r: if cross { back_x } else { back_y },
+            cs: if cross { rs } else { cs }, rs: if cross { cs } else { rs },
+            c: if cross { g.r - s.orw } else { g.c - s.oc },
+            r: if cross { g.c - s.oc } else { g.r - s.orw },
+            n0: s.nm, n1: nm1
+        });
         box_edges(es, b, 0.0);
         let x = es.boxes[b];
-        let cg = sub_gap(es, b, false, cgap);
-        let rg = sub_gap(es, b, true, rgap);
+        let rtl = is_rtl(es, s.owner);
+        let left = lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x);
+        let right = lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x);
+        let start = if rtl { right } else { left };
+        let finish = if rtl { left } else { right };
+        let cg = sub_gap(es, b, cross, cgap, 0.0);
+        let rg = sub_gap(es, b, !cross, rgap, 0.0);
         let m = es.gi.len;
-        let q = grid_setup(es, b, -1.0, -1.0, cgap, rgap, -1.0);
+        let q = grid_setup(es, b, -1.0, -1.0, if cross { rgap } else { cgap }, if cross { cgap } else { rgap }, -1.0);
         es.gt.resize(q.t0);
         let e = es.gi.len;
         for j in m..e {
-            let o = es.gi[j];
+            var o = es.gi[j];
+            if cross { o = GItem { box: o.box, c: o.r, r: o.c, cs: o.rs, rs: o.cs }; }
+            if cols && back_x { o.c = g.cs - o.c - o.cs; }
+            if rows && back_y { o.r = g.rs - o.r - o.rs; }
             box_edges(es, o.box, 0.0);
             var n = GItem { box: o.box, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
             n.ghost = 4 + (if cols { 0 } else { 2 }) + (if rows { 0 } else { 1 });
+            // A horizontal island in a vertical flow keeps the boxes of
+            // its descendants in screen axes until paint.
+            if es.axis_box >= 0 && cross { n.ghost += 16; }
             if cols {
                 n.c = g.c + o.c; n.cs = o.cs;
-                n.xl = if o.c == 0 { g.xl + lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x) } else { cg };
-                n.xr = if o.c + o.cs >= g.cs { g.xr + lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x) } else { cg };
+                n.xl = if o.c == 0 { g.xl + start } else { cg };
+                n.xr = if o.c + o.cs >= g.cs { g.xr + finish } else { cg };
             }
             if rows {
                 n.r = g.r + o.r; n.rs = o.rs;
@@ -553,7 +628,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
                 var n = GItem { box: b, c: g.c, r: g.r, cs: g.cs, rs: g.rs };
                 n.ghost = 12 + (if k == 0 { 1 } else { 2 });
                 var z = n;
-                if k == 0 { n.cs = 1; z.c = g.c + g.cs - 1; z.cs = 1; n.xl = g.xl + lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x); z.xr = g.xr + lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x); }
+                if k == 0 { n.cs = 1; z.c = g.c + g.cs - 1; z.cs = 1; n.xl = g.xl + start; z.xr = g.xr + finish; }
                 else { n.rs = 1; z.r = g.r + g.rs - 1; z.rs = 1; n.yt = g.yt + lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x); z.yb = g.yb + lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x); }
                 if k == 0 && g.cs == 1 || k == 1 && g.rs == 1 { n.xr = z.xr; n.yb = z.yb; }
                 es.gi.push(n);
@@ -561,7 +636,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
             }
         }
         let nm2 = es.gn.len;
-        grid_ghosts(es, GridS { t0: s.t0, gm: m, nm: q.nm, oc: g.c, orw: g.r }, m, e, nm2, cgap + cg * 2.0, rgap + rg * 2.0);
+        grid_ghosts(es, GridS { owner: s.owner, t0: s.t0, gm: m, nm: q.nm, oc: g.c, orw: g.r }, m, e, nm2, cgap + cg * 2.0, rgap + rg * 2.0);
         es.gn.resize(q.nm);
     }
 }
@@ -571,24 +646,33 @@ fn sub_sizes(es: Es&, g: GItem, t0: i64, rows: bool, gap: f64) {
     let x = es.boxes[b];
     if lb_sub(es, x) < 0 { return; }
     let sg = es.subs[lb_sub(es, x)];
-    let n = if rows { sg.rs } else { sg.cs };
+    let child_rows = rows != sg.cross;
+    let n = if child_rows { sg.rs } else { sg.cs };
+    let back = if child_rows { sg.back_r } else { sg.back_c };
     if n <= 0 { return; }
-    let d = sub_gap(es, b, rows, gap);
     let at = t0 + (if rows { g.r } else { g.c });
-    let before = if rows { lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else { lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x) };
-    let after = if rows { lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else { lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x) };
+    let rtl = !rows && is_rtl(es, x.parent);
+    let left = lb_ml(es, x) + lb_bl(es, x) + lb_pl(es, x);
+    let right = lb_mr(es, x) + lb_br(es, x) + lb_pr(es, x);
+    let before = if rows { lb_mt(es, x) + lb_bt(es, x) + lb_pt(es, x) } else if rtl { right } else { left };
+    let after = if rows { lb_mb(es, x) + lb_bb(es, x) + lb_pb(es, x) } else if rtl { left } else { right };
     let o = es.gt[at].pos + before;
+    let last = es.gt[at + n - 1];
+    let end = last.pos + last.base - after;
+    // Percentage gaps use the final content size of the subgrid.
+    let d = sub_gap(es, b, child_rows, gap, max(0.0, end - o));
     let k = es.sub_at.len;
-    for i in n {
+    for j in n {
+        let i = if back { n - 1 - j } else { j };
         let t = es.gt[at + i];
         var a = t.pos + d;
         var z = t.pos + t.base - d;
         if i == 0 { a = o; }
         if i == n - 1 { z = t.pos + t.base - after; }
-        es.sub_at.push(a - o);
+        es.sub_at.push(if back { end - z } else { a - o });
         es.sub_at.push(max(0.0, z - a));
     }
-    if rows { es.subs[lb_sub(es, x)].rt = k; } else { es.subs[lb_sub(es, x)].ct = k; }
+    if child_rows { es.subs[lb_sub(es, x)].rt = k; } else { es.subs[lb_sub(es, x)].ct = k; }
     bx_set_lw(es, b, -1.0);
 }
 // Gives n tracks from t0 the sizes at k in es.sub_at.
@@ -639,7 +723,7 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
         if !capped { cap = GT_INF; }
         var lo = 0.0;
         var hi = 0.0;
-        if rows { lo = es.boxes[b].h; hi = lo; }
+        if rows { lo = if g.ghost & 16 != 0 { es.boxes[b].w } else { es.boxes[b].h }; hi = lo; }
         else {
             let known = grid_known(es, s, g, cross);
             let ih = es.ih;
@@ -648,12 +732,21 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
             let sh = es.stretch_h;
             es.stretch_box = -1;
             if known >= 0.0 && grid_tall(es, es.boxes[b].parent, b) { es.stretch_box = b; es.stretch_h = known - bx_mt(es, b) - bx_mb(es, b); }
-            let a, z = intrinsic(es, b);
+            // A horizontal island can have measured these items in its
+            // own writing mode before the parent revisits its columns.
+            if g.ghost & 16 != 0 { bx_set_imin(es, b, -1.0); }
+            // Anonymous text normally shares its container's axes.
+            // Here it can be projected through an orthogonal subgrid.
+            if g.ghost & 4 != 0 && es.boxes[b].anon && writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) != 0 {
+                lo = vertical_size(es, b, -1.0, -1.0, known);
+                hi = lo;
+            } else {
+                let a, z = intrinsic(es, b);
+                lo = a; hi = z;
+            }
             es.ih = ih;
             es.stretch_box = sb;
             es.stretch_h = sh;
-            lo = a;
-            hi = z;
             let w = grid_ratio_width(es, b, known);
             if w >= 0.0 { lo = w; hi = w; }
         }
@@ -664,7 +757,12 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
         var pw = X_WIDTH;
         var pn = X_MIN_WIDTH;
         var po = X_OVERFLOW_X;
-        if rows { m = lb_mt(es, x) + lb_mb(es, x) + g.shim + g.yt + g.yb; e = vedge(es, b); pw = X_HEIGHT; pn = X_MIN_HEIGHT; po = X_OVERFLOW_Y; }
+        if rows {
+            let sides = if g.ghost & 16 != 0 { lb_ml(es, x) + lb_mr(es, x) } else { lb_mt(es, x) + lb_mb(es, x) };
+            m = sides + g.shim + g.yt + g.yb;
+            e = if g.ghost & 16 != 0 { hedge(es, b) } else { vedge(es, b) };
+            pw = X_HEIGHT; pn = X_MIN_HEIGHT; po = X_OVERFLOW_Y;
+        }
         var mn = lo;
         if !x.anon {
             let v = sv(es, x.st, pw);
@@ -687,6 +785,7 @@ recursive fn grid_measure(es: Es&, s: GridS, rows: bool, gap: f64, cross: f64) {
         if mn > lo { es.gi[i].mn = mn + m; }
         es.gi[i].cap = cap;
     }
+    if !rows { grid_shims(es, s, false, cross); }
 }
 // The height of an item's rows when that is fixed, or -1.
 fn grid_known(es: const Es&, s: GridS, g: GItem, gap: f64) -> f64 {
@@ -1034,51 +1133,120 @@ fn align_share(how: i64, back: bool, own_back: bool) -> f64 {
     if back { x = 1.0 - x; }
     return x;
 }
-// Baseline alignment in rows: how far each item is pushed down (or, for the
-// last baseline, up) to share a baseline with the others in its row.
-fn grid_shims(es: Es&, b: i64, gm: i64, rt: i64) {
-    for i in gm..es.gi.len {
-        es.gi[i].shim = 0.0;
-        let g = es.gi[i];
-        if g.ghost != 0 { continue; }
-        es.gi[i].mn = -1.0;
-        if !es.boxes[g.box].anon && s_pct(es, es.boxes[g.box].st, X_HEIGHT) {
-            // whose size hangs on the rows' takes no part
-            var hangs = false;
-            for k in g.r..g.r + g.rs { let t = es.gt[rt + k]; if t.mink != GK_PX || t.maxk != GK_PX { hangs = true; } }
-            if hangs { es.gi[i].mn = -2.0; continue; }
-        }
+// Row baselines follow the block axis. Column baselines use the
+// perpendicular writing mode. Opposite block flows align from opposite
+// edges, even when their logical styles have been turned for layout.
+fn grid_reverse(es: const Es&, c: i64, rows: bool) -> bool {
+    let x = es.boxes[c];
+    if !rows {
+        if es.axis_box >= 0 { return es.axis_lr && es.axis_sideways; }
+        if x.anon { return is_rtl(es, x.parent); }
+        let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
+        return if axis == 0 { is_rtl(es, x.parent) } else { axis < 0 };
     }
-    // Establish the complete exclusion set before measuring a group. An
-    // item later in tree order can otherwise shift an earlier baseline.
-    for i in gm..es.gi.len {
-        let g = es.gi[i];
-        if g.ghost != 0 || g.mn == -2.0 { continue; }
-        let al = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS);
-        if (al != W_BASELINE && al != W_LAST_BASELINE) || margin_auto(es, g.box, X_MARGIN_TOP) || margin_auto(es, g.box, X_MARGIN_BOTTOM) { continue; }
-        let last = al == W_LAST_BASELINE;
-        let own = grid_line_of(es, g.box, last);
-        var most = own;
-        var row = g.r;
-        if last { row = g.r + g.rs - 1; }
-        for j in gm..es.gi.len {
-            let o = es.gi[j];
-            var r = o.r;
-            if last { r = o.r + o.rs - 1; }
-            if o.ghost != 0 || r != row || o.mn == -2.0 || self_align(es, b, o.box, X_ALIGN_SELF, X_ALIGN_ITEMS) != al { continue; }
-            if margin_auto(es, o.box, X_MARGIN_TOP) || margin_auto(es, o.box, X_MARGIN_BOTTOM) { continue; }
-            most = max(most, grid_line_of(es, o.box, last));
-        }
-        es.gi[i].shim = most - own;
-    }
+    if es.axis_box < 0 || x.anon { return false; }
+    let mode = sv(es, x.st, X_WRITING_MODE);
+    if mode.a < 1.0 { return false; }
+    let axis = writing_axis(es.axis_styles[(mode.a as! i64) - 1].mode.s);
+    return axis != 0 && (axis > 0) != es.axis_lr;
 }
-// From the margin edge to the baseline of a box: the top one, or the bottom
-// one to the last baseline.
-fn grid_line_of(es: const Es&, b: i64, last: bool) -> f64 {
-    let x = es.boxes[b];
-    if last { if lb_b1(es, x) >= 0.0 { return x.h - lb_b1(es, x) + lb_mb(es, x); } return lb_mb(es, x); }
-    if lb_b0(es, x) >= 0.0 { return lb_b0(es, x) + lb_mt(es, x); }
-    return x.h + lb_mt(es, x);
+// The parent keeps the subgrid's projected items in document order
+// during sizing. The subgrid can report its measured baselines there
+// and use the offsets from the parent's alignment groups at placement.
+fn grid_projection(es: const Es&, s: GridS, i: i64) -> i64 {
+    if s.sub.projected < 0 { return -1; }
+    let j = s.sub.projected + i - s.gm;
+    if j >= s.gm || es.gi[j].box != es.gi[i].box || es.gi[j].ghost & 12 != 4 { return -1; }
+    return j;
+}
+// Group items at their first or last spanned track. Measure from the
+// relevant margin edge before growing intrinsic tracks by the offset.
+// A second linear pass assigns the shifts, independent of tree order.
+recursive fn grid_shims(es: Es&, s: GridS, rows: bool, gap: f64) {
+    let at = es.grid_lines.len;
+    let tracks = if rows { s.nr } else { s.nc };
+    let t0 = if rows { s.t0 + s.nc } else { s.t0 };
+    let ge = es.gi.len;
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        es.gi[i].group = -1;
+        if rows { es.gi[i].shim = 0.0; }
+        else { es.gi[i].xshim = 0.0; }
+        if g.ghost & 8 != 0 || ghostly(g, rows) { continue; }
+        let c = g.box;
+        let parent = es.boxes[c].parent;
+        let vertical = g.ghost != 0 && writing_axis(s_kw(es, es.boxes[parent].st, X_WRITING_MODE)) != 0;
+        let al = if rows != vertical { self_align(es, parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) }
+            else { self_align(es, parent, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) };
+        if al != W_BASELINE && al != W_LAST_BASELINE { continue; }
+        if margin_auto(es, c, if rows { X_MARGIN_TOP } else { X_MARGIN_LEFT })
+            || margin_auto(es, c, if rows { X_MARGIN_BOTTOM } else { X_MARGIN_RIGHT }) { continue; }
+        let last = al == W_LAST_BASELINE;
+        let end = last != grid_reverse(es, c, rows);
+        if rows { es.gi[i].from_end = end; } else { es.gi[i].from_right = end; }
+        let start = if rows { g.r } else { g.c };
+        let span = if rows { g.rs } else { g.cs };
+        let x = es.boxes[c];
+        if !x.anon && s_pct(es, x.st, if rows { X_HEIGHT } else { X_WIDTH }) {
+            // Exclude cyclic contributions before setting the group maximum.
+            var hangs = false;
+            for k in start..start + span {
+                let t = es.gt[t0 + k];
+                if t.mink != GK_PX || t.maxk != GK_PX { hangs = true; break; }
+            }
+            if hangs { continue; }
+        }
+        let before = if rows { lb_mt(es, x) } else { lb_ml(es, x) };
+        let after = if rows { lb_mb(es, x) } else { lb_mr(es, x) };
+        let size = if rows { x.h } else { g.hi - before - after };
+        var line = -1.0;
+        if rows {
+            line = if g.projected_line >= 0.0 { g.projected_line }
+                else if last { lb_b1(es, x) } else { lb_b0(es, x) };
+        }
+        else if vertical_context(es, c) {
+            let _w, first, final_line = orthogonal_metrics(es, c, size, -1.0, grid_known(es, s, g, gap));
+            line = if last { final_line } else { first };
+        }
+        if line < 0.0 {
+            // Synthesise at the under edge (bottom for horizontal text,
+            // left for vertical text) in the grid's logical coordinates.
+            let low = if rows { es.axis_box >= 0 && es.axis_lr && !es.axis_sideways }
+                else { es.axis_box < 0 || es.axis_sideways && es.axis_lr };
+            line = if low { 0.0 } else { size };
+        }
+        if g.ghost == 0 && rows != s.sub.cross {
+            let j = grid_projection(es, s, i);
+            if j >= 0 {
+                let reverse = if rows { s.sub.back_r } else { s.sub.back_c };
+                es.gi[j].projected_line = if reverse { size - line } else { line };
+            }
+        }
+        let start_edge = if rows { g.yt } else { g.xl };
+        let end_edge = if rows { g.yb } else { g.xr };
+        let distance = if end { size - line + after + end_edge } else { line + before + start_edge };
+        if es.grid_lines.len == at { for j in 0..2 * tracks { es.grid_lines.push(-GT_INF); } }
+        let track = if last { start + span - 1 } else { start };
+        let group = at + 2 * track + (if end { 1 } else { 0 });
+        es.grid_lines[group] = max(es.grid_lines[group], distance);
+        es.gi[i].group = group as! i32;
+        if rows { es.gi[i].shim = distance; } else { es.gi[i].xshim = distance; }
+    }
+    if es.grid_lines.len == at { return; }
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        if g.group < 0 { continue; }
+        let largest = es.grid_lines[g.group as i64];
+        if rows { es.gi[i].shim = largest - g.shim; }
+        else {
+            let shift = largest - g.xshim;
+            es.gi[i].xshim = shift;
+            es.gi[i].lo += shift;
+            es.gi[i].hi += shift;
+            es.gi[i].mn += shift;
+        }
+    }
+    es.grid_lines.resize(at);
 }
 // The border-box width of an item in an area aw wide.
 recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64) -> f64 {
@@ -1115,7 +1283,7 @@ recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64,
         if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
         lay(es, g.box, w, -1.0, known);
     }
-    grid_shims(es, b, gm, rt);
+    grid_shims(es, s, true, rgap);
 }
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
@@ -1252,13 +1420,30 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         if ry < 0.0 && self_safe(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS) { al = W_START; }
         let la = margin_auto(es, g.box, X_MARGIN_LEFT);
         let ra = margin_auto(es, g.box, X_MARGIN_RIGHT);
+        var from_end = g.from_end;
+        var from_right = g.from_right;
+        var shim = g.shim;
+        var xshim = g.xshim;
+        let projected = grid_projection(es, s, i);
+        if projected >= 0 {
+            let other = es.gi[projected];
+            if sc {
+                xshim = if s.sub.cross { other.shim } else { other.xshim };
+                from_right = (if s.sub.cross { other.from_end } else { other.from_right }) != s.sub.back_c;
+            }
+            if sr {
+                shim = if s.sub.cross { other.xshim } else { other.shim };
+                from_end = (if s.sub.cross { other.from_right } else { other.from_end }) != s.sub.back_r;
+            }
+        }
         if (la || ra) && rx > 0.0 { if la && ra { cx += rx / 2.0; } else if la { cx += rx; } }
         else if la || ra { if rtl { cx += rx; } }
+        else if js == W_BASELINE || js == W_LAST_BASELINE { cx += if from_right { rx - xshim } else { xshim }; }
         else { cx += rx * align_share(js, rtl, !y.anon && is_rtl(es, g.box)); }
         if (ta || ba) && ry > 0.0 { if ta && ba { cy += ry / 2.0; } else if ta { cy += ry; } }
         else if ta || ba { cy += 0.0; }
-        else if al == W_BASELINE { cy += g.shim; }
-        else { cy += ry * align_share(al, false, false); if al == W_LAST_BASELINE { cy -= g.shim; } }
+        else if al == W_BASELINE || al == W_LAST_BASELINE { cy += if from_end { ry - shim } else { shim }; }
+        else { cy += ry * align_share(al, false, false); }
         es.boxes[g.box].x = px + cx;
         es.boxes[g.box].y = py + cy;
     }
@@ -1411,6 +1596,10 @@ fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
     let _t = t;
     if n == 0 { es.gn.resize(nm); return W_NONE; }
     let u0 = es.units.len;
+    // A subgrid exposes one list per inherited line, including empty
+    // lists. It reports its own names, not borrowed names or track sizes.
+    let sub = is_subgrid(es, b, rows);
+    if sub { units_ascii(es, "subgrid"); }
     for i in n + 1 {
         var open = false;
         for j in nm..es.gn.len {
@@ -1420,6 +1609,10 @@ fn grid_resolved(es: Es&, b: i64, rows: bool) -> i64 {
             units_add(es, es.gn[j].name);
         }
         if open { es.units.push(']'); }
+        if sub {
+            if !open { units_ascii(es, " []"); }
+            continue;
+        }
         if i == n { break; }
         if es.units.len > u0 { es.units.push(32); }
         units_num(es, es.gsz[at + i] / st_zoom(es, st));

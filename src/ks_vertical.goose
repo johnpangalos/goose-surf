@@ -313,20 +313,6 @@ fn vertical_context(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || (kind != BX_BLOCK && kind != BX_GRID && kind != BX_FLEX && kind != BX_TABLE) { return false; }
     let mode = s_kw(es, es.boxes[b].st, X_WRITING_MODE);
     if writing_axis(mode) == 0 { return false; }
-    if es.axis_box >= 0 { return true; }
-    // Mixed subgrids still take their track lengths from the containing
-    // grid's physical axes, including across another writing-mode change.
-    if kind != BX_GRID { return true; }
-    return parallel_grid(es, b, mode);
-}
-recursive fn parallel_grid(es: const Es&, b: i64, mode: i64) -> bool {
-    var c = es.boxes[b].first;
-    while c >= 0 {
-        let item = es.boxes[c];
-        if !item.anon && s_kw(es, item.st, X_WRITING_MODE) != mode { return false; }
-        if item.kind == BX_GRID && !parallel_grid(es, c, mode) { return false; }
-        c = item.next;
-    }
     return true;
 }
 recursive fn axis_open_subtree(es: Es&, b: i64, back: bool, up: bool, physical: bool) {
@@ -377,10 +363,16 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
     bx_set_imax(es, b, -1.0);
 }
 recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
+    let natural, _first, _last = orthogonal_metrics(es, b, bw, bh, cbh);
+    return natural;
+}
+
+// The box's own line baselines are perpendicular to the lines of the
+// containing flow. A grid can use them to align items within a column.
+recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64, f64, f64 {
     let x = es.boxes[b];
     let xsux = lb_sux(es, x); let xsuy = lb_suy(es, x);
     let xmt = lb_mt(es, x); let xmr = lb_mr(es, x); let xmb = lb_mb(es, x); let xml = lb_ml(es, x);
-    let xsub = lb_sub(es, x);
     let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
     let cross = es.axis_box >= 0;
     let back = if cross { !es.axis_lr } else { axis < 0 };
@@ -403,26 +395,27 @@ recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
     es.axis_sideways = !cross && (axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL);
     es.axis_box = if cross { -1 } else { b };
     es.axis_lr = !cross && !back;
-    var old_grid = SubGrid {};
-    if xsub >= 0 {
-        old_grid = es.subs[xsub];
-        let g = old_grid;
-        es.subs[xsub] = SubGrid { c: g.r, r: g.c, cs: g.rs, rs: g.cs, ct: g.rt, rt: g.ct, n0: g.n0, n1: g.n1 };
-    }
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, avail);
     es.ih = bw;
     if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }
-    else { h = clamp_w(es, b, h, avail); }
+    // An inherited axis fills its parent's tracks, even when the item
+    // has a more restrictive min or max size in the other writing mode.
+    else if bh < 0.0 || bx_sub(es, b) < 0 || es.subs[bx_sub(es, b)].cs == 0 { h = clamp_w(es, b, h, avail); }
     lay(es, b, h, bw, -1.0);
     es.ih = ih;
     es.axis_box = outer;
     es.horizontal_root = previous_root;
     es.axis_lr = was_lr;
     es.axis_sideways = was_sideways;
-    if xsub >= 0 { es.subs[xsub] = old_grid; }
     let natural = es.boxes[b].h;
+    var first = bx_b0(es, b);
+    var last = bx_b1(es, b);
+    if (!cross && back) || (cross && up) {
+        if first >= 0.0 { first = natural - first; }
+        if last >= 0.0 { last = natural - last; }
+    }
     axis_leave(es, back, mark);
     if cross {
         // Only the containing box participates in its parent's flow. Leave
@@ -440,7 +433,7 @@ recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
     bx_set_mbo(es, b, xmb);
     bx_set_b0(es, b, -1.0); bx_set_b1(es, b, -1.0);
     bx_set_lw(es, b, bw); bx_set_lh(es, b, bh); bx_set_lc(es, b, cbh);
-    return natural;
+    return natural, first, last;
 }
 
 // Overflow on a reversed physical axis extends toward decreasing offsets.

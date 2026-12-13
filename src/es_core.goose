@@ -608,10 +608,10 @@ struct GTrack {
     mink: i64, minv: f64, maxk: i64, maxv: f64, base: f64 = 0.0, limit: f64 = 0.0, pos: f64 = 0.0,
     fit: f64 = -1.0, gb: f64 = 0.0, afit: bool = false, gone: bool = false, grow: bool = false, on: bool = false, plan: f64 = 0.0, inc: f64 = 0.0,
 }
-struct GItem { box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
+struct GItem { projected_line: f64 = -1.0, box: i64, c: i64, r: i64, cs: i64, rs: i64, locked: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, mn: f64 = 0.0, cap: f64 = 0.0, shim: f64 = 0.0, xshim: f64 = 0.0, group: i32 = -1, from_end: bool = false, from_right: bool = false, ghost: i64 = 0, hull: i64 = 0, xl: f64 = 0.0, xr: f64 = 0.0, yt: f64 = 0.0, yb: f64 = 0.0 }
 // A grid with its parent's tracks: how many columns and rows of it (0: its own), where they
 // start, the parent's names of them (es.gn from n0 up to n1), and the sizes, in es.sub_at, or -1.
-struct SubGrid { cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1 }
+struct SubGrid { projected: i64 = -1, cross: bool = false, back_c: bool = false, back_r: bool = false, cs: i64 = 0, rs: i64 = 0, c: i64 = 0, r: i64 = 0, n0: i64 = 0, n1: i64 = 0, ct: i64 = -1, rt: i64 = -1 }
 struct GName { col: bool, line: i64, name: i64, area: bool = false }
 struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 // A laid out grid's tracks: their sizes in es.gsz from `at` (rows from `rat`).
@@ -652,6 +652,9 @@ struct RasterLayer {
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
 struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
+// Keep fractional dimensions until layout. The DOM rounds only when
+// reporting naturalWidth and naturalHeight. Negative flags denote a raster.
+struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1 }
 struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -971,8 +974,7 @@ root struct Es {
     quirk_top: bool = false,  // inside quirks mode's body top margin
     quirks: bool = false,     // the document has no doctype
     adopted: i64 = -1,          // text of the adopted style sheets
-    img_size: dictionary<i64, i64> = dictionary<i64, i64> {},
-    img_shape: dictionary<i64, i64> = dictionary<i64, i64> {},   // a drawing's ratio, in millionths, times 4; plus 1 and 2 for a width and height of its own
+    img_size: dictionary<i64, ImageSize> = dictionary<i64, ImageSize> {},
     targets: dictionary<i64, i64> = dictionary<i64, i64> {}, // each realm's :target, an ID or -2 minus the indicated node
     ns_uris: i64[>..] = [], // namespaces from the seventh on, as atoms
     vw: f64 = 1280.0,
@@ -1127,6 +1129,7 @@ root struct Es {
     frags: Frag[>..] = [],
     flt: Flt = Flt {}, fpx: f32[>..] = [], fx_hot: bool = false, fxr: FxR[>..] = [], fxn: f64[>..] = [], fx_lin: f64[>..] = [], fx_gam: f64[>..] = [], fx_perm: i64[>..] = [], fx_grid: f64[>..] = [],
     tile_cut: Cut = Cut {},
+    grid_lines: f64[>..] = [],
     subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
     tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],

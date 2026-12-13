@@ -858,6 +858,59 @@ T.canvasCodec = async ({page}) => {
   });
   assert.deepEqual(values, ['image/png','image/jpeg','image/webp'].map(t => [true,t,true,[37,21],[37,21],'failed']));
 };
+T.gridLines = async ({page}) => {
+  // Subgrids borrow track sizes. Only their own names belong in the
+  // resolved value, including any unfilled lines and empty repeats.
+  await page.setContent(`<main style="display:grid;grid-template-columns:repeat(7, [parent] 24px)">
+    <section style="display:grid;direction:rtl;grid-column:2/span 5;grid-template-columns:subgrid [first] repeat(auto-fill,[a] [b]) [last]">
+      <b style="grid-column:a 2"></b>
+    </section>
+  </main>`);
+  const values = await page.evaluate(() => {
+    const grid = document.querySelector('section');
+    const read = () => [
+      getComputedStyle(grid).gridTemplateColumns,
+      grid.firstElementChild.getBoundingClientRect().left - grid.getBoundingClientRect().left
+    ];
+    const initial = read();
+    grid.style.gridColumn = '2 / span 4';
+    const shorter = read();
+    grid.style.gridTemplateColumns = 'subgrid [] repeat(2, [a b])';
+    return [initial, shorter, read()];
+  });
+  assert.deepEqual(values, [
+    ['subgrid [first] [a] [b] [a] [b] [last]', 24],
+    ['subgrid [first] [a] [b] [last] []', 0],
+    ['subgrid [] [a b] [a b] [] []', 24],
+  ]);
+};
+T.svgDimensions = async ({page}) => {
+  // Even a zero-size drawing decodes. Compare the DOM dimensions with
+  // layout on both sides of a change to the grid item's alignment.
+  await page.setContent('<style>main{display:grid;grid-template-columns:120px;place-items:start}</style><main></main>');
+  const sizes = await page.evaluate(async () => {
+    const results = [];
+    for (const attrs of ['width="0px" height="20px"', 'width="24px" height="0"',
+                         'width="0" height="0"', 'width="20" viewBox="0 0 36 0"',
+                         'width="0" height="20" viewBox="0 0 50 100"',
+                         'style="font-size:10px" width="2em" height="4rem"',
+                         'width="2.51" height="20"']) {
+      const img = new Image();
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" '+attrs+'></svg>';
+      img.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+      document.querySelector('main').append(img);
+      await img.decode();
+      const rect = img.getBoundingClientRect();
+      img.style.justifySelf = 'stretch';
+      results.push([img.naturalWidth, img.naturalHeight, rect.width, rect.height, img.offsetWidth]);
+    }
+    return results;
+  });
+  assert.deepEqual(sizes, [
+    [0,20,0,20,120], [24,0,24,0,120], [0,0,0,0,120], [20,150,20,150,120],
+    [0,20,0,0,120], [20,40,20,40,120], [3,20,2.5,20.03125,120],
+  ]);
+};
 if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
   T.woff2 = async ({page}) => {
     // Package a bundled font with null table transforms so we can exercise the

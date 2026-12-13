@@ -3,6 +3,7 @@
 import ks_web;
 import es_gc;
 import ks_canvas;
+import ks_svg;
 import ks_layout;
 import ks_paint;
 import ks_pdf;
@@ -259,14 +260,25 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         1496 => {
             let n = node_of(es, a0);
-            // natural(node, width, height, ratio?, which?)
-            if n >= 0 {
-                es.img_size.insert(n, ((a1.n as! i64) << 32) | (a2.n as! i64));
-                let shape = arg(es, ab, argc, 3);
-                if shape.k == VK_NUM { es.img_shape.insert(n, (shape.n * 1000000.0) as! i64 * 4 + (arg(es, ab, argc, 4).n as! i64)); } else { es.img_shape.remove(n); }
-                let _light = touch_node(es, n);    // for layout; styles don't see it
+            // natural(node, width, height) or natural(node, svgRoot,
+            // cssWidth, cssHeight, cssFontSize). The SVG is already parsed.
+            if n < 0 { return v_undef(), true; }
+            var size = ImageSize { w: a1.n, h: a2.n };
+            if a1.k == VK_OBJ {
+                let root = node_of(es, a1);
+                if root < 0 { return v_undef(), true; }
+                let width = web_str(es, a2);
+                let height = web_str(es, arg(es, ab, argc, 3));
+                let font = web_str(es, arg(es, ab, argc, 4));
+                size = svg_intrinsic_image(es, root, width, height, font);
             }
-            return v_undef(), true;
+            es.img_size.insert(n, size);
+            let _light = touch_node(es, n);
+            if size.flags < 0 { return v_undef(), true; }
+            let arr = array_new(es);
+            el_push(es, arr, v_num(floor(size.w + 0.5)));
+            el_push(es, arr, v_num(floor(size.h + 0.5)));
+            return v_obj(arr), true;
         },
         1497, 1498 => {
             // Settled promise of an awaiting CDP call.

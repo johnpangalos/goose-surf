@@ -52,20 +52,94 @@ fn svg_four(es: Es&, n: i64, name: const u8[:], v: f64[:]) -> i64 {
 }
 // The width and height an SVG has of its own, and their ratio; 0 for none.
 fn svg_size(es: Es&, n: i64) -> f64, f64, f64 {
-    var v: f64[2] = [0.0; 2];
-    for i in 2 {
-        var a = attr_get(es, n, A_WIDTH);
-        if i == 1 { a = attr_get(es, n, A_HEIGHT); }
-        if a < 0 { continue; }
-        let s = es.strs[a];
-        let mark = es.vt.len;
-        css_tokens(es, s.start, s.start + s.len);
-        if es.vt.len > mark { let t = es.vt[mark]; if t.t == VT_NUM || (t.t == VT_DIM && t.s != U_PCT) { v[i] = css_calc_tok(es, t, 16.0, 0.0); } }
-        es.vt.resize(mark);
+    let w, h, r = svg_dimensions(es, n);
+    return max(0.0, w), max(0.0, h), r;
+}
+// A standalone SVG has its own initial font and no outer viewport.
+// A missing dimension and a percentage are not intrinsic lengths, but
+// an explicit zero is. Presentation attributes also allow unitless px.
+fn svg_image_value(es: Es&, a: i64, fs: f64, font: bool) -> f64 {
+    if a < 0 { return -1.0; }
+    let s = es.strs[a];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var result = -1.0;
+    if es.vt.len == mark + 1 {
+        let t = es.vt[mark];
+        let u = t.s;
+        let v = t.a;
+        if t.t == VT_NUM { result = max(0.0, v); }
+        else if t.t == VT_DIM {
+            let scale = max(0.0, v);
+            if u == U_PCT && font { result = scale * fs / 100.0; }
+            else if u == U_EM || u == U_REM || u == U_IC || u == U_RIC { result = scale * fs; }
+            else if u == U_CH || u == U_RCH || u == U_EX || u == U_REX || u == U_CAP || u == U_RCAP || u == U_LH || u == U_RLH {
+                // Initial serif face, independent of the embedding page.
+                let f: i64 = 4;
+                face_load(es, f);
+                let face = es.faces[f];
+                if u == U_CH || u == U_RCH { result = scale * fs * char_adv(es, f, '0'); }
+                else if u == U_EX || u == U_REX { result = scale * fs * face.xh / face.upem; }
+                else if u == U_CAP || u == U_RCAP { result = scale * fs * face.cap / face.upem; }
+                else { result = scale * (face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs)); }
+            }
+            else if u >= U_VW && u <= U_VMAX || u == U_VI || u == U_VB || u >= U_CQW && u <= U_CQMAX { result = 0.0; }
+            else if u == U_PX || u >= U_PT && u <= U_Q { result = css_abs_px(es, scale, u, fs); }
+        }
+        else if t.t == VT_FUNC && css_is_math(es, t.s) {
+            result = max(0.0, css_calc_tok(es, t, fs, if font { fs } else { 1.0 }));
+        }
     }
-    var r = 0.0;
-    if v[0] > 0.0 && v[1] > 0.0 { r = v[0] / v[1]; } else { r = svg_ratio(es, n); }
-    return v[0], v[1], r;
+    es.vt.resize(mark);
+    if result != result { return -1.0; }
+    return min(result, 33554431.0);
+}
+fn svg_image_dimensions(es: Es&, n: i64, width: i64, height: i64, font: i64) -> f64, f64, f64 {
+    let zoom = es.cx_zoom;
+    es.cx_zoom = 1.0;
+    let fs = svg_image_value(es, if font >= 0 && es.strs[font].len > 0 { font } else { attr_get(es, n, atom(es, "font-size")) }, 16.0, true);
+    let size = if fs >= 0.0 { fs } else { 16.0 };
+    let w = svg_image_value(es, if width >= 0 && es.strs[width].len > 0 { width } else { attr_get(es, n, A_WIDTH) }, size, false);
+    let h = svg_image_value(es, if height >= 0 && es.strs[height].len > 0 { height } else { attr_get(es, n, A_HEIGHT) }, size, false);
+    es.cx_zoom = zoom;
+    let r = if w > 0.0 && h > 0.0 { w / h } else { svg_ratio(es, n) };
+    return w, h, r;
+}
+fn svg_dimensions(es: Es&, n: i64) -> f64, f64, f64 {
+    return svg_image_dimensions(es, n, -1, -1, -1);
+}
+// A ratio representable in integer layout units needs no conversion.
+// Otherwise approximate it with a short continued fraction, so repeated
+// transfers between the two axes do not drift at subpixel boundaries.
+fn svg_layout_ratio(w: f64, h: f64, r: f64) -> f64 {
+    if r <= 0.0 || r >= 1.0e6 || w <= 0.0 || h <= 0.0 { return r; }
+    if floor(w * 64.0) == w * 64.0 && floor(h * 64.0) == h * 64.0 { return r; }
+    var a = 0.0; var b = 1.0;
+    var c = 1.0; var d = 0.0;
+    var x = r;
+    for _i in 24 {
+        let n = floor(x);
+        let top = a + n * c;
+        let bottom = b + n * d;
+        let value = top / bottom;
+        if top > 0.0 && abs_f(value - r) < 0.000001 { return value; }
+        if n == x { break; }
+        x = 1.0 / (x - n);
+        a = c; b = d; c = top; d = bottom;
+    }
+    return r;
+}
+fn svg_intrinsic_image(es: Es&, n: i64, width: i64, height: i64, font: i64) -> ImageSize {
+    let iw, ih, ratio = svg_image_dimensions(es, n, width, height, font);
+    let r = if ratio > 0.0 && ratio < 1e100 { ratio } else { 0.0 };
+    var w = iw;
+    var h = ih;
+    if r > 0.0 && w < 0.0 && h >= 0.0 { w = h * r; }
+    if r > 0.0 && h < 0.0 && w >= 0.0 { h = w / r; }
+    let flags = (if w >= 0.0 { 1 } else { 0 }) + (if h >= 0.0 { 2 } else { 0 });
+    if w < 0.0 { w = if r > 0.0 { min(300.0, 150.0 * r) } else { 300.0 }; }
+    if h < 0.0 { h = if r > 0.0 { min(150.0, 300.0 / r) } else { 150.0 }; }
+    return ImageSize { w: min(w, 33554431.0), h: min(h, 33554431.0), ratio: svg_layout_ratio(iw, ih, r), flags: flags };
 }
 // es.pm then this, as an element's transform does.
 fn pm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
@@ -956,12 +1030,17 @@ fn svg_box_draw(es: Es&, b: i64) {
 // big it is to be, (ow, oh) its own size, if it has one.
 fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64) {
     let v = layer_open(es, 0, 0, w, h);
-    let iw, ih, r = svg_size(es, node);
+    let iw, ih, r = svg_dimensions(es, node);
     svg_style(es, node);
     let back = s_color(es, es.nodes[node].style, X_BACKGROUND_COLOR);
     if (back & 255) != 0 { let whole = Shape { x0: 0.0, y0: 0.0, x1: tw, y1: th }; fill_shape(es, whole, back, 1.0); }
     var sx = es.p_s; var sy = es.p_s;
-    if svg_ratio(es, node) <= 0.0 { if iw > 0.0 { sx = tw / iw; } if ih > 0.0 { sy = th / ih; } }
+    // A definite zero leaves no intrinsic viewport to scale. A missing
+    // dimension still permits the other axis to use its specified scale.
+    if svg_ratio(es, node) <= 0.0 && iw != 0.0 && ih != 0.0 {
+        if iw > 0.0 { sx = tw / iw; }
+        if ih > 0.0 { sy = th / ih; }
+    }
     // what rounding to whole pixels took from its shape stretches it
     if r > 0.0 { let whole = th / sy * r; if abs_f(tw / sx - whole) < 1.0 && whole > 0.0 { sx = tw / whole; } }
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];

@@ -609,6 +609,17 @@ fn build_pseudo(es: Es&, n: i64, pb: i64, st: i64) {
     if text >= 0 { text_box(es, b, -1, st, text); }
     box_fixup(es, b);
 }
+// Logical float sides resolve against the containing block, even for
+// a floated child with its own direction. Preserve the computed keyword.
+fn float_side(es: const Es&, b: i64, prop: i64) -> i64 {
+    let x = es.boxes[b];
+    let side = s_kw(es, x.st, prop);
+    if side != W_INLINE_START && side != W_INLINE_END { return side; }
+    var parent = x.parent;
+    while parent >= 0 && es.boxes[parent].kind == BX_INLINE { parent = es.boxes[parent].parent; }
+    let rtl = parent >= 0 && s_kw(es, es.boxes[parent].st, X_DIRECTION) == W_RTL;
+    return if (side == W_INLINE_START) != rtl { W_LEFT } else { W_RIGHT };
+}
 fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     var k = BX_BLOCK;
     var inl = false;
@@ -632,7 +643,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     if pos == W_ABSOLUTE { es.boxes[b].out = 3; }
     else if pos == W_FIXED { es.boxes[b].out = 4; }
     else {
-        let f = s_kw(es, st, X_FLOAT);
+        let f = float_side(es, b, X_FLOAT);
         if f == W_LEFT { es.boxes[b].out = 1; } else if f == W_RIGHT { es.boxes[b].out = 2; }
         let p = es.boxes[b].parent;
         if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
@@ -1429,7 +1440,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_IMG {
         let hit = es.img_size.get(n);
-        if hit { let v: i64 = hit; return (v >> 32) as f64, (v & 0xFFFFFFFF) as f64; }
+        if hit { let size: ImageSize = hit; return size.w, size.h; }
         let alt = attr_get(es, n, atom(es, "alt"));
         if alt >= 0 && attr_has(es, n, A_SRC) && es.strs[alt].len > 0 { return 16.0, 16.0; }
         return 0.0, 0.0;
@@ -1551,12 +1562,12 @@ fn line_height(es: Es&, st: i64) -> f64 {
     if s_kw(es, st, X_DISPLAY) == W_RUBY_TEXT { return face_asc(es, f, fs) + face_desc(es, f, fs); }
     return face_asc(es, f, fs) + face_desc(es, f, fs) + face_gap(es, f, fs);
 }
-// What's known of the size of a drawing in an img: -1 if it isn't one.
-fn img_shape(es: Es&, b: i64) -> i64 {
-    if es.boxes[b].ctl != CT_IMG { return -1; }
-    let hit = es.img_shape.get(es.boxes[b].node);
-    if hit { return hit; }
-    return -1;
+fn image_size(es: Es&, b: i64) -> ImageSize {
+    if es.boxes[b].ctl == CT_IMG {
+        let hit = es.img_size.get(es.boxes[b].node);
+        if hit { return hit; }
+    }
+    return ImageSize { w: 0.0, h: 0.0 };
 }
 fn aspect_of(es: Es&, b: i64) -> f64 {
     let r = physical_ratio(es, b);
@@ -1581,12 +1592,19 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
         let n = es.boxes[b].node;
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 { return svg_ratio(es, n); }
         if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
-        let shape = img_shape(es, b);
-        if shape >= 0 { return (shape / 4) as f64 / 1000000.0; }
+        let img = image_size(es, b);
+        if img.flags >= 0 { return img.ratio; }
         let w, h = physical_size(es, b);
         if w > 0.0 && h > 0.0 { return w / h; }
     }
     return 0.0;
+}
+// A drawing's natural inline size is rounded to a layout unit, then
+// the aspect ratio is transferred through its block size. Each transfer
+// truncates to a whole layout unit. JS still sees the original dimensions.
+fn svg_auto_size(w: f64, r: f64) -> f64, f64 {
+    let h = floor(r0(w * 64.0) / r + 0.0000001);
+    return floor(h * r + 0.0000001) / 64.0, h / 64.0;
 }
 // Border-box width of a replaced box whose width is auto.
 fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
@@ -1596,14 +1614,18 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let r = aspect_of(es, b);
     if h >= 0.0 && r > 0.0 { return max(0.0, clamp_h(es, b, h, es.ih) - vedge(es, b)) * r + hedge(es, b); }
     // with a ratio but no size of its own, an svg takes the width there is
-    let shape = img_shape(es, b);
-    if r > 0.0 && cbw >= 0.0 && ((shape >= 0 && shape % 4 == 0) || (es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1)) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
+    let shape = image_size(es, b).flags;
+    if r > 0.0 && cbw >= 0.0 && ((shape == 0) || (es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1)) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
     let nw, nh = natural_size(es, b);
     if r > 0.0 && nh > 0.0 && h < 0.0 {
         // limits on its height tell on its width
         let ve = vedge(es, b);
         let lim = clamp_h(es, b, nh + ve, es.ih);
         if abs_f(lim - nh - ve) > 0.001 { return max(0.0, lim - ve) * r + hedge(es, b); }
+    }
+    if shape > 0 && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r {
+        let fit, _h = svg_auto_size(nw, r);
+        return fit + hedge(es, b);
     }
     return nw + hedge(es, b);
 }
@@ -1620,7 +1642,12 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
     if h >= 0.0 { return h; }
     let r = aspect_of(es, b);
     let nw, nh = natural_size(es, b);
-    if r > 0.0 && nw > 0.0 { return (bw - hedge(es, b)) / r + vedge(es, b); }
+    if r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
+        let fit, height = svg_auto_size(nw, r);
+        if fit + hedge(es, b) == bw { return height + vedge(es, b); }
+    }
+    // An explicit zero width does not suppress a ratio from the viewBox.
+    if r > 0.0 && (nw > 0.0 || image_size(es, b).flags >= 0) { return (bw - hedge(es, b)) / r + vedge(es, b); }
     return nh + vedge(es, b);
 }
 
@@ -1732,6 +1759,21 @@ recursive fn intrinsic_content_in(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
     return lo, hi;
 }
+// Only the first inline run in a block owns the indent. A flex or
+// grid item starts a new formatting context, even when anonymous.
+fn first_indent(es: Es&, b: i64, width: f64) -> f64 {
+    let x = es.boxes[b];
+    let indent = s_len(es, x.st, X_TEXT_INDENT, width);
+    if indent == 0.0 || !x.anon || x.parent < 0 { return indent; }
+    let p = es.boxes[x.parent];
+    if p.kind != BX_BLOCK { return indent; }
+    var c = p.first;
+    while c >= 0 && c != b {
+        if es.boxes[c].out == 0 { return 0.0; }
+        c = es.boxes[c].next;
+    }
+    return indent;
+}
 recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let k = es.boxes[b].kind;
     var lo = 0.0;
@@ -1743,8 +1785,14 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         inl_collect(es, b, -1.0, -1.0, true);
         join_items(es, b, mark);
         kern_items(es, mark);
-        var seg = 0.0;
+        // A percentage depends on the eventual containing width. Use
+        // only the fixed part for intrinsic sizing, on the first line.
         var line = 0.0;
+        if es.items.len > mark && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) == 0 {
+            line = first_indent(es, b, 0.0);
+        }
+        var seg = line;
+        var at_start = true;
         var hang = 0.0;     // the spaces each ends with so far
         var tail = 0.0;
         for i in mark..es.items.len {
@@ -1760,18 +1808,19 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
             }
             if it.k == IT_WORD || it.k == IT_ATOM { hang = 0.0; }
             if it.k == IT_ATOM {
-                if it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg - tail); seg = 0.0; }
+                if !at_start && it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg - tail); seg = 0.0; }
+                at_start = false;
                 tail = 0.0;
                 seg += it.m;
                 if it.wrap && it.stuck & 2 == 0 { lo = max(lo, seg); seg = 0.0; }
                 line += it.w; continue; }
-            if it.k == IT_WORD { tail = 0.0; }
+            if it.k == IT_WORD { tail = 0.0; at_start = false; }
             seg += it.w;
             line += it.w;
             if it.brk && it.wrap { lo = max(lo, seg); seg = 0.0; }
         }
         lo = max(lo, seg - tail);
-        hi = max(hi, line - hang);
+        hi = max(lo, max(hi, line - hang));
         es.items.resize(mark);
         return lo, hi;
     }
@@ -2187,7 +2236,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         if at_top { gap = 0.0; }
         var cy = y + gap;
         if clears(es, c) {
-            let fb = floats_bottom(es, s_kw(es, es.boxes[c].st, X_CLEAR));
+            let fb = floats_bottom(es, float_side(es, c, X_CLEAR));
             if fb > cy { cy = fb; at_top = false; }
         }
         var bw = block_width(es, c, cw);
@@ -2268,7 +2317,7 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
     // The top margin edge cannot rise above an earlier float in this
     // formatting context, even when only the earlier float had clearance.
     if es.floats.len > es.fl_mark { y = max(y, es.floats[es.floats.len - 1].y0 - es.bfc_y); }
-    let cl = s_kw(es, x.st, X_CLEAR);
+    let cl = float_side(es, c, X_CLEAR);
     if cl != W_NONE { y = max(y, floats_bottom(es, cl)); }
     var guard_n: i64 = 0;
     loop {
@@ -2764,7 +2813,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var r = cw;
         if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
         var indent = 0.0;
-        if first && (bfl & LF_FIXED_BLOCK_OK) == 0 { indent = s_len(es, st, X_TEXT_INDENT, cw); }
+        if first && (bfl & LF_FIXED_BLOCK_OK) == 0 { indent = first_indent(es, b, cw); }
         var x = indent;
         var bp: i64 = -1;
         var i = p;
@@ -3029,7 +3078,8 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     var full = atom_cfull;
                     if it.box != atom_cbox { let u2, _d2, f2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; }
                     var ty = y + a + shift - up;
-                    if full > 0.0 { ty = y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = y + a + d - full; } }
+                    if es.axis_lr { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+                    if full > 0.0 { ty = y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = y + a + d - full; } }
                     es.boxes[it.box].cut = false;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -3056,6 +3106,15 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             es.col_lines.push(ColLine { y0: y0 + y, y1: y0 + y + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
         }
         y += a + d;
+        // A clearing line break moves the next line past the relevant
+        // float margin, without changing this line's text baseline.
+        if forced && es.floats.len > es.fl_mark && es.items[e - 1].k == IT_BR {
+            let br = es.items[e - 1].box;
+            if es.boxes[br].kind == BX_BR {
+                let side = float_side(es, br, X_CLEAR);
+                if side != W_NONE { y = max(y, floats_bottom(es, side)); }
+            }
+        }
         // what is as a block goes under the line it comes in the midst of
         if has_abs {
             var begun = false;
@@ -3108,7 +3167,8 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     else if it.k == IT_ATOM {
         let up, _dn, full = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
-        if full > 0.0 { ty = ln.y; if s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM { ty = ln.y + ln.a + ln.d - full; } }
+        if es.axis_lr { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
+        if full > 0.0 { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -3302,7 +3362,15 @@ fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64,
     var up = full;
     let scrolls = (fl & LF_OVF_VISIBLE) == 0 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE;
     if b1 >= 0.0 && (!scrolls || kind == BX_REPL) { up = mt + b1; if kind == BX_FLEX || kind == BX_TABLE || kind == BX_GRID { up = mt + bx_b0(es, b); } }
-    if es.axis_box >= 0 && b1 < 0.0 { up = full / 2.0 + (asc - desc) / 2.0; }
+    if es.axis_box >= 0 {
+        // A sideways line uses the alphabetic baseline. Without one,
+        // align the atom at its under margin. Upright runs use a central
+        // baseline. In vertical-lr a saved baseline starts at the left.
+        if b1 < 0.0 {
+            if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
+        }
+        else if es.axis_lr && (!scrolls || kind == BX_REPL) { up = full - up; }
+    }
     if (fl & LF_VA_BASELINE) == 0 {
         let v = sv(es, st, X_VERTICAL_ALIGN);
         if v.k == CV_LEN { up = up + v.a; }
