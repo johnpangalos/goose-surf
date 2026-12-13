@@ -834,7 +834,7 @@ recursive fn compile_expr(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if id < 0 { emit(c, OP_UNDEF); return; }
     let n = p.nodes[id];
     match n.k {
-        N_NUM => { if n.a >= 0 { emit1(c, OP_CONST, const_big(es, n.a)); } else { emit1(c, OP_CONST, const_num(es, n.n)); } },
+        N_NUM => { if n.a >= 0 { emit1(c, OP_CONST, const_big(es, n.a)); } else { emit1(c, OP_CONST, const_num(es, p.numbers[n.b])); } },
         N_STR => { emit1(c, OP_STR, n.a); },
         N_NULL => { emit(c, OP_NULL); },
         N_TRUE => { emit(c, OP_TRUE); },
@@ -1081,7 +1081,7 @@ recursive fn compile_key(c: Cs&, p: const Ps&, es: Es&, key: i64, computed: bool
     let k = p.nodes[key];
     if k.k == N_NUM {
         var s: i64 = 0;
-        if k.a >= 0 { let b = big_parse(es, k.a); s = big_text(es, b, 10); } else { s = num_to_str(es, k.n); }
+        if k.a >= 0 { let b = big_parse(es, k.a); s = big_text(es, b, 10); } else { s = num_to_str(es, p.numbers[k.b]); }
         emit1(c, OP_STR, intern(es, s));
         return;
     }
@@ -1733,13 +1733,13 @@ fn reduction_term(code: const i64[:], i: i64, acc: i64) -> i64 {
     return next;
 }
 // Quick AST pre-check to avoid reserving an entry jump on ordinary loops.
-fn could_be_scan(p: const Ps&, n: Node) -> bool {
+fn could_be_scan(p: const Ps&, n: AN) -> bool {
     if n.b < 0 || n.c < 0 || n.d < 0 { return false; }
     let cond = p.nodes[n.b];
     if cond.k != N_BINARY || cond.a != P_LT || p.nodes[cond.c].k != N_DOT { return false; }
     let upd = p.nodes[n.c];
     if upd.k != N_UPDATE || upd.a != P_INC { return false; }
-    var st = n.d;
+    var st: i64 = n.d;
     if p.nodes[st].k == N_BLOCK && p.nodes[st].b == 1 { st = p.lists[p.nodes[st].a]; }
     let sn = p.nodes[st];
     if sn.k != N_IF || sn.c >= 0 { return false; }
@@ -2462,7 +2462,7 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
     if n.a >= 0 { nm = n.a; }
     if nm < 0 { nm = A_EMPTY; }
     es.tmpls[ctor_t].name = nm as i32;
-    es.tmpls[ctor_t].src_start = (n.n as i64);
+    es.tmpls[ctor_t].src_start = p.base + n.pos;
     es.tmpls[ctor_t].src_end = p.nodes[id].end + p.base;
     var has_super: i64 = 0;
     if n.b >= 0 { has_super = 1; }

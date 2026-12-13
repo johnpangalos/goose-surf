@@ -154,16 +154,18 @@ const N_DEBUGGER: i64 = 71;
 const N_STATIC_BLOCK: i64 = 72;
 const N_WITH: i64 = 73;
 
+// Offsets are relative to the script. Identifiers, list entries and
+// node references all fit the signed 32-bit indices used by the VM.
+// Only N_NUM uses the separate double pool, indexed by b.
 struct AN {
-    k: i64,
-    a: i64 = -1,
-    b: i64 = -1,
-    c: i64 = -1,
-    d: i64 = -1,
-    f: i64 = 0,
-    pos: i64 = 0,
-    end: i64 = 0,
-    n: f64 = 0.0,
+    k: i32,
+    a: i32 = -1,
+    b: i32 = -1,
+    c: i32 = -1,
+    d: i32 = -1,
+    f: i32 = 0,
+    pos: i32 = 0,
+    end: i32 = 0,
 }
 
 // Function record flags.
@@ -235,6 +237,7 @@ root struct Ps {
     tok: Tok = Tok {},
     prev_end: i64 = 0,
     nodes: AN[>..] = [],
+    numbers: f64[>..] = [],
     lists: i64[>..] = [],
     stk: i64[>..] = [],
     funcs: FnRec[>..] = [],
@@ -795,21 +798,21 @@ fn semicolon(p: Ps&, es: Es&) {
 
 fn node(p: Ps&, k: i64, pos: i64) -> i64 {
     let id = p.nodes.len;
-    p.nodes.push(AN { k: k, pos: pos, end: p.prev_end });
+    p.nodes.push(AN { k: k as i32, pos: pos as i32, end: p.prev_end as i32 });
     return id;
 }
 fn node2(p: Ps&, k: i64, pos: i64, a: i64, b: i64) -> i64 {
     let id = node(p, k, pos);
-    p.nodes[id].a = a;
-    p.nodes[id].b = b;
+    p.nodes[id].a = a as i32;
+    p.nodes[id].b = b as i32;
     return id;
 }
 fn node3(p: Ps&, k: i64, pos: i64, a: i64, b: i64, c: i64) -> i64 {
     let id = node2(p, k, pos, a, b);
-    p.nodes[id].c = c;
+    p.nodes[id].c = c as i32;
     return id;
 }
-fn finish(p: Ps&, id: i64) { p.nodes[id].end = p.prev_end; }
+fn finish(p: Ps&, id: i64) { p.nodes[id].end = p.prev_end as i32; }
 
 // Move scratch entries from mark into the lists arena; returns start.
 fn take_list(p: Ps&, mark: i64) -> i64, i64 {
@@ -846,7 +849,7 @@ fn binding_ident(p: Ps&, es: Es&) -> i64 {
     let a = p.tok.sv;
     next(p, es);
     let id = node(p, N_IDENT, pos);
-    p.nodes[id].a = a;
+    p.nodes[id].a = a as i32;
     return id;
 }
 
@@ -950,11 +953,11 @@ recursive fn parse_assign(p: Ps&, es: Es&) -> i64 {
         if eat(p, es, P_STAR) {
             p.nodes[id].f = 1;
             let tmp_1 = parse_assign(p, es);
-            p.nodes[id].a = tmp_1;
+            p.nodes[id].a = tmp_1 as i32;
         } else if !p.tok.nl && !is_p(p, P_RPAREN) && !is_p(p, P_RBRACK) && !is_p(p, P_RBRACE) && !is_p(p, P_COMMA)
             && !is_p(p, P_SEMI) && !is_p(p, P_COLON) && p.tok.t != T_EOF && !is_kw(p, es, "in") && !(p.tok.t == T_TEMPLATE) {
             let tmp_2 = parse_assign(p, es);
-            p.nodes[id].a = tmp_2;
+            p.nodes[id].a = tmp_2 as i32;
         }
         finish(p, id);
         return id;
@@ -1010,16 +1013,16 @@ recursive fn to_pattern(p: Ps&, id: i64, binding: bool) -> i64 {
     if id < 0 { return id; }
     let k = p.nodes[id].k;
     if k == N_ARRAY {
-        p.nodes[id].k = N_ARRAY_PAT;
+        p.nodes[id].k = N_ARRAY_PAT as i32;
         let s = p.nodes[id].a;
         let n = p.nodes[id].b;
         for i in n {
             let e = p.lists[s + i];
             if e < 0 { continue; }
             if p.nodes[e].k == N_SPREAD {
-                p.nodes[e].k = N_REST;
+                p.nodes[e].k = N_REST as i32;
                 let tmp_3 = to_pattern(p, p.nodes[e].a, binding);
-                p.nodes[e].a = tmp_3;
+                p.nodes[e].a = tmp_3 as i32;
             } else {
                 let tmp_4 = to_pattern(p, e, binding);
                 p.lists[s + i] = tmp_4;
@@ -1028,26 +1031,26 @@ recursive fn to_pattern(p: Ps&, id: i64, binding: bool) -> i64 {
         return id;
     }
     if k == N_OBJECT {
-        p.nodes[id].k = N_OBJ_PAT;
+        p.nodes[id].k = N_OBJ_PAT as i32;
         let s = p.nodes[id].a;
         let n = p.nodes[id].b;
         for i in n {
             let pr = p.lists[s + i];
             let kind = p.nodes[pr].c;
             if kind == PK_SPREAD {
-                p.nodes[pr].c = PK_SPREAD;
+                p.nodes[pr].c = PK_SPREAD as i32;
                 let tmp_5 = to_pattern(p, p.nodes[pr].b, binding);
-                p.nodes[pr].b = tmp_5;
+                p.nodes[pr].b = tmp_5 as i32;
             } else if kind == PK_SHORTHAND_INIT {
                 // value b is ident target, d is default
                 let t = p.nodes[pr].b;
                 let dflt = p.nodes[pr].d;
                 let ap = node2(p, N_ASSIGN_PAT, p.nodes[t].pos, t, dflt);
-                p.nodes[pr].b = ap;
-                p.nodes[pr].c = PK_INIT;
+                p.nodes[pr].b = ap as i32;
+                p.nodes[pr].c = PK_INIT as i32;
             } else if kind == PK_INIT {
                 let tmp_6 = to_pattern(p, p.nodes[pr].b, binding);
-                p.nodes[pr].b = tmp_6;
+                p.nodes[pr].b = tmp_6 as i32;
             } else {
                 ps_error(p, "Invalid destructuring assignment target");
             }
@@ -1055,10 +1058,10 @@ recursive fn to_pattern(p: Ps&, id: i64, binding: bool) -> i64 {
         return id;
     }
     if k == N_ASSIGN && p.nodes[id].a == 0 {
-        p.nodes[id].k = N_ASSIGN_PAT;
+        p.nodes[id].k = N_ASSIGN_PAT as i32;
         let tmp_7 = to_pattern(p, p.nodes[id].b, binding);
-        p.nodes[id].a = tmp_7;
-        p.nodes[id].b = p.nodes[id].c;
+        p.nodes[id].a = tmp_7 as i32;
+        p.nodes[id].b = p.nodes[id].c as i32;
         p.nodes[id].c = -1;
         return id;
     }
@@ -1104,7 +1107,7 @@ recursive fn parse_arrow(p: Ps&, es: Es&, pos: i64, flags: i64) -> i64 {
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
-    p.nodes[id].a = fi;
+    p.nodes[id].a = fi as i32;
     return id;
 }
 
@@ -1288,8 +1291,8 @@ recursive fn parse_template(p: Ps&, es: Es&, pos: i64) -> i64 {
     var count = 0;
     loop {
         let q = node(p, N_STR, p.tok.start);
-        p.nodes[q].a = p.tok.sv;
-        p.nodes[q].b = p.tok.raw;
+        p.nodes[q].a = p.tok.sv as i32;
+        p.nodes[q].b = p.tok.raw as i32;
         if p.tok.bad { p.nodes[q].f = 1; }
         p.stk.push(q);
         count += 1;
@@ -1314,10 +1317,10 @@ recursive fn parse_template(p: Ps&, es: Es&, pos: i64) -> i64 {
     while i < total { p.lists.push(p.stk[qmark + i]); i += 2; }
     p.stk.resize(qmark, 0);
     let id = node(p, N_TEMPLATE, pos);
-    p.nodes[id].a = qs;
-    p.nodes[id].b = count;
-    p.nodes[id].c = es_start;
-    p.nodes[id].d = count - 1;
+    p.nodes[id].a = qs as i32;
+    p.nodes[id].b = count as i32;
+    p.nodes[id].c = es_start as i32;
+    p.nodes[id].d = (count - 1) as i32;
     return id;
 }
 
@@ -1395,7 +1398,7 @@ fn parse_dot_name(p: Ps&, es: Es&, obj: i64, pos: i64, f: i64) -> i64 {
     let name = p.tok.sv;
     next(p, es);
     let id = node2(p, N_DOT, pos, obj, name);
-    p.nodes[id].f = f;
+    p.nodes[id].f = f as i32;
     return id;
 }
 
@@ -1458,7 +1461,7 @@ recursive fn parse_property_name(p: Ps&, es: Es&) -> i64, bool {
         let a = p.tok.sv;
         next(p, es);
         let id = node(p, N_STR, pos);
-        p.nodes[id].a = a;
+        p.nodes[id].a = a as i32;
         return id, false;
     }
     if p.tok.t == T_NUM {
@@ -1467,8 +1470,9 @@ recursive fn parse_property_name(p: Ps&, es: Es&) -> i64, bool {
         if p.tok.big { big = p.tok.sv; }
         next(p, es);
         let id = node(p, N_NUM, pos);
-        p.nodes[id].n = n;
-        p.nodes[id].a = big;
+        p.nodes[id].b = p.numbers.len as i32;
+        p.numbers.push(n);
+        p.nodes[id].a = big as i32;
         return id, false;
     }
     ps_error(p, "Unexpected token");
@@ -1492,7 +1496,7 @@ recursive fn parse_method(p: Ps&, es: Es&, pos: i64, flags: i64, name: i64) -> i
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
-    p.nodes[id].a = fi;
+    p.nodes[id].a = fi as i32;
     return id;
 }
 
@@ -1511,11 +1515,11 @@ recursive fn parse_object(p: Ps&, es: Es&) -> i64 {
     while !is_p(p, P_RBRACE) && p.tok.t != T_EOF {
         let ppos = p.tok.start;
         let pr = node(p, N_PROP, ppos);
-        p.nodes[pr].c = PK_INIT;
+        p.nodes[pr].c = PK_INIT as i32;
         if eat(p, es, P_ELLIPSIS) {
-            p.nodes[pr].c = PK_SPREAD;
+            p.nodes[pr].c = PK_SPREAD as i32;
             let tmp_10 = parse_assign(p, es);
-            p.nodes[pr].b = tmp_10;
+            p.nodes[pr].b = tmp_10 as i32;
             p.stk.push(pr);
             if !eat(p, es, P_COMMA) { break; }
             continue;
@@ -1543,33 +1547,33 @@ recursive fn parse_object(p: Ps&, es: Es&) -> i64 {
         let key_atom = p.tok.sv;
         let key_pos = p.tok.start;
         let key, computed = parse_property_name(p, es);
-        p.nodes[pr].a = key;
-        if computed { p.nodes[pr].f = PF_COMPUTED; }
+        p.nodes[pr].a = key as i32;
+        if computed { p.nodes[pr].f = PF_COMPUTED as i32; }
         if kind == PK_GET || kind == PK_SET {
             var fl = FN_GETTER;
             if kind == PK_SET { fl = FN_SETTER; }
             let tmp_11 = parse_method(p, es, ppos, fl, key_name_atom(p, key, computed));
-            p.nodes[pr].b = tmp_11;
-            p.nodes[pr].c = kind;
+            p.nodes[pr].b = tmp_11 as i32;
+            p.nodes[pr].c = kind as i32;
         } else if kind == PK_METHOD || is_p(p, P_LPAREN) {
             let tmp_12 = parse_method(p, es, ppos, flags, key_name_atom(p, key, computed));
-            p.nodes[pr].b = tmp_12;
-            p.nodes[pr].c = PK_INIT;
+            p.nodes[pr].b = tmp_12 as i32;
+            p.nodes[pr].c = PK_INIT as i32;
             p.nodes[pr].d = 1; // method
         } else if eat(p, es, P_COLON) {
             let tmp_13 = parse_assign(p, es);
-            p.nodes[pr].b = tmp_13;
+            p.nodes[pr].b = tmp_13 as i32;
         } else if key_tok_t == T_IDENT && !computed {
             // shorthand
             let ident = node(p, N_IDENT, key_pos);
-            p.nodes[ident].a = key_atom;
-            p.nodes[pr].b = ident;
-            p.nodes[pr].f = PF_SHORTHAND;
+            p.nodes[ident].a = key_atom as i32;
+            p.nodes[pr].b = ident as i32;
+            p.nodes[pr].f = PF_SHORTHAND as i32;
             if is_p(p, P_ASSIGN) {
                 next(p, es);
-                p.nodes[pr].c = PK_SHORTHAND_INIT;
+                p.nodes[pr].c = PK_SHORTHAND_INIT as i32;
                 let tmp_14 = parse_assign(p, es);
-                p.nodes[pr].d = tmp_14;
+                p.nodes[pr].d = tmp_14 as i32;
             }
         } else {
             ps_error(p, "Unexpected token");
@@ -1611,7 +1615,7 @@ recursive fn parse_function_expr(p: Ps&, es: Es&, pos: i64, flags: i64, decl: bo
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
-    p.nodes[id].a = fi;
+    p.nodes[id].a = fi as i32;
     return id;
 }
 
@@ -1669,9 +1673,9 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 p.in_func_flags = saved;
                 p.funcs[fi].src_end = p.prev_end + p.base;
                 let fnode = node(p, N_FUNC, mpos);
-                p.nodes[fnode].a = fi;
-                p.nodes[m].b = fnode;
-                p.nodes[m].c = CM_STATIC_BLOCK;
+                p.nodes[fnode].a = fi as i32;
+                p.nodes[m].b = fnode as i32;
+                p.nodes[m].c = CM_STATIC_BLOCK as i32;
                 p.nodes[m].f = 1;
                 p.stk.push(m);
                 continue;
@@ -1693,12 +1697,12 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
         }
         let key_is_private = p.tok.t == T_PRIVATE;
         let key, computed = parse_property_name(p, es);
-        p.nodes[m].a = key;
+        p.nodes[m].a = key as i32;
         var mf: i64 = 0;
         if is_static { mf = mf | 1; }
         if computed { mf = mf | 2; }
         if key_is_private { mf = mf | 4; }
-        p.nodes[m].f = mf;
+        p.nodes[m].f = mf as i32;
         let kname = key_name_atom(p, key, computed);
         if is_p(p, P_LPAREN) {
             var fl = flags;
@@ -1710,12 +1714,12 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 if sup >= 0 { fl = fl | FN_DERIVED; }
             }
             let tmp_16 = parse_method(p, es, mpos, fl, kname);
-            p.nodes[m].b = tmp_16;
-            p.nodes[m].c = kind;
+            p.nodes[m].b = tmp_16 as i32;
+            p.nodes[m].c = kind as i32;
             if is_ctor { p.nodes[m].d = 1; }
         } else {
             // field
-            p.nodes[m].c = CM_FIELD;
+            p.nodes[m].c = CM_FIELD as i32;
             if eat(p, es, P_ASSIGN) {
                 let fi = p.funcs.len;
                 p.funcs.push(FnRec { flags: FN_METHOD | FN_FIELD_INIT | FN_EXPR_BODY, src_start: p.tok.start + p.base });
@@ -1725,8 +1729,8 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 p.funcs[fi].expr = e;
                 p.funcs[fi].src_end = p.prev_end + p.base;
                 let fnode = node(p, N_FUNC, mpos);
-                p.nodes[fnode].a = fi;
-                p.nodes[m].b = fnode;
+                p.nodes[fnode].a = fi as i32;
+                p.nodes[m].b = fnode as i32;
             }
             semicolon(p, es);
         }
@@ -1736,11 +1740,10 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
     expect(p, es, P_RBRACE);
     let s, n = take_list(p, mark);
     let id = node(p, N_CLASS, pos);
-    p.nodes[id].a = name;
-    p.nodes[id].b = sup;
-    p.nodes[id].c = s;
-    p.nodes[id].d = n;
-    p.nodes[id].n = (pos + p.base) as f64;
+    p.nodes[id].a = name as i32;
+    p.nodes[id].b = sup as i32;
+    p.nodes[id].c = s as i32;
+    p.nodes[id].d = n as i32;
     return id;
 }
 
@@ -1749,15 +1752,16 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
     let t = p.tok.t;
     if t == T_NUM {
         let id = node(p, N_NUM, pos);
-        p.nodes[id].n = p.tok.n;
-        if p.tok.big { p.nodes[id].a = p.tok.sv; }
+        p.nodes[id].b = p.numbers.len as i32;
+        p.numbers.push(p.tok.n);
+        if p.tok.big { p.nodes[id].a = p.tok.sv as i32; }
         next(p, es);
         finish(p, id);
         return id;
     }
     if t == T_STR {
         let id = node(p, N_STR, pos);
-        p.nodes[id].a = p.tok.sv;
+        p.nodes[id].a = p.tok.sv as i32;
         next(p, es);
         finish(p, id);
         return id;
@@ -1801,8 +1805,8 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
         if c == P_SLASH || c == P_SLASH_ASSIGN {
             lex_regex(p, es);
             let id = node(p, N_REGEX, pos);
-            p.nodes[id].a = p.tok.sv;
-            p.nodes[id].b = p.tok.raw;
+            p.nodes[id].a = p.tok.sv as i32;
+            p.nodes[id].b = p.tok.raw as i32;
             next(p, es);
             finish(p, id);
             return id;
@@ -1844,7 +1848,7 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
                 } else if !is_p(p, P_LPAREN) { ps_error(p, "Unexpected token"); }
                 let id = node(p, N_IDENT, pos);
                 let h = atom(es, hidden);
-                p.nodes[id].a = h;
+                p.nodes[id].a = h as i32;
                 return id;
             }
             if reserved_word(es, a) {
@@ -1854,13 +1858,13 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
         }
         next(p, es);
         let id = node(p, N_IDENT, pos);
-        p.nodes[id].a = a;
+        p.nodes[id].a = a as i32;
         return id;
     }
     if t == T_PRIVATE {
         // `#x in obj`
         let id = node(p, N_STR, pos);
-        p.nodes[id].a = p.tok.sv;
+        p.nodes[id].a = p.tok.sv as i32;
         next(p, es);
         return id;
     }
@@ -1923,7 +1927,7 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
         if str_eq_ascii(es, a, "function") {
             next(p, es);
             let f = parse_function_expr(p, es, pos, 0, true);
-            p.nodes[f].k = N_FUNC_DECL;
+            p.nodes[f].k = N_FUNC_DECL as i32;
             return f;
         }
         if str_eq_ascii(es, a, "async") {
@@ -1932,7 +1936,7 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
             if is_kw(p, es, "function") && !p.tok.nl {
                 next(p, es);
                 let f = parse_function_expr(p, es, pos, FN_ASYNC, true);
-                p.nodes[f].k = N_FUNC_DECL;
+                p.nodes[f].k = N_FUNC_DECL as i32;
                 return f;
             }
             restore(p, st);
@@ -2016,7 +2020,7 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
             }
             if handler < 0 && fin < 0 { ps_error(p, "Missing catch or finally after try"); }
             let id = node3(p, N_TRY, pos, blk, param, handler);
-            p.nodes[id].d = fin;
+            p.nodes[id].d = fin as i32;
             return id;
         }
         if str_eq_ascii(es, a, "switch") {
@@ -2127,7 +2131,7 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
     expect(p, es, P_RPAREN);
     let body = parse_statement(p, es);
     let id = node3(p, N_FOR, pos, init, test, update);
-    p.nodes[id].d = body;
+    p.nodes[id].d = body as i32;
     return id;
 }
 
@@ -2206,7 +2210,7 @@ fn A_DEFAULT_NAME(es: Es&) -> i64 { return atom(es, "default"); }
 // Export the local binding `local` as `name`.
 fn export_local(p: Ps&, name: i64, local: i64, pos: i64) {
     let x = node(p, N_IDENT, pos);
-    p.nodes[x].a = local;
+    p.nodes[x].a = local as i32;
     p.exps.push(ExportRec { name: name, get: p.funcs.len });
     p.funcs.push(FnRec { flags: FN_ARROW | FN_EXPR_BODY, expr: x, src_start: pos + p.base, src_end: pos + p.base });
 }
@@ -2285,7 +2289,7 @@ recursive fn parse_export(p: Ps&, es: Es&, pos: i64) -> i64 {
             if async_fn { next(p, es); fl = FN_ASYNC; }
             next(p, es);
             let f = parse_function_expr(p, es, start, fl, true);
-            p.nodes[f].k = N_FUNC_DECL;
+            p.nodes[f].k = N_FUNC_DECL as i32;
             let fi = p.nodes[f].a;
             if p.funcs[fi].name < 0 { p.funcs[fi].name = dflt; }
             export_local(p, dflt, p.funcs[fi].name, start);
@@ -2293,14 +2297,14 @@ recursive fn parse_export(p: Ps&, es: Es&, pos: i64) -> i64 {
         }
         if is_kw(p, es, "class") {
             let c = parse_class(p, es, true);
-            if p.nodes[c].a < 0 { p.nodes[c].a = dflt; }
+            if p.nodes[c].a < 0 { p.nodes[c].a = dflt as i32; }
             export_local(p, dflt, p.nodes[c].a, start);
             return node2(p, N_CLASS_DECL, start, c, -1);
         }
         let e = parse_assign(p, es);
         semicolon(p, es);
         let target = node(p, N_IDENT, start);
-        p.nodes[target].a = dflt;
+        p.nodes[target].a = dflt as i32;
         let mark = p.stk.len;
         p.stk.push(node2(p, N_DECL, start, target, e));
         let s, n = take_list(p, mark);
