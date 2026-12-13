@@ -945,6 +945,33 @@ collection, host PSS grew by 4,859 KiB between removals 2,400 and 38,400
 at `3319cbb` and by 70 KiB at `7ba7512`. Total browser PSS at the end
 was 60.19 MiB and 55.33 MiB respectively. These are single Linux runs.
 
+### Keeping eight frames live
+
+The [live frame benchmark](docs/live-frames.json) keeps four documents
+open while four others navigate to new loopback URLs. Each batch checks
+all eight event counters and widths. Every 200 replacements it checks
+the edge pixels of all eight bars. At `2733d03` the browser still held
+129 JavaScript realms after 120 replacements and a forced collection.
+At `1d52bd0` only the parent and eight live documents remained at all
+49 checks through 9,600 replacements. Estimated live heap grew by 96,742
+bytes from replacement 1,200 to 9,600.
+
+These are medians of three runs in rotating order with normal collection.
+Times include the HTTP loads, layout and event checks. Memory is process
+tree PSS sampled after each batch.
+
+| Browser | 600 replacements | 1,200 | 2,400 | Peak sample | Time for 2,400 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose Surf `f429f6d` | 95.07 MiB | 95.14 MiB | 94.69 MiB | 95.31 MiB | 8.90 s |
+| Goose Surf `1d52bd0` | 54.67 MiB | 56.11 MiB | 57.67 MiB | 58.90 MiB | 9.44 s |
+| Chromium 159 | 305.07 MiB | 335.56 MiB | 560.16 MiB | 619.12 MiB | 5.60 s |
+
+Packing script values and sharing property indexes reduced the final
+sample by 39%. The same run took 6% longer. In a separate run with normal
+collection, Goose used 55.88 MiB after 9,600 replacements. To repeat the
+long test, run `KS_HOST=out/ks-serve BATCHES=2400 node tools/bench-browser.mjs goose live`.
+Add `HEAP_STATS=1 HEAP_EVERY=50` for the separate collection checks.
+
 ### Creating 72 frames in one script
 
 The engine can collect retired documents at a safe point in a running
@@ -1308,7 +1335,9 @@ include both PSS and the VM's text allocation count in bytes.
    51.36 MiB in use. With [distinct documents](#different-documents-in-one-tab)
    the estimated live heap grew by 84 KiB across 9,564 more removals.
    The native host added 70 KiB of PSS across 36,000 more removals in a
-   separate run. Longer workloads with live frames still need coverage.
+   separate run. [Eight live frames](#keeping-eight-frames-live) kept
+   their event and layout state through 9,600 replacements. At 2,400
+   replacements Goose took 9.44 s compared with Chromium's 5.60 s.
 3. **Rendering and timing.** Animated layers on a solid canvas can
    reuse untouched pixels and compressed PNG bands. The [426-frame
    comparison](test/retained.mjs) includes separate changes in opposite
