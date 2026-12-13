@@ -13,7 +13,23 @@ const str = String, embedder = null;
 const need = (n, args) => { if (args.length < n) throw TypeError('Missing argument'); };
 const hide = (o, k, v) => Object.defineProperty(o, k, {value:v, writable:true});
 const tag = (c, name) => hide(c.prototype, Symbol.toStringTag, name);
+// The controller asks for the same absolute URL during request setup,
+// cookie lookup, policy checks and frame commit. Share only parsed records.
+// URL setters can mutate the path, so every URL gets its own copy.
+const parsedURLs = new Map();
 const $ = {
+  parseAbsoluteURL(text) {
+    if (text.length > 2048 || !(text.startsWith('http:') || text.startsWith('https:'))) return parseURL(text);
+    let u = parsedURLs.get(text);
+    if (!u) {
+      u = parseURL(text);
+      if (!u || u.username || u.password) return u;
+      if (parsedURLs.size >= 32) parsedURLs.clear();
+      parsedURLs.set(text, u);
+    }
+    return { scheme:u.scheme, username:u.username, password:u.password, host:u.host, port:u.port,
+      path:typeof u.path === 'string' ? u.path : u.path.slice(), query:u.query, fragment:u.fragment };
+  },
   symbol: Symbol,
   encodeText: (name, text) => bridge(29, 0, name, text),
   utf8: s => unescape(encodeURIComponent(s)),

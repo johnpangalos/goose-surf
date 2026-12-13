@@ -328,13 +328,14 @@ const urlState = self => {
 };
 const usv = v => str(v).toWellFormed();
 const blobId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => ((c === 'y' ? 8 : 0) | (Math.random() * (c === 'y' ? 4 : 16))).toString(16));
+const parseAbsoluteURL = $.parseAbsoluteURL ?? parseURL;
 class URL {
   constructor(url, base = undefined) {
     need(1, arguments, "'URL'");
     url = usv(url);
     let b = null;
-    if (base !== undefined) { b = parseURL(usv(base)); if (!b) throw new TypeError("Failed to construct 'URL': Invalid base URL"); }
-    const r = parseURL(url, b);
+    if (base !== undefined) { b = parseAbsoluteURL(usv(base)); if (!b) throw new TypeError("Failed to construct 'URL': Invalid base URL"); }
+    const r = b ? parseURL(url, b) : parseAbsoluteURL(url);
     if (!r) throw new TypeError("Failed to construct 'URL': Invalid URL");
     hide(this, UD, r);
   }
@@ -346,8 +347,8 @@ class URL {
     need(1, arguments, "'parse' on 'URL'");
     let b = null;
     url = usv(url);
-    if (base !== undefined) { b = parseURL(usv(base)); if (!b) return null; }
-    const r = parseURL(url, b);
+    if (base !== undefined) { b = parseAbsoluteURL(usv(base)); if (!b) return null; }
+    const r = b ? parseURL(url, b) : parseAbsoluteURL(url);
     if (!r) return null;
     const u = Object.create(URL.prototype);
     hide(u, UD, r);
