@@ -18,7 +18,7 @@ the verified boundary.
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 181 have handlers, 10 are acknowledged without the requested behavior and 6 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 183 have handlers, 8 are acknowledged without the requested behavior and 6 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Web platform | On the first attempt 11,100 of 12,862 files passed, including 9,625 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
@@ -1319,8 +1319,8 @@ include both PSS and the VM's text allocation count in bytes.
    [Nested layers](#animated-layers-and-live-charts) can reuse static
    effects and track changing canvases. Independently animated children,
    backdrop filters and masks still take the full rendering path.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 181
-   handlers, 10 acknowledgments and 6 missing commands. Every pinned
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 183
+   handlers, 8 acknowledgments and 6 missing commands. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf

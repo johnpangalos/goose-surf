@@ -20,6 +20,8 @@ export class Page {
   parents = new Map(); // sessionId -> session that asked for it
   autoAttach = new Map(); // page session -> pause new workers
   #waiting = new Set();
+  #focusClients = new Set();
+  #emulatedFocus = false;
   #resume;
   startup = null;
   opener = null; // id of the page that opened this one
@@ -87,6 +89,31 @@ export class Page {
     if (!this.#waiting.delete(sessionId) || this.#waiting.size) return;
     this.#resume();
     this.#resume = this.startup = null;
+  }
+
+  // Every focus-emulating client keeps the document visible. Chromium
+  // applies the most recent focus setting to the whole page, however.
+  get hidden() { return this.background && !this.#focusClients.size; }
+  get tabBlurred() { return this.background && !this.#emulatedFocus; }
+  setBackground(background) {
+    const hidden = this.hidden, blurred = this.tabBlurred;
+    this.background = background;
+    if (hidden !== this.hidden || blurred !== this.tabBlurred) this.#visibility(false);
+  }
+  #emulateFocus(session, enabled) {
+    const hidden = this.hidden, blurred = this.tabBlurred;
+    if (enabled) this.#focusClients.add(session);
+    else this.#focusClients.delete(session);
+    this.#emulatedFocus = !!enabled;
+    if (hidden !== this.hidden || blurred !== this.tabBlurred) this.#visibility(true);
+    return {};
+  }
+  #visibility(emulation) {
+    if (this.#closed) return;
+    // Keep these commands ordered with evaluation, without waiting on
+    // a renderer that may be blocked by a dialog or a pending navigation.
+    for (const frame of this.main.tree()) if (frame.engine && frame.base)
+      frame.hook('visibility', {hidden:this.hidden, blurred:this.tabBlurred, emulation}).catch(()=>{});
   }
 
   get id() { return this.main.id; }
@@ -597,7 +624,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -886,6 +913,8 @@ export class Page {
         return result;
       }
       case 'Runtime.releaseObjectGroup': for (const f of this.main.tree()) if (f.base) f.call(method, p).catch(() => {}); return {};
+      case 'Page.bringToFront': return this.tabs.activate(this);
+      case 'Emulation.setFocusEmulationEnabled': return this.#emulateFocus(sessionId, p.enabled);
       case 'Page.navigate': {
         const frame = p.frameId ? this.#frameById(p.frameId) : this.main;
         const here = frame.url.split('#')[0];
@@ -1177,9 +1206,9 @@ export class Page {
 
 // Methods accepted without effect.
 const STUBS = new Set([
-  'Page.bringToFront', 'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
+  'Page.setWebLifecycleState', 'Page.setFontFamilies', 'Page.setAdBlockingEnabled', 'Page.setDownloadBehavior',
   'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport',
-  'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
+  'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
   'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',
   'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',

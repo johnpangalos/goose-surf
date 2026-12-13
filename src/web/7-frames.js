@@ -43,12 +43,38 @@ K.frameRealm = (place, hooks) => {
 // active element. Focusing a child window does not give its frame :focus.
 let focusOwner = K.focusOwner = { current: K };
 K.focusedFrame = () => {
-  for (let child = focusOwner.current; child && child !== K; child = child.frameParent) {
+  for (let child = focusOwner.current || focusOwner.entering; child && child !== K; child = child.frameParent) {
     if (child.frameParent === K) return K.elementAt(child.framePlace);
   }
   return null;
 };
-K.hasWindowFocus = () => !K.left && (focusOwner.current === K || !!K.focusedFrame());
+K.hasWindowFocus = () => !K.left && !K.tabBlurred && (focusOwner.current === K || focusOwner.leaving === K || !!K.focusedFrame());
+// Losing the tab focus leaves the active control in place. Its events
+// surround those on the window, while visibility changes independently.
+const tabFocus = blurred => {
+  K.tabBlurred = blurred;
+  if (focusOwner.current !== K) return;
+  if (!blurred) fire(G, new FocusEvent('focus'));
+  const active = $.focus();
+  if (active) {
+    fire(active, new FocusEvent(blurred ? 'blur' : 'focus', { composed:true }));
+    if ($.focus() === active)
+      fire(active, new FocusEvent(blurred ? 'focusout' : 'focusin', { bubbles:true, composed:true }));
+  }
+  if (blurred) fire(G, new FocusEvent('blur'));
+};
+K.visibility = state => {
+  const {hidden, blurred, emulation} = state;
+  if (K.left || (K.hidden === hidden && K.tabBlurred === blurred)) return;
+  if (blurred && !emulation && !K.tabBlurred) tabFocus(true);
+  if (hidden !== K.hidden) {
+    K.hidden = hidden;
+    fireSimple(document, 'visibilitychange', true);
+  }
+  if (K.tabBlurred !== blurred) tabFocus(blurred);
+  // Synchronous about:blank children may have no host frame yet.
+  for (const f of frames.values()) f.inner?.visibility(state);
+};
 K.focusFrame = n => {
   const f = frameOf(n);
   fillFrame(f);
@@ -56,8 +82,17 @@ K.focusFrame = n => {
 };
 K.blurWindow = next => {
   const active = $.focus();
-  if (active && frameOf(active)?.inner !== next) K.focus(null);
-  fire(G, new FocusEvent('blur'));
+  if (active && frameOf(active)?.inner !== next) {
+    // The control blurs before its window loses focus.
+    focusOwner.leaving = K;
+    K.focus(null);
+    focusOwner.leaving = null;
+  }
+  if (!K.tabBlurred && !K.left && !focusOwner.current) {
+    focusOwner.entering = next;
+    fire(G, new FocusEvent('blur'));
+    focusOwner.entering = null;
+  }
 };
 K.focusWindow = () => {
   if (K.left || focusOwner.current === K) return;
@@ -68,7 +103,7 @@ K.focusWindow = () => {
   if (K.left || focusOwner.current) return;
   focusOwner.current = K;
   $.post('focus', '{}');
-  fire(G, new FocusEvent('focus'));
+  if (!K.tabBlurred) fire(G, new FocusEvent('focus'));
 };
 K.frameRemote = key => {
   const f = frames.get(key);
@@ -277,6 +312,7 @@ K.settled = () => {
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
   stopLoading: K.stopLoading,
+  visibility: K.visibility,
   pageState() {
     const v = vp();
     return {seq:$.version(), scrollX:v[2], scrollY:v[3], href:G.location.href, title:document.title};

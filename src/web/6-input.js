@@ -141,8 +141,10 @@ K.focus = (n, o) => {
     if (composing?.n === old) endComposition();
     commitChange(old);
     $.focus(null);
-    fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
-    fire(old, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: n }));
+    if (!K.tabBlurred) {
+      fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
+      fire(old, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: n }));
+    }
     if ($.focus() !== null && $.focus() !== n) return;
   }
   if (!n) return;
@@ -153,6 +155,7 @@ K.focus = (n, o) => {
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) hide(n, FOCUSV, n.value);
   if (!(o && o.preventScroll)) K.reveal(n, { ifNeeded: true });
+  if (K.tabBlurred) return;
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };

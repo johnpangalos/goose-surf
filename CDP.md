@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 181 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 10 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 183 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 8 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 6 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -34,10 +34,10 @@ sessions.
 | Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRbiResources, getRendererInfo, getSceneHostManifest, getSceneResources, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, readSceneHost, recordScene, resetMemprof, sceneFrameAck, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState, startSceneStream, stopSceneStream | — | — |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
-| Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
+| Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
 | Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setCustomObjectFormatterEnabled | setAsyncCallStackDepth | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
-| Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
+| Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
 
 ## Debugger startup
@@ -52,9 +52,18 @@ before the requested document loads.
 The [startup check](test/target-start.mjs) exercises two browser sessions
 and workers with and without a pause. Run `node test/target-start.mjs`
 for the native host, add `--node` for the Node adapter or use
-`CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium` for
-a reference run. Message ordering during the initial blank load and
+`CHROMIUM=/path/to/chrome-headless-shell node test/target-start.mjs --chromium`
+for the startup comparison. Full headless Chrome sometimes resumes after
+the first client in this test. Message ordering during initial load and
 target filters remain partial.
+
+`Page.bringToFront` and `Target.activateTarget` change the active tab in
+a window. Background tabs retain their active element. The host updates
+visibility and focus in the document and its child frames, including
+when an emulating client disconnects. Window identifiers distinguish
+separate headless windows. The bounds still describe a fixed viewport.
+Run `CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium --tabs`
+with full Chrome for the tab comparison. The shell lacks a tab strip.
 
 ## Accessibility snapshots
 

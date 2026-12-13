@@ -58,6 +58,20 @@ try {
       await delay(5);
     }
   }
+  // The headless shell has no tab strip. Use the full Chromium binary
+  // with --chromium --tabs for the window tests. The startup comparison
+  // uses the pinned headless shell, which waits for both debugger clients.
+  const tabsOnly = process.argv.includes('--tabs');
+  if (!tabsOnly) await checkStartup(send, events, until);
+  if (!reference || tabsOnly) await checkTabs(send, until);
+} finally {
+  ws?.close();
+  host.kill();
+  await exited;
+  if (profile) await rm(profile,{recursive:true,force:true,maxRetries:3});
+}
+
+async function checkStartup(send, events, until) {
   const auto = (id,wait=true,autoAttach=true) => send('Target.setAutoAttach',{
     autoAttach,waitForDebuggerOnStart:wait,flatten:true
   },id);
@@ -103,9 +117,77 @@ try {
   }
   await send('Target.closeTarget',{targetId});
   console.log('Two page sessions and both worker startup modes passed');
-} finally {
-  ws?.close();
-  host.kill();
-  await exited;
-  if (profile) await rm(profile,{recursive:true,force:true,maxRetries:3});
+  await auto(undefined, false, false);
+}
+
+async function checkTabs(send, until) {
+  async function create(options={}) {
+    const {targetId} = await send('Target.createTarget',{url:'about:blank',...options});
+    const {sessionId} = await send('Target.attachToTarget',{targetId,flatten:true});
+    const call = (name,p) => send(name,p,sessionId);
+    const evaluate = async expression => {
+      const result = await call('Runtime.evaluate',{expression,returnByValue:true});
+      assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
+      return result.result.value;
+    };
+    const {windowId} = await send('Browser.getWindowForTarget',{targetId});
+    return {targetId,call,evaluate,windowId};
+  }
+  const state = '[document.visibilityState,document.hasFocus(),document.activeElement?.tagName]';
+  const listen = `window.events=[];
+    for (const type of ['focus','blur','focusin','focusout','visibilitychange'])
+      addEventListener(type,e=>events.push([type,e.target.tagName||e.target.nodeName||'window',
+        document.visibilityState,document.hasFocus()]),true);`;
+  const a = await create();
+  await a.evaluate(`document.body.innerHTML='<input><button>ok</button>';
+    document.querySelector('input').focus();${listen}`);
+  const b = await create();
+  assert.equal(a.windowId,b.windowId);
+  assert.deepEqual(await a.evaluate(state),['hidden',false,'INPUT']);
+  assert.deepEqual(await a.evaluate('events.splice(0)'),[
+    ['blur','INPUT','visible',false],['focusout','INPUT','visible',false],
+    ['blur','window','visible',false],['visibilitychange','#document','hidden',false]
+  ]);
+  assert.deepEqual(await a.evaluate("document.querySelector('button').focus();events.splice(0)"),[]);
+  await a.call('Page.bringToFront');
+  await until(() => a.evaluate('!document.hidden && document.hasFocus()'));
+  const foreground = await a.evaluate('events.splice(0)');
+  // Full Chromium updates visibility either side of the focus sequence,
+  // depending on whether the first compositor frame is already available.
+  const visible = foreground[0]?.[0] === 'visibilitychange';
+  const when = visible ? 'visible' : 'hidden';
+  const focusEvents = [
+    ['focus','window',when,true],['focus','BUTTON',when,true],['focusin','BUTTON',when,true]
+  ];
+  const change = ['visibilitychange','#document','visible',!visible];
+  assert.deepEqual(foreground,visible ? [change,...focusEvents] : [...focusEvents,change]);
+  await a.evaluate(`document.body.innerHTML='<iframe></iframe>';
+    window.child=document.querySelector('iframe').contentWindow;
+    child.document.body.innerHTML='<input>';child.document.querySelector('input').focus()`);
+  const frameState = '['+state+',child.eval('+JSON.stringify(state)+')]';
+  await send('Target.activateTarget',{targetId:b.targetId});
+  assert.deepEqual(await a.evaluate(frameState),[['hidden',false,'IFRAME'],['hidden',false,'INPUT']]);
+  const focus = 'Emulation.setFocusEmulationEnabled';
+  const {sessionId} = await send('Target.attachToTarget',{targetId:a.targetId,flatten:true});
+  await send(focus,{enabled:true},sessionId);
+  await a.call(focus,{enabled:true});
+  assert.deepEqual(await a.evaluate(frameState),[['visible',true,'IFRAME'],['visible',true,'INPUT']]);
+  await send('Target.detachFromTarget',{sessionId});
+  assert.deepEqual(await a.evaluate(state),['visible',false,'IFRAME']);
+  await a.call(focus,{enabled:false});
+  assert.deepEqual(await a.evaluate(state),['hidden',false,'IFRAME']);
+  const c = await create({background:true});
+  assert.deepEqual(await c.evaluate(state),['hidden',false,'BODY']);
+  await send('Target.closeTarget',{targetId:b.targetId});
+  await until(() => c.evaluate('!document.hidden'));
+  assert.deepEqual(await a.evaluate(state),['hidden',false,'IFRAME']);
+  await send('Target.closeTarget',{targetId:c.targetId});
+  await until(() => a.evaluate('!document.hidden && document.hasFocus()'));
+  assert.deepEqual(await a.evaluate(frameState),[['visible',true,'IFRAME'],['visible',true,'INPUT']]);
+  const d = await create({newWindow:true});
+  assert.notEqual(a.windowId,d.windowId);
+  assert.deepEqual(await a.evaluate(state),['visible',true,'IFRAME']);
+  assert.deepEqual(await d.evaluate(state),['visible',true,'BODY']);
+  for (const tab of [d,a]) await send('Target.closeTarget',{targetId:tab.targetId});
+  console.log('Foreground, background, child frame and per-client focus checks passed');
 }

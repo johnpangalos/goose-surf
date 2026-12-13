@@ -341,7 +341,8 @@ class Document extends Node {
   getElementsByName(n) { n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
   get currentScript() { return docInfo(this) ? null : K.currentScript || null; }
   get defaultView() { return docInfo(this) ? null : G; }
-  get hidden() { return false; } get visibilityState() { return 'visible'; }
+  get hidden() { return !!docInfo(this) || !!K.hidden; }
+  get visibilityState() { return this.hidden ? 'hidden' : 'visible'; }
   get fullscreenEnabled() { return false; }
   get activeElement() { if (docInfo(this)) return this.body || this.documentElement; let a = $.focus() || K.focusedFrame(); while (a && $.kind($.root(a)) === 11) a = $.hostOf($.root(a)); return a || this.body || this.documentElement; }
   get scrollingElement() { if (docInfo(this)) return null; return !$.quirks() ? this.documentElement : this.body; }

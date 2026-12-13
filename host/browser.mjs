@@ -33,7 +33,36 @@ class Ports {
   }
 }
 
+// A window keeps its tab order when the selection changes. Closing the
+// selected tab chooses its right-hand neighbor, or the last remaining tab.
+class Tabs {
+  pages = [];
+  active = null;
+  constructor(id) { this.id = id; }
+  add(page) {
+    this.pages.push(page);
+    if (!page.background) this.activate(page);
+  }
+  activate(page) {
+    if (page !== this.active) {
+      this.active?.setBackground(true);
+      this.active = page;
+      page.setBackground(false);
+    }
+    return {};
+  }
+  remove(page) {
+    const index = this.pages.indexOf(page);
+    this.pages.splice(index, 1);
+    if (this.active === page) {
+      this.active = null;
+      if (this.pages.length) this.activate(this.pages[Math.min(index, this.pages.length-1)]);
+    }
+  }
+}
+
 class Context {
+  windows = [];
   ports = new Ports();
   cookies = new CookieJar();
   localStorage = new Map(); // origin -> items
@@ -47,6 +76,7 @@ export class Browser {
   renderer = {enabled:true, active:false, framesRendered:0, partialFramesRendered:0,
     relaunchCount:0, rendererWasmBytes:null, rendererWasmDeltaBytes:null, initialRes:null, partialRaster:true};
   #pages = new Map();
+  #nextWindow = 1;
   #connectionId = newId();
   #contexts = new Map();
   #default = new Context(newId());
@@ -109,7 +139,12 @@ export class Browser {
     this.send({ method: 'Target.detachedFromTarget', params: { sessionId, targetId: target.id }, ...(parent ? { sessionId: parent } : {}) });
   }
   #create(context, url, opening = {}) {
-    const page = new Page(this, context, opening);
+    const windows = context.windows;
+    const tabs = opening.tabs || windows[windows.length-1] || new Tabs(this.#nextWindow++);
+    if (!tabs.pages.length) windows.push(tabs);
+    const background = !!opening.background && tabs.pages.length > 0;
+    const page = new Page(this, context, { ...opening, tabs, background });
+    tabs.add(page);
     this.#pages.set(page.id, page);
     this.emit('Target.targetCreated', { targetInfo: page.info });
     for (const [parent,wait] of this.#autoAttach) this.attach(page,wait,parent,true);
@@ -118,7 +153,7 @@ export class Browser {
   }
   page(id) { return this.#pages.get(id); }
   openPopup(page, { url, noopener, place }, sandboxFlags = null) {
-    const opening = {opener:page.id, openerReachable:!noopener, sandboxFlags};
+    const opening = {tabs:page.tabs, opener:page.id, openerReachable:!noopener, sandboxFlags};
     if (!noopener) {
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
       if (place && !sandboxFlags && page.main.origin !== 'null' && page.main.engine instanceof Engine)
@@ -129,6 +164,11 @@ export class Browser {
   closePage(page) {
     if (!this.#pages.delete(page.id)) return false;
     page.close();
+    page.tabs.remove(page);
+    if (!page.tabs.pages.length) {
+      const windows = page.context.windows;
+      windows.splice(windows.indexOf(page.tabs), 1);
+    }
     for (const id of [...page.sessions.keys()]) this.detach(id);
     for (const q of this.#pages.values()) q.pageClosed(page);
     this.emit('Target.targetDestroyed', { targetId: page.id });
@@ -443,7 +483,14 @@ export class Browser {
       }
       case 'Browser.getVersion': return { protocolVersion: '1.3', product: 'Chrome/148.0.0.0', revision: '@kitesurf-goose', userAgent: USER_AGENT, jsVersion: '0' };
       case 'Browser.close': setImmediate(() => this.onclose?.()); return {};
-      case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 720, windowState: 'normal' } };
+      case 'Browser.getWindowForTarget': case 'Browser.getWindowBounds': {
+        const window = method === 'Browser.getWindowForTarget'
+          ? (p.targetId ? this.#page(p.targetId) : page)?.tabs
+          : [...this.#contexts.values()].flatMap(c=>c.windows).find(w=>w.id===p.windowId);
+        if (!window) throw new Error('Browser window not found');
+        const bounds = {left:0, top:0, width:1280, height:720, windowState:'normal'};
+        return method === 'Browser.getWindowBounds' ? {bounds} : {windowId:window.id, bounds};
+      }
       case 'Browser.setWindowBounds': case 'Browser.setContentsSize': case 'Browser.grantPermissions': case 'Browser.resetPermissions': case 'Browser.setPermission': return {};
       case 'Browser.setDownloadBehavior': this.#context(p.browserContextId).downloads = p; return {};
       case 'Browser.cancelDownload': return {};
@@ -485,12 +532,18 @@ export class Browser {
         this.#contexts.delete(c.id);
         return {};
       }
-      case 'Target.createTarget': return { targetId: this.#create(this.#context(p.browserContextId), p.url).id };
+      case 'Target.createTarget': return { targetId: this.#create(this.#context(p.browserContextId), p.url, {
+        background:p.background, tabs:p.newWindow ? new Tabs(this.#nextWindow++) : undefined
+      }).id };
       case 'Target.closeTarget': return { success: this.closePage(this.#page(p.targetId)) };
       case 'Target.attachToTarget': return { sessionId: this.attach(this.#page(p.targetId), false, sessionId) };
       case 'Target.attachToBrowserTarget': { const s = newId(); this.#sessions.set(s, null); return { sessionId: s }; }
       case 'Target.detachFromTarget': this.detach(p.sessionId ?? sessionId); return {};
-      case 'Target.activateTarget': case 'Target.setRemoteLocations': return {};
+      case 'Target.activateTarget': {
+        const tab = this.#page(p.targetId);
+        return tab.tabs.activate(tab);
+      }
+      case 'Target.setRemoteLocations': return {};
       case 'Storage.getCookies': return { cookies: this.#context(p.browserContextId ?? page?.context.id).cookies.list() };
       case 'Storage.setCookies': return this.setCookies(this.#context(p.browserContextId ?? page?.context.id), p.cookies);
       case 'Storage.clearCookies': { const c = this.#context(p.browserContextId ?? page?.context.id); c.cookies.clear(); this.cookiesChanged(c); return {}; }
