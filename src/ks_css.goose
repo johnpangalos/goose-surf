@@ -257,6 +257,9 @@ fn css_init(es: Es&) {
     ua_css(ub);
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
+    es.ua_selectors = es.sel.len;
+    es.ua_layers = es.layers.len;
+    es.ua_conts = es.conts.len;
     es.css_motion = false;
 }
 fn css_word_end(t: const u8[:], i: i64) -> i64 {
@@ -1841,6 +1844,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     }
     let layer_start = es.layers.len;
     let st = es.strs[text];
+    if es.ua_sheet >= 0 { es.sheet_units += st.len; }
     let first = es.rules.len;
     let uses = es.layer_uses.len;
     let named = es.named_rules.len;
@@ -2755,6 +2759,30 @@ fn style_parent(es: const Es&, n: i64) -> i64 {
     return -1;
 }
 
+// On a full cascade the old rule and selector indices have no readers.
+// Keep the browser sheet, then rebuild author rules from the actual
+// document, including its shadow roots and adopted sheets. Other realms
+// take this same full path the next time their document is shown.
+fn discard_author_sheets(es: Es&) {
+    let ua = es.sheets[es.ua_sheet];
+    es.sheets.resize(es.ua_sheet + 1);
+    es.sheet_by_str.clear();
+    es.sheet_units = 0;
+    es.rules.resize(ua.first + ua.n);
+    es.layer_uses.resize(ua.uses + ua.nuses);
+    es.named_rules.resize(ua.named + ua.nnamed);
+    es.css_regs.resize(ua.regs + ua.nregs);
+    es.css_fonts.resize(ua.fonts + ua.nfonts);
+    es.layers.resize(es.ua_layers);
+    es.conts.resize(es.ua_conts);
+    es.sel.resize(es.ua_selectors);
+    es.sel_cache.clear();
+    es.sel_req.clear();
+    // Declarations share storage with inline styles. The next collection
+    // will keep spans still used by either kind of owner.
+    es.inline_next = 0;
+}
+
 // Bring computed styles up to date with the DOM.
 fn style_update(es: Es&) {
     if es.style_ver == es.dom_ver { return; }
@@ -2846,9 +2874,18 @@ fn style_update(es: Es&) {
     }
     es.reg_use.clear();
     if es.ua_sheet < 0 { css_init(es); }
+    let recycle = !es.cq_again && (es.sheets.len > es.sheet_limit ||
+        es.sheet_units > es.sheet_unit_limit || es.sel.len > es.selector_limit);
+    if recycle { discard_author_sheets(es); }
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
+    if recycle {
+        // Leave headroom for large documents with many live sheets.
+        es.sheet_limit = es.sheets.len + max(256, es.sheets.len);
+        es.selector_limit = es.sel.len + max(65536, es.sel.len);
+        es.sheet_unit_limit = es.sheet_units + max(524288, es.sheet_units);
+    }
     if es.layers.len > 0 { css_layer_order(es, -1, 0); }
     for w, i in es.web_fonts {
         if !w.live || w.owner < 0 || w.realm != es.shown { continue; }

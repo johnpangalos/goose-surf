@@ -186,6 +186,57 @@ T.motionTransforms = async ({ page }) => {
   assert.deepEqual(result, [[1,0,0,1,5,30], [.7071,.7071,-.7071,.7071,0,0],
     [0,-1,1,0,0,0], [1,0,0,1.5,0,0], [1.5,0,0,1.5,49,0], [0,1,-1,0,25,0]]);
 };
+T.styleSheetLifetime = async ({page,context}) => {
+  await page.setContent(`<!doctype html><style>
+    @layer defaults, theme;
+    @layer theme { .tile { margin-left:7px } }
+    @layer defaults { .tile { margin-left:2px } }
+    .tile > span { display:block }
+  </style><style id="rules"></style>
+  <div class="tile" style="padding-left:3px"><span></span></div>
+  <aside></aside><iframe></iframe>`);
+  await page.evaluate(() => {
+    const root = document.querySelector('aside').attachShadow({mode:'open'});
+    root.innerHTML = '<style>p{margin-left:11px}</style><p>child</p>';
+    const other = document.querySelector('iframe').contentDocument;
+    other.body.innerHTML = '<style>b{font-size:21px}</style><b>frame</b>';
+  });
+  const session = real ? null : await context.newCDPSession(page);
+  const targetId = session && (await session.send('Target.getTargetInfo')).targetInfo.targetId;
+  const samples = [];
+  try {
+    for(let i=0;i<5;i++){
+      const values = await page.evaluate(start => {
+        const rules=document.getElementById('rules');
+        const el=document.querySelector('.tile'), span=el.firstChild;
+        // Each replacement changes the rule and its source text. A stale
+        // rule can keep the entire stylesheet alive after the node is gone.
+        const padding = start < 300 ? '' : '/*' + 'x'.repeat(4096) + '*/';
+        for(let i=start;i<start+150;i++){
+          rules.textContent = padding + '.tile > span { width:' + i + 'px }';
+          if(getComputedStyle(span).width !== i+'px') throw Error('Wrong width at '+i);
+        }
+        const child=document.querySelector('aside').shadowRoot.querySelector('p');
+        const frame=document.querySelector('iframe').contentWindow;
+        return [getComputedStyle(el).marginLeft,getComputedStyle(el).paddingLeft,
+          getComputedStyle(child).marginLeft,frame.getComputedStyle(frame.document.querySelector('b')).fontSize,
+          getComputedStyle(span).width,span.matches('.tile > span')];
+      },i*150);
+      assert.deepEqual(values,['7px','3px','11px','21px',(i*150+149)+'px',true]);
+      if(session){
+        await session.send('Kitesurf.boaForceCollect',{targetId});
+        const stats=await session.send('Kitesurf.getMemoryStats',{targetId});
+        samples.push([stats.declarations, stats.textBytes]);
+      }
+    }
+    if(session) {
+      // Retaining the discarded sheets would add 600 declarations and
+      // over 3 MiB of UTF-16 data between the first and last samples.
+      const [rules,bytes] = samples[0];
+      assert(samples.every(([n,b]) => n-rules < 300 && b-bytes < 2*1024*1024), JSON.stringify(samples));
+    }
+  } finally { await session?.detach(); }
+};
 T.styleChanges = async ({ page }) => {
   await page.setContent(`<!doctype html><style>
     main { width:240px }

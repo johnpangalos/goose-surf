@@ -304,21 +304,22 @@ fn h_text(es: Es&, lo: i64, hi: i64) {
     if lo >= hi { return; }
     let p, b = h_place(es, h_top(es));
     if es.nodes[p].kind == NK_DOCUMENT { return; }
-    // Script source is kept by its text node and any JS readers. The
-    // compiler stores its own byte stream. Other text can back CSS caches.
-    let script = node_code(es, p) == HT_SCRIPT;
+    // The GC traces text nodes, JS readers and parsed stylesheet keys.
+    // The script compiler stores its own byte stream.
+    let code = node_code(es, p);
+    let managed = code == HT_SCRIPT || code == HT_STYLE;
     let start = es.units.len;
     var prev: i64 = es.nodes[p].last;
     if b >= 0 { prev = es.nodes[b].prev; }
     if prev >= 0 && es.nodes[prev].kind == NK_TEXT {
         units_add(es, es.nodes[prev].data);
         for i in lo..hi { es.units.push(es.hp_vb[i]); }
-        let joined = if script { js_tail(es, start) } else { str_from_tail(es, start) };
+        let joined = if managed { js_tail(es, start) } else { str_from_tail(es, start) };
         change_text(es, prev, joined);
         return;
     }
     for i in lo..hi { es.units.push(es.hp_vb[i]); }
-    let t = text_new(es, if script { js_tail(es, start) } else { str_from_tail(es, start) });
+    let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
     node_insert(es, p, t, b);
 }
 fn h_new(es: Es&, name: i64, ns: i64) -> i64 {

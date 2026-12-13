@@ -714,7 +714,6 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
         es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].parent >= 0 ||
         es.nodes[parent].first >= 0 { return false; }
     if es.strs[text.r].len > 0 {
-        text_escape(es, text);
         let child = text_new(es, text.r);
         node_append(es, parent, child);
     }
@@ -831,6 +830,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
         1441, 1473 => { return; }, // source copied into the compiler, URL traced by srcs
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443 => { return; }, // synchronous post, traced hooks

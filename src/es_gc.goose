@@ -104,6 +104,8 @@ fn gc_text(es: Es&) {
     if !es.gc_host && es.gc_candidates.len > 0 {
         // CSS values can survive an attribute write in the declaration
         // cache, another document, pseudo styles or an animation snapshot.
+        // Layout can still hold the previous text after a DOM edit.
+        for i in es.boxes.len { gc_keep_text(es, es.boxes[i].txt); }
         for c in es.cssi { gc_keep_text(es, c.url); }
         for d in es.decls { gc_keep_text(es, d.v.s); }
         for v in es.cvals { gc_keep_text(es, v.s); }
@@ -969,7 +971,11 @@ fn gc_scripts(es: Es&) {
 // Do not recycle IDs referenced by the previous layout or animation state.
 // Free slots have kind zero and use next as a free list link.
 fn gc_dom(es: Es&) {
+    // Class spans are a lookup cache. The attribute holds the source.
+    let classes = es.cls_pool.len > max(2048, es.nodes.len * 4);
+    if classes { es.cls_pool.clear(); }
     for i in es.nodes.len {
+        if classes { es.nodes[i].csrc = -1; }
         if es.gc_nodes[i] { continue; }
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
@@ -1043,7 +1049,7 @@ fn gc_frames_due(es: const Es&) -> bool {
 }
 fn gc_idle(es: Es&) {
     let used = gc_slots(es);
-    let within = !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+    let within = es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }

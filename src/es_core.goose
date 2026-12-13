@@ -867,6 +867,9 @@ root struct Es {
     cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
     ua_sheet: i64 = -1,
+    ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0,
+    sheet_limit: i64 = 256, selector_limit: i64 = 65536,
+    sheet_units: i64 = 0, sheet_unit_limit: i64 = 524288,
     act: ActRule[>..] = [],
     mlist: i64[>..] = [],       // matched rules of the element being styled
     mkeys: i64[>..] = [],
