@@ -471,6 +471,45 @@ fn css_math_at(es: const Es&, name: i64) -> i64 {
     return -1;
 }
 
+// The innermost basis determines intrinsic sizing and percentage
+// dependencies. A percentage in the calculation alone never makes the
+// basis indefinite. Nonnegative bases are ordinary keyword atoms.
+const SIZE_LENGTH: i64 = -1;
+const SIZE_PERCENT: i64 = -2;
+const SIZE_ANY: i64 = -3;
+const SIZE_CONTENT: i64 = -4;
+const SIZE_INVALID: i64 = -5;
+recursive fn css_size_basis(es: Es&, t: VTok, depth: i64) -> i64 {
+    if depth > 64 { return SIZE_INVALID; }
+    let m = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var sep = m;
+    while sep < end && !(es.vt[sep].t == VT_CHAR && es.vt[sep].s == ',') { sep += 1; }
+    var k = SIZE_INVALID;
+    if sep > m && sep + 1 < end {
+        let first = es.vt[m];
+        if sep == m + 1 && first.t == VT_IDENT {
+            if first.s == W_AUTO || first.s == W_STRETCH || first.s == W_MIN_CONTENT || first.s == W_MAX_CONTENT || first.s == W_FIT_CONTENT { k = first.s; }
+            else if str_eq_ascii(es, first.s, "any") { k = SIZE_ANY; }
+            else if str_eq_ascii(es, first.s, "content") { k = SIZE_CONTENT; }
+        } else if sep == m + 1 && first.t == VT_FUNC && str_eq_ascii(es, first.s, "calc-size") {
+            k = css_size_basis(es, first, depth + 1);
+        } else if sep > m + 1 || first.t == VT_DIM || first.t == VT_FUNC && css_is_math(es, first.s) {
+            k = SIZE_LENGTH;
+            for i in t.lo..es.vt[sep].lo { if es.units[i] as i64 == '%' { k = SIZE_PERCENT; break; } }
+        }
+        for i in sep + 1..end {
+            let x = es.vt[i];
+            if x.t == VT_CHAR && x.s == ',' || x.t == VT_FUNC && !css_is_math(es, x.s) ||
+               x.t == VT_IDENT && (!str_eq_ascii(es, x.s, "size") || k == SIZE_ANY && first.t == VT_IDENT) ||
+               x.t == VT_NUM && end == sep + 2 { k = SIZE_INVALID; break; }
+        }
+    }
+    es.vt.resize(m);
+    return k;
+}
+
 // One token as a value of the given property type. CV_NONE when it does not fit.
 fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
     if ty == 'c' {
@@ -491,7 +530,13 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         es.units.push(')');
         return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
     }
-    if t.t == VT_FUNC && css_is_math(es, t.s) && ty != 'k' {
+    let sizing = t.t == VT_FUNC && ty == 'l' && str_eq_ascii(es, t.s, "calc-size");
+    if t.t == VT_FUNC && (sizing || css_is_math(es, t.s)) && ty != 'k' {
+        var basis: i64 = 0;
+        if sizing {
+            basis = css_size_basis(es, t, 0);
+            if basis == SIZE_INVALID { return CVal {}; }
+        }
         // keep the whole function text
         let nm = es.strs[t.s];
         let u0 = es.units.len;
@@ -499,6 +544,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         es.units.push('(');
         for i in t.lo..t.hi { es.units.push(es.units[i]); }
         es.units.push(')');
+        if sizing { return CVal { k: CV_SIZE, b: basis as f64, s: str_from_tail(es, u0) as i32 }; }
         return CVal { k: CV_CALC, s: str_from_tail(es, u0) as i32 };
     }
     if ty == 'k' {
@@ -537,6 +583,11 @@ fn css_least(p: i64) -> f64 {
 fn css_whole(p: i64) -> bool { return p == X_ORDER || p == X_Z_INDEX || p == X_COLUMN_COUNT; }
 // May a property be this, if it's a keyword?
 fn css_takes(es: const Es&, prop: i64, v: CVal) -> bool {
+    if v.k == CV_SIZE {
+        if prop == X_FLEX_BASIS { return true; }
+        if prop < X_WIDTH || prop > X_MAX_HEIGHT || v.b == SIZE_CONTENT as f64 { return false; }
+        return v.b != W_AUTO as f64 || prop != X_MAX_WIDTH && prop != X_MAX_HEIGHT;
+    }
     if v.k != CV_KW || prop < 0 || !es.css_worded[prop] { return v.k != CV_NONE; }
     let s = v.s;
     return s == W_INHERIT || s == W_INITIAL || s == W_UNSET || css_reverts(s) || dict_or(es.css_words, (prop << 32) | s, 0) == 1;
@@ -2552,6 +2603,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     }
     if t.t == VT_IDENT {
         if chan_has(es, t.s) { return chan_at(es, t.s); }
+        if str_eq_ascii(es, t.s, "size") { return es.cx_size; }
         if str_eq_ascii(es, t.s, "e") { return 2.718281828459045; }
         if str_eq_ascii(es, t.s, "pi") { return 3.141592653589793; }
         if str_eq_ascii(es, t.s, "infinity") { return 1.0 / (t.a * 0.0); }
@@ -2713,11 +2765,47 @@ recursive fn css_calc_unit(es: Es&, i: i64, end: i64, fs: f64, base: f64) -> f64
     return css_calc_tok(es, t, fs, base), i + 1;
 }
 
+// Evaluate from the innermost basis outwards. Only the calculation for
+// this level can see its result as 'size'. Postpone rounding and clamping
+// until the entire expression has been evaluated.
+recursive fn css_size_eval(es: Es&, t: VTok, size: f64, fs: f64, base: f64) -> f64 {
+    let m = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var sep = m;
+    while sep < end && !(es.vt[sep].t == VT_CHAR && es.vt[sep].s == ',') { sep += 1; }
+    if sep <= m || sep + 1 >= end { es.vt.resize(m); return 0.0; }
+    let first = es.vt[m];
+    var value = size;
+    if sep == m + 1 && first.t == VT_FUNC && str_eq_ascii(es, first.s, "calc-size") {
+        value = css_size_eval(es, first, size, fs, base);
+    } else if first.t != VT_IDENT || sep > m + 1 {
+        let basis, _i = css_calc_sum(es, m, sep, fs, base);
+        value = basis;
+    }
+    let was = es.cx_size;
+    es.cx_size = value;
+    let result, _j = css_calc_sum(es, sep + 1, end, fs, base);
+    es.cx_size = was;
+    es.vt.resize(m);
+    return result;
+}
+fn css_size_used(es: Es&, st: i64, v: CVal, size: f64, base: f64) -> f64 {
+    es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+    let fs = fs_for(es, st);
+    let s = es.strs[v.s];
+    let m = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    let result = css_size_eval(es, es.vt[m], size, fs, max(base, 0.0));
+    es.vt.resize(m);
+    return floor(max(0.0, css_finite(result)) * 64.0) / 64.0;
+}
+
 // ------------------------------------------------------------ computed style
 fn sv(es: const Es&, st: i64, p: i64) -> CVal { return es.cvals[es.styles[st].values + p]; }
 fn s_kw(es: const Es&, st: i64, p: i64) -> i64 { let v = es.cvals[es.styles[st].values + p]; if v.k == CV_KW { return v.s; } return -1; }
 fn s_px(es: const Es&, st: i64, p: i64) -> f64 { return es.cvals[es.styles[st].values + p].a; }
-fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return v.k != CV_LEN && v.k != CV_CALC; }
+fn s_auto(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return v.k != CV_LEN && v.k != CV_CALC && v.k != CV_SIZE; }
 // Length with percentages of `base`; keywords are 0.
 fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     let v = es.cvals[es.styles[st].values + p];
@@ -2733,7 +2821,7 @@ fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     }
     return r;
 }
-fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0); }
+fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0) || (v.k == CV_SIZE && v.b == SIZE_PERCENT as f64); }
 // The font size of a style whose lengths are about to be told.
 fn fs_for(es: Es&, st: i64) -> f64 { es.cx_zoom = st_zoom(es, st); return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
 fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
@@ -4076,8 +4164,12 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
     }
     var slot = dict_or(es.css_slot, n, -1);
-    if on {
-        es.css_easing.push(n);
+    let over = dict_or(es.css_over, n, -1);
+    // A transition with a zero *new* duration can still be running.
+    // Report changes to its destination until the last overlay is gone.
+    // Otherwise an interrupted sample becomes the next before-change style.
+    if on || over >= 0 && slot >= 0 && es.css_held[slot] {
+        if on { es.css_easing.push(n); }
         if slot < 0 {
             slot = es.css_held.len;
             es.css_held.push(false);
@@ -4099,7 +4191,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
             for p in NX {
                 let a = es.css_base[slot * NX + p];
                 let b = es.cvals[es.styles[st].values + p];
-                if a.k == b.k && a.a == b.a && a.b == b.b && (a.s == b.s || a.k == CV_STR && str_eq(es, a.s, b.s)) { continue; }
+                if a.k == b.k && a.a == b.a && a.b == b.b && (a.s == b.s || (a.k == CV_STR || a.k == CV_SIZE) && str_eq(es, a.s, b.s)) { continue; }
                 // the old value's text, read through this style
                 es.cvals[es.styles[st].values + p] = a;
                 let was = css_value_text(es, st, p);
@@ -4114,7 +4206,6 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         if es.css_held[slot] { es.css_moves.push(CssMove { node: n, prop: X_TRANSITION_PROPERTY, was: A_EMPTY, now: A_EMPTY }); }
         es.css_held[slot] = false;
     }
-    let over = dict_or(es.css_over, n, -1);
     if over >= 0 {
         let m = es.decls.len;
         let t = es.strs[over];
@@ -5434,6 +5525,6 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
         else if v.a == 0.0 { units_num(es, v.b); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); if v.a < 0.0 { units_ascii(es, "% - "); units_num(es, 0.0 - v.a); } else { units_ascii(es, "% + "); units_num(es, v.a); } units_ascii(es, "px)"); }
     }
-    else if v.k == CV_CALC { return v.s; }
+    else if v.k == CV_CALC || v.k == CV_SIZE { return v.s; }
     return str_from_tail(es, u0);
 }

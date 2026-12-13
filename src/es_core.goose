@@ -407,6 +407,7 @@ const CV_COLOR: u8 = 5;   // s = 0xRRGGBBAA (stored as i32 bits, read via cv_rgb
 const CV_STR: u8 = 6;     // s = text
 const CV_CALC: u8 = 7;    // s = text of a math function; a = font size it resolves against
 const CV_VAR: u8 = 8;     // s = text holding var()
+const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal }
@@ -1014,6 +1015,7 @@ root struct Es {
     // whose fonts, line height and siblings units and functions speak of
     cx_st: i64 = -1, cx_lh: i64 = -1, cx_node: i64 = -1,
     fs_base: f64 = 16.0, cx_zoom: f64 = 1.0, // cx_zoom: how much bigger than they say lengths are to be
+    cx_size: f64 = 0.0, // size in the current calc-size() calculation
     // fonts
     faces: Face[>..] = [],
     fdata: u8[>..] = [],

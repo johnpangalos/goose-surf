@@ -129,6 +129,20 @@ WORKERS=2 TIMEOUT=68000 TESTS=out/retry-list.json RESULTS=out/retry.json node te
 
 ## Animation checks
 
+The [intrinsic sizing check](test-engine-intrinsic-size.mjs) compares
+eight samples with Chromium, including a paused animation whose parent
+resizes and whose contents change. Geometry, computed values and RGB
+pixels matched. The browser resolves `calc-size()` against the current
+contents and containing block when it samples a frame.
+
+A focused rerun raised the pinned `css/css-values/calc-size/` result
+from 3 to 30 of 32 files. Failed assertions fell from 2,197 to two.
+Including 23 extra files in that directory gave 53 passes out of 55.
+Chromium 159 reproduced both remaining string differences. It omits
+an extra pair of parentheses around `0.5 * size` and retains a `0%`
+term in one interpolated width. These focused results are separate from
+the [full suite](#acceptance-record).
+
 Set `WPT_SRC` to a checkout of web-platform-tests at
 `ed5a113c628a2fe255aad1861b2b6e6c230b1817`. With the pinned Kitesurf
 checkout and [runner dependencies](test/wpt-suite.mjs), run the six

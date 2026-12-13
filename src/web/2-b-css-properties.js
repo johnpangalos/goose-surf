@@ -883,7 +883,31 @@ font-stretch font-width
 // or '' when the longhands can't be said at once}.
 const SHORTS = new Map();
 const initial = p => PROPS.get(p).initial;
-const value = (p, T) => { const r = CSSV.matchAll(CSSV.longhandMatch(p), T); return r ? join(r) : null; };
+// The basis determines how layout sizes the box. Keep it separate from
+// the arithmetic, including when a nested expression supplies the basis.
+const calcSize = (t, property, depth = 0) => {
+  const parts = CSSV.splitComma(t.a);
+  if (depth > 64 || parts.length !== 2 || !parts[0].length || !parts[1].length) return null;
+  const [basis, expression] = parts, first = basis[0];
+  let base;
+  if (basis.length === 1 && first.t === 'i') {
+    base = first.l;
+    if (!['min-content', 'max-content', 'fit-content', 'stretch', 'any'].includes(base) &&
+        !(base === 'auto' && !property.startsWith('max-')) &&
+        !(base === 'content' && property === 'flex-basis')) return null;
+  } else if (basis.length === 1 && first.t === 'f' && first.l === 'calc-size') {
+    base = calcSize(first, property, depth + 1);
+  } else base = CSSV.sizeMath(basis, false);
+  if (!base) return null;
+  const value = CSSV.sizeMath(expression, base !== 'any');
+  return value && `calc-size(${base}, ${value})`;
+};
+const value = (p, T) => {
+  if (T.length === 1 && T[0].t === 'f' && T[0].l === 'calc-size' &&
+      /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis)$/.test(p)) return calcSize(T[0], p);
+  const r = CSSV.matchAll(CSSV.longhandMatch(p), T);
+  return r ? join(r) : null;
+};
 const short = (name, longs, parse, text) => { longs = Array.isArray(longs) ? longs : longs.split(' '); SHORTS.set(name, { name, longs, parse, text }); for (const l of longs) (PROPS.get(l).in = PROPS.get(l).in || []).push(name); };
 const chars = (T, c) => { const out = [[]]; for (const t of T) if (t.t === 'c' && t.v === c) out.push([]); else out[out.length - 1].push(t); return out; };
 // one to four values around a box

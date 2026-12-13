@@ -1132,10 +1132,70 @@ fn vedge(es: const Es&, b: i64) -> f64 {
     return x.pt + x.pb + x.bt + x.bb;
 }
 fn border_sized(es: const Es&, b: i64) -> bool { return s_kw(es, es.boxes[b].st, X_BOX_SIZING) == W_BORDER_BOX; }
+// An intrinsic basis comes from layout as a border box. The size keyword
+// and the calculation both refer to the sizing box selected by box-sizing.
+fn sized_box(es: Es&, b: i64, v: CVal, size: f64, edge: f64, cb: f64) -> f64 {
+    let extra = if border_sized(es, b) { 0.0 } else { edge };
+    let result = css_size_used(es, es.boxes[b].st, v, max(0.0, size - extra), cb);
+    return max(edge, result + extra);
+}
+fn size_intrinsic(k: i64) -> bool {
+    return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == SIZE_CONTENT;
+}
+recursive fn sized_width(es: Es&, b: i64, p: i64, v: CVal, cbw: f64) -> f64 {
+    let k = v.b as i64;
+    let x = es.boxes[b];
+    let edge = hedge(es, b);
+    if k == SIZE_PERCENT && cbw < 0.0 { return -1.0; }
+    if k == SIZE_ANY || k == SIZE_LENGTH || k == SIZE_PERCENT { return sized_box(es, b, v, 0.0, edge, cbw); }
+    // During intrinsic measurement both contributions are evaluated
+    // together once the children's minimum and maximum are known.
+    if cbw < 0.0 { return -1.0; }
+    let avail = cbw - bx_ml(es, b) - bx_mr(es, b);
+    var size = -1.0;
+    if k == W_STRETCH { size = max(edge, avail); }
+    if k == W_AUTO {
+        let in_row = x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX && flex_is_row(es, x.parent);
+        let ratio = (layout_flags(es, x.st) & LF_NO_ASPECT) == 0;
+        if p == X_MIN_WIDTH {
+            size = edge;
+            if (in_row || ratio) && !scrolls(es, b, X_OVERFLOW_X) {
+                let min_w, _max_w = intrinsic_free(es, b);
+                size = min_w;
+                let spec = width_prop(es, b, X_WIDTH, cbw);
+                if spec >= 0.0 { size = min(size, spec); }
+            }
+        }
+        else if p == X_FLEX_BASIS {
+            size = width_prop(es, b, X_WIDTH, cbw);
+            if size < 0.0 { size = width_keyword(es, b, avail); }
+        } else if x.out >= 3 {
+            if !s_auto(es, x.st, X_LEFT) && !s_auto(es, x.st, X_RIGHT) {
+                size = max(edge, avail - s_len(es, x.st, X_LEFT, cbw) - s_len(es, x.st, X_RIGHT, cbw));
+            }
+        } else if x.kind != BX_REPL {
+            if ratio { size = ratio_width(es, b, es.ih); }
+            if size < 0.0 && !x.inl && x.out == 0 && x.kind != BX_TABLE && !in_row { size = max(edge, avail); }
+        }
+    }
+    if size < 0.0 {
+        if x.kind == BX_REPL { size = replaced_least(es, b, es.ih); }
+        else {
+            let lo, hi = intrinsic_free(es, b);
+            if k == W_MIN_CONTENT { size = lo; }
+            else if k == W_MAX_CONTENT || k == SIZE_CONTENT ||
+                    k == W_AUTO && (p == X_FLEX_BASIS || x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX && flex_is_row(es, x.parent)) { size = hi; }
+            else { size = min(hi, max(lo, avail)); }
+        }
+    }
+    return sized_box(es, b, v, size, edge, cbw);
+}
 // A width property as a border-box width; -1 when auto.
-fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
+recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let st = es.boxes[b].st;
+    let v = sv(es, st, p);
+    if v.k == CV_SIZE { return sized_width(es, b, p, v, cbw); }
     if s_auto(es, st, p) { return -1.0; }
     if s_pct(es, st, p) && cbw < 0.0 { return -1.0; }
     var w = s_len(es, st, p, cbw);
@@ -1147,6 +1207,22 @@ fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
 fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if es.boxes[b].anon { return -1.0; }
     let st = es.boxes[b].st;
+    let v = sv(es, st, p);
+    if v.k == CV_SIZE {
+        let k = v.b as i64;
+        let e = vedge(es, b);
+        if k == SIZE_PERCENT && cbh < 0.0 { es.pct_miss += 1; return -1.0; }
+        var basis = 0.0;
+        if k == W_STRETCH {
+            if cbh < 0.0 { es.pct_miss += 1; return -1.0; }
+            basis = max(e, cbh - bx_mt(es, b) - bx_mb(es, b));
+        } else if k == W_AUTO || size_intrinsic(k) {
+            if es.boxes[b].kind != BX_REPL { return -1.0; }
+            let _nw, nh = natural_size(es, b);
+            basis = nh + e;
+        }
+        return sized_box(es, b, v, basis, e, cbh);
+    }
     if s_auto(es, st, p) {
         if p >= X_HEIGHT && fills_up(s_kw(es, st, p)) && (p == X_HEIGHT || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {
             var pb = es.boxes[b].parent;
@@ -1502,6 +1578,17 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
     return nh + vedge(es, b);
 }
 
+// The two intrinsic contributions need different 'size' inputs for
+// auto, stretch and fit-content. Neither has a percentage reference yet.
+fn sized_contributions(es: Es&, b: i64, v: CVal, lo: f64, hi: f64) -> f64, f64 {
+    let k = v.b as i64;
+    let edge = hedge(es, b);
+    let a = if k == W_MAX_CONTENT { hi } else { lo };
+    let z = if k == W_MIN_CONTENT { lo } else { hi };
+    let mn = sized_box(es, b, v, a, edge, 0.0);
+    if a == z { return mn, mn; }
+    return mn, sized_box(es, b, v, z, edge, 0.0);
+}
 // Min-content and max-content border-box widths.
 recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     let free = es.free_box == b;
@@ -1546,12 +1633,33 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             if k == W_MIN_CONTENT { hi = lo; } else if k == W_MAX_CONTENT { lo = hi; }
         }
     }
-    // min/max-width in pixels
+    // Apply each calculation to the unconstrained content contribution,
+    // before clamping. A min/max basis must ignore the preferred width.
     if !es.boxes[b].anon {
+        let st = es.boxes[b].st;
+        let width = sv(es, st, X_WIDTH);
+        let vmin = sv(es, st, X_MIN_WIDTH);
+        let vmax = sv(es, st, X_MAX_WIDTH);
+        let l0 = lo;
+        let h0 = hi;
+        if !free && width.k == CV_SIZE && width.b >= 0.0 {
+            let l1, h1 = sized_contributions(es, b, width, l0, h0);
+            lo = l1; hi = h1;
+        }
         let mx = width_prop(es, b, X_MAX_WIDTH, -1.0);
         if mx >= 0.0 { lo = min(lo, mx); hi = min(hi, mx); }
+        else if !free && vmax.k == CV_SIZE && vmax.b >= 0.0 {
+            let a, z = intrinsic_free(es, b);
+            let l1, h1 = sized_contributions(es, b, vmax, a, z);
+            lo = min(lo, l1); hi = min(hi, h1);
+        }
         let mn = width_prop(es, b, X_MIN_WIDTH, -1.0);
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
+        else if !free && vmin.k == CV_SIZE && vmin.b >= 0.0 {
+            let a, z = intrinsic_free(es, b);
+            let l1, h1 = sized_contributions(es, b, vmin, a, z);
+            lo = max(lo, l1); hi = max(hi, h1);
+        }
     }
     if free { return lo, max(lo, hi); }
     bx_set_imh(es, b, ih);
@@ -1738,6 +1846,8 @@ fn clears(es: const Es&, b: i64) -> bool {
     return s_kw(es, st, X_CLEAR) != W_NONE;
 }
 
+// A content-based column flex basis ignores the preferred height.
+const MEASURE_CONTENT: f64 = -2.0;
 // Lay out b with border-box width bw. bh >= 0 forces the border-box height;
 // cbh is the containing block's height, or -1 when indefinite.
 recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
@@ -1804,11 +1914,15 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     let fl = if anon { 0 } else { layout_flags(es, st) };
     var h = bh;
-    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, cbh); if h >= 0.0 { h = clamp_h(es, b, h, cbh); } }
+    if h < 0.0 && bh != MEASURE_CONTENT { h = height_prop(es, b, X_HEIGHT, cbh); if h >= 0.0 { h = clamp_h(es, b, h, cbh); } }
     var by_ratio = false;
     if h < 0.0 && !anon && ((fl & LF_NO_ASPECT) == 0 || kind == BX_REPL) {
         let ar = aspect_of(es, b);
         if ar > 0.0 { by_ratio = true; if border_sized(es, b) { h = bw / ar; } else { h = cw / ar + ve; } }
+        let vh = sv(es, st, X_HEIGHT);
+        if by_ratio && bh != MEASURE_CONTENT && vh.k == CV_SIZE && vh.b == W_AUTO as f64 {
+            h = clamp_h(es, b, sized_box(es, b, vh, h, ve, cbh), cbh);
+        }
     }
     var ch = -1.0;
     es.boxes[b].quirk_h = false;
@@ -1837,7 +1951,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if kind == BX_BLOCK && !anon && (fl & LF_NO_LINE_CLAMP) == 0 { lines = line_clamp(es, st); }
     if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
     if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
-    else if kind == BX_FLEX { content = lay_flex(es, b, cw, ch); }
+    else if kind == BX_FLEX { content = lay_flex(es, b, cw, ch, cbh); }
     else if kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if bfc && !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.styles[st].cols) && in_columns(es, b) { content = lay_columns(es, b, cw, ch); }
@@ -1860,6 +1974,25 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     let cpar = es.boxes[b].parent;
     if cpar >= 0 && es.boxes[cpar].kind == BX_ROW { bx_set_cont(es, b, content); }
+    if !anon && bh < 0.0 && bh != MEASURE_CONTENT {
+        let vh = sv(es, st, X_HEIGHT);
+        if h < 0.0 && vh.k == CV_SIZE && vh.b >= 0.0 {
+            h = clamp_h(es, b, sized_box(es, b, vh, content + ve, ve, cbh), cbh);
+        }
+        if (fl & LF_NO_CLAMP_H) == 0 {
+            let hi = sv(es, st, X_MAX_HEIGHT);
+            let lo = sv(es, st, X_MIN_HEIGHT);
+            if hi.k == CV_SIZE && size_intrinsic(hi.b as i64) {
+                if h < 0.0 { h = content + ve; }
+                h = clamp_h(es, b, min(h, sized_box(es, b, hi, content + ve, ve, cbh)), cbh);
+            }
+            if lo.k == CV_SIZE && (size_intrinsic(lo.b as i64) || lo.b == W_AUTO as f64) {
+                if h < 0.0 { h = clamp_h(es, b, content + ve, cbh); }
+                let basis = if lo.b == W_AUTO as f64 && (!by_ratio || scrolls(es, b, X_OVERFLOW_Y)) { ve } else { content + ve };
+                h = max(h, sized_box(es, b, lo, basis, ve, cbh));
+            }
+        }
+    }
     if h < 0.0 {
         h = clamp_h(es, b, content + ve, cbh);
         if es.quirks && node >= 0 && !anon && out_ == 0 {
@@ -3135,7 +3268,7 @@ fn scrolls(es: const Es&, b: i64, p: i64) -> bool {
     return o != W_VISIBLE && o != W_CLIP;
 }
 fn margin_auto(es: const Es&, c: i64, p: i64) -> bool { return !es.boxes[c].anon && s_kw(es, es.boxes[c].st, p) == W_AUTO; }
-recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
+recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     let st = es.boxes[b].st;
     let row = flex_is_row(es, b);
     let dir = s_kw(es, st, X_FLEX_DIRECTION);
@@ -3187,6 +3320,18 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let lines = line + 1;
     // only the lines are as long as it may get
     if !row && ch < 0.0 && lines == 1 { avail = -1.0; }
+    // A column with an intrinsic basis breaks lines while its height is
+    // indefinite. Once the natural extent is known, distribute free space
+    // using the calculated height, without wrapping those lines again.
+    var natural = -1.0;
+    if !row && avail < 0.0 && lines == 1 && !es.boxes[b].anon && lb_lh(es, es.boxes[b]) != MEASURE_CONTENT {
+        let v = sv(es, st, X_HEIGHT);
+        if v.k == CV_SIZE && v.b >= 0.0 {
+            let e = vedge(es, b);
+            natural = used;
+            avail = clamp_h(es, b, sized_box(es, b, v, used + e, e, cbh), cbh) - e;
+        }
+    }
     var extent = 0.0;
     for l in lines { extent = max(extent, flex_resolve(es, mark, end, l, avail, mgap)); }
     if avail < 0.0 { avail = extent; if !row { avail = max(extent, min_content_height(es, b)); if avail > extent + 0.01 { for l in lines { extent = max(extent, flex_resolve(es, mark, end, l, avail, mgap)); } } } }
@@ -3237,6 +3382,7 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     es.fx.resize(mark);
     if row { return max(0.0, cpos - xgap - cstep); }
+    if natural >= 0.0 { return natural; }
     return extent;
 }
 // min-height of b as a content height, or 0.
@@ -3263,11 +3409,8 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
     var f = FlexI { box: c, base: 0.0, main: 0.0, cross: 0.0, lo: 0.0, hi: 1.0e9, grow: grow, shrink: shrink, frozen: false, mm: 0.0, line: 0, order: order };
     if row {
         f.mm = lb_ml(es, x) + lb_mr(es, x);
-        var base = -1.0;
-        if !basis_auto { base = width_prop(es, c, X_FLEX_BASIS, cw); }
-        let spec = width_prop(es, c, X_WIDTH, cw);
-        if base < 0.0 && basis_auto && (x.anon || s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; if base < 0.0 { base = width_keyword(es, c, cw); } }
-        // stretched across the one line there is, its height is known
+        // A stretched item has a definite cross size even while measuring
+        // a content-based flex basis. Descendants can resolve percentages.
         let sb = es.stretch_box;
         let sh = es.stretch_h;
         es.stretch_box = -1;
@@ -3275,6 +3418,20 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
             es.stretch_box = c;
             es.stretch_h = ch - lb_mt(es, x) - lb_mb(es, x);
         }
+        var base = -1.0;
+        if !basis_auto { base = width_prop(es, c, X_FLEX_BASIS, cw); }
+        else if !x.anon {
+            let k = s_kw(es, st, X_FLEX_BASIS);
+            if size_intrinsic(k) || k == W_STRETCH || k >= 0 && str_eq_ascii(es, k, "content") {
+                let min_w, max_w = intrinsic_free(es, c);
+                base = max_w;
+                if k == W_MIN_CONTENT { base = min_w; }
+                if k == W_FIT_CONTENT { base = min(max_w, max(min_w, cw - f.mm)); }
+                if k == W_STRETCH { base = max(hedge(es, c), cw - f.mm); }
+            }
+        }
+        let spec = width_prop(es, c, X_WIDTH, cw);
+        if base < 0.0 && basis_auto && (x.anon || s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; if base < 0.0 { base = width_keyword(es, c, cw); } }
         let lo, hi = intrinsic(es, c);
         es.stretch_box = sb;
         es.stretch_h = sh;
@@ -3302,14 +3459,32 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         var base = -1.0;
         if !basis_auto { base = height_prop(es, c, X_FLEX_BASIS, ch); }
         let spec = height_prop(es, c, X_HEIGHT, ch);
-        if base < 0.0 { base = spec; }
-        lay(es, c, w, -1.0, ch);
+        var measure = false;
+        var deferred = false;
+        if !x.anon && base < 0.0 {
+            let v = sv(es, st, X_FLEX_BASIS);
+            let k = s_kw(es, st, X_FLEX_BASIS);
+            deferred = v.k == CV_SIZE && (size_intrinsic(v.b as i64) || v.b == W_AUTO as f64);
+            measure = deferred && v.b != W_AUTO as f64 || size_intrinsic(k) || k >= 0 && str_eq_ascii(es, k, "content");
+        }
+        if base < 0.0 && !measure { base = spec; }
+        let auto_min = !x.anon && sv(es, st, X_MIN_HEIGHT).k == CV_SIZE && sv(es, st, X_MIN_HEIGHT).b == W_AUTO as f64;
+        let visible = !scrolls(es, c, X_OVERFLOW_Y);
+        // The automatic minimum is capped by the specified size, so a
+        // definite preferred height cannot stand in for the content.
+        if auto_min || spec >= 0.0 && visible && shrink > 0.0 && !x.anon && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO { measure = true; }
+        lay(es, c, w, if measure { MEASURE_CONTENT } else { -1.0 }, ch);
         let natural = es.boxes[c].h;
         if base < 0.0 { base = natural; }
+        if deferred { base = sized_box(es, c, sv(es, st, X_FLEX_BASIS), base, vedge(es, c), ch); }
         f.base = base;
         let mn = height_prop(es, c, X_MIN_HEIGHT, ch);
-        if mn >= 0.0 { f.lo = mn; }
-        else if !scrolls(es, c, X_OVERFLOW_Y) { f.lo = min(natural, base); if basis_auto || spec < 0.0 { f.lo = natural; if spec >= 0.0 { f.lo = min(natural, spec); } } }
+        if auto_min {
+            var minimum = if visible { natural } else { vedge(es, c) };
+            if spec >= 0.0 { minimum = min(minimum, spec); }
+            f.lo = sized_box(es, c, sv(es, st, X_MIN_HEIGHT), minimum, vedge(es, c), ch);
+        } else if mn >= 0.0 { f.lo = mn; }
+        else if visible { f.lo = min(natural, base); if basis_auto || spec < 0.0 { f.lo = natural; if spec >= 0.0 { f.lo = min(natural, spec); } } }
         let mx = height_prop(es, c, X_MAX_HEIGHT, ch);
         if mx >= 0.0 { f.hi = mx; }
     }

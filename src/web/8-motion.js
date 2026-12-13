@@ -384,6 +384,72 @@ const mixFilter = (a, b, p) => {
   }
   return out.length ? out.join(' ') : 'none';
 };
+// Sizing interpolation keeps 'size' symbolic until layout. The same
+// keyframes can run in a different containing block on the next frame.
+const sizingProperty = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis)$/;
+const sizeWord = /^(?:auto|min-content|max-content|fit-content|stretch|content)$/;
+const sizeEndpoint = value => sizeWord.test(value) || value.startsWith('calc-size(');
+const underlyingValue = (target, prop) => sizingProperty.test(prop) ?
+  $.computed(target, prop, '') : COMPUTED.underlying(target, prop);
+const sizeOperand = value => {
+  if (sizeWord.test(value)) return { basis: value, term: 'size' };
+  if (!value.startsWith('calc-size(')) return { basis: 'any', term: value };
+  const parts = CSSP.splitList(value.slice(10, -1));
+  return { basis: parts[0], term: parts[1] };
+};
+// A percentage in the basis participates in interpolation's percentage
+// type. A percentage in the calculation alone has no such effect.
+const percentBasis = value => {
+  while (value.startsWith('calc-size(')) value = sizeOperand(value).basis;
+  return value.includes('%');
+};
+// Substitute only the size keyword. Bound expansion before constructing
+// text, since a nested calculation can reference its own basis repeatedly.
+const expandSize = ({ basis, term }) => {
+  let levels = 0;
+  while (basis !== 'any' && !sizeWord.test(basis)) {
+    if (++levels > 64 || !basis || !term) return null;
+    let input;
+    if (basis.startsWith('calc-size(')) {
+      const inner = sizeOperand(basis);
+      basis = inner.basis;
+      input = inner.term;
+    } else {
+      const pct = basis.includes('%');
+      input = pct ? basis.replace(/(-?(?:\d*\.)?\d+(?:e[+-]?\d+)?)%/gi, (_, v) => '(' + (+v / 100) + ' * size)') : basis;
+      basis = pct ? '100%' : 'any';
+    }
+    const names = /(^|[^\w-])size\b/g;
+    if (!input || term.length + (term.match(names) || []).length * (input.length + 2) > 16384) return null;
+    term = term.replace(names, (_, prefix) => prefix + '(' + input + ')');
+    if (basis === '100%') break;
+  }
+  return { basis, term };
+};
+const sizePlan = (target, a, b, add = false) => {
+  if (a === 'none' || b === 'none') return null;
+  const left = sizeWord.test(a), right = sizeWord.test(b);
+  const xCalc = a.startsWith('calc-size('), yCalc = b.startsWith('calc-size(');
+  if (!xCalc && !yCalc && (left || right)) {
+    if (left && right || COMPUTED.underlying(target, 'interpolate-size') !== 'allow-keywords') return null;
+  }
+  let x = sizeOperand(a), y = sizeOperand(b);
+  if (x.basis !== y.basis && (xCalc || left) && (yCalc || right)) {
+    x = expandSize(x);
+    y = expandSize(y);
+    if (!x || !y || x.basis !== y.basis && x.basis !== 'any' && y.basis !== 'any') return null;
+  }
+  const basis = x.basis === 'any' ? y.basis : x.basis;
+  const ax = percentBasis(a), by = percentBasis(b);
+  if (ax !== by) {
+    const other = ax ? y : x;
+    other.term = '0% + (' + other.term + ')';
+  }
+  const calc = left || right || xCalc || yCalc;
+  const start = calc ? 'calc-size(' + basis + ', ' : 'calc(';
+  if (add) return () => start + '(' + x.term + ') + (' + y.term + '))';
+  return p => start + round(1 - p, 8) + ' * (' + x.term + ') + ' + round(p, 8) + ' * (' + y.term + '))';
+};
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
 const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
@@ -570,7 +636,11 @@ class KeyframeEffect extends AnimationEffect {
     const s = this[MOTION];
     if (!s) illegal();
     value = str(value);
-    if (['add','accumulate','replace'].includes(value)) s.composite = value;
+    if (['add','accumulate','replace'].includes(value) && value !== s.composite) {
+      s.composite = value;
+      s.tracks = null;
+      if (s.owner) s.owner[MOTION].changed();
+    }
   }
   getKeyframes() { return this[MOTION].frames.map(f => ({ offset: f.offset, computedOffset: f.at, easing: f.easing, composite: f.composite, ...f.props })); }
   setKeyframes(f) { need(1, arguments, "'setKeyframes' on 'KeyframeEffect'"); this[MOTION].frames = readFrames(f); this[MOTION].tracks = null; if (this[MOTION].owner) this[MOTION].owner[MOTION].changed(); }
@@ -594,15 +664,21 @@ const tracksOf = s => {
     for (const [k, v] of seen) {
       // Normalize equivalent shape commands once, before comparing
       // their control points and interpolating the coordinates.
-      const value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
+      if (k === 'interpolate-size') continue;
+      let value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
+      const composite = f.composite === 'auto' ? s.composite : f.composite;
+      if (composite !== 'replace' && sizingProperty.test(k)) {
+        const add = sizePlan(s.target, underlyingValue(s.target, k), value, true);
+        if (add) value = add();
+      }
       if (!tracks.has(k)) tracks.set(k, []);
       tracks.get(k).push({ at: f.at, value, ease: easing(f.easing) });
     }
   }
   for (const [k, l] of tracks) {
-    if (l[0].at > 0) l.unshift({ at: 0, value: COMPUTED.underlying(s.target, k), ease: s.rest || straight });
-    if (l[l.length - 1].at < 1) l.push({ at: 1, value: COMPUTED.underlying(s.target, k), ease: straight });
+    if (l[0].at > 0) l.unshift({ at: 0, value: underlyingValue(s.target, k), ease: s.rest || straight });
+    if (l[l.length - 1].at < 1) l.push({ at: 1, value: underlyingValue(s.target, k), ease: straight });
   }
   const list = [...tracks];
   list.samples = sharedSamples(list);
@@ -656,6 +732,8 @@ const sampleInto = (a, out, sample) => {
       else if (k === 'opacity' && Number.isFinite(+x.value) && Number.isFinite(+y.value)) {
         const from = +x.value, delta = +y.value - from;
         x.plan = p => str(Math.round((from + delta * p) * 1e6) / 1e6);
+      } else if (sizingProperty.test(k) && (sizeEndpoint(x.value) || sizeEndpoint(y.value))) {
+        x.plan = sizePlan(s.target, x.value, y.value) || (p => p < 0.5 ? x.value : y.value);
       } else x.plan = null;
     }
     const at = x.ease(p);
@@ -882,9 +960,17 @@ const readKeyframes = body => {
   let m;
   while ((m = re.exec(body))) {
     const props = {};
-    let ease;
-    for (const d of m[2].split(/;(?![^(]*\))/)) { const c = d.indexOf(':'); if (c < 0) continue; const k = d.slice(0, c).trim(), v = d.slice(c + 1).trim(); if (/!\s*important$/i.test(v)) continue; if (k === 'animation-timing-function') ease = v; else if (k && v) props[k] = v; }
-    for (const s of m[1].split(',')) { const t = lc(s).trim(), at = t === 'from' ? 0 : t === 'to' ? 1 : parseFloat(t) / 100; if (at >= 0 && at <= 1) frames.push({ at, ease, props }); }
+    let ease, composite;
+    for (const d of m[2].split(/;(?![^(]*\))/)) {
+      const c = d.indexOf(':');
+      if (c < 0) continue;
+      const k = d.slice(0, c).trim(), v = d.slice(c + 1).trim();
+      if (/!\s*important$/i.test(v)) continue;
+      if (k === 'animation-timing-function') ease = v;
+      else if (k === 'animation-composition' && /^(replace|add|accumulate)$/.test(v)) composite = v;
+      else if (k && v) props[k] = v;
+    }
+    for (const s of m[1].split(',')) { const t = lc(s).trim(), at = t === 'from' ? 0 : t === 'to' ? 1 : parseFloat(t) / 100; if (at >= 0 && at <= 1) frames.push({ at, ease, composite, props }); }
   }
   return frames.sort((a, b) => a.at - b.at);
 };
@@ -912,7 +998,7 @@ const startCss = (n, names) => {
     const body = $.keyframes(name);
     if (body === null) return;
     const ease = cyclic(eases, i), raw = readKeyframes(body);
-    const frames = raw.map(f => ({ ...f.props, offset: f.at, easing: f.ease && easing(f.ease) ? f.ease : easing(ease) ? ease : 'ease' }));
+    const frames = raw.map(f => ({ ...f.props, offset: f.at, composite: f.composite || 'auto', easing: f.ease && easing(f.ease) ? f.ease : easing(ease) ? ease : 'ease' }));
     const e = new KeyframeEffect(n, frames, timing);
     e[MOTION].rest = easing(ease) || EASINGS.ease;
     const a = new CSSAnimation(e), st = a[MOTION];
@@ -930,8 +1016,12 @@ const stopCss = a => {
   if (was !== 'idle' && was !== 'after' && st.target.isConnected) fireMotion(AnimationEvent, 'animationcancel', st.target, { animationName: st.name, elapsedTime: Math.max(0, at || 0) / 1000 });
   deactivate(a);
 };
+// The cascade reports changed physical longhands. Resolve the names in
+// transition-property in the same writing mode when starting or stopping.
+const transitionProps = n => motionList($.style(n, 'transition-property')).map(p =>
+  p === 'all' || p === 'none' || p.startsWith('--') ? p : COMPUTED.physical(CSSP.resolveName(p), n, ''));
 const startTransition = (n, prop, was, now) => {
-  const props = motionList($.style(n, 'transition-property')).map(p => p === 'all' || p === 'none' || p.startsWith('--') ? p : CSSP.resolveName(p));
+  const props = transitionProps(n);
   if (/^(animation|transition)-|^(will-change|direction|unicode-bidi|writing-mode|text-orientation|contain|container-type|container-name)$/.test(prop)) return;
   let i = -1;
   props.forEach((p, k) => { if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(top|right|bottom|left)$/.test(prop))) i = k; });
@@ -940,13 +1030,16 @@ const startTransition = (n, prop, was, now) => {
   if (running && running[MOTION].to === now && running.playState === 'running') return;
   let from = was;
   if (running) { const out = new Map(); sampleInto(running, out); if (out.has(prop)) from = out.get(prop); by.delete(prop); endTransition(running); }
-  if (i < 0 || from === now) return;
+  if (i < 0 || from === now || prop === 'interpolate-size') return;
   const duration = millis(cyclic(motionList(COMPUTED.get(n, 'transition-duration', '')), i)), delay = millis(cyclic(motionList(COMPUTED.get(n, 'transition-delay', '')), i));
   if (Math.max(0, duration) + delay <= 0) return;
-  if (mix(prop, from, now, 0.5) === null && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;
+  const size = sizingProperty.test(prop) && (sizeEndpoint(from) || sizeEndpoint(now));
+  const plan = size ? sizePlan(n, from, now) : null;
+  if ((size ? !plan : mix(prop, from, now, 0.5) === null) && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;
   const ease = cyclic(motionList($.style(n, 'transition-timing-function')), i);
   const e = new KeyframeEffect(n, [{ [prop]: from }, { [prop]: now }], { duration, delay, easing: easing(ease) ? ease : 'ease', fill: 'backwards' });
   e[MOTION].tracks = [[prop, [{ at: 0, value: from, ease: straight }, { at: 1, value: now, ease: straight }]]];
+  if (size) e[MOTION].tracks[0][1][0].plan = plan || (p => p < 0.5 ? from : now);
   const a = new CSSTransition(e), st = a[MOTION];
   Object.assign(st, { kind: 'transition', name: prop, to: now, target: n, duration });
   if (!by) transitions.set(n, (by = new Map()));
@@ -1060,7 +1153,7 @@ K.motion = fresh => {
       const anew = new Set();
       for (let i = 0; i < found[1].length; i += 4) if (found[1][i + 1] === 'transition-property') anew.add(found[1][i]);
       for (const [n, by] of transitions) if (n.isConnected && anew.has(n)) {
-        const props = motionList($.style(n, 'transition-property')).map(p => CSSP.resolveName(p));
+        const props = transitionProps(n);
         for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && /^(?:top|right|bottom|left)$/.test(prop)))) { by.delete(prop); endTransition(a); }
       }
       for (const [n, by] of transitions) if (!n.isConnected) { for (const a of by.values()) endTransition(a); transitions.delete(n); }

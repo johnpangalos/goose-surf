@@ -482,7 +482,19 @@ class StylePropertyMap extends StylePropertyMapReadOnly {
 }
 tag(StylePropertyMap, 'StylePropertyMap');
 const declaredMap = (load, save) => { const o = Object.create(StylePropertyMap.prototype); hide(o, M, { said: new Map(), get: p => DECLS.get(load(), p), names: () => [...load().keys()], set(p, t, what) { const m = load(); if (!DECLS.declare(m, p, t, false, false)) throw new TypeError(`Failed to execute ${what}: Invalid type for property`); save(m); }, remove(p) { const m = load(); if (DECLS.remove(m, p)) save(m); }, clear() { const m = load(); m.clear(); save(m); } }); return o; };
-const computedMap = el => { const o = Object.create(StylePropertyMapReadOnly.prototype); hide(o, M, { sorted: true, get: p => ($.connected(el) ? COMPUTED.get(el, p, '', true) : ''), names: () => ($.connected(el) ? COMPUTED.longhands().concat(COMPUTED.customs(el)) : []) }); return o; };
+const computedMap = el => {
+  const o = Object.create(StylePropertyMapReadOnly.prototype);
+  hide(o, M, {
+    sorted: true,
+    get(p) {
+      if (!$.connected(el)) return '';
+      K.motionCheck();
+      return COMPUTED.get(el, p, '', true);
+    },
+    names: () => ($.connected(el) ? COMPUTED.longhands().concat(COMPUTED.customs(el)) : [])
+  });
+  return o;
+};
 const CSSFACTORIES = {};
 for (const u of ['number', 'percent', 'em', 'ex', 'ch', 'ic', 'rem', 'lh', 'rlh', 'cap', 'rcap', 'rch', 'rex', 'ric', 'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax', 'lvw', 'lvh', 'lvi', 'lvb', 'lvmin', 'lvmax', 'dvw', 'dvh', 'dvi', 'dvb', 'dvmin', 'dvmax', 'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'Q', 'in', 'pt', 'pc', 'px', 'deg', 'grad', 'rad', 'turn', 's', 'ms', 'Hz', 'kHz', 'dpi', 'dpcm', 'dppx', 'fr']) CSSFACTORIES[u] = { [u](v) { need(1, arguments, `'${u}' on 'CSS'`); return new CSSUnitValue(v, u); } }[u];
 return { declaredMap, computedMap, CSSFACTORIES };

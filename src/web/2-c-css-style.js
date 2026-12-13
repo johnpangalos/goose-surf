@@ -601,6 +601,7 @@ const get = (el, name, pe, plain) => {
   if (p === 'outline-offset') { const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px'; }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
   if (p === 'transform' && !plain && raw.startsWith('matrix(')) { const t = $.computed(el, p, pe); if (/3d\(|rotate[xy]|translatez|scalez|perspective/i.test(t)) return solid(el, pe, t) || raw; }
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
   if (plain && raw === 'currentcolor') return raw;

@@ -14,7 +14,7 @@ fn damage_style(es: Es&, start: u64, st: i64) -> u64 {
         h = damage_mix(h, v.k as! u64);
         h = damage_mix(h, f64_bits(v.a));
         h = damage_mix(h, f64_bits(v.b));
-        if v.s >= 0 && (v.k == CV_STR || v.k == CV_CALC || v.k == CV_VAR) {
+        if v.s >= 0 && (v.k == CV_STR || v.k == CV_CALC || v.k == CV_VAR || v.k == CV_SIZE) {
             h = damage_mix(h, str_hash(es, v.s));
         } else { h = damage_mix(h, v.s as! u64); }
     }

@@ -196,6 +196,7 @@ const canon = (v, u) => {
 // --------------------------------------------------------------- math
 const MATH = new Set('calc -webkit-calc -moz-calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign sibling-index sibling-count progress'.split(' '));
 let channels = null; // what r, g, b … mean inside a relative colour
+let sizeScope = false; // only within the second argument of calc-size()
 const N = (v, u = '') => ({ k: 'n', v, u });
 const mathArg = T => { const [x, i] = mathSum(T, 0); if (!x || i !== T.length) return null; return x; };
 const splitComma = T => { const out = [[]]; for (const t of T) if (t.t === 'c' && t.v === ',') out.push([]); else out[out.length - 1].push(t); return out; };
@@ -234,7 +235,11 @@ const mathValue = (T, i) => {
     case 'n': return [N(t.n), i + 1];
     case 'p': return [N(t.n, '%'), i + 1];
     case 'd': return [UNITS[t.u] ? N(t.n, t.u) : null, i + 1];
-    case 'i': if (t.l in WORDS) return [N(WORDS[t.l]), i + 1]; if (channels && channels.has(t.l)) return [{ k: 'w', v: t.l }, i + 1]; return [null, i];
+    case 'i':
+      if (sizeScope && t.l === 'size') return [{ k: 'x', s: 'size', type: 'length' }, i + 1];
+      if (t.l in WORDS) return [N(WORDS[t.l]), i + 1];
+      if (channels && channels.has(t.l)) return [{ k: 'w', v: t.l }, i + 1];
+      return [null, i];
     case '(': return [mathArg(t.a), i + 1];
     case 'f': return [mathFn(t), i + 1];
   }
@@ -404,6 +409,14 @@ const calculation = (t, want) => {
     if (!ty || !sameType(ty, base === 'number' ? {} : base === 'percentage' ? { percent: 1 } : { [base]: 1 })) return null;
     return simplify(x);
   } finally { pctBase = old; }
+};
+const sizeMath = (a, allowSize) => {
+  const old = sizeScope;
+  sizeScope = allowSize;
+  try {
+    const x = calculation({ l: 'calc', a }, 'length-percentage');
+    return x && mathTextOf(x);
+  } finally { sizeScope = old; }
 };
 const clampTo = (v, lo, hi) => { if (v !== v) v = 0; if (lo !== undefined && v < lo) v = lo; if (hi !== undefined && v > hi) v = hi; return v; };
 const mathText = (t, want, lo, hi) => {
@@ -909,6 +922,7 @@ const PROPS = new Map();
 
 return {
   tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
+  sizeMath,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,
