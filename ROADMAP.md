@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 119 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 120 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -1155,6 +1155,34 @@ two-card test took 0.11 ms longer than before. All 1,618 selected
 web-platform files retained their results. At 125% scale, applying
 `saturate(1)` to the nested labels used to change 3,756 pixels.
 Both Chromium and the new build left every pixel unchanged.
+
+### Memory while animating
+
+Adding each card used to recalculate styles for every older card because
+the browser’s default stylesheet uses `:first-of-type`. Appending
+at the end now preserves earlier positions when selectors count from
+the start. A full style pass saves only the values still needed to start
+transitions. The painter can also blend a solid row once if nothing
+overlaps it from behind.
+
+The [nine-run comparison](docs/animation-memory.json) used the same
+14-frame workloads and rotated the four browsers. These are medians
+of browser process tree PSS after capture, in MiB.
+
+| Workload | Goose `eb99f81` | Goose `a5c76d7` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Two cards move and a third redraws its chart | 93.61 | 47.50 | 197.40 | 605.07 |
+| All solid boxes move | 53.22 | 40.38 | 185.24 | 527.96 |
+| All boxes with mixed corners move | 56.52 | 43.72 | 187.63 | 521.81 |
+| All text cards move | 76.90 | 50.19 | 189.00 | 548.84 |
+| Two text cards move | 72.71 | 40.79 | 188.89 | 547.18 |
+
+The chart case used 49% less memory. Its median seek and capture time
+went from 4.97 to 5.07 ms. The solid boxes improved from 6.51 to 6.20 ms,
+and all moving text cards from 11.85 to 11.55 ms. In a separate check
+against Chromium, replacing a stylesheet and immediately calling
+`getAnimations()` exposed a missed transition. Both hosts now find
+the transition and agree on the midpoint after 100 width changes.
 
 ## Remaining release gates
 

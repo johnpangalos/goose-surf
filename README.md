@@ -68,14 +68,14 @@ frame scheduling.
 ### Moving cards with live charts
 
 We gave each card a chart and tilted its label. Two of 48 cards moved
-while a third redrew its chart. Goose Surf took **4.97 ms** per PNG,
-Chromium 50.06 ms and Kitesurf 20.36 ms. That’s about **10× faster
-than Chromium** on this task. When all 48 cards moved and contained
-text only, the times were 12.07, 34.10 and 14.64 ms respectively.
+while a third redrew its chart. Goose Surf took **5.07 ms per PNG**
+and used **47.5 MiB** of memory across the browser. Chromium took
+50.18 ms and Kitesurf took 19.58 ms. When all 48 cards moved and
+contained text only, the times were 11.55, 34.18 and 14.38 ms respectively.
 
 Lower is better in each chart. Times exclude browser startup and page
 creation. The [page, memory and chart results](docs/capture-bands.json)
-are medians of 12 runs. The [animation results](docs/animated-layers.json)
+are medians of 12 runs. The [animation results](docs/animation-memory.json)
 are medians of nine runs.
 
 [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
