@@ -1729,6 +1729,58 @@ T.contextBinding = async ({page,context}) => {
   assert.deepEqual(calls,[['reportLabel','start',before],['onceOnly','once',before],['reportLabel','Two',after]]);
   await client.detach();
 };
+T.asyncStacks = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  const seen = [];
+  c.on('Runtime.consoleAPICalled', ({args,stackTrace}) => {
+    if (args[0]?.value === 'async-probe') seen.push(stackTrace);
+  });
+  const sample = async (depth) => {
+    seen.length = 0;
+    await page.evaluate(() => new Promise(resolve => {
+      function register() {
+        setTimeout(function first() {
+          let finish;
+          const ready = new Promise(settle => { finish = settle; });
+          ready.then(function fulfilled() {
+            setTimeout(function last() {
+              console.log('async-probe');
+              console.warn('async-probe');
+              resolve();
+            }, 0);
+          });
+          setTimeout(function unrelated() { finish(); }, 0);
+        }, 0);
+      }
+      register();
+    }));
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].parent, undefined);
+    assert.equal(seen[1].callFrames[0].functionName, 'last');
+    const chain = [];
+    for (let p = seen[1].parent; p; p = p.parent)
+      chain.push([p.description,p.callFrames[0].functionName]);
+    assert.deepEqual(chain, [
+      ['setTimeout','fulfilled'], ['Promise.then','first'], ['setTimeout','register']
+    ].slice(0,depth));
+  };
+  try {
+    await assert.rejects(c.send('Runtime.setAsyncCallStackDepth',{maxDepth:2}), /Debugger agent is not enabled/);
+    await c.send('Runtime.enable');
+    await c.send('Runtime.setAsyncCallStackDepth',{maxDepth:1});
+    await sample(1);
+    await c.send('Debugger.enable');
+    await c.send('Debugger.setAsyncCallStackDepth',{maxDepth:3});
+    await page.goto(base+'/');
+    await sample(3);
+    await c.send('Runtime.setAsyncCallStackDepth',{maxDepth:0});
+    await sample(0);
+    await c.send('Debugger.setAsyncCallStackDepth',{maxDepth:2});
+    await c.send('Debugger.disable');
+    await sample(0);
+  } finally { await c.detach(); }
+};
+
 T.debuggerSources = async ({page, context}) => {
   const classic = 'window.greeting="Hi 🌻";\nwindow.lengthSeen=greeting.length;';
   const module = 'window.loadedModule=true;export const value=3;';

@@ -474,6 +474,7 @@ export class Frame {
       url, html, ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled,
         type: /html/.test(mime) || isXML(mime) ? mime : 'text/html', charset,

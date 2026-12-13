@@ -173,7 +173,9 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     push_stack(es, es.ubuf, es.fp - 1);
     let t = str_new_units(es, es.ubuf[..]);
     out_frames(es, es.strs[t]);
-    out(es, "]}}");
+    out(es, "]");
+    if id == 1201 || id == 1202 || id == 1204 || id == 1207 { out_async_parents(es); }
+    out(es, "}}");
     event_close(es);
     es.world = held;
 }
@@ -205,6 +207,17 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     match id {
+        1607 => {
+            let r = realm_now(es);
+            let depth = if a0.k == VK_NUM { max(0.0, min(a0.n, 32.0)) as i32 } else { 0 };
+            es.realms[r].async_depth = depth;
+            if depth == 0 {
+                for i in es.async_traces.len {
+                    if es.async_traces[i].realm == r { es.async_traces[i].text = -1; }
+                }
+            }
+            return v_undef(), true;
+        },
         1606 => {
             let r = realm_now(es);
             es.realms[r].task_limit = param_num(es, a0, "longTask", -1.0);
@@ -296,6 +309,7 @@ fn page_natives(es: Es&, o: i64) {
     web_fn(es, o, "adopted", 1495);
     web_fn(es, o, "natural", 1496);
     web_fn(es, o, "violationLimits", 1606);
+    web_fn(es, o, "asyncDepth", 1607);
     web_fn(es, o, "inspectedValue", 1601);
     web_fn(es, o, "previewRemote", 1602);
 }
@@ -641,6 +655,8 @@ fn frame_first(es: Es&, s: Str) -> i64, i64, i64 {
 }
 // A stack's text, as the protocol's call frames.
 fn out_frames(es: Es&, s: Str) {
+    // All slices made by frame_at are transient views into the stack text.
+    let mark = es.strs.len;
     var i = s.start;
     var first = true;
     while i < s.start + s.len {
@@ -652,6 +668,28 @@ fn out_frames(es: Es&, s: Str) {
         out(es, "{\"functionName\":"); out_q(es, name); out(es, ",\"scriptId\":\"0\",\"url\":"); out_q(es, url);
         out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1); out(es, "}");
     }
+    es.strs.resize(mark);
+}
+fn out_async_parents(es: Es&) {
+    let r = realm_now(es);
+    var id = es.async_current;
+    var n: i64 = 0;
+    while id > 0 && n < es.realms[r].async_depth {
+        let t = es.async_traces[((id as i64) - 1) % TRACE_SLOTS];
+        if t.id != id || t.realm != r || t.text < 0 { break; }
+        out(es, ",\"parent\":{\"description\":\"");
+        if t.kind == TRACE_PROMISE { out(es, "Promise.then"); }
+        else if t.kind == 713 { out(es, "setInterval"); }
+        else if t.kind == 719 { out(es, "requestAnimationFrame"); }
+        else if t.kind == 720 { out(es, "setImmediate"); }
+        else { out(es, "setTimeout"); }
+        out(es, "\",\"callFrames\":[");
+        out_frames(es, es.strs[t.text]);
+        out(es, "]");
+        n += 1;
+        id = t.parent;
+    }
+    for _ in n { out(es, "}"); }
 }
 recursive fn out_exception(es: Es&, e: Val, group: i64) {
     es.exc_seq += 1;
@@ -665,14 +703,14 @@ recursive fn out_exception(es: Es&, e: Val, group: i64) {
     let url, line, col = frame_first(es, text);
     if line > 0 {
         out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1);
-        out(es, ",\"url\":"); out_q(es, url); out(es, ",\"stackTrace\":{\"callFrames\":["); out_frames(es, text); out(es, "]}");
+        out(es, ",\"url\":"); out_q(es, url); out(es, ",\"stackTrace\":{\"callFrames\":["); out_frames(es, text); out(es, "]"); out_async_parents(es); out(es, "}");
     } else {
         let k, l, c = source_place(es, es.thrown_pos);
         if k >= 0 {
             out(es, ",\"lineNumber\":"); out_int(es, l - 1); out(es, ",\"columnNumber\":"); out_int(es, c - 1); out(es, ",\"url\":");
             if es.srcs[k].url >= 0 { out_q(es, es.srcs[k].url); } else { out(es, "\"\""); }
         } else { out(es, ",\"lineNumber\":0,\"columnNumber\":0,\"url\":\"\""); }
-        out(es, ",\"stackTrace\":{\"callFrames\":[]}");
+        out(es, ",\"stackTrace\":{\"callFrames\":[]"); out_async_parents(es); out(es, "}");
     }
     out(es, ",\"exception\":");
     out_remote(es, e, group);

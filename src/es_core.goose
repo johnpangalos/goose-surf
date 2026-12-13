@@ -233,9 +233,12 @@ struct MapTab { first: i32 = -1, last: i32 = -1, size: i32 = 0 }
 
 // Promise records.
 struct PromiseRec { state: i64 = 0, value: Val = Val {}, first: i64 = -1, last: i64 = -1, handled: bool = false }
-struct Reaction { kind: i64, cap: i64, handler: Val, next: i64 = -1 }
+// Keep a bounded history for debuggers. A job retains a sequence number,
+// never a closure, lexical environment or whole chain of parent traces.
+struct AsyncTrace { id: i32, parent: i32, realm: i64, kind: i64, text: i64 }
+struct Reaction { kind: i32, trace: i32 = 0, cap: i64, handler: Val, next: i64 = -1 }
 // Microtasks / jobs.
-struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
+struct Job { kind: i32, trace: i32 = 0, a: Val, b: Val, c: Val, d: i64 = 0 }
 
 // A script and its nested functions form one unit. All of its absolute
 // operands refer to templates, constants and reductions in that same unit.
@@ -371,6 +374,7 @@ struct SeedEntry { key: Val, v: Val }
 struct Realm {
     embedded: bool = false,
     trace_nodes: i32 = 0,
+    async_depth: i32 = 0,
     task_limit: f64 = -1.0,
     layout_limit: f64 = -1.0,
     timer_limit: f64 = -1.0,
@@ -630,7 +634,7 @@ struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
 struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
 
 struct PageTask { callback: i32, realm: i32 }
-struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, realm: i64 = 0 }
+struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, trace: i32 = 0, realm: i64 = 0 }
 
 root struct Es {
     units: u16[>..] = [],
@@ -717,6 +721,7 @@ root struct Es {
     free_promise: i64 = -1, free_reaction: i64 = -1,
     reactions: Reaction[>..] = [],
     jobs: Job[>..] = [],
+    async_traces: AsyncTrace[>..] = [], async_serial: i32 = 0, async_current: i32 = 0,
     bytes: u8[>..] = [],      // contents of all array buffers
     loading_prelude: bool = false,
     quiet_tmpls: i64 = 0,     // functions below this are left out of stack traces

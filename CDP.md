@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 187 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 5 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 189 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 3 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 5 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -27,7 +27,7 @@ sessions.
 | CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
 | DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | — |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
-| Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
+| Debugger | disable, enable, getScriptSource, setAsyncCallStackDepth | setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
@@ -35,7 +35,7 @@ sessions.
 | Log | clear, disable, enable, startViolationsReport, stopViolationsReport | — | — |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, bringToFront, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | — | — |
-| Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setCustomObjectFormatterEnabled | setAsyncCallStackDepth | — |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setAsyncCallStackDepth, setCustomObjectFormatterEnabled | — | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | activateTarget, attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
@@ -64,6 +64,22 @@ when an emulating client disconnects. Window identifiers distinguish
 separate headless windows. The bounds still describe a fixed viewport.
 Run `CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium --tabs`
 with full Chrome for the tab comparison. The shell lacks a tab strip.
+
+### Asynchronous call stacks
+
+After enabling `Runtime` or `Debugger`, call `setAsyncCallStackDepth` on
+either domain. Both update the same setting. The page uses the largest
+depth requested by any attached client. Set the depth to zero to release
+a subscription. `Debugger.disable` and disconnect also release it.
+
+Warnings, errors, traces and exceptions can include the code that scheduled
+a timer or registered a promise callback. Ordinary console logs keep the
+current stack. The [asynchronous stack check](test/playwright-features.mjs)
+resolves a promise in a different timer from the one that registered it.
+Goose keeps at most 512 scheduling records per engine, ten frames per
+record and 32 parent links per report. Older or oversized stacks can be
+omitted. Async functions, network callbacks and cross-frame chains have
+partial coverage.
 
 ## Accessibility snapshots
 

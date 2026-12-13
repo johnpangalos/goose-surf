@@ -1481,10 +1481,10 @@ const RK_FULFILL: i64 = 0;
 const RK_REJECT: i64 = 1;
 const RK_AWAIT: i64 = 2;      // cap = susp id
 // job kinds
-const JOB_REACTION: i64 = 0;  // a handler, b argument, c derived promise (obj) or undefined, d kind
-const JOB_THENABLE: i64 = 1;  // a promise, b thenable, c then
-const JOB_AWAIT: i64 = 2;     // d susp id, a value, b ok flag (bool)
-const JOB_CALLBACK: i64 = 3;  // a fn, b arg
+const JOB_REACTION: i32 = 0;  // a handler, b argument, c derived promise (obj) or undefined, d kind
+const JOB_THENABLE: i32 = 1;  // a promise, b thenable, c then
+const JOB_AWAIT: i32 = 2;     // d susp id, a value, b ok flag (bool)
+const JOB_CALLBACK: i32 = 3;  // a fn, b arg
 
 fn promise_new(es: Es&) -> i64 {
     let o = obj_new(es, P_PROMISE, OC_PROMISE);
@@ -1501,6 +1501,30 @@ fn promise_new(es: Es&) -> i64 {
 }
 fn promise_state(es: const Es&, p: i64) -> i64 { return es.promises[es.objs[p].a].state; }
 
+const TRACE_PROMISE: i64 = 1;
+const TRACE_SLOTS: i64 = 512;
+// Capture at registration, even for an unsettled promise. Settlement can
+// run in another callback long after the registering function returned.
+fn async_schedule(es: Es&, kind: i64) -> i32 {
+    let r = realm_now(es);
+    if es.realms[r].async_depth == 0 { return 0; }
+    var fi = es.fp - 1;
+    while fi >= 0 && is_prelude(es, es.frames[fi].tmpl) { fi -= 1; }
+    if fi < 0 || es.async_serial == 2147483647 { return es.async_current; }
+    var buf: u16[>..] = [];
+    push_stack(es, buf, fi);
+    if buf.len > 8192 { return es.async_current; }
+    let start = es.units.len;
+    es.units.append(buf[..]);
+    let text = js_tail(es, start);
+    es.async_serial += 1;
+    let id = es.async_serial;
+    let index = ((id as i64) - 1) % TRACE_SLOTS;
+    let item = AsyncTrace { id: id, parent: es.async_current, kind: kind, realm: r, text: text };
+    if index == es.async_traces.len { es.async_traces.push(item); }
+    else { es.async_traces[index] = item; }
+    return id;
+}
 fn enqueue(es: Es&, j: Job) { es.jobs.push(j); }
 
 // Enqueued jobs own their arguments. The old reaction list is no
@@ -1525,11 +1549,11 @@ fn trigger_reactions(es: Es&, p: i64) {
         let re = es.reactions[r];
         if re.kind == RK_AWAIT {
             var okv = v_bool(st == PS_FULFILLED);
-            enqueue(es, Job { kind: JOB_AWAIT, a: v, b: okv, c: v_undef(), d: re.cap });
+            enqueue(es, Job { kind: JOB_AWAIT, trace: re.trace, a: v, b: okv, c: v_undef(), d: re.cap });
         } else if (re.kind == RK_FULFILL && st == PS_FULFILLED) || (re.kind == RK_REJECT && st == PS_REJECTED) {
             var kind: i64 = 0;
             if st == PS_REJECTED { kind = 1; }
-            enqueue(es, Job { kind: JOB_REACTION, a: re.handler, b: v, c: v_obj(re.cap), d: kind });
+            enqueue(es, Job { kind: JOB_REACTION, trace: re.trace, a: re.handler, b: v, c: v_obj(re.cap), d: kind });
         }
         r = re.next;
     }
@@ -1557,12 +1581,12 @@ recursive fn promise_resolve_val(es: Es&, p: i64, v: Val) {
     let then, ok = get(es, v, A_THEN);
     if !ok { let e = es.exc; promise_reject(es, p, e); return; }
     if !is_callable(es, then) { promise_fulfill(es, p, v); return; }
-    enqueue(es, Job { kind: JOB_THENABLE, a: v_obj(p), b: v, c: then });
+    enqueue(es, Job { kind: JOB_THENABLE, trace: es.async_current, a: v_obj(p), b: v, c: then });
 }
 
-fn add_reaction(es: Es&, p: i64, kind: i64, cap: i64, handler: Val) {
+fn add_reaction(es: Es&, p: i64, kind: i64, cap: i64, handler: Val, trace: i32) {
     let rec = es.objs[p].a;
-    let reaction = Reaction { kind: kind, cap: cap, handler: handler };
+    let reaction = Reaction { kind: kind as i32, trace: trace, cap: cap, handler: handler };
     var id = es.free_reaction;
     if id >= 0 {
         es.free_reaction = es.reactions[id].next;
@@ -1581,16 +1605,17 @@ recursive fn promise_then(es: Es&, p: i64, onf: Val, onr: Val, derived: i64) {
     let rec = es.objs[p].a;
     es.promises[rec].handled = true;
     let st = es.promises[rec].state;
+    let trace = async_schedule(es, TRACE_PROMISE);
     if st == PS_PENDING {
-        add_reaction(es, p, RK_FULFILL, derived, onf);
-        add_reaction(es, p, RK_REJECT, derived, onr);
+        add_reaction(es, p, RK_FULFILL, derived, onf, trace);
+        add_reaction(es, p, RK_REJECT, derived, onr, trace);
         return;
     }
     let v = es.promises[rec].value;
     if st == PS_FULFILLED {
-        enqueue(es, Job { kind: JOB_REACTION, a: onf, b: v, c: v_obj(derived), d: 0 });
+        enqueue(es, Job { kind: JOB_REACTION, trace: trace, a: onf, b: v, c: v_obj(derived), d: 0 });
     } else {
-        enqueue(es, Job { kind: JOB_REACTION, a: onr, b: v, c: v_obj(derived), d: 1 });
+        enqueue(es, Job { kind: JOB_REACTION, trace: trace, a: onr, b: v, c: v_obj(derived), d: 1 });
     }
 }
 
@@ -1674,12 +1699,15 @@ var A_REJECT_KEY: i64 = -1;
 recursive fn run_microtasks(es: Es&) {
     if es.in_jobs { return; }
     es.in_jobs = true;
+    let parent = es.async_current;
     while es.job_head < es.jobs.len {
         let j = es.jobs[es.job_head];
         es.job_head += 1;
+        es.async_current = j.trace;
         run_job(es, j);
         if es.job_head == es.jobs.len { es.jobs.clear(); es.job_head = 0; }
     }
+    es.async_current = parent;
     es.in_jobs = false;
 }
 
@@ -1696,8 +1724,8 @@ recursive fn async_await(es: Es&, v: Val) {
 fn add_reaction_await(es: Es&, p: i64, sid: i64) {
     let rec = es.objs[p].a;
     let st = es.promises[rec].state;
-    if st == PS_PENDING { add_reaction(es, p, RK_AWAIT, sid, v_undef()); return; }
-    enqueue(es, Job { kind: JOB_AWAIT, a: es.promises[rec].value, b: v_bool(st == PS_FULFILLED), c: v_undef(), d: sid });
+    if st == PS_PENDING { add_reaction(es, p, RK_AWAIT, sid, v_undef(), es.async_current); return; }
+    enqueue(es, Job { kind: JOB_AWAIT, trace: es.async_current, a: es.promises[rec].value, b: v_bool(st == PS_FULFILLED), c: v_undef(), d: sid });
 }
 
 recursive fn async_resume(es: Es&, sid: i64, v: Val, ok: bool) {

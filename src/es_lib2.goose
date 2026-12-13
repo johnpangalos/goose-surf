@@ -1549,7 +1549,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         },
         710 => {
             if !is_callable(es, a0) { throw_type(es, "The callback provided as parameter 1 is not a function."); return v_undef(), false; }
-            enqueue(es, Job { kind: JOB_CALLBACK, a: a0, b: v_undef(), c: v_undef() });
+            enqueue(es, Job { kind: JOB_CALLBACK, trace: es.async_current, a: a0, b: v_undef(), c: v_undef() });
             return v_undef(), true;
         },
         711, 713, 719, 720 => {
@@ -1564,7 +1564,8 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if id == 713 { interval = max(delay, 1); }
             var fv = a0;
             if !is_callable(es, fv) { fv = v_undef(); }
-            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: !es.no_timers, realm: realm_now(es) });
+            let trace = async_schedule(es, id);
+            es.timers.push(HostTimer { id: tid, due: es.now_ms + delay, fn_v: fv, interval: interval, live: !es.no_timers, trace: trace, realm: realm_now(es) });
             // extra args bound through an array
             if argc > 2 && id != 719 {
                 let extra = array_new(es);

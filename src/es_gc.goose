@@ -213,6 +213,7 @@ fn gc_text(es: Es&) {
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
     for id in es.script_literals { gc_keep_text(es, id); }
+    for t in es.async_traces { gc_keep_text(es, t.text); }
     for id in es.sel_names { gc_keep_text(es, id); }
     for file in es.file_faces { gc_keep_text(es, file.name); }
     for i in es.nodes.len {

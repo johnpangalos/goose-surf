@@ -317,6 +317,7 @@ K.settled = () => {
 };
 const frameBox = n => { const r = $.rect(n), m = $.metrics(n), pad = s => parseFloat($.style(n, 'padding-' + s)) || 0; return { x: r[0] + m[3] + pad('left'), y: r[1] + m[2] + pad('top') }; };
 const forHost = {
+  asyncDepth: $.asyncDepth,
   watchViolations: K.watchViolations,
   stopLoading: K.stopLoading,
   visibility: K.visibility,

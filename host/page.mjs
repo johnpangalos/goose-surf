@@ -55,6 +55,8 @@ export class Page {
   #styleClients = new Set();
   #sheets = new Map();
   #debuggers = new Set();
+  #traceClients = new Map();
+  asyncDepth = 0;
   #sources = new Map();
   #sourceUnits = 0;
   #violationClients = new Map();
@@ -383,6 +385,18 @@ export class Page {
       if (base === frame.base) for (const entry of entries ?? []) this.parsed(frame,entry);
     }).catch(() => {});
   }
+  // Chromium captures one shared stack at the largest requested depth.
+  // Runtime and Debugger update the same setting within a session.
+  async #setDepth(session, depth) {
+    if (depth > 0) this.#traceClients.set(session, Math.min(32, depth));
+    else if (!this.#traceClients.delete(session)) return;
+    let next = 0;
+    for (const n of this.#traceClients.values()) next = Math.max(next, n);
+    if (next === this.asyncDepth || this.#closed) return;
+    this.asyncDepth = next;
+    await Promise.all([...this.main.tree()].filter(f => f.base && f.engine)
+      .map(f => f.hook('asyncDepth', next).catch(() => {})));
+  }
   #stopDebugger(sessionId) {
     if (!this.#debuggers.delete(sessionId) || this.#debuggers.size) return;
     this.#sources.clear();
@@ -682,7 +696,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#setDepth(sessionId, 0); this.#watchViolations(sessionId); this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -800,13 +814,19 @@ export class Page {
       }
       if (domain === 'Overlay') this.#highlights.delete(sessionId);
       if (domain === 'CSS') this.#stopStyles(sessionId);
-      if (domain === 'Debugger') this.#stopDebugger(sessionId);
+      if (domain === 'Debugger') { await this.#setDepth(sessionId, 0); this.#stopDebugger(sessionId); }
       if (domain === 'Log') await this.#watchViolations(sessionId);
       if (domain === 'Runtime') { this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); }
       if (domain === 'Fetch') this.network.disableFetch();
       return {};
     }
     switch (method) {
+      case 'Runtime.setAsyncCallStackDepth':
+      case 'Debugger.setAsyncCallStackDepth':
+        if (!domains?.has('Runtime') && !domains?.has('Debugger')) throw new Error('Debugger agent is not enabled');
+        if (!Number.isInteger(p.maxDepth)) throw new Error('Invalid parameters');
+        await this.#setDepth(sessionId, p.maxDepth);
+        return {};
       case 'Log.startViolationsReport':
         if (!domains?.has('Log')) throw new Error('Log is not enabled');
         if (!Array.isArray(p.config)) throw new Error('config must be an array');
@@ -1281,6 +1301,6 @@ const STUBS = new Set([
   'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors',
   'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
-  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',
+  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',
   'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);
