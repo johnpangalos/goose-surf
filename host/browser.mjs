@@ -2,6 +2,7 @@ import { Engine } from './engine.mjs';
 // The browser of one CDP connection: its contexts, targets and sessions.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
 import { CookieJar } from './cookies.mjs';
 import { Page, USER_AGENT } from './page.mjs';
@@ -40,6 +41,7 @@ class Context {
 }
 
 export class Browser {
+  blockRequest = null;
   layoutMode = 'full';
   renderer = {enabled:true, active:false, framesRendered:0, partialFramesRendered:0,
     relaunchCount:0, rendererWasmBytes:null, rendererWasmDeltaBytes:null, initialRes:null, partialRaster:true};
@@ -371,6 +373,11 @@ export class Browser {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.setOutboundFilters':
+        try {
+          this.blockRequest = requestFilter(p);
+          return {ok:true};
+        } catch (e) { return {ok:false,error:e.message}; }
       case 'Kitesurf.setStorageState': return this.#importStores(p);
       case 'Kitesurf.getRendererInfo': return {...this.renderer};
       case 'Kitesurf.setPartialRaster':

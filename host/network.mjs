@@ -217,6 +217,8 @@ export class PageNetwork {
           ...(redirected ? { redirectResponse: redirected } : {}), type, frameId: frame.id, hasUserGesture: false,
         });
         if (this.offline && target.protocol !== 'data:') return fail('net::ERR_INTERNET_DISCONNECTED');
+        if (/^https?:$/.test(target.protocol) && page.browser.blockRequest?.(hop,type))
+          return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
         let response = null, wire = null;
         if (kind === 'document' && target.protocol === 'data:') {
@@ -229,6 +231,8 @@ export class PageNetwork {
           else request = { ...request, ...verdict.request };
         }
         if (!response) {
+          if (request.url !== hop && page.browser.blockRequest?.(request.url,type))
+            return fail('net::ERR_BLOCKED_BY_CLIENT');
           if (!/^https?:$/.test(target.protocol)) return fail('net::ERR_UNKNOWN_URL_SCHEME');
           if (script && tainted && mode !== 'no-cors') {
             const unsafe = unsafeHeaders(request.headers.filter(([k]) => headers.some(([x]) => x.toLowerCase() === k.toLowerCase())));

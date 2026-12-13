@@ -2636,6 +2636,46 @@ T.storageFrames = async ({ page }) => {
   await page.waitForFunction(() => changes.length === 2);
   assert.deepEqual(await page.evaluate(() => changes), [['frame', 'one', true, 'two'], ['frame', 'two', true, 'two']]);
 };
+T.requestFilters = async ({page,context}) => {
+  if (real) return;
+  await page.goto(base+'/');
+  const c = await context.newCDPSession(page);
+  const filters = options => c.send('Kitesurf.setOutboundFilters',options);
+  const read = path => page.evaluate(async path=>{
+    try { return (await fetch(path)).ok; } catch { return false; }
+  },path);
+  try {
+    assert.equal(await read('/redirect'),true);
+    assert.deepEqual(await filters({
+      allowResourceTypes:['document','FETCH'],
+      allowRequestPattern:['^http://127[.]0[.]0[.]1:[0-9]{2,5}/(?:api|redirect|two)\\b'],
+      rejectRequestPattern:['/two$','[?]skip=(yes|true)$']
+    }),{ok:true});
+    assert.equal(await read('/api?skip=no'),true);
+    assert.equal(await read('/api?skip=yes'),false);
+    assert.equal(await read('/redirect'),false);
+    assert.equal(await read('/'),false);
+    await page.route('**/api?again=1',r=>r.continue({url:base+'/two'}));
+    assert.equal(await read('/api?again=1'),false);
+    const socket = await page.evaluate(()=>new Promise(resolve=>{
+      const ws = new WebSocket(location.href.replace(/^http/,'ws'));
+      ws.onopen = () => { ws.close(); resolve(true); };
+      ws.onerror = () => resolve(false);
+    }));
+    assert.equal(socket,false);
+    for (const source of ['[','x{1001}','(?=test)','(foo)\\1','(abc{100}){100}']) {
+      const bad = await filters({allowRequestPattern:[source]});
+      assert.equal(bad.ok,false,source);
+      assert.ok(bad.error);
+    }
+    assert.equal(await read('/api?skip=true'),false);
+    assert.deepEqual(await filters({rejectResourceTypes:['FeTcH']}),{ok:true});
+    assert.equal(await read('/api'),false);
+    await page.goto(base+'/two');
+    assert.deepEqual(await filters({}),{ok:true});
+    assert.equal(await read('/api'),true);
+  } finally { await filters({}); await c.detach(); }
+};
 T.fixtureStorage = async ({browser,page,context}) => {
   if (real) return;
   const c = await context.newCDPSession(page);

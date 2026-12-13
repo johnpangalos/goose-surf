@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 170 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 171 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 16 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 15 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
-| Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setPartialRaster, setStorageState | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setOutboundFilters, setPartialRaster, setStorageState | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -242,6 +242,23 @@ and sends document updates on main-frame navigation. Path inspection
 handles ordinary element children. Shadow piercing, exact stylesheet
 source ranges, shorthand lists and the full set of DOM mutation events
 remain incomplete.
+
+## Local request filters
+
+`Kitesurf.setOutboundFilters` replaces the connection’s filters. Pass
+`allowRequestPattern` or `rejectRequestPattern` for URL patterns and
+`allowResourceTypes` or `rejectResourceTypes` for case-insensitive
+resource type names. A rejection takes priority. Each nonempty allow
+list must match. Send an empty object to clear the filters. An invalid
+pattern leaves the previous settings in place.
+
+The host checks HTTP requests, redirects, intercepted URL changes and
+WebSocket connections. The [local loading policy](docs/loading-policy.md)
+still applies. Patterns support literals, groups, character classes,
+alternatives, anchors, word boundaries and bounded or unbounded repeats.
+They exclude lookaround, named groups and backreferences. Each side
+accepts up to 32 patterns of 500 characters each. A finite repeat
+cannot exceed 1,000. The matcher limits expansion to 8,192 steps.
 
 ## Storage behavior
 

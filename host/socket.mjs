@@ -23,6 +23,7 @@ export class PageSocket {
       tell(m);
     };
     this.#emit('Created', { url, initiator: { type: 'script' } });
+    if (page.browser.blockRequest?.(url,'WebSocket')) { this.#fail('net::ERR_BLOCKED_BY_CLIENT'); return; }
     if (network.unreachable(href)) { this.#fail('net::ERR_FAILED'); return; }
     const cookie = jar.header(href, /^https?:/.test(frame.site) ? frame.site : null);
     const headers = { ...network.extraHeaders, Origin: frame.origin, 'User-Agent': page.userAgent, ...(cookie ? { Cookie: cookie } : {}) };
