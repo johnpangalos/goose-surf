@@ -1,6 +1,7 @@
 // Native primitives behind the web platform prelude (web.js). They hang off
 // one hidden object that only the prelude sees.
 import ks_dom;
+import ks_encoding;
 import ks_image;
 import ks_html;
 import ks_sel;
@@ -264,36 +265,6 @@ fn utf8_of(es: Es&, t: i64) -> i64 {
     for c in b { es.units.push(c as u16); }
     return str_from_tail(es, start);
 }
-// How many bytes the well formed UTF-8 at `at` takes; less than none for how
-// many are to be taken for a mistake.
-fn utf8_good(es: const Es&, at: i64, n: i64) -> i64 {
-    let c = (es.units[at] & 255) as i64;
-    if c < 0x80 { return 1; }
-    if c < 0xC2 || c > 0xF4 { return -1; }
-    var lo: i64 = 0x80;
-    var hi: i64 = 0xBF;
-    if c == 0xE0 { lo = 0xA0; } else if c == 0xED { hi = 0x9F; } else if c == 0xF0 { lo = 0x90; } else if c == 0xF4 { hi = 0x8F; }
-    let want = if c < 0xE0 { 1 } else if c < 0xF0 { 2 } else { 3 };
-    for i in 1..want + 1 {
-        if i >= n { return -i; }
-        let x = (es.units[at + i] & 255) as i64;
-        if x < lo || x > hi { return -i; }
-        lo = 0x80;
-        hi = 0xBF;
-    }
-    return want + 1;
-}
-fn text_of_utf8(es: Es&, t: i64) -> i64 {
-    let s = es.strs[t];
-    var b: u8[>..] = [];
-    var at: i64 = 0;
-    while at < s.len {
-        let n = utf8_good(es, s.start + at, s.len - at);
-        if n > 0 { for i in n { b.push((es.units[s.start + at + i] & 255) as! u8); } at += n; }
-        else { b.push(0xEF); b.push(0xBF); b.push(0xBD); at -= n; }
-    }
-    return str_new(es, b[..]);
-}
 // These native functions read the calling realm. Allocate them once
 // before gc_init, alongside the shared language builtins. The prelude
 // adds its own JS helpers to a private object for each document.
@@ -414,6 +385,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "rangeRect", 1461);
     web_fn(es, o, "utf8", 1462);
     web_fn(es, o, "unutf8", 1463);
+    web_fn(es, o, "decodeText", 1594);
+    web_fn(es, o, "encodeText", 1595);
     native_bytes_install(es, o);
     page_natives(es, o);
     install_web(es, es.global);
@@ -804,7 +777,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585 => { return; }, // asciiLower only reads the input
-        1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
+        1462, 1463, 1474, 1531, 1594, 1595 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
     }
     // The node accessors take an opaque node wrapper first.
@@ -1145,7 +1118,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1445 { html_open(es, node_of(es, a0)); es.doc_quirks = false; es.doc_limited = false; return v_undef(), true; }
     if id == 1462 { let t = web_str(es, a0); return fresh_text_result(es, utf8_of(es, t)), true; }
-    if id == 1463 { let t = web_str(es, a0); return v_str(text_of_utf8(es, t)), true; }
+    if id == 1463 { let t = web_str(es, a0); return charset_decode(es, ENC_UTF8, t, false, false, 0), true; }
+    if id == 1595 { return charset_encode(es, a0, arg(es, ab, argc, 1)), true; }
+    if id == 1594 {
+        let bytes = arg(es, ab, argc, 1);
+        if a0.k != VK_STR || bytes.k != VK_STR { return v_null(), true; }
+        let kind = charset_kind(es, a0.r);
+        let fatal = arg(es, ab, argc, 2).r != 0;
+        let stream = arg(es, ab, argc, 3).r != 0;
+        let state = arg(es, ab, argc, 4).n as! i64;
+        return charset_decode(es, kind, bytes.r, fatal, stream, state), true;
+    }
     if id == 1446 { // feed(html, final, records, hasDefinitions, prepared, slots)
         let records = arg(es, ab, argc, 2);
         let slots = arg(es, ab, argc, 5);

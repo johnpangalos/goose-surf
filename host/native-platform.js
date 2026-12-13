@@ -15,6 +15,7 @@ const hide = (o, k, v) => Object.defineProperty(o, k, {value:v, writable:true});
 const tag = (c, name) => hide(c.prototype, Symbol.toStringTag, name);
 const $ = {
   symbol: Symbol,
+  encodeText: (name, text) => bridge(29, 0, name, text),
   utf8: s => unescape(encodeURIComponent(s)),
   unutf8: b => decodeURIComponent(escape(b)),
 };
@@ -60,8 +61,6 @@ async function answer(network, frame, o) {
     }
     case 'encoding': return encodingOf(o.label);
     case 'declared': return inMeta(o.text);
-    case 'encode': return $.utf8(o.text);
-    case 'decode': return {text: $.unutf8(o.bytes)};
     default: return null;
   }
 }
@@ -106,10 +105,14 @@ class Buffer {
 const decoderFor = () => null;
 class TextDecoder {
   constructor(label = 'utf-8') {
-    this.encoding = label.toLowerCase().replace(/^utf8$/, 'utf-8').replace(/^(latin1|iso-8859-1|ascii)$/, 'windows-1252');
-    if (!['utf-8','windows-1252'].includes(this.encoding)) throw RangeError('Unsupported encoding');
+    this.encoding = encodingOf(label);
+    if (!this.encoding) throw RangeError('Unsupported encoding');
   }
-  decode(bytes) { return this.encoding === 'utf-8' ? bytes.toString().replace(/^\uFEFF/, '') : bytes.toString('latin1'); }
+  decode(bytes) {
+    const text = bridge(28, 0, this.encoding, bytes.toString('latin1'));
+    if (text === null) throw TypeError('Invalid encoded text');
+    return this.encoding.startsWith('UTF-') ? text.replace(/^\uFEFF/, '') : text;
+  }
 }
 const requests = new Map();
 function fetch(url, {method, headers, signal, body}) {

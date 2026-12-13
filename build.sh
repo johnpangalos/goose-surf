@@ -41,6 +41,7 @@ mkdir -p out/assets/fonts
 "toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
+cp host/encoding-indexes.bin host/ENCODING-LICENSE out/assets/
 cat src/web/*.js > out/assets/web.js
 # Optional hint for the order of object allocations during page startup.
 # Building elsewhere can still work if this kernel cannot run the engine.

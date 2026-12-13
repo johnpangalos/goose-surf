@@ -16,7 +16,7 @@ const pctQuery = (s, u, encoding) => {
   return inEncoding(s, encoding).map(b => (typeof b === 'number' ? `%26%23${b}%3B` : b.replace(/[^!$-&(-;=?-~]/g, c => hexByte(c.charCodeAt(0))))).join('');
 };
 // Text as the bytes of an encoding, piece by piece; numbers are what it lacks.
-const inEncoding = (s, encoding) => K.ask('encode', { text: s, encoding });
+const inEncoding = (s, encoding) => $.encodeText(encoding, s);
 // What a page's URLs and forms are encoded in.
 const outEncoding = () => { const c = K.charset || 'UTF-8'; return c.startsWith('UTF-16') || c === 'replacement' ? 'UTF-8' : c; };
 

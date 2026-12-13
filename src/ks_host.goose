@@ -6,6 +6,7 @@ import es_lib3;
 import es_regex;
 import es_run;
 import es_gc;
+import ks_encoding;
 import os;
 
 extern fn transport(op: i64, id: i64, data: const u8[:]) -> i64;
@@ -38,6 +39,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let op = arg(es, ab, argc, 0).n as! i64;
     let channel = arg(es, ab, argc, 1).n as! i64;
     let data = arg(es, ab, argc, 2);
+    if op == 29 { return charset_encode(es, data, arg(es, ab, argc, 3)), true; }
+    if op == 28 {
+        let bytes = arg(es, ab, argc, 3);
+        if data.k != VK_STR || bytes.k != VK_STR { return v_null(), true; }
+        let kind = charset_kind(es, data.r);
+        return charset_decode(es, kind, bytes.r, channel != 0, false, 0), true;
+    }
     var buf: u8[>..] = [];
     if data.k == VK_STR { str_utf8(es, data.r, buf); }
     let result = transport(op, channel, buf[..]);

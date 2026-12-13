@@ -112,7 +112,6 @@ export class Frame {
     clearTimeout(this.#idleTimer);
     this.page.network.cancel(this);
     this.#streams.clear();
-    this.decoders?.clear();
     this.#sockets.drop();
     for (const w of this.workers.values()) w.close();
     this.workers.clear();

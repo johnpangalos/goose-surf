@@ -30,7 +30,7 @@ for path in [src / "web.js", *fonts]:
     if n <= 0:
         raise ValueError(f"Cannot compress {path}")
     target.with_name(path.name + ".lz4").write_bytes(len(data).to_bytes(4, "little") + buf[:n])
-for name in ["host.js", "editing.js", "scene_host.wasm"]:
+for name in ["host.js", "editing.js", "scene_host.wasm", "encoding-indexes.bin", "ENCODING-LICENSE"]:
     shutil.copyfile(src / name, dest / name)
 if (src / "web.slots").exists():
     shutil.copyfile(src / "web.slots", dest / "web.slots")

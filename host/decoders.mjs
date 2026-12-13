@@ -25,7 +25,7 @@ const twoByte = (isLead, isTrail, find) => () => {
 };
 const BIG5_PAIRS = { 1133: '\u00ca\u0304', 1135: '\u00ca\u030c', 1164: '\u00ea\u0304', 1166: '\u00ea\u030c' };
 const DECODERS = {
-  'EUC-KR': twoByte(b => b > 0x80 && b < 0xff, b => b > 0x40 && b < 0xff, (a, b) => indexOf('korean')[(a - 0x81) * 190 + b - 0x41]),
+  'EUC-KR': twoByte(b => b > 0x80 && b < 0xff, b => b > 0x40 && b < 0xff, (a, b) => indexOf('euc-kr')[(a - 0x81) * 190 + b - 0x41]),
   Big5: twoByte(b => b > 0x80 && b < 0xff, b => (b > 0x3f && b < 0x7f) || (b > 0xa0 && b < 0xff), (a, b) => { const p = (a - 0x81) * 157 + b - (b < 0x7f ? 0x40 : 0x62); return BIG5_PAIRS[p] ?? indexOf('big5')[p]; }),
   Shift_JIS: () => {
     let lead = 0;

@@ -78,6 +78,9 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/legacy') return send('text/html; charset=shift_jis',
+    Buffer.from('<!doctype html><title>\x93\x8c\x8b\x9e</title><a href="?q=\x93\x8c">Search</a>' +
+      '<form method=post action=/echo><input name=q value="\x93\x8c\x8b\x9e&#129311;"><button>Send</button></form>', 'latin1'));
   if (pathname === '/cache-control') return send('text/plain', q.headers['cache-control'] || '');
   if (pathname === '/cache-picture') {
     const width = 8 + ++pictureRequests;
@@ -984,6 +987,50 @@ T.domConstruction = async ({ page }) => {
     return rows;
   });
   assert.deepEqual(widths, [[10,10,10], [10,20,30], [10,10,10], [10,10,10], [40,20,30], [10,10,10]]);
+};
+T.decoderLifetime = async ({page}) => {
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    window.abandoned = new TextDecoder('shift_jis');
+    abandoned.decode(Uint8Array.of(0x93), {stream:true});
+  });
+  await page.goto(base + '/app');
+  assert.equal(await page.evaluate(() =>
+    new TextDecoder('iso-2022-jp').decode(Uint8Array.of(27,36))), '\ufffd$');
+  const results = await page.evaluate(() => {
+    const read = (label, bytes) => {
+      const d = new TextDecoder(label, {fatal:true});
+      const parts = bytes.map(x => d.decode(Uint8Array.of(x), {stream:true}));
+      return [d.encoding, parts.join('') + d.decode()];
+    };
+    const texts = [
+      read('  ms_kanji ', [0x93,0x8c,0x8b,0x9e]),
+      read('iso-2022-jp', [27,36,66,69,108,27,40,66,65]),
+      read('euc-jp', [0xb3,0xa4]),
+      read('big5', [0xae,0xfc,0xac,0x76]),
+      read('euc-kr', [0xc7,0xd1]),
+      read('gbk', [0x95,0x30,0xf8,0x31]),
+      read('latin1', [128,0xa3,0xe9]),
+      read('utf-16', [255,254,0x3e,0xd8,0xbf,0xde]),
+    ];
+    const fatal = new TextDecoder('gb18030', {fatal:true});
+    fatal.decode(Uint8Array.of(0x81,0x30), {stream:true});
+    let error = '';
+    try { fatal.decode(); } catch (e) { error = e.name; }
+    return [texts, error, fatal.decode(Uint8Array.of(0x41))];
+  });
+  assert.deepEqual(results, [[
+    ['shift_jis','東京'], ['iso-2022-jp','東A'], ['euc-jp','海'],
+    ['big5','海洋'], ['euc-kr','한'], ['gbk','🪿'],
+    ['windows-1252','€£é'], ['utf-16le','🪿'],
+  ], 'TypeError', 'A']);
+};
+T.documentEncoding = async ({page}) => {
+  await page.goto(base + '/legacy');
+  assert.deepEqual(await page.evaluate(() => [document.characterSet, document.title,
+    document.querySelector('a').search]), ['Shift_JIS', '東京', '?q=%93%8C']);
+  await Promise.all([page.waitForURL(base + '/echo'), page.click('button')]);
+  assert.match(await page.textContent('#o'), /q=%93%8C%8B%9E%26%23129311%3B$/);
 };
 T.compression = async ({ page }) => {
   const raw = Buffer.from(Array.from({length: 4096}, (_, i) => (i * 13 + (i >> 5)) & 255));

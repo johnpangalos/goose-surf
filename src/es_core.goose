@@ -1012,6 +1012,9 @@ root struct Es {
     img_order: i64[>..] = [], img_free: i64[>..] = [],
     ipix: u8[>..] = [],       // RGBA pixels of all of them
     node_img: dictionary<i64, i64> = dictionary<i64, i64> {}, // image shown by an element
+    // Legacy text tables are loaded only for pages that request them.
+    charset_index: u32[>..] = [], charset_reverse: u16[>..] = [],
+    charset_last: i64 = -1,
     isrc: u8[>..] = [], idat: u8[>..] = [], itmp: u8[>..] = [], ipal: i64[>..] = [],
     huf: i64[>..] = [], hlen: i64[>..] = [], hlen2: i64[>..] = [],
     lz_pre: i64[>..] = [], lz_byte: i64[>..] = [], lz_stack: i64[>..] = [],

@@ -278,52 +278,22 @@ tag(FileReader, 'FileReader');
 const encodings = new Map([['utf-8', 'UTF-8'], ['utf8', 'UTF-8'], ['utf-16le', 'UTF-16LE'], ['utf-16be', 'UTF-16BE']]);
 const encodingNamed = label => {
   const l = lc(str(label)).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-  if (!encodings.has(l)) encodings.set(l, /^[\x20-\x7e]+$/.test(l) ? K.ask('encoding', { label: l }) : null);
+  if (!encodings.has(l)) {
+    const name = /^[\x20-\x7e]{1,64}$/.test(l) && K.ask('encoding', { label: l });
+    if (!name) return null;
+    encodings.set(l, name);
+  }
   return encodings.get(l);
 };
-const UTF8TAIL = /(?:[\xc2-\xdf]|\xe0[\xa0-\xbf]?|[\xe1-\xec\xee\xef][\x80-\xbf]?|\xed[\x80-\x9f]?|\xf0(?:[\x90-\xbf][\x80-\xbf]?)?|[\xf1-\xf3](?:[\x80-\xbf][\x80-\xbf]?)?|\xf4(?:[\x80-\x8f][\x80-\xbf]?)?)$/;
-const count = (s, x) => s.split(x).length - 1;
-const singleBytes = new Map(); // encoding -> its upper half
-const upperHalf = name => { let t = singleBytes.get(name); if (!t) { let b = ''; for (let i = 128; i < 256; i++) b += String.fromCharCode(i); singleBytes.set(name, t = K.ask('decode', { encoding: name, bytes: b }).text); } return t; };
-let decoderSeq = 0;
-// Decodes bytes, a piece at a time with `stream`; null for an error when fatal.
-const decodeBytes = (d, s, stream) => {
-  const { name, fatal } = d;
-  s = d.rest + s;
-  d.rest = '';
-  let out;
-  if (name === 'UTF-8') {
-    if (stream) { const m = UTF8TAIL.exec(s); if (m) { d.rest = m[0]; s = s.slice(0, m.index); } }
-    out = unutf8(s);
-    if (fatal && out.includes('\ufffd') && count(out, '\ufffd') !== count(s, '\xef\xbf\xbd')) return null;
-  } else if (name === 'UTF-16LE' || name === 'UTF-16BE') {
-    const a = name === 'UTF-16BE' ? 0 : 1, odd = s.length % 2, units = [];
-    const unit = i => (s.charCodeAt(i + a) << 8) | s.charCodeAt(i + 1 - a);
-    let n = s.length - odd;
-    if (odd && stream) d.rest = s[s.length - 1];
-    if (stream && n && (unit(n - 2) & 0xfc00) === 0xd800) { d.rest = s.slice(n - 2, n) + d.rest; n -= 2; }
-    out = '';
-    for (let i = 0; i < n; i += 2) { units.push(unit(i)); if (units.length > 4096) { out += String.fromCharCode(...units); units.length = 0; } }
-    out += String.fromCharCode(...units);
-    const lone = !out.isWellFormed();
-    if (fatal && (lone || (odd && !stream))) return null;
-    if (lone) out = out.toWellFormed();
-    if (odd && !stream) out += '\ufffd';
-  } else if (/^(Big5|EUC-|GBK|gb18030|ISO-2022|Shift_JIS)/.test(name)) {
-    if (!d.id) d.id = ++decoderSeq;
-    const r = K.ask('decode', { encoding: name, bytes: s, fatal, stream, id: d.id });
-    if (!stream) d.id = 0;
-    if (r.error) return null;
-    out = r.text;
-  } else if (name === 'x-user-defined') out = s.replace(/[\x80-\xff]/g, c => String.fromCharCode(0xf700 + c.charCodeAt(0)));
-  else if (/[\x80-\xff]/.test(s)) {
-    const t = upperHalf(name);
-    out = s.replace(/[\x80-\xff]/g, c => t[c.charCodeAt(0) - 128]);
-    if (fatal && out.includes('\ufffd')) return null;
-  } else out = s;
-  return out;
+// The stream owns its incomplete prefix, even when a worker or another
+// document decodes a different encoding at the same time.
+const decodeBytes = (d, bytes, stream) => {
+  const result = $.decodeText(d.name, bytes, d.fatal, stream, d.state);
+  if (!stream || result === null) return result;
+  d.state = result[1];
+  return result[0];
 };
-const decodeAll = (bytes, name) => decodeBytes({ name, fatal: false, rest: '' }, bytes, false);
+const decodeAll = (bytes, name) => $.decodeText(name, bytes, false, false, 0);
 const markOf = b => (b.startsWith('\xef\xbb\xbf') ? ['UTF-8', 3] : b.startsWith('\xfe\xff') ? ['UTF-16BE', 2] : b.startsWith('\xff\xfe') ? ['UTF-16LE', 2] : null);
 // Bytes as text: by their mark, a label, a MIME type's charset, or UTF-8.
 const textOfBytes = (d, label, type) => {
@@ -332,10 +302,14 @@ const textOfBytes = (d, label, type) => {
   const mark = markOf(d);
   return mark ? decodeAll(d.slice(mark[1]), mark[0]) : decodeAll(d, name || 'UTF-8');
 };
+const TE = $.symbol('encoder');
+const checkEncoder = self => { if (!self || self[TE] !== self) throw new TypeError('Illegal invocation'); };
 class TextEncoder {
-  get encoding() { return 'utf-8'; }
-  encode(input = '') { return unpack(utf8(usvOrThrow(input))); }
+  constructor() { hide(this, TE, this); }
+  get encoding() { checkEncoder(this); return 'utf-8'; }
+  encode(input = '') { checkEncoder(this); return unpack(utf8(usvOrThrow(input))); }
   encodeInto(source, destination) {
+    checkEncoder(this);
     need(2, arguments, "'encodeInto' on 'TextEncoder'");
     if (!(destination instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
     let read = 0, written = 0;
@@ -351,28 +325,39 @@ class TextEncoder {
 }
 tag(TextEncoder, 'TextEncoder');
 const TD = $.symbol('decoder');
-const newDecoder = (label, options, what) => {
+const newDecoder = (owner, type, label, options) => {
+  const what = type.name;
   const name = encodingNamed(label);
   if (!name || name === 'replacement') throw new RangeError(`Failed to construct '${what}': The encoding label provided ('${label}') is invalid.`);
   const o = asObject(options, `Failed to construct '${what}'`);
-  return { name, fatal: !!o.fatal, ignore: !!o.ignoreBOM, rest: '', going: false, marked: false, id: 0 };
+  return { owner, type, name, fatal: !!o.fatal, ignore: !!o.ignoreBOM, state: 0, going: false, marked: false };
 };
 const runDecoder = (d, bytes, stream) => {
-  if (!d.going) { d.rest = ''; d.marked = false; d.id = 0; }
+  if (!d.going) { d.state = 0; d.marked = false; }
   d.going = stream;
   let out = decodeBytes(d, bytes, stream);
-  if (out === null) { d.going = false; d.rest = ''; throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid."); }
+  if (out === null) { d.going = false; d.state = 0; throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid."); }
   if (!d.ignore && !d.marked && out !== '' && /^(UTF-8|UTF-16.E)$/.test(d.name)) { d.marked = true; if (out.charCodeAt(0) === 0xfeff) out = out.slice(1); }
   return out;
 };
 const sourceBytes = v => { const b = bytesOf(v); if (b === null || v instanceof Blob) throw new TypeError("parameter 1 is not of type 'ArrayBuffer'."); return b; };
-const decoderMembers = C => getters(C.prototype, { encoding() { return lc(this[TD].name); }, fatal() { return this[TD].fatal; }, ignoreBOM() { return this[TD].ignore; } });
+const decoderOf = (self, C) => {
+  const d = self && self[TD];
+  if (!d || d.owner !== self || d.type !== C) throw new TypeError('Illegal invocation');
+  return d;
+};
+const decoderMembers = C => getters(C.prototype, {
+  encoding() { return lc(decoderOf(this, C).name); },
+  fatal() { return decoderOf(this, C).fatal; },
+  ignoreBOM() { return decoderOf(this, C).ignore; },
+});
 class TextDecoder {
-  constructor(label = 'utf-8', options = {}) { hide(this, TD, newDecoder(label, options, 'TextDecoder')); }
+  constructor(label = 'utf-8', options = {}) { hide(this, TD, newDecoder(this, TextDecoder, label, options)); }
   decode(input = undefined, options = {}) {
-    if (input !== undefined) sourceBytes(input);
+    const decoder = decoderOf(this, TextDecoder);
+    const bytes = input === undefined ? '' : sourceBytes(input);
     const stream = !!asObject(options, "Failed to execute 'decode' on 'TextDecoder'").stream;
-    return runDecoder(this[TD], input === undefined ? '' : sourceBytes(input), stream);
+    return runDecoder(decoder, bytes, stream);
   }
 }
 decoderMembers(TextDecoder);
@@ -381,7 +366,7 @@ const transformMembers = C => getters(C.prototype, { readable() { return this[TS
 const TS = $.symbol('transform');
 class TextDecoderStream {
   constructor(label = 'utf-8', options = {}) {
-    const d = newDecoder(label, options, 'TextDecoderStream');
+    const d = newDecoder(this, TextDecoderStream, label, options);
     hide(this, TD, d);
     hide(this, TS, makeTransform((chunk, put) => { const t = runDecoder(d, sourceBytes(chunk), true); if (t !== '') put(t); }, put => { const t = runDecoder(d, '', false); if (t !== '') put(t); }));
   }
@@ -399,7 +384,7 @@ class TextEncoderStream {
       if (s !== '') put(unpack(utf8(s)));
     }, put => { if (lead) put(unpack('\xef\xbf\xbd')); }));
   }
-  get encoding() { return 'utf-8'; }
+  get encoding() { if (!this[TS]) throw new TypeError('Illegal invocation'); return 'utf-8'; }
 }
 transformMembers(TextEncoderStream);
 tag(TextEncoderStream, 'TextEncoderStream');

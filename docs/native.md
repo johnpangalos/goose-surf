@@ -36,6 +36,13 @@ python3 tools/pack-assets.py out/assets out/packed
 ./out/ks-serve --assets out/packed --port 0
 ```
 
+The built directory includes the [Encoding Standard](https://encoding.spec.whatwg.org/)
+indexes and their [license](../host/ENCODING-LICENSE). The native host and
+page engine load the compressed data on demand. A stream keeps incomplete
+bytes on its decoder, so it can be collected even if it never receives a
+final chunk. To reproduce the tables from the pinned input files, see
+[the generator](../tools/encoding-indexes.py).
+
 Ship only the selected assets directory with the two executables and
 licenses. The packer keeps regular and bold Liberation Sans ready for
 first paint. Add `--all-fonts` for the smallest directory at the cost of
