@@ -415,6 +415,7 @@ export class Frame {
     this.base = page.nextContext(CONTEXT_STEP);
     this.#mark('init');
     if (this.main) {
+      page.resetScene();
       page.network.committed(loaderId);
       page.emit('Runtime', 'Runtime.executionContextsCleared', {});
       page.emit('DOM', 'DOM.documentUpdated', {});

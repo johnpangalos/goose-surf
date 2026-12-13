@@ -966,6 +966,7 @@ root struct Es {
     span_count: i64 = 0, spans: PaintSpan[>..] = [],
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
+    scene_capture: i64 = -1, // which capture owns the saved PNG bands
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_patches: u8[>..] = [],

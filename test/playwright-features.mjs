@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
+import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -3049,6 +3050,8 @@ T.scrolling = async ({ page }) => {
   await page.mouse.wheel(0, 250);
   await page.waitForFunction(() => scrollY === 250);
 };
+if (!real) T.sceneStream = async ({page}) => sceneStream(page,base);
+
 T.screencast = async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 200 });
   await page.setContent('<div style="width:60px;height:60px;background:red"></div>');

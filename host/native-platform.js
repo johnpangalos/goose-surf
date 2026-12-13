@@ -30,6 +30,7 @@ class Process {
   writeLine(text) { bridge(6, this.id, text); }
   kill() { engines.delete(this.id); bridge(7, this.id); }
 }
+function sceneKey(png) { return atob(bridge(24,256,png)).slice(0,8); }
 function scriptHash(text) {
   const bytes = atob(bridge(24, 256, btoa($.utf8(text.toWellFormed()))));
   let hex = '';

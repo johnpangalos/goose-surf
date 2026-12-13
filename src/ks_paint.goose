@@ -2493,6 +2493,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     }
 }
 fn release_raster(es: Es&) {
+    es.scene_capture = -1;
     es.frame_ready = false;
     es.frame_partial = false;
     es.frame_layers.clear(); es.frame_damage.clear();
@@ -3089,9 +3090,17 @@ fn png_band_size(w: i64, h: i64) -> bool {
 // Independently encoded bands allow replay even when an earlier band
 // changes length. Absolute hash offsets limit each dictionary to its band.
 // End nonfinal blocks with an empty stored block for byte alignment.
+fn png_sum(sum: i64, local: i64, n: i64) -> i64 {
+    // Combine Adler-32 sums, accounting for the initial 1 in each
+    // band and the length over which the preceding sum contributes.
+    let s1 = ((sum & 65535) + (local & 65535) + 65520) % 65521;
+    let s2 = ((sum >> 16) + (local >> 16) + n * ((sum & 65535) + 65520)) % 65521;
+    return (s2 << 16) | s1;
+}
+fn band_rows(stride: i64) -> i64 { return max(1, min(48, 196608 / (stride + 1))); }
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
-    let rows = max(1, min(48, 196608 / (stride + 1)));
+    let rows = band_rows(stride);
     let count = (es.ph + rows - 1) / rows;
     let keep = es.frame_ready;
     let prev = keep && es.frame_partial && es.png_bands.len == count;
@@ -3132,11 +3141,7 @@ fn png_bands(es: Es&) {
             if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
             if end != es.ph { put_bits(es, b, 0xFFFF0000, 32); }
         }
-        // Combine Adler-32 sums, accounting for the initial 1 in each
-        // band and the length over which the preceding sum contributes.
-        let s1 = ((sum & 65535) + (local & 65535) + 65520) % 65521;
-        let s2 = ((sum >> 16) + (local >> 16) + n * ((sum & 65535) + 65520)) % 65521;
-        sum = (s2 << 16) | s1;
+        sum = png_sum(sum, local, n);
         if keep {
             let item = PngBand { at: at, end: es.zout.len, sum: local };
             if prev { es.png_bands[i] = item; }
@@ -3155,6 +3160,7 @@ fn png_bands(es: Es&) {
 // Feed rows to one fixed-code block. Keep a 32 KiB dictionary and
 // enough lookahead for a maximum-length match between batches.
 fn png_deflate(es: Es&) {
+    es.scene_capture = -1;
     if es.fa.len == 0 && png_band_size(es.pw, es.ph) {
         png_bands(es);
         return;
@@ -3192,13 +3198,47 @@ fn png_deflate(es: Es&) {
     if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
     put32(es, sum);
 }
+// Every band starts a new Deflate block at a byte boundary without
+// references to earlier rows. A receiver holding the preceding frame
+// can use just the consecutive bands covering this frame's edits.
+fn scene_band_range(es: Es&) -> i64, i64 {
+    if !es.frame_partial || es.png_bands.len < 2 { return 0, es.ph; }
+    let stride = 3 * es.pw;
+    let rows = band_rows(stride);
+    var first = es.png_bands.len;
+    var last: i64 = 0;
+    for i in es.png_bands.len {
+        if rows_changed(es, i * rows, (i + 1) * rows) {
+            first = min(first, i);
+            last = i + 1;
+        }
+    }
+    if last == 0 { return 0, 0; }
+    let bottom = min(es.ph, last * rows);
+    if first == 0 && bottom == es.ph { return 0, es.ph; }
+    es.zout.resize(2); // keep the zlib header
+    var sum: i64 = 1;
+    for i in first..last {
+        let band = es.png_bands[i];
+        es.zout.append(es.png_saved[band.at..band.end]);
+        sum = png_sum(sum, band.sum, min(rows, es.ph - i * rows) * (stride + 1));
+    }
+    // A band ending before the last image row has a sync flush. Finish
+    // the cropped stream with a final, empty fixed-Huffman block.
+    if bottom != es.ph { es.zout.push(3); es.zout.push(0); }
+    put32(es, sum);
+    return first * rows, bottom - first * rows;
+}
 fn png_bytes(es: Es&, out_: u8[>..]&) {
     png_deflate(es);
+    png_write(es, out_, es.ph);
+}
+fn png_write(es: Es&, out_: u8[>..]&, height: i64) {
     let sig: u8[8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     out_.append(sig[..]);
     var head: u8[>..] = [];
     for i in 4 { head.push(((es.pw >> (24 - i * 8)) & 255) as! u8); }
-    for i in 4 { head.push(((es.ph >> (24 - i * 8)) & 255) as! u8); }
+    for i in 4 { head.push(((height >> (24 - i * 8)) & 255) as! u8); }
     head.push(8);
     if es.fa.len > 0 { head.push(6); } else { head.push(2); }
     head.push(0); head.push(0); head.push(0);
@@ -3251,6 +3291,11 @@ fn paint_overlay(es: Es&, rects: Val) {
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     damage_resolve(es);
+    let previous = es.scene_capture;
+    es.scene_capture = -1;
+    let ticket = param_num(es, p, "sceneTicket", -1.0) as! i64;
+    let region = ticket >= 0 && previous >= 0 && param_num(es, p, "sceneBase", -1.0) == (previous as f64);
+    let transparent = es.clear_back || ticket >= 0 && param_true(es, p, "omitBackground");
     let fmt = param_str(es, p, "format");
     let jpeg = fmt >= 0 && str_eq_ascii(es, fmt, "jpeg");
     let webp = fmt >= 0 && str_eq_ascii(es, fmt, "webp");
@@ -3272,9 +3317,9 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
-    es.frame_allow = overlay.k != VK_OBJ && !param_true(es, p, "skipPartial") && !es.clear_back && !jpeg && !webp && caret.k != VK_OBJ;
+    es.frame_allow = overlay.k != VK_OBJ && !param_true(es, p, "skipPartial") && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
     es.under = 255;
-    if es.clear_back && !jpeg {
+    if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
         paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
@@ -3293,6 +3338,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         }
         es.itmp.clear();
     } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); }
+    var top: i64 = 0;
+    var height = es.ph;
     var bytes: u8[>..] = [];
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); bytes.append(es.zout[..]); }
     else if webp {
@@ -3303,11 +3350,27 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         } else { webp_encode(es, es.fa.len > 0); }
         bytes.append(es.zout[..]);
     }
+    else if ticket >= 0 {
+        png_deflate(es);
+        if es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
+            es.scene_capture = ticket;
+            if region {
+                let t, h1 = scene_band_range(es);
+                top = t;
+                height = h1;
+            }
+        }
+        if height > 0 { png_write(es, bytes, height); }
+    }
     else { png_bytes(es, bytes); }
     // Keep the image response data-only for the native transport.
     if param_true(es, p, "reportRaster") {
         out(es, "{\"raster\":"); out_int(es, id);
         out(es, ",\"partial\":"); out_bool(es, es.frame_partial);
+        if ticket >= 0 {
+            out(es, ",\"sceneTop\":"); out_int(es, top);
+            out(es, ",\"sceneHeight\":"); out_int(es, height);
+        }
         out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
         out(es, "\"}\n");
     }

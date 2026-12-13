@@ -165,6 +165,7 @@ const unpack = (format, bytes, last) => {
 
 // Answers what a page waits for.
 const decoders = new Map();
+export const sceneKey = png => createHash('sha256').update(Buffer.from(png,'base64')).digest('latin1').slice(0,8);
 export const scriptHash = text => createHash('sha256').update(text).digest('hex');
 export const answer = async (network, frame, o) => {
   switch (o.what) {

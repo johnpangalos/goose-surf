@@ -14,11 +14,11 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 118 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 119 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
-| CDP coverage | Of 197 pinned commands, 171 have handlers, 11 are acknowledged without the requested behavior and 15 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
+| CDP coverage | Of 197 pinned commands, 177 have handlers, 11 are acknowledged without the requested behavior and 9 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
 | Web platform | The first run passed 10,932 of 12,862 files. Rerunning 115 files separately brought the combined total to 11,041, including 9,611 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
@@ -1059,6 +1059,27 @@ checks compare with Chromium directly. Font metrics, vertical decorations
 and nested changes of writing direction still differ. A grid with
 orthogonal child tracks can still use physical sizing.
 
+## Scene capture and streaming
+
+On either host, `Kitesurf.recordScene` with `inlineResources: true`
+returns a KSC0 scene and its image batch. Use `sinceSeq` to skip a
+repeat, or also set `allowPartial: true` and `baseSeq` to receive
+changed rows. An intervening capture or a new document forces a full
+image when the earlier bands are no longer available.
+
+With `Kitesurf.startSceneStream`, the browser sends a resource batch
+before each frame and waits for `Kitesurf.sceneFrameAck`. A client that
+lost its image can set `painted: false` to request a complete frame.
+[The integration check](test/scene-stream.mjs) covers missing images,
+stale acknowledgments, loss of a base frame, navigation and detach.
+
+Moving a 48 × 26 box on an 800 × 520 page reduced the image batch from
+14,628 to 2,885 bytes before base64 encoding. Kitesurf's ABI 4 player
+decoded the patch and the replacement full scene to the same RGB pixels as
+a fresh screenshot. The wire version is 18. The recorder sends the
+composited pixels in a single image fill. Vector paths, separate glyph
+runs, terminal-specific layout and scroll-shift deltas remain unsupported.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1086,8 +1107,8 @@ orthogonal child tracks can still use physical sizing.
    Mask generation took 0.05 ms. The next gains depend on reducing
    projection cost and extending reuse to more display lists. Flat pages with [mutable canvases](#capturing-changes-to-a-canvas)
    can reuse bands. Nested effects still require full repaints.
-4. **Broader compatibility.** The [CDP inventory](CDP.md) records 171
-   handlers, 11 acknowledgments and 15 missing commands, including 8
+4. **Broader compatibility.** The [CDP inventory](CDP.md) records 177
+   handlers, 11 acknowledgments and 9 missing commands, including 2
    Kitesurf extensions. The page now reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf

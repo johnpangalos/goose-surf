@@ -87,7 +87,9 @@ export class Browser {
   }
   detach(sessionId) {
     const target = this.#sessions.get(sessionId);
-    if (!this.#sessions.delete(sessionId) || !target) return;
+    if (!this.#sessions.delete(sessionId)) return;
+    for (const q of this.#pages.values()) q.detachScene(sessionId);
+    if (!target) return;
     const parent = target.parents?.get(sessionId);
     target.sessions.delete(sessionId);
     target.autoAttach?.delete(sessionId);
@@ -394,6 +396,14 @@ export class Browser {
       case 'Kitesurf.getMemprofDump': case 'Kitesurf.resetMemprof': return this.#diagnostics(method, p);
       case 'Kitesurf.getMemoryStats': case 'Kitesurf.boaForceCollect': return this.#memory(method,p);
       case 'Kitesurf.getConnectionInfo': return {connectionId:this.#connectionId};
+      case 'Kitesurf.recordScene': case 'Kitesurf.getRbiResources':
+      case 'Kitesurf.startSceneStream': case 'Kitesurf.stopSceneStream':
+      case 'Kitesurf.sceneFrameAck': case 'Kitesurf.getSceneResources': {
+        const q = p.targetId !== undefined ? this.#pages.get(p.targetId) : page || this.#pages.values().next().value;
+        if (q?.sceneCommand) return q.sceneCommand(method,p,sessionId);
+        if (method === 'Kitesurf.recordScene' || method === 'Kitesurf.getRbiResources') return {error:'no page target'};
+        throw new Error('no page target');
+      }
       case 'Kitesurf.getScreencastStatus': {
         const q = p.targetId ? this.#pages.get(p.targetId) : page || this.#pages.values().next().value;
         return q ? {...q.castStatus(), pageTargets:this.#pages.size} : {error:'no page target'};

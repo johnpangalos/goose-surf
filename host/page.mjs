@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
+import { SceneRecorder } from './scene.mjs';
 import { Frame } from './frame.mjs';
 import { PageNetwork } from './network.mjs';
 import { scriptHash } from './encoding.mjs';
@@ -56,6 +57,7 @@ export class Page {
   #grab = null; // the frame the mouse button went down in
   #dialog = null;
   #streams = new Map();
+  #scenes;
   #cast = null;
   #castSequence = 0;
   #cacheOverrides = new Set();
@@ -80,6 +82,7 @@ export class Page {
     if (this.#closed) return;
     this.#closed = true;
     this.#stopCast();
+    this.#scenes?.stop();
     for (const state of this.#styleUpdates.values()) state.stop(true);
     this.#styleUpdates.clear();
     this.main.close('page closed');
@@ -143,6 +146,7 @@ export class Page {
   crashed(frame) {
     if (!frame.main || this.#closed) return;
     this.#stopCast();
+    this.#scenes?.stop();
     this.emit('', 'Inspector.targetCrashed', {});
     this.browser.emit('Target.targetCrashed', { targetId: this.id, status: 'crashed', errorCode: 1 });
   }
@@ -533,6 +537,12 @@ export class Page {
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
   detached(sessionId) { this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  resetScene() { this.#scenes?.navigation(); }
+  detachScene(owner) { this.#scenes?.stop(owner); }
+  sceneCommand(method,p,owner) {
+    if (!this.#scenes) this.#scenes = new SceneRecorder(this,()=>this.#metrics(),options=>this.#capture(options));
+    return this.#scenes.command(method,p,owner);
+  }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -1065,7 +1075,7 @@ export class Page {
         return {};
       }
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
-      case 'Page.captureScreenshot': return this.#capture(p,sessionId);
+      case 'Page.captureScreenshot': return this.#capture({...p,sceneTicket:undefined,sceneBase:undefined},sessionId);
       case 'Page.startScreencast': {
         this.#stopCast();
         const options = { ...p, format: p.format === 'png' ? 'png' : 'jpeg' };
