@@ -4094,16 +4094,18 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         let t = es.strs[over];
         css_decl_list(es, t.start, t.start + t.len);
         let dn = es.decls.len - m;
-        // Only a transform and optional group opacity can change without
+        // A transform or group opacity can change without
         // changing local pixels. Classify the actual parsed declarations.
         var moving = false;
         var local = false;
         for j in dn {
             let p = decl_prop(es, st, es.decls[m + j]);
-            if p == X_TRANSFORM { moving = true; }
-            else if p != X_OPACITY { local = true; }
+            if p == X_TRANSFORM || p == X_OPACITY { moving = true; }
+            else { local = true; }
         }
-        if moving && !local { es.raster_motion.insert(n, 1); }
+        if moving && !local {
+            if !es.raster_motion.contains(n) { es.raster_motion.insert(n, 0); }
+        }
         else { es.raster_motion.remove(n); es.raster_ver = -1; }
         for j in dn { for q in es.imp_props { if decl_prop(es, st, es.decls[m + j]) == q { es.decls[m + j].imp = true; } } }
         // once more from the start: much hangs on fonts and custom properties

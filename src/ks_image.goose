@@ -7,10 +7,10 @@ import ks_inflate;
 
 // Room for a w x h image; image number `reuse` if it has the space.
 fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
-    es.img_serial += 1;
+    es.paint_serial += 1;
     let need = w * h * 4;
     if reuse >= 0 && reuse < es.imgs.len && es.imgs[reuse].room >= need {
-        es.imgs[reuse].serial = es.img_serial;
+        es.imgs[reuse].serial = es.paint_serial;
         es.imgs[reuse].dirty_end = 0;
         es.imgs[reuse].w = w;
         es.imgs[reuse].h = h;
@@ -21,7 +21,7 @@ fn img_new(es: Es&, w: i64, h: i64, reuse: i64) -> i64 {
     let at = es.ipix.len;
     es.ipix.resize(at + need, 0);
     var id = es.imgs.len;
-    let m = Img { w: w, h: h, at: at, room: need, serial: es.img_serial };
+    let m = Img { w: w, h: h, at: at, room: need, serial: es.paint_serial };
     if es.img_free.len > 0 {
         id = es.img_free[es.img_free.len - 1];
         es.img_free.pop();

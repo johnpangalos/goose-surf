@@ -342,8 +342,8 @@ fn bitmap_written(es: Es&, img: i64, first: i64, end: i64) {
     if y >= z { return; }
     // A transform may retain the pixels even after the flat painter has
     // consumed the dirty rows. Keep a monotonic revision for those layers.
-    es.img_serial += 1;
-    es.imgs[img].written = es.img_serial;
+    es.paint_serial += 1;
+    es.imgs[img].written = es.paint_serial;
     es.imgs[img].dirty_start = if m.dirty_end == 0 { y } else { min(m.dirty_start, y) };
     es.imgs[img].dirty_end = max(m.dirty_end, z);
 }

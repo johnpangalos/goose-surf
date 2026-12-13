@@ -1415,6 +1415,24 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
 }
 
 // ------------------------------------------------------------------ queries
+// Keep a moving layer's local image. Its transform or opacity is baked
+// into the pixels of any containing layer, even if it is now invisible.
+// Use the last layout tree so slotted descendants update their paint parent.
+fn mark_motion_parents(es: Es&, n: i64) -> bool {
+    let b = es.nodes[n].box;
+    if b < 0 || b >= es.boxes.len || es.boxes[b].node != n { return false; }
+    var p = es.boxes[b].parent;
+    while p >= 0 {
+        let node = es.boxes[p].node;
+        if node >= 0 && node != n && es.raster_motion.contains(node) {
+            es.paint_serial += 1;
+            es.raster_motion.insert(node, es.paint_serial);
+        }
+        p = es.boxes[p].parent;
+    }
+    return true;
+}
+
 fn node_has_box(es: Es&, n: i64) -> bool {
     layout_update(es);
     if n < 0 { return false; }
@@ -2338,7 +2356,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // animate(element, declarations or null): what its animations say now
-        let reuse = es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n);
+        let reuse = es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n) && mark_motion_parents(es, n);
         if a1.k == VK_STR { es.css_over.insert(n, a1.r); }
         else { es.css_over.remove(n); es.raster_motion.remove(n); }
         es.css_motion = true;

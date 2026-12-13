@@ -1079,6 +1079,9 @@ root struct Es {
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
+    // A transform or group opacity can change without altering a layer's
+    // own pixels. Record the last change inside each such group on the same
+    // clock as image allocations and canvas writes.
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_tags: u8[>..] = [], raster_patches: u8[>..] = [],
     fill_mask: u8[>..] = [], fill_tags: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
@@ -1107,7 +1110,7 @@ root struct Es {
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
-    imgs: Img[>..] = [], img_serial: i64 = 0,
+    imgs: Img[>..] = [], paint_serial: i64 = 0,
     // Pixel allocation order is independent of reusable descriptor IDs.
     img_order: i64[>..] = [], img_free: i64[>..] = [],
     ipix: u8[>..] = [],       // RGBA pixels of all of them

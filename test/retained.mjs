@@ -357,7 +357,7 @@ console.log('72 canvas frames match full redraws after partial updates, scaling 
 // A static transform and opacity group sits inside an animated card.
 // Both canvases can change without altering any CSS or layout. Compare
 // with rebuilding every layer, even when partial presentation is disabled.
-function nestedCards(engine, fresh, scale, filter='contrast(.9) saturate(.8)') {
+function nestedCards(engine, fresh, scale, filter='contrast(.9) saturate(.8)', effect='') {
   const commands=[{t:'commit',url:'https://fixture.invalid/',
     metrics:{width:520,height:398,deviceScaleFactor:scale},
     html:`<!doctype html><style>
@@ -365,7 +365,7 @@ function nestedCards(engine, fresh, scale, filter='contrast(.9) saturate(.8)') {
       article{position:absolute;left:62px;top:80px;width:144px;height:96px;background:teal;border-radius:22%}
       article+article{left:184px;top:128px;background:#a12}
       strong{position:absolute;left:14px;top:3px;transform:rotate(-7deg);color:white;opacity:.73;
-        font:16px Arial;filter:${filter}}
+        font:16px Arial;filter:${filter};${effect}}
       canvas{position:absolute;top:30px;left:15px}canvas+canvas{top:57px;left:42px}
     </style>
     <article><strong>Chart</strong><canvas width=70 height=23></canvas><canvas width=65 height=21></canvas></article>
@@ -403,7 +403,7 @@ function nestedCards(engine, fresh, scale, filter='contrast(.9) saturate(.8)') {
   if(!fresh && engine==='out/ks-engine') {
     assert.equal(modes[2],true);
     assert.equal(modes[3],true);
-    assert.equal(modes.at(-1),false);
+    assert.equal(modes.at(-1),true);
   }
   return images;
 }
@@ -476,3 +476,20 @@ for (const scale of [1,1.25,2]) {
     assert.deepEqual(images,projectedEdges(process.env.BASE_ENGINE,false,scale));
 }
 console.log('48 projections match static redraws with reflected, thin and rotated edges');
+
+// A change below the opacity group must refresh the affected layer.
+// Each effect must visibly alter the first frame and remain correct
+// when the chart updates and the caption animates independently.
+for (const scale of [1,1.25,2]) {
+  const effects = [
+    ['','mask-image:linear-gradient(to right,#0003,black 70%)'],
+    ['transform:none;','backdrop-filter:invert(.8) blur(1px)'],
+  ];
+  for (const [prefix,effect] of effects) {
+    const plain=nestedCards('out/ks-engine',true,scale,'none',prefix);
+    const live=nestedCards('out/ks-engine',false,scale,'none',prefix+effect);
+    assert.notEqual(live[0],plain[0]);
+    assert.deepEqual(live,nestedCards('out/ks-engine',true,scale,'none',prefix+effect));
+  }
+}
+console.log('96 frames match full redraws under gradient masks and isolated backdrop filters');

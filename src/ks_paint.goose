@@ -1891,7 +1891,12 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
 // Colour and opacity filters keep pixels at their original coordinates.
 // Their children already contribute all the ink to the group's bounds.
 fn filter_spreads(es: Es&, st: i64) -> bool {
-    let v = sv(es, st, X_FILTER);
+    return outside_filter(es, st, X_FILTER);
+}
+// A backdrop is clipped to the affected box. An ordinary filter can
+// expand its ink. SVG references can read independent resources in either.
+fn outside_filter(es: Es&, st: i64, prop: i64) -> bool {
+    let v = sv(es, st, prop);
     if v.k != CV_STR { return false; }
     let mark = es.vt.len;
     let q = es.strs[v.s];
@@ -1899,7 +1904,8 @@ fn filter_spreads(es: Es&, st: i64) -> bool {
     var spread = false;
     for i in mark..es.vt.len {
         let t = es.vt[i];
-        if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "blur") || str_eq_ascii(es, t.s, "drop-shadow") || str_eq_ascii(es, t.s, "url")) {
+        if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "url") ||
+            (prop == X_FILTER && (str_eq_ascii(es, t.s, "blur") || str_eq_ascii(es, t.s, "drop-shadow")))) {
             spread = true;
             break;
         }
@@ -2379,26 +2385,42 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     return color;
 }
 
-// Paint items lo..hi, the contents of the transformed box b: upright into a
-// layer of their own, which is then drawn through the box's matrix.
+// Retain gradients drawn entirely from the layer's computed style.
+// A URL can refer to an independently changing image or SVG subtree.
+fn local_mask(es: Es&, st: i64) -> bool {
+    if s_kw(es, st, X_MASK_IMAGE) == W_NONE { return true; }
+    if sv(es, st, X_MASK_IMAGE).k != CV_STR { return false; }
+    let count = list_len(es, st, X_MASK_IMAGE);
+    for k in count {
+        let lo, hi = list_at(es, st, X_MASK_IMAGE, k);
+        let mark = es.vt.len;
+        css_tokens(es, lo, hi);
+        let grad = es.vt.len > mark && es.vt[mark].t == VT_FUNC && is_gradient(es, es.vt[mark].s);
+        es.vt.resize(mark);
+        if !grad { return false; }
+    }
+    return count > 0;
+}
+
 // Keep the local, unattenuated RGBA. Projection, opacity, parent clips
 // and overlap with other layers are evaluated afresh in display order.
-// A static descendant transform or opacity group is part of the local
-// image. Walk through its display items too. Reject independent animations,
-// backdrop-dependent effects and controls. A write to any constituent
-// bitmap advances the maximum revision, even if the DOM did not change.
+// Descendant animations, canvas writes and image replacements advance
+// the same revision. A translucent parent isolates its children's backdrop
+// from content outside the layer. Other backdrop filters need a fresh draw.
 fn raster_revision(es: Es&, b: i64, lo: i64, hi: i64) -> i64 {
     let n = es.boxes[b].node;
-    if n < 0 || !es.raster_motion.contains(n) || es.nodes[n].box != b || es.print || es.any_blend { return -1; }
-    var revision: i64 = 0;
+    if n < 0 || es.nodes[n].box != b || es.print || es.any_blend { return -1; }
+    var revision = dict_or(es.raster_motion, n, -1);
+    if revision < 0 { return -1; }
     for i in lo..hi {
         let d = es.dl[i];
         let q = es.boxes[if d.k == 2 { es.frags[d.f].box } else { d.box }];
-        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) { return -1; }
+        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) && !es.raster_motion.contains(q.node) { return -1; }
         if d.k == 3 || d.k == 4 {
             if d.box == b || q.st < 0 || (q.m3 >= 0 && (es.form3[q.m3].up >= 0 || keeps_depth(es, d.box))) ||
-                s_kw(es, q.st, X_BACKDROP_FILTER) != W_NONE ||
-                s_kw(es, q.st, X_MIX_BLEND_MODE) != W_NORMAL || s_kw(es, q.st, X_MASK_IMAGE) != W_NONE ||
+                (s_kw(es, q.st, X_BACKDROP_FILTER) != W_NONE &&
+                    (s_num(es, es.boxes[b].st, X_OPACITY, 1.0) >= 1.0 || outside_filter(es, q.st, X_BACKDROP_FILTER))) ||
+                s_kw(es, q.st, X_MIX_BLEND_MODE) != W_NORMAL || !local_mask(es, q.st) ||
                 s_kw(es, q.st, X_CLIP_PATH) != W_NONE || filter_spreads(es, q.st) { return -1; }
         } else if d.k != 1 && d.k != 2 { return -1; }
         if q.kind == BX_REPL {
@@ -2472,6 +2494,8 @@ fn reuse_projection(es: Es&, i: i64, t: TForm, opacity: f64, x: i64, y: i64, w: 
     }
     return false, output;
 }
+// Paint items lo..hi, the contents of the transformed box b: upright into a
+// layer of their own, which is then drawn through the box's matrix.
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let ti = es.boxes[b].tf;
     if ti < 0 { return; }
