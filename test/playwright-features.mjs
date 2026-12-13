@@ -3237,6 +3237,29 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.cssConditions = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { --size: 2em; font-size: 15px }
+    @container style(25px < --size <= 30px) { span { --mode: large } }
+    span {
+      --choice: if(style(--mode: large) and supports(display: grid): attr(data-width type(<length>), 13px);
+                   else: if(media(width > 1px): 8px; else: var(--choice)));
+      display: block;
+      width: var(--choice);
+      --time: if(style(1000ms = 1s): same; else: different);
+    }
+  </style><section><span data-width="36px"></span></section>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const el = document.querySelector('span'), style = getComputedStyle(el);
+    const values = () => [style.width, style.getPropertyValue('--time')];
+    const snapshots = [values()];
+    el.setAttribute('data-width', 'attr(data-width type(<length>), 9px)');
+    snapshots.push(values());
+    el.parentElement.style.setProperty('--size', '31px');
+    snapshots.push(values());
+    return snapshots;
+  }), [['36px','same'], ['13px','same'], ['8px','same']]);
+};
 T.siblingAnimations = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     @property --delay { syntax: "<time>"; inherits: false; initial-value: 0s }
@@ -4342,6 +4365,23 @@ T.frames = async ({ page }) => {
   await page.goto('data:text/html,' + encodeURIComponent(html));
   assert.deepEqual(await page.evaluate(() => [document.querySelector('div').parentNode.localName,
     document.querySelector('iframe').contentDocument.body.textContent]), ['body','Child']);
+};
+T.syncFrameLayout = async ({page}) => {
+  await page.setContent(`<!doctype html><iframe style="width:60px;height:80px" srcdoc="<!doctype html>
+    <style>body{margin:0;--tier:if(media(height < 100px): short; else: tall)}</style>
+    <iframe style='display:block;width:50vw;height:20px'></iframe>"></iframe>`);
+  // All reads take place in the same task as the parent mutations.
+  const rows = await page.evaluate(() => {
+    const frame = document.querySelector('iframe'), w = frame.contentWindow;
+    const child = w.document.querySelector('iframe').contentWindow;
+    const style = getComputedStyle(w.document.body);
+    return [[60,80],[180,100],[120,90]].map(([width,height]) => {
+      frame.style.width = width + 'px';
+      frame.style.height = height + 'px';
+      return [child.innerWidth, w.innerHeight, style.getPropertyValue('--tier'), w.document.body.offsetWidth];
+    });
+  });
+  assert.deepEqual(rows, [[30,80,'short',60],[90,100,'tall',180],[60,90,'short',120]]);
 };
 T.frameViewport = async ({page}) => {
   await page.setContent(`<!doctype html><iframe style="display:none" srcdoc="<!doctype html><style>body{margin:0}</style><div style=width:100vw;height:20px></div><iframe style=width:50px;height:20px;zoom:1.25></iframe>"></iframe>`);

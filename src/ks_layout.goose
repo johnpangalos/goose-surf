@@ -244,7 +244,7 @@ fn flow_compatible(es: Es&, n: i64, old: i64) -> bool {
         if left < 0 || right < 0 { return false; }
         let x = es.cvars[left];
         let y = es.cvars[right];
-        if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint { return false; }
+        if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint || x.unit_deps != y.unit_deps || x.image_taint != y.image_taint { return false; }
         if x.val != y.val && (x.val < 0 || y.val < 0 || !str_eq(es, x.val, y.val)) { return false; }
         left = x.next;
         right = y.next;

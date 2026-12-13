@@ -140,9 +140,12 @@ fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
         if full < 0 { return false; }
         sp = SelP { pos: es.strs[full].start, end: es.strs[full].start + es.strs[full].len };
     }
+    let saved = es.sub_node;
+    es.sub_node = p;
     es.mq_node = p;
     let r = css_media_cond(es, sp);
     es.mq_node = -1;
+    es.sub_node = saved;
     return r == 1;
 }
 // What the container asked about has of a feature that is a range.
@@ -158,43 +161,164 @@ fn cq_has(es: const Es&, name: const u16[:]) -> f64, bool {
     if css_is(name, "aspect-ratio") { return w / h, true; }
     return 0.0, false;
 }
+// A style range compares dimensions, not the serialized values. Bare
+// custom property names are operands but don't become variables in calc().
+recursive fn cq_value(es: Es&, ctx: CssCond, name: i64) -> i64 {
+    let slot = css_var_at(es, ctx.vars, name);
+    if slot < 0 { return -1; }
+    if !ctx.known && es.cvars[slot].how < 3 { css_var_resolve(es, slot, ctx.vars); }
+    if es.cvars[slot].how != 3 { return -1; }
+    css_unit_deps(es, slot);
+    if es.cvars[slot].taint { es.sub_taint = true; }
+    return es.cvars[slot].val;
+}
+const CQ_NUMBER: i64 = 0;
+const CQ_LENGTH: i64 = 1;
+const CQ_PERCENT: i64 = 2;
+const CQ_ANGLE: i64 = 3;
+const CQ_TIME: i64 = 4;
+const CQ_RES: i64 = 5;
+
+fn cq_resolution(es: const Es&, t: VTok) -> f64 {
+    var p = t.hi;
+    while p > t.lo && is_css_ident_start(es.units[p - 1] as i64) { p -= 1; }
+    let unit = es.units[p..t.hi];
+    if css_is(unit, "dppx") || css_is(unit, "x") { return 1.0; }
+    if css_is(unit, "dpi") { return 1.0 / 96.0; }
+    if css_is(unit, "dpcm") { return 2.54 / 96.0; }
+    return 0.0;
+}
+recursive fn cq_dimension(es: Es&, t: VTok) -> i64 {
+    if t.t == VT_NUM { return CQ_NUMBER; }
+    if t.t == VT_DIM {
+        if t.s == U_PCT { return CQ_PERCENT; }
+        if css_angle(t.s) { return CQ_ANGLE; }
+        if t.s == U_S || t.s == U_MS { return CQ_TIME; }
+        if t.s >= 0 && t.s != U_FR { return CQ_LENGTH; }
+        if cq_resolution(es, t) > 0.0 { return CQ_RES; }
+        return -1;
+    }
+    if t.t != VT_FUNC { return -1; }
+    let f = css_math_at(es, t.s);
+    if f < 0 { return -1; }
+    if f >= 11 && f <= 14 { return CQ_ANGLE; }
+    if f >= 8 && f <= 10 || f == 15 || f == 16 || f == 18 || f == 19 || f >= 21 { return CQ_NUMBER; }
+    let m = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    var dim: i64 = -1;
+    for i in m..es.vt.len {
+        let q = es.vt[i];
+        if q.t == VT_CHAR { continue; }
+        let d = cq_dimension(es, q);
+        if d < 0 || d > 0 && dim > 0 && d != dim { dim = -1; break; }
+        dim = max(dim, d);
+    }
+    es.vt.resize(m);
+    return dim;
+}
+recursive fn cq_operand(es: Es&, ctx: CssCond, lo: i64, hi: i64) -> f64, i64 {
+    var sp = SelP { pos: lo, end: hi };
+    sp_ws(es, sp);
+    let name = sp_ident(es, sp, false);
+    sp_ws(es, sp);
+    var value: i64 = -1;
+    if name >= 0 && sp.pos == hi && str_starts_ascii(es, name, "--") {
+        value = cq_value(es, ctx, name);
+    } else {
+        let text = css_text(es, lo, hi);
+        value = css_subst(es, text, ctx.vars, ctx.known);
+    }
+    if value < 0 { return 0.0, -1; }
+    let range = es.strs[value];
+    let m = es.vt.len;
+    css_tokens(es, range.start, range.start + range.len);
+    if es.vt.len != m + 1 { es.vt.resize(m); return 0.0, -1; }
+    let t = es.vt[m];
+    es.vt.resize(m);
+    let dim = cq_dimension(es, t);
+    if dim < 0 { return 0.0, -1; }
+    if t.t == VT_DIM && dim == CQ_TIME {
+        if t.s == U_MS { return t.a / 1000.0, dim; }
+        return t.a, dim;
+    }
+    if t.t == VT_DIM && dim == CQ_RES { return t.a * cq_resolution(es, t), dim; }
+    var fs = 16.0;
+    es.cx_node = es.sub_node;
+    es.cx_st = ctx.st;
+    es.cx_lh = ctx.st;
+    es.cx_zoom = 1.0;
+    if ctx.st >= 0 {
+        es.cx_node = es.styles[ctx.st].node;
+        fs = s_fs(es, ctx.st) / st_zoom(es, ctx.st);
+    }
+    let v = css_calc_tok(es, t, fs, 100.0);
+    return v, dim;
+}
+recursive fn cq_range(es: Es&, ctx: CssCond, lo: i64, hi: i64, first: i64) -> i64 {
+    let start, kind = cq_operand(es, ctx, lo, first);
+    var x = start;
+    var dx = kind;
+    var op = first;
+    var matched = true;
+    for i in 2 {
+        let c = es.units[op] as i64;
+        if i > 0 && (c == '=' || c != es.units[first] as i64) { return 2; }
+        var p = op + 1;
+        let equal = c != '=' && p < hi && es.units[p] as i64 == '=';
+        if equal { p += 1; }
+        let next = css_scan(es, p, hi, '<', '=', '>');
+        let y, dy = cq_operand(es, ctx, p, next);
+        // Only a zero without units can be taken as a length.
+        if dx < 0 || dy < 0 || dx != dy && !(dx == CQ_NUMBER && x == 0.0 && dy == CQ_LENGTH || dy == CQ_NUMBER && y == 0.0 && dx == CQ_LENGTH) { return 2; }
+        if !((equal || c == '=') && x == y || c == '<' && x < y || c == '>' && x > y) { matched = false; }
+        if next == hi { return css_yes(matched); }
+        x = y;
+        dx = dy;
+        op = next;
+    }
+    return 2;
+}
 // The inside of style(): a condition of further parts, or a custom property.
-recursive fn cq_style(es: Es&, lo: i64, hi: i64) -> i64 {
+recursive fn cq_style(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
     var sp = SelP { pos: lo, end: hi };
     sp_ws(es, sp);
     let start = sp.pos;
+    let op = css_scan(es, start, hi, '<', '=', '>');
+    if op < hi && css_scan(es, start, op, ':', -1, -1) == op { return cq_range(es, ctx, start, hi, op); }
     let w = sp_ident(es, sp, false);
     let after = sp_unit(es, sp, 0);
     sp_ws(es, sp);
     if after == '(' || w >= 0 && str_eq_ascii(es, w, "not") && sp_unit(es, sp, 0) == '(' {
         sp.pos = start;
-        let was = es.mq_style;
-        es.mq_style = true;
-        let r = css_media_cond(es, sp);
-        es.mq_style = was;
+        var inner = ctx;
+        inner.style = true;
+        let r = css_condition(es, sp, inner);
         if r < 0 { return 2; }
         return r;
     }
     if w < 0 { return 2; }
     let nm = es.strs[w];
     if nm.len < 3 || es.units[nm.start] as i64 != '-' || es.units[nm.start + 1] as i64 != '-' { return 2; }
-    let st = es.nodes[es.mq_node].style;
-    let have = css_var_value(es, es.styles[st].vars, intern(es, w));
-    if sp.pos >= hi { return css_yes(have >= 0); }
-    let op = sp_unit(es, sp, 0);
-    if op != ':' && op != '=' { return 2; }
-    sp.pos += 1;
-    let text = css_text(es, sp.pos, hi);
-    let full = css_subst(es, text, es.styles[st].vars, true);
+    let have = cq_value(es, ctx, w);
+    let reg = dict_or(es.reg_at, w, -1);
+    var initial: i64 = -1;
+    if reg >= 0 && es.regs[reg].slot >= 0 { initial = es.cvars[es.regs[reg].slot].val; }
+    if sp.pos >= hi { return css_yes(have >= 0 && (initial < 0 || !str_eq(es, have, initial))); }
+    if sp_unit(es, sp, 0) != ':' { return 2; }
+    let text = css_text(es, sp.pos + 1, hi);
+    let full = css_subst(es, text, ctx.vars, ctx.known);
     if full < 0 { return 0; }
-    var a = str_trim(es, full, true, true);
-    if str_eq_ascii(es, a, "initial") { return css_yes(have < 0); }
-    if have < 0 { return 0; }
-    let reg = dict_or(es.reg_at, intern(es, w), -1);
-    if reg >= 0 {
-        a = reg_value(es, st, a, es.regs[reg].syntax);
+    var a = intern(es, str_trim(es, full, true, true));
+    if css_reverts(a) { return 0; }
+    if a == W_INITIAL || a == W_UNSET && reg >= 0 && !es.regs[reg].inherits { a = initial; }
+    else if a == W_INHERIT || a == W_UNSET {
+        let parent = if ctx.st >= 0 { es.styles[ctx.st].parent as i64 } else { -1 };
+        a = if parent >= 0 { css_var_value(es, es.styles[parent].vars, w) } else { initial };
+    } else if reg >= 0 {
+        a = reg_value(es, ctx.st, a, es.regs[reg].syntax);
         if a < 0 { return 0; }
     }
+    if a < 0 || have < 0 { return css_yes(a == have); }
     let b = str_trim(es, have, true, true);
     return css_yes(str_eq(es, a, b));
 }

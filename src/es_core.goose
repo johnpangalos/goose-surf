@@ -378,6 +378,7 @@ struct SeedProp { key: i32, v: u64, flags: u8 }
 struct SeedEntry { key: u64, v: u64 }
 struct Realm {
     embedded: bool = false,
+    frame_owner: i64 = -1, frame_ver: i64 = -1,
     trace_nodes: i32 = 0,
     async_depth: i32 = 0, debug_mask: i32 = 0,
     task_limit: f64 = -1.0,
@@ -443,7 +444,7 @@ struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
-struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, lev: i64 = 0 }
+struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, unit_deps: u8 = 0, image_taint: bool = false, lev: i64 = 0 }
 // A cascade layer inside another (or -1), where it is named, and its place in
 // the order once sheets are collected.
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
@@ -996,7 +997,7 @@ root struct Es {
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked
     conts: CssCont[>..] = [], css_cont: i64 = -1, cq_used: bool = false, cq_again: bool = false, cq_list: f64[>..] = [], cq_at: dictionary<i64, i64> = dictionary<i64, i64> {},
-    over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, mq_style: bool = false, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
+    over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
     named_use: i64[>..] = [],      // active keyframes and counter styles
@@ -1035,6 +1036,8 @@ root struct Es {
     // those script registers, and what counts
     css_regs: CssReg[>..] = [], reg_use: i64[>..] = [], reg_js: CssReg[>..] = [], regs: CssReg[>..] = [], reg_at: dictionary<i64, i64> = dictionary<i64, i64> {}, reg_st: i64 = -1,
     cvstack: i64[>..] = [],
+    attr_chain: i64[>..] = [], attr_cycle: i64 = -1,
+    sub_units: u8 = 0, sub_image: bool = false,
     cvup: i64 = -1,
     style_ver: i64 = -1,
     root_fs: f64 = 16.0, root_st: i64 = -1,

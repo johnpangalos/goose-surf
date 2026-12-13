@@ -143,7 +143,7 @@ const shortText = (map, sh) => {
   }
   if (first.from) return first.from.p === sh.name ? first.from.text : '';
   if (wide) return wide === sh.longs.length && sh.longs.every(l => entry(map,l).v === first.v) ? first.v : '';
-  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr)\(/i.test(entry(map,l).v))) return '';
+  if (sh.longs.some(l => /(^|[^-\w])(var|env|attr|if)\(/i.test(entry(map,l).v))) return '';
   return sh.text(l => entry(map,l).v);
 };
 const get = (map, name) => {
@@ -511,7 +511,7 @@ const insetsOf = v => v.replace(/^(rect|xywh)\((.*)\)(.*)$/, (m, f, args, rest) 
 }).replace(/^shape\(.*/, s => s.replace(/([hv]line to )(left|top|x-start|y-start|center|right|bottom|x-end|y-end)\b/g, (m, a, w) => a + (w === 'center' ? '50%' : /start|left|top/.test(w) ? '0%' : '100%')));
 const imageSets = v => v.replace(/-webkit-image-set\(/g, 'image-set(').replace(/image-set\(((?:[^()"']|"[^"]*"|'[^']*'|\((?:[^()"']|"[^"]*"|\([^()]*\))*\))*)\)/g, (m, list) => `image-set(${CSSP.splitList(list).map(o => {
   const [img, ...w] = CSSP.splitTop(o.trim()), type = w.find(x => x.startsWith('type(')), at = w.find(x => x !== type);
-  return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at, ...(type ? [type] : [])].join(' ');
+  return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at.replace(/^([\d.]+)x$/, '$1dppx'), ...(type ? [type] : [])].join(' ');
 }).join(', ')})`);
 const finish = (el, p, v, pe) => {
   if (p === 'offset-rotate' && /^(auto|reverse)( |$)/.test(v)) {

@@ -9,6 +9,7 @@ import es_math;
 
 // Value kinds CV_* are defined in es_core.goose.
 
+const U_VI: i64 = 31; const U_VB: i64 = 32;
 const U_CQW: i64 = 90; const U_CQH: i64 = 91; const U_CQMIN: i64 = 92; const U_CQMAX: i64 = 93;
 const U_PX: i64 = 0; const U_PCT: i64 = 1; const U_EM: i64 = 2; const U_REM: i64 = 3; const U_VW: i64 = 4;
 const U_VH: i64 = 5; const U_VMIN: i64 = 6; const U_VMAX: i64 = 7; const U_CH: i64 = 8; const U_EX: i64 = 9;
@@ -295,8 +296,8 @@ fn css_unit(es: const Es&, lo: i64, hi: i64) -> i64 {
     if w == 0x72656d { return U_REM; }     // rem
     if w == 0x7677 || w == 0x737677 || w == 0x647677 || w == 0x6c7677 { return U_VW; }
     if w == 0x7668 || w == 0x737668 || w == 0x647668 || w == 0x6c7668 { return U_VH; }
-    if w == 0x7669 || w == 0x737669 || w == 0x647669 || w == 0x6c7669 { return U_VW; }
-    if w == 0x7662 || w == 0x737662 || w == 0x647662 || w == 0x6c7662 { return U_VH; }
+    if w == 0x7669 || w == 0x737669 || w == 0x647669 || w == 0x6c7669 { return U_VI; }
+    if w == 0x7662 || w == 0x737662 || w == 0x647662 || w == 0x6c7662 { return U_VB; }
     if w == 0x67726164 { return U_GRAD; }
     if w == 0x726c68 { return U_RLH; }
     if w == 0x636170 { return U_CAP; }
@@ -693,7 +694,7 @@ fn css_env_value(es: Es&, i: i64) -> i64 {
 }
 
 fn css_has_var(es: const Es&, lo: i64, hi: i64) -> bool { return var_next(es, lo, hi) >= 0; }
-// Where the next var(, attr( or env( is, or -1.
+// Where the next var(, attr(, if( or env( is, or -1.
 fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
     var i = lo;
     while i + 3 < hi {
@@ -714,6 +715,7 @@ fn var_next(es: const Es&, lo: i64, hi: i64) -> i64 {
         if is_css_ident(c) {
             let p = i;
             while i < hi && is_css_ident(es.units[i] as i64) && es.units[i] as i64 != '\\' { i += 1; }
+            if i - p == 2 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'i' && ascii_lower(es.units[p + 1] as i64) == 'f' { return p; }
             if i - p == 3 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'v' && ascii_lower(es.units[p + 1] as i64) == 'a' && ascii_lower(es.units[p + 2] as i64) == 'r' { return p; }
             if i - p == 3 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'e' && ascii_lower(es.units[p + 1] as i64) == 'n' && ascii_lower(es.units[p + 2] as i64) == 'v' { return p; }
             if i - p == 4 && i < hi && es.units[i] as i64 == '(' && ascii_lower(es.units[p] as i64) == 'a' && ascii_lower(es.units[p + 1] as i64) == 't' && ascii_lower(es.units[p + 2] as i64) == 't' && ascii_lower(es.units[p + 3] as i64) == 'r' { return p; }
@@ -855,8 +857,15 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
 // A declaration's text with var() put in, or -1 when it means nothing: there
 // is no <!-- or --> in a value.
 fn css_subst_decl(es: Es&, d: CssDecl, vars: i64) -> i64 {
+    es.sub_units = 0;
+    es.sub_image = false;
+    es.sub_taint = false;
     let t = css_subst(es, d.v.s, vars, true);
     if t < 0 { return -1; }
+    // A computed registered length cannot feed back into its own basis.
+    if (es.sub_units & DEP_FONT) != 0 && dict_or(es.css_ids, d.name, -1) == X_FONT_SIZE { return -1; }
+    if (es.sub_units & DEP_VIEW) != 0 && es.reg_st >= 0 && es.styles[es.reg_st].parent < 0 &&
+       (str_eq_ascii(es, d.name, "overflow") || str_eq_ascii(es, d.name, "overflow-x") || str_eq_ascii(es, d.name, "overflow-y")) { return -1; }
     let s = es.strs[t];
     for i in s.len {
         if es.units[s.start + i] as i64 != '-' || i + 2 >= s.len && i < 3 { continue; }
@@ -1005,6 +1014,8 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         css_push(es, id, cv_kw(t.s), imp);
         return;
     }
+    if id == X_FONT_WEIGHT && n != 1 { return; }
+    if ty == 'l' && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
     if id == X_FONT_STYLE && n > 1 {
@@ -2344,19 +2355,29 @@ fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
     return css_media_cond(es, sp) == 1;
 }
 // -1 when it is malformed.
+// Parentheses and boolean operators share a grammar in media, style
+// and inline if() conditions. A style query can run while its variables
+// are still being resolved, including across nested if() expressions.
+struct CssCond {
+    inline_if: bool = false, style: bool = false, known: bool = true,
+    st: i64 = -1, vars: i64 = -1
+}
 recursive fn css_media_cond(es: Es&, sp: SelP&) -> i64 {
+    return css_condition(es, sp, CssCond {});
+}
+recursive fn css_condition(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     sp_ws(es, sp);
     let save = sp.pos;
     let w = sp_ident(es, sp, true);
     if w >= 0 && str_eq_ascii(es, w, "not") && sp_unit(es, sp, 0) != '(' {
-        let x = css_media_one(es, sp);
+        let x = css_cond_part(es, sp, ctx);
         sp_ws(es, sp);
         if x < 0 || sp_unit(es, sp, 0) >= 0 { return -1; }
         if x == 2 { return 2; }
         return 1 - x;
     }
     sp.pos = save;
-    var r = css_media_one(es, sp);
+    var r = css_cond_part(es, sp, ctx);
     if r < 0 { return -1; }
     var join: i64 = -1;
     loop {
@@ -2365,15 +2386,21 @@ recursive fn css_media_cond(es: Es&, sp: SelP&) -> i64 {
         let j = sp_ident(es, sp, true);
         if j < 0 || (join >= 0 && j != join) { return -1; }
         join = j;
-        let x = css_media_one(es, sp);
+        let x = css_cond_part(es, sp, ctx);
         if x < 0 { return -1; }
-        if str_eq_ascii(es, j, "and") { if r == 0 || x == 0 { r = 0; } else if r == 2 || x == 2 { r = 2; } }
+        // Read the entire condition so that later dependencies still
+        // participate in cycle detection even after an unknown term.
+        if ctx.style && (r == 2 || x == 2) {
+            if !str_eq_ascii(es, j, "and") && !str_eq_ascii(es, j, "or") { return -1; }
+            r = 2;
+        }
+        else if str_eq_ascii(es, j, "and") { if r == 0 || x == 0 { r = 0; } else if r == 2 || x == 2 { r = 2; } }
         else if str_eq_ascii(es, j, "or") { if r == 1 || x == 1 { r = 1; } else if r == 2 || x == 2 { r = 2; } }
         else { return -1; }
     }
     return -1;
 }
-recursive fn css_media_one(es: Es&, sp: SelP&) -> i64 {
+recursive fn css_cond_part(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     sp_ws(es, sp);
     var func = false;
     var fname: i64 = -1;
@@ -2383,10 +2410,27 @@ recursive fn css_media_one(es: Es&, sp: SelP&) -> i64 {
     var inner = SelP { pos: sp.pos + 1, end: close };
     sp.pos = min(close + 1, sp.end);
     if func {
-        if es.mq_node >= 0 && str_eq_ascii(es, fname, "style") { return cq_style(es, inner.pos, close); }
+        if ctx.style { return 2; }
+        if ctx.inline_if {
+            if str_eq_ascii(es, fname, "style") { return cq_style(es, inner.pos, close, ctx); }
+            if str_eq_ascii(es, fname, "supports") { return css_yes(css_supports_part(es, inner.pos, close)); }
+            if str_eq_ascii(es, fname, "media") {
+                sp_ws(es, inner);
+                let start = inner.pos;
+                let id = sp_ident(es, inner, true);
+                if id >= 0 && !str_eq_ascii(es, id, "not") { return css_media_feature(es, start, close); }
+                inner.pos = start;
+                return css_media_cond(es, inner);
+            }
+        }
+        else if es.mq_node >= 0 && str_eq_ascii(es, fname, "style") {
+            let st = es.nodes[es.mq_node].style;
+            return cq_style(es, inner.pos, close, CssCond { st: st, vars: es.styles[st].vars });
+        }
         return 2;
     }
-    if es.mq_style && es.mq_node >= 0 { return cq_style(es, inner.pos, close); }
+    if ctx.style { return cq_style(es, inner.pos, close, ctx); }
+    if ctx.inline_if { return css_condition(es, inner, ctx); }
     sp_ws(es, inner);
     let start = inner.pos;
     if sp_unit(es, inner, 0) != '(' {
@@ -2397,7 +2441,7 @@ recursive fn css_media_one(es: Es&, sp: SelP&) -> i64 {
         if !group { return css_media_feature(es, start, close); }
     }
     inner.pos = start;
-    let r = css_media_cond(es, inner);
+    let r = css_condition(es, inner, ctx);
     if r < 0 { return 2; }
     return r;
 }
@@ -2588,6 +2632,11 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
         U_REM => { return v * es.root_fs; },
         U_VW => { return v * es.vw / 100.0; },
         U_VH => { return v * es.vh / 100.0; },
+        U_VI, U_VB => {
+            let vertical = es.cx_st >= 0 && s_kw(es, es.cx_st, X_WRITING_MODE) != W_HORIZONTAL_TB;
+            if (u == U_VI) == vertical { return v * es.vh / 100.0; }
+            return v * es.vw / 100.0;
+        },
         U_VMIN => { return v * min(es.vw, es.vh) / 100.0; },
         U_VMAX => { return v * max(es.vw, es.vh) / 100.0; },
         U_CH => { return v * unit_ch(es, fs); },
@@ -4863,6 +4912,13 @@ recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -
     if name < 0 { return -1; }
     let gap = sp.pos;
     sp_ws(es, sp);
+    // An attribute value can name another attribute, including the
+    // original one. Only the outer reference may use its fallback. A
+    // different custom property's raw value is a separate substitution.
+    let key = (es.cvstack.len << 32) | name;
+    for active, i in es.attr_chain {
+        if active == key { es.attr_cycle = i; return -1; }
+    }
     let a = attr_get(es, es.sub_node, name);
     // what kind of thing it is
     var kind: i64 = 0;   // 0 a string, 1 a number, 2 one with a unit, 3 of some syntax
@@ -4913,8 +4969,12 @@ recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -
         let x = es.strs[a];
         if var_next(es, x.start, x.start + x.len) >= 0 {
             es.sub_deep += 1;
+            let at = es.attr_chain.len;
+            es.attr_chain.push(key);
             val = css_subst(es, a, vars, known);
+            es.attr_chain.resize(at);
             es.sub_deep -= 1;
+            if es.attr_cycle == at { es.attr_cycle = -1; return -1; }
             if val < 0 { return -1; }
         }
     }
@@ -4957,7 +5017,10 @@ fn syntax_one(es: Es&, t: VTok, lo: i64, hi: i64) -> bool {
     if w == "percentage" { return (t.t == VT_DIM && t.s == U_PCT) || math; }
     if w == "length" || w == "length-percentage" {
         if t.t == VT_NUM { return t.a == 0.0; }
-        if math { return true; }
+        if math {
+            let dim = cq_dimension(es, t);
+            return dim == CQ_LENGTH || w == "length-percentage" && (dim == CQ_PERCENT || dim < 0);
+        }
         if t.t != VT_DIM { return false; }
         if t.s == U_PCT { return w == "length-percentage"; }
         return !css_angle(t.s) && t.s != U_S && t.s != U_MS;
@@ -5046,6 +5109,46 @@ fn same_units(es: const Es&, s: i64, lo: i64, hi: i64) -> bool {
     for i in x.len { if ascii_lower(es.units[x.start + i] as i64) != ascii_lower(es.units[lo + i] as i64) { return false; } }
     return true;
 }
+// Walk the branch delimiters without substituting unselected values.
+// Looking up a variable in a skipped condition or value can itself
+// create a cycle. Keep trailing spaces in custom property results.
+recursive fn css_if(es: Es&, lo: i64, hi: i64, vars: i64, known: bool) -> i64 {
+    var p = css_skip(es, lo, hi);
+    var result: i64 = -1;
+    let ctx = CssCond { inline_if: true, st: es.reg_st, vars: vars, known: known };
+    while p < hi {
+        let colon = css_scan(es, p, hi, ':', ';', -1);
+        if colon == p || colon >= hi || es.units[colon] as i64 != ':' { return -1; }
+        let end = css_scan(es, colon + 1, hi, ';', '!', -1);
+        if end < hi && es.units[end] as i64 == '!' { return -1; }
+        if result < 0 {
+            var cond = SelP { pos: p, end: colon };
+            // A substitution at the start can supply the condition itself.
+            if var_next(es, p, colon) == p {
+                let v = css_subst(es, css_text(es, p, colon), vars, known);
+                if v < 0 { return -1; }
+                let s = es.strs[v];
+                cond = SelP { pos: css_skip(es, s.start, s.start + s.len), end: s.start + s.len };
+            }
+            let start = cond.pos;
+            let name = sp_ident(es, cond, true);
+            sp_ws(es, cond);
+            var ok: i64 = 1;
+            if name < 0 || !str_eq_ascii(es, name, "else") || cond.pos < cond.end {
+                cond.pos = start;
+                ok = css_condition(es, cond, ctx);
+            }
+            if ok < 0 { return -1; }
+            if ok == 1 {
+                let text = css_text(es, css_skip(es, colon + 1, end), end);
+                result = css_subst(es, text, vars, known);
+                if result < 0 { return -1; }
+            }
+        }
+        p = css_skip(es, min(end + 1, hi), hi);
+    }
+    return result;
+}
 // Replace var() and attr(), whose values are known when `known`. -1 when one
 // has none, nor a fallback.
 recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
@@ -5056,24 +5159,48 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         let hi = st.start + st.len;
         let at = var_next(es, st.start + from, hi);
         if at < 0 { return cur; }
-        let is_attr = es.units[at + 3] as i64 != '(';
+        let is_if = es.units[at + 2] as i64 == '(';
+        let is_attr = !is_if && es.units[at + 3] as i64 != '(';
         let is_env = ascii_lower(es.units[at] as i64) == 'e';
         var open = at + 4;
-        if is_attr { open = at + 5; }
+        if is_if { open = at + 3; } else if is_attr { open = at + 5; }
         let close = css_scan(es, open, hi, ')', -1, -1);
         var sp = SelP { pos: open, end: close };
         sp_ws(es, sp);
         var name: i64 = -1;
-        if !is_attr && !is_env { name = sp_ident(es, sp, false); }
+        if !is_attr && !is_env && !is_if { name = sp_ident(es, sp, false); }
         sp_ws(es, sp);
         var val: i64 = -1;
         let inside = in_url(es, st.start, at);
-        if is_attr {
+        if is_if {
+            if es.sub_deep > 48 { return -1; }
+            es.sub_deep += 1;
+            let previous = es.sub_taint;
+            let container = es.mq_node;
+            es.sub_taint = false;
+            es.mq_node = -1;
+            val = css_if(es, open, close, vars, known);
+            es.mq_node = container;
+            es.sub_deep -= 1;
+            // A condition as well as a selected branch may read attr().
+            let tainted = es.sub_taint;
+            es.sub_taint = previous || tainted;
+            if inside && tainted {
+                if known { return -1; }
+                es.sub_image = true;
+            }
+            sp.pos = close;
+        }
+        else if is_attr {
             sp.pos = css_scan(es, open, close, ',', -1, -1);
             es.sub_taint = true;
-            if inside { return -1; }
+            if inside {
+                if known { return -1; }
+                es.sub_image = true;
+            }
             let args = css_text(es, open, sp.pos);
             val = css_attr(es, args, vars, known, sp.pos < close);
+            if es.attr_cycle >= 0 { return -1; }
         }
         else if is_env {
             let end = css_scan(es, open, close, ',', -1, -1);
@@ -5090,8 +5217,17 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
             let v = css_var_at(es, vars, name);
             if v >= 0 {
                 if !known && es.cvars[v].how < 3 { css_var_resolve(es, v, vars); }
+                css_unit_deps(es, v);
                 if es.cvars[v].how == 0 || es.cvars[v].how == 3 { val = es.cvars[v].val; }
-                if es.cvars[v].taint { es.sub_taint = true; if inside { return -1; } }
+                if es.cvars[v].taint {
+                    es.sub_taint = true;
+                    // A custom property preserves tokens for serialization.
+                    // Enforce URL restrictions when it supplies a declaration.
+                    if inside || es.cvars[v].image_taint {
+                        if known { return -1; }
+                        es.sub_image = true;
+                    }
+                }
             }
         }
         else {
@@ -5107,7 +5243,7 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         if at > st.start && is_css_ident(es.units[at - 1] as i64) { units_ascii(es, "/**/"); }
         let n0 = es.units.len - u0;
         if val >= 0 { units_add(es, val); from = es.units.len - u0; }
-        else if sp.pos < close && es.units[sp.pos] as i64 == ',' { for k in (sp.pos + 1)..close { es.units.push(es.units[k]); } from = n0; }
+        else if sp.pos < close && es.units[sp.pos] as i64 == ',' { for k in css_skip(es, sp.pos + 1, close)..close { es.units.push(es.units[k]); } from = n0; }
         else { es.units.resize(u0); return -1; }
         if close + 1 < hi {
             let c = es.units[close + 1] as i64;
@@ -5118,6 +5254,30 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
         if es.strs[cur].len > 200000 { return -1; }
     }
     return -1;
+}
+const DEP_FONT: u8 = 1;
+const DEP_VIEW: u8 = 2;
+fn css_unit_deps(es: Es&, slot: i64) {
+    let v = es.cvars[slot];
+    if v.unit_deps == 0 { return; }
+    // An inherited length has already computed against its parent's font.
+    if es.cvup >= 0 && css_var_at(es, es.cvup, v.name) == slot { return; }
+    es.sub_units |= v.unit_deps;
+}
+recursive fn css_length_deps(es: Es&, lo: i64, hi: i64) -> u8 {
+    let m = es.vt.len;
+    css_tokens(es, lo, hi);
+    var deps: u8 = 0;
+    for i in m..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_DIM {
+            if t.s == U_EM || t.s == U_EX || t.s == U_CH || t.s == U_LH || t.s == U_CAP || t.s == U_IC { deps |= DEP_FONT; }
+            if (t.s >= U_VW && t.s <= U_VMAX) || t.s == U_VB || t.s == U_VI { deps |= DEP_VIEW; }
+        }
+        else if t.t == VT_FUNC { deps |= css_length_deps(es, t.lo, t.hi); }
+    }
+    es.vt.resize(m);
+    return deps;
 }
 // Work out custom property i of a style whose custom properties are `vars`.
 recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
@@ -5137,6 +5297,10 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     }
     es.cvars[i].how = 1;
     es.cvstack.push(i);
+    let was_image = es.sub_image;
+    es.sub_image = false;
+    let was_units = es.sub_units;
+    es.sub_units = 0;
     let was_taint = es.sub_taint;
     es.sub_taint = false;
     var val: i64 = v.val;
@@ -5147,10 +5311,26 @@ recursive fn css_var_resolve(es: Es&, i: i64, vars: i64) {
     es.cvstack.resize(es.cvstack.len - 1);
     if es.sub_taint { es.cvars[i].taint = true; }
     es.sub_taint = was_taint;
+    if es.sub_image { es.cvars[i].image_taint = true; }
+    es.sub_image = was_image;
+    let deps = es.sub_units;
+    es.cvars[i].unit_deps = deps;
+    es.sub_units = was_units;
     if val >= 0 {
         let w = intern(es, str_trim(es, val, true, true));
         if w == W_INITIAL || w == W_UNSET && reg >= 0 && !es.regs[reg].inherits { val = -1; if reg >= 0 { val = es.regs[reg].initial; } }
-        else if reg >= 0 && w != W_INHERIT && w != W_UNSET && !css_reverts(w) { val = reg_value(es, es.reg_st, w, es.regs[reg].syntax); }
+        else if reg >= 0 && w != W_INHERIT && w != W_UNSET && !css_reverts(w) {
+            let syntax = es.regs[reg].syntax;
+            let kind = match_syntax(es, syntax);
+            // Registered lengths depend on the element's computed font
+            // size. They cannot in turn supply its font size.
+            if kind == 1 || kind == 2 {
+                let x = es.strs[w];
+                let relative = css_length_deps(es, x.start, x.start + x.len);
+                es.cvars[i].unit_deps |= relative;
+            }
+            val = reg_value(es, es.reg_st, w, syntax);
+        }
         else if w == W_INHERIT || w == W_UNSET || css_reverts(w) { val = css_var_value(es, up, v.name); }
     }
     if es.cvars[i].how == 2 { val = -1; }

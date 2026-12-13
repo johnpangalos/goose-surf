@@ -63,6 +63,31 @@ fn show_realm(es: Es&, r: i64) {
     es.layout_ver = -1;
     es.dl_ver = -1;
 }
+// A parent can resize its iframe and synchronously read the child's
+// layout in the same task, before the next host frameSize message. Only
+// lay out embedding documents that changed since the preceding read.
+recursive fn sync_frame_layout(es: Es&, r: i64) {
+    if r <= 0 || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { return; }
+    let n = es.realms[r].frame_owner;
+    let parent = es.realms[r].parent;
+    if n < 0 || n >= es.nodes.len || parent < 0 || parent == r || es.realms[parent].retired || es.realms[parent].gone { return; }
+    if parent > 0 { sync_frame_layout(es, parent); }
+    let version = max(es.render_all, es.realms[parent].render_ver);
+    if version == es.realms[r].frame_ver { return; }
+    es.realms[r].frame_ver = version;
+    if node_realm(es, n) != parent { return; }
+    show_realm(es, parent);
+    layout_update(es);
+    let w, h, z, hidden = frame_metrics(es, n);
+    es.realms[r].frame_hidden = hidden;
+    if !hidden {
+        es.realms[r].vw = w;
+        es.realms[r].vh = h;
+        es.realms[r].frame_zoom = z;
+        es.realms[r].dpr = es.dpr * z / es.realms[parent].frame_zoom;
+    }
+    es.realms[r].render_ver = es.dom_ver;
+}
 // The script compiled next is a URL's, from a line of it.
 fn source_is(es: Es&, url: Val, line: Val) {
     if url.k == VK_STR { es.src_url = url.r; }
@@ -663,6 +688,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let g = realm_this(es, was * 2);
     let parent = es.realms[was].parent;
     let embedded = es.realms[was].embedded;
+    let owner = es.realms[was].frame_owner;
     realm_end(es, was);
     if r != was {
         detach_bindings(es, was);
@@ -673,7 +699,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
     let dpr = if parent == es.shown { es.dpr } else { es.realms[parent].dpr };
     let dark = if parent == es.shown { es.dark } else { es.realms[parent].dark };
-    es.realms[r] = Realm { embedded: embedded, layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
+    es.realms[r] = Realm { embedded: embedded, frame_owner: owner, layout_off: es.realms[parent].layout_off, global: g, ctx: 0, slot: slot, parent: parent, doc: d, dpr: dpr, dark: dark };
     es.doc_realm.insert(d, r);
     if embedded && es.seed_valid && seed_restore(es, r) {
         return r;
@@ -740,6 +766,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
             es.realms[r].frame_zoom = z;
             es.realms[r].frame_hidden = truthy(es, el_get(es, a1.r, 3));
             es.realms[r].dpr *= z / es.realms[outer].frame_zoom;
+            es.realms[r].frame_ver = max(es.render_all, es.realms[outer].render_ver);
         } else {
             es.realms[r].vw = a1.n;
             es.realms[r].vh = a2.n;
@@ -748,6 +775,9 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
     }
     if id == 1513 { // place(embedded): popup or iframe and its stable global
         let slot = place_new(es, a0.k == VK_BOOL && a0.r != 0);
+        let owner = node_of(es, a1);
+        let realm = slot_realm(es, slot);
+        es.realms[realm].frame_owner = owner;
         let l = array_new(es);
         el_push(es, l, v_int(slot));
         el_push(es, l, v_obj(es.realms[slot_realm(es, slot)].global));
@@ -1073,7 +1103,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if es.realms.len > 1 && about_document(id) {
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
-        show_realm(es, if k >= 0 { node_realm(es, k) } else { realm_now(es) });
+        let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 { sync_frame_layout(es, r); }
+        show_realm(es, r);
     }
     if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 || id == 1606 || id == 1607 || id == 1608 { return native_page(es, id, f, this, ab, argc); }
     if id == 1574 { // fontGot(number, bytes): the file of a font that had none yet; false if it can't be read

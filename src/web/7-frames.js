@@ -157,7 +157,7 @@ const loadFrame = (n, url, html, o, quiet) => {
     key = hide(n, FRAME, ++frameSeq);
     frames.set(key, { el: n, place: 0, win: null, inner: null, remote: false, loading: false, size: null });
     const own = ownSandbox(n);
-    if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true); K.realms = K.docs = true; }
+    if (own === null || own.includes('allow-same-origin')) { const f = frames.get(key); [f.place, f.win] = $.place(true, n); K.realms = K.docs = true; }
   }
   const f = frames.get(key), size = frameSize(n, f.size), [width, height, zoom, hidden] = size;
   if (f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;

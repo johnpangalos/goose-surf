@@ -2053,7 +2053,9 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
         let at = intern(es, name);
         let v = css_var_value(es, es.styles[st].vars, at);
         if v < 0 { return A_EMPTY; }
-        return str_trim(es, v, true, true);
+        // Declaration whitespace was stripped before substitution. Space
+        // introduced by the selected value belongs to the result.
+        return v;
     }
     let a = intern(es, name);
     let id = dict_or(es.css_ids, a, -1);
@@ -2429,28 +2431,14 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1453 {
         if a1.k == VK_NUM {
-            // A frame gets the snapped content box, before transforms.
-            // Resolve padding and the cumulative CSS zoom in the same pass.
             layout_update(es);
             if es.realms[es.shown].layout_off || n < 0 { return v_null(), true; }
-            let parent_zoom = es.realms[es.shown].frame_zoom;
-            var z = parent_zoom;
-            var w = 0.0;
-            var h = 0.0;
-            let b = es.nodes[n].box;
-            if b >= 0 && s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) != W_HIDDEN {
-                let x = es.boxes[b];
-                z *= st_zoom(es, x.st);
-                let cw = x.w - lb_bl(es, x) - lb_br(es, x) - lb_pl(es, x) - lb_pr(es, x);
-                let ch = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
-                w = max(0.0, floor(cw * parent_zoom + 0.5)) / z;
-                h = max(0.0, floor(ch * parent_zoom + 0.5)) / z;
-            }
+            let w, h, z, hidden = frame_metrics(es, n);
             let o = array_new(es);
             el_push(es, o, v_num(w));
             el_push(es, o, v_num(h));
             el_push(es, o, v_num(z));
-            el_push(es, o, v_bool(b < 0));
+            el_push(es, o, v_bool(hidden));
             return v_obj(o), true;
         }
         layout_ensure(es, a1.k == VK_BOOL);
@@ -2606,4 +2594,23 @@ recursive fn content_extent(es: const Es&, b: i64) -> f64, f64 {
         c = es.boxes[c].next;
     }
     return mr, mb;
+}
+
+// The snapped content box, before transforms, with padding and the
+// cumulative CSS zoom from the same layout pass.
+fn frame_metrics(es: Es&, n: i64) -> f64, f64, f64, bool {
+    let parent_zoom = es.realms[es.shown].frame_zoom;
+    var z = parent_zoom;
+    var w = 0.0;
+    var h = 0.0;
+    let b = es.nodes[n].box;
+    if b >= 0 && s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) != W_HIDDEN {
+        let x = es.boxes[b];
+        z *= st_zoom(es, x.st);
+        let cw = x.w - lb_bl(es, x) - lb_br(es, x) - lb_pl(es, x) - lb_pr(es, x);
+        let ch = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
+        w = max(0.0, floor(cw * parent_zoom + 0.5)) / z;
+        h = max(0.0, floor(ch * parent_zoom + 0.5)) / z;
+    }
+    return w, h, z, b < 0;
 }
