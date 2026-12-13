@@ -87,8 +87,83 @@ fn w_ld(es: const Es&, at: i64, n: i64) -> u64 {
     return (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24) | ((s[4] as u64) << 32) | ((s[5] as u64) << 40) | ((s[6] as u64) << 48) | ((s[7] as u64) << 56);
 }
 fn w_sv(es: Es&, at: i64, n: i64, v: u64) {
-    var x = v;
-    for i in n { es.bytes[at + i] = (x & 255) as! u8; x = x >> 8; }
+    if n == 4 {
+        let s = es.bytes[at..at + 4];
+        s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+        return;
+    }
+    if n == 8 {
+        let s = es.bytes[at..at + 8];
+        s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+        s[4] = (v >> 32) as! u8; s[5] = (v >> 40) as! u8; s[6] = (v >> 48) as! u8; s[7] = (v >> 56) as! u8;
+        return;
+    }
+    if n == 1 { es.bytes[at] = v as! u8; return; }
+    let s = es.bytes[at..at + 2];
+    s[0] = v as! u8; s[1] = (v >> 8) as! u8;
+}
+fn w_mem_fill_fast(d: u8[:], bv: u8) {
+    let n = d.len;
+    let w = (bv as u64) * 72340172838076673;
+    var i: i64 = 0;
+    while i + 16 <= n {
+        let s = d[i..i + 16];
+        s[0] = w as! u8; s[1] = (w >> 8) as! u8; s[2] = (w >> 16) as! u8; s[3] = (w >> 24) as! u8;
+        s[4] = (w >> 32) as! u8; s[5] = (w >> 40) as! u8; s[6] = (w >> 48) as! u8; s[7] = (w >> 56) as! u8;
+        s[8] = w as! u8; s[9] = (w >> 8) as! u8; s[10] = (w >> 16) as! u8; s[11] = (w >> 24) as! u8;
+        s[12] = (w >> 32) as! u8; s[13] = (w >> 40) as! u8; s[14] = (w >> 48) as! u8; s[15] = (w >> 56) as! u8;
+        i += 16;
+    }
+    while i + 8 <= n {
+        let s = d[i..i + 8];
+        s[0] = w as! u8; s[1] = (w >> 8) as! u8; s[2] = (w >> 16) as! u8; s[3] = (w >> 24) as! u8;
+        s[4] = (w >> 32) as! u8; s[5] = (w >> 40) as! u8; s[6] = (w >> 48) as! u8; s[7] = (w >> 56) as! u8;
+        i += 8;
+    }
+    while i < n { d[i] = bv; i += 1; }
+}
+fn w_mem_copy_fast(mem: u8[:], dst: i64, src: i64, n: i64) {
+    if n <= 0 || dst == src { return; }
+    if dst > src && dst < src + n {
+        var i = n;
+        while i >= 8 {
+            i -= 8;
+            let a = mem[src + i..src + i + 8];
+            let v = (a[0] as u64) | ((a[1] as u64) << 8) | ((a[2] as u64) << 16) | ((a[3] as u64) << 24)
+                | ((a[4] as u64) << 32) | ((a[5] as u64) << 40) | ((a[6] as u64) << 48) | ((a[7] as u64) << 56);
+            let b = mem[dst + i..dst + i + 8];
+            b[0] = v as! u8; b[1] = (v >> 8) as! u8; b[2] = (v >> 16) as! u8; b[3] = (v >> 24) as! u8;
+            b[4] = (v >> 32) as! u8; b[5] = (v >> 40) as! u8; b[6] = (v >> 48) as! u8; b[7] = (v >> 56) as! u8;
+        }
+        while i > 0 { i -= 1; mem[dst + i] = mem[src + i]; }
+        return;
+    }
+    let d = mem[dst..dst + n];
+    let s = mem[src..src + n];
+    var i: i64 = 0;
+    while i + 16 <= n {
+        let a = s[i..i + 16];
+        let v0 = (a[0] as u64) | ((a[1] as u64) << 8) | ((a[2] as u64) << 16) | ((a[3] as u64) << 24)
+            | ((a[4] as u64) << 32) | ((a[5] as u64) << 40) | ((a[6] as u64) << 48) | ((a[7] as u64) << 56);
+        let v1 = (a[8] as u64) | ((a[9] as u64) << 8) | ((a[10] as u64) << 16) | ((a[11] as u64) << 24)
+            | ((a[12] as u64) << 32) | ((a[13] as u64) << 40) | ((a[14] as u64) << 48) | ((a[15] as u64) << 56);
+        let b = d[i..i + 16];
+        b[0] = v0 as! u8; b[1] = (v0 >> 8) as! u8; b[2] = (v0 >> 16) as! u8; b[3] = (v0 >> 24) as! u8;
+        b[4] = (v0 >> 32) as! u8; b[5] = (v0 >> 40) as! u8; b[6] = (v0 >> 48) as! u8; b[7] = (v0 >> 56) as! u8;
+        b[8] = v1 as! u8; b[9] = (v1 >> 8) as! u8; b[10] = (v1 >> 16) as! u8; b[11] = (v1 >> 24) as! u8;
+        b[12] = (v1 >> 32) as! u8; b[13] = (v1 >> 40) as! u8; b[14] = (v1 >> 48) as! u8; b[15] = (v1 >> 56) as! u8;
+        i += 16;
+    }
+    while i + 8 <= n {
+        let a = s[i..i + 8];
+        let v = (a[0] as u64) | ((a[1] as u64) << 8) | ((a[2] as u64) << 16) | ((a[3] as u64) << 24)
+            | ((a[4] as u64) << 32) | ((a[5] as u64) << 40) | ((a[6] as u64) << 48) | ((a[7] as u64) << 56);
+        let b = d[i..i + 8];
+        b[0] = v as! u8; b[1] = (v >> 8) as! u8; b[2] = (v >> 16) as! u8; b[3] = (v >> 24) as! u8;
+        b[4] = (v >> 32) as! u8; b[5] = (v >> 40) as! u8; b[6] = (v >> 48) as! u8; b[7] = (v >> 56) as! u8;
+        i += 8;
+    }
+    while i < n { d[i] = s[i]; i += 1; }
 }
 // The byte an address means, -1 outside of the memory.
 fn w_ea(es: const Es&, mem: i64, a: u64, off: i64, n: i64) -> i64 {
@@ -332,15 +407,16 @@ fn w_enter(es: Es&, fid: i64, sp: i64) -> bool {
     let f = es.w_fns[fid];
     let c = es.w_codes[f.code];
     if es.w_fp >= W_FRAMES || sp + c.max + c.ls > W_STACK { return false; }
-    let need = sp + c.max + c.ls + 16;
-    if es.w_st.len < need { es.w_st.resize(need + 4096, 0); }
     let base = sp - c.ps;
+    let need = max(sp + c.max + c.ls + 16, base + 256);
+    if es.w_st.len < need { es.w_st.resize(need + 4096, 0); }
     for i in c.ps..c.ls { es.w_st[base + i] = 0; }
     w_frame(es, WFrame { pc: c.pc, base: base, inst: f.inst, code: f.code });
     return true;
 }
 fn w_frame(es: Es&, f: WFrame) {
-    if es.w_fr.len <= es.w_fp { es.w_fr.push(f); } else { es.w_fr[es.w_fp] = f; }
+    if es.w_fr.len <= es.w_fp { es.w_fr.resize(es.w_fp + 64, WFrame {}); }
+    es.w_fr[es.w_fp] = f;
     es.w_fp += 1;
 }
 // Call a function of scripts; its arguments are the top of the stack up to
@@ -702,6 +778,60 @@ fn vl_kind(op: i64) -> i64, i64 {
 // Vector operations that do not touch memory; the stack's new height.
 fn w_simd(es: Es&, op: i64, sp0: i64, pc: i64) -> i64 {
     var sp = sp0;
+    // Vector arithmetic and bitwise operations with no per-lane loop.
+    match op {
+        174 => { // i32x4.add
+            let a0 = es.w_st[sp - 4]; let a1 = es.w_st[sp - 3];
+            let b0 = es.w_st[sp - 2]; let b1 = es.w_st[sp - 1];
+            let r0 = (((a0 as! u32) + (b0 as! u32)) as u64) | (((((a0 >> 32) as! u32) + ((b0 >> 32) as! u32)) as u64) << 32);
+            let r1 = (((a1 as! u32) + (b1 as! u32)) as u64) | (((((a1 >> 32) as! u32) + ((b1 >> 32) as! u32)) as u64) << 32);
+            es.w_st[sp - 4] = r0; es.w_st[sp - 3] = r1;
+            return sp - 2;
+        },
+        177 => { // i32x4.sub
+            let a0 = es.w_st[sp - 4]; let a1 = es.w_st[sp - 3];
+            let b0 = es.w_st[sp - 2]; let b1 = es.w_st[sp - 1];
+            let r0 = (((a0 as! u32) - (b0 as! u32)) as u64) | (((((a0 >> 32) as! u32) - ((b0 >> 32) as! u32)) as u64) << 32);
+            let r1 = (((a1 as! u32) - (b1 as! u32)) as u64) | (((((a1 >> 32) as! u32) - ((b1 >> 32) as! u32)) as u64) << 32);
+            es.w_st[sp - 4] = r0; es.w_st[sp - 3] = r1;
+            return sp - 2;
+        },
+        181 => { // i32x4.mul
+            let a0 = es.w_st[sp - 4]; let a1 = es.w_st[sp - 3];
+            let b0 = es.w_st[sp - 2]; let b1 = es.w_st[sp - 1];
+            let r0 = (((a0 as! u32) * (b0 as! u32)) as u64) | (((((a0 >> 32) as! u32) * ((b0 >> 32) as! u32)) as u64) << 32);
+            let r1 = (((a1 as! u32) * (b1 as! u32)) as u64) | (((((a1 >> 32) as! u32) * ((b1 >> 32) as! u32)) as u64) << 32);
+            es.w_st[sp - 4] = r0; es.w_st[sp - 3] = r1;
+            return sp - 2;
+        },
+        206 => { es.w_st[sp - 4] = es.w_st[sp - 4] + es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] + es.w_st[sp - 1]; return sp - 2; },
+        209 => { es.w_st[sp - 4] = es.w_st[sp - 4] - es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] - es.w_st[sp - 1]; return sp - 2; },
+        213 => { es.w_st[sp - 4] = es.w_st[sp - 4] * es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] * es.w_st[sp - 1]; return sp - 2; },
+        228 => { // f32x4.add
+            let a0 = es.w_st[sp - 4]; let a1 = es.w_st[sp - 3];
+            let b0 = es.w_st[sp - 2]; let b1 = es.w_st[sp - 1];
+            let r0 = (binary::bits_of_f32(binary::f32_of_bits(a0 as! u32) + binary::f32_of_bits(b0 as! u32)) as u64)
+                | ((binary::bits_of_f32(binary::f32_of_bits((a0 >> 32) as! u32) + binary::f32_of_bits((b0 >> 32) as! u32)) as u64) << 32);
+            let r1 = (binary::bits_of_f32(binary::f32_of_bits(a1 as! u32) + binary::f32_of_bits(b1 as! u32)) as u64)
+                | ((binary::bits_of_f32(binary::f32_of_bits((a1 >> 32) as! u32) + binary::f32_of_bits((b1 >> 32) as! u32)) as u64) << 32);
+            es.w_st[sp - 4] = r0; es.w_st[sp - 3] = r1;
+            return sp - 2;
+        },
+        230 => { // f32x4.mul
+            let a0 = es.w_st[sp - 4]; let a1 = es.w_st[sp - 3];
+            let b0 = es.w_st[sp - 2]; let b1 = es.w_st[sp - 1];
+            let r0 = (binary::bits_of_f32(binary::f32_of_bits(a0 as! u32) * binary::f32_of_bits(b0 as! u32)) as u64)
+                | ((binary::bits_of_f32(binary::f32_of_bits((a0 >> 32) as! u32) * binary::f32_of_bits((b0 >> 32) as! u32)) as u64) << 32);
+            let r1 = (binary::bits_of_f32(binary::f32_of_bits(a1 as! u32) * binary::f32_of_bits(b1 as! u32)) as u64)
+                | ((binary::bits_of_f32(binary::f32_of_bits((a1 >> 32) as! u32) * binary::f32_of_bits((b1 >> 32) as! u32)) as u64) << 32);
+            es.w_st[sp - 4] = r0; es.w_st[sp - 3] = r1;
+            return sp - 2;
+        },
+        78 => { es.w_st[sp - 4] = es.w_st[sp - 4] & es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] & es.w_st[sp - 1]; return sp - 2; },
+        80 => { es.w_st[sp - 4] = es.w_st[sp - 4] | es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] | es.w_st[sp - 1]; return sp - 2; },
+        81 => { es.w_st[sp - 4] = es.w_st[sp - 4] ^ es.w_st[sp - 2]; es.w_st[sp - 3] = es.w_st[sp - 3] ^ es.w_st[sp - 1]; return sp - 2; },
+        _ => {},
+    }
     let kind, bits = vl_kind(op);
     if kind >= 0 {
         let n = 128 / bits;
@@ -990,8 +1120,7 @@ fn w_simd_mem(es: Es&, op: i64, sp0: i64, pc: i64, mem: i64) -> i64 {
     if op == 11 {
         let at = w_ea(es, mem, es.w_st[sp - 3], off, 16);
         if at < 0 { return -1; }
-        let lo = es.w_st[sp - 2]; let hi = es.w_st[sp - 1];
-        w_sv(es, at, 8, lo); w_sv(es, at + 8, 8, hi);
+        w_sv(es, at, 8, es.w_st[sp - 2]); w_sv(es, at + 8, 8, es.w_st[sp - 1]);
         return sp - 3;
     }
     if op >= 84 && op <= 91 {
@@ -1062,7 +1191,7 @@ fn w_bulk(es: Es&, op: i64, sp0: i64, pc: i64, ins: WInst) -> i64 {
             let f = es.w_links[ins.mems + es.w_code[pc + 2]];
             let n = es.w_st[sp - 1]; let s = es.w_st[sp - 2]; let to = es.w_st[sp - 3];
             if w_over(s, n, es.w_mems[f].len) || w_over(to, n, es.w_mems[d].len) { return -WT_MEMORY; }
-            buffer_copy(es, es.w_mems[f].start + (s as! i64), es.w_mems[d].start + (to as! i64), n as! i64);
+            w_mem_copy_fast(es.bytes[..], es.w_mems[d].start + (to as! i64), es.w_mems[f].start + (s as! i64), n as! i64);
             return sp - 3;
         },
         267 => {
@@ -1070,8 +1199,7 @@ fn w_bulk(es: Es&, op: i64, sp0: i64, pc: i64, ins: WInst) -> i64 {
             let n = es.w_st[sp - 1]; let v = es.w_st[sp - 2]; let to = es.w_st[sp - 3];
             if w_over(to, n, es.w_mems[m].len) { return -WT_MEMORY; }
             let at = es.w_mems[m].start + (to as! i64);
-            let b = (v & 255) as! u8;
-            for i in n as! i64 { es.bytes[at + i] = b; }
+            w_mem_fill_fast(es.bytes[at..at + (n as! i64)], (v & 255) as! u8);
             return sp - 3;
         },
         268 => {
@@ -1308,6 +1436,827 @@ fn w_bulk_len(op: i64) -> i64 {
     return 1;
 }
 
+// ------------------------------------------------------------- register kernel
+const WE_DONE: i64 = 0;
+const WE_CALL: i64 = -1;
+const WE_GROW: i64 = -2;
+const WE_SWITCH: i64 = -3;
+const WE_TAIL: i64 = -4;
+const WE_COLD: i64 = -5;
+
+fn w_conv(op: i64, x: u64) -> u64, i64 {
+    if op >= 256 {
+        let s = op - 256;
+        let v = if (s & 2) == 0 { wf32(x) } else { f64_from(x) };
+        return w_sat(v, s >= 4, (s & 1) == 0), 0;
+    }
+    if (op >= 0xA8 && op <= 0xAB) || (op >= 0xAE && op <= 0xB1) {
+        let wide = op >= 0xAE;
+        let q = if wide { op - 0xAE } else { op - 0xA8 };
+        let v = if (q & 2) == 0 { wf32(x) } else { f64_from(x) };
+        let signed = (q & 1) == 0;
+        if !w_fits(v, wide, signed) { return 0, WT_CONVERT; }
+        return w_trunc(v, wide, signed), 0;
+    }
+    return w_un(op, x), 0;
+}
+
+fn w_a(ins: u64) -> i64 { return ((ins >> 8) & 255) as! i64; }
+fn w_b(ins: u64) -> i64 { return ((ins >> 16) & 255) as! i64; }
+fn w_c(ins: u64) -> i64 { return ((ins >> 24) & 255) as! i64; }
+fn w_imm(ins: u64) -> u64 { return ins >> 32; }
+fn w_s16(ins: u64) -> i32 { return (((ins >> 16) as! u16) as! i16) as i32; }
+fn w_u16(ins: u64) -> u64 { return (ins >> 16) & 65535; }
+fn w_s8_c(ins: u64) -> u32 { return ((((ins >> 24) as! u8) as! i8) as i32) as! u32; }
+fn w_imm_s16(ins: u64) -> u32 { return (((ins >> 32) as! u16) as! i16 as i32) as! u32; }
+
+// Less frequent numeric operations resume at the next instruction.
+fn w_exec_cold(es: Es&, ci: WInst, cold_pc: i64, base: i64) -> i64 {
+    let ins = es.w_rc[cold_pc];
+    let op = (ins & 255) as! i64;
+    let a = w_a(ins);
+    let b = w_b(ins);
+    let c = w_c(ins);
+    let imm = w_imm(ins);
+    let frame = es.w_st[base..base + 256];
+    match op {
+        ROP_MEM_COPY => {
+            let mid = es.w_links[ci.mems];
+            let ms = es.w_mems[mid].start;
+            let ml = es.w_mems[mid].len;
+            let dst = (frame[a] & W_LOW32) as! i64;
+            let src = (frame[b] & W_LOW32) as! i64;
+            let n = (frame[c] & W_LOW32) as! i64;
+            if dst + n > ml || src + n > ml { return WT_MEMORY; }
+            w_mem_copy_fast(es.bytes[ms..ms + ml], dst, src, n);
+        },
+        ROP_MEM_FILL => {
+            let mid = es.w_links[ci.mems];
+            let ms = es.w_mems[mid].start;
+            let ml = es.w_mems[mid].len;
+            let dst = (frame[a] & W_LOW32) as! i64;
+            let bv = frame[b] as! u8;
+            let n = (frame[c] & W_LOW32) as! i64;
+            if dst + n > ml { return WT_MEMORY; }
+            w_mem_fill_fast(es.bytes[ms + dst..ms + dst + n], bv);
+        },
+        ROP_I64_UN => { frame[a] = w_un(imm as! i64, frame[b]); },
+        ROP_FP_LIBM => { frame[a] = w_un(imm as! i64, frame[b]); },
+        ROP_CONV_SAT => {
+            let v, er = w_conv(imm as! i64, frame[b]);
+            if er != 0 { return er; }
+            frame[a] = v;
+        },
+        _ => { return WT_UNREACHABLE; },
+    }
+    return 0;
+}
+
+// Execute register frames with at most 256 slots and a 32-bit memory.
+// Return to the machine before any operation that can resize an arena
+// or enter JavaScript. Reacquire all slices when execution resumes.
+// A positive result is a trap. The WE_* exits pass back the frame depth
+// and up to two operands for the caller.
+fn w_exec(
+    code: const u64[:],
+    mem: u8[:],
+    st: u64[:],
+    fcalls: const WFastCall[:],
+    frs: WFrame[:],
+    codes: const WCode[:],
+    fns: const WFn[:],
+    links: const i64[:],
+    globs: WGlo[:],
+    tabs: const WTab[:],
+    te: const u64[:],
+    types: const WType[:],
+    floor: i64,
+    fp0: i64,
+    cur_inst: i64,
+    ins_funcs: i64,
+    ins_tabs: i64,
+    ins_globs: i64,
+) -> i64, i64, i64, i64 {
+    let mc = code;
+    let mm = mem;
+    let fp_lim = min(frs.len, W_FRAMES);
+    let st_lim = min(st.len - 256, W_STACK - 768);
+    var fp = fp0;
+    var pc = frs[fp - 1].pc;
+    var base = frs[fp - 1].base;
+    var frame = st[base..base + 256];
+    loop {
+        let ins = mc[pc];
+        pc += 1;
+        let op = (ins & 255) as! i64;
+        if op < 64 {
+            match op {
+                ROP_MOV => { frame[w_a(ins)] = frame[w_b(ins)]; },
+                ROP_MOV_I32 => { frame[w_a(ins)] = w_imm(ins); },
+                ROP_MOV2 => {
+                    frame[w_a(ins)] = frame[w_b(ins)];
+                    frame[w_c(ins)] = frame[(w_imm(ins) & 255) as! i64];
+                },
+                ROP_ZERO2 => {
+                    frame[w_a(ins)] = 0;
+                    frame[w_b(ins)] = 0;
+                    frame[w_c(ins)] = 0;
+                },
+                ROP_JMP => { pc = w_imm(ins) as! i64; },
+                ROP_BR_NZ => { if frame[w_a(ins)] != 0 { pc = w_imm(ins) as! i64; } },
+                ROP_BR_Z => { if frame[w_a(ins)] == 0 { pc = w_imm(ins) as! i64; } },
+                ROP_BR_TABLE => {
+                    let idx = frame[w_a(ins)];
+                    let lim = w_imm(ins);
+                    let k = if idx < lim { idx as! i64 } else { lim as! i64 };
+                    pc = (mc[pc + k] >> 32) as! i64;
+                },
+                ROP_RET0 => {
+                    fp -= 1;
+                    if fp < fp0 {
+                        if fp == floor { return WE_DONE, fp, base, 0; }
+                        return WE_SWITCH, fp, base, 0;
+                    }
+                    let fr = frs[fp - 1];
+                    pc = fr.pc;
+                    base = fr.base;
+                    frame = st[base..base + 256];
+                },
+                ROP_RET1 => {
+                    frame[0] = frame[w_a(ins)];
+                    fp -= 1;
+                    if fp < fp0 {
+                        if fp == floor { return WE_DONE, fp, base + 1, 0; }
+                        return WE_SWITCH, fp, base + 1, 0;
+                    }
+                    let fr = frs[fp - 1];
+                    pc = fr.pc;
+                    base = fr.base;
+                    frame = st[base..base + 256];
+                },
+                ROP_CALL => {
+                    let fx = w_imm(ins) as! i64;
+                    let fc = fcalls[fx];
+                    let new_base = base + w_a(ins);
+                    if fc.pc < 0 || fp >= fp_lim || new_base > st_lim {
+                        let fid = links[ins_funcs + fx];
+                        frs[fp - 1].pc = pc;
+                        return WE_CALL, fp, fid, new_base + fns[fid].ps;
+                    }
+                    frs[fp - 1].pc = pc;
+                    frs[fp] = WFrame { pc: fc.pc, base: new_base, inst: cur_inst, code: fc.code as i64 };
+                    fp += 1;
+                    base = new_base;
+                    pc = fc.pc;
+                    frame = st[base..base + 256];
+                    var z = fc.ps as i64;
+                    let ze = fc.ls as i64;
+                    if z < ze {
+                        while z < ze { frame[z & 255] = 0; z += 1; }
+                    }
+                },
+                ROP_SELECT_KK => {
+                    let im = w_imm(ins);
+                    frame[w_a(ins)] = if frame[w_b(ins)] != 0 {
+                        (((im as! u16) as! i16 as i32) as! u32) as u64
+                    } else {
+                        ((((im >> 16) as! u16) as! i16 as i32) as! u32) as u64
+                    };
+                },
+                ROP_STEP_BR_GT_U_I => {
+                    let a = w_a(ins);
+                    let v = ((frame[a] as! u32) + w_s8_c(ins)) as u64;
+                    frame[a] = v;
+                    if v > (w_b(ins) as! u64) { pc = w_imm(ins) as! i64; }
+                },
+                ROP_SELECT => {
+                    let cr = (w_imm(ins) & 255) as! i64;
+                    frame[w_a(ins)] = if frame[cr] != 0 { frame[w_b(ins)] } else { frame[w_c(ins)] };
+                },
+                ROP_BR_LT_S => { if (frame[w_a(ins)] as! i32) < (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
+                ROP_STEP_BR_LT_U => {
+                    let a = w_a(ins);
+                    let v = ((frame[a] as! u32) + w_s8_c(ins)) as u64;
+                    frame[a] = v;
+                    if v < frame[w_b(ins)] { pc = w_imm(ins) as! i64; }
+                },
+                ROP_STEP_BR_NE => {
+                    let a = w_a(ins);
+                    let v = ((frame[a] as! u32) + w_s8_c(ins)) as u64;
+                    frame[a] = v;
+                    if v != frame[w_b(ins)] { pc = w_imm(ins) as! i64; }
+                },
+                ROP_BR_LE_S_I => { if (frame[w_a(ins)] as! i32) <= w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_LE_U => { if frame[w_a(ins)] <= frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_EQ => { if frame[w_a(ins)] == frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_NE => { if frame[w_a(ins)] != frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_LT_U => { if frame[w_a(ins)] < frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GT_U => { if frame[w_a(ins)] > frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_LE_S => { if (frame[w_a(ins)] as! i32) <= (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GE_S => { if (frame[w_a(ins)] as! i32) >= (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GE_U => { if frame[w_a(ins)] >= frame[w_b(ins)] { pc = w_imm(ins) as! i64; } },
+                ROP_BR_EQ_I => { if (frame[w_a(ins)] as! i32) == w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_NE_I => { if (frame[w_a(ins)] as! i32) != w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_LT_U_I => { if frame[w_a(ins)] < w_u16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GT_U_I => { if frame[w_a(ins)] > w_u16(ins) { pc = w_imm(ins) as! i64; } },
+
+                // Hot memory 0 loads & stores (direct mm.len check -> zero redundant slice checks)
+                ROP_LD32 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24);
+                },
+                ROP_LD32_2 => {
+                    let ba = frame[w_b(ins)] & W_LOW32;
+                    let im = w_imm(ins);
+                    let e1 = (ba + (im & 65535)) as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s1 = mm[e1..e1 + 4];
+                    frame[w_c(ins)] = (s1[0] as u64) | ((s1[1] as u64) << 8) | ((s1[2] as u64) << 16) | ((s1[3] as u64) << 24);
+                    let e2 = (ba + (im >> 16)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s2 = mm[e2..e2 + 4];
+                    frame[w_a(ins)] = (s2[0] as u64) | ((s2[1] as u64) << 8) | ((s2[2] as u64) << 16) | ((s2[3] as u64) << 24);
+                },
+                ROP_LD32_CHASE => {
+                    let im = w_imm(ins);
+                    let e1 = ((frame[w_b(ins)] & W_LOW32) + (im & 65535)) as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s1 = mm[e1..e1 + 4];
+                    let t = (s1[0] as u64) | ((s1[1] as u64) << 8) | ((s1[2] as u64) << 16) | ((s1[3] as u64) << 24);
+                    frame[w_c(ins)] = t;
+                    let e2 = (t + (im >> 16)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s2 = mm[e2..e2 + 4];
+                    frame[w_a(ins)] = (s2[0] as u64) | ((s2[1] as u64) << 8) | ((s2[2] as u64) << 16) | ((s2[3] as u64) << 24);
+                },
+                ROP_LD32_DEREF_IDX2 => {
+                    let im = w_imm(ins);
+                    let e1 = ((frame[w_b(ins)] & W_LOW32) + (im & 65535)) as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s1 = mm[e1..e1 + 4];
+                    let ptr = (s1[0] as u64) | ((s1[1] as u64) << 8) | ((s1[2] as u64) << 16) | ((s1[3] as u64) << 24);
+                    let e2 = (((ptr + (frame[w_c(ins)] << 2)) & W_LOW32) + (im >> 16)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s2 = mm[e2..e2 + 4];
+                    frame[w_a(ins)] = (s2[0] as u64) | ((s2[1] as u64) << 8) | ((s2[2] as u64) << 16) | ((s2[3] as u64) << 24);
+                },
+                ROP_LD32_IDX0 => {
+                    let e = ((((frame[w_b(ins)] + frame[w_c(ins)]) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24);
+                },
+                ROP_LD32_IDX2 => {
+                    let e = ((((frame[w_b(ins)] + (frame[w_c(ins)] << 2)) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24);
+                },
+                ROP_LD8U => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e >= mm.len { return WT_MEMORY, fp, 0, 0; }
+                    frame[w_a(ins)] = mm[e] as u64;
+                },
+                ROP_ST32 => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_ST32_2 => {
+                    let ba = frame[w_a(ins)] & W_LOW32;
+                    let im = w_imm(ins);
+                    let e1 = (ba + (im & 65535)) as! i64;
+                    if e1 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v1 = frame[w_b(ins)];
+                    let s1 = mm[e1..e1 + 4];
+                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
+                    let e2 = (ba + (im >> 16)) as! i64;
+                    if e2 + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v2 = frame[w_c(ins)];
+                    let s2 = mm[e2..e2 + 4];
+                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
+                },
+                ROP_ST64_2 => {
+                    let ba = frame[w_a(ins)] & W_LOW32;
+                    let im = w_imm(ins);
+                    let e1 = (ba + (im & 65535)) as! i64;
+                    if e1 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v1 = frame[w_b(ins)];
+                    let s1 = mm[e1..e1 + 8];
+                    s1[0] = v1 as! u8; s1[1] = (v1 >> 8) as! u8; s1[2] = (v1 >> 16) as! u8; s1[3] = (v1 >> 24) as! u8;
+                    s1[4] = (v1 >> 32) as! u8; s1[5] = (v1 >> 40) as! u8; s1[6] = (v1 >> 48) as! u8; s1[7] = (v1 >> 56) as! u8;
+                    let e2 = (ba + (im >> 16)) as! i64;
+                    if e2 + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v2 = frame[w_c(ins)];
+                    let s2 = mm[e2..e2 + 8];
+                    s2[0] = v2 as! u8; s2[1] = (v2 >> 8) as! u8; s2[2] = (v2 >> 16) as! u8; s2[3] = (v2 >> 24) as! u8;
+                    s2[4] = (v2 >> 32) as! u8; s2[5] = (v2 >> 40) as! u8; s2[6] = (v2 >> 48) as! u8; s2[7] = (v2 >> 56) as! u8;
+                },
+                ROP_ST32_IDX2 => {
+                    let e = ((((frame[w_a(ins)] + (frame[w_c(ins)] << 2)) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_CPY32 => {
+                    let im = w_imm(ins);
+                    let esrc = ((frame[w_b(ins)] & W_LOW32) + (im & 65535)) as! i64;
+                    if esrc + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let ss = mm[esrc..esrc + 4];
+                    let v = (ss[0] as u32) | ((ss[1] as u32) << 8) | ((ss[2] as u32) << 16) | ((ss[3] as u32) << 24);
+                    let edst = ((frame[w_a(ins)] & W_LOW32) + (im >> 16)) as! i64;
+                    if edst + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let sd = mm[edst..edst + 4];
+                    sd[0] = v as! u8; sd[1] = (v >> 8) as! u8; sd[2] = (v >> 16) as! u8; sd[3] = (v >> 24) as! u8;
+                },
+                ROP_ADD_I_ST32 => {
+                    let v = ((frame[w_c(ins)] as! u32) + w_imm_s16(ins)) as u64;
+                    frame[w_b(ins)] = v;
+                    let e = ((frame[w_a(ins)] & W_LOW32) + (ins >> 48)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_ST64 => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 8];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                    s[4] = (v >> 32) as! u8; s[5] = (v >> 40) as! u8; s[6] = (v >> 48) as! u8; s[7] = (v >> 56) as! u8;
+                },
+
+                // Hot i32 ALU / bitfield / reciprocal div & rem
+                ROP_I32_ADD => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + (frame[w_c(ins)] as! u32)) as u64; },
+                ROP_I32_SUB => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) - (frame[w_c(ins)] as! u32)) as u64; },
+                ROP_I32_MUL => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) * (frame[w_c(ins)] as! u32)) as u64; },
+                ROP_I32_OR => { frame[w_a(ins)] = frame[w_b(ins)] | frame[w_c(ins)]; },
+                ROP_I32_XOR => { frame[w_a(ins)] = frame[w_b(ins)] ^ frame[w_c(ins)]; },
+                ROP_I32_ADD_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + (w_imm(ins) as! u32)) as u64; },
+                ROP_I32_SUB_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) - (w_imm(ins) as! u32)) as u64; },
+                ROP_I32_RSUB_I => { frame[w_a(ins)] = ((w_imm(ins) as! u32) - (frame[w_b(ins)] as! u32)) as u64; },
+                ROP_I32_MUL_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) * (w_imm(ins) as! u32)) as u64; },
+                ROP_I32_AND_I => { frame[w_a(ins)] = frame[w_b(ins)] & w_imm(ins); },
+                ROP_I32_OR_I => { frame[w_a(ins)] = frame[w_b(ins)] | w_imm(ins); },
+                ROP_I32_SHL_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) << ((w_imm(ins) as! u32) & 31)) as u64; },
+                ROP_I32_SHR_U_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) >> ((w_imm(ins) as! u32) & 31)) as u64; },
+                ROP_I32_ADD_SHL => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + ((frame[w_c(ins)] as! u32) << ((w_imm(ins) as! u32) & 31))) as u64; },
+                ROP_I32_ADD_SHR_U => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) + ((frame[w_c(ins)] as! u32) >> ((w_imm(ins) as! u32) & 31))) as u64; },
+                ROP_I32_SHL_OR => { frame[w_a(ins)] = (((frame[w_b(ins)] as! u32) << ((frame[w_c(ins)] as! u32) & 31)) as u64) | frame[(w_imm(ins) & 255) as! i64]; },
+                ROP_I32_SHR_U_AND1 => { frame[w_a(ins)] = (((frame[w_b(ins)] as! u32) >> ((frame[w_c(ins)] as! u32) & (w_imm(ins) as! u32))) & 1) as u64; },
+                ROP_I32_SHR_U_I_AND_I => { frame[w_a(ins)] = (((frame[w_b(ins)] as! u32) >> ((w_c(ins) as! u32) & 31)) as u64) & w_imm(ins); },
+                ROP_I32_REM_U_M => {
+                    let x = (frame[w_b(ins)] as! u32) as u64;
+                    let d = w_c(ins) as! u64;
+                    let s = (95 - (clz(d) as i64)) as! u64;
+                    let q = (x * w_imm(ins)) >> s;
+                    frame[w_a(ins)] = x - q * d;
+                },
+                ROP_I32_DIV_U_M => {
+                    let x = (frame[w_b(ins)] as! u32) as u64;
+                    frame[w_a(ins)] = (x * w_imm(ins)) >> ((ins >> 24) & 63);
+                },
+                _ => { return WT_UNREACHABLE, fp, 0, 0; },
+            }
+        } else if op < 128 {
+            match op {
+                ROP_I32_EQ => { frame[w_a(ins)] = if frame[w_b(ins)] == frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_NE => { frame[w_a(ins)] = if frame[w_b(ins)] != frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_LT_S => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) < (frame[w_c(ins)] as! i32) { 1 } else { 0 }; },
+                ROP_I32_LT_U => { frame[w_a(ins)] = if frame[w_b(ins)] < frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_GT_S => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) > (frame[w_c(ins)] as! i32) { 1 } else { 0 }; },
+                ROP_I32_GT_U => { frame[w_a(ins)] = if frame[w_b(ins)] > frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_LE_S => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) <= (frame[w_c(ins)] as! i32) { 1 } else { 0 }; },
+                ROP_I32_LE_U => { frame[w_a(ins)] = if frame[w_b(ins)] <= frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_GE_S => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) >= (frame[w_c(ins)] as! i32) { 1 } else { 0 }; },
+                ROP_I32_GE_U => { frame[w_a(ins)] = if frame[w_b(ins)] >= frame[w_c(ins)] { 1 } else { 0 }; },
+                ROP_I32_EQ_I => { frame[w_a(ins)] = if frame[w_b(ins)] == w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_NE_I => { frame[w_a(ins)] = if frame[w_b(ins)] != w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_LT_S_I => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) < (w_imm(ins) as! i32) { 1 } else { 0 }; },
+                ROP_I32_LT_U_I => { frame[w_a(ins)] = if frame[w_b(ins)] < w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_GT_S_I => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) > (w_imm(ins) as! i32) { 1 } else { 0 }; },
+                ROP_I32_GT_U_I => { frame[w_a(ins)] = if frame[w_b(ins)] > w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_LE_S_I => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) <= (w_imm(ins) as! i32) { 1 } else { 0 }; },
+                ROP_I32_LE_U_I => { frame[w_a(ins)] = if frame[w_b(ins)] <= w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_GE_S_I => { frame[w_a(ins)] = if (frame[w_b(ins)] as! i32) >= (w_imm(ins) as! i32) { 1 } else { 0 }; },
+                ROP_I32_GE_U_I => { frame[w_a(ins)] = if frame[w_b(ins)] >= w_imm(ins) { 1 } else { 0 }; },
+                ROP_I32_EQZ => { frame[w_a(ins)] = if frame[w_b(ins)] == 0 { 1 } else { 0 }; },
+                ROP_I32_AND => { frame[w_a(ins)] = frame[w_b(ins)] & frame[w_c(ins)]; },
+                ROP_I32_SHL => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) << ((frame[w_c(ins)] as! u32) & 31)) as u64; },
+                ROP_I32_SHR_S => { frame[w_a(ins)] = (((frame[w_b(ins)] as! i32) >> ((frame[w_c(ins)] as! i32) & 31)) as! u32) as u64; },
+                ROP_I32_SHR_U => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) >> ((frame[w_c(ins)] as! u32) & 31)) as u64; },
+                ROP_I32_XOR_I => { frame[w_a(ins)] = frame[w_b(ins)] ^ w_imm(ins); },
+                ROP_I32_SHR_S_I => { frame[w_a(ins)] = (((frame[w_b(ins)] as! i32) >> ((w_imm(ins) as! i32) & 31)) as! u32) as u64; },
+                ROP_LD32_SHL2 => {
+                    let e = ((((frame[w_b(ins)] << 2) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24);
+                },
+                ROP_ST32_SHL2 => {
+                    let e = ((((frame[w_a(ins)] << 2) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_I32_DIV_S => {
+                    let x = frame[w_b(ins)]; let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    if x == 2147483648 && y == W_LOW32 { return WT_OVERFLOW, fp, 0, 0; }
+                    frame[w_a(ins)] = w32((ws32(x) / ws32(y)) as! u64);
+                },
+                ROP_I32_DIV_U => {
+                    let y = frame[w_c(ins)] as! u32;
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) / y) as u64;
+                },
+                ROP_I32_REM_S => {
+                    let x = frame[w_b(ins)]; let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    if y == W_LOW32 { frame[w_a(ins)] = 0; }
+                    else { let sx = ws32(x); let sy = ws32(y); frame[w_a(ins)] = w32((sx - (sx / sy) * sy) as! u64); }
+                },
+                ROP_I32_REM_U => {
+                    let y = frame[w_c(ins)] as! u32;
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) % y) as u64;
+                },
+                ROP_FP_FAST => {
+                    let x = frame[w_b(ins)];
+                    let y = frame[w_c(ins)];
+                    var r: u64 = 0;
+                    match w_imm(ins) as! i64 {
+                        0x8B => { r = x & 2147483647; },
+                        0x8C => { r = x ^ 2147483648; },
+                        0x96 => {
+                            let fa = wf32(x); let fb = wf32(y);
+                            if fa != fa || fb != fb { r = 2143289344; }
+                            else if fa == fb { r = x | y; }
+                            else if fa < fb { r = x; } else { r = y; }
+                        },
+                        0x97 => {
+                            let fa = wf32(x); let fb = wf32(y);
+                            if fa != fa || fb != fb { r = 2143289344; }
+                            else if fa == fb { r = x & y; }
+                            else if fa > fb { r = x; } else { r = y; }
+                        },
+                        0x98 => { r = (x & 2147483647) | (y & 2147483648); },
+                        0x99 => { r = x & 9223372036854775807; },
+                        0x9A => { r = x ^ 9223372036854775808; },
+                        0xA4 => {
+                            let fa = f64_from(x); let fb = f64_from(y);
+                            if fa != fa || fb != fb { r = f64_bits(0.0 / 0.0); }
+                            else if fa == fb { r = x | y; }
+                            else if fa < fb { r = x; } else { r = y; }
+                        },
+                        0xA5 => {
+                            let fa = f64_from(x); let fb = f64_from(y);
+                            if fa != fa || fb != fb { r = f64_bits(0.0 / 0.0); }
+                            else if fa == fb { r = x & y; }
+                            else if fa > fb { r = x; } else { r = y; }
+                        },
+                        _ => { r = (x & 9223372036854775807) | (y & 9223372036854775808); },
+                    }
+                    frame[w_a(ins)] = r;
+                },
+                ROP_CONV_FAST => {
+                    let x = frame[w_b(ins)];
+                    let sub = w_imm(ins) as! i64;
+                    var r: u64 = 0;
+                    if sub <= 0xB1 {
+                        // Decode the eight floating-point truncations together.
+                        let wide = sub >= 0xAE;
+                        let q = if wide { sub - 0xAE } else { sub - 0xA8 };
+                        let v = if (q & 2) == 0 { wf32(x) } else { f64_from(x) };
+                        let signed = (q & 1) == 0;
+                        let ok = if signed {
+                            if !wide { v > -W_2_31 - 1.0 && v < W_2_31 } else { v >= -W_2_63 && v < W_2_63 }
+                        } else {
+                            if !wide { v > -1.0 && v < W_2_32 } else { v > -1.0 && v < W_2_64 }
+                        };
+                        if !ok { return WT_CONVERT, fp, 0, 0; }
+                        let b = f64_bits(v);
+                        let exp = (((b >> 52) & 2047) as! i64) - 1023;
+                        if exp >= 0 {
+                            let mant = (b & 4503599627370495) | 4503599627370496;
+                            var mag = if exp <= 52 { mant >> ((52 - exp) as! u64) } else { mant << ((exp - 52) as! u64) };
+                            if (b >> 63) != 0 { mag = 0 - mag; }
+                            r = if wide { mag } else { w32(mag) };
+                        }
+                    } else {
+                        match sub {
+                            0xB2 => { r = binary::bits_of_f32((x as! i32) as! f32) as u64; },
+                            0xB3 => { r = binary::bits_of_f32((x as! u32) as! f32) as u64; },
+                            0xB4 => { r = binary::bits_of_f32((x as! i64) as! f32) as u64; },
+                            0xB5 => { r = binary::bits_of_f32(x as! f32) as u64; },
+                            0xB6 => { r = wb32(f64_from(x)); },
+                            0xB7 => { r = f64_bits(ws32(x) as f64); },
+                            0xB8 => { r = f64_bits((x as! u32) as f64); },
+                            0xB9 => { r = f64_bits((x as! i64) as f64); },
+                            0xBA => { r = f64_bits(x as f64); },
+                            _ => { r = f64_bits(wf32(x)); },
+                        }
+                    }
+                    frame[w_a(ins)] = r;
+                },
+                ROP_I32_CLZ => { frame[w_a(ins)] = (clz(frame[w_b(ins)]) - 32) as! u64; },
+                ROP_I32_CTZ => { let x = frame[w_b(ins)]; frame[w_a(ins)] = if x == 0 { 32 } else { ctz(x) as! u64 }; },
+                ROP_I32_POPCNT => { frame[w_a(ins)] = popcount(frame[w_b(ins)]) as! u64; },
+                ROP_BR_F64_GT => { if f64_from(frame[w_a(ins)]) > f64_from(frame[w_b(ins)]) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_F64_LT => { if f64_from(frame[w_a(ins)]) < f64_from(frame[w_b(ins)]) { pc = w_imm(ins) as! i64; } },
+                ROP_I64_ADD => { frame[w_a(ins)] = frame[w_b(ins)] + frame[w_c(ins)]; },
+                ROP_I64_SUB => { frame[w_a(ins)] = frame[w_b(ins)] - frame[w_c(ins)]; },
+                ROP_I64_MUL => { frame[w_a(ins)] = frame[w_b(ins)] * frame[w_c(ins)]; },
+                ROP_I64_AND => { frame[w_a(ins)] = frame[w_b(ins)] & frame[w_c(ins)]; },
+                ROP_I64_OR => { frame[w_a(ins)] = frame[w_b(ins)] | frame[w_c(ins)]; },
+                ROP_I64_XOR => { frame[w_a(ins)] = frame[w_b(ins)] ^ frame[w_c(ins)]; },
+                ROP_I64_SHL => { frame[w_a(ins)] = frame[w_b(ins)] << (frame[w_c(ins)] & 63); },
+                ROP_I64_SHR_S => { frame[w_a(ins)] = ((frame[w_b(ins)] as! i64) >> ((frame[w_c(ins)] & 63) as! i64)) as! u64; },
+                ROP_I64_SHR_U => { frame[w_a(ins)] = frame[w_b(ins)] >> (frame[w_c(ins)] & 63); },
+                ROP_I64_ADD_I => { frame[w_a(ins)] = frame[w_b(ins)] + (((ins as! i64) >> 32) as! u64); },
+                ROP_I64_SHL_I => { frame[w_a(ins)] = frame[w_b(ins)] << (w_imm(ins) & 63); },
+                ROP_I64_SHR_S_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! i64) >> ((w_imm(ins) & 63) as! i64)) as! u64; },
+                ROP_I64_SHR_U_I => { frame[w_a(ins)] = frame[w_b(ins)] >> (w_imm(ins) & 63); },
+                ROP_F32_ADD => { frame[w_a(ins)] = binary::bits_of_f32(binary::f32_of_bits(frame[w_b(ins)] as! u32) + binary::f32_of_bits(frame[w_c(ins)] as! u32)) as u64; },
+                ROP_F32_SUB => { frame[w_a(ins)] = binary::bits_of_f32(binary::f32_of_bits(frame[w_b(ins)] as! u32) - binary::f32_of_bits(frame[w_c(ins)] as! u32)) as u64; },
+                ROP_F32_MUL => { frame[w_a(ins)] = binary::bits_of_f32(binary::f32_of_bits(frame[w_b(ins)] as! u32) * binary::f32_of_bits(frame[w_c(ins)] as! u32)) as u64; },
+                ROP_F32_DIV => { frame[w_a(ins)] = binary::bits_of_f32(binary::f32_of_bits(frame[w_b(ins)] as! u32) / binary::f32_of_bits(frame[w_c(ins)] as! u32)) as u64; },
+                ROP_F64_ADD => { frame[w_a(ins)] = f64_bits(f64_from(frame[w_b(ins)]) + f64_from(frame[w_c(ins)])); },
+                ROP_F64_SUB => { frame[w_a(ins)] = f64_bits(f64_from(frame[w_b(ins)]) - f64_from(frame[w_c(ins)])); },
+                ROP_F64_MUL => { frame[w_a(ins)] = f64_bits(f64_from(frame[w_b(ins)]) * f64_from(frame[w_c(ins)])); },
+                ROP_F64_DIV => { frame[w_a(ins)] = f64_bits(f64_from(frame[w_b(ins)]) / f64_from(frame[w_c(ins)])); },
+                ROP_GGET => { frame[w_a(ins)] = globs[links[ins_globs + (w_imm(ins) as! i64)]].lo; },
+                ROP_GSET => { globs[links[ins_globs + (w_imm(ins) as! i64)]].lo = frame[w_a(ins)]; },
+                ROP_MOV_K64 => { frame[w_a(ins)] = mc[pc]; pc += 1; },
+                _ => { return WT_UNREACHABLE, fp, 0, 0; },
+            }
+        } else if op < ROP_COLD_BASE {
+            match op {
+                ROP_SELECT_K1 => { frame[w_a(ins)] = if frame[w_c(ins)] != 0 { w_imm(ins) } else { frame[w_b(ins)] }; },
+                ROP_BR_GT_S => { if (frame[w_a(ins)] as! i32) > (frame[w_b(ins)] as! i32) { pc = w_imm(ins) as! i64; } },
+                ROP_ST32_IDX0 => {
+                    let e = ((((frame[w_a(ins)] + frame[w_c(ins)]) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_BR_LT_S_I => { if (frame[w_a(ins)] as! i32) < w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GT_S_I => { if (frame[w_a(ins)] as! i32) > w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_TEST_Z => { if (frame[w_a(ins)] & w_u16(ins)) == 0 { pc = w_imm(ins) as! i64; } },
+                ROP_BR_LE_U_I => { if frame[w_a(ins)] <= w_u16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GE_S_I => { if (frame[w_a(ins)] as! i32) >= w_s16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_BR_GE_U_I => { if frame[w_a(ins)] >= w_u16(ins) { pc = w_imm(ins) as! i64; } },
+                ROP_SELECT_K2 => { frame[w_a(ins)] = if frame[w_c(ins)] != 0 { frame[w_b(ins)] } else { w_imm(ins) }; },
+                ROP_CALL_IND => {
+                    let t = tabs[links[ins_tabs + w_c(ins)]];
+                    let idx = frame[w_b(ins)];
+                    if idx >= (t.len as! u64) { return WT_TABLE, fp, 0, 0; }
+                    let r = te[t.start + (idx as! i64)];
+                    if r == 0 { return WT_NULL_FUNC, fp, 0, 0; }
+                    let fid = wr_at(r);
+                    let f = fns[fid];
+                    let exp_ty = w_imm(ins) as! i64;
+                    if f.ty != exp_ty {
+                        var tt = types[f.ty].sup;
+                        while tt >= 0 && tt != exp_ty { tt = types[tt].sup; }
+                        if tt < 0 { return WT_SIGNATURE, fp, 0, 0; }
+                    }
+                    let new_base = base + w_a(ins);
+                    if f.code < 0 || f.inst != cur_inst {
+                        frs[fp - 1].pc = pc;
+                        return WE_CALL, fp, fid, new_base + f.ps;
+                    }
+                    let cd = codes[f.code];
+                    if !cd.reg || fp >= fp_lim || new_base > st_lim {
+                        frs[fp - 1].pc = pc;
+                        return WE_CALL, fp, fid, new_base + f.ps;
+                    }
+                    frs[fp - 1].pc = pc;
+                    frs[fp] = WFrame { pc: cd.pc, base: new_base, inst: cur_inst, code: f.code };
+                    fp += 1;
+                    base = new_base;
+                    pc = cd.pc;
+                    frame = st[base..base + 256];
+                    var z = cd.ps;
+                    let ze = cd.ls;
+                    if z < ze {
+                        while z < ze { frame[z & 255] = 0; z += 1; }
+                    }
+                },
+                ROP_LD64 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 8];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24)
+                        | ((s[4] as u64) << 32) | ((s[5] as u64) << 40) | ((s[6] as u64) << 48) | ((s[7] as u64) << 56);
+                },
+                ROP_LD16U => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 2 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 2];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8);
+                },
+                ROP_ST8 => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e >= mm.len { return WT_MEMORY, fp, 0, 0; }
+                    mm[e] = frame[w_b(ins)] as! u8;
+                },
+                ROP_LD32_IDX3 => {
+                    let e = ((((frame[w_b(ins)] + (frame[w_c(ins)] << 3)) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    frame[w_a(ins)] = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24);
+                },
+                ROP_I32_DIV_U_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) / (w_imm(ins) as! u32)) as u64; },
+                ROP_LD8U_IDX0 => {
+                    let e = ((((frame[w_b(ins)] + frame[w_c(ins)]) & W_LOW32) + w_imm(ins)) as! i64);
+                    if e >= mm.len { return WT_MEMORY, fp, 0, 0; }
+                    frame[w_a(ins)] = mm[e] as u64;
+                },
+                ROP_I32_REM_U_I => { frame[w_a(ins)] = ((frame[w_b(ins)] as! u32) % (w_imm(ins) as! u32)) as u64; },
+                ROP_ST32_I => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = w_s16(ins) as! u32;
+                    let s = mm[e..e + 4];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8; s[2] = (v >> 16) as! u8; s[3] = (v >> 24) as! u8;
+                },
+                ROP_I32_EXT8_S => { frame[w_a(ins)] = (((frame[w_b(ins)] as! i8) as i32) as! u32) as u64; },
+                ROP_I32_EXT16_S => { frame[w_a(ins)] = (((frame[w_b(ins)] as! i16) as i32) as! u32) as u64; },
+                ROP_MOV_I64_S => { frame[w_a(ins)] = ((ins as! i64) >> 32) as! u64; },
+                ROP_RETN => {
+                    let a = w_a(ins);
+                    let n = w_imm(ins) as! i64;
+                    if a != 0 {
+                        var i: i64 = 0;
+                        while i < n { frame[i & 255] = frame[(a + i) & 255]; i += 1; }
+                    }
+                    fp -= 1;
+                    if fp < fp0 {
+                        if fp == floor { return WE_DONE, fp, base + n, 0; }
+                        return WE_SWITCH, fp, base + n, 0;
+                    }
+                    let fr = frs[fp - 1];
+                    pc = fr.pc;
+                    base = fr.base;
+                    frame = st[base..base + 256];
+                },
+                ROP_TAIL_CALL => {
+                    let fx = w_imm(ins) as! i64;
+                    let fc = fcalls[fx];
+                    let a = w_a(ins);
+                    if fc.pc < 0 {
+                        let fid = links[ins_funcs + fx];
+                        frs[fp - 1].pc = pc;
+                        return WE_TAIL, fp, fid, base + a + fns[fid].ps;
+                    }
+                    let np = fc.ps as i64;
+                    if a != 0 {
+                        var i: i64 = 0;
+                        while i < np { frame[i & 255] = frame[(a + i) & 255]; i += 1; }
+                    }
+                    var z = np;
+                    let ze = fc.ls as i64;
+                    if z < ze {
+                        while z < ze { frame[z & 255] = 0; z += 1; }
+                    }
+                    frs[fp - 1].code = fc.code as i64;
+                    pc = fc.pc;
+                },
+                ROP_UNREACH => { return WT_UNREACHABLE, fp, 0, 0; },
+                ROP_LD8S_32 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e >= mm.len { return WT_MEMORY, fp, 0, 0; }
+                    frame[w_a(ins)] = (((mm[e] as! i8) as i32) as! u32) as u64;
+                },
+                ROP_LD16S_32 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 2 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 2];
+                    let v = (s[0] as u16) | ((s[1] as u16) << 8);
+                    frame[w_a(ins)] = (((v as! i16) as i32) as! u32) as u64;
+                },
+                ROP_LD8S_64 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e >= mm.len { return WT_MEMORY, fp, 0, 0; }
+                    frame[w_a(ins)] = ((mm[e] as! i8) as i64) as! u64;
+                },
+                ROP_LD16S_64 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 2 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 2];
+                    let v = (s[0] as u16) | ((s[1] as u16) << 8);
+                    frame[w_a(ins)] = ((v as! i16) as i64) as! u64;
+                },
+                ROP_LD32S_64 => {
+                    let e = ((frame[w_b(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 4 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 4];
+                    let v = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24);
+                    frame[w_a(ins)] = ((v as! i32) as i64) as! u64;
+                },
+                ROP_ST16 => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 2 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let v = frame[w_b(ins)];
+                    let s = mm[e..e + 2];
+                    s[0] = v as! u8; s[1] = (v >> 8) as! u8;
+                },
+                ROP_ST64_Z => {
+                    let e = ((frame[w_a(ins)] & W_LOW32) + w_imm(ins)) as! i64;
+                    if e + 8 > mm.len { return WT_MEMORY, fp, 0, 0; }
+                    let s = mm[e..e + 8];
+                    s[0] = 0; s[1] = 0; s[2] = 0; s[3] = 0; s[4] = 0; s[5] = 0; s[6] = 0; s[7] = 0;
+                },
+                ROP_MEM_SIZE => { frame[w_a(ins)] = (mm.len / 65536) as! u64; },
+                ROP_MEM_GROW => {
+                    frs[fp - 1].pc = pc;
+                    return WE_GROW, fp, base + w_a(ins), frame[w_b(ins)] as! i64;
+                },
+                ROP_I64_DIV_S => {
+                    let x = frame[w_b(ins)]; let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    if y == 18446744073709551615 { if x == 9223372036854775808 { return WT_OVERFLOW, fp, 0, 0; } frame[w_a(ins)] = 0 - x; }
+                    else { frame[w_a(ins)] = ((x as! i64) / (y as! i64)) as! u64; }
+                },
+                ROP_I64_DIV_U => {
+                    let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    frame[w_a(ins)] = frame[w_b(ins)] / y;
+                },
+                ROP_I64_REM_S => {
+                    let x = frame[w_b(ins)]; let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    if y == 18446744073709551615 { frame[w_a(ins)] = 0; }
+                    else { let sx = x as! i64; let sy = y as! i64; frame[w_a(ins)] = (sx - (sx / sy) * sy) as! u64; }
+                },
+                ROP_I64_REM_U => {
+                    let y = frame[w_c(ins)];
+                    if y == 0 { return WT_DIVIDE, fp, 0, 0; }
+                    frame[w_a(ins)] = frame[w_b(ins)] % y;
+                },
+                ROP_I64_ROTL => { let x = frame[w_b(ins)]; let k = frame[w_c(ins)] & 63; frame[w_a(ins)] = if k == 0 { x } else { (x << k) | (x >> (64 - k)) }; },
+                ROP_I64_ROTR => { let x = frame[w_b(ins)]; let k = frame[w_c(ins)] & 63; frame[w_a(ins)] = if k == 0 { x } else { (x >> k) | (x << (64 - k)) }; },
+                ROP_I64_EQZ => { frame[w_a(ins)] = if frame[w_b(ins)] == 0 { 1 } else { 0 }; },
+                ROP_I64_CMP => {
+                    let x = frame[w_b(ins)]; let y = frame[w_c(ins)];
+                    let sx = x as! i64; let sy = y as! i64;
+                    var r = false;
+                    match w_imm(ins) as! i64 {
+                        0 => { r = x == y; },
+                        1 => { r = x != y; },
+                        2 => { r = sx < sy; },
+                        3 => { r = x < y; },
+                        4 => { r = sx > sy; },
+                        5 => { r = x > y; },
+                        6 => { r = sx <= sy; },
+                        7 => { r = x <= y; },
+                        8 => { r = sx >= sy; },
+                        _ => { r = x >= y; },
+                    }
+                    frame[w_a(ins)] = if r { 1 } else { 0 };
+                },
+                ROP_F32_CMP => {
+                    let x = wf32(frame[w_b(ins)]); let y = wf32(frame[w_c(ins)]);
+                    var r = false;
+                    match w_imm(ins) as! i64 {
+                        0 => { r = x == y; },
+                        1 => { r = x != y; },
+                        2 => { r = x < y; },
+                        3 => { r = x > y; },
+                        4 => { r = x <= y; },
+                        _ => { r = x >= y; },
+                    }
+                    frame[w_a(ins)] = if r { 1 } else { 0 };
+                },
+                ROP_F64_EQ => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) == f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_F64_NE => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) != f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_F64_LT => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) < f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_F64_GT => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) > f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_F64_LE => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) <= f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_F64_GE => { frame[w_a(ins)] = if f64_from(frame[w_b(ins)]) >= f64_from(frame[w_c(ins)]) { 1 } else { 0 }; },
+                ROP_I32_WRAP => { frame[w_a(ins)] = w32(frame[w_b(ins)]); },
+                ROP_I64_EXT_S => { frame[w_a(ins)] = ws32(frame[w_b(ins)]) as! u64; },
+                ROP_BR_TEST_NZ => { if (frame[w_a(ins)] & w_u16(ins)) != 0 { pc = w_imm(ins) as! i64; } },
+                ROP_I32_ROTL => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x << k) | (x >> (32 - k)) }) as u64; },
+                ROP_I32_ROTR => { let x = frame[w_b(ins)] as! u32; let k = (frame[w_c(ins)] as! u32) & 31; frame[w_a(ins)] = (if k == 0 { x } else { (x >> k) | (x << (32 - k)) }) as u64; },
+                _ => { return WT_UNREACHABLE, fp, 0, 0; },
+            }
+        } else {
+            frs[fp - 1].pc = pc;
+            return WE_COLD, fp, pc - 1, base;
+        }
+    }
+    return WE_DONE, fp, base, 0;
+}
+
 // ------------------------------------------------------------- the machine
 // Run until there are no more than `floor` frames.
 recursive fn w_run(es: Es&, floor: i64) -> bool {
@@ -1317,6 +2266,141 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
     var sp = base;
     if es.w_fr[es.w_fp - 1].code >= 0 { sp = base + es.w_codes[es.w_fr[es.w_fp - 1].code].ls; }
     loop {
+        // A register frame can call a stack frame and vice versa.
+        let top_fr = es.w_fr[es.w_fp - 1];
+        if top_fr.code >= 0 && es.w_codes[top_fr.code].reg {
+            let cur_inst = top_fr.inst;
+            let ci = es.w_insts[cur_inst];
+            let cm = es.w_mods[ci.mod];
+            var ms: i64 = 0;
+            var ml: i64 = 0;
+            if cm.nmems > 0 {
+                let mid = es.w_links[ci.mems];
+                ms = es.w_mems[mid].start;
+                ml = es.w_mems[mid].len;
+            }
+            if es.w_st.len < top_fr.base + 256 { es.w_st.resize(top_fr.base + 4096, 0); }
+            let st_res, fp_out, a_out, b_out = w_exec(
+                es.w_rc[..],
+                es.bytes[ms..ms + ml],
+                es.w_st[..],
+                es.w_fcalls[cm.fcalls..cm.fcalls + cm.nfuncs],
+                es.w_fr[..],
+                es.w_codes[..],
+                es.w_fns[..],
+                es.w_links[..],
+                es.w_globs[..],
+                es.w_tabs[..],
+                es.w_te[..],
+                es.w_types[..],
+                floor,
+                es.w_fp,
+                cur_inst,
+                ci.funcs,
+                ci.tabs,
+                ci.globs,
+            );
+            es.w_fp = fp_out;
+            if st_res == WE_DONE { es.w_sp = a_out; return true; }
+            if st_res == WE_SWITCH {
+                let fr = es.w_fr[es.w_fp - 1];
+                pc = fr.pc;
+                base = fr.base;
+                ins = es.w_insts[fr.inst];
+                sp = a_out;
+                continue;
+            }
+            if st_res == WE_GROW {
+                let mid = es.w_links[ci.mems];
+                let was = w_mem_grow(es, mid, b_out as! u64);
+                es.w_st[a_out] = w32(was as! u64);
+                continue;
+            }
+            if st_res == WE_COLD {
+                let trap = w_exec_cold(es, ci, a_out, b_out);
+                if trap != 0 { es.w_fp = floor; w_trap(es, trap); return false; }
+                continue;
+            }
+            if st_res > 0 {
+                es.w_fp = floor;
+                w_trap(es, st_res);
+                return false;
+            }
+            // WE_CALL or WE_TAIL
+            let fid = a_out;
+            let f = es.w_fns[fid];
+            let call_sp = b_out;
+            let tail = st_res == WE_TAIL;
+            var err: i64 = 0;
+            if f.code < 0 {
+                es.w_sp = call_sp;
+                if w_host(es, fid) {
+                    if tail {
+                        let caller = es.w_fr[es.w_fp - 1];
+                        let rs = f.rs;
+                        let src0 = call_sp - f.ps;
+                        if src0 != caller.base { for i in rs { es.w_st[caller.base + i] = es.w_st[src0 + i]; } }
+                        let end_sp = caller.base + rs;
+                        es.w_fp -= 1;
+                        if es.w_fp == floor { es.w_sp = end_sp; return true; }
+                        let fr = es.w_fr[es.w_fp - 1];
+                        pc = fr.pc; base = fr.base; ins = es.w_insts[fr.inst]; sp = end_sp;
+                    }
+                    continue;
+                }
+                if tail { es.w_fp -= 1; }
+                let e = es.exc;
+                es.w_thrown = w_exn_of_js(es, e);
+                err = -1;
+            } else {
+                var enter_sp = call_sp;
+                if tail {
+                    let caller_base = es.w_fr[es.w_fp - 1].base;
+                    for i in f.ps { es.w_st[caller_base + i] = es.w_st[call_sp - f.ps + i]; }
+                    enter_sp = caller_base + f.ps;
+                    es.w_fp -= 1;
+                }
+                if w_enter(es, fid, enter_sp) {
+                    let fr = es.w_fr[es.w_fp - 1];
+                    pc = fr.pc;
+                    base = fr.base;
+                    sp = base + es.w_codes[fr.code].ls;
+                    ins = es.w_insts[fr.inst];
+                    continue;
+                }
+                if tail { es.w_fp += 1; }
+                err = WT_STACK;
+            }
+            if err > 0 {
+                es.w_fp = floor;
+                w_trap(es, err);
+                return false;
+            }
+            // Unwind exception thrown by host call out of reg frames
+            let x = es.w_exns[es.w_thrown];
+            var found: i64 = -1;
+            while es.w_fp > floor && found < 0 {
+                let fr = es.w_fr[es.w_fp - 1];
+                found = w_catcher(es, fr);
+                if found < 0 { es.w_fp -= 1; }
+            }
+            if found < 0 {
+                let xid = es.w_thrown;
+                let v, ok = w_exn_js(es, xid);
+                if ok { es.exc = v; }
+                return false;
+            }
+            let fr = es.w_fr[es.w_fp - 1];
+            base = fr.base;
+            ins = es.w_insts[fr.inst];
+            pc = es.w_code[found + 2];
+            sp = base + es.w_code[found + 4];
+            let kind = es.w_code[found];
+            if (kind & 4) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+            if (kind & 2) == 0 { for i in x.n { es.w_st[sp] = es.w_od[x.start + i]; sp += 1; } }
+            if (kind & 1) != 0 { es.w_st[sp] = WR_EXN | (es.w_thrown as! u64); sp += 1; }
+            continue;
+        }
         // err: a trap, or -1 when w_thrown is thrown, or -2 when es.exc is
         var err: i64 = 0;
         var fid: i64 = -1;      // a function to call
@@ -1369,6 +2453,7 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
                     pc = fr.pc;
                     base = fr.base;
                     ins = es.w_insts[fr.inst];
+                    if fr.code >= 0 && es.w_codes[fr.code].reg { fid = -2; break; }
                 },
                 0x10 => { fid = es.w_links[ins.funcs + es.w_code[pc + 1]]; next = pc + 2; break; },
                 0x12 => { fid = es.w_links[ins.funcs + es.w_code[pc + 1]]; next = pc + 2; tail = true; break; },
@@ -1576,6 +2661,7 @@ recursive fn w_run(es: Es&, floor: i64) -> bool {
                 _ => { err = WT_UNREACHABLE; break; },
             }
         }
+        if fid == -2 { continue; }
         if fid >= 0 {
             let f = es.w_fns[fid];
             es.w_fr[es.w_fp - 1].pc = next;

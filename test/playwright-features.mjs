@@ -2303,14 +2303,49 @@ T.wasmModules = async ({page}) => {
     const b = new W.Instance(duplicate).exports;
     runs.push(a.f(), b.f(), a.f(), b.f());
     const marks = [original, duplicate, changed].map(m => new Uint8Array(W.Module.customSections(m, 'x')[0])[0]);
-    // An unreachable enclosing block does not make the nested stack polymorphic.
-    valid.push(W.validate(build([0,2,0x40,0x45,0x1a,0x0b],0)));
+    // Validation and compilation can take different paths. Both must
+    // restart with a concrete stack on entry to a nested block, and
     // br_if leaves its target's result on the fall-through stack.
-    valid.push(W.validate(build([2,0x40,0,0x41,0,0x0d,1,0x0b,0x41,0],0)));
-    valid.push(W.validate(build([2,0x40,0,0x41,0,0x0d,1,0x1a,0x0b,0x41,0],0)));
+    for (const body of [
+      [0,2,0x40,0x45,0x1a,0x0b],
+      [2,0x40,0,0x41,0,0x0d,1,0x0b,0x41,0],
+      [2,0x40,0,0x41,0,0x0d,1,0x1a,0x0b,0x41,0]
+    ]) {
+      const bytes = build(body, 0);
+      valid.push(W.validate(bytes));
+      try { new W.Module(bytes); valid.push(true); }
+      catch (e) { if (!(e instanceof W.CompileError)) throw e; valid.push(false); }
+    }
     return [original !== duplicate, runs, marks, valid];
   });
-  assert.deepEqual(values, [true,[1,2,1,3,2],[7,7,8],[true,false,false,true]]);
+  assert.deepEqual(values, [true,[1,2,1,3,2],[7,7,8],[true,false,false,false,false,true,true]]);
+};
+T.wasmCalls = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const section = (id, data) => [id, data.length, ...data];
+    const fn = body => [body.length + 1, ...body, 0x0b];
+    // f(x) saves x, overwrites it with x+5 and carries -5*(x+5) across
+    // calls. A large frame calls JS to grow memory, then a small function.
+    const source = new Uint8Array([0,97,115,109,1,0,0,0,
+      ...section(1, [1,0x60,1,0x7f,1,0x7f]),
+      ...section(2, [1,1,101,1,103,0,0]), // import e.g
+      ...section(3, [3,0,0,0]), ...section(5, [1,0,1]),
+      ...section(7, [2,1,102,0,1,1,109,2,0]), // export f and memory m
+      ...section(10, [3,
+        ...fn([0,0x20,0,0x20,0,0x41,5,0x6a,0x22,0,0x6b,0x20,0,0x6c,
+          0x41,1,0x10,2,0x6a,0x41,0x80,0x80,4,0x28,2,0,0x6a]),
+        ...fn([1,0xf1,1,0x7f,0x20,0,0x10,0,0x10,3]), // 241 i32 locals
+        ...fn([0,0x20,0,0x41,3,0x6c])])]);
+    const { f, m } = new WebAssembly.Instance(new WebAssembly.Module(source), {
+      e: { g(n) {
+        const old = m.grow(n);
+        new DataView(m.buffer).setInt32(65536, 11 * old, true);
+        return old;
+      }}
+    }).exports;
+    return [f(2), f(8), m.buffer.byteLength];
+  });
+  assert.deepEqual(values, [-21, -37, 3 * 65536]);
 };
 T.wasmExceptions = async ({page}) => {
   const rows = await page.evaluate(async () => {

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -538,6 +538,38 @@ async function measureWasmValidation(page) {
   return {total};
 }
 
+// Reconstruct 262,144 signed deltas, writing the decoded words to the
+// second MiB of linear memory. The Wasm loop returns a rolling hash over
+// every value. Check the hash and last stored word against a JS reference.
+async function measureWasmDecode(page, seed) {
+  const pattern = [seed + 1, -3, 5, 23, -8, 41, -241, 134, 169, -171, -7, 0, 3, 2, -44, 161];
+  const count = 1 << 18;
+  let sum = 0, hash = 0;
+  for (let i=0; i<count; i++) {
+    sum = (sum + pattern[i % pattern.length]) | 0;
+    hash = Math.imul(hash ^ sum, 16777619);
+  }
+  await page.evaluate(({pattern, count}) => {
+    const bytes = new Uint8Array([
+      0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,3,2,1,0,5,3,1,0,
+      32,7,19,2,6,109,101,109,111,114,121,2,0,6,100,101,99,111,100,101,0,0,10,53,
+      1,51,1,3,127,3,64,32,1,32,2,32,1,40,2,0,106,34,2,54,2,128,128,64,
+      32,2,32,3,115,65,147,131,128,8,108,33,3,32,1,65,4,106,34,1,32,0,73,13,
+      0,11,32,3,11
+    ]);
+    const { memory, decode } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+    const words = new Int32Array(memory.buffer);
+    words.set(pattern);
+    for (let n=pattern.length; n<count; n*=2) words.copyWithin(n, 0, n);
+    window.decodeDeltas = () => [decode(count * 4), words[2 * count - 1]];
+  }, {pattern, count});
+  const start = performance.now();
+  const result = await page.evaluate(() => window.decodeDeltas());
+  const total = performance.now() - start;
+  assert.deepEqual(result, [hash, sum]);
+  return {total};
+}
+
 // The two Kitesurf endpoints can record an image or a display list. This
 // measures delivery to the client, excluding replay and any later fetches.
 async function measureScene(page, i, session, targets) {
@@ -582,7 +614,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.

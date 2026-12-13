@@ -47,6 +47,203 @@ const WO_GGET2: i64 = 0xE8;
 const WO_GSET2: i64 = 0xE9;
 const WO_CONST2: i64 = 0xEA;
 
+// Register-VM packed u64 opcodes: [op:8 | a:8 | b:8 | c:8 | imm:32]
+// The first 64 instructions share a primary dispatch table.
+const ROP_MOV: i64 = 0;
+const ROP_MOV_I32: i64 = 1;
+const ROP_MOV2: i64 = 2;
+const ROP_ZERO2: i64 = 3;
+const ROP_JMP: i64 = 4;
+const ROP_BR_NZ: i64 = 5;
+const ROP_BR_Z: i64 = 6;
+const ROP_BR_TABLE: i64 = 7;
+const ROP_RET0: i64 = 8;
+const ROP_RET1: i64 = 9;
+const ROP_CALL: i64 = 10;
+const ROP_SELECT_KK: i64 = 11;
+const ROP_STEP_BR_GT_U_I: i64 = 12;
+const ROP_SELECT: i64 = 13;
+const ROP_BR_LT_S: i64 = 14;
+const ROP_STEP_BR_LT_U: i64 = 15;
+const ROP_STEP_BR_NE: i64 = 16;
+const ROP_BR_LE_S_I: i64 = 17;
+const ROP_BR_LE_U: i64 = 18;
+const ROP_BR_EQ: i64 = 19;
+const ROP_BR_NE: i64 = 20;
+const ROP_BR_LT_U: i64 = 21;
+const ROP_BR_GT_U: i64 = 22;
+const ROP_BR_LE_S: i64 = 23;
+const ROP_BR_GE_S: i64 = 24;
+const ROP_BR_GE_U: i64 = 25;
+const ROP_BR_EQ_I: i64 = 26;
+const ROP_BR_NE_I: i64 = 27;
+const ROP_BR_LT_U_I: i64 = 28;
+const ROP_BR_GT_U_I: i64 = 29;
+const ROP_LD32: i64 = 30;
+const ROP_LD32_2: i64 = 31;
+const ROP_LD32_CHASE: i64 = 32;
+const ROP_LD32_DEREF_IDX2: i64 = 33;
+const ROP_LD32_IDX0: i64 = 34;
+const ROP_LD32_IDX2: i64 = 35;
+const ROP_LD8U: i64 = 36;
+const ROP_ST32: i64 = 37;
+const ROP_ST32_2: i64 = 38;
+const ROP_ST64_2: i64 = 39;
+const ROP_ST32_IDX2: i64 = 40;
+const ROP_CPY32: i64 = 41;
+const ROP_ADD_I_ST32: i64 = 42;
+const ROP_ST64: i64 = 43;
+const ROP_I32_ADD: i64 = 44;
+const ROP_I32_SUB: i64 = 45;
+const ROP_I32_MUL: i64 = 46;
+const ROP_I32_OR: i64 = 47;
+const ROP_I32_XOR: i64 = 48;
+const ROP_I32_ADD_I: i64 = 49;
+const ROP_I32_SUB_I: i64 = 50;
+const ROP_I32_RSUB_I: i64 = 51;
+const ROP_I32_MUL_I: i64 = 52;
+const ROP_I32_AND_I: i64 = 53;
+const ROP_I32_OR_I: i64 = 54;
+const ROP_I32_SHL_I: i64 = 55;
+const ROP_I32_SHR_U_I: i64 = 56;
+const ROP_I32_ADD_SHL: i64 = 57;
+const ROP_I32_ADD_SHR_U: i64 = 58;
+const ROP_I32_SHL_OR: i64 = 59;
+const ROP_I32_SHR_U_AND1: i64 = 60;
+const ROP_I32_SHR_U_I_AND_I: i64 = 61;
+const ROP_I32_REM_U_M: i64 = 62;
+const ROP_I32_DIV_U_M: i64 = 63;
+
+// Warm tier (64..127): single 64-entry secondary jump table (call-free)
+const ROP_I32_EQ: i64 = 64;
+const ROP_I32_NE: i64 = 65;
+const ROP_I32_LT_S: i64 = 66;
+const ROP_I32_LT_U: i64 = 67;
+const ROP_I32_GT_S: i64 = 68;
+const ROP_I32_GT_U: i64 = 69;
+const ROP_I32_LE_S: i64 = 70;
+const ROP_I32_LE_U: i64 = 71;
+const ROP_I32_GE_S: i64 = 72;
+const ROP_I32_GE_U: i64 = 73;
+const ROP_I32_EQ_I: i64 = 74;
+const ROP_I32_NE_I: i64 = 75;
+const ROP_I32_LT_S_I: i64 = 76;
+const ROP_I32_LT_U_I: i64 = 77;
+const ROP_I32_GT_S_I: i64 = 78;
+const ROP_I32_GT_U_I: i64 = 79;
+const ROP_I32_LE_S_I: i64 = 80;
+const ROP_I32_LE_U_I: i64 = 81;
+const ROP_I32_GE_S_I: i64 = 82;
+const ROP_I32_GE_U_I: i64 = 83;
+const ROP_I32_EQZ: i64 = 84;
+const ROP_I32_AND: i64 = 85;
+const ROP_I32_SHL: i64 = 86;
+const ROP_I32_SHR_S: i64 = 87;
+const ROP_I32_SHR_U: i64 = 88;
+const ROP_I32_XOR_I: i64 = 89;
+const ROP_I32_SHR_S_I: i64 = 90;
+const ROP_LD32_SHL2: i64 = 91;
+const ROP_ST32_SHL2: i64 = 92;
+const ROP_I32_DIV_S: i64 = 93;
+const ROP_I32_DIV_U: i64 = 94;
+const ROP_I32_REM_S: i64 = 95;
+const ROP_I32_REM_U: i64 = 96;
+const ROP_FP_FAST: i64 = 97;
+const ROP_CONV_FAST: i64 = 98;
+const ROP_I32_CLZ: i64 = 99;
+const ROP_I32_CTZ: i64 = 100;
+const ROP_I32_POPCNT: i64 = 101;
+const ROP_BR_F64_GT: i64 = 102;
+const ROP_BR_F64_LT: i64 = 103;
+const ROP_I64_ADD: i64 = 104;
+const ROP_I64_SUB: i64 = 105;
+const ROP_I64_MUL: i64 = 106;
+const ROP_I64_AND: i64 = 107;
+const ROP_I64_OR: i64 = 108;
+const ROP_I64_XOR: i64 = 109;
+const ROP_I64_SHL: i64 = 110;
+const ROP_I64_SHR_S: i64 = 111;
+const ROP_I64_SHR_U: i64 = 112;
+const ROP_I64_ADD_I: i64 = 113;
+const ROP_I64_SHL_I: i64 = 114;
+const ROP_I64_SHR_S_I: i64 = 115;
+const ROP_I64_SHR_U_I: i64 = 116;
+const ROP_F32_ADD: i64 = 117;
+const ROP_F32_SUB: i64 = 118;
+const ROP_F32_MUL: i64 = 119;
+const ROP_F32_DIV: i64 = 120;
+const ROP_F64_ADD: i64 = 121;
+const ROP_F64_SUB: i64 = 122;
+const ROP_F64_MUL: i64 = 123;
+const ROP_F64_DIV: i64 = 124;
+const ROP_GGET: i64 = 125;
+const ROP_GSET: i64 = 126;
+const ROP_MOV_K64: i64 = 127;
+
+// Cold-inline tier (128..181): inline in w_exec (call-free)
+const ROP_SELECT_K1: i64 = 128;
+const ROP_BR_GT_S: i64 = 129;
+const ROP_ST32_IDX0: i64 = 130;
+const ROP_BR_LT_S_I: i64 = 131;
+const ROP_BR_GT_S_I: i64 = 132;
+const ROP_BR_TEST_Z: i64 = 133;
+const ROP_BR_LE_U_I: i64 = 134;
+const ROP_BR_GE_S_I: i64 = 135;
+const ROP_BR_GE_U_I: i64 = 136;
+const ROP_SELECT_K2: i64 = 137;
+const ROP_CALL_IND: i64 = 138;
+const ROP_LD64: i64 = 139;
+const ROP_LD16U: i64 = 140;
+const ROP_ST8: i64 = 141;
+const ROP_LD32_IDX3: i64 = 142;
+const ROP_I32_DIV_U_I: i64 = 143;
+const ROP_LD8U_IDX0: i64 = 144;
+const ROP_I32_REM_U_I: i64 = 145;
+const ROP_ST32_I: i64 = 146;
+const ROP_I32_EXT8_S: i64 = 147;
+const ROP_I32_EXT16_S: i64 = 148;
+const ROP_MOV_I64_S: i64 = 149;
+const ROP_RETN: i64 = 150;
+const ROP_TAIL_CALL: i64 = 151;
+const ROP_UNREACH: i64 = 152;
+const ROP_LD8S_32: i64 = 153;
+const ROP_LD16S_32: i64 = 154;
+const ROP_LD8S_64: i64 = 155;
+const ROP_LD16S_64: i64 = 156;
+const ROP_LD32S_64: i64 = 157;
+const ROP_ST16: i64 = 158;
+const ROP_ST64_Z: i64 = 159;
+const ROP_MEM_SIZE: i64 = 160;
+const ROP_MEM_GROW: i64 = 161;
+const ROP_I64_DIV_S: i64 = 162;
+const ROP_I64_DIV_U: i64 = 163;
+const ROP_I64_REM_S: i64 = 164;
+const ROP_I64_REM_U: i64 = 165;
+const ROP_I64_ROTL: i64 = 166;
+const ROP_I64_ROTR: i64 = 167;
+const ROP_I64_EQZ: i64 = 168;
+const ROP_I64_CMP: i64 = 169;
+const ROP_F32_CMP: i64 = 170;
+const ROP_F64_EQ: i64 = 171;
+const ROP_F64_NE: i64 = 172;
+const ROP_F64_LT: i64 = 173;
+const ROP_F64_GT: i64 = 174;
+const ROP_F64_LE: i64 = 175;
+const ROP_F64_GE: i64 = 176;
+const ROP_I32_WRAP: i64 = 177;
+const ROP_I64_EXT_S: i64 = 178;
+const ROP_BR_TEST_NZ: i64 = 179;
+const ROP_I32_ROTL: i64 = 180;
+const ROP_I32_ROTR: i64 = 181;
+
+// The WE_COLD exit dispatches less frequent operations outside w_exec.
+const ROP_COLD_BASE: i64 = 182;
+const ROP_MEM_COPY: i64 = 182;
+const ROP_MEM_FILL: i64 = 183;
+const ROP_I64_UN: i64 = 184;
+const ROP_FP_LIBM: i64 = 185;
+const ROP_CONV_SAT: i64 = 186;
+
 fn w_wide(t: i64) -> i64 { if t == T_V128 { return 2; } return 1; }
 fn w_slots(es: const Es&, s: i64, n: i64) -> i64 {
     var r = n;
@@ -65,6 +262,10 @@ fn w_u8(es: Es&) -> i64 {
     return es.w_src[es.w_pos - 1] as i64;
 }
 fn w_uleb(es: Es&, bits: i64) -> u64 {
+    if es.w_pos < es.w_end {
+        let b0 = es.w_src[es.w_pos] as u64;
+        if b0 < 128 { es.w_pos += 1; return b0; }
+    }
     var r: u64 = 0;
     var sh: i64 = 0;
     loop {
@@ -82,6 +283,14 @@ fn w_uleb(es: Es&, bits: i64) -> u64 {
     return r;
 }
 fn w_sleb(es: Es&, bits: i64) -> i64 {
+    if es.w_pos < es.w_end {
+        let b0 = es.w_src[es.w_pos] as i64;
+        if b0 < 128 {
+            es.w_pos += 1;
+            if (b0 & 64) != 0 { return b0 - 128; }
+            return b0;
+        }
+    }
     var r: u64 = 0;
     var sh: i64 = 0;
     loop {
@@ -458,10 +667,13 @@ fn w_read_module(es: Es&, from: i64, check: bool) -> i64 {
     let types = es.w_types.len;
     let pool = es.w_pool.len;
     let code = es.w_code.len;
+    let rc = es.w_rc.len;
     let tries = es.w_tries.len;
     let inits = es.w_inits.len;
     es.w_group_keys.clear();
+    es.w_checking = check;
     let result = w_module(es, from);
+    es.w_checking = false;
     if !check && result >= 0 { return result; }
     let id = es.w_mods.len - 1;
     let m = es.w_mods[id];
@@ -473,6 +685,7 @@ fn w_read_module(es: Es&, from: i64, check: bool) -> i64 {
     for key in es.w_group_keys { es.w_groups.remove(key); }
     es.w_types.resize(types); es.w_pool.resize(pool);
     es.w_code.resize(code); es.w_tries.resize(tries);
+    es.w_rc.resize(rc);
     es.w_inits.resize(inits); es.w_tix.resize(m.types);
     es.w_imps.resize(m.imps); es.w_exps.resize(m.exps);
     es.w_ftypes.resize(m.funcs); es.w_refs.resize(m.refs);
@@ -521,10 +734,25 @@ fn w_module(es: Es&, from: i64) -> i64 {
         if m.count >= 0 && m.count != es.w_mdatas.len - m.datas { w_fail(es, "data count and data section have inconsistent lengths"); }
     }
     if es.w_bad { return -1; }
+    // A validation request discards the module immediately. Allocate the
+    // direct-call table only for modules that can actually be instantiated.
+    if es.w_checking { return id; }
+    let fc0 = es.w_fcalls.len;
+    let nf = es.w_ftypes.len - es.w_mods[id].funcs;
+    let ifn = es.w_mods[id].ifuncs;
+    let c0 = es.w_mods[id].codes;
+    es.w_fcalls.resize(fc0 + nf, WFastCall {});
+    for k in nf - ifn {
+        let cid = c0 + k;
+        let c = es.w_codes[cid];
+        if c.reg {
+            es.w_fcalls[fc0 + ifn + k] = WFastCall { pc: c.pc, code: cid as! i32, ps: c.ps as! i16, ls: c.ls as! i16 };
+        }
+    }
     let m = &es.w_mods[id];
     m.ntypes = es.w_tix.len - m.types;
     m.nimps = es.w_imps.len - m.imps;
-    m.nfuncs = es.w_ftypes.len - m.funcs;
+    m.nfuncs = nf;
     m.ntabs = es.w_mtabs.len - m.tabs;
     m.nmems = es.w_mmems.len - m.mems;
     m.nglobs = es.w_mglobs.len - m.globs;
@@ -533,6 +761,7 @@ fn w_module(es: Es&, from: i64) -> i64 {
     m.nelems = es.w_melems.len - m.elems;
     m.ndatas = es.w_mdatas.len - m.datas;
     m.ncodes = es.w_codes.len - m.codes;
+    m.fcalls = fc0;
     m.ncustoms = es.w_customs.len - m.customs;
     return id;
 }
@@ -651,8 +880,8 @@ fn w_elem(es: Es&, id: i64) {
             if x >= es.w_ftypes.len - m.funcs { w_fail(es, "unknown function"); return; }
             es.w_refs[m.refs + x] = 1;
             es.w_inits.push(es.w_code.len);
-            es.w_code.push(0xD2); es.w_code.push(x);
-            es.w_code.push(0x0F); es.w_code.push(1);
+            w_emit2(es, 0xD2, x);
+            w_emit2(es, 0x0F, 1);
         }
     }
     if es.w_bad { return; }
@@ -679,9 +908,11 @@ fn w_data(es: Es&, id: i64) {
 }
 
 // ------------------------------------------------------ checking, translating
-fn w_emit(es: Es&, x: i64) { es.w_code.push(x); }
-fn w_emit2(es: Es&, x: i64, y: i64) { es.w_code.push(x); es.w_code.push(y); }
-fn w_emit3(es: Es&, x: i64, y: i64, z: i64) { es.w_code.push(x); es.w_code.push(y); es.w_code.push(z); }
+// The same type and control-flow checks apply to validate() and compilation.
+// Validation does not need instructions or targets for the interpreter.
+fn w_emit(es: Es&, x: i64) { if !es.w_checking { es.w_code.push(x); } }
+fn w_emit2(es: Es&, x: i64, y: i64) { if !es.w_checking { es.w_code.push(x); es.w_code.push(y); } }
+fn w_emit3(es: Es&, x: i64, y: i64, z: i64) { if !es.w_checking { es.w_code.push(x); es.w_code.push(y); es.w_code.push(z); } }
 fn v_ctl(es: const Es&) -> WCtl { return es.v_c[es.v_c.len - 1]; }
 fn v_push(es: Es&, t: i64) {
     es.v_t.push(t);
@@ -735,6 +966,7 @@ fn v_close(es: Es&) -> WCtl {
     return c;
 }
 fn w_patch(es: Es&, chain: i64) {
+    if es.w_checking { return; }
     var p = chain;
     while p >= 0 { let next = es.w_code[p]; es.w_code[p] = es.w_code.len; p = next; }
 }
@@ -746,7 +978,7 @@ fn v_label(es: Es&, d: i64) -> i64, i64 {
     return c.rs, c.rn;
 }
 fn w_target(es: Es&, d: i64) {
-    if es.w_bad { return; }
+    if es.w_bad || es.w_checking { return; }
     let i = es.v_c.len - 1 - d;
     let c = es.v_c[i];
     if c.op == 3 { w_emit(es, c.pc); w_emit2(es, w_slots(es, c.ps, c.pn), c.sh); return; }
@@ -831,6 +1063,37 @@ fn w_body(es: Es&, id: i64, i: i64) {
     }
     if es.w_bad { return; }
     let ls = es.v_h;
+    var can_reg = !es.w_checking && ls <= 240;
+    if can_reg {
+        for k in es.v_l.len { if es.v_l[k] > T_F64 { can_reg = false; break; } }
+    }
+    if can_reg {
+        for k in t.nr { if es.w_pool[t.start + t.np + k] > T_F64 { can_reg = false; break; } }
+    }
+    if can_reg {
+        let nm = es.w_mmems.len - m.mems;
+        if nm > 0 && es.w_mmems[m.mems].big { can_reg = false; }
+    }
+    // Unsupported instructions and larger frames go back through the
+    // stack compiler, including its type validation. Drop every tentative
+    // instruction and restore the original input cursor before retrying.
+    if can_reg {
+        let body_pos = es.w_pos;
+        let rc_start = es.w_rc.len;
+        let pool_start = es.w_pool.len;
+        let eh_start = es.v_eh;
+        if w_body_reg(es, id, ty, ps, ls, t.start + t.np, t.nr, stop) {
+            if es.w_bad { return; }
+            es.w_end = outer;
+            return;
+        }
+        if es.w_bad { return; }
+        es.w_pos = body_pos;
+        es.w_rc.resize(rc_start);
+        es.w_pool.resize(pool_start);
+        es.v_eh = eh_start;
+        es.v_h = ls;
+    }
     let pc = es.w_code.len;
     let t0 = es.w_tries.len;
     v_begin(es, t.start + t.np, t.nr);
@@ -1089,7 +1352,7 @@ fn w_op_control(es: Es&, op: i64) {
             w_emit(es, WO_JUMP);
             let at = es.w_code.len;
             w_emit(es, c.patch);
-            es.w_code[c.alt] = es.w_code.len;
+            if !es.w_checking { es.w_code[c.alt] = es.w_code.len; }
             v_open(es, 5, c.ps, c.pn, c.rs, c.rn);
             es.v_c[es.v_c.len - 1].patch = at;
         },
@@ -1121,7 +1384,7 @@ fn w_op_control(es: Es&, op: i64) {
                 // without an else, what goes in comes out
                 if c.pn != c.rn { w_fail(es, "type mismatch"); return; }
                 for i in c.pn { if !w_under(es, es.w_pool[c.ps + i], es.w_pool[c.rs + i]) { w_fail(es, "type mismatch"); return; } }
-                es.w_code[c.alt] = es.w_code.len;
+                if !es.w_checking { es.w_code[c.alt] = es.w_code.len; }
             }
             if c.op == 0x1F { es.w_tries.push(WTry { from: c.pc, to: es.w_code.len + 1, at: c.clauses, n: c.nclauses }); w_emit(es, 0x01); }
             if c.op == 7 || c.op == 0x19 {
@@ -1286,7 +1549,7 @@ fn w_try(es: Es&) {
         w_target(es, d);
     }
     if es.w_bad { return; }
-    es.w_code[over] = es.w_code.len;
+    if !es.w_checking { es.w_code[over] = es.w_code.len; }
     v_open(es, 0x1F, ps, pn, rs, rn);
     let c = &es.v_c[es.v_c.len - 1];
     c.clauses = at;
@@ -1718,4 +1981,1377 @@ fn w_op_simd(es: Es&) {
         _ => { w_fail(es, "illegal opcode"); },
     }
     w_emit(es, o);
+}
+
+// Register bytecode for scalar functions. The low byte selects the
+// operation. The next three bytes hold register indices or small operands.
+// The high half carries a constant, an offset, or a code address. Before
+// a branch target is known it links the list of branches awaiting patching.
+// The compiler spills pending local reads before writes. A control-flow
+// join prevents later instructions from folding across the target.
+fn vr_ins(op: i64, a: i64, b: i64, c: i64, imm: i64) -> u64 {
+    return ((op & 255) as! u64)
+        | (((a & 255) as! u64) << 8)
+        | (((b & 255) as! u64) << 16)
+        | (((c & 255) as! u64) << 24)
+        | (((imm as! u64) & 4294967295) << 32);
+}
+fn vr_ins_u16(op: i64, a: i64, imm16: i64, target: i64) -> u64 {
+    return ((op & 255) as! u64)
+        | (((a & 255) as! u64) << 8)
+        | (((imm16 & 65535) as! u64) << 16)
+        | (((target as! u64) & 4294967295) << 32);
+}
+fn vr_emit(es: Es&, ins: u64) -> i64 {
+    let pc = es.w_rc.len;
+    es.w_rc.push(ins);
+    return pc;
+}
+fn vr_patch(es: Es&, chain: i64) {
+    let dst = es.w_rc.len as! u64;
+    var p = chain;
+    while p >= 0 {
+        let w = es.w_rc[p];
+        let next = ((w >> 32) as! u32) as! i32;
+        es.w_rc[p] = (w & 4294967295) | (dst << 32);
+        p = next as i64;
+    }
+    if chain >= 0 { es.v_rbar = es.w_rc.len; }
+}
+fn vr_push(es: Es&, ty: i64, kind: i64, reg: i64, val: u64, pc: i64) {
+    let slot = es.v_h;
+    if slot >= 256 { es.v_rfall = true; return; }
+    es.v_t.push(ty);
+    es.v_vs.push(WVS { kind: kind as! i32, reg: reg as! i32, slot: slot as! i32, pc: pc as! i32, val: val });
+    es.v_h += 1;
+    if es.v_h > es.v_max { es.v_max = es.v_h; }
+}
+fn vr_pop(es: Es&) -> i64, WVS {
+    let ci = es.v_c.len - 1;
+    if es.v_t.len == es.v_c[ci].h {
+        if !es.v_c[ci].dead { w_fail(es, "type mismatch: not enough arguments on the stack"); }
+        return 0, WVS { kind: 0, reg: 0, slot: es.v_h as! i32, pc: -1, val: 0 };
+    }
+    let i = es.v_t.len - 1;
+    let ty = es.v_t[i];
+    let e = es.v_vs[i];
+    es.v_t.resize(i);
+    es.v_vs.resize(i);
+    es.v_h -= 1;
+    return ty, e;
+}
+fn vr_need(es: Es&, t: i64) -> WVS {
+    let a, e = vr_pop(es);
+    if a != t && !w_under(es, a, t) { w_fail(es, "type mismatch"); }
+    return e;
+}
+fn vr_dead(es: Es&) {
+    let i = es.v_c.len - 1;
+    let c = es.v_c[i];
+    es.v_t.resize(c.h);
+    es.v_vs.resize(c.h);
+    es.v_h = c.sh;
+    es.v_c[i].dead = true;
+}
+fn vr_has_local(es: const Es&, loc: i64, count: i64) -> bool {
+    for k in count {
+        if es.v_vs[k].kind == 1 && es.v_vs[k].reg == loc { return true; }
+    }
+    return false;
+}
+fn vr_clear_pc(es: Es&, p: i64) {
+    var k = es.v_vs.len - 1;
+    while k >= 0 && es.v_vs[k].pc == p {
+        es.v_vs[k].pc = -1;
+        k -= 1;
+    }
+}
+fn vr_emit_mov(es: Es&, dst: i64, src: i64) {
+    if es.w_rc.len > es.v_rbar {
+        let p = es.w_rc.len - 1;
+        let w = es.w_rc[p];
+        if ((w & 255) as! i64) == ROP_MOV {
+            let d1 = ((w >> 8) & 255) as! i64;
+            let s1 = ((w >> 16) & 255) as! i64;
+            es.w_rc[p] = vr_ins(ROP_MOV2, d1, s1, dst, src);
+            return;
+        }
+    }
+    vr_emit(es, vr_ins(ROP_MOV, dst, src, 0, 0));
+}
+fn vr_spill_local(es: Es&, loc: i64) {
+    for k in es.v_vs.len {
+        if es.v_vs[k].kind == 1 && (es.v_vs[k].reg as i64) == loc {
+            let sl: i64 = es.v_vs[k].slot;
+            vr_emit_mov(es, sl, loc);
+            es.v_vs[k] = WVS { kind: 0, reg: sl as! i32, slot: sl as! i32, pc: -1, val: 0 };
+        }
+    }
+}
+fn vr_spill_below(es: Es&, h: i64) {
+    for k in h {
+        if es.v_vs[k].kind == 1 {
+            let sl: i64 = es.v_vs[k].slot;
+            vr_emit_mov(es, sl, es.v_vs[k].reg);
+            es.v_vs[k] = WVS { kind: 0, reg: sl as! i32, slot: sl as! i32, pc: -1, val: 0 };
+        }
+    }
+}
+fn vr_emit_const(es: Es&, dst: i64, kind: i64, val: u64) -> i64 {
+    if kind == 2 {
+        if val == 0 && es.w_rc.len > es.v_rbar {
+            let p = es.w_rc.len - 1;
+            let w = es.w_rc[p];
+            let pop = (w & 255) as! i64;
+            if pop == ROP_MOV_I32 && (w >> 32) == 0 {
+                let r0 = ((w >> 8) & 255) as! i64;
+                es.w_rc[p] = vr_ins(ROP_ZERO2, r0, dst, dst, 0);
+                return p;
+            }
+            if pop == ROP_ZERO2 && (w >> 32) == 0 {
+                let r0 = ((w >> 8) & 255) as! i64;
+                let r1 = ((w >> 16) & 255) as! i64;
+                es.w_rc[p] = vr_ins(ROP_ZERO2, r0, r1, dst, 1);
+                return p;
+            }
+        }
+        return vr_emit(es, vr_ins(ROP_MOV_I32, dst, 0, 0, val as! i64));
+    }
+    let sv = val as! i64;
+    if ((sv as! i32) as i64) == sv { return vr_emit(es, vr_ins(ROP_MOV_I64_S, dst, 0, 0, sv)); }
+    let p = vr_emit(es, vr_ins(ROP_MOV_K64, dst, 0, 0, 0));
+    es.w_rc.push(val);
+    es.v_rbar = es.w_rc.len;
+    return p;
+}
+fn vr_to_reg(es: Es&, e: WVS) -> i64 {
+    if e.kind == 0 || e.kind == 1 { return e.reg; }
+    if e.slot >= 256 { es.v_rfall = true; return 0; }
+    vr_emit_const(es, e.slot, e.kind, e.val);
+    return e.slot;
+}
+fn vr_materialize_to(es: Es&, dst: i64, e: WVS) {
+    if e.kind == 0 || e.kind == 1 {
+        if e.reg != dst { vr_emit_mov(es, dst, e.reg); }
+    } else {
+        vr_emit_const(es, dst, e.kind, e.val);
+    }
+}
+fn vr_materialize_top(es: Es&, n: i64, base_slot: i64) {
+    let start = es.v_vs.len - n;
+    for i in n {
+        let idx = start + i;
+        vr_materialize_to(es, base_slot + i, es.v_vs[idx]);
+        let s32 = (base_slot + i) as! i32;
+        es.v_vs[idx] = WVS { kind: 0, reg: s32, slot: s32, pc: -1, val: 0 };
+    }
+}
+fn vr_copy_top(es: Es&, n: i64, base_slot: i64) {
+    let start = es.v_vs.len - n;
+    for i in n {
+        vr_materialize_to(es, base_slot + i, es.v_vs[start + i]);
+    }
+}
+fn vr_top_already_at(es: const Es&, n: i64, base_slot: i64) -> bool {
+    let start = es.v_vs.len - n;
+    for i in n {
+        let e = es.v_vs[start + i];
+        if e.kind != 0 || e.reg != base_slot + i { return false; }
+    }
+    return true;
+}
+fn vr_cmp_swap(k: i64) -> i64 {
+    match k {
+        2 => { return 4; },
+        4 => { return 2; },
+        3 => { return 5; },
+        5 => { return 3; },
+        6 => { return 8; },
+        8 => { return 6; },
+        7 => { return 9; },
+        9 => { return 7; },
+        _ => { return k; },
+    }
+    return k;
+}
+fn vr_cmp_inv(k: i64) -> i64 {
+    if k < 2 { return k ^ 1; }
+    return (k & 1) + 10 - (k & (-2));
+}
+fn vr_cmp_is_unsigned(k: i64) -> bool { return k == 3 || k == 5 || k == 7 || k == 9; }
+fn vr_imm16_ok(k: i64, imm: u64) -> bool {
+    if vr_cmp_is_unsigned(k) { return imm <= 65535; }
+    let sv = ((imm as! u32) as! i32) as i64;
+    return sv >= -32768 && sv <= 32767;
+}
+fn vr_br_op(k: i64) -> i64 {
+    match k {
+        0 => { return ROP_BR_EQ; },
+        1 => { return ROP_BR_NE; },
+        2 => { return ROP_BR_LT_S; },
+        3 => { return ROP_BR_LT_U; },
+        4 => { return ROP_BR_GT_S; },
+        5 => { return ROP_BR_GT_U; },
+        6 => { return ROP_BR_LE_S; },
+        7 => { return ROP_BR_LE_U; },
+        8 => { return ROP_BR_GE_S; },
+        _ => { return ROP_BR_GE_U; },
+    }
+    return ROP_BR_GE_U;
+}
+fn vr_br_imm_op(k: i64) -> i64 {
+    match k {
+        0 => { return ROP_BR_EQ_I; },
+        1 => { return ROP_BR_NE_I; },
+        2 => { return ROP_BR_LT_S_I; },
+        3 => { return ROP_BR_LT_U_I; },
+        4 => { return ROP_BR_GT_S_I; },
+        5 => { return ROP_BR_GT_U_I; },
+        6 => { return ROP_BR_LE_S_I; },
+        7 => { return ROP_BR_LE_U_I; },
+        8 => { return ROP_BR_GE_S_I; },
+        _ => { return ROP_BR_GE_U_I; },
+    }
+    return ROP_BR_GE_U_I;
+}
+fn vr_magic_u32(d: u64) -> bool, u64, i64 {
+    if d < 3 || d >= 2147483648 || (d & (d - 1)) == 0 { return false, 0, 0; }
+    let l = 63 - (clz(d) as i64);
+    let sh = 32 + l;
+    let p2 = (1 as u64) << (sh as! u64);
+    let rem = p2 % d;
+    let e = d - rem;
+    let m = (p2 / d) + 1;
+    if m <= 4294967295 && 4294967295 * e < p2 { return true, m, sh; }
+    return false, 0, 0;
+}
+// Emit a conditional branch on `cond` (if invert==false: branch when !=0; if invert==true: branch when ==0).
+// Fold an adjacent comparison or bit test only inside this basic block.
+fn vr_emit_cond_br(es: Es&, cond: WVS, invert: bool, target: i64) -> i64 {
+    if cond.kind == 0 && cond.pc >= es.v_rbar && cond.pc == es.w_rc.len - 1 {
+        let p = cond.pc;
+        let w = es.w_rc[p];
+        let pop = (w & 255) as! i64;
+        let pb = ((w >> 16) & 255) as! i64;
+        let pc2 = ((w >> 24) & 255) as! i64;
+        let pimm = w >> 32;
+        if pop == ROP_I32_EQZ {
+            if p > es.v_rbar && pb >= es.v_c[0].sh {
+                let pw = es.w_rc[p - 1];
+                if ((pw & 255) as! i64) == ROP_I32_AND_I && (((pw >> 8) & 255) as! i64) == pb && (pw >> 32) <= 65535 {
+                    let bop = if invert { ROP_BR_TEST_NZ } else { ROP_BR_TEST_Z };
+                    vr_clear_pc(es, p - 1);
+                    es.w_rc[p - 1] = vr_ins_u16(bop, ((pw >> 16) & 255) as! i64, (pw >> 32) as! i64, target);
+                    es.w_rc.resize(p);
+                    return p - 1;
+                }
+            }
+            let bop = if invert { ROP_BR_NZ } else { ROP_BR_Z };
+            es.w_rc[p] = vr_ins(bop, pb, 0, 0, target);
+            return p;
+        }
+        if pop == ROP_I32_AND_I && pimm <= 65535 {
+            let bop = if invert { ROP_BR_TEST_Z } else { ROP_BR_TEST_NZ };
+            es.w_rc[p] = vr_ins_u16(bop, pb, pimm as! i64, target);
+            return p;
+        }
+        if pop >= ROP_I32_EQ && pop <= ROP_I32_GE_U {
+            var k = pop - ROP_I32_EQ;
+            if invert { k = vr_cmp_inv(k); }
+            let bop = vr_br_op(k);
+            // Fuse loop backedge: `a = a +/- s8; if (a <u b or a != b) goto target` (either operand order)
+            if (bop == ROP_BR_LT_U || bop == ROP_BR_GT_U || bop == ROP_BR_NE) && pb != pc2 && p > es.v_rbar {
+                let pw = es.w_rc[p - 1];
+                let prev_op = (pw & 255) as! i64;
+                let pa = ((pw >> 8) & 255) as! i64;
+                let psrc = ((pw >> 16) & 255) as! i64;
+                if (prev_op == ROP_I32_ADD_I || prev_op == ROP_I32_SUB_I) && pa == psrc {
+                    var step = (((pw >> 32) as! u32) as! i32) as i64;
+                    if prev_op == ROP_I32_SUB_I { step = 0 - step; }
+                    if step >= -128 && step <= 127 {
+                        if pa == pb && (bop == ROP_BR_LT_U || bop == ROP_BR_NE) {
+                            let sop = if bop == ROP_BR_LT_U { ROP_STEP_BR_LT_U } else { ROP_STEP_BR_NE };
+                            vr_clear_pc(es, p - 1);
+                            es.w_rc[p - 1] = vr_ins(sop, pb, pc2, step & 255, target);
+                            es.w_rc.resize(p);
+                            return p - 1;
+                        }
+                        if pa == pc2 && (bop == ROP_BR_GT_U || bop == ROP_BR_NE) {
+                            let sop = if bop == ROP_BR_GT_U { ROP_STEP_BR_LT_U } else { ROP_STEP_BR_NE };
+                            vr_clear_pc(es, p - 1);
+                            es.w_rc[p - 1] = vr_ins(sop, pc2, pb, step & 255, target);
+                            es.w_rc.resize(p);
+                            return p - 1;
+                        }
+                    }
+                }
+            }
+            es.w_rc[p] = vr_ins(bop, pb, pc2, 0, target);
+            return p;
+        }
+        if pop >= ROP_I32_EQ_I && pop <= ROP_I32_GE_U_I {
+            var k = pop - ROP_I32_EQ_I;
+            if invert { k = vr_cmp_inv(k); }
+            let biop = vr_br_imm_op(k);
+            // Fuse unrolled/countdown loop backedge: `a = a +/- s8; if (a >u u8) goto target`
+            if biop == ROP_BR_GT_U_I && pimm <= 255 && p > es.v_rbar {
+                let pw = es.w_rc[p - 1];
+                let prev_op = (pw & 255) as! i64;
+                let pa = ((pw >> 8) & 255) as! i64;
+                let psrc = ((pw >> 16) & 255) as! i64;
+                if pa == pb && psrc == pb && (prev_op == ROP_I32_ADD_I || prev_op == ROP_I32_SUB_I) {
+                    var step = (((pw >> 32) as! u32) as! i32) as i64;
+                    if prev_op == ROP_I32_SUB_I { step = 0 - step; }
+                    if step >= -128 && step <= 127 {
+                        vr_clear_pc(es, p - 1);
+                        es.w_rc[p - 1] = vr_ins(ROP_STEP_BR_GT_U_I, pb, pimm as! i64, step & 255, target);
+                        es.w_rc.resize(p);
+                        return p - 1;
+                    }
+                }
+            }
+            if vr_imm16_ok(k, pimm) {
+                es.w_rc[p] = vr_ins_u16(biop, pb, pimm as! i64, target);
+                return p;
+            }
+        }
+        if !invert && pop == ROP_F64_GT {
+            es.w_rc[p] = vr_ins(ROP_BR_F64_GT, pb, pc2, 0, target);
+            return p;
+        }
+        if !invert && pop == ROP_F64_LT {
+            es.w_rc[p] = vr_ins(ROP_BR_F64_LT, pb, pc2, 0, target);
+            return p;
+        }
+    }
+    let cr = vr_to_reg(es, cond);
+    // Fuse countdown loop backedge: `cr = cr +/- s8; br_if cr` -> `STEP_BR_GT_U_I(cr, 0, s8)`
+    if !invert && es.w_rc.len > es.v_rbar {
+        let p = es.w_rc.len - 1;
+        let pw = es.w_rc[p];
+        let prev_op = (pw & 255) as! i64;
+        let pa = ((pw >> 8) & 255) as! i64;
+        let psrc = ((pw >> 16) & 255) as! i64;
+        if pa == cr && psrc == cr && (prev_op == ROP_I32_ADD_I || prev_op == ROP_I32_SUB_I) {
+            var step = (((pw >> 32) as! u32) as! i32) as i64;
+            if prev_op == ROP_I32_SUB_I { step = 0 - step; }
+            if step >= -128 && step <= 127 {
+                vr_clear_pc(es, p);
+                es.w_rc[p] = vr_ins(ROP_STEP_BR_GT_U_I, cr, 0, step & 255, target);
+                return p;
+            }
+        }
+    }
+    let bop = if invert { ROP_BR_Z } else { ROP_BR_NZ };
+    return vr_emit(es, vr_ins(bop, cr, 0, 0, target));
+}
+fn vr_chain_target(es: Es&, d: i64, br_pc: i64) {
+    let ci = es.v_c.len - 1 - d;
+    let c = es.v_c[ci];
+    if c.op == 3 {
+        es.w_rc[br_pc] = (es.w_rc[br_pc] & 4294967295) | ((c.pc as! u64) << 32);
+    } else {
+        es.w_rc[br_pc] = (es.w_rc[br_pc] & 4294967295) | (((c.patch as! u32) as u64) << 32);
+        es.v_c[ci].patch = br_pc;
+    }
+}
+fn vr_check_types(es: Es&, s: i64, n: i64) -> bool {
+    for i in n { if es.w_pool[s + i] > T_F64 { es.v_rfall = true; return false; } }
+    return true;
+}
+fn vr_validate_pop_all(es: Es&, s: i64, n: i64) {
+    for i in n { let t = es.w_pool[s + n - 1 - i]; vr_need(es, t); }
+}
+fn vr_open(es: Es&, op: i64, ps: i64, pn: i64, rs: i64, rn: i64, alt: i64) {
+    let h = es.v_t.len;
+    let sh = es.v_h;
+    es.v_c.push(WCtl { op: op, ps: ps, pn: pn, rs: rs, rn: rn, h: h, sh: sh, alt: alt, pc: es.w_rc.len });
+    for i in pn { vr_push(es, es.w_pool[ps + i], 0, es.v_h, 0, -1); }
+}
+fn vr_close(es: Es&) -> WCtl {
+    let c = v_ctl(es);
+    vr_validate_pop_all(es, c.rs, c.rn);
+    if es.v_t.len != c.h { w_fail(es, "type mismatch: values remaining on stack at end of block"); }
+    es.v_h = c.sh;
+    es.v_c.resize(es.v_c.len - 1);
+    return c;
+}
+fn w_body_reg(es: Es&, id: i64, ty: i64, ps: i64, ls: i64, rs: i64, rn: i64, stop: i64) -> bool {
+    let rc_pc = es.w_rc.len;
+    es.v_c.clear();
+    es.v_t.clear();
+    es.v_vs.clear();
+    es.v_lt.clear();
+    es.v_max = es.v_h;
+    es.v_rs = rs;
+    es.v_rn = rn;
+    es.v_rbar = rc_pc;
+    es.v_rfall = false;
+    es.v_c.push(WCtl { op: 2, rs: rs, rn: rn, h: 0, sh: es.v_h, pc: rc_pc });
+    while es.v_c.len > 0 && !es.w_bad && !es.v_rfall { wr_op(es); }
+    if es.w_bad { return true; }
+    if es.v_rfall { return false; }
+    if es.w_pos != stop { w_fail(es, "END opcode expected"); return true; }
+    if es.v_max > 256 { return false; }
+    es.w_codes.push(WCode { pc: rc_pc, ty: ty, ps: ps, rs: rn, ls: ls, max: es.v_max, t0: 0, t1: 0, reg: true });
+    return true;
+}
+fn wr_op(es: Es&) {
+    let op = w_u8(es);
+    if es.w_bad { return; }
+    let dead = es.v_c[es.v_c.len - 1].dead;
+    // Reachability and stack polymorphism are scoped to a control frame.
+    // In particular, a nested block still requires its inputs and br_if
+    // produces its declared label values even in dead code. Let the stack
+    // compiler validate dead instructions other than the closing else/end.
+    if dead && op != 0x05 && op != 0x0B { es.v_rfall = true; return; }
+    // Constants
+    if op == 0x41 {
+        let v = w_sleb(es, 32);
+        if !dead { vr_push(es, T_I32, 2, 0, (v as! u64) & 4294967295, -1); } else { vr_push(es, T_I32, 0, 0, 0, -1); }
+        return;
+    }
+    if op == 0x42 {
+        let v = w_sleb(es, 64);
+        if !dead { vr_push(es, T_I64, 3, 0, v as! u64, -1); } else { vr_push(es, T_I64, 0, 0, 0, -1); }
+        return;
+    }
+    if op == 0x43 || op == 0x44 {
+        var n: i64 = 4;
+        if op == 0x44 { n = 8; }
+        var v: u64 = 0;
+        for i in n { let b = w_u8(es); v = v | ((b as! u64) << ((i * 8) as! u64)); }
+        if op == 0x43 {
+            if !dead { vr_push(es, T_F32, 2, 0, v, -1); } else { vr_push(es, T_F32, 0, 0, 0, -1); }
+        } else {
+            if !dead { vr_push(es, T_F64, 3, 0, v, -1); } else { vr_push(es, T_F64, 0, 0, 0, -1); }
+        }
+        return;
+    }
+    // Locals
+    if op == 0x20 {
+        let x = w_local_idx(es);
+        if es.w_bad { return; }
+        let t = es.v_l[x];
+        if !dead { vr_push(es, t, 1, x, 0, -1); } else { vr_push(es, t, 0, 0, 0, -1); }
+        return;
+    }
+    if op == 0x21 || op == 0x22 {
+        let x = w_local_idx(es);
+        if es.w_bad { return; }
+        let t = es.v_l[x];
+        let e = vr_need(es, t);
+        if es.w_bad { return; }
+        if !dead {
+            var retargeted = false;
+            if e.kind == 0 && e.pc >= es.v_rbar && e.pc == es.w_rc.len - 1 && !vr_has_local(es, x, es.v_vs.len) {
+                let w = es.w_rc[e.pc];
+                es.w_rc[e.pc] = (w & 18446744073709486335) | (((x & 255) as! u64) << 8);
+                retargeted = true;
+            }
+            if !retargeted {
+                vr_spill_local(es, x);
+                vr_materialize_to(es, x, e);
+            }
+        }
+        if op == 0x22 {
+            if !dead { vr_push(es, t, 1, x, 0, -1); } else { vr_push(es, t, 0, 0, 0, -1); }
+        }
+        return;
+    }
+    // Numeric ops (0x45..0xC4)
+    if op >= 0x45 && op <= 0xC4 {
+        wr_op_num(es, op, dead);
+        return;
+    }
+    // Memory loads & stores (0x28..0x3E)
+    if op >= 0x28 && op <= 0x3E {
+        wr_op_mem(es, op, dead);
+        return;
+    }
+    // Control ops (< 0x1A)
+    if op < 0x1A {
+        wr_op_control(es, op, dead);
+        return;
+    }
+    // Parametric, globals, memory size/grow, 0xFC bulk/sat
+    match op {
+        0x1A => { vr_pop(es); },
+        0x1B, 0x1C => {
+            var ty: i64 = 0;
+            if op == 0x1C {
+                let n = w_count(es);
+                if n != 1 { w_fail(es, "invalid result arity"); return; }
+                ty = w_valtype(es);
+                if ty > T_F64 { es.v_rfall = true; return; }
+            }
+            let cond = vr_need(es, T_I32);
+            let tb, eb = vr_pop(es);
+            let ta, ea = vr_pop(es);
+            if op == 0x1C {
+                if !w_under(es, tb, ty) || !w_under(es, ta, ty) { w_fail(es, "type mismatch"); return; }
+            } else {
+                if ta >= 16 || tb >= 16 || (ta != 0 && tb != 0 && ta != tb) { w_fail(es, "type mismatch"); return; }
+                ty = max(ta, tb);
+                if ty > T_F64 { es.v_rfall = true; return; }
+            }
+            if !dead {
+                let dst = es.v_h;
+                if dst >= 256 { es.v_rfall = true; return; }
+                var p: i64 = -1;
+                if ea.kind == 2 && eb.kind == 2 {
+                    let va = ((ea.val as! u32) as! i32) as i64;
+                    let vb = ((eb.val as! u32) as! i32) as i64;
+                    if va >= -32768 && va <= 32767 && vb >= -32768 && vb <= 32767 {
+                        let rc = vr_to_reg(es, cond);
+                        p = vr_emit(es, vr_ins(ROP_SELECT_KK, dst, rc, 0, (va & 65535) | ((vb & 65535) << 16)));
+                    } else {
+                        let ra = vr_to_reg(es, ea);
+                        let rb = vr_to_reg(es, eb);
+                        let rc = vr_to_reg(es, cond);
+                        p = vr_emit(es, vr_ins(ROP_SELECT, dst, ra, rb, rc));
+                    }
+                } else if ea.kind == 2 && eb.kind != 2 {
+                    let rb = vr_to_reg(es, eb);
+                    let rc = vr_to_reg(es, cond);
+                    p = vr_emit(es, vr_ins(ROP_SELECT_K1, dst, rb, rc, ea.val as! i64));
+                } else if eb.kind == 2 && ea.kind != 2 {
+                    let ra = vr_to_reg(es, ea);
+                    let rc = vr_to_reg(es, cond);
+                    p = vr_emit(es, vr_ins(ROP_SELECT_K2, dst, ra, rc, eb.val as! i64));
+                } else {
+                    let ra = vr_to_reg(es, ea);
+                    let rb = vr_to_reg(es, eb);
+                    let rc = vr_to_reg(es, cond);
+                    p = vr_emit(es, vr_ins(ROP_SELECT, dst, ra, rb, rc));
+                }
+                vr_push(es, ty, 0, dst, 0, p);
+            } else { vr_push(es, ty, 0, 0, 0, -1); }
+        },
+        0x23 => {
+            let x = w_global_idx(es);
+            if es.w_bad { return; }
+            let g = es.w_mglobs[w_mod(es).globs + x];
+            if g.t > T_F64 { es.v_rfall = true; return; }
+            if !dead {
+                let dst = es.v_h;
+                if dst >= 256 { es.v_rfall = true; return; }
+                let p = vr_emit(es, vr_ins(ROP_GGET, dst, 0, 0, x));
+                vr_push(es, g.t, 0, dst, 0, p);
+            } else { vr_push(es, g.t, 0, 0, 0, -1); }
+        },
+        0x24 => {
+            let x = w_global_idx(es);
+            if es.w_bad { return; }
+            let g = es.w_mglobs[w_mod(es).globs + x];
+            if !g.mutable { w_fail(es, "immutable global"); return; }
+            if g.t > T_F64 { es.v_rfall = true; return; }
+            let e = vr_need(es, g.t);
+            if !dead && !es.w_bad {
+                let r = vr_to_reg(es, e);
+                vr_emit(es, vr_ins(ROP_GSET, r, 0, 0, x));
+            }
+        },
+        0x3F, 0x40 => {
+            let x = w_mem_idx(es);
+            if es.w_bad { return; }
+            if x != 0 { es.v_rfall = true; return; }
+            if op == 0x40 {
+                let e = vr_need(es, T_I32);
+                if !dead && !es.w_bad {
+                    let dst = es.v_h;
+                    if dst >= 256 { es.v_rfall = true; return; }
+                    let r = vr_to_reg(es, e);
+                    vr_emit(es, vr_ins(ROP_MEM_GROW, dst, r, 0, 0));
+                    vr_push(es, T_I32, 0, dst, 0, -1);
+                } else { vr_push(es, T_I32, 0, 0, 0, -1); }
+            } else {
+                if !dead {
+                    let dst = es.v_h;
+                    if dst >= 256 { es.v_rfall = true; return; }
+                    let p = vr_emit(es, vr_ins(ROP_MEM_SIZE, dst, 0, 0, 0));
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                } else { vr_push(es, T_I32, 0, 0, 0, -1); }
+            }
+        },
+        0xFC => {
+            let sub = w_u32(es);
+            if es.w_bad { return; }
+            if sub <= 7 {
+                let src_t = if (sub & 2) == 0 { T_F32 } else { T_F64 };
+                let dst_t = if sub < 4 { T_I32 } else { T_I64 };
+                let e = vr_need(es, src_t);
+                if !dead && !es.w_bad {
+                    let dst = es.v_h;
+                    if dst >= 256 { es.v_rfall = true; return; }
+                    let r = vr_to_reg(es, e);
+                    let p = vr_emit(es, vr_ins(ROP_CONV_SAT, dst, r, 0, 256 + sub));
+                    vr_push(es, dst_t, 0, dst, 0, p);
+                } else { vr_push(es, dst_t, 0, 0, 0, -1); }
+            } else if sub == 10 {
+                let d = w_mem_idx(es);
+                let s = w_mem_idx(es);
+                if es.w_bad { return; }
+                if d != 0 || s != 0 { es.v_rfall = true; return; }
+                let en = vr_need(es, T_I32);
+                let esrc = vr_need(es, T_I32);
+                let edst = vr_need(es, T_I32);
+                if !dead && !es.w_bad {
+                    let rd = vr_to_reg(es, edst);
+                    let rs = vr_to_reg(es, esrc);
+                    let rn = vr_to_reg(es, en);
+                    vr_emit(es, vr_ins(ROP_MEM_COPY, rd, rs, rn, 0));
+                }
+            } else if sub == 11 {
+                let m = w_mem_idx(es);
+                if es.w_bad { return; }
+                if m != 0 { es.v_rfall = true; return; }
+                let en = vr_need(es, T_I32);
+                let ev = vr_need(es, T_I32);
+                let edst = vr_need(es, T_I32);
+                if !dead && !es.w_bad {
+                    let rd = vr_to_reg(es, edst);
+                    let rv = vr_to_reg(es, ev);
+                    let rn = vr_to_reg(es, en);
+                    vr_emit(es, vr_ins(ROP_MEM_FILL, rd, rv, rn, 0));
+                }
+            } else { es.v_rfall = true; }
+        },
+        _ => { es.v_rfall = true; },
+    }
+}
+fn wr_op_mem(es: Es&, op: i64, dead: bool) {
+    let size, t = w_access(op);
+    let x, off = w_memarg(es, size);
+    if es.w_bad { return; }
+    if x != 0 { es.v_rfall = true; return; }
+    if op >= 0x36 {
+        let ev = vr_need(es, t);
+        let ea = vr_need(es, T_I32);
+        if dead || es.w_bad { return; }
+        var rop = ROP_ST32;
+        match op {
+            0x36, 0x38, 0x3E => { rop = ROP_ST32; },
+            0x37, 0x39 => { rop = ROP_ST64; },
+            0x3A, 0x3C => { rop = ROP_ST8; },
+            _ => { rop = ROP_ST16; },
+        }
+        // Fuse constant 32-bit stores (s16 immediate) and zero 64-bit stores
+        if rop == ROP_ST32 && ev.kind == 2 {
+            let sv = ((ev.val as! u32) as! i32) as i64;
+            if sv >= -32768 && sv <= 32767 {
+                let ra = vr_to_reg(es, ea);
+                vr_emit(es, vr_ins_u16(ROP_ST32_I, ra, sv & 65535, off));
+                return;
+            }
+        }
+        if rop == ROP_ST64 && ev.kind == 3 && ev.val == 0 {
+            let ra = vr_to_reg(es, ea);
+            vr_emit(es, vr_ins(ROP_ST64_Z, ra, 0, 0, off));
+            return;
+        }
+        // Fuse LD32 + ST32 into ROP_CPY32 (both offsets <= 65535)
+        if rop == ROP_ST32 && off <= 65535 && ev.kind == 0 && ev.pc >= es.v_rbar && ev.pc == es.w_rc.len - 1 && (ea.kind == 0 || ea.kind == 1) {
+            let w = es.w_rc[ev.pc];
+            let pimm = w >> 32;
+            if ((w & 255) as! i64) == ROP_LD32 && pimm <= 65535 {
+                let ld_src = ((w >> 16) & 255) as! i64;
+                es.w_rc[ev.pc] = vr_ins(ROP_CPY32, ea.reg, ld_src, 0, (pimm as! i64) | ((off & 65535) << 16));
+                return;
+            }
+        }
+        // Fuse indexed address into i32.store when ev emitted no instructions after ea
+        if rop == ROP_ST32 && ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 && (ev.kind == 0 || ev.kind == 1) {
+            let w = es.w_rc[ea.pc];
+            let pop = (w & 255) as! i64;
+            let pb = ((w >> 16) & 255) as! i64;
+            let pc2 = ((w >> 24) & 255) as! i64;
+            let pimm = w >> 32;
+            if pop == ROP_I32_ADD_SHL && (pimm & 31) == 2 {
+                es.w_rc[ea.pc] = vr_ins(ROP_ST32_IDX2, pb, ev.reg, pc2, off);
+                return;
+            }
+            if pop == ROP_I32_ADD {
+                es.w_rc[ea.pc] = vr_ins(ROP_ST32_IDX0, pb, ev.reg, pc2, off);
+                return;
+            }
+            if pop == ROP_I32_SHL_I && (pimm & 31) == 2 {
+                es.w_rc[ea.pc] = vr_ins(ROP_ST32_SHL2, pb, ev.reg, 0, off);
+                return;
+            }
+        }
+        let ra = vr_to_reg(es, ea);
+        let rv = vr_to_reg(es, ev);
+        // Fuse twin ST32 (same base, both offsets <= 65535) and ADD_I/SUB_I + ST32
+        if rop == ROP_ST32 && off <= 65535 && es.w_rc.len > es.v_rbar {
+            let p = es.w_rc.len - 1;
+            let w = es.w_rc[p];
+            let pop = (w & 255) as! i64;
+            let pa = ((w >> 8) & 255) as! i64;
+            let pb = ((w >> 16) & 255) as! i64;
+            let pimm = w >> 32;
+            if pop == ROP_ST32 && pa == ra && pimm <= 65535 {
+                es.w_rc[p] = vr_ins(ROP_ST32_2, ra, pb, rv, (pimm as! i64) | ((off & 65535) << 16));
+                return;
+            }
+            if (pop == ROP_I32_ADD_I || pop == ROP_I32_SUB_I) && pa == rv && pa != ra {
+                var step = ((pimm as! u32) as! i32) as i64;
+                if pop == ROP_I32_SUB_I { step = 0 - step; }
+                if step >= -32768 && step <= 32767 {
+                    vr_clear_pc(es, p);
+                    es.w_rc[p] = vr_ins(ROP_ADD_I_ST32, ra, pa, pb, (step & 65535) | ((off & 65535) << 16));
+                    return;
+                }
+            }
+        }
+        // Fuse twin ST64 (same base, both offsets <= 65535)
+        if rop == ROP_ST64 && off <= 65535 && es.w_rc.len > es.v_rbar {
+            let p = es.w_rc.len - 1;
+            let w = es.w_rc[p];
+            if ((w & 255) as! i64) == ROP_ST64 && (((w >> 8) & 255) as! i64) == ra && (w >> 32) <= 65535 {
+                let pb = ((w >> 16) & 255) as! i64;
+                es.w_rc[p] = vr_ins(ROP_ST64_2, ra, pb, rv, ((w >> 32) as! i64) | ((off & 65535) << 16));
+                return;
+            }
+        }
+        vr_emit(es, vr_ins(rop, ra, rv, 0, off));
+        return;
+    }
+    let ea = vr_need(es, T_I32);
+    if dead || es.w_bad { vr_push(es, t, 0, 0, 0, -1); return; }
+    let dst = es.v_h;
+    if dst >= 256 { es.v_rfall = true; return; }
+    var rop = ROP_LD32;
+    match op {
+        0x28, 0x2A, 0x35 => { rop = ROP_LD32; },
+        0x29, 0x2B => { rop = ROP_LD64; },
+        0x2C => { rop = ROP_LD8S_32; },
+        0x2D, 0x31 => { rop = ROP_LD8U; },
+        0x2E => { rop = ROP_LD16S_32; },
+        0x2F, 0x33 => { rop = ROP_LD16U; },
+        0x30 => { rop = ROP_LD8S_64; },
+        0x32 => { rop = ROP_LD16S_64; },
+        _ => { rop = ROP_LD32S_64; },
+    }
+    // Fuse scaled-indexed address into LD32 / LD8U (plus LD32 + LD32_IDX2 -> LD32_DEREF_IDX2)
+    if ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 {
+        let p = ea.pc;
+        let w = es.w_rc[p];
+        let pop = (w & 255) as! i64;
+        let pb = ((w >> 16) & 255) as! i64;
+        let pc2 = ((w >> 24) & 255) as! i64;
+        let pimm = w >> 32;
+        if rop == ROP_LD32 {
+            if pop == ROP_I32_ADD_SHL {
+                let sh = pimm & 31;
+                if sh == 2 {
+                    if off <= 65535 && p > es.v_rbar {
+                        let pw = es.w_rc[p - 1];
+                        if ((pw & 255) as! i64) == ROP_LD32 && (((pw >> 8) & 255) as! i64) == pb && pb == dst && pb != pc2 && (pw >> 32) <= 65535 {
+                            let ld_base = ((pw >> 16) & 255) as! i64;
+                            let off1 = (pw >> 32) as! i64;
+                            vr_clear_pc(es, p - 1);
+                            es.w_rc[p - 1] = vr_ins(ROP_LD32_DEREF_IDX2, dst, ld_base, pc2, (off1 & 65535) | ((off & 65535) << 16));
+                            es.w_rc.resize(p);
+                            vr_push(es, t, 0, dst, 0, p - 1);
+                            return;
+                        }
+                    }
+                    es.w_rc[p] = vr_ins(ROP_LD32_IDX2, dst, pb, pc2, off); vr_push(es, t, 0, dst, 0, p); return;
+                }
+                if sh == 3 { es.w_rc[p] = vr_ins(ROP_LD32_IDX3, dst, pb, pc2, off); vr_push(es, t, 0, dst, 0, p); return; }
+            } else if pop == ROP_I32_ADD {
+                es.w_rc[p] = vr_ins(ROP_LD32_IDX0, dst, pb, pc2, off); vr_push(es, t, 0, dst, 0, p); return;
+            } else if pop == ROP_I32_SHL_I && (pimm & 31) == 2 {
+                es.w_rc[p] = vr_ins(ROP_LD32_SHL2, dst, pb, 0, off); vr_push(es, t, 0, dst, 0, p); return;
+            }
+        } else if rop == ROP_LD8U && pop == ROP_I32_ADD {
+            es.w_rc[p] = vr_ins(ROP_LD8U_IDX0, dst, pb, pc2, off); vr_push(es, t, 0, dst, 0, p); return;
+        }
+    }
+    let ra = vr_to_reg(es, ea);
+    // Fuse pointer chase (LD32 + LD32 via result) and twin struct load (LD32 + LD32 same base)
+    if rop == ROP_LD32 && off <= 65535 && es.w_rc.len > es.v_rbar {
+        let p = es.w_rc.len - 1;
+        let w = es.w_rc[p];
+        if ((w & 255) as! i64) == ROP_LD32 && (w >> 32) <= 65535 {
+            let pa = ((w >> 8) & 255) as! i64;
+            let pb = ((w >> 16) & 255) as! i64;
+            let off1 = (w >> 32) as! i64;
+            if pa == ra {
+                vr_clear_pc(es, p);
+                es.w_rc[p] = vr_ins(ROP_LD32_CHASE, dst, pb, pa, (off1 & 65535) | ((off & 65535) << 16));
+                vr_push(es, t, 0, dst, 0, p);
+                return;
+            }
+            if pb == ra && pa != pb {
+                vr_clear_pc(es, p);
+                es.w_rc[p] = vr_ins(ROP_LD32_2, dst, pb, pa, (off1 & 65535) | ((off & 65535) << 16));
+                vr_push(es, t, 0, dst, 0, p);
+                return;
+            }
+        }
+    }
+    let p = vr_emit(es, vr_ins(rop, dst, ra, 0, off));
+    vr_push(es, t, 0, dst, 0, p);
+}
+fn vr_i32_binop(op: i64) -> i64 {
+    match op {
+        0x6A => { return ROP_I32_ADD; },
+        0x6B => { return ROP_I32_SUB; },
+        0x6C => { return ROP_I32_MUL; },
+        0x6D => { return ROP_I32_DIV_S; },
+        0x6E => { return ROP_I32_DIV_U; },
+        0x6F => { return ROP_I32_REM_S; },
+        0x70 => { return ROP_I32_REM_U; },
+        0x71 => { return ROP_I32_AND; },
+        0x72 => { return ROP_I32_OR; },
+        0x73 => { return ROP_I32_XOR; },
+        0x74 => { return ROP_I32_SHL; },
+        0x75 => { return ROP_I32_SHR_S; },
+        0x76 => { return ROP_I32_SHR_U; },
+        0x77 => { return ROP_I32_ROTL; },
+        _ => { return ROP_I32_ROTR; },
+    }
+    return ROP_I32_ROTR;
+}
+fn vr_i64_binop(op: i64) -> i64 {
+    match op {
+        0x7C => { return ROP_I64_ADD; },
+        0x7D => { return ROP_I64_SUB; },
+        0x7E => { return ROP_I64_MUL; },
+        0x7F => { return ROP_I64_DIV_S; },
+        0x80 => { return ROP_I64_DIV_U; },
+        0x81 => { return ROP_I64_REM_S; },
+        0x82 => { return ROP_I64_REM_U; },
+        0x83 => { return ROP_I64_AND; },
+        0x84 => { return ROP_I64_OR; },
+        0x85 => { return ROP_I64_XOR; },
+        0x86 => { return ROP_I64_SHL; },
+        0x87 => { return ROP_I64_SHR_S; },
+        0x88 => { return ROP_I64_SHR_U; },
+        0x89 => { return ROP_I64_ROTL; },
+        _ => { return ROP_I64_ROTR; },
+    }
+    return ROP_I64_ROTR;
+}
+fn wr_op_num(es: Es&, op: i64, dead: bool) {
+    let ta, tb, tr = w_plain(op);
+    var eb = WVS {};
+    if tb != 0 { eb = vr_need(es, tb); }
+    let ea = vr_need(es, ta);
+    if dead || es.w_bad { vr_push(es, tr, 0, 0, 0, -1); return; }
+    let dst = es.v_h;
+    if dst >= 256 { es.v_rfall = true; return; }
+    // --- Unary ops ---
+    if tb == 0 {
+        if op == 0xAD || op == 0xBC || op == 0xBD || op == 0xBE || op == 0xBF {
+            // Zero-cost reinterpret / i64.extend_i32_u (i32 already has upper 32 bits zeroed!)
+            vr_push(es, tr, ea.kind, ea.reg, ea.val, ea.pc);
+            return;
+        }
+        if op == 0x45 {
+            if ea.kind == 2 { vr_push(es, T_I32, 2, 0, if ea.val == 0 { 1 } else { 0 }, -1); return; }
+            let ra = vr_to_reg(es, ea);
+            let p = vr_emit(es, vr_ins(ROP_I32_EQZ, dst, ra, 0, 0));
+            vr_push(es, T_I32, 0, dst, 0, p);
+            return;
+        }
+        if op == 0x50 {
+            let ra = vr_to_reg(es, ea);
+            let p = vr_emit(es, vr_ins(ROP_I64_EQZ, dst, ra, 0, 0));
+            vr_push(es, T_I32, 0, dst, 0, p);
+            return;
+        }
+        let ra = vr_to_reg(es, ea);
+        var p: i64 = -1;
+        match op {
+            0x67 => { p = vr_emit(es, vr_ins(ROP_I32_CLZ, dst, ra, 0, 0)); },
+            0x68 => { p = vr_emit(es, vr_ins(ROP_I32_CTZ, dst, ra, 0, 0)); },
+            0x69 => { p = vr_emit(es, vr_ins(ROP_I32_POPCNT, dst, ra, 0, 0)); },
+            0xC0 => { p = vr_emit(es, vr_ins(ROP_I32_EXT8_S, dst, ra, 0, 0)); },
+            0xC1 => { p = vr_emit(es, vr_ins(ROP_I32_EXT16_S, dst, ra, 0, 0)); },
+            0x79, 0x7A, 0x7B, 0xC2, 0xC3, 0xC4 => { p = vr_emit(es, vr_ins(ROP_I64_UN, dst, ra, 0, op)); },
+            0x8B, 0x8C, 0x99, 0x9A => { p = vr_emit(es, vr_ins(ROP_FP_FAST, dst, ra, 0, op)); },
+            0x8D..0x92, 0x9B..0xA0 => { p = vr_emit(es, vr_ins(ROP_FP_LIBM, dst, ra, 0, op)); },
+            0xA7 => { p = vr_emit(es, vr_ins(ROP_I32_WRAP, dst, ra, 0, 0)); },
+            0xAC => { p = vr_emit(es, vr_ins(ROP_I64_EXT_S, dst, ra, 0, 0)); },
+            _ => { p = vr_emit(es, vr_ins(ROP_CONV_FAST, dst, ra, 0, op)); },
+        }
+        vr_push(es, tr, 0, dst, 0, p);
+        return;
+    }
+    // --- Binary i32 comparisons (0x46..0x4F) ---
+    if op >= 0x46 && op <= 0x4F {
+        let k = op - 0x46;
+        if eb.kind == 2 && ea.kind != 2 {
+            let ra = vr_to_reg(es, ea);
+            let p = vr_emit(es, vr_ins(ROP_I32_EQ_I + k, dst, ra, 0, eb.val as! i64));
+            vr_push(es, T_I32, 0, dst, 0, p);
+            return;
+        }
+        if ea.kind == 2 && eb.kind != 2 {
+            let rb = vr_to_reg(es, eb);
+            let sk = vr_cmp_swap(k);
+            let p = vr_emit(es, vr_ins(ROP_I32_EQ_I + sk, dst, rb, 0, ea.val as! i64));
+            vr_push(es, T_I32, 0, dst, 0, p);
+            return;
+        }
+        let ra = vr_to_reg(es, ea);
+        let rb = vr_to_reg(es, eb);
+        let p = vr_emit(es, vr_ins(ROP_I32_EQ + k, dst, ra, rb, 0));
+        vr_push(es, T_I32, 0, dst, 0, p);
+        return;
+    }
+    // --- Binary i32 arithmetic / bitwise / shifts (0x6A..0x78) ---
+    if op >= 0x6A && op <= 0x78 {
+        // Constant fold pure i32 binary ops when both are K32 (except div/rem which may trap)
+        if ea.kind == 2 && eb.kind == 2 && !(op >= 0x6D && op <= 0x70) {
+            let a = ea.val; let b = eb.val;
+            var r: u64 = 0;
+            var folded = true;
+            match op {
+                0x6A => { r = (a + b) & 4294967295; },
+                0x6B => { r = (a - b) & 4294967295; },
+                0x6C => { r = (a * b) & 4294967295; },
+                0x71 => { r = a & b; },
+                0x72 => { r = a | b; },
+                0x73 => { r = a ^ b; },
+                0x74 => { r = (a << (b & 31)) & 4294967295; },
+                0x75 => { r = ((((a as! u32) as! i32) >> ((b & 31) as! i32)) as! u32) as u64; },
+                0x76 => { r = a >> (b & 31); },
+                _ => { folded = false; },
+            }
+            if folded { vr_push(es, T_I32, 2, 0, r, -1); return; }
+        }
+        // Fuse base + (idx << k) and base + (idx >> k)
+        if op == 0x6A {
+            if eb.kind == 0 && eb.pc >= es.v_rbar && eb.pc == es.w_rc.len - 1 && (ea.kind == 0 || ea.kind == 1) {
+                let w = es.w_rc[eb.pc];
+                let pop = (w & 255) as! i64;
+                if pop == ROP_I32_SHL_I || pop == ROP_I32_SHR_U_I {
+                    let sh_src = ((w >> 16) & 255) as! i64;
+                    let sh_k = (w >> 32) as! i64;
+                    let fop = if pop == ROP_I32_SHL_I { ROP_I32_ADD_SHL } else { ROP_I32_ADD_SHR_U };
+                    es.w_rc[eb.pc] = vr_ins(fop, dst, ea.reg, sh_src, sh_k);
+                    vr_push(es, T_I32, 0, dst, 0, eb.pc);
+                    return;
+                }
+            }
+            if ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 && (eb.kind == 0 || eb.kind == 1) {
+                let w = es.w_rc[ea.pc];
+                let pop = (w & 255) as! i64;
+                if pop == ROP_I32_SHL_I || pop == ROP_I32_SHR_U_I {
+                    let sh_src = ((w >> 16) & 255) as! i64;
+                    let sh_k = (w >> 32) as! i64;
+                    let fop = if pop == ROP_I32_SHL_I { ROP_I32_ADD_SHL } else { ROP_I32_ADD_SHR_U };
+                    es.w_rc[ea.pc] = vr_ins(fop, dst, eb.reg, sh_src, sh_k);
+                    vr_push(es, T_I32, 0, dst, 0, ea.pc);
+                    return;
+                }
+            }
+        }
+        // Fuse (a << b) | c into ROP_I32_SHL_OR
+        if op == 0x72 {
+            if ea.kind == 0 && ea.pc >= es.v_rbar && ea.pc == es.w_rc.len - 1 && (eb.kind == 0 || eb.kind == 1) {
+                let w = es.w_rc[ea.pc];
+                if ((w & 255) as! i64) == ROP_I32_SHL {
+                    es.w_rc[ea.pc] = vr_ins(ROP_I32_SHL_OR, dst, ((w >> 16) & 255) as! i64, ((w >> 24) & 255) as! i64, eb.reg);
+                    vr_push(es, T_I32, 0, dst, 0, ea.pc);
+                    return;
+                }
+            }
+            if eb.kind == 0 && eb.pc >= es.v_rbar && eb.pc == es.w_rc.len - 1 && (ea.kind == 0 || ea.kind == 1) {
+                let w = es.w_rc[eb.pc];
+                if ((w & 255) as! i64) == ROP_I32_SHL {
+                    es.w_rc[eb.pc] = vr_ins(ROP_I32_SHL_OR, dst, ((w >> 16) & 255) as! i64, ((w >> 24) & 255) as! i64, ea.reg);
+                    vr_push(es, T_I32, 0, dst, 0, eb.pc);
+                    return;
+                }
+            }
+        }
+        // Fuse bitfield extract: (x >> sh) & mask and (x >> (y & m)) & 1
+        if op == 0x71 && (eb.kind == 2 || ea.kind == 2) {
+            let ereg = if eb.kind == 2 { ea } else { eb };
+            let mask = if eb.kind == 2 { eb.val } else { ea.val };
+            if ereg.kind == 0 && ereg.pc >= es.v_rbar && ereg.pc == es.w_rc.len - 1 {
+                let p = ereg.pc;
+                let w = es.w_rc[p];
+                let pop = (w & 255) as! i64;
+                if pop == ROP_I32_SHR_U_I {
+                    let src = ((w >> 16) & 255) as! i64;
+                    let sh = ((w >> 32) & 31) as! i64;
+                    es.w_rc[p] = vr_ins(ROP_I32_SHR_U_I_AND_I, dst, src, sh, mask as! i64);
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                    return;
+                }
+                if pop == ROP_I32_SHR_U && mask == 1 {
+                    let src = ((w >> 16) & 255) as! i64;
+                    let sh_reg = ((w >> 24) & 255) as! i64;
+                    if p > es.v_rbar && sh_reg >= es.v_c[0].sh && sh_reg != src {
+                        let pw = es.w_rc[p - 1];
+                        let pm = pw >> 32;
+                        if ((pw & 255) as! i64) == ROP_I32_AND_I && (((pw >> 8) & 255) as! i64) == sh_reg && (pm & 31) == pm {
+                            vr_clear_pc(es, p - 1);
+                            es.w_rc[p - 1] = vr_ins(ROP_I32_SHR_U_AND1, dst, src, ((pw >> 16) & 255) as! i64, pm as! i64);
+                            es.w_rc.resize(p);
+                            vr_push(es, T_I32, 0, dst, 0, p - 1);
+                            return;
+                        }
+                    }
+                    es.w_rc[p] = vr_ins(ROP_I32_SHR_U_AND1, dst, src, sh_reg, 31);
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                    return;
+                }
+            }
+        }
+        // Immediate operands, including unsigned division by a constant.
+        if eb.kind == 2 {
+            let imm = eb.val;
+            if op == 0x6E && imm != 0 {
+                if imm == 1 { vr_push(es, T_I32, ea.kind, ea.reg, ea.val, ea.pc); return; }
+                let ra = vr_to_reg(es, ea);
+                if (imm & (imm - 1)) == 0 {
+                    let p = vr_emit(es, vr_ins(ROP_I32_SHR_U_I, dst, ra, 0, ctz(imm) as i64));
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                    return;
+                }
+                let ok_m, mag, sh = vr_magic_u32(imm);
+                if ok_m {
+                    let p = vr_emit(es, vr_ins(ROP_I32_DIV_U_M, dst, ra, sh, mag as! i64));
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                    return;
+                }
+                let p = vr_emit(es, vr_ins(ROP_I32_DIV_U_I, dst, ra, 0, imm as! i64));
+                vr_push(es, T_I32, 0, dst, 0, p);
+                return;
+            }
+            if op == 0x70 && imm != 0 {
+                if imm == 1 { vr_push(es, T_I32, 2, 0, 0, -1); return; }
+                let ra = vr_to_reg(es, ea);
+                if (imm & (imm - 1)) == 0 {
+                    let p = vr_emit(es, vr_ins(ROP_I32_AND_I, dst, ra, 0, (imm - 1) as! i64));
+                    vr_push(es, T_I32, 0, dst, 0, p);
+                    return;
+                }
+                if imm <= 255 {
+                    let ok_m, mag, _sh = vr_magic_u32(imm);
+                    if ok_m {
+                        let p = vr_emit(es, vr_ins(ROP_I32_REM_U_M, dst, ra, imm as! i64, mag as! i64));
+                        vr_push(es, T_I32, 0, dst, 0, p);
+                        return;
+                    }
+                }
+                let p = vr_emit(es, vr_ins(ROP_I32_REM_U_I, dst, ra, 0, imm as! i64));
+                vr_push(es, T_I32, 0, dst, 0, p);
+                return;
+            }
+            var iop: i64 = -1;
+            match op {
+                0x6A => { iop = ROP_I32_ADD_I; },
+                0x6B => { iop = ROP_I32_SUB_I; },
+                0x6C => { iop = ROP_I32_MUL_I; },
+                0x71 => { iop = ROP_I32_AND_I; },
+                0x72 => { iop = ROP_I32_OR_I; },
+                0x73 => { iop = ROP_I32_XOR_I; },
+                0x74 => { iop = ROP_I32_SHL_I; },
+                0x75 => { iop = ROP_I32_SHR_S_I; },
+                0x76 => { iop = ROP_I32_SHR_U_I; },
+                _ => {},
+            }
+            if iop >= 0 {
+                let ra = vr_to_reg(es, ea);
+                let p = vr_emit(es, vr_ins(iop, dst, ra, 0, imm as! i64));
+                vr_push(es, T_I32, 0, dst, 0, p);
+                return;
+            }
+        }
+        // Immediate LHS forms (commutative ops + rsub)
+        if ea.kind == 2 {
+            let imm = ea.val;
+            var iop: i64 = -1;
+            match op {
+                0x6A => { iop = ROP_I32_ADD_I; },
+                0x6B => { iop = ROP_I32_RSUB_I; },
+                0x6C => { iop = ROP_I32_MUL_I; },
+                0x71 => { iop = ROP_I32_AND_I; },
+                0x72 => { iop = ROP_I32_OR_I; },
+                0x73 => { iop = ROP_I32_XOR_I; },
+                _ => {},
+            }
+            if iop >= 0 {
+                let rb = vr_to_reg(es, eb);
+                let p = vr_emit(es, vr_ins(iop, dst, rb, 0, imm as! i64));
+                vr_push(es, T_I32, 0, dst, 0, p);
+                return;
+            }
+        }
+        let ra = vr_to_reg(es, ea);
+        let rb = vr_to_reg(es, eb);
+        let p = vr_emit(es, vr_ins(vr_i32_binop(op), dst, ra, rb, 0));
+        vr_push(es, T_I32, 0, dst, 0, p);
+        return;
+    }
+    // --- Binary i64 ops ---
+    if op >= 0x51 && op <= 0x5A {
+        let ra = vr_to_reg(es, ea);
+        let rb = vr_to_reg(es, eb);
+        let p = vr_emit(es, vr_ins(ROP_I64_CMP, dst, ra, rb, op - 0x51));
+        vr_push(es, T_I32, 0, dst, 0, p);
+        return;
+    }
+    if op >= 0x7C && op <= 0x8A {
+        if eb.kind == 3 {
+            let sv = eb.val as! i64;
+            if op == 0x7C && ((sv as! i32) as i64) == sv {
+                let ra = vr_to_reg(es, ea);
+                let p = vr_emit(es, vr_ins(ROP_I64_ADD_I, dst, ra, 0, sv));
+                vr_push(es, T_I64, 0, dst, 0, p);
+                return;
+            }
+            if op == 0x86 || op == 0x87 || op == 0x88 {
+                let ra = vr_to_reg(es, ea);
+                let p = vr_emit(es, vr_ins(ROP_I64_SHL_I + (op - 0x86), dst, ra, 0, (eb.val & 63) as! i64));
+                vr_push(es, T_I64, 0, dst, 0, p);
+                return;
+            }
+        }
+        let ra = vr_to_reg(es, ea);
+        let rb = vr_to_reg(es, eb);
+        let p = vr_emit(es, vr_ins(vr_i64_binop(op), dst, ra, rb, 0));
+        vr_push(es, T_I64, 0, dst, 0, p);
+        return;
+    }
+    // --- Binary f32 / f64 ops ---
+    let ra = vr_to_reg(es, ea);
+    let rb = vr_to_reg(es, eb);
+    var p: i64 = -1;
+    if op >= 0x5B && op <= 0x60 { p = vr_emit(es, vr_ins(ROP_F32_CMP, dst, ra, rb, op - 0x5B)); }
+    else if op >= 0x61 && op <= 0x66 { p = vr_emit(es, vr_ins(ROP_F64_EQ + (op - 0x61), dst, ra, rb, 0)); }
+    else if op >= 0x92 && op <= 0x95 { p = vr_emit(es, vr_ins(ROP_F32_ADD + (op - 0x92), dst, ra, rb, 0)); }
+    else if op >= 0x96 && op <= 0x98 { p = vr_emit(es, vr_ins(ROP_FP_FAST, dst, ra, rb, op)); }
+    else if op >= 0xA0 && op <= 0xA3 { p = vr_emit(es, vr_ins(ROP_F64_ADD + (op - 0xA0), dst, ra, rb, 0)); }
+    else { p = vr_emit(es, vr_ins(ROP_FP_FAST, dst, ra, rb, op)); }
+    vr_push(es, tr, 0, dst, 0, p);
+}
+fn wr_op_control(es: Es&, op: i64, dead: bool) {
+    match op {
+        0x00 => { if !dead { vr_emit(es, vr_ins(ROP_UNREACH, 0, 0, 0, 0)); } vr_dead(es); },
+        0x01 => {},
+        0x02, 0x03, 0x04 => {
+            let ps, pn, rs, rn = w_blocktype(es);
+            if es.w_bad { return; }
+            if !vr_check_types(es, ps, pn) || !vr_check_types(es, rs, rn) { return; }
+            var cond = WVS {};
+            if op == 4 { cond = vr_need(es, T_I32); }
+            if es.w_bad { return; }
+            // Check block params types without popping yet so we can spill/materialize in place
+            let ccur = v_ctl(es);
+            let avail = es.v_t.len - ccur.h;
+            if avail < pn { w_fail(es, "type mismatch: not enough arguments on the stack"); return; }
+            for i in pn {
+                if !w_under(es, es.v_t[es.v_t.len - pn + i], es.w_pool[ps + i]) { w_fail(es, "type mismatch"); return; }
+            }
+            let bh = es.v_t.len - pn;
+            let bsh = es.v_h - pn;
+            var alt: i64 = -1;
+            vr_spill_below(es, bh);
+            if pn > 0 { vr_materialize_top(es, pn, bsh); }
+            if op == 4 { alt = vr_emit_cond_br(es, cond, true, -1); }
+            es.v_t.resize(bh);
+            es.v_vs.resize(bh);
+            es.v_h = bsh;
+            if op == 3 { es.v_rbar = es.w_rc.len; }
+            vr_open(es, op, ps, pn, rs, rn, alt);
+        },
+        0x05 => {
+            if v_ctl(es).op != 4 { w_fail(es, "else must match an if"); return; }
+            let c0 = v_ctl(es);
+            if !c0.dead && c0.rn > 0 && es.v_t.len == c0.h + c0.rn {
+                vr_materialize_top(es, c0.rn, c0.sh);
+            }
+            let c = vr_close(es);
+            if es.w_bad { return; }
+            var patch = c.patch;
+            if !c.dead {
+                let jp = vr_emit(es, vr_ins(ROP_JMP, 0, 0, 0, patch));
+                patch = jp;
+            }
+            if c.alt >= 0 {
+                es.w_rc[c.alt] = (es.w_rc[c.alt] & 4294967295) | ((es.w_rc.len as! u64) << 32);
+                es.v_rbar = es.w_rc.len;
+            }
+            vr_open(es, 5, c.ps, c.pn, c.rs, c.rn, -1);
+            es.v_c[es.v_c.len - 1].patch = patch;
+        },
+        0x0B => {
+            let c0 = v_ctl(es);
+            let is_fn_end = es.v_c.len == 1;
+            if !c0.dead {
+                if is_fn_end {
+                    if c0.rn == 0 {
+                        vr_emit(es, vr_ins(ROP_RET0, 0, 0, 0, 0));
+                    } else if c0.rn == 1 && es.v_vs.len == c0.h + 1 {
+                        let rv = vr_to_reg(es, es.v_vs[c0.h]);
+                        vr_emit(es, vr_ins(ROP_RET1, rv, 0, 0, 0));
+                    } else if c0.rn > 1 && es.v_vs.len == c0.h + c0.rn {
+                        vr_materialize_top(es, c0.rn, c0.sh);
+                        vr_emit(es, vr_ins(ROP_RETN, c0.sh, 0, 0, c0.rn));
+                    }
+                } else if c0.rn > 0 && es.v_vs.len == c0.h + c0.rn {
+                    vr_materialize_top(es, c0.rn, c0.sh);
+                }
+            }
+            let c = vr_close(es);
+            if es.w_bad { return; }
+            if c.op == 4 {
+                if c.pn != c.rn { w_fail(es, "type mismatch"); return; }
+                for i in c.pn { if !w_under(es, es.w_pool[c.ps + i], es.w_pool[c.rs + i]) { w_fail(es, "type mismatch"); return; } }
+                if c.alt >= 0 {
+                    es.w_rc[c.alt] = (es.w_rc[c.alt] & 4294967295) | ((es.w_rc.len as! u64) << 32);
+                    es.v_rbar = es.w_rc.len;
+                }
+            }
+            if c.op != 3 { vr_patch(es, c.patch); }
+            if es.v_c.len == 0 {
+                // The function block itself can be a branch target.
+                if c.patch >= 0 {
+                    if c.rn == 0 { vr_emit(es, vr_ins(ROP_RET0, 0, 0, 0, 0)); }
+                    else if c.rn == 1 { vr_emit(es, vr_ins(ROP_RET1, c.sh, 0, 0, 0)); }
+                    else { vr_emit(es, vr_ins(ROP_RETN, c.sh, 0, 0, c.rn)); }
+                }
+                return;
+            }
+            for i in c.rn { vr_push(es, es.w_pool[c.rs + i], 0, es.v_h, 0, -1); }
+        },
+        0x0C => {
+            let d = w_u32(es);
+            let s, n = v_label(es, d);
+            if es.w_bad { return; }
+            let target = es.v_c[es.v_c.len - 1 - d];
+            if !dead && n > 0 && es.v_vs.len >= v_ctl(es).h + n {
+                vr_copy_top(es, n, target.sh);
+            }
+            vr_validate_pop_all(es, s, n);
+            if es.w_bad { return; }
+            if !dead {
+                let bp = vr_emit(es, vr_ins(ROP_JMP, 0, 0, 0, -1));
+                vr_chain_target(es, d, bp);
+            }
+            vr_dead(es);
+        },
+        0x0D => {
+            let d = w_u32(es);
+            let cond = vr_need(es, T_I32);
+            let s, n = v_label(es, d);
+            if es.w_bad { return; }
+            let target = es.v_c[es.v_c.len - 1 - d];
+            // Validate carried types without losing them
+            v_top_is(es, s, n);
+            if es.w_bad { return; }
+            if !dead {
+                if n == 0 || vr_top_already_at(es, n, target.sh) {
+                    let bp = vr_emit_cond_br(es, cond, false, -1);
+                    vr_chain_target(es, d, bp);
+                } else {
+                    let skip = vr_emit_cond_br(es, cond, true, -1);
+                    vr_copy_top(es, n, target.sh);
+                    let bp = vr_emit(es, vr_ins(ROP_JMP, 0, 0, 0, -1));
+                    vr_chain_target(es, d, bp);
+                    es.w_rc[skip] = (es.w_rc[skip] & 4294967295) | ((es.w_rc.len as! u64) << 32);
+                    es.v_rbar = es.w_rc.len;
+                }
+            }
+        },
+        0x0E => {
+            let many = w_count(es);
+            let idx = vr_need(es, T_I32);
+            if es.w_bad { return; }
+            es.v_rbt.clear();
+            var arity: i64 = -1;
+            for i in many + 1 {
+                if es.w_bad { return; }
+                let d = w_u32(es);
+                let s, n = v_label(es, d);
+                if es.w_bad { return; }
+                if arity >= 0 && n != arity { w_fail(es, "type mismatch"); return; }
+                arity = n;
+                v_top_is(es, s, n);
+                es.v_rbt.push(d);
+            }
+            if es.w_bad { return; }
+            if arity > 0 { es.v_rfall = true; return; }
+            if !dead {
+                let ri = vr_to_reg(es, idx);
+                vr_emit(es, vr_ins(ROP_BR_TABLE, ri, 0, 0, many));
+                for i in many + 1 {
+                    let ep = vr_emit(es, 0);
+                    vr_chain_target(es, es.v_rbt[i], ep);
+                }
+            }
+            vr_dead(es);
+        },
+        0x0F => {
+            let n = es.v_rn;
+            if !dead && es.v_vs.len >= v_ctl(es).h + n {
+                if n == 0 {
+                    vr_emit(es, vr_ins(ROP_RET0, 0, 0, 0, 0));
+                } else if n == 1 {
+                    let rv = vr_to_reg(es, es.v_vs[es.v_vs.len - 1]);
+                    vr_emit(es, vr_ins(ROP_RET1, rv, 0, 0, 0));
+                } else {
+                    let sb = es.v_vs[es.v_vs.len - n].slot;
+                    vr_materialize_top(es, n, sb);
+                    vr_emit(es, vr_ins(ROP_RETN, sb, 0, 0, n));
+                }
+            }
+            vr_validate_pop_all(es, es.v_rs, n);
+            vr_dead(es);
+        },
+        0x10, 0x12 => {
+            let x = w_func_idx(es);
+            if es.w_bad { return; }
+            let ty = es.w_ftypes[w_mod(es).funcs + x];
+            let t = es.w_types[ty];
+            if !vr_check_types(es, t.start, t.np) || !vr_check_types(es, t.start + t.np, t.nr) { return; }
+            if !dead && es.v_vs.len >= es.v_c[es.v_c.len - 1].h + t.np {
+                let arg_base = if t.np > 0 { es.v_vs[es.v_vs.len - t.np].slot } else { es.v_h };
+                if arg_base + max(t.np, t.nr) > 256 { es.v_rfall = true; return; }
+                vr_materialize_top(es, t.np, arg_base);
+                let rop = if op == 0x12 { ROP_TAIL_CALL } else { ROP_CALL };
+                vr_emit(es, vr_ins(rop, arg_base, 0, 0, x));
+            }
+            vr_validate_pop_all(es, t.start, t.np);
+            if es.w_bad { return; }
+            if op == 0x12 {
+                if t.nr != es.v_rn { w_fail(es, "type mismatch"); return; }
+                for i in t.nr { if !w_under(es, es.w_pool[t.start + t.np + i], es.w_pool[es.v_rs + i]) { w_fail(es, "type mismatch"); return; } }
+                vr_dead(es);
+            } else {
+                for i in t.nr { vr_push(es, es.w_pool[t.start + t.np + i], 0, es.v_h, 0, -1); }
+            }
+        },
+        0x11 => {
+            let ty = w_kindidx(es, 0);
+            let x = w_tab_idx(es);
+            if es.w_bad { return; }
+            if !w_under(es, es.w_mtabs[w_mod(es).tabs + x].t, T_FUNCREF) { w_fail(es, "type mismatch"); return; }
+            if x >= 256 || es.w_mtabs[w_mod(es).tabs + x].big { es.v_rfall = true; return; }
+            let t = es.w_types[ty];
+            if !vr_check_types(es, t.start, t.np) || !vr_check_types(es, t.start + t.np, t.nr) { return; }
+            let idx = vr_need(es, T_I32);
+            if es.w_bad { return; }
+            if !dead && es.v_vs.len >= v_ctl(es).h + t.np {
+                let arg_base = if t.np > 0 { es.v_vs[es.v_vs.len - t.np].slot } else { es.v_h };
+                if arg_base + max(t.np, t.nr) > 256 { es.v_rfall = true; return; }
+                vr_materialize_top(es, t.np, arg_base);
+                let ri = vr_to_reg(es, idx);
+                vr_emit(es, vr_ins(ROP_CALL_IND, arg_base, ri, x, ty));
+            }
+            vr_validate_pop_all(es, t.start, t.np);
+            if es.w_bad { return; }
+            for i in t.nr { vr_push(es, es.w_pool[t.start + t.np + i], 0, es.v_h, 0, -1); }
+        },
+        _ => { es.v_rfall = true; },
+    }
 }

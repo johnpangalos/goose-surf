@@ -1243,6 +1243,7 @@ root struct Es {
     w_group_keys: i64[>..] = [], // canonical types inserted by this parse
     w_checked: u8[>..] = [], // last validated input, bounded independently of compiled modules
     w_valid: bool = false,
+    w_checking: bool = false, // validate without emitting code
     w_pos: i64 = 0,
     w_end: i64 = 0,
     w_bad: bool = false,
@@ -1267,6 +1268,7 @@ root struct Es {
     w_customs: WName[>..] = [],
     w_codes: WCode[>..] = [],
     w_code: i64[>..] = [],
+    w_rc: u64[>..] = [],
     w_tries: WTry[>..] = [],
     w_cmax: i64 = 64,
     // the function being read
@@ -1276,6 +1278,10 @@ root struct Es {
     v_ls: i64[>..] = [],
     v_li: i64[>..] = [],
     v_lt: i64[>..] = [],
+    v_vs: WVS[>..] = [],
+    v_rbt: i64[>..] = [],
+    v_rbar: i64 = 0,
+    v_rfall: bool = false,
     v_h: i64 = 0,
     v_max: i64 = 0,
     v_const: bool = false,
@@ -1285,6 +1291,7 @@ root struct Es {
     // what there is while they run
     w_insts: WInst[>..] = [],
     w_links: i64[>..] = [],
+    w_fcalls: WFastCall[>..] = [],
     w_fns: WFn[>..] = [],
     w_fn_of: dictionary<i64, i64> = dictionary<i64, i64> {},
     w_tabs: WTab[>..] = [],
@@ -1316,13 +1323,18 @@ struct WGlob { t: i64 = 0, mutable: bool = false, init: i64 = -1 }
 struct WElem { t: i64 = 0, mode: i64 = 0, tab: i64 = 0, at: i64 = -1, start: i64 = 0, n: i64 = 0 }
 struct WData { mode: i64 = 0, mem: i64 = 0, at: i64 = -1, start: i64 = 0, n: i64 = 0 }
 struct WName { m: i64 = -1, n: i64 = -1, kind: i64 = 0, idx: i64 = 0 }
-struct WCode { pc: i64 = 0, ty: i64 = 0, ps: i64 = 0, rs: i64 = 0, ls: i64 = 0, max: i64 = 0, t0: i64 = 0, t1: i64 = 0 }
+struct WCode { pc: i64 = 0, ty: i64 = 0, ps: i64 = 0, rs: i64 = 0, ls: i64 = 0, max: i64 = 0, t0: i64 = 0, t1: i64 = 0, reg: bool = false }
+// A value on the compiler's operand stack. Kind 0 has a computed
+// register, 1 refers to a local until its next write, 2 holds a constant.
+// slot is its canonical stack location at control-flow boundaries.
+struct WVS { kind: i32 = 0, reg: i32 = 0, slot: i32 = 0, pc: i32 = -1, val: u64 = 0 }
+struct WFastCall { pc: i64 = -1, code: i32 = -1, ps: i16 = 0, ls: i16 = 0 }
 struct WTry { from: i64 = 0, to: i64 = 0, at: i64 = 0, n: i64 = 0 }
 struct WMod {
     types: i64 = 0, ntypes: i64 = 0, imps: i64 = 0, nimps: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, ifuncs: i64 = 0,
     tabs: i64 = 0, ntabs: i64 = 0, itabs: i64 = 0, mems: i64 = 0, nmems: i64 = 0, imems: i64 = 0, globs: i64 = 0, nglobs: i64 = 0, iglobs: i64 = 0,
     tags: i64 = 0, ntags: i64 = 0, itags: i64 = 0, exps: i64 = 0, nexps: i64 = 0, start: i64 = -1, elems: i64 = 0, nelems: i64 = 0,
-    datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
+    datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, fcalls: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
 }
 struct WInst { owner: i64 = -1, mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
 struct WFn { escaped: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
