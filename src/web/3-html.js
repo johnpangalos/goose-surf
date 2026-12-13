@@ -414,18 +414,24 @@ class NodeFilter { constructor() { illegal(); } }
 tag(NodeFilter, 'NodeFilter');
 for (const [k, v] of Object.entries({ FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2, SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_ENTITY_REFERENCE: 16, SHOW_ENTITY: 32, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256, SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024, SHOW_NOTATION: 2048 })) Object.defineProperty(NodeFilter, k, { value: v, enumerable: true });
 const W = $.symbol('walk');
+// Enter the callback object's realm before resolving or invoking its
+// operation. A missing method or a revoked proxy throws in that realm.
+const acceptFilter = K.acceptFilter = (f, n) => {
+  if (typeof f === 'function') return toULong(f(n)) & 0xffff;
+  const a = f.acceptNode;
+  if (typeof a !== 'function') throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided callback is not callable.");
+  return toULong(Reflect.apply(a, f, [n])) & 0xffff;
+};
 const testNode = (w, n) => {
   if (w.active) fail('InvalidStateError', 'The filter is already running.');
   if (!((w.show >>> ($.kind(n) - 1)) & 1)) return 3;
   const f = w.filter;
   if (!f) return 1;
+  const accept = K.realms ? $.nodeFilterCallback(f) : acceptFilter;
+  if (!accept) throw new TypeError("Cannot invoke a filter from a detached frame.");
   w.active = true;
-  try {
-    if (typeof f === 'function') return toULong(f(n)) & 0xffff;
-    const a = f.acceptNode;
-    if (typeof a !== 'function') throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided callback is not callable.");
-    return toULong(a.call(f, n)) & 0xffff;
-  } finally { w.active = false; }
+  try { return accept(f, n); }
+  finally { w.active = false; }
 };
 const filterArg = f => { if (f !== null && f !== undefined && typeof f !== 'function' && typeof f !== 'object') throw new TypeError("parameter 3 is not of type 'NodeFilter'."); return f === undefined ? null : f; };
 const makeWalker = (root, show, filter) => { const w = Object.create(TreeWalker.prototype); hide(w, W, { root, show: show >>> 0, filter: filterArg(filter), at: root, active: false }); return w; };

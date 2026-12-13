@@ -522,7 +522,7 @@ recursive fn materialize(es: Es&, o: i64) {
     }
     // Legacy properties of ordinary non-strict functions shadow the
     // restricted prototype accessors. Keep caller frames private.
-    if (tm.flags & (TF_STRICT | TF_ARROW | TF_METHOD | TF_ASYNC | TF_GEN | TF_CTOR)) == 0 {
+    if (tm.flags & (TF_STRICT | TF_ARROW | TF_METHOD | TF_ASYNC | TF_GEN | TF_CTOR)) == 0 && !is_prelude(es, t) {
         add_prop(es, o, A_ARGUMENTS, v_null(), 0);
         add_prop(es, o, atom(es, "caller"), v_null(), 0);
     }

@@ -5155,6 +5155,43 @@ T.frameListenerLifetime = async ({page}) => {
     return [offline, ping(after), ping(loose), seen];
   }), [[true,false,false,true],true,true,[0,3,5,2]]);
 };
+T.frameCallbacks = async ({page}) => {
+  await page.setContent('<!doctype html><iframe></iframe><main><p>one</p></main>');
+  const result = await page.evaluate(async () => {
+    const frame = document.querySelector('iframe');
+    const w = frame.contentWindow;
+    const root = document.querySelector('main');
+    const walk = filter => document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, filter);
+    const wrongType = filter => {
+      try { walk(filter).firstChild(); }
+      catch (e) { return e instanceof w.TypeError && !(e instanceof TypeError); }
+    };
+    const proxy = w.Proxy.revocable(() => {}, {});
+    proxy.revoke();
+    const filter = new w.Object();
+    Object.setPrototypeOf(filter, null);
+    const missing = wrongType(filter), revoked = wrongType(proxy.proxy);
+    const reader = new w.TextEncoderStream();
+    const stream = reader.readable.getReader();
+    const write = reader.writable.getWriter().write('A');
+    const record = await ReadableStreamDefaultReader.prototype.read.call(stream);
+    await write;
+    let runs = 0;
+    filter.acceptNode = () => { runs++; return NodeFilter.FILTER_ACCEPT; };
+    const walker = walk(filter);
+    const first = walker.firstChild().textContent;
+    walker.currentNode = root;
+    frame.remove();
+    let detached = false;
+    try { walker.firstChild(); } catch { detached = true; }
+    return {missing, revoked, first, runs, detached, record:record.constructor === w.Object,
+      bytes:record.value.constructor === w.Uint8Array, value:record.value[0],
+      props:Reflect.ownKeys(Image).slice(0,3)};
+  });
+  assert.deepEqual(result, {missing:true, revoked:true, first:'one', runs:1, detached:true,
+    record:true, bytes:true, value:65, props:['length','name','prototype']});
+};
+
 T.frameIntrinsics = async ({page,context}) => {
   await page.goto(base + '/');
   const results = await page.evaluate(() => {

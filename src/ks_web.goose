@@ -422,6 +422,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "inspectedNode", 1590);
     web_fn(es, o, "isConstructor", 1591);
     web_fn(es, o, "callbackReporter", 1592);
+    web_fn(es, o, "nodeFilterCallback", 1612);
     web_fn(es, o, "listSnapshot", 1593);
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
@@ -519,7 +520,7 @@ fn wipe_object(es: Es&, o: i64) {
     es.objs[o].last = -1;
     es.objs[o].count = 0;
     es.objs[o].seed_idx = -1;
-    es.objs[o].seed_realm = -1;
+    es.objs[o].owner_realm = -1;
     es.objs[o].proto = P_OBJECT as i32;
     es.objs[o].extensible = true;
 }
@@ -1070,7 +1071,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1240,6 +1241,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1591 { return v_bool(is_ctor(es, a0)), true; }
+    if id == 1612 && a0.k == VK_OBJ {
+        let o = es.objs[a0.r];
+        var r: i64 = max(0, o.owner_realm);
+        if o.cls == OC_FUNC { r = fn_world(o.pv) >> 1; }
+        else if child_builtin(o) { r = pv_r(o.pv) >> 1; }
+        if es.realms[r].gone { return v_undef(), true; }
+        return hook_at(es, r, "acceptFilter"), true;
+    }
     if id == 1592 {
         // A callback defined in another document reports exceptions there.
         // Follow bound functions and proxies without invoking JS getters.

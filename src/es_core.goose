@@ -127,7 +127,7 @@ struct Obj {
     el_len: u32 = 0,
     el_cap: u32 = 0,
     seed_idx: i32 = -1,
-    seed_realm: i32 = -1,
+    owner_realm: i32 = -1,     // seed owner or creation realm of an IDL callback object
     a: i64 = -1,
     b: i64 = -1,
     c: i64 = -1,
@@ -2267,14 +2267,21 @@ fn to_integer_f(n: f64) -> f64 {
 // Objects and properties
 
 fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
+    // IDL callback interfaces use the creating realm even when their
+    // prototype changes or a proxy has been revoked. Keep the seed's
+    // realm slot after materialization, without growing ordinary objects.
+    var owner: i32 = -1;
+    if es.realms.len > 1 && (cls == OC_PLAIN || cls == OC_PROXY || cls == OC_ARRAY || cls == OC_BOUND) {
+        owner = builtin_world(es) as i32;
+    }
     if es.gc_free >= 0 {
         let id = es.gc_free;
         es.gc_free = es.objs[id].a;
-        es.objs[id] = Obj { proto: proto as i32, cls: cls as! i8 };
+        es.objs[id] = Obj { proto: proto as i32, cls: cls as! i8, owner_realm: owner };
         return id;
     }
     let id = es.objs.len;
-    es.objs.push(Obj { proto: proto as i32, cls: cls as! i8 });
+    es.objs.push(Obj { proto: proto as i32, cls: cls as! i8, owner_realm: owner });
     return id;
 }
 fn plain_obj(es: Es&) -> i64 { return obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN); }
@@ -2641,13 +2648,8 @@ recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
     o.el_start = 0;
     o.el_len = 0;
     o.el_cap = 0;
-    if so.count > 0 {
-        o.seed_idx = j as i32;
-        o.seed_realm = r as i32;
-    } else {
-        o.seed_idx = -1;
-        o.seed_realm = -1;
-    }
+    o.seed_idx = if so.count > 0 { j as i32 } else { -1 };
+    o.owner_realm = r as i32;
     if o.cls == OC_FUNC {
         o.b = if so.b >= 0 { -2 - so.b } else { -1 };
         o.c = -1;
@@ -2752,7 +2754,7 @@ fn seed_materialize_one_prop(es: Es&, obj: i64, key: i64) -> i64 {
     let sidx: i64 = es.objs[obj].seed_idx;
     let sp_idx = seed_find_prop(es, sidx, key);
     if sp_idx < 0 { return -1; }
-    let r: i64 = es.objs[obj].seed_realm;
+    let r: i64 = es.objs[obj].owner_realm;
     let sp = es.seed_props[sp_idx];
     if (sp.flags & PF_ACCESSOR) != 0 {
         let gref = ((sp.v as! u32) as! i32) as i64;
@@ -2772,9 +2774,8 @@ fn seed_materialize_one_prop(es: Es&, obj: i64, key: i64) -> i64 {
 fn seed_materialize_all_props(es: Es&, obj: i64) {
     let sidx: i64 = es.objs[obj].seed_idx;
     if sidx < 0 { return; }
-    let r: i64 = es.objs[obj].seed_realm;
+    let r: i64 = es.objs[obj].owner_realm;
     es.objs[obj].seed_idx = -1;
-    es.objs[obj].seed_realm = -1;
     proto_touch(es, obj);
 
     let so = es.seed_objs[sidx];

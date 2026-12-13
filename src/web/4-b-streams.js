@@ -56,9 +56,11 @@ const cancelReadable = (r, why) => {
   if (s.reader && isByob(s.reader)) { const rd = s.reader[ST], l = rd.requests; rd.requests = []; for (const q of l) q.close(undefined); }
   return then(s.ctl[ST].cancelSteps(why), () => undefined);
 };
+// A borrowed read() still resolves with a record from the reader's realm.
+const readResult = (value, done) => ({ value, done });
 const attachReader = (reader, r, kind) => {
   const s = r[ST];
-  const rd = { kind, stream: r, requests: [], closed: null };
+  const rd = { kind, stream: r, requests: [], closed: null, result: readResult };
   hide(reader, ST, rd);
   s.reader = reader;
   rd.closed = s.state === 'readable' ? pledge() : s.state === 'closed' ? settled() : refused(s.error);
@@ -81,7 +83,12 @@ const readDefault = (reader, q) => {
   s.disturbed = true;
   if (s.state === 'closed') q.close(); else if (s.state === 'errored') q.error(s.error); else s.ctl[ST].pullSteps(q);
 };
-const readP = reader => { const d = pledge(); readDefault(reader, { chunk: value => d.resolve({ value, done: false }), close: () => d.resolve({ value: undefined, done: true }), error: e => d.reject(e) }); return d.promise; };
+const readP = reader => {
+  const d = pledge(), result = reader[ST].result;
+  readDefault(reader, { chunk: value => d.resolve(result(value, false)),
+    close: () => d.resolve(result(undefined, true)), error: e => d.reject(e) });
+  return d.promise;
+};
 const fulfillRead = (r, chunk, done) => { const q = r[ST].reader[ST].requests.shift(); if (done) q.close(chunk); else q.chunk(chunk); };
 const readCount = r => { const rd = r[ST].reader; return rd ? rd[ST].requests.length : 0; };
 
@@ -368,7 +375,9 @@ class ReadableStreamBYOBReader {
     if (view instanceof DataView ? min > view.byteLength : min > view.length) return rejectedWith(new RangeError("options.min must be less than or equal to view's length"));
     if (!s.stream) return no('This readable stream reader has been released and cannot be used to read from its previous owner stream');
     const d = pledge();
-    readInto(this, view, min, { chunk: value => d.resolve({ value, done: false }), close: value => d.resolve({ value, done: true }), error: e => d.reject(e) });
+    const result = this[ST].result;
+    readInto(this, view, min, { chunk: value => d.resolve(result(value, false)),
+      close: value => d.resolve(result(value, true)), error: e => d.reject(e) });
     return d.promise;
   }
 }

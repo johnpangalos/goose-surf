@@ -795,7 +795,7 @@ fn gc_drain(es: Es&) {
         let id = es.gc_work[es.gc_work.len - 1];
         es.gc_work.pop();
         let o = es.objs[id];
-        if o.seed_idx >= 0 { gc_mark(es, es.realms[o.seed_realm].global); }
+        if o.owner_realm > 0 { gc_mark(es, es.realms[o.owner_realm].global); }
         if o.cls == OC_FUNC {
             if es.w_fns.len > 0 {
                 let fnid = es.w_fn_of.get(id);
