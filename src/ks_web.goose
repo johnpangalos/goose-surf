@@ -1436,7 +1436,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, es.focus), true;
     }
     if id == 1436 { let h = node_of(es, a0); if h != es.hover { es.hover = h; dom_touch(es); } return v_undef(), true; }
-    if id == 1437 { let d = if es.realms.len > 1 { es.realms[realm_now(es)].doc } else { es.doc }; return v_node(es, if d < 0 { es.doc } else { d }), true; }
+    if id == 1437 {
+        let r = realm_now(es);
+        if a0.k == VK_BOOL && a0.r != 0 {
+            // The first same-origin navigation may reuse its initial
+            // Window. Give it a new Document, leaving the old tree intact
+            // for script that still holds a reference.
+            show_realm(es, r);
+            let d = node_new(es, NK_DOCUMENT, atom(es, "#document"));
+            es.doc_realm.remove(es.doc);
+            es.doc_realm.insert(d, r);
+            es.realms[r].doc = d;
+            es.doc = d;
+            es.focus = -1; es.hover = -1;
+            es.doc_sx = 0.0; es.doc_sy = 0.0;
+            dom_touch(es);
+        }
+        let d = if es.realms.len > 1 { es.realms[r].doc } else { es.doc };
+        return v_node(es, if d < 0 { es.doc } else { d }), true;
+    }
     if id == 1438 { return v_bool(node_of(es, a0) >= 0), true; }
     if id == 1440 { host_post(es, web_str(es, a0), web_str(es, a1)); return v_undef(), true; }
     if id == 1441 {

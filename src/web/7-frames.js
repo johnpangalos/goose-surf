@@ -97,6 +97,8 @@ const ownSandbox = n => { const t = $.name(n) === 'iframe' ? $.attr(n, 'sandbox'
 const sandboxed = n => { const own = ownSandbox(n); return own && K.sandbox ? own.filter(w => K.sandbox.includes(w)) : own || K.sandbox; };
 K.sandboxChanged = n => { const key = K.frameKey(n); if (key) $.post('frameSandbox', JSON.stringify({ key, sandbox: ownSandbox(n) })); };
 const loadFrame = (n, url, html, o, quiet) => {
+  // A targeted link or form submission supersedes any deferred src.
+  if (lazyFrames.delete(n)) lazyWatch.unobserve(n);
   let key = K.frameKey(n), first = !key;
   if (first) {
     key = hide(n, FRAME, ++frameSeq);
@@ -134,17 +136,27 @@ K.frameChanged = (n, now) => {
   let url = 'about:blank';
   try { if (src) url = new URL(src, K.baseURL()).href; } catch {}
   const code = html === null && url.startsWith('javascript:') ? url : null;
-  if (code) { if (!K.frameKey(n)) loadFrame(n, 'about:blank', null); const f = frameOf(n); if (f && f.place && !f.remote) { fillFrame(f); f.inner.runURL(code); } return; }
+  if (code) {
+    const initial = !K.frameKey(n);
+    if (initial) loadFrame(n, 'about:blank', null, null, true);
+    const f = frameOf(n);
+    if (f && f.place && !f.remote) {
+      fillFrame(f);
+      if (initial) { f.loading = true; K.pending++; }
+      f.inner.runURL(code, initial);
+    }
+    return;
+  }
   if (!now && (html !== null || url !== 'about:blank') && lc($.attr(n, 'loading') || '') === 'lazy' && K.may('scripts')) {
     if (!K.frameKey(n)) loadFrame(n, 'about:blank', null, null, true);
     frameLater(n);
     return;
   }
-  if (lazyFrames.delete(n)) lazyWatch.unobserve(n);
   loadFrame(n, html !== null ? 'about:srcdoc' : url, html, null, now);
 };
 K.framesGone = () => {
   for (const [key, f] of frames) if (!$.connected(f.el)) {
+    if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
     frames.delete(key);
     if (f.inner) f.inner.leave();
     if (f.place) $.realmGone(f.place, true);
@@ -161,14 +173,25 @@ K.stopFrameLoads = () => {
   }
   return stopped;
 };
-K.frameLoaded = (key, stopped) => {
-  const f = frames.get(key);
-  if (!f) return;
-  if (f.quiet) { f.quiet = false; return; }
+const finishFrame = (f, stopped) => {
   const was = f.loading;
   f.loading = false;
   if (!stopped) fireSimple(f.el, 'load');
   if (was) K.settle();
+};
+K.frameLoaded = (key, stopped) => {
+  const f = frames.get(key);
+  if (!f) return;
+  if (f.quiet) { f.quiet = false; return; }
+  finishFrame(f, stopped);
+};
+K.initialFrameLoaded = place => {
+  const f = frameOf(K.elementAt(place));
+  if (f?.loading) finishFrame(f, false);
+};
+K.replaceFrame = (place, url, html) => {
+  const el = K.elementAt(place);
+  if (el) loadFrame(el, url, html, null);
 };
 // The frame a link or form targets by name; with a URL, also loads it there.
 K.frameNamed = (name, url, o) => {

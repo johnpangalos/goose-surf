@@ -22,7 +22,7 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
   Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
   Object.getOwnPropertyDescriptor(Element.prototype, 'id').set);
-const document = $.document();
+let document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
 // Elements are reachable from the global scope by id (and some by name).
@@ -370,14 +370,36 @@ const sameDoc = (url, state, push) => {
   K.url = url;
   $.sameDocument(url, push ? 1 : 0);
 };
-// Runs a javascript: URL; what it comes to, if text, replaces the document.
-K.runURL = url => setTimeout(() => {
-  if (!K.may('scripts')) return;
-  let code = url.slice(11), v;
-  try { code = decodeURIComponent(code); } catch {}
-  try { v = $.run(code); } catch (e) { report(e); }
-  if (typeof v === 'string') { document.open(); document.write(v); document.close(); }
-}, 0);
+// A string completion replaces the document. An initial empty frame
+// keeps its Window (and queued messages) across this first navigation.
+let initialScript = false;
+K.runURL = (url, initial = false) => {
+  if (initial) { initialScript = true; loadGeneration++; }
+  setTimeout(() => {
+    if (K.left) return;
+    let code = url.slice(11), v;
+    if (K.may('scripts')) {
+      try { code = decodeURIComponent(code); } catch {}
+      try { v = $.run(code); } catch (e) { report(e); }
+    }
+    if (typeof v === 'string') {
+      if (initial || K.frameParent) {
+        clearDocumentListeners(document, initial);
+        hide(document, DOC, {url:K.url, type:K.contentType, charset:K.charset, quirks:$.quirks()});
+        if (!initial) {
+          K.frameParent.replaceFrame(K.framePlace, K.url, v);
+          return;
+        }
+        document = K.document = $.document(true);
+        expose('document', document);
+        K.located(document);
+      }
+      K.open(document, initial);
+      K.write(document, v);
+      K.close(document);
+    } else if (initial) finishLoad();
+  }, 0);
+};
 const goTo = (u, replace) => {
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
@@ -987,8 +1009,8 @@ const fetchAhead = html => {
   for (const url of urls) { const e = { result: null, then: null }; early.set(url, e); loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => { if (e.then) e.then(r); else e.result = r; }); }
 };
 // document.open, write and close.
-const clearDocumentListeners = d => {
-  if (d === document) clearListeners(G);
+const clearDocumentListeners = (d, keepWindow = false) => {
+  if (d === document && !keepWindow) clearListeners(G);
   const roots = [d];
   while (roots.length) {
     const root = roots.pop();
@@ -1001,17 +1023,17 @@ const clearDocumentListeners = d => {
     }
   }
 };
-K.open = d => {
+K.open = (d, keepWindow = false) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
   if (d === document && (unloading || parser.aborted || parser.on || parser.level)) return;
-  clearDocumentListeners(d);
+  clearDocumentListeners(d, keepWindow);
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
   Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, wait: null, deferred: [] });
   $.parseOpen(d);
   loadGeneration++;
-  K.parsed = false; K.loadedSoon = false;
+  K.parsed = false; K.loadedSoon = false; K.loaded = false;
   K.readyState = 'loading';
 };
 K.write = (d, h) => {
@@ -1032,11 +1054,14 @@ K.close = d => {
 };
 const WRITTEN = $.symbol('written');
 const finishLoad = () => {
+  const firstFrame = initialScript;
+  initialScript = false;
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); const e = new Event('load'); fire(G, e); K.times.loadEventEnd = K.now();
   $.lifecycle('load');
   fire(G, new Event('pageshow'));
+  if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
 };
 // One resource finished; fire load when nothing is outstanding.
 K.settle = first => {
@@ -1044,12 +1069,14 @@ K.settle = first => {
   if (K.parsed && K.pending <= 0 && !K.loadedSoon) {
     K.loadedSoon = true;
     const generation = loadGeneration;
-    setTimeout(() => {
+    const complete = () => {
       if (generation !== loadGeneration) return;
       if (!K.loaded) K.cssImages(true);
       if (K.pending > 0) { K.loadedSoon = false; return; }
       finishLoad();
-    }, 0);
+    };
+    if (initialScript) complete();
+    else setTimeout(complete, 0);
   }
 };
 // A sandbox that makes an origin of its own for the document keeps it from

@@ -3501,6 +3501,67 @@ T.modules = async ({ page }) => {
   assert.deepEqual(log, ['classic object', '42|42|A|1|a,again,inc,lib,n,own|true|json|x|true|', 2, 'waited', 'TypeError: Assignment to constant variable.', 2, 42, 'Module', true, true, 'Error: bad module', 'TypeError', 1, 2, 'end', true]);
   assert.deepEqual(errors, ["The requested module './mod/lib.js' does not provide an export named 'missing'"]);
 };
+T.detachedDocuments = async ({page,context}) => {
+  await page.goto(base + '/');
+  const c = real ? null : await context.newCDPSession(page);
+  const targetId = c && (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const counts = [];
+  for (let batch = 0; batch < 8; batch++) {
+    const n = await page.evaluate(batch => {
+      const parser = new DOMParser();
+      let n = 0;
+      for (let i=0; i<30; i++) {
+        const doc = document.implementation.createHTMLDocument('created');
+        const parsed = parser.parseFromString('<title>parsed</title><p>hello</p>', 'text/html');
+        if (batch === 0 && i === 0) window.savedNodes = [doc.body, parsed.querySelector('p').firstChild];
+        if (doc.body && parsed.body.textContent === 'hello') n++;
+      }
+      return n;
+    }, batch);
+    assert.equal(n, 30);
+    if (c && (batch === 1 || batch === 7)) {
+      await c.send('Kitesurf.boaForceCollect', {targetId});
+      counts.push((await c.send('Kitesurf.getMemoryStats', {targetId})).domNodes);
+    }
+  }
+  if (c) {
+    await c.detach();
+    assert.ok(counts[1] <= counts[0] + 20, JSON.stringify(counts));
+  }
+  assert.deepEqual(await page.evaluate(() => savedNodes.map(n => [n.ownerDocument.title,
+    n.ownerDocument.defaultView === null, n.textContent])), [['created',true,''],['parsed',true,'hello']]);
+};
+T.frameScriptURL = async ({page}) => {
+  await page.goto(base + '/');
+  const rows = await page.evaluate(async () => {
+    const run = async code => {
+      const f = document.createElement('iframe');
+      f.src = 'javascript:' + code;
+      let loads = 0;
+      f.onload = () => loads++;
+      document.body.appendChild(f);
+      const w = f.contentWindow, old = w.document;
+      w.marker = 42;
+      let oldEvent = false;
+      old.addEventListener('probe', () => oldEvent = true);
+      const message = new Promise(resolve => {
+        w.postMessage(10, '*');
+        w.onmessage = e => resolve([e.data, e.origin === location.origin, w.document.body.textContent]);
+      });
+      const data = await message;
+      old.dispatchEvent(new Event('probe'));
+      const row = [w.marker, loads, old === w.document, old.defaultView === null, oldEvent, ...data];
+      f.remove();
+      return row;
+    };
+    return [await run("'<b>New</b>'"), await run("''"), await run('void 0')];
+  });
+  assert.deepEqual(rows, [
+    [42,1,false,true,false,10,true,'New'],
+    [42,1,false,true,false,10,true,''],
+    [42,1,true,false,true,10,true,''],
+  ]);
+};
 T.frameFocus = async ({page}) => {
   await page.goto(base + '/');
   const result = await page.evaluate(() => {

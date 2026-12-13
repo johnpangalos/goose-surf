@@ -475,14 +475,11 @@ fn gc_trace(es: Es&) {
     }
     es.gc_nodes.clear();
     es.gc_nodes.resize(es.nodes.len, false);
-    for i in es.nodes.len {
-        if es.nodes[i].exposed { gc_node(es, i); }
-        if es.nodes[i].kind == NK_DOCUMENT {
-            let r = es.doc_realm.get(i);
-            if r { if es.realms[r].retired { continue; } }
-            gc_node(es, i);
-        }
-    }
+    // gc_realm traces each live browsing context's document. Other
+    // documents, including parser results and replaced initial trees,
+    // live as long as a wrapper, descendant or client handle reaches them.
+    for i in es.nodes.len { if es.nodes[i].exposed { gc_node(es, i); } }
+    if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
     for n in es.tops { gc_node(es, n); }
     gc_roots(es);
