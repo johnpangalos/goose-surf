@@ -169,10 +169,20 @@ const markTime = (m, what) => {
   if (!e) fail('SyntaxError', `${what}: The mark '${m}' does not exist.`);
   return e.startTime;
 };
+const PERF = $.symbol('performance');
+const checkPerformance = self => {
+  if (!self || self[PERF] !== self) throw new TypeError('Illegal invocation');
+};
 class Performance extends EventTarget {
-  now() { return K.now(); }
-  mark(name, options = undefined) { need(1, arguments, "'mark' on 'Performance'"); return K.entry('mark', new PerformanceMark(name, options)); }
+  constructor(token = undefined) {
+    super();
+    if (token !== PERF) illegal();
+    hide(this, PERF, this);
+  }
+  now() { checkPerformance(this); return K.now(); }
+  mark(name, options = undefined) { checkPerformance(this); need(1, arguments, "'mark' on 'Performance'"); return K.entry('mark', new PerformanceMark(name, options)); }
   measure(name, startOrOptions = undefined, endMark = undefined) {
+    checkPerformance(this);
     need(1, arguments, "'measure' on 'Performance'");
     const what = "Failed to execute 'measure' on 'Performance'";
     name = str(name);
@@ -189,20 +199,25 @@ class Performance extends EventTarget {
     const s = start !== undefined ? markTime(start, what) : long !== undefined ? e - long : !o && startOrOptions !== undefined && startOrOptions !== null ? markTime(str(startOrOptions), what) : 0;
     return K.entry('PerformanceMeasure', { name, entryType: 'measure', startTime: s, duration: e - s, detail: detailOf(detail) });
   }
-  clearMarks(name = undefined) { perfLog = perfLog.filter(e => e.entryType !== 'mark' || (name !== undefined && e.name !== str(name))); }
-  clearMeasures(name = undefined) { perfLog = perfLog.filter(e => e.entryType !== 'measure' || (name !== undefined && e.name !== str(name))); }
-  clearResourceTimings() { resourceCount = 0; perfLog = perfLog.filter(e => e.entryType !== 'resource'); }
+  clearMarks(name = undefined) { checkPerformance(this); perfLog = perfLog.filter(e => e.entryType !== 'mark' || (name !== undefined && e.name !== str(name))); }
+  clearMeasures(name = undefined) { checkPerformance(this); perfLog = perfLog.filter(e => e.entryType !== 'measure' || (name !== undefined && e.name !== str(name))); }
+  clearResourceTimings() { checkPerformance(this); resourceCount = 0; perfLog = perfLog.filter(e => e.entryType !== 'resource'); }
   setResourceTimingBufferSize(size) {
+    checkPerformance(this);
     need(1, arguments, "'setResourceTimingBufferSize' on 'Performance'");
     resourceLimit = toULong(size);
   }
-  getEntries() { return allEntries(); }
-  getEntriesByType(type) { need(1, arguments, "'getEntriesByType' on 'Performance'"); return picked(allEntries(), undefined, str(type)); }
-  getEntriesByName(name, type = undefined) { need(1, arguments, "'getEntriesByName' on 'Performance'"); return picked(allEntries(), str(name), type === undefined ? type : str(type)); }
-  toJSON() { return { timeOrigin: this.timeOrigin, timing: this.timing.toJSON(), navigation: this.navigation.toJSON() }; }
+  getEntries() { checkPerformance(this); return allEntries(); }
+  getEntriesByType(type) { checkPerformance(this); need(1, arguments, "'getEntriesByType' on 'Performance'"); return picked(allEntries(), undefined, str(type)); }
+  getEntriesByName(name, type = undefined) { checkPerformance(this); need(1, arguments, "'getEntriesByName' on 'Performance'"); return picked(allEntries(), str(name), type === undefined ? type : str(type)); }
+  toJSON() { checkPerformance(this); return { timeOrigin: this.timeOrigin, timing: this.timing.toJSON(), navigation: this.navigation.toJSON() }; }
 }
-getters(Performance.prototype, { timeOrigin: () => K.origin, timing: () => timingObject, navigation: () => navigationObject });
+getters(Performance.prototype, {
+  timeOrigin() { checkPerformance(this); return K.origin; },
+  timing() { checkPerformance(this); return timingObject; },
+  navigation() { checkPerformance(this); return navigationObject; },
+});
 const timingObject = new PerformanceTiming();
 const navigationObject = Object.defineProperty({ type: 0, redirectCount: 0 }, 'toJSON', { value() { return { type: 0, redirectCount: 0 }; } });
 tag(Performance, 'Performance');
-expose('performance', new Performance());
+expose('performance', new Performance(PERF));

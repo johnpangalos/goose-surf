@@ -551,6 +551,10 @@ fn gc_drain(es: Es&) {
                 }
             }
             gc_scope(es, o.b);
+            if o.pv.n != 0.0 {
+                let key = o.pv.n as! i64;
+                gc_keep_text(es, if key < 0 { -key - 1 } else { key - 1 });
+            }
             if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
         }
         // Only these untagged fields hold string IDs. Other classes

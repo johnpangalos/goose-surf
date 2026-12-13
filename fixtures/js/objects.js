@@ -126,3 +126,17 @@ T(() => {
           Reflect.defineProperty(obj, 'x', {get: undefined}),
           Reflect.defineProperty(obj, 'x', {configurable: true}), obj.x];
 });
+T(() => {
+  const name = ['user', 'name'].join('-'), symbol = Symbol('token');
+  const obj = {
+    get [name]() { return 1; }, set [name](value) {},
+    get [symbol]() { return 2; }, set [symbol](value) {},
+  };
+  const pair = Object.getOwnPropertyDescriptor(obj, name);
+  const sym = Object.getOwnPropertyDescriptor(obj, symbol);
+  delete obj[name];
+  const r = [pair.get.name, pair.set.name, sym.get.name, sym.set.name, pair.get.length, pair.set.length];
+  Object.defineProperty(pair.get, 'name', {value:'custom'});
+  Object.defineProperty(obj, 'another', pair);
+  return [r, Object.getOwnPropertyDescriptor(obj, 'another').get.name, obj.another];
+});

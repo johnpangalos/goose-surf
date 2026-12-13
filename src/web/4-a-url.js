@@ -322,6 +322,10 @@ const urlParts = {
   hash: [u => (u.fragment ? '#' + u.fragment : ''), (u, v) => { if (v === '') { u.fragment = null; return; } u.fragment = ''; parseURL(v[0] === '#' ? v.slice(1) : v, null, 'UTF-8', u, 'fragment'); }],
 };
 const UD = $.symbol('url');
+const urlState = self => {
+  if (!self || !Object.hasOwn(self, UD)) throw new TypeError('Illegal invocation');
+  return self[UD];
+};
 const usv = v => str(v).toWellFormed();
 const blobId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => ((c === 'y' ? 8 : 0) | (Math.random() * (c === 'y' ? 4 : 16))).toString(16));
 class URL {
@@ -334,8 +338,12 @@ class URL {
     if (!r) throw new TypeError("Failed to construct 'URL': Invalid URL");
     hide(this, UD, r);
   }
-  static canParse(url, base = undefined) { return URL.parse(url, base) !== null; }
+  static canParse(url, base = undefined) {
+    need(1, arguments, "'canParse' on 'URL'");
+    return URL.parse(url, base) !== null;
+  }
   static parse(url, base = undefined) {
+    need(1, arguments, "'parse' on 'URL'");
     let b = null;
     url = usv(url);
     if (base !== undefined) { b = parseURL(usv(base)); if (!b) return null; }
@@ -347,16 +355,16 @@ class URL {
   }
   static createObjectURL(b) { need(1, arguments, "'createObjectURL' on 'URL'"); if (!(b instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed."); const id = `blob:${G.location.origin}/${blobId()}`; blobs.set(id, b); return id; }
   static revokeObjectURL(id) { need(1, arguments, "'revokeObjectURL' on 'URL'"); blobs.delete(str(id)); }
-  get href() { return hrefOf(this[UD]); }
-  set href(v) { const r = parseURL(usv(v)); if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL"); this[UD] = r; if (this._sp) this._sp._l = parseQS(r.query || ''); }
-  get origin() { return originOf(this[UD]); }
-  get searchParams() { if (!this._sp) { hide(this, '_sp', new URLSearchParams()); this._sp._l = parseQS(this[UD].query || ''); hide(this._sp, '_u', this); } return this._sp; }
-  toString() { return this.href; }
-  toJSON() { return this.href; }
+  get href() { return hrefOf(urlState(this)); }
+  set href(v) { urlState(this); const r = parseURL(usv(v)); if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL"); this[UD] = r; if (this._sp) this._sp._l = parseQS(r.query || ''); }
+  get origin() { return originOf(urlState(this)); }
+  get searchParams() { urlState(this); if (!this._sp) { hide(this, '_sp', new URLSearchParams()); this._sp._l = parseQS(this[UD].query || ''); hide(this._sp, '_u', this); } return this._sp; }
+  toString() { return hrefOf(urlState(this)); }
+  toJSON() { return hrefOf(urlState(this)); }
 }
 for (const k of Object.keys(urlParts)) {
   const [get, set] = urlParts[k];
-  Object.defineProperty(URL.prototype, k, { get() { return get(this[UD]); }, set(v) { set(this[UD], usv(v), 'UTF-8'); if (k === 'search' && this._sp) this._sp._l = parseQS(this[UD].query || ''); }, configurable: true, enumerable: true });
+  Object.defineProperty(URL.prototype, k, { get() { return get(urlState(this)); }, set(v) { set(urlState(this), usv(v), 'UTF-8'); if (k === 'search' && this._sp) this._sp._l = parseQS(this[UD].query || ''); }, configurable: true, enumerable: true });
 }
 for (const k of ['canParse', 'parse', 'createObjectURL', 'revokeObjectURL']) Object.defineProperty(URL, k, { enumerable: true });
 tag(URL, 'URL');

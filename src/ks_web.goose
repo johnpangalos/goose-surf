@@ -330,6 +330,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "isConstructor", 1591);
     web_fn(es, o, "callbackReporter", 1592);
     web_fn(es, o, "listSnapshot", 1593);
+    web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -774,7 +775,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585 => { return; }, // asciiLower only reads the input
         1462, 1463, 1474, 1531, 1594, 1595 => { return; }, // UTF-8 conversion, image decode, draw
@@ -824,6 +825,21 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1596 && a0.k == VK_OBJ {
+        // The prelude also installs accessors with defineProperty. Name
+        // those at interface setup, leaving user-defined descriptors alone.
+        var p = es.objs[a0.r].first;
+        while p >= 0 {
+            let item = es.props[p];
+            if item.access > 0 && !key_is_sym(item.key) {
+                let pair = es.accessors[item.access];
+                if pair.getter >= 0 { set_accessor_name(es, pair.getter, item.key, 1); }
+                if pair.setter >= 0 { set_accessor_name(es, pair.setter, item.key, 2); }
+            }
+            p = item.next;
+        }
+        return v_undef(), true;
+    }
     if id == 1593 {
         // Only the prelude can attach a snapshot. The proxy already
         // retains the JS array through the closure, and GC traces pv.

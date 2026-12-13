@@ -411,6 +411,10 @@ recursive fn materialize(es: Es&, o: i64) {
         if own_prop(es, o, A_LENGTH) < 0 { add_prop(es, o, A_LENGTH, v_int(tm.nparams), PF_CONF); }
         if own_prop(es, o, A_NAME) < 0 {
             var nm: i64 = tm.name;
+            let pending = es.objs[o].pv.n as! i64;
+            if pending > 0 { nm = accessor_name(es, pending - 1, 1); }
+            else if pending < 0 { nm = accessor_name(es, -pending - 1, 2); }
+            es.objs[o].pv.n = 0.0;
             if nm < 0 { nm = A_EMPTY; }
             add_prop(es, o, A_NAME, v_str(nm), PF_CONF);
         }
@@ -3264,8 +3268,7 @@ fn set_fn_name_from_key(es: Es&, f: i64, k: Val, prefix: i64) {
     materialize(es, f);
     put_prop(es, f, A_NAME, v_str(name), PF_CONF);
 }
-fn set_accessor_name(es: Es&, f: i64, key: i64, kind: i64) {
-    if es.objs[f].cls != OC_FUNC { return; }
+fn accessor_name(es: Es&, key: i64, kind: i64) -> i64 {
     es.ubuf.clear();
     if kind == 1 { push_ascii(es.ubuf, "get "); } else { push_ascii(es.ubuf, "set "); }
     if key_is_sym(key) {
@@ -3276,7 +3279,18 @@ fn set_accessor_name(es: Es&, f: i64, key: i64, kind: i64) {
     } else {
         for u in str_units(es, key) { es.ubuf.push(u); }
     }
-    let name = atom_units(es, es.ubuf[..]);
+    return atom_units(es, es.ubuf[..]);
+}
+fn set_accessor_name(es: Es&, f: i64, key: i64, kind: i64) {
+    if es.objs[f].cls != OC_FUNC { return; }
+    if !key_is_sym(key) && es.objs[f].pv.k == 0 {
+        // A closure uses pv.r for its world and pv.k for materialization.
+        // Store key + 1 in the spare numeric field until .name is read.
+        // Negative means setter. Key IDs fit exactly in a double.
+        es.objs[f].pv.n = (if kind == 1 { key + 1 } else { -key - 1 }) as f64;
+        return;
+    }
+    let name = accessor_name(es, key, kind);
     materialize(es, f);
     put_prop(es, f, A_NAME, v_str(name), PF_CONF);
 }
