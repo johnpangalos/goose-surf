@@ -265,6 +265,46 @@ fn css_img(es: Es&, lo: i64, hi: i64) -> i64 {
     es.css_imgs.insert(key, i);
     return i;
 }
+// A CSS filter may name a filter in an inline SVG document. Discard
+// the fragment for loading so multiple IDs share the same parsed drawing.
+// Leave other documents alone. Local fragment references need no fetch.
+fn filter_data(es: const Es&, t: VTok) -> i64, i64 {
+    var lo = t.lo;
+    while lo < t.hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+    if lo < t.hi && (es.units[lo] as i64 == '"' || es.units[lo] as i64 == '\'') { lo += 1; }
+    let start = "data:image/svg+xml";
+    if t.hi - lo <= start.len { return -1, -1; }
+    for i in start.len {
+        if ascii_lower(es.units[lo + i] as i64) != start[i] as i64 { return -1, -1; }
+    }
+    let next = es.units[lo + start.len] as i64;
+    if next != ';' && next != ',' { return -1, -1; }
+    for i in lo + start.len..t.hi - 1 {
+        if es.units[i] as i64 == '#' { return lo, i; }
+    }
+    return -1, -1;
+}
+fn filter_ref(es: Es&, t: VTok) -> i64 {
+    let lo, hash = filter_data(es, t);
+    if lo < 0 { return svg_ref(es, es.flt.n, t.lo, t.hi); }
+    let image = css_img(es, lo, hash);
+    let root = es.cssi[image].node;
+    if root < 0 { return -1; }
+    return svg_ref(es, root, hash, t.hi);
+}
+fn filter_want(es: Es&, s: i64) {
+    let q = es.strs[s];
+    if !units_have(es, q.start, q.start + q.len, "url") { return; }
+    let mark = es.vt.len;
+    css_tokens(es, q.start, q.start + q.len);
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "url") { continue; }
+        let lo, hash = filter_data(es, t);
+        if lo >= 0 { css_img(es, lo, hash); }
+    }
+    es.vt.resize(mark);
+}
 // The images a value mentions have to be fetched.
 fn css_want(es: Es&, s: i64) {
     let key = (es.doc << 32) | s;
@@ -1445,7 +1485,7 @@ fn filter_reach(es: Es&, st: i64, prop: i64) -> f64 {
         if t.t != VT_FUNC { continue; }
         if str_eq_ascii(es, t.s, "blur") { r += filter_px(es, st, t) * 3.0; }
         else if str_eq_ascii(es, t.s, "url") && es.flt.n >= 0 {
-            let f = svg_ref(es, es.flt.n, t.lo, t.hi);
+            let f = filter_ref(es, t);
             if f >= 0 && svg_is(es, f, "filter") { let o = fx_region(es, f); let m = es.flt; r += min(500.0, max(0.0, max(max(m.bx - o.x, m.by - o.y), max(o.x + o.w - m.bx - m.bw, o.y + o.h - m.by - m.bh)))); }
         }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, b, c = shadow_of(es, st, t); r += max(abs_f(x), abs_f(y)) + b * 3.0; let _c = c; }
@@ -1487,7 +1527,7 @@ fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
-        if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = svg_ref(es, es.flt.n, t.lo, t.hi); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
+        if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = filter_ref(es, t); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
         else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); if s_says_current(es, sv(es, st, prop).s) { es.flt.hot = true; } drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
         else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[es.la_at + k] as f64; es.la[es.la_at + k] = (o * a + 0.5) as! u8; } }
@@ -1526,19 +1566,12 @@ fn matrix_layer(es: Es&, n: i64, m: f64[9]) {
     }
 }
 fn blur_layer(es: Es&, w: i64, h: i64, sigma: f64) {
-    let n = w * h;
-    let base = es.cv_cov.len;
-    for i in n { es.cv_cov.push((es.la[es.la_at + i] as f64) / 255.0); }
-    cv_blur(es, w, h, sigma);
-    for s in 3 {
-        let at = es.cv_cov.len;
-        for i in n { es.cv_cov.push((es.fb[es.fb_at + i * 3 + s] as f64) * (es.la[es.la_at + i] as f64) / 255.0); }
-        cv_blur(es, w, h, sigma);
-        for i in n { let a = es.cv_cov[base + i]; if a > 0.0 { es.fb[es.fb_at + i * 3 + s] = clamp8(es.cv_cov[at + i] / a) as! u8; } }
-        es.cv_cov.resize(at);
-    }
-    for i in n { es.la[es.la_at + i] = clamp8(es.cv_cov[base + i] * 255.0) as! u8; }
-    es.cv_cov.resize(base);
+    // Use the same premultiplied samples and kernel as feGaussianBlur.
+    let at = fx_new(es, w * h);
+    fx_read_layer(es, at, -1, w, 0, 0, w, h);
+    fx_blur(es, at, w, h, sigma, sigma);
+    fx_write_layer(es, at, w * h);
+    es.fpx.resize(at);
 }
 fn drop_layer(es: Es&, w: i64, h: i64, x: f64, y: f64, sigma: f64, c: i64) {
     let base = es.cv_cov.len;
@@ -1606,6 +1639,11 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
 fn flt_of(es: Es&, b: i64, lo: i64, hi: i64) {
     let q = es.boxes[b];
     var x0 = q.ax; var y0 = q.ay; var x1 = q.ax + q.w; var y1 = q.ay + q.h;
+    // A wrapping inline has its dimensions on the line fragments.
+    if q.kind == BX_INLINE {
+        let r = inline_bounds(es, b);
+        x0 = r.x; y0 = r.y; x1 = x0 + r.w; y1 = y0 + r.h;
+    }
     if sv(es, q.st, X_FILTER).k == CV_STR {
         let a0, b0, a1, b1 = some_bounds(es, lo, hi, q.tf, b);
         x0 = min(x0, a0); y0 = min(y0, b0); x1 = max(x1, a1); y1 = max(y1, b1);
@@ -1616,10 +1654,13 @@ fn flt_of(es: Es&, b: i64, lo: i64, hi: i64) {
 fn backdrop(es: Es&, b: i64) {
     let q = es.boxes[b];
     if sv(es, q.st, X_BACKDROP_FILTER).k != CV_STR { return; }
-    let s = box_shape(es, b, q.ax, q.ay, q.w, q.h);
-    set_clip(es, q.clip);
-    let x0 = max(es.cx0, floor(s.x0) as! i64); let y0 = max(es.cy0, floor(s.y0) as! i64);
-    let w = min(es.cx1, ceil_f(s.x1) as! i64) - x0; let h = min(es.cy1, ceil_f(s.y1) as! i64) - y0;
+    if q.node >= 0 && q.node == doc_element(es) { return; }
+    // A scroll clip limits where the filtered backdrop is drawn. A blur
+    // can still sample the scroller's border within the filter box.
+    let area = if q.kind == BX_INLINE { inline_bounds(es, b) } else { Rect { x: q.ax, y: q.ay, w: q.w, h: q.h } };
+    let s = box_shape(es, b, area.x, area.y, area.w, area.h);
+    let x0 = max(0, floor(s.x0) as! i64); let y0 = max(0, floor(s.y0) as! i64);
+    let w = min(es.pw, ceil_f(s.x1) as! i64) - x0; let h = min(es.ph, ceil_f(s.y1) as! i64) - y0;
     if w <= 0 || h <= 0 { return; }
     let pw = es.pw;
     let solid = !es.in_layer;
@@ -1631,7 +1672,12 @@ fn backdrop(es: Es&, b: i64) {
         if !solid { a = es.la[v.la + at]; }
         es.la[es.la_at + y * w + x] = a;
     } }
+    // SVG filter regions use coordinates relative to the copied layer.
+    let saved = es.flt;
+    es.flt.tx -= x0 as f64;
+    es.flt.ty -= y0 as f64;
     filter_layer(es, q.st, X_BACKDROP_FILTER, w, h);
+    es.flt = saved;
     let fx = x0 as f64; let fy = y0 as f64;
     let fade = s_num(es, q.st, X_OPACITY, 1.0);
     for y in h { for x in w {

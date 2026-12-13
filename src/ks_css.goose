@@ -5123,6 +5123,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     es.cvals[at] = v;
     if v.k == CV_LEN { es.cvals[at].a = v.a * es.styles[st].zoom; }
     if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE) { css_want(es, v.s); }
+    if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s); }
 }
 // Does the text of a calculation have numbers with units?
 fn css_calc_units(es: const Es&, s: i64) -> bool {

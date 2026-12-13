@@ -23,12 +23,24 @@ const nested = child => `<!doctype html><style>
   div{width:60px;height:40px;transform:translate(10px,20px);${child}}
   aside{width:20px;height:20px;background:#c00055;transform:translate(25px,-12px)}
 </style><section><div></div></section><aside></aside>`;
+// Two fragments in the same inline SVG. The data URL's fragment selects
+// a filter without becoming part of its image bytes.
+const definitions = '<svg xmlns="http://www.w3.org/2000/svg">'+
+  '<filter id="x"><feOffset dx="4"/></filter>'+
+  '<filter id="y"><feOffset dy="-2"/></filter></svg>';
+const inline = 'data:image/svg+xml,'+encodeURIComponent(definitions);
+const base64 = 'data:image/svg+xml;base64,'+Buffer.from(definitions).toString('base64');
 const cases=[
   ['opacity applies to overlapping content once', nested('background:#0000ff;opacity:.5')
     .replace('<div></div>', '<div><b style="display:block;width:40px;height:20px;background:#ffe400"></b></div>'),2],
   ['opacity with filter retains independent effect',nested('background:#ff00ff;opacity:.5;filter:invert(1)'),1],
   ['nested transform and filter with sibling',nested('background:#0000ff;filter:invert(1)')],
   ['backdrop reads transformed parent',nested('backdrop-filter:invert(1)')],
+  ['no backdrop above the document root',
+    '<!doctype html><style>html{background:#129764;backdrop-filter:invert(1)}body{height:60px}</style>'],
+  ['inline SVG filter fragments compose in order',css(`url("${inline}#x") url("${inline}#y")`)],
+  ['base64 SVG fragment',css(`url(${base64}#y)`)],
+  ['offset backdrop filter keeps the layer origin', nested(`backdrop-filter:url("${inline}#x")`)],
   ['feOffset moves SourceGraphic',filter('<feOffset dx="12" dy="8"/>')],
   ['filter region clips displaced paint',filter('<feOffset dx="112" dy="8"/>')],
   ['feFlood clipped to SourceAlpha',filter('<feFlood flood-color="#ea5827" result="paint"/>'+
