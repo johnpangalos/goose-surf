@@ -20,6 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 171 have handlers, 11 are acknowledged without the requested behavior and 15 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
+| Web platform | The first run passed 10,932 of 12,862 files. Rerunning 115 files separately brought the combined total to 11,041, including 9,611 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -73,6 +74,36 @@ The runner prints its unique directory under `out/`. Compare `before.png`
 and `after.png` there. The upstream Puppeteer case saves its PNG and inline
 PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 `IO.read` chunks. These checks cover one application and a subset of CDP.
+
+## Web platform baseline
+
+At `ad4bd89`, Goose passed 85.0% of Kitesurf’s 12,862 selected
+web-platform files on the first attempt. The [run record](docs/wpt-baseline.json)
+lists both checkouts, every retry and the remaining differences.
+Each file counts once regardless of how many assertions it contains.
+
+| Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First attempt | 10,932 | 1,626 | 260 | 43 | 1 | 9,513 |
+| With 115 results replaced by their rerun | 11,041 | 1,626 | 153 | 41 | 1 | 9,611 |
+
+The rerun included 108 newly missing passes from earlier group checks
+and seven other errors, crashes or timeouts on Kitesurf’s expected passes.
+It recovered 107 timeouts and two errors. The combined result also includes
+1,430 passes on files marked fail, timeout, error or skip in Kitesurf’s
+expectations. These expectations come from the pinned checkout. Both
+attempts used the Node adapter and the native page engine.
+
+To repeat the two runs, set the paths described in [Animation checks](#animation-checks)
+and build the browser. The runner reports a nonzero exit when expected
+passes are missing. Check the count in each output before comparing.
+
+```sh
+export ONCE=1 WORKERS=6 TIMEOUT=25000
+RESULTS=out/first.json node test/wpt-suite.mjs --groups
+node -p "JSON.stringify(require('./docs/wpt-baseline.json').rerunTests)" >out/retry-list.json
+TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
+```
 
 ## Animation checks
 
