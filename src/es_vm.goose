@@ -2015,6 +2015,14 @@ recursive fn builtin_iter_step(es: Es&, it: i64) -> Val, bool, bool {
         let i = es.objs[it].c;
         var len: i64 = 0;
         if has_elements(es, target) && es.objs[target].cls == OC_ARRAY { len = es.objs[target].el_len; }
+        else if es.objs[target].cls == OC_HOST {
+            // Array iterators over views recheck the backing buffer on
+            // each step, even when created via Array.prototype.values.
+            if typed_lost(es, target) {
+                return v_undef(), true, throw_type(es, "Cannot iterate an out-of-bounds typed array");
+            }
+            len = typed_len(es, target);
+        }
         else {
             let lv, ok = get_from(es, target, A_LENGTH, v_obj(target));
             if !ok { return v_undef(), true, false; }

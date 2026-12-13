@@ -244,6 +244,12 @@ fn v_str_or_null(id: i64) -> Val { if id < 0 { return v_null(); } return v_str(i
 fn web_fn(es: Es&, o: i64, name: const u8[:], id: i64) { def_fn(es, o, name, id, 0); }
 
 fn native_bytes_install(es: Es&, o: i64) {
+    let methods = obj_new(es, -1, OC_PLAIN);
+    sequence_methods(es, methods, true);
+    def_value(es, o, "viewMethods", v_obj(methods));
+    // Species construction happens on opposite sides of these loops.
+    def_fn(es, o, "viewMap", 327 + TYPED_METHOD_OFFSET, 4);
+    def_fn(es, o, "viewFilter", 326 + TYPED_METHOD_OFFSET, 2);
     web_fn(es, o, "buffer", 1464);
     web_fn(es, o, "bufferLength", 1465);
     web_fn(es, o, "typed", 1466);

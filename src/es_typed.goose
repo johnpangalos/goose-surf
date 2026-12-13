@@ -324,11 +324,19 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         if a1.n == 2.0 { if typed_lost(es, a0.r) { return v_int(0), true; } return v_int(x.c), true; }
         if a1.n == 4.0 { return v_bool(x.d < 0), true; }
         if a1.n == 6.0 { return v_bool(x.d < 0), true; }
+        if a1.n == 7.0 { return v_int(x.c), true; } // original offset for subarray, even when out of bounds
         if a1.n == 5.0 { return v_bool(typed_lost(es, a0.r)), true; }
         return v_int(typed_len(es, a0.r)), true;
     }
     if id == 1468 { // bytesCopy(from, at, to, at, n)
-        buffer_copy(es, es.objs[a0.r].a + (a1.n as! i64), es.objs[a2.r].a + (a3.n as! i64), a4.n as! i64);
+        let from = es.objs[a0.r].a + (a1.n as! i64);
+        let to = es.objs[a2.r].a + (a3.n as! i64);
+        let n = a4.n as! i64;
+        // A custom typed-array slice can alias later bytes of the
+        // source. Unlike set and copyWithin it observes earlier writes.
+        if argc > 5 && truthy(es, arg(es, ab, argc, 5)) && from < to && to < from + n {
+            for i in n { es.bytes[to + i] = es.bytes[from + i]; }
+        } else { buffer_copy(es, from, to, n); }
         return v_undef(), true;
     }
     if id == 1469 { // bytesGet(buffer, at, kind, little)

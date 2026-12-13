@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -549,6 +549,7 @@ async function measureWasmDecode(page, seed) {
     sum = (sum + pattern[i % pattern.length]) | 0;
     hash = Math.imul(hash ^ sum, 16777619);
   }
+  const start = performance.now();
   await page.evaluate(({pattern, count}) => {
     const bytes = new Uint8Array([
       0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,3,2,1,0,5,3,1,0,
@@ -563,10 +564,32 @@ async function measureWasmDecode(page, seed) {
     for (let n=pattern.length; n<count; n*=2) words.copyWithin(n, 0, n);
     window.decodeDeltas = () => [decode(count * 4), words[2 * count - 1]];
   }, {pattern, count});
-  const start = performance.now();
+  const prepared = performance.now();
   const result = await page.evaluate(() => window.decodeDeltas());
-  const total = performance.now() - start;
+  const end = performance.now();
   assert.deepEqual(result, [hash, sum]);
+  return {total:end - start, setup:prepared - start, decode:end - prepared};
+}
+
+// Convert an unsigned sample block, retain the even results and verify their
+// sum. Construction and both callback loops are included in the timing.
+async function measureTypedArrays(page, seed) {
+  const count = 65536;
+  let check = 0;
+  for (let i=0; i<count; i++) {
+    const value = (i * 3 + seed) & 65535;
+    if (!(value & 1)) check += value;
+  }
+  const start = performance.now();
+  const result = await page.evaluate(({count, seed}) => {
+    const samples = new Uint16Array(count);
+    samples.fill(seed);
+    const scaled = samples.map((x, i) => x + i * 3);
+    const kept = scaled.filter(x => (x & 1) === 0);
+    return [kept.length, kept.reduce((sum, x) => sum + x, 0), scaled[0], scaled[count - 1]];
+  }, {count, seed});
+  const total = performance.now() - start;
+  assert.deepEqual(result, [count / 2, check, seed & 65535, (seed + (count - 1) * 3) & 65535]);
   return {total};
 }
 
@@ -614,7 +637,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.

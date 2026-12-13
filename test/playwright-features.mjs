@@ -1433,6 +1433,49 @@ T.decoderLifetime = async ({page}) => {
     ['windows-1252','€£é'], ['utf-16le','🪿'],
   ], 'TypeError', 'A']);
 };
+T.typedViews = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const bytes = new Uint32Array([0x7f800123, 1, 2, 3]);
+    const v = new Float32Array(bytes.buffer);
+    for (const key of ['length', 'byteOffset', 'buffer', 'BYTES_PER_ELEMENT']) {
+      Object.defineProperty(v, key, {get() { throw Error('read ' + key); }});
+    }
+    v.copyWithin(1, 0, 3);
+    const clone = new Float32Array(4);
+    clone.set(v);
+
+    const data = new Uint8Array([10, 20, 30, 40, 50, 60]);
+    let calls = 0;
+    data.constructor = { get [Symbol.species]() {
+      calls++;
+      return function() { return new Uint8Array(data.buffer, 2); };
+    }};
+    const slice = data.slice(1, 4);
+
+    const buffer = new ArrayBuffer(4, {maxByteLength: 8});
+    const live = new Uint8Array(buffer);
+    live.set([1, 2, 3, 4]);
+    const fixed = new Uint8Array(buffer, 1, 3);
+    const iterator = fixed.values();
+    const seen = [];
+    const mapped = live.map((value, i) => {
+      if (i === 0) buffer.resize(2);
+      seen.push(value ?? -1);
+      return value ?? 42;
+    });
+    let lost = false;
+    try { iterator.next(); } catch (e) { lost = e instanceof TypeError; }
+    const kept = live.filter((value, i) => {
+      if (!i) buffer.resize(6);
+      return true;
+    });
+    return [[...new Uint32Array(clone.buffer)], [...slice], calls, seen,
+      [...mapped], lost, [...kept], iterator.next().value];
+  });
+  assert.deepEqual(values, [[0x7f800123, 0x7f800123, 1, 2], [20, 20, 20, 60], 1,
+    [1, 2, -1, -1], [1, 2, 42, 42], true, [1, 2], 2]);
+};
+
 T.arrayResults = async ({page}) => {
   const values = await page.evaluate(() => {
     const handlers = Array.prototype.concat(null, 'ready').filter(Boolean);

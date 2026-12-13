@@ -1,6 +1,6 @@
 // ------------------------------------------- array buffers and typed arrays
 const toIndex = (v, what) => { const n = v === undefined ? 0 : Math.trunc(Number(v)) || 0; if (n < 0 || n > 2147483647) throw new RangeError(`Invalid ${what}`); return n; };
-const relative = (v, len, dflt) => { if (v === undefined) return dflt; v = Math.trunc(Number(v)) || 0; return v < 0 ? Math.max(len + v, 0) : Math.min(v, len); };
+const relative = (v, len, dflt) => { if (v === undefined) return dflt; v = Math.trunc(+v) || 0; return v < 0 ? Math.max(len + v, 0) : Math.min(v, len); };
 // A buffer of one kind or the other.
 const isBuffer = (v, shared) => $.bufferLength(v) >= 0 && (shared === undefined || $.bufferInfo(v, 1) === shared);
 const bufferOf = (v, shared, what) => { if (v === null || typeof v !== 'object' || !isBuffer(v, shared)) throw new TypeError(`Method ${shared ? 'SharedArrayBuffer' : 'ArrayBuffer'}.prototype.${what} called on incompatible receiver`); return v; };
@@ -93,6 +93,8 @@ class SharedArrayBuffer extends null {
     bufferOf(this, true, 'slice');
     const len = $.bufferLength(this), from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0), C = speciesOf(this, SharedArrayBuffer), out = new C(n);
     bufferOf(out, true, 'slice');
+    if (out === this) throw new TypeError('SharedArrayBuffer subclass returned this from species constructor');
+    if ($.bufferLength(out) < n) throw new TypeError('Species constructor returned a too small SharedArrayBuffer');
     $.bytesCopy(this, from, out, 0, n);
     return out;
   }
@@ -105,6 +107,41 @@ Object.defineProperty(SharedArrayBuffer, 'length', { value: 1, configurable: tru
 
 const info = t => { if ($.typedInfo(t, 0) < 0) throw new TypeError('this is not a typed array.'); return t; };
 const usable = t => { if ($.typedInfo(info(t), 5)) throw new TypeError('Cannot perform the operation on a detached ArrayBuffer'); return t; };
+const bigView = kind => kind === 9 || kind === 10;
+const checkView = (out, kind, n) => {
+  if ($.typedInfo(usable(out), 3) < n) throw new TypeError('Species constructor returned a too small typed array');
+  if (bigView(kind) !== bigView($.typedInfo(out, 0))) throw new TypeError('Cannot mix BigInt and other types');
+  return out;
+};
+const viewResult = (view, n) => {
+  const kind = $.typedInfo(view, 0), C = speciesOf(view, MAKERS[kind]);
+  return checkView(new C(n), kind, n);
+};
+const viewFromLength = (C, n) => {
+  const out = new C(n);
+  if ($.typedInfo(usable(out), 3) < n) throw new TypeError('Typed array result is too short');
+  return out;
+};
+const intrinsicView = view => MAKERS[$.typedInfo(view, 0)];
+const applyViewCallback = Reflect.apply;
+const arraySort = Array.prototype.sort;
+const numberOrder = (a, b) => {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  if (a === 0 && b === 0) return Object.is(a, b) ? 0 : Object.is(a, -0) ? -1 : 1;
+  if (a !== a) return b !== b ? 0 : 1;
+  return b !== b ? -1 : 0;
+};
+const sortView = (source, compare, copy) => {
+  if (compare !== undefined && typeof compare !== 'function') throw new TypeError('The comparison function must be a function or undefined');
+  const n = $.typedInfo(usable(source), 3);
+  const out = copy ? new (intrinsicView(source))(n) : source;
+  const items = [];
+  for (let i = 0; i < n; i++) items[i] = source[i];
+  arraySort.call(items, compare === undefined ? numberOrder : (a, b) => +compare(a, b));
+  for (let i = 0; i < n; i++) out[i] = items[i];
+  return out;
+};
 class TypedArray {
   constructor() { throw new TypeError('Abstract class TypedArray not directly constructable'); }
   get buffer() { return $.typedInfo(info(this), 1); }
@@ -112,32 +149,89 @@ class TypedArray {
   get byteLength() { return $.typedInfo(info(this), 3) * this.BYTES_PER_ELEMENT; }
   get length() { return $.typedInfo(info(this), 3); }
   get [Symbol.toStringTag]() { const k = $.typedInfo(this, 0); return k < 0 ? undefined : KINDS[k][0]; }
+  at(index) {
+    const n = $.typedInfo(usable(this), 3);
+    const i = Math.trunc(+index) || 0;
+    const k = i < 0 ? n + i : i;
+    return k >= 0 && k < n ? this[k] : undefined;
+  }
   set(src, at = 0) {
     info(this);
-    at = Math.trunc(Number(at)) || 0;
+    at = Math.trunc(+at) || 0;
     if (at < 0) throw new RangeError('offset is out of bounds');
-    usable(this);
-    const s = Object(src), n = s.length >>> 0;
-    if (at + n > this.length) throw new RangeError('offset is out of bounds');
-    if ($.typedInfo(s, 0) === $.typedInfo(this, 0)) { const z = this.BYTES_PER_ELEMENT; $.bytesCopy(s.buffer, s.byteOffset, this.buffer, this.byteOffset + at * z, n * z); return; }
-    const from = $.typedInfo(s, 0) >= 0 && s.buffer === this.buffer ? Array.from(s) : s;
-    for (let i = 0; i < n; i++) this[at + i] = from[i];
-  }
-  subarray(a, b) { const len = this.length, from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0); return new (speciesOf(this, G[KINDS[$.typedInfo(this, 0)][0]]))(this.buffer, this.byteOffset + from * this.BYTES_PER_ELEMENT, b === undefined && $.typedInfo(this, 4) ? undefined : n); }
-  slice(a, b) {
-    usable(this);
-    const kind = $.typedInfo(this, 0), own = MAKERS[kind], c = this.constructor, len = $.typedInfo(this, 3), from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0);
-    if (c === own && c[Symbol.species] === c) {
-      if ($.typedInfo(this, 3) !== len) { usable(this); }
-      const z = KINDS[kind][1], m = $.typedInfo(this, 3), buffer = $.buffer(n * z, ArrayBuffer.prototype);
-      $.bytesCopy($.typedInfo(this, 1), $.typedInfo(this, 2) + from * z, buffer, 0, Math.max(0, Math.min(n, m - from)) * z);
-      return $.typed(kind, buffer, 0, n, own.prototype);
+    const len = $.typedInfo(usable(this), 3), from = $.typedInfo(src, 0);
+    if (from < 0) {
+      if (src == null) throw new TypeError('Cannot convert undefined or null to object');
+      const s = Object(src), n = Math.max(0, Math.trunc(+s.length) || 0);
+      if (at + n > len) throw new RangeError('offset is out of bounds');
+      for (let i = 0; i < n; i++) this[at + i] = s[i];
+      return;
     }
-    const out = new (speciesOf(this, own))(n);
-    if (n) out.set(this.subarray(from, from + n));
+    // A view's public properties and iterator can be overridden. Read
+    // both spans from their internal slots after converting the offset.
+    const n = $.typedInfo(usable(src), 3), to = $.typedInfo(this, 0);
+    if (at + n > len) throw new RangeError('offset is out of bounds');
+    if (bigView(from) !== bigView(to)) throw new TypeError('Cannot mix BigInt and other types');
+    const a = $.typedInfo(src, 1), b = $.typedInfo(this, 1), size = KINDS[from][1];
+    const start = $.typedInfo(src, 2), dest = $.typedInfo(this, 2) + at * KINDS[to][1];
+    if (from === to) {
+      $.bytesCopy(a, start, b, dest, n * size);
+      return;
+    }
+    if (a === b && start < dest + n * KINDS[to][1] && dest < start + n * size) {
+      const copy = $.buffer(n * size, ArrayBuffer.prototype);
+      $.bytesCopy(a, start, copy, 0, n * size);
+      src = $.typed(from, copy, 0, n, MAKERS[from].prototype);
+    }
+    for (let i = 0; i < n; i++) this[at + i] = src[i];
+  }
+  copyWithin(target, start, end = undefined) {
+    const len = $.typedInfo(usable(this), 3);
+    const to = relative(target, len, 0), from = relative(start, len, 0);
+    const count = Math.min(relative(end, len, len) - from, len - to);
+    // Index conversion can resize or detach the buffer. A zero-length
+    // copy is already complete. Otherwise check both spans again.
+    if (count > 0) {
+      const now = $.typedInfo(usable(this), 3);
+      const n = Math.min(count, now - to, now - from);
+      if (n > 0) {
+        const buf = $.typedInfo(this, 1), base = $.typedInfo(this, 2), size = KINDS[$.typedInfo(this, 0)][1];
+        $.bytesCopy(buf, base + from * size, buf, base + to * size, n * size);
+      }
+    }
+    return this;
+  }
+  subarray(a, b) {
+    const kind = $.typedInfo(info(this), 0), len = $.typedInfo(this, 3);
+    const buf = $.typedInfo(this, 1), base = $.typedInfo(this, 7);
+    const from = relative(a, len, 0), offset = base + from * KINDS[kind][1];
+    const tracking = b === undefined && $.typedInfo(this, 4);
+    const n = Math.max(relative(b, len, len) - from, 0);
+    const C = speciesOf(this, MAKERS[kind]);
+    return checkView(tracking ? new C(buf, offset) : new C(buf, offset, n), kind, 0);
+  }
+  slice(a, b) {
+    const len = $.typedInfo(usable(this), 3), kind = $.typedInfo(this, 0);
+    const from = relative(a, len, 0), n = Math.max(relative(b, len, len) - from, 0);
+    const own = MAKERS[kind], C = speciesOf(this, own), size = KINDS[kind][1];
+    const out = C === own
+      ? $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, own.prototype)
+      : checkView(new C(n), kind, n);
+    if (!n) return out;
+    // The species constructor may shrink the source or return a view
+    // of the very same buffer. Slice reads and writes in forward order.
+    const count = Math.min(n, $.typedInfo(usable(this), 3) - from);
+    if (count <= 0) return out;
+    if ($.typedInfo(out, 0) !== kind) {
+      for (let i = 0; i < count; i++) out[i] = this[from + i];
+    } else {
+      const src = $.typedInfo(this, 1), start = $.typedInfo(this, 2) + from * size;
+      const dest = $.typedInfo(out, 1), at = $.typedInfo(out, 2);
+      $.bytesCopy(src, start, dest, at, count * size, true);
+    }
     return out;
   }
-  fill(v, a, b) {
+  fill(v, a = undefined, b) {
     const len = $.typedInfo(usable(this),3), kind = $.typedInfo(this,0);
     if (kind === 9 || kind === 10) {
       if (typeof v === 'number') throw new TypeError('Expected a BigInt');
@@ -153,23 +247,69 @@ class TypedArray {
     for (let n = size; n < count*size; n *= 2) $.bytesCopy(buf,at,buf,at+n,Math.min(n,count*size-n));
     return this;
   }
-  map(f, t) { const n = this.length, out = new this.constructor(n); for (let i = 0; i < n; i++) out[i] = f.call(t, this[i], i, this); return out; }
-  filter(f, t) { const out = []; for (let i = 0; i < this.length; i++) { const v = this[i]; if (f.call(t, v, i, this)) out.push(v); } return new this.constructor(out); }
-  sort(f) {
-    if (f !== undefined && typeof f !== 'function') throw new TypeError('The comparison function must be either a function or undefined');
-    const l = Array.from(this).sort(f || ((a, b) => (a < b ? -1 : a > b ? 1 : a === 0 && b === 0 ? (Object.is(a, b) ? 0 : Object.is(a, -0) ? -1 : 1) : a !== a ? (b !== b ? 0 : 1) : b !== b ? -1 : 0)));
-    for (let i = 0; i < l.length; i++) this[i] = l[i];
-    return this;
+  map(f, t = undefined) {
+    const n = $.typedInfo(usable(this), 3);
+    if (typeof f !== 'function') throw new TypeError('Callback is not a function');
+    const out = viewResult(this, n);
+    return applyViewCallback($.viewMap, this, [f, t, out, n]);
   }
-  toSorted(f) { return new this.constructor(this).sort(f); }
-  toReversed() { return new this.constructor(this).reverse(); }
-  with(i, v) { const n = this.length; i = Math.trunc(i) || 0; if (i < 0) i += n; if (i < 0 || i >= n) throw new RangeError('Invalid typed array index'); const out = new this.constructor(this); out[i] = v; return out; }
-  static from(src, f, t) { const l = Array.from(src, f, t); return new this(l); }
-  static of(...l) { return new this(l); }
+  filter(f, t = undefined) {
+    // Filter chooses the species only once the kept values are known.
+    const kept = applyViewCallback($.viewFilter, this, [f, t]);
+    const out = viewResult(this, kept.length);
+    for (let i = 0; i < kept.length; i++) out[i] = kept[i];
+    return out;
+  }
+  sort(compare) { return sortView(this, compare, false); }
+  toSorted(compare) { return sortView(this, compare, true); }
+  toReversed() {
+    const n = $.typedInfo(usable(this), 3), out = new (intrinsicView(this))(n);
+    for (let i = 0; i < n; i++) out[i] = this[n - i - 1];
+    return out;
+  }
+  with(i, v) {
+    const n = $.typedInfo(usable(this), 3), kind = $.typedInfo(this, 0);
+    i = Math.trunc(+i) || 0;
+    if (i < 0) i += n;
+    if (bigView(kind)) {
+      const cell = new MAKERS[kind](1);
+      cell[0] = v;
+      v = cell[0];
+    } else v = +v;
+    if (i < 0 || i >= $.typedInfo(this, 3)) throw new RangeError('Invalid typed array index');
+    const out = new MAKERS[kind](n);
+    for (let k = 0; k < n; k++) out[k] = k === i ? v : this[k];
+    return out;
+  }
+  toLocaleString(locales = undefined, options = undefined) {
+    const n = $.typedInfo(usable(this), 3);
+    let s = '';
+    for (let i = 0; i < n; i++) {
+      const v = this[i];
+      if (i) s += ',';
+      if (v !== undefined) s += str(v.toLocaleString(locales, options));
+    }
+    return s;
+  }
+  static from(src, f = undefined, t = undefined) {
+    if (f !== undefined && typeof f !== 'function') throw new TypeError('Mapper is not a function');
+    const iter = src[Symbol.iterator];
+    const input = iter == null ? src : Array.from({[Symbol.iterator]() { return applyViewCallback(iter, src, []); }});
+    const n = Math.min(9007199254740991, Math.max(0, Math.trunc(+input.length) || 0));
+    const out = viewFromLength(this, n);
+    for (let i = 0; i < n; i++) out[i] = f === undefined ? input[i] : applyViewCallback(f, t, [input[i], i]);
+    return out;
+  }
+  static of(...items) {
+    const out = viewFromLength(this, items.length);
+    for (let i = 0; i < items.length; i++) out[i] = items[i];
+    return out;
+  }
   static get [Symbol.species]() { return this; }
 }
-for (const n of ['at', 'copyWithin', 'entries', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'reduce', 'reduceRight', 'reverse', 'some', 'toLocaleString', 'toString', 'values']) hide(TypedArray.prototype, n, Array.prototype[n]);
-hide(TypedArray.prototype, Symbol.iterator, Array.prototype.values);
+for (const n of Object.getOwnPropertyNames($.viewMethods)) hide(TypedArray.prototype, n, $.viewMethods[n]);
+hide(TypedArray.prototype, 'toString', Array.prototype.toString);
+hide(TypedArray.prototype, Symbol.iterator, TypedArray.prototype.values);
 for (const k of Object.getOwnPropertyNames(TypedArray.prototype)) { const d = Object.getOwnPropertyDescriptor(TypedArray.prototype, k); if (d.enumerable) Object.defineProperty(TypedArray.prototype, k, { ...d, enumerable: false }); }
 
 const KINDS = [['Uint8Array', 1], ['Int8Array', 1], ['Uint16Array', 2], ['Int16Array', 2], ['Uint32Array', 4], ['Int32Array', 4], ['Float32Array', 4], ['Float64Array', 8], ['Uint8ClampedArray', 1], ['BigInt64Array', 8], ['BigUint64Array', 8], ['Float16Array', 2]];

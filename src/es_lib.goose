@@ -45,6 +45,38 @@ fn wk_symbol(es: Es&, name: const u8[:]) -> i64 {
     return s;
 }
 
+// A distinct builtin for each typed-array method keeps borrowing
+// Array.prototype methods generic. The loops share their callback and
+// short-circuit logic. Typed views use internal lengths and visit every
+// index from the initial range, including after a resize in a callback.
+const TYPED_METHOD_OFFSET: i64 = 40;
+fn sequence_methods(es: Es&, proto: i64, view: bool) {
+    let offset = if view { TYPED_METHOD_OFFSET } else { 0 };
+    def_fn(es, proto, "join", 317 + offset, 1);
+    def_fn(es, proto, "reverse", 318 + offset, 0);
+    def_fn(es, proto, "indexOf", 319 + offset, 1);
+    def_fn(es, proto, "lastIndexOf", 320 + offset, 1);
+    def_fn(es, proto, "includes", 321 + offset, 1);
+    def_fn(es, proto, "find", 322 + offset, 1);
+    def_fn(es, proto, "findIndex", 323 + offset, 1);
+    def_fn(es, proto, "findLast", 324 + offset, 1);
+    def_fn(es, proto, "findLastIndex", 325 + offset, 1);
+    if !view {
+        def_fn(es, proto, "filter", 326, 1);
+        def_fn(es, proto, "map", 327, 1);
+    }
+    def_fn(es, proto, "forEach", 328 + offset, 1);
+    def_fn(es, proto, "reduce", 329 + offset, 1);
+    def_fn(es, proto, "reduceRight", 330 + offset, 1);
+    def_fn(es, proto, "some", 331 + offset, 1);
+    def_fn(es, proto, "every", 332 + offset, 1);
+    if view {
+        def_fn(es, proto, "keys", 337 + offset, 0);
+        def_fn(es, proto, "values", 338 + offset, 0);
+        def_fn(es, proto, "entries", 339 + offset, 0);
+    }
+}
+
 fn es_init(es: Es&) {
     es.accessors.push(Accessor {});
     es.field_ic.clear();
@@ -320,22 +352,7 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     def_fn(es, P_ARRAY, "slice", 314, 2);
     def_fn(es, P_ARRAY, "splice", 315, 2);
     def_fn(es, P_ARRAY, "concat", 316, 1);
-    def_fn(es, P_ARRAY, "join", 317, 1);
-    def_fn(es, P_ARRAY, "reverse", 318, 0);
-    def_fn(es, P_ARRAY, "indexOf", 319, 1);
-    def_fn(es, P_ARRAY, "lastIndexOf", 320, 1);
-    def_fn(es, P_ARRAY, "includes", 321, 1);
-    def_fn(es, P_ARRAY, "find", 322, 1);
-    def_fn(es, P_ARRAY, "findIndex", 323, 1);
-    def_fn(es, P_ARRAY, "findLast", 324, 1);
-    def_fn(es, P_ARRAY, "findLastIndex", 325, 1);
-    def_fn(es, P_ARRAY, "filter", 326, 1);
-    def_fn(es, P_ARRAY, "map", 327, 1);
-    def_fn(es, P_ARRAY, "forEach", 328, 1);
-    def_fn(es, P_ARRAY, "reduce", 329, 1);
-    def_fn(es, P_ARRAY, "reduceRight", 330, 1);
-    def_fn(es, P_ARRAY, "some", 331, 1);
-    def_fn(es, P_ARRAY, "every", 332, 1);
+    sequence_methods(es, P_ARRAY, false);
     def_fn(es, P_ARRAY, "sort", 333, 1);
     def_fn(es, P_ARRAY, "flat", 334, 0);
     def_fn(es, P_ARRAY, "flatMap", 335, 1);
@@ -1863,7 +1880,16 @@ recursive fn native_array(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
     }
     return v, ok;
 }
-recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+recursive fn sequence_length(es: Es&, o: Val, view: bool) -> i64, bool {
+    if view { return typed_len(es, o.r), true; }
+    return len_of(es, o);
+}
+recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    let view = code >= 317 + TYPED_METHOD_OFFSET;
+    let id = if view { code - TYPED_METHOD_OFFSET } else { code };
+    if view && (this.k != VK_OBJ || es.objs[this.r].cls != OC_HOST || (id != 327 && typed_lost(es, this.r))) {
+        return v_undef(), throw_type(es, "Invalid or out-of-bounds typed array");
+    }
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     if id == 300 {
@@ -2148,7 +2174,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 }
             }
             var sep = atom(es, ",");
-            let jlen, jok = len_of(es, o);
+            let jlen, jok = sequence_length(es, o, view);
             if !jok { return v_undef(), false; }
             if id == 317 && a0.k != VK_UNDEF {
                 let s, ok = to_string(es, a0);
@@ -2166,7 +2192,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return r, ok;
         },
         318 => {
-            let len, ok = len_of(es, o);
+            let len, ok = sequence_length(es, o, view);
             if !ok { return v_undef(), false; }
             if fast {
                 if el_uniform(es, o.r) { return o, true; }
@@ -2196,12 +2222,20 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return v_obj(out), true;
         },
         319, 320, 321 => {
-            let len, ok = len_of(es, o);
+            let len, ok = sequence_length(es, o, view);
             if !ok { return v_undef(), false; }
             if len == 0 { if id == 321 { return v_bool(false), true; } return v_int(-1), true; }
             if id == 320 {
                 var i = len - 1;
-                if argc > 1 { let n, ok2 = to_number(es, a1); let x = to_integer_f(n); if x < 0.0 { i = ((len as f64) + x) as! i64; } else { i = min(x as! i64, len - 1); } }
+                if argc > 1 {
+                    let n, converted = to_number(es, a1);
+                    if !converted { return v_undef(), false; }
+                    let x = to_integer_f(n);
+                    if x < -(len as f64) { return v_int(-1), true; }
+                    if x < 0.0 { i = ((len as f64) + x) as! i64; }
+                    else if x < (len as f64) { i = x as! i64; }
+                }
+                if view { i = min(i, typed_len(es, o.r) - 1); }
                 while i >= 0 {
                     if !fast || el_get(es, o.r, i).k != VK_HOLE {
                         let v, ok3 = get_index(es, o, i as f64);
@@ -2212,8 +2246,15 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 return v_int(-1), true;
             }
             var i: i64 = 0;
-            if argc > 1 { let n, ok2 = to_number(es, a1); i = rel_index(n, len); }
-            while i < len {
+            if argc > 1 {
+                let n, converted = to_number(es, a1);
+                if !converted { return v_undef(), false; }
+                i = rel_index(n, len);
+            }
+            // indexOf skips indices lost during conversion. includes
+            // reads those positions as undefined.
+            let stop = if view && id == 319 { min(len, typed_len(es, o.r)) } else { len };
+            while i < stop {
                 var v = v_undef();
                 if fast {
                     v = el_get(es, o.r, i);
@@ -2234,7 +2275,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return v_int(-1), true;
         },
         322, 323, 324, 325 => {
-            let len, ok = len_of(es, o);
+            let len, ok = sequence_length(es, o, view);
             if !ok { return v_undef(), false; }
             if !is_callable(es, a0) { throw_type(es, "predicate is not a function"); return v_undef(), false; }
             let rev = id == 324 || id == 325;
@@ -2254,8 +2295,13 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return v_int(-1), true;
         },
         326, 327, 328, 331, 332 => {
-            let len, ok = len_of(es, o);
+            // The typed map wrapper validates and takes the length before
+            // allocating the result. A species constructor can then change
+            // the source. Keep visiting the original indices in that case.
+            let mapping = view && id == 327;
+            let size, ok = sequence_length(es, o, view);
             if !ok { return v_undef(), false; }
+            let len = if mapping { arg(es, ab, argc, 3).n as! i64 } else { size };
             if !is_callable(es, a0) {
                 throw_not_fn(es, a0);
                 return v_undef(), false;
@@ -2263,7 +2309,10 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             var out: i64 = -1;
             var fresh = true;
             var kept: i64 = 0;
-            if id == 326 || id == 327 {
+            if mapping {
+                out = arg(es, ab, argc, 2).r;
+                fresh = false;
+            } else if id == 326 || id == 327 {
                 let result, direct, made = array_species_create(es, o, if id == 327 { len } else { 0 });
                 if !made { return v_undef(), false; }
                 out = result;
@@ -2283,7 +2332,8 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                     if v.k == VK_HOLE && es.objs[o.r].count == 0 && es.objs[o.r].seed_idx < 0 &&
                         es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) { continue; }
                 }
-                if !is_arr || v.k == VK_HOLE {
+                if view { v = typed_get(es, o.r, i); }
+                else if !is_arr || v.k == VK_HOLE {
                     if o.k == VK_OBJ {
                         let gv, read = splice_read(es, o.r, i);
                         if !read { return v_undef(), false; }
@@ -2318,7 +2368,9 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                     }
                 }
                 else if id == 327 {
-                    if !fresh {
+                    if mapping {
+                        if !set_index(es, v_obj(out), i as f64, r) { return v_undef(), false; }
+                    } else if !fresh {
                         if !array_result_write(es, out, false, i, r) { return v_undef(), false; }
                     } else if es.objs[out].el_cap >= len {
                         es.els[(es.objs[out].el_start as i64) + i] = val_pack(r);
@@ -2336,7 +2388,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             return v_undef(), true;
         },
         329, 330 => {
-            let len, ok = len_of(es, o);
+            let len, ok = sequence_length(es, o, view);
             if !ok { return v_undef(), false; }
             if !is_callable(es, a0) { throw_type(es, "reducer is not a function"); return v_undef(), false; }
             let rev = id == 330;
