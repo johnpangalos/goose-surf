@@ -353,3 +353,70 @@ for(const scale of [1,1.25,2]){
   if(process.env.BASE_ENGINE) assert.deepEqual(live,canvasBands(process.env.BASE_ENGINE,scale,true));
 }
 console.log('72 canvas frames match full redraws after partial updates, scaling and resizing');
+
+// A static transform and opacity group sits inside an animated card.
+// Both canvases can change without altering any CSS or layout. Compare
+// with rebuilding every layer, even when partial presentation is disabled.
+function nestedCards(engine, fresh, scale, filter='contrast(.9) saturate(.8)') {
+  const commands=[{t:'commit',url:'https://fixture.invalid/',
+    metrics:{width:520,height:398,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body{margin:0;background:#112139}
+      article{position:absolute;left:62px;top:80px;width:144px;height:96px;background:teal;border-radius:22%}
+      article+article{left:184px;top:128px;background:#a12}
+      strong{position:absolute;left:14px;top:3px;transform:rotate(-7deg);color:white;opacity:.73;
+        font:16px Arial;filter:${filter}}
+      canvas{position:absolute;top:30px;left:15px}canvas+canvas{top:57px;left:42px}
+    </style>
+    <article><strong>Chart</strong><canvas width=70 height=23></canvas><canvas width=65 height=21></canvas></article>
+    <article><strong>Overlap</strong></article>
+    <script>
+      const layers=Array.from(document.querySelectorAll('article'),(card,i)=>{
+        const a=card.animate({transform:['translateX(-22px) rotate(0deg)','translateX(40px) rotate(245deg)'],
+          opacity:[.5,1]},2000);
+        a.pause();a.currentTime=184+640*i;return a;
+      });
+      const [a,b]=Array.from(document.querySelectorAll('canvas'),c=>c.getContext('2d'));
+      function fill(ctx,color){ctx.fillStyle=color;ctx.fillRect(0,0,70,23)}
+      fill(a,'orange');fill(b,'pink');
+    </script>`}];
+  const steps=[
+    '', '', 'fill(a,"red")', 'fill(b,"lime")', 'a.clearRect(12,1,29,18)',
+    'layers[1].currentTime=1460', 'layers[0].currentTime=610', 'fill(b,"purple")',
+    'a.putImageData(b.getImageData(0,0,30,17),30,4)', 'b.canvas.width=23', 'fill(b,"white")',
+    'layers[1].currentTime=170', 'a.clearRect(0,0,70,23)', 'layers[0].currentTime=480',
+    'const child=document.querySelector("strong").animate({transform:["rotate(0)","rotate(48deg)"]},1000);child.pause();child.currentTime=100',
+    'child.currentTime=820'
+  ];
+  for (const [i,change] of steps.entries()) {
+    commands.push({t:'cdp',id:2*i+1,method:'Runtime.evaluate',params:{expression:
+      change+';'+(fresh?'document.documentElement.toggleAttribute("data-force");':'')+'void 0'}});
+    commands.push({t:'cdp',id:2*i+2,method:'Page.captureScreenshot',
+      params:{format:'png',skipPartial:fresh,reportRaster:true}});
+  }
+  const {images,modes}=captureFrames(engine,commands);
+  assert.equal(images.length,steps.length);
+  assert.equal(images[0],images[1]);
+  assert.notEqual(images[1],images[2]);
+  assert.notEqual(images[2],images[3]);
+  assert.notEqual(images.at(-2),images.at(-1));
+  if(!fresh && engine==='out/ks-engine') {
+    assert.equal(modes[2],true);
+    assert.equal(modes[3],true);
+    assert.equal(modes.at(-1),false);
+  }
+  return images;
+}
+for(const scale of [1,1.25,2]){
+  const live=nestedCards('out/ks-engine',false,scale);
+  assert.deepEqual(live,nestedCards('out/ks-engine',true,scale));
+  // The old filter padding moved samples at fractional device scales.
+  if(Number.isInteger(scale) && process.env.BASE_ENGINE)
+    assert.deepEqual(live,nestedCards(process.env.BASE_ENGINE,false,scale));
+}
+console.log('48 nested frames match full redraws across canvas writes and independent animations');
+for (const scale of [1.25,1.5]) {
+  const plain=nestedCards('out/ks-engine',true,scale,'none');
+  assert.deepEqual(nestedCards('out/ks-engine',false,scale,'saturate(1)'),plain);
+}
+console.log('32 fractional-scale frames keep their pixels under a neutral filter');

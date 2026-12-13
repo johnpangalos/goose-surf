@@ -109,6 +109,14 @@ text to every box. The `sparse` scene uses the same text cards, freezes 46
 at 340 ms and seeks the first two. The `separated` scene moves the first
 and last cards, covering opposite corners of the viewport. The two
 cases exercise the cost of repainting between unrelated changes.
+
+The `layers` variant adds a small canvas to every card. Each label has
+its own rotation, opacity and saturation filter. Two cards move while
+the eleventh card stays still and redraws its chart. The benchmark checks
+that both the moving card and the stationary chart change in the PNG.
+The [frame tests](../test/retained.mjs) compare canvas edits inside a
+transformed group with fresh redraws at three device scales.
+
 The [partial frame comparison](partial-rendering.json) used
 `RUNS=12 CPU_TIME=1` with `compare` for `sparse`, `separated`, `cards`,
 `mixed` and `paint`. Use the host, engine and assets from `a44d5dd`

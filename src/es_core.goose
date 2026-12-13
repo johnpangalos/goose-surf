@@ -300,6 +300,7 @@ struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
 struct PaintSpan { ink: InkRect, color: i64 = 0, mask: i64 = -1, step: i64 = 0, image: i64 = -1 }
 struct SpanImage { src: i64, serial: i64, x: f64, y: f64, kx: f64, ky: f64 }
 struct FrameLayer {
+    revision: i64 = 0,
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, item: i64 = -1,
 }
@@ -513,6 +514,7 @@ struct ColShare { c: Col, w: f64 }
 // An image a style mentions: how 0 not asked for, 1 asked for, 2 here, 3 broken, 4 free;
 // either pixels or the root of an SVG.
 struct RasterLayer {
+    revision: i64 = 0,
     node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64,
     ink: i64[4] = [0; 4], field: i64[4] = [0; 4],
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
@@ -523,7 +525,7 @@ struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
-    serial: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
+    serial: i64 = 0, written: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64 }
@@ -962,6 +964,7 @@ root struct Es {
     fb_at: i64 = 0,    // start of the active layer in the RGB stack
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
+    fill_ink: i64[4] = [0; 4],
     fill_inner: i64[4] = [0; 4],
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],

@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http|scene]
+// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|lifetime|churn|resources|frames|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'lifetime', 'churn', 'resources', 'frames', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -159,7 +159,10 @@ async function measureMotion(page) {
 // Seek rather than race a live clock. Every browser paints the same 14
 // frames. The first two warm up the renderer and PNG encoder.
 async function animatedCards(page) {
-  await page.setContent('<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}</style>');
+  const nested = workload === 'layers' ? `
+    strong{display:block;position:absolute;left:8px;top:3px;transform:rotate(-7deg);opacity:.83;color:white;font:14px Arial;filter:saturate(.7)}
+    canvas{position:absolute;top:26px;left:12px}` : '';
+  await page.setContent(`<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}${nested}</style>`);
   await page.evaluate(scene => {
     window.anims = Array.from({length:48}, (_, i) => {
       const el = document.createElement('div');
@@ -170,6 +173,16 @@ async function animatedCards(page) {
         el.style.borderRadius = 6 + (i % 6) * 7 + '%';
       }
       if (scene === 'cards' || scene === 'sparse' || scene === 'separated') el.innerHTML = '<span style="font:14px Arial;color:white">Snapshots</span>';
+      if (scene === 'layers') {
+        el.innerHTML = '<strong>Track '+i+'</strong>';
+        const c = document.createElement('canvas');
+        c.width=56; c.height=23;
+        const g=c.getContext('2d');
+        g.fillStyle='orange';
+        for (let j=0;j<7;j++) g.fillRect(8*j,0,6,(i+j*3)%23);
+        el.append(c);
+        if (i===10) window.chart=g;
+      }
       document.body.append(el);
       const a = el.animate({
         transform:['translateX(10px) rotate(0deg)', 'translateX(50px) rotate(360deg)'],
@@ -178,9 +191,9 @@ async function animatedCards(page) {
       a.pause();
       return a;
     });
-    if (scene === 'sparse' || scene === 'separated') {
+    if (scene === 'sparse' || scene === 'separated' || scene === 'layers') {
       // Keep 46 cards fixed. Move two neighbours or two opposite corners.
-      const second = scene === 'sparse' ? 1 : window.anims.length - 1;
+      const second = scene === 'separated' ? window.anims.length - 1 : 1;
       for (let i=1; i<window.anims.length; i++) if (i !== second) window.anims[i].currentTime = 340;
       window.anims = [window.anims[0], window.anims[second]];
     }
@@ -208,6 +221,13 @@ async function measurePaint(page) {
   for (let frame = 0; frame < 14; frame++) {
     const start = performance.now();
     if (canvas) await page.evaluate(f => window.drawBar(f), frame);
+    else if (workload === 'layers') await page.evaluate(f=>{
+      // The changing chart lives in a stationary card, separate from both moving groups.
+      window.chart.clearRect(0,0,56,23);
+      window.chart.fillStyle=f%2?'orange':'lime';
+      window.chart.fillRect(f,1,24,16);
+      window.anims.forEach((a,i)=>a.currentTime=f*50+10*i);
+    }, frame);
     else await page.evaluate(t => window.anims.forEach((a, i) => a.currentTime = t + 10 * i), frame * 50);
     const sought = performance.now();
     last = await page.screenshot();
@@ -229,6 +249,15 @@ async function measurePaint(page) {
     assert.equal(pixel(after, 845), 0x22bcaa);
     assert.equal(after.readUIntBE(3 * (1280 * 100 + 65), 3), 0x22bcaa);
   } else assert.notEqual(pixel(after, 110), 0x112139);
+  if (workload === 'layers') {
+    // The eleventh card is fixed at row two, column three. Only its canvas changes.
+    let changed=0;
+    for (let y=148; y<250; y++) for (let x=346; x<490; x++) {
+      const at=3*(y*1280+x);
+      if (before.readUIntBE(at,3)!==after.readUIntBE(at,3)) changed++;
+    }
+    assert(changed>100, 'The chart in the stationary card did not update');
+  }
   for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
   const mid = samples => (samples[5] + samples[6]) / 2;
   return {medianCaptureMs:mid(times), p90CaptureMs:times[10],
@@ -367,7 +396,7 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
     const times = await run(page, i, session, targets);

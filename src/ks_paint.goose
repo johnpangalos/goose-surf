@@ -1888,6 +1888,25 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
         i += 1;
     }
 }
+// Colour and opacity filters keep pixels at their original coordinates.
+// Their children already contribute all the ink to the group's bounds.
+fn filter_spreads(es: Es&, st: i64) -> bool {
+    let v = sv(es, st, X_FILTER);
+    if v.k != CV_STR { return false; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    var spread = false;
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "blur") || str_eq_ascii(es, t.s, "drop-shadow") || str_eq_ascii(es, t.s, "url")) {
+            spread = true;
+            break;
+        }
+    }
+    es.vt.resize(mark);
+    return spread;
+}
 // What items lo..hi of the display list cover, in the coordinates of
 // transform ti.
 fn items_bounds(es: Es&, lo: i64, hi: i64, ti: i64) -> f64, f64, f64, f64 {
@@ -1905,7 +1924,7 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
             let c = es.boxes[d.box];
             if d.k == 2 || d.box != b && c.tf == ti && s_kw(es, c.st, X_POSITION) == W_STATIC && sv(es, c.st, X_TRANSFORM).k != CV_STR { continue; }
         }
-        else if d.k == 4 && sv(es, es.boxes[d.box].st, X_FILTER).k != CV_STR { continue; }
+        else if d.k == 4 && !filter_spreads(es, es.boxes[d.box].st) { continue; }
         var q = es.boxes[d.box];
         var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
         if d.k == 2 { let f = es.frags[d.f]; q = es.boxes[f.box]; r = Rect { x: q.ax + f.x, y: q.ay + f.y, w: f.w, h: f.h }; }
@@ -1963,7 +1982,7 @@ fn inner_columns(u: f64, step: f64, a: i64, b: i64, lo: i64, hi: i64) -> i64, i6
     let x = max(lo as f64, min(p, q));
     let end = min(hi as f64, max(p, q));
     if !(x < end) { return lo, lo; }
-    return (x as! i64) + 1, end as! i64;
+    return if min(p, q) < (lo as f64) { lo } else { (x as! i64) + 1 }, min(hi, (end as! i64) + 1);
 }
 
 // Bound the whole bilinear footprint, including the transparent apron.
@@ -2029,6 +2048,7 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let s = shape_part(es, b, shape, how);
     let x0 = max(es.cx0, floor(s.x0) as! i64); let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
     let y0 = max(es.cy0, floor(s.y0) as! i64); let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    es.fill_ink = [x0,y0,x1,y1];
     let key: f64[31] = [w as f64, h as f64, x0 as f64, y0 as f64, x1 as f64, y1 as f64,
         s.x0, s.y0, s.x1, s.y1, s.tl, s.tr, s.br, s.bl, s.tlv, s.trv, s.brv, s.blv,
         s.tlk, s.trk, s.brk, s.blk, s.tl_dx, s.tl_dy, s.tr_dx, s.tr_dy, s.br_dx, s.br_dy, s.bl_dx, s.bl_dy, (color & 255) as f64];
@@ -2113,18 +2133,33 @@ fn texture_bounds(es: Es&, w: i64, h: i64) -> i64[4], i64[4] {
 // layer of their own, which is then drawn through the box's matrix.
 // Keep the local, unattenuated RGBA. Projection, opacity, parent clips
 // and overlap with other layers are evaluated afresh in display order.
-// Skip nested effects, controls and mutable drawing surfaces.
-fn raster_candidate(es: Es&, b: i64, lo: i64, hi: i64) -> bool {
+// A static descendant transform or opacity group is part of the local
+// image. Walk through its display items too. Reject independent animations,
+// backdrop-dependent effects and controls. A write to any constituent
+// bitmap advances the maximum revision, even if the DOM did not change.
+fn raster_revision(es: Es&, b: i64, lo: i64, hi: i64) -> i64 {
     let n = es.boxes[b].node;
-    if n < 0 || !es.raster_motion.contains(n) || es.nodes[n].box != b || es.print { return false; }
+    if n < 0 || !es.raster_motion.contains(n) || es.nodes[n].box != b || es.print || es.any_blend { return -1; }
+    var revision: i64 = 0;
     for i in lo..hi {
         let d = es.dl[i];
-        if d.k != 1 && d.k != 2 { return false; }
         let q = es.boxes[if d.k == 2 { es.frags[d.f].box } else { d.box }];
-        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) { return false; }
-        if q.kind == BX_REPL && (q.node < 0 || es.nodes[q.node].name != A_IMG || !es.node_img.contains(q.node)) { return false; }
+        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) { return -1; }
+        if d.k == 3 || d.k == 4 {
+            if d.box == b || q.st < 0 || (q.m3 >= 0 && (es.form3[q.m3].up >= 0 || keeps_depth(es, d.box))) ||
+                s_kw(es, q.st, X_BACKDROP_FILTER) != W_NONE ||
+                s_kw(es, q.st, X_MIX_BLEND_MODE) != W_NORMAL || s_kw(es, q.st, X_MASK_IMAGE) != W_NONE ||
+                s_kw(es, q.st, X_CLIP_PATH) != W_NONE || filter_spreads(es, q.st) { return -1; }
+        } else if d.k != 1 && d.k != 2 { return -1; }
+        if q.kind == BX_REPL {
+            if q.node < 0 || (es.nodes[q.node].name != A_IMG && es.nodes[q.node].name != A_CANVAS) { return -1; }
+            let image = es.node_img.get(q.node);
+            if !image { return -1; }
+            let m = es.imgs[image];
+            revision = max(revision, max(m.written, m.serial));
+        }
     }
-    return true;
+    return revision;
 }
 // Save the backdrop and the finished RGB together, only after the same
 // projection occurs twice. Moving layers never reserve patch memory.
@@ -2252,9 +2287,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     }
     var retained: i64 = -1;
     var keep = false;
+    var replace: i64 = -1;
+    var revision: i64 = -1;
     let node = es.boxes[b].node;
     let bytes = w * h * 4;
-    if solid < 0 && flat && t.parent < 0 && !larger && bytes <= 524288 && raster_candidate(es, b, start, hi) {
+    if solid < 0 && flat && t.parent < 0 && !larger && bytes <= 524288 {
+        revision = raster_revision(es, b, start, hi);
+    }
+    if revision >= 0 {
         if es.raster_ver != es.dom_ver {
             es.raster_layers.clear();
             es.raster_rgba.clear();
@@ -2264,7 +2304,8 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         for i in es.raster_layers.len {
             let r = es.raster_layers[i];
             if r.node == node && r.x == x0 && r.y == y0 && r.scale == k && r.w == w && r.h == h {
-                retained = i;
+                if r.revision == revision { retained = i; }
+                else { replace = i; }
                 break;
             }
         }
@@ -2273,9 +2314,17 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if solid < 0 && retained < 0 { paint_range(es, start, hi); }
     es.p_exact = exact;
     if solid >= 0 || retained >= 0 { layer_restore(es, view); } else { layer_close(es, view); }
-    if keep && w > 0 && h > 0 {
+    if replace >= 0 {
         let ink, field = texture_bounds(es, w, h);
-        es.raster_layers.push(RasterLayer { node: node, ink: ink, field: field, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
+        let at = es.raster_layers[replace].at;
+        es.raster_rgba[at..at+bytes].copy_from(es.lay[..]);
+        es.raster_layers[replace].ink = ink;
+        es.raster_layers[replace].field = field;
+        es.raster_layers[replace].revision = revision;
+        es.raster_layers[replace].ready = false;
+    } else if keep && w > 0 && h > 0 {
+        let ink, field = texture_bounds(es, w, h);
+        es.raster_layers.push(RasterLayer { node: node, revision: revision, ink: ink, field: field, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
         es.raster_rgba.append(es.lay[..]);
     }
     set_clip(es, t.clip);
@@ -2305,11 +2354,11 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         let inner = es.fill_inner;
         let dx0 = 0.5 / ps + pdx - t.e;
         let du = t.d / ps / det * k; let dv = -t.b / ps / det * k;
-        let scan = ScanMap { ink: [0,0,w,h], inner: inner, du: du, dv: dv,
+        let scan = ScanMap { ink: es.fill_ink, inner: inner, du: du, dv: dv,
             red: red, green: green, blue: blue, under: under };
         // Bound cancellation in the inverse for extreme coordinates and
         // nearly singular transforms. Those use per-pixel mapping throughout.
-        let spans = direct && inner[2] > inner[0] && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
+        let spans = direct && es.fill_ink[2] > es.fill_ink[0] && es.fill_ink[3] > es.fill_ink[1] && abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
             max(abs_f(du), abs_f(dv)) * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
         for y in oy0..oy1 {
             let dy = ((y as f64) + 0.5) / ps + pdy - t.f;
@@ -2574,7 +2623,8 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
             (t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d) { return false; }
         var lo = i + 1;
         if lo < d.f && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == d.f { lo += 1; }
-        if !raster_candidate(es, b, lo, d.f) { return false; }
+        let revision = raster_revision(es, b, lo, d.f);
+        if revision < 0 { return false; }
         let opacity = s_num(es, q.st, X_OPACITY, 1.0);
         let x, y, x1, y1 = items_bounds(es, i + 1, d.f, q.tf);
         if x1 <= x || y1 <= y { return false; }
@@ -2584,7 +2634,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
             es.frame_layers.push(FrameLayer {});
         }
         let old = es.frame_layers[count];
-        if !same || old.node != q.node || old.key != sig {
+        if !same || old.node != q.node || old.key != sig || old.revision != revision {
             let r = tf_bounds(es, q.tf, floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
             let ink = InkRect {
                 x: max(0, (floor(dev_x(es, r.x)) as! i64) - 1),
@@ -2593,7 +2643,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 bottom: min(es.ph, (ceil_f(dev_y(es, r.y + r.h)) as! i64) + 1),
             };
             if same { frame_invalidate(es, old.ink); frame_invalidate(es, ink); }
-            es.frame_layers[count] = FrameLayer { node: q.node, key: sig, ink: ink };
+            es.frame_layers[count] = FrameLayer { node: q.node, revision: revision, key: sig, ink: ink };
         }
         es.frame_layers[count].item = i;
         count += 1;
