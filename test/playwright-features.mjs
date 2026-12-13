@@ -5062,6 +5062,50 @@ T.frameListenerLifetime = async ({page}) => {
     return [offline, ping(after), ping(loose), seen];
   }), [[true,false,false,true],true,true,[0,3,5,2]]);
 };
+T.frameIntrinsics = async ({page,context}) => {
+  await page.goto(base + '/');
+  const results = await page.evaluate(() => {
+    const make = d => d.body.appendChild(d.createElement('iframe')).contentWindow;
+    const a = make(document);
+    const marker = Symbol.for('frame-marker');
+    a.Array.prototype[marker] = 'first';
+    const b = make(document), c = make(b.document);
+    const samples = [a,b,c].map(w => {
+      const owned = ['Object','Array','Function','Map','Promise','Error','TypeError','Symbol','RegExp'];
+      const F = new w.Function('return window');
+      F.prototype = null;
+      let reads = 0;
+      const target = new Proxy(F, {get(f,k) { if (k === 'prototype') reads++; return f[k]; }});
+      const made = [Array, Map, Error, ArrayBuffer, Uint16Array, DataView].map(C => {
+        const args = C === DataView ? [new ArrayBuffer(8)] : [];
+        return Object.getPrototypeOf(Reflect.construct(C,args,target)) === w[C.name].prototype;
+      });
+      const childError = (() => { try { w.Object.keys(null); } catch (e) { return e instanceof w.TypeError && !(e instanceof TypeError); } })();
+      return [
+        owned.every(k => w[k] !== window[k] && w[k].prototype !== window[k].prototype),
+        w.Symbol.iterator === Symbol.iterator && w.Symbol.for('frame-marker') === marker,
+        w.eval('[]')[marker] || '-', F() === w && F instanceof w.Function, made.every(Boolean), reads,
+        w.Array.prototype.slice.call([1]) instanceof w.Array, w.eval('[1]').map(Number) instanceof w.Array,
+        w.eval('(class C {})') instanceof w.Function, (new w.Function('return this')).call(2) instanceof w.Number,
+        childError,
+      ];
+    });
+    // Retaining a single native method must keep its defining realm alive.
+    window.savedFrom = a.Array.from;
+    window.savedMarker = marker;
+    a.frameElement.remove();
+    return [samples, [][marker] || '-', b.Array !== c.Array];
+  });
+  const expected = name => [true,true,name,true,true,6,true,true,true,true,true];
+  assert.deepEqual(results, [[expected('first'),expected('-'),expected('-')],'-',true]);
+  const c = await context.newCDPSession(page);
+  await c.send('HeapProfiler.collectGarbage');
+  await c.detach();
+  assert.deepEqual(await page.evaluate(() => {
+    const a = savedFrom([2,4]);
+    return [a[savedMarker], a.join(','), a instanceof Array];
+  }), ['first','2,4',false]);
+};
 T.frameIsolation = async ({page,context}) => {
   await page.goto(base + '/');
   const first = await page.evaluate(() => {

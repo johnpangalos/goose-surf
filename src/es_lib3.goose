@@ -131,10 +131,12 @@ fn init_collections(es: Es&) {
     def_fn(es, P_WEAKSET, "delete", 853, 1);
     put_prop(es, P_WEAKSET, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "WeakSet")), PF_CONF);
 
-    let pwr = obj_new(es, P_OBJECT, OC_PLAIN);
+    let pwr = obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN);
+    P_WEAKREF = pwr;
     def_ctor(es, "WeakRef", 861, 1, pwr);
     def_fn(es, pwr, "deref", 862, 0);
-    let pfr = obj_new(es, P_OBJECT, OC_PLAIN);
+    let pfr = obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN);
+    P_FINALIZATION = pfr;
     def_ctor(es, "FinalizationRegistry", 863, 1, pfr);
     def_fn(es, pfr, "register", 864, 2);
     def_fn(es, pfr, "unregister", 864, 1);
@@ -240,7 +242,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if id >= 827 { cls = OC_SET; proto = P_SET_ITER; }
             let t, ok = this_coll(es, this, cls, "iterator");
             if !ok { return v_undef(), false; }
-            let it = obj_new(es, iter_proto(es, realm_now(es), proto), OC_ITER);
+            let it = obj_new(es, js_intrinsic(es, proto), OC_ITER);
             var kind = ITK_MAP_ENTRIES;
             if id == 808 { kind = ITK_MAP_KEYS; }
             if id == 809 { kind = ITK_MAP_VALUES; }
@@ -271,7 +273,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         852 => { let t, ok = this_coll(es, this, OC_WEAKSET, "WeakSet.prototype.has"); if !ok { return v_undef(), false; } return v_bool(map_find(es, t, a0) >= 0), true; },
         853 => { let t, ok = this_coll(es, this, OC_WEAKSET, "WeakSet.prototype.delete"); if !ok { return v_undef(), false; } return v_bool(map_remove(es, t, a0)), true; },
         860 => {
-            let m = obj_new(es, P_MAP, OC_MAP);
+            let m = obj_new(es, js_intrinsic(es, P_MAP), OC_MAP);
             let t = map_new_tab(es);
             es.objs[m].a = t;
             let it, nx, ok = get_iterator(es, a0);
@@ -292,13 +294,13 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         },
         861 => {
             if a0.k != VK_OBJ { throw_type(es, "WeakRef: target must be an object"); return v_undef(), false; }
-            let o, ok = ordinary_create_from(es, nt, P_OBJECT, OC_PLAIN);
+            let o, ok = ordinary_create_from(es, nt, P_WEAKREF, OC_PLAIN);
             if !ok { return v_undef(), false; }
             es.objs[o].pv = val_pack(a0);
             return v_obj(o), true;
         },
         862 => { if this.k == VK_OBJ { return val_unpack(es.objs[this.r].pv), true; } return v_undef(), true; },
-        863 => { let o, ok = ordinary_create_from(es, nt, P_OBJECT, OC_PLAIN); return v_obj(o), ok; },
+        863 => { let o, ok = ordinary_create_from(es, nt, P_FINALIZATION, OC_PLAIN); return v_obj(o), ok; },
         864 => { return v_undef(), true; },
         _ => { return v_undef(), true; },
     }
@@ -328,7 +330,7 @@ fn init_promise(es: Es&) {
 // Create a promise whose prototype follows newTarget / this constructor.
 recursive fn promise_for_ctor(es: Es&, cv: Val) -> i64, bool {
     let p = promise_new(es);
-    if cv.k == VK_OBJ && cv.r != C_PROMISE {
+    if cv.k == VK_OBJ && cv.r != js_intrinsic(es, C_PROMISE) {
         let pv, ok = get(es, cv, A_PROTOTYPE);
         if !ok { return -1, false; }
         if pv.k == VK_OBJ { es.objs[p].proto = pv.r; }
@@ -377,9 +379,9 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             if !is_callable(es, a0) { throw_type(es, "Promise resolver is not a function"); return v_undef(), false; }
             let p = promise_new(es);
             if nt.k == VK_OBJ && nt.r != f {
-                let pv, ok = get(es, nt, A_PROTOTYPE);
+                let proto, ok = constructor_proto(es, nt, P_PROMISE);
                 if !ok { return v_undef(), false; }
-                if pv.k == VK_OBJ { es.objs[p].proto = pv.r; }
+                es.objs[p].proto = proto as i32;
             }
             let res, rej = resolving_functions(es, p);
             let r, ok = call2(es, a0, v_undef(), v_obj(res), v_obj(rej));
@@ -413,7 +415,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             if !is_callable(es, onf) { onf = v_undef(); }
             if !is_callable(es, onr) { onr = v_undef(); }
             var d = promise_new(es);
-            if es.objs[this.r].proto != P_PROMISE { es.objs[d].proto = es.objs[this.r].proto; }
+            if es.objs[this.r].proto != js_intrinsic(es, P_PROMISE) { es.objs[d].proto = es.objs[this.r].proto; }
             promise_then(es, this.r, onf, onr, d);
             return v_obj(d), true;
         },
@@ -437,7 +439,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             let onf = v_obj(es.objs[f].b);
             let r, ok = call0(es, onf, v_undef());
             if !ok { return v_undef(), false; }
-            let p, ok2 = promise_resolve_static(es, v_obj(C_PROMISE), r);
+            let p, ok2 = promise_resolve_static(es, v_obj(js_intrinsic(es, C_PROMISE)), r);
             if !ok2 { return v_undef(), false; }
             let thunk = make_native_anon(es, 923, 0);
             es.objs[thunk].pv = val_pack(a0);
@@ -454,7 +456,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
         },
         904 => {
             var cv = this;
-            if cv.k != VK_OBJ { cv = v_obj(C_PROMISE); }
+            if cv.k != VK_OBJ { cv = v_obj(js_intrinsic(es, C_PROMISE)); }
             let p, ok = promise_resolve_static(es, cv, a0);
             return v_obj(p), ok;
         },
@@ -483,7 +485,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
                 if done { break; }
                 el_set(es, values, idx, v_undef());
                 var cv = this;
-                if cv.k != VK_OBJ { cv = v_obj(C_PROMISE); }
+                if cv.k != VK_OBJ { cv = v_obj(js_intrinsic(es, C_PROMISE)); }
                 let np, ok3 = promise_resolve_static(es, cv, v);
                 if !ok3 { let e = es.exc; promise_reject(es, p, e); return v_obj(p), true; }
                 es.objs[rec].a += 1;
@@ -569,7 +571,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
                 if !ok2 { let e = es.exc; promise_reject(es, p, e); return v_obj(p), true; }
                 if done { break; }
                 var cv = this;
-                if cv.k != VK_OBJ { cv = v_obj(C_PROMISE); }
+                if cv.k != VK_OBJ { cv = v_obj(js_intrinsic(es, C_PROMISE)); }
                 let np, ok3 = promise_resolve_static(es, cv, v);
                 if !ok3 { let e = es.exc; promise_reject(es, p, e); return v_obj(p), true; }
                 if !invoke_then(es, v_obj(np), v_obj(res), v_obj(rej)) { let e = es.exc; promise_reject(es, p, e); return v_obj(p), true; }
@@ -831,9 +833,7 @@ recursive fn proxy_call(es: Es&, p: i64, argbase: i64, argc: i64, construct: boo
     let thisv = es.stack[argbase - 1];
     if t.k == VK_UNDEF {
         es.stack[argbase - 2] = v_obj(target);
-        var nt = newtarget;
-        if construct && nt.k == VK_OBJ && nt.r == p { nt = v_obj(target); }
-        return invoke(es, argbase, argc, construct, nt);
+        return invoke(es, argbase, argc, construct, newtarget);
     }
     let arr = array_new(es);
     for i in argc { el_push(es, arr, es.stack[argbase + i]); }
@@ -848,6 +848,7 @@ recursive fn proxy_call(es: Es&, p: i64, argbase: i64, argc: i64, construct: boo
         r = x; okc = ok2;
     }
     if !okc { return false; }
+    if construct && r.k != VK_OBJ { return throw_type(es, "Proxy constructor must return an object"); }
     push(es, r);
     return true;
 }
@@ -1278,7 +1279,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
 // BigInt
 
 fn init_bigint(es: Es&) {
-    P_BIGINT = obj_new(es, P_OBJECT, OC_PLAIN);
+    P_BIGINT = obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN);
     let bi = def_ctor(es, "BigInt", 1301, 1, P_BIGINT);
     def_fn(es, P_BIGINT, "toString", 1302, 0);
     def_fn(es, P_BIGINT, "toLocaleString", 1303, 0);

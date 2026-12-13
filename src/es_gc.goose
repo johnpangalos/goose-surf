@@ -409,7 +409,7 @@ fn gc_realm(es: Es&, r: Realm) {
     gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.hover);
     gc_mark(es, es.realms[r.parent].global);
     for id in r.w_hooks { gc_mark(es, id); }
-    for id in r.iter_protos { gc_mark(es, id); }
+    for id in r.intrinsics { gc_mark(es, id); }
     if r.seed_dir >= 0 {
         for i in SEED_LINKS { gc_mark(es, r.seed_links[i]); }
         let base: i64 = r.seed_dir;
@@ -498,7 +498,7 @@ fn gc_roots(es: Es&) {
             cls == OC_BOOLEAN || cls == OC_NUMBER || cls == OC_SYMBOL) { continue; }
         if i >= es.gc_floor && (cls == OC_PROXY || cls == OC_BOUND || cls == OC_GENERATOR ||
             cls == OC_NODE || cls == OC_BUFFER || cls == OC_HOST || cls == OC_PROMISE || cls == OC_REGEXP ||
-            gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && es.objs[i].a == 718)) { continue; }
+            gc_reply(es.objs[i]) || gc_callback(es.objs[i]) || (cls == OC_NATIVE && (es.objs[i].a == 718 || child_builtin(es.objs[i])))) { continue; }
         if i < es.gc_floor || (cls != OC_PLAIN && cls != OC_ARRAY && cls != OC_FUNC && cls != OC_ARGUMENTS && cls != OC_ITER && !gc_is_collection(cls)) { gc_mark(es, i); }
     }
     for id in es.seed_pins { gc_mark(es, id); }
@@ -528,7 +528,7 @@ fn gc_roots(es: Es&) {
         if es.realms[i].marked { gc_realm(es, r); }
     }
     gc_realm_roots(es);
-    gc_mark(es, es.global); gc_mark(es, es.basics);
+    gc_mark(es, es.global);
     gc_mark(es, es.clean_json); gc_mark(es, es.clean_math); gc_mark(es, es.clean_reflect);
     gc_val(es, es.exc);
     for i in es.consts.len { gc_pv(es, es.consts[i]); }
@@ -850,7 +850,7 @@ fn gc_drain(es: Es&) {
                 _ => {},
             }
         }
-        else if o.cls == OC_NATIVE && o.a == 718 {
+        else if o.cls == OC_NATIVE && (o.a == 718 || child_builtin(o)) {
             let w = pv_r(o.pv);
             if w > 0 { gc_mark(es, es.realms[w >> 1].global); }
         }

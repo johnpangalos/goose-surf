@@ -386,6 +386,7 @@ struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // SeedProp packs data values in v; for PF_ACCESSOR, v packs (getter as u32) | ((setter as u32) << 32).
 struct SeedProp { key: i32, v: u64, flags: u8 }
 struct SeedEntry { key: u64, v: u64 }
+const INTRINSICS: i64 = 42;
 struct Realm {
     embedded: bool = false,
     frame_owner: i64 = -1, frame_ver: i64 = -1,
@@ -400,7 +401,7 @@ struct Realm {
     marked: bool = false,  // reachable in this collection
     global: i64 = -1,      // bindings of this document
     window_proxy: i64 = -1, // shared outer window after a replacement
-    iter_protos: i64[7] = [-1; 7],
+    intrinsics: i32[INTRINSICS] = [-1; INTRINSICS],
     w_hooks: i64[4] = [-1; 4], // JS factories for Wasm traps, functions, exceptions and result lists
     alone: i64 = -1,       // globals of the isolated world, in front of the page's own
     hooks: i64 = -1,       // prelude hook object
@@ -679,8 +680,11 @@ root struct Es {
     // browser's built-in JS. Empty in workers and pages without frames.
     seed_custom: bool = false,
     seed_tried: bool = false, seed_valid: bool = false, seed_hooks: i64 = -1, seed_doc_idx: i64 = -1,
-    builtin_iter: i64[7] = [-1; 7],
-    seed_iter: i64[7] = [-1; 7],
+    seed_intrinsics: i32[INTRINSICS] = [-1; INTRINSICS],
+    intrinsic_slot: i32[>..] = [],
+    installing_realm: i64 = 0,
+    builtin_fp: i64 = -1,
+    builtin_realm: i64 = 0,
     seed_w_hooks: i64[4] = [-1; 4],
     seed_index: dictionary<u64, i32> = dictionary<u64, i32> {},
     seed_proto_map: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -771,7 +775,6 @@ root struct Es {
     doc_realm: dictionary<i64, i64> = dictionary<i64, i64> {}, // document node -> its realm
     hidden_syms: dictionary<i64, i64> = dictionary<i64, i64> {}, // symbols of the prelude
     web_methods: i64 = -1,    // private stateless bindings shared by all page realms
-    basics: i64 = -1,         // the globals of the language, as they were at first
     // Bound once by the trusted prelude before the first page command.
     dom_watch: i64 = -1, dom_document: i64 = -1,
     prelude: i64 = -1,        // template of the prelude
@@ -1325,6 +1328,12 @@ var P_BOOLEAN: i64 = -1;
 var P_SYMBOL: i64 = -1;
 var P_BIGINT: i64 = -1;
 var P_ERROR: i64 = -1;
+var P_AGGREGATE_ERROR: i64 = -1;
+var P_WEAKREF: i64 = -1;
+var P_FINALIZATION: i64 = -1;
+var P_ASYNC_GENERATOR_FUNCTION: i64 = -1;
+var P_THROW_TYPE_ERROR: i64 = -1;
+var P_ARRAY_VALUES: i64 = -1;
 var P_TYPE_ERROR: i64 = -1;
 var P_RANGE_ERROR: i64 = -1;
 var P_SYNTAX_ERROR: i64 = -1;
@@ -1367,6 +1376,8 @@ var SYM_REPLACE: i64 = -1;
 var SYM_SEARCH: i64 = -1;
 var SYM_SPLIT: i64 = -1;
 var SYM_IS_CONCAT_SPREADABLE: i64 = -1;
+var SYM_DISPOSE: i64 = -1;
+var SYM_ASYNC_DISPOSE: i64 = -1;
 
 // Common atoms.
 var A_EMPTY: i64 = -1;
@@ -2257,7 +2268,7 @@ fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
     es.objs.push(Obj { proto: proto as i32, cls: cls as! i8 });
     return id;
 }
-fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
+fn plain_obj(es: Es&) -> i64 { return obj_new(es, js_intrinsic(es, P_OBJECT), OC_PLAIN); }
 
 fn pkey(obj: i64, key: i64) -> u64 {
     return ((obj as! u64) << 32) ^ ((key as! u64) & 0xFFFFFFFF);
@@ -2313,20 +2324,27 @@ fn realm_now(es: const Es&) -> i64 {
     if es.fp > 0 { return es.frames[es.fp - 1].world >> 1; }
     return es.realm;
 }
-// These seven native prototypes are allocated consecutively in es_init.
-// The main realm uses the originals. Child realms have their own helpers,
-// brand accessors and constructors over copies of the native methods.
-fn iter_proto(es: Es&, r: i64, base: i64) -> i64 {
-    if r <= 0 { return base; }
-    let idx = base - P_ITERATOR;
-    let cur = es.realms[r].iter_protos[idx];
-    if cur >= 0 { return cur; }
-    if es.realms[r].seed_dir >= 0 {
-        let o = seed_obj_for(es, r, es.seed_iter[idx]);
-        es.realms[r].iter_protos[idx] = o;
-        return o;
-    }
-    return cur;
+// Native operations use their callee's realm. A callback above that
+// invocation uses its own lexical world until it returns.
+fn builtin_world(es: const Es&) -> i64 {
+    if es.builtin_fp == es.fp { return es.builtin_realm; }
+    return realm_now(es);
+}
+fn intrinsic_in(es: const Es&, r: i64, root: i64) -> i64 {
+    if r <= 0 || root < 0 || root >= es.intrinsic_slot.len { return root; }
+    let slot = es.intrinsic_slot[root];
+    if slot < 0 { return root; }
+    let obj = es.realms[r].intrinsics[slot];
+    return if obj < 0 { root } else { obj };
+}
+fn js_intrinsic(es: const Es&, root: i64) -> i64 {
+    if es.realms.len < 2 || es.installing_realm > 0 { return root; }
+    return intrinsic_in(es, builtin_world(es), root);
+}
+// Ordinary language built-ins store the defining world in pv, as eval
+// does. Native callbacks which store a tagged payload do not use it.
+fn child_builtin(o: Obj) -> bool {
+    return o.cls == OC_NATIVE && o.a < 1400 && pv_k(o.pv) == VK_NULL && pv_r(o.pv) > 0;
 }
 fn realm_this(es: const Es&, world: i64) -> i64 {
     if (world & 1) != 0 { return es.realms[world >> 1].alone; }
@@ -3282,7 +3300,7 @@ fn el_truncate(es: Es&, obj: i64, n: i64) {
     }
     es.objs[obj].el_len = n as u32;
 }
-fn array_new(es: Es&) -> i64 { return obj_new(es, P_ARRAY, OC_ARRAY); }
+fn array_new(es: Es&) -> i64 { return obj_new(es, js_intrinsic(es, P_ARRAY), OC_ARRAY); }
 fn array_from_vals(es: Es&, vals: const Val[:]) -> i64 {
     let a = array_new(es);
     el_reserve(es, a, vals.len);

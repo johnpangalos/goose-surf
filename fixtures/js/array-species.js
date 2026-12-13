@@ -54,3 +54,22 @@ T(() => {
   revoke();
   return Array.isArray(proxy);
 });
+T(() => {
+  const calls = [];
+  function List(n) { calls.push([arguments.length, n]); }
+  const a = Array.from.call(List, new Set([2, 4]), x => x * 2);
+  const b = Array.from.call(List, {length: 1, 0: 'first'});
+  const c = Array.of.call(List, 7);
+  return [calls, a instanceof List, a.length, a[1], b[0], c.length, c[0]];
+});
+T(() => {
+  const log = [];
+  function* items() {
+    try { yield 1; yield 2; yield 3; }
+    finally { log.push('closed'); }
+  }
+  try {
+    Array.from(items(), x => { log.push(x); if (x === 2) throw Error('stop'); return x; });
+  } catch (e) { log.push(e.message); }
+  return log;
+});

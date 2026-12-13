@@ -312,7 +312,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
     if id == 439 {
         let s, ok = this_string(es, this, "[Symbol.iterator]");
         if !ok { return v_undef(), false; }
-        let it = obj_new(es, iter_proto(es, realm_now(es), P_STRING_ITER), OC_ITER);
+        let it = obj_new(es, js_intrinsic(es, P_STRING_ITER), OC_ITER);
         es.objs[it].a = ITK_STRING;
         es.objs[it].b = s;
         es.objs[it].c = 0;
@@ -1748,6 +1748,10 @@ fn utf8_complete(b: const u8[:]) -> bool {
 // Errors
 
 recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    if id == 758 {
+        let v = arg(es, ab, argc, 0);
+        return v_bool(v.k == VK_OBJ && es.objs[v.r].cls == OC_ERROR), true;
+    }
     if id >= 750 && id <= 757 {
         var proto = P_ERROR;
         if id == 751 { proto = P_TYPE_ERROR; }
@@ -1756,10 +1760,7 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
         if id == 754 { proto = P_REFERENCE_ERROR; }
         if id == 755 { proto = P_EVAL_ERROR; }
         if id == 756 { proto = P_URI_ERROR; }
-        if id == 757 {
-            let pv, ok = get_from(es, f, A_PROTOTYPE, v_obj(f));
-            if ok && pv.k == VK_OBJ { proto = pv.r; }
-        }
+        if id == 757 { proto = P_AGGREGATE_ERROR; }
         var ntv = nt;
         if !construct || nt.k != VK_OBJ { ntv = v_obj(f); }
         let o, ok = ordinary_create_from(es, ntv, proto, OC_ERROR);
@@ -1865,7 +1866,7 @@ recursive fn native_iter(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         879 => {
             if !construct || (nt.k == VK_OBJ && nt.r == f) { throw_type(es, "Abstract class Iterator not directly constructable"); return v_undef(), false; }
-            let o, ok = ordinary_create_from(es, nt, iter_proto(es, realm_now(es), P_ITERATOR), OC_PLAIN);
+            let o, ok = ordinary_create_from(es, nt, P_ITERATOR, OC_PLAIN);
             return v_obj(o), ok;
         },
         _ => { return v_undef(), true; },

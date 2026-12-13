@@ -243,7 +243,6 @@ fn prelude_record(es: Es&, base: PreludeBase, web_bytes: const u8[:]) -> bool {
     enc_uv(sec3, css_list.len);
     for a in css_list { enc_uv(sec3, a); }
     for id in es.realms[0].w_hooks { enc_sv(sec3, id); }
-    for id in es.realms[0].iter_protos { enc_sv(sec3, id); }
 
     return record_program(es, base, es.prelude, web_bytes, sec3[..]);
 }
@@ -465,7 +464,6 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.css_known.reserve(n_css);
         for _ in n_css { es.css_known.insert(dec_uv(src, r), 1); }
         for i in es.realms[0].w_hooks.len { es.realms[0].w_hooks[i] = dec_sv(src, r); }
-        for i in es.realms[0].iter_protos.len { es.realms[0].iter_protos[i] = dec_sv(src, r); }
         if r.bad || r.pos != src.len { return false; }
 
         es.gc_free = gc_free;

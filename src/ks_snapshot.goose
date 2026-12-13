@@ -11,8 +11,8 @@ extern fn ks_prelude_slice(off: i64, dst: u8[:]);
 extern fn ks_prelude_digest(dst: u8[:]);
 extern fn ks_prelude_release(off: i64, len: i64);
 
-const HOST_MAGIC: i64 = 0x3348534B; // "KSH3"
-const PRELUDE_MAGIC: i64 = 0x3550534B; // "KSP5"
+const HOST_MAGIC: i64 = 0x3448534B; // "KSH4"
+const PRELUDE_MAGIC: i64 = 0x3650534B; // "KSP6"
 
 // Detect local edits before restoring a compiled script. Both recording and
 // source comparison use the same fingerprint. Packed assets omit the

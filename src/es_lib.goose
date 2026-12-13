@@ -123,13 +123,86 @@ fn es_init(es: Es&) {
     SYM_SEARCH = wk_symbol(es, "search");
     SYM_SPLIT = wk_symbol(es, "split");
     SYM_IS_CONCAT_SPREADABLE = wk_symbol(es, "isConcatSpreadable");
+    SYM_DISPOSE = wk_symbol(es, "dispose");
+    SYM_ASYNC_DISPOSE = wk_symbol(es, "asyncDispose");
 
+    init_intrinsics(es, -1);
+    host_init(es);
+}
+
+// These constructors are reached via a function's prototype, not by
+// installing global bindings.
+fn function_family(es: Es&, name: const u8[:], id: i64, proto: i64, instances: i64) {
+    let c = make_native(es, id, name, 1);
+    es.objs[c].ctor = true;
+    es.objs[c].proto = C_FUNCTION as i32;
+    put_prop(es, c, A_PROTOTYPE, v_obj(proto), 0);
+    put_prop(es, proto, A_CONSTRUCTOR, v_obj(c), PF_CONF);
+    put_prop(es, proto, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, name)), PF_CONF);
+    if instances >= 0 {
+        put_prop(es, proto, A_PROTOTYPE, v_obj(instances), PF_CONF);
+        put_prop(es, instances, A_CONSTRUCTOR, v_obj(proto), PF_CONF);
+    }
+}
+
+fn intrinsic_roots() -> i64[INTRINSICS] {
+    return [
+        P_OBJECT, P_FUNCTION, P_ARRAY, P_STRING,
+        P_NUMBER, P_BOOLEAN, P_SYMBOL, P_BIGINT,
+        P_ERROR, P_AGGREGATE_ERROR, P_WEAKREF, P_FINALIZATION,
+        P_ASYNC_GENERATOR_FUNCTION, P_THROW_TYPE_ERROR, P_ARRAY_VALUES, P_TYPE_ERROR,
+        P_RANGE_ERROR, P_SYNTAX_ERROR, P_REFERENCE_ERROR, P_EVAL_ERROR,
+        P_URI_ERROR, P_MAP, P_SET, P_WEAKMAP,
+        P_WEAKSET, P_REGEXP, P_DATE, P_PROMISE,
+        P_GENERATOR, P_ASYNC_GENERATOR, P_ARRAY_ITER, P_MAP_ITER,
+        P_SET_ITER, P_STRING_ITER, P_REGEXP_ITER, P_ITERATOR,
+        P_ASYNC_FUNCTION, P_GENERATOR_FUNCTION, C_OBJECT, C_FUNCTION,
+        C_ARRAY, C_PROMISE
+    ];
+}
+fn restore_intrinsics(roots: i64[INTRINSICS]) {
+    P_OBJECT = roots[0]; P_FUNCTION = roots[1]; P_ARRAY = roots[2];
+    P_STRING = roots[3]; P_NUMBER = roots[4]; P_BOOLEAN = roots[5];
+    P_SYMBOL = roots[6]; P_BIGINT = roots[7]; P_ERROR = roots[8];
+    P_AGGREGATE_ERROR = roots[9]; P_WEAKREF = roots[10]; P_FINALIZATION = roots[11];
+    P_ASYNC_GENERATOR_FUNCTION = roots[12]; P_THROW_TYPE_ERROR = roots[13]; P_ARRAY_VALUES = roots[14];
+    P_TYPE_ERROR = roots[15]; P_RANGE_ERROR = roots[16]; P_SYNTAX_ERROR = roots[17];
+    P_REFERENCE_ERROR = roots[18]; P_EVAL_ERROR = roots[19]; P_URI_ERROR = roots[20];
+    P_MAP = roots[21]; P_SET = roots[22]; P_WEAKMAP = roots[23];
+    P_WEAKSET = roots[24]; P_REGEXP = roots[25]; P_DATE = roots[26];
+    P_PROMISE = roots[27]; P_GENERATOR = roots[28]; P_ASYNC_GENERATOR = roots[29];
+    P_ARRAY_ITER = roots[30]; P_MAP_ITER = roots[31]; P_SET_ITER = roots[32];
+    P_STRING_ITER = roots[33]; P_REGEXP_ITER = roots[34]; P_ITERATOR = roots[35];
+    P_ASYNC_FUNCTION = roots[36]; P_GENERATOR_FUNCTION = roots[37]; C_OBJECT = roots[38];
+    C_FUNCTION = roots[39]; C_ARRAY = roots[40]; C_PROMISE = roots[41];
+}
+// The installer only defines native properties. No script runs until
+// the process-wide root IDs and the main global have been restored.
+recursive fn install_language(es: Es&, r: i64, g: i64) {
+    let saved = intrinsic_roots();
+    if es.intrinsic_slot.len == 0 {
+        var top: i64 = 0;
+        for id in saved { top = max(top, id); }
+        es.intrinsic_slot.resize(top + 1, -1);
+        for id, i in saved { es.intrinsic_slot[id] = i as i32; }
+    }
+    let main = es.global;
+    es.installing_realm = r;
+    init_intrinsics(es, g);
+    es.installing_realm = 0;
+    let local = intrinsic_roots();
+    for obj, i in local { es.realms[r].intrinsics[i] = obj as i32; }
+    restore_intrinsics(saved);
+    es.global = main;
+}
+
+recursive fn init_intrinsics(es: Es&, target: i64) {
     // Core prototypes.
     P_OBJECT = obj_new(es, -1, OC_PLAIN);
     P_FUNCTION = obj_new(es, P_OBJECT, OC_NATIVE);
     es.objs[P_FUNCTION].a = 206;
     es.objs[P_FUNCTION].callable = true;
-    es.objs[P_FUNCTION].pv = pv_tag(1, 0);
+    es.objs[P_FUNCTION].pv = pv_tag(1, (es.installing_realm * 2) as i32);
     P_ARRAY = obj_new(es, P_OBJECT, OC_ARRAY);
     P_STRING = obj_new(es, P_OBJECT, OC_STRING);
     es.objs[P_STRING].pv = pv_tag(VK_STR, A_EMPTY as i32);
@@ -157,11 +230,17 @@ fn es_init(es: Es&) {
     P_PROMISE = obj_new(es, P_OBJECT, OC_PLAIN);
     P_ASYNC_FUNCTION = obj_new(es, P_FUNCTION, OC_PLAIN);
     P_GENERATOR_FUNCTION = obj_new(es, P_FUNCTION, OC_PLAIN);
+    P_ASYNC_GENERATOR_FUNCTION = obj_new(es, P_FUNCTION, OC_PLAIN);
 
-    es.global = obj_new(es, P_OBJECT, OC_PLAIN);
+    if target < 0 {
+        es.global = obj_new(es, P_OBJECT, OC_PLAIN);
+        es.realms.push(Realm { global: es.global });
+        es.slots.push(0);
+    } else {
+        es.global = target;
+        es.objs[target].proto = P_OBJECT as i32;
+    }
     let g = es.global;
-    es.realms.push(Realm { global: g });
-    es.slots.push(0);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
     def_value(es, g, "undefined", v_undef());
     def_value(es, g, "NaN", v_num(0.0 / 0.0));
@@ -208,6 +287,13 @@ fn es_init(es: Es&) {
     // Function
     let c_function = def_ctor(es, "Function", 200, 1, P_FUNCTION);
     C_FUNCTION = c_function;
+    let poison = make_native(es, 207, "", 0);
+    P_THROW_TYPE_ERROR = poison;
+    es.objs[poison].extensible = false;
+    es.props[own_prop(es, poison, A_LENGTH)].flags = 0;
+    es.props[own_prop(es, poison, A_NAME)].flags = 0;
+    put_accessor(es, P_FUNCTION, A_ARGUMENTS, poison, poison, PF_CONF);
+    put_accessor(es, P_FUNCTION, atom(es, "caller"), poison, poison, PF_CONF);
     put_prop(es, P_FUNCTION, A_LENGTH, v_int(0), PF_CONF);
     put_prop(es, P_FUNCTION, A_NAME, v_str(A_EMPTY), PF_CONF);
     def_fn(es, P_FUNCTION, "call", 201, 1);
@@ -216,7 +302,7 @@ fn es_init(es: Es&) {
     def_fn(es, P_FUNCTION, "toString", 204, 0);
     let hi = make_native(es, 205, "[Symbol.hasInstance]", 1);
     put_prop(es, P_FUNCTION, key_sym(SYM_HAS_INSTANCE), v_obj(hi), 0);
-    FN_HAS_INSTANCE_OBJ = hi;
+    if es.installing_realm == 0 { FN_HAS_INSTANCE_OBJ = hi; }
 
     // Array
     let c_array = def_ctor(es, "Array", 300, 1, P_ARRAY);
@@ -255,7 +341,8 @@ fn es_init(es: Es&) {
     def_fn(es, P_ARRAY, "fill", 336, 1);
     def_fn(es, P_ARRAY, "keys", 337, 0);
     let values_fn = def_fn(es, P_ARRAY, "values", 338, 0);
-    ARRAY_VALUES_FN = values_fn;
+    P_ARRAY_VALUES = values_fn;
+    if es.installing_realm == 0 { ARRAY_VALUES_FN = values_fn; }
     put_prop(es, P_ARRAY, key_sym(SYM_ITERATOR), v_obj(values_fn), PF_HIDDEN);
     def_fn(es, P_ARRAY, "entries", 339, 0);
     def_fn(es, P_ARRAY, "at", 340, 1);
@@ -356,6 +443,8 @@ fn es_init(es: Es&) {
     def_value(es, c_symbol, "search", v_sym(SYM_SEARCH));
     def_value(es, c_symbol, "split", v_sym(SYM_SPLIT));
     def_value(es, c_symbol, "isConcatSpreadable", v_sym(SYM_IS_CONCAT_SPREADABLE));
+    def_value(es, c_symbol, "dispose", v_sym(SYM_DISPOSE));
+    def_value(es, c_symbol, "asyncDispose", v_sym(SYM_ASYNC_DISPOSE));
 
     // Math
     let math = plain_obj(es);
@@ -450,12 +539,13 @@ fn es_init(es: Es&) {
     P_REFERENCE_ERROR = error_subclass(es, "ReferenceError", 754, c_error);
     P_EVAL_ERROR = error_subclass(es, "EvalError", 755, c_error);
     P_URI_ERROR = error_subclass(es, "URIError", 756, c_error);
-    error_subclass(es, "AggregateError", 757, c_error);
+    P_AGGREGATE_ERROR = error_subclass(es, "AggregateError", 757, c_error);
+    def_fn(es, c_error, "isError", 758, 1);
 
     // Iterators
     def_sym_fn(es, P_ITERATOR, SYM_ITERATOR, "[Symbol.iterator]", 871, 0);
     let itnext = make_native(es, 872, "next", 0);
-    NATIVE_ITER_NEXT_OBJ = itnext;
+    if es.installing_realm == 0 { NATIVE_ITER_NEXT_OBJ = itnext; }
     put_prop(es, P_ARRAY_ITER, A_NEXT, v_obj(itnext), PF_HIDDEN);
     put_prop(es, P_MAP_ITER, A_NEXT, v_obj(itnext), PF_HIDDEN);
     put_prop(es, P_SET_ITER, A_NEXT, v_obj(itnext), PF_HIDDEN);
@@ -466,7 +556,7 @@ fn es_init(es: Es&) {
     put_prop(es, P_SET_ITER, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "Set Iterator")), PF_CONF);
     put_prop(es, P_STRING_ITER, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "String Iterator")), PF_CONF);
     let gnext = def_fn(es, P_GENERATOR, "next", 873, 1);
-    NATIVE_GEN_NEXT_OBJ = gnext;
+    if es.installing_realm == 0 { NATIVE_GEN_NEXT_OBJ = gnext; }
     def_fn(es, P_GENERATOR, "return", 874, 1);
     def_fn(es, P_GENERATOR, "throw", 875, 1);
     put_prop(es, P_GENERATOR, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "Generator")), PF_CONF);
@@ -474,9 +564,10 @@ fn es_init(es: Es&) {
     def_fn(es, P_ASYNC_GENERATOR, "next", 876, 1);
     def_fn(es, P_ASYNC_GENERATOR, "return", 877, 1);
     def_fn(es, P_ASYNC_GENERATOR, "throw", 878, 1);
-    put_prop(es, P_GENERATOR_FUNCTION, A_PROTOTYPE, v_obj(P_GENERATOR), PF_CONF);
-    put_prop(es, P_GENERATOR_FUNCTION, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "GeneratorFunction")), PF_CONF);
-    put_prop(es, P_ASYNC_FUNCTION, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "AsyncFunction")), PF_CONF);
+    function_family(es, "GeneratorFunction", 208, P_GENERATOR_FUNCTION, P_GENERATOR);
+    function_family(es, "AsyncFunction", 209, P_ASYNC_FUNCTION, -1);
+    function_family(es, "AsyncGeneratorFunction", 210, P_ASYNC_GENERATOR_FUNCTION, P_ASYNC_GENERATOR);
+    put_prop(es, P_ASYNC_GENERATOR, key_sym(SYM_TO_STRING_TAG), v_str(atom(es, "AsyncGenerator")), PF_CONF);
     let iter_ctor = def_ctor(es, "Iterator", 879, 0, P_ITERATOR);
     let _ic = iter_ctor;
 
@@ -487,7 +578,6 @@ fn es_init(es: Es&) {
     init_reflect(es);
     init_console(es);
     init_bigint(es);
-    host_init(es);
 }
 
 fn error_subclass(es: Es&, name: const u8[:], id: i64, parent: i64) -> i64 {
@@ -856,6 +946,19 @@ fn is_frozen(es: Es&, o: i64, check_write: bool) -> bool {
 // Native dispatcher
 
 recursive fn native_call(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
+    if es.realms.len < 2 || id >= 1400 || f < 0 || pv_k(es.objs[f].pv) != VK_NULL {
+        return native_dispatch(es, id, f, this, ab, argc, construct, nt);
+    }
+    let old_r = es.builtin_realm;
+    let old_fp = es.builtin_fp;
+    es.builtin_realm = pv_r(es.objs[f].pv) >> 1;
+    es.builtin_fp = es.fp;
+    let result, ok = native_dispatch(es, id, f, this, ab, argc, construct, nt);
+    es.builtin_fp = old_fp;
+    es.builtin_realm = old_r;
+    return result, ok;
+}
+recursive fn native_dispatch(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if id < 200 { return native_object(es, id, f, this, ab, argc, construct, nt); }
     if id < 300 { return native_function(es, id, f, this, ab, argc, construct, nt); }
     if id < 400 { return native_array(es, id, f, this, ab, argc, construct, nt); }
@@ -1259,8 +1362,8 @@ fn function_source(es: Es&, f: i64) -> i64 {
 
 recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     match id {
-        200 => {
-            // new Function(p1, ..., body)
+        200, 208, 209, 210 => {
+            // Dynamic function bodies execute against the constructor's global.
             let mark = es.ktmp.len;
             for i in argc {
                 let s, ok = to_string(es, arg(es, ab, argc, i));
@@ -1268,7 +1371,11 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
                 es.ktmp.push(s);
             }
             let start = es.src.len;
-            es.src.append("(function anonymous(");
+            var fallback = P_FUNCTION;
+            if id == 208 { fallback = P_GENERATOR_FUNCTION; es.src.append("(function* anonymous("); }
+            else if id == 209 { fallback = P_ASYNC_FUNCTION; es.src.append("(async function anonymous("); }
+            else if id == 210 { fallback = P_ASYNC_GENERATOR_FUNCTION; es.src.append("(async function* anonymous("); }
+            else { es.src.append("(function anonymous("); }
             for i in 0..argc - 1 {
                 if i > 0 { es.src.push(','); }
                 let s = es.ktmp[mark + i];
@@ -1278,7 +1385,15 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if argc > 0 { let s = es.ktmp[mark + argc - 1]; append_str_utf8_src(es, s); }
             es.src.append("\n})");
             es.ktmp.resize(mark);
-            return eval_source(es, start, es.src.len, 0);
+            let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            if script < 0 { return v_undef(), false; }
+            let fnv, ok = call0(es, v_obj(script), v_obj(realm_this(es, world)));
+            if ok && construct && nt.k == VK_OBJ && nt.r != f {
+                let proto, valid = constructor_proto(es, nt, fallback);
+                if !valid { return v_undef(), false; }
+                es.objs[fnv.r].proto = proto as i32;
+            }
+            return fnv, ok;
         },
         201 => {
             if !is_callable(es, this) { throw_type(es, "Function.prototype.call called on non-function"); return v_undef(), false; }
@@ -1337,6 +1452,7 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             return v_bool(r), ok;
         },
         206 => { return v_undef(), true; },
+        207 => { return v_undef(), throw_type(es, "Cannot access caller, callee or arguments in strict mode"); },
         _ => { return v_undef(), true; },
     }
 }
@@ -1376,7 +1492,7 @@ recursive fn array_species_create(es: Es&, orig: Val, n: i64) -> i64, bool, bool
         var ctor, ok = get(es, orig, A_CONSTRUCTOR);
         if !ok { return -1, false, false; }
         if ctor.k == VK_OBJ {
-            if ctor.r != C_ARRAY && es.objs[ctor.r].cls == OC_NATIVE && es.objs[ctor.r].a == 300 {
+            if ctor.r != js_intrinsic(es, C_ARRAY) && es.objs[ctor.r].cls == OC_NATIVE && es.objs[ctor.r].a == 300 {
                 // A foreign realm's intrinsic Array selects our own.
                 ctor = v_undef();
             } else {
@@ -1385,7 +1501,7 @@ recursive fn array_species_create(es: Es&, orig: Val, n: i64) -> i64, bool, bool
                 if ctor.k == VK_NULL { ctor = v_undef(); }
             }
         }
-        if ctor.k != VK_UNDEF && !(ctor.k == VK_OBJ && ctor.r == C_ARRAY) {
+        if ctor.k != VK_UNDEF && !(ctor.k == VK_OBJ && ctor.r == js_intrinsic(es, C_ARRAY)) {
             if !is_ctor(es, ctor) { return -1, false, throw_type(es, "Array species is not a constructor"); }
             let base = es.sp;
             push(es, ctor); push(es, v_undef()); push(es, v_int(n));
@@ -1398,6 +1514,26 @@ recursive fn array_species_create(es: Es&, orig: Val, n: i64) -> i64, bool, bool
     return array_new(es), true, true;
 }
 
+// Array.from and Array.of use the constructor supplied as this. When
+// consuming an iterator the number of items is unknown at construction.
+recursive fn array_factory(es: Es&, ctor: Val, n: i64) -> i64, bool, bool {
+    if !is_ctor(es, ctor) || ctor.r == js_intrinsic(es, C_ARRAY) {
+        if n > 4294967295 { return -1, false, throw_range(es, "Invalid array length"); }
+        return array_new(es), true, true;
+    }
+    let base = es.sp;
+    push(es, ctor); push(es, v_undef());
+    if n >= 0 { push(es, v_int(n)); }
+    let result, made = construct_at(es, base + 2, if n >= 0 { 1 } else { 0 }, ctor);
+    return result.r, false, made;
+}
+recursive fn array_from_fail(es: Es&, it: Val) -> Val, bool {
+    let err = es.exc;
+    let m, got = get(es, it, A_RETURN);
+    if got && is_callable(es, m) { let _r, _closed = call0(es, m, it); }
+    es.exc = err;
+    return v_undef(), false;
+}
 recursive fn array_result_write(es: Es&, out: i64, fresh: bool, at: i64, value: Val) -> bool {
     if value.k == VK_HOLE { return true; }
     if fresh && at < 4294967295 { el_set(es, out, at, value); return true; }
@@ -1687,32 +1823,42 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
     }
     if id == 302 {
         let mapper = a1;
+        if mapper.k != VK_UNDEF && !is_callable(es, mapper) { return v_undef(), throw_type(es, "Array.from mapper is not callable"); }
         let this_arg = arg(es, ab, argc, 2);
-        if is_nullish(a0) { throw_type(es, "Array.from requires an array-like object"); return v_undef(), false; }
+        if is_nullish(a0) { return v_undef(), throw_type(es, "Array.from requires an array-like object"); }
         let im, ok = get(es, a0, key_sym(SYM_ITERATOR));
         if !ok { return v_undef(), false; }
-        let out = array_new(es);
         if !is_nullish(im) {
-            let it, nx, ok2 = get_iterator(es, a0);
+            if !is_callable(es, im) { return v_undef(), throw_type(es, "Symbol.iterator is not callable"); }
+            let out, fresh, made = array_factory(es, this, -1);
+            if !made { return v_undef(), false; }
+            let it, nx, ok2 = iterator_from_method(es, a0, im);
             if !ok2 { return v_undef(), false; }
             var i: i64 = 0;
             loop {
+                if i >= 9007199254740991 {
+                    throw_type(es, "Invalid array-like length");
+                    return array_from_fail(es, it);
+                }
                 let v, done, ok3 = iter_step(es, it, nx);
                 if !ok3 { return v_undef(), false; }
                 if done { break; }
                 var x = v;
                 if mapper.k != VK_UNDEF {
                     let r, ok4 = call2(es, mapper, this_arg, v, v_int(i));
-                    if !ok4 { return v_undef(), false; }
+                    if !ok4 { return array_from_fail(es, it); }
                     x = r;
                 }
-                el_push(es, out, x);
+                if !array_result_write(es, out, fresh, i, x) { return array_from_fail(es, it); }
                 i += 1;
             }
+            if !array_result_length(es, out, fresh, i) { return v_undef(), false; }
             return v_obj(out), true;
         }
         let len, ok5 = len_of(es, a0);
         if !ok5 { return v_undef(), false; }
+        let out, fresh, made = array_factory(es, this, len);
+        if !made { return v_undef(), false; }
         for i in len {
             let v, ok6 = get_index(es, a0, i as f64);
             if !ok6 { return v_undef(), false; }
@@ -1722,13 +1868,16 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 if !ok7 { return v_undef(), false; }
                 x = r;
             }
-            el_push(es, out, x);
+            if !array_result_write(es, out, fresh, i, x) { return v_undef(), false; }
         }
+        if !array_result_length(es, out, fresh, len) { return v_undef(), false; }
         return v_obj(out), true;
     }
     if id == 303 {
-        let out = array_new(es);
-        for i in argc { el_push(es, out, es.stack[ab + i]); }
+        let out, fresh, made = array_factory(es, this, argc);
+        if !made { return v_undef(), false; }
+        for i in argc { if !array_result_write(es, out, fresh, i, es.stack[ab + i]) { return v_undef(), false; } }
+        if !array_result_length(es, out, fresh, argc) { return v_undef(), false; }
         return v_obj(out), true;
     }
     // prototype methods
@@ -2237,7 +2386,7 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         337, 338, 339 => {
             let ob, ok = to_object(es, o);
             if !ok { return v_undef(), false; }
-            let it = obj_new(es, iter_proto(es, realm_now(es), P_ARRAY_ITER), OC_ITER);
+            let it = obj_new(es, js_intrinsic(es, P_ARRAY_ITER), OC_ITER);
             es.objs[it].a = ITK_ARRAY_VALUES;
             if id == 337 { es.objs[it].a = ITK_ARRAY_KEYS; }
             if id == 339 { es.objs[it].a = ITK_ARRAY_ENTRIES; }

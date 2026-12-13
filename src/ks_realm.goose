@@ -91,7 +91,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         if es.gc_live[id] { es.gc_index[id] = n; n += 1; }
     }
     es.seed_hooks = seed_id(es, realm.hooks);
-    for i in 7 { es.seed_iter[i] = seed_id(es, realm.iter_protos[i]); }
+    for i in INTRINSICS { es.seed_intrinsics[i] = seed_id(es, realm.intrinsics[i]) as i32; }
     for i in 4 { es.seed_w_hooks[i] = seed_id(es, realm.w_hooks[i]); }
     for i in env..es.envs.len {
         if es.gc_env[i] < 0 { continue; }
@@ -115,7 +115,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
             if o.b >= 0 { o.b = es.gc_env[o.b]; }
             o.c = seed_id(es, o.c); o.d = seed_id(es, o.d);
         } else if o.cls == OC_NATIVE {
-            if o.a != 718 { seed_reject(es); return; }
+            if o.a != 718 && !child_builtin(o) { seed_reject(es); return; }
         } else if o.cls == OC_NODE {
             if o.a != realm.doc { seed_reject(es); return; }
             es.seed_doc_idx = es.seed_objs.len;
@@ -133,7 +133,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
                 }
             }
             o.b = es.seed_entries.len;
-        } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
+        } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY || o.cls == OC_NUMBER || o.cls == OC_BOOLEAN || o.cls == OC_STRING {
             o.pv = seed_pack_pv(es, o.pv);
             if o.a >= 0 || o.b >= 0 || o.c >= 0 || o.d >= 0 { seed_reject(es); return; }
         } else if o.cls != OC_REGEXP { seed_reject(es); return; }
@@ -207,6 +207,10 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         o.seed_realm = -1;
     }
     es.objs[g] = o;
+    for i in INTRINSICS {
+        let local = seed_obj_for(es, r, es.seed_intrinsics[i]);
+        es.realms[r].intrinsics[i] = local as i32;
+    }
     let gproto = seed_obj_for(es, r, so.proto);
     es.objs[g].proto = gproto as i32;
     let gpv = seed_pv_for(es, r, so.pv);

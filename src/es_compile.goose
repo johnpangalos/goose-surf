@@ -2789,6 +2789,9 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         if p.nodes[x].k != N_IDENT { direct = false; }
         collect_pattern_names(c, p, x, s, BK_PARAM);
     }
+    // The arguments object's callee descriptor depends on the parameter
+    // syntax even when duplicate bindings need the bytecode prologue.
+    if direct { es.tmpls[t].flags = es.tmpls[t].flags | TF_SIMPLE_PARAMS as u16; }
     if c.scopes[s].nslots - first_param != fr.nparams { direct = false; }
     if direct { es.tmpls[t].param_start = first_param as i16; }
     // vars & function-level lexicals

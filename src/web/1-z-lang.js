@@ -50,8 +50,7 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
 (() => {
   const proto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
   const { RangeError } = G;
-  const Iterator = function Iterator() { if (!new.target || new.target === Iterator) throw new TypeError(new.target ? 'Abstract class Iterator not directly constructable' : "Constructor Iterator requires 'new'"); };
-  Object.defineProperty(Iterator, 'prototype', { value: proto, writable: false, enumerable: false, configurable: false });
+  const Iterator = G.Iterator;
   for (const [k, v] of [['constructor', Iterator], [Symbol.toStringTag, 'Iterator']]) Object.defineProperty(proto, k, { get() { return v; }, set(x) { if (this === proto) throw new TypeError(`Cannot assign to read only property '${String(k)}'`); Object.defineProperty(this, k, { value: x, writable: true, enumerable: true, configurable: true }); }, configurable: true, enumerable: false });
   const direct = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Iterator.prototype method called on incompatible receiver'); return { it: o, next: o.next }; };
   const step = r => { const s = r.next.call(r.it); if (s === null || typeof s !== 'object') throw new TypeError(`Iterator result ${String(s)} is not an object`); return s; };
@@ -146,7 +145,6 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
       return lazy({}, (function* () { for (const [x, f] of open) { const it = f.call(x); yield* walk({ it, next: it.next }, function* (v) { yield v; }); } })());
     },
   });
-  expose('Iterator', Iterator);
 })();
 
 // -- promises, arrays, numbers and errors
@@ -195,9 +193,6 @@ adds(G.Math, {
     for (let i = parts.length - 1; i >= 0; i--) sum += parts[i];
     return sum;
   },
-});
-adds(G.Error, {
-  isError(v) { return v !== null && typeof v === 'object' && (v instanceof G.Error ? Object.prototype.hasOwnProperty.call(v, 'stack') : false); },
 });
 
 // -- bytes as text
@@ -318,7 +313,6 @@ adds(G.Error, {
 
 // -- disposal
 (() => {
-  for (const k of ['dispose', 'asyncDispose']) if (!G.Symbol[k]) Object.defineProperty(G.Symbol, k, { value: Symbol(`Symbol.${k}`), writable: false, enumerable: false, configurable: false });
   const { dispose, asyncDispose } = G.Symbol, { ReferenceError } = G;
   class SuppressedError extends Error {
     constructor(error, suppressed, message) {

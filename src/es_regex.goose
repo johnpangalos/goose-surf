@@ -1247,7 +1247,7 @@ fn regexp_create(es: Es&, src: i64, flags: i64) -> i64, bool {
         es.exc = make_error(es, P_SYNTAX_ERROR, es.buf[..]);
         return -1, false;
     }
-    let o = obj_new(es, P_REGEXP, OC_REGEXP);
+    let o = obj_new(es, js_intrinsic(es, P_REGEXP), OC_REGEXP);
     es.objs[o].a = sa;
     es.objs[o].b = bits;
     es.objs[o].c = prog;
@@ -1443,7 +1443,7 @@ recursive fn regexp_match_all(es: Es&, re: i64, s: i64) -> Val, bool {
     if !ok { return v_undef(), false; }
     let li, ok2 = re_get_last_index(es, re);
     re_set_last_index(es, clone, li);
-    let it = obj_new(es, iter_proto(es, realm_now(es), P_REGEXP_ITER), OC_ITER);
+    let it = obj_new(es, js_intrinsic(es, P_REGEXP_ITER), OC_ITER);
     es.objs[it].a = ITK_REGEXP;
     es.objs[it].b = clone;
     es.objs[it].c = s;
@@ -1698,8 +1698,9 @@ recursive fn native_regexp(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         let r, ok = regexp_create(es, src, flags);
         if !ok { return v_undef(), false; }
         if construct && nt.k == VK_OBJ && nt.r != f {
-            let pv, ok2 = get(es, nt, A_PROTOTYPE);
-            if ok2 && pv.k == VK_OBJ { es.objs[r].proto = pv.r; }
+            let proto, ok2 = constructor_proto(es, nt, P_REGEXP);
+            if !ok2 { return v_undef(), false; }
+            es.objs[r].proto = proto as i32;
         }
         return v_obj(r), true;
     }
@@ -1721,7 +1722,7 @@ recursive fn native_regexp(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         return v_str(A_EMPTY), true;
     }
     if id >= 954 && id <= 962 || id == 970 {
-        if this.k == VK_OBJ && this.r == P_REGEXP {
+        if this.k == VK_OBJ && this.r == js_intrinsic(es, P_REGEXP) {
             if id == 954 { return v_str(atom(es, "(?:)")), true; }
             return v_undef(), true;
         }

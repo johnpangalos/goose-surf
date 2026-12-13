@@ -366,16 +366,10 @@ fn install_web(es: Es&, global: i64) {
     put_prop(es, global, atom(es, "__ks"), v_obj(o), PF_HIDDEN);
 }
 fn web_init(es: Es&) {
-    // Capture the built-in methods before the prelude adds closures or a
-    // page edits its own prototypes. These are permanent language roots.
-    for i in 7 {
-        let o = plain_obj(es);
-        copy_props(es, P_ITERATOR + i, o);
-        es.builtin_iter[i] = o;
-    }
     let o = plain_obj(es);
     es.web_methods = o;
     web_fn(es, o, "proto", 1400);
+    web_fn(es, o, "intrinsicPrototype", 1611);
     web_fn(es, o, "create", 1401);
     web_fn(es, o, "kind", 1402);
     web_fn(es, o, "name", 1403);
@@ -724,17 +718,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
         es.seed_tried = true;
         es.gc_free = -1;
     }
-    for i in 7 {
-        let parent_proto = if i == 0 { P_OBJECT } else { es.realms[r].iter_protos[0] };
-        let o = obj_new(es, parent_proto, OC_PLAIN);
-        copy_props(es, es.builtin_iter[i], o);
-        es.realms[r].iter_protos[i] = o;
-    }
-    copy_props(es, es.basics, g);
-    let eval_fn = make_native(es, 718, "eval", 1);
-    es.objs[eval_fn].pv = pv_tag(1, (r * 2) as i32);
-    put_prop(es, g, atom(es, "eval"), v_obj(eval_fn), PF_HIDDEN);
-    put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
+    install_language(es, r, g);
     install_web(es, g);
     // Instantiate fresh closures and globals over the shared prelude.
     let f = closure_in_world(es, es.prelude, -1, r * 2);
@@ -755,7 +739,6 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
         proto_cache_gen += 1;
         wipe_object(es, g);
         es.nodes[d].wrap = -1;
-        for i in 7 { es.realms[r].iter_protos[i] = -1; }
         for i in 4 { es.realms[r].w_hooks[i] = -1; }
         es.realms[r].hooks = -1;
         if seed_restore(es, r) { return r; }
@@ -1078,7 +1061,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
         1429, 1438, 1453, 1576, 1578 => { return; }, // connected, isNode, metrics, zoom, walkNext
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
-        1400, 1510, 1564 => { return; }, // wrappers and traced prototypes
+        1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
         1424, 1425, 1444 => { return; }, // source traced with the compiled selector
         1414, 1482 => { return; }, // attribute lookups keep only the canonical name
@@ -1162,6 +1145,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             }
         }
         return v_undef(), true;
+    }
+    if id == 1611 {
+        let key = arg(es, ab, argc, 1);
+        if !is_ctor(es, a0) || key.k != VK_NUM || !(key.n >= -114 && key.n <= -100) { return v_undef(), true; }
+        let r, ok = constructor_realm(es, a0.r);
+        if !ok { return v_undef(), false; }
+        let o = realm_proto(es, r, key.n as! i64);
+        if o < 0 { return v_undef(), true; }
+        return v_obj(o), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
     if id == 1604 { return v_int(page_ticks(es)), true; }

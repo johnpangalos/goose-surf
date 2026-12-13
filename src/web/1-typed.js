@@ -5,10 +5,17 @@ const relative = (v, len, dflt) => { if (v === undefined) return dflt; v = Math.
 const isBuffer = (v, shared) => $.bufferLength(v) >= 0 && (shared === undefined || $.bufferInfo(v, 1) === shared);
 const bufferOf = (v, shared, what) => { if (v === null || typeof v !== 'object' || !isBuffer(v, shared)) throw new TypeError(`Method ${shared ? 'SharedArrayBuffer' : 'ArrayBuffer'}.prototype.${what} called on incompatible receiver`); return v; };
 const living = (v, what) => { if ($.bufferInfo(v, 0)) throw new TypeError(`Cannot perform ${what} on a detached ArrayBuffer`); return v; };
-const makeBuffer = (n, o, shared, proto) => {
+// Derived constructors allocate their own result so a proxy new.target sees
+// only the required prototype read. The default belongs to new.target's realm.
+const binaryPrototype = (target, key) => {
+  const p = target.prototype;
+  return (typeof p === 'object' && p !== null) || typeof p === 'function' ? p : $.intrinsicPrototype(target, key);
+};
+const makeBuffer = (n, o, shared, proto, target) => {
   n = toIndex(n, 'array buffer length');
   let max = o !== null && typeof o === 'object' ? o.maxByteLength : undefined;
   if (max !== undefined) { max = toIndex(max, 'array buffer max length'); if (n > max) throw new RangeError('Invalid array buffer max length'); }
+  if (target) proto = binaryPrototype(target, shared ? -101 : -100);
   const b = $.buffer(max === undefined ? n : max, proto);
   if (max !== undefined || shared) $.bufferMark(b, max === undefined ? -1 : max, shared ? 2 : 0);
   if (max !== undefined && max !== n) $.bufferResize(b, n);
@@ -27,8 +34,8 @@ const moveBuffer = (b, n, fixed, what) => {
 };
 $.transfer = b => moveBuffer(b, undefined, false, 'transfer');
 $.detached = b => $.bufferInfo(b, 0);
-class ArrayBuffer {
-  constructor(length, options) { return makeBuffer(length, options, false, new.target.prototype); }
+class ArrayBuffer extends null {
+  constructor(length, options) { return makeBuffer(length, options, false, undefined, new.target); }
   get byteLength() { return $.bufferLength(bufferOf(this, false, 'byteLength')); }
   get maxByteLength() { const m = $.bufferInfo(bufferOf(this, false, 'maxByteLength'), 2); return $.bufferInfo(this, 0) ? 0 : m < 0 ? $.bufferLength(this) : m; }
   get resizable() { return $.bufferInfo(bufferOf(this, false, 'resizable'), 2) >= 0; }
@@ -66,9 +73,11 @@ const builtin = (C, name) => {
   expose(name, C);
 };
 builtin(ArrayBuffer, 'ArrayBuffer');
+Object.setPrototypeOf(ArrayBuffer.prototype, Object.prototype);
+$.proto(-100, ArrayBuffer.prototype);
 Object.defineProperty(ArrayBuffer, 'length', { value: 1, configurable: true });
-class SharedArrayBuffer {
-  constructor(length, options) { return makeBuffer(length, options, true, new.target.prototype); }
+class SharedArrayBuffer extends null {
+  constructor(length, options) { return makeBuffer(length, options, true, undefined, new.target); }
   get byteLength() { return $.bufferLength(bufferOf(this, true, 'byteLength')); }
   get maxByteLength() { const m = $.bufferInfo(bufferOf(this, true, 'maxByteLength'), 2); return m < 0 ? $.bufferLength(this) : m; }
   get growable() { return $.bufferInfo(bufferOf(this, true, 'growable'), 2) >= 0; }
@@ -90,6 +99,8 @@ class SharedArrayBuffer {
   static get [Symbol.species]() { return this; }
 }
 builtin(SharedArrayBuffer, 'SharedArrayBuffer');
+Object.setPrototypeOf(SharedArrayBuffer.prototype, Object.prototype);
+$.proto(-101, SharedArrayBuffer.prototype);
 Object.defineProperty(SharedArrayBuffer, 'length', { value: 1, configurable: true });
 
 const info = t => { if ($.typedInfo(t, 0) < 0) throw new TypeError('this is not a typed array.'); return t; };
@@ -166,7 +177,7 @@ const MAKERS = [];
 KINDS.forEach(([name, size], kind) => {
   const C = class extends TypedArray {
     constructor(a, off, len) {
-      const proto = new.target.prototype;
+      const proto = binaryPrototype(new.target, -103 - kind);
       if (typeof a !== 'object' || a === null) { const n = toIndex(a, 'typed array length'); return $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, proto); }
       if ($.bufferLength(a) >= 0) {
         off = toIndex(off, 'offset');
@@ -192,6 +203,7 @@ KINDS.forEach(([name, size], kind) => {
   Object.defineProperty(C, 'name', { value: name, configurable: true });
   for (const o of [C, C.prototype]) Object.defineProperty(o, 'BYTES_PER_ELEMENT', { value: size });
   expose(name, C);
+  $.proto(-103 - kind, C.prototype);
   MAKERS[kind] = C;
 });
 
@@ -200,7 +212,7 @@ const isDataView = v => v !== null && typeof v === 'object' && v[VIEW] !== undef
 const viewOf = v => { if (!isDataView(v)) throw new TypeError('Receiver is not a DataView'); return v[VIEW]; };
 // How long a view is now; -1 when its place in the buffer is gone.
 const viewLength = ([buffer, off, len]) => { if ($.bufferInfo(buffer, 0)) return -1; const total = $.bufferLength(buffer); return len < 0 ? (off > total ? -1 : total - off) : off + len > total ? -1 : len; };
-class DataView {
+class DataView extends null {
   constructor(buffer, byteOffset, byteLength) {
     let off = byteOffset, len = byteLength;
     if (buffer === null || typeof buffer !== 'object' || $.bufferLength(buffer) < 0) throw new TypeError('First argument to DataView constructor must be an ArrayBuffer');
@@ -211,10 +223,11 @@ class DataView {
     const follows = len === undefined && $.bufferInfo(buffer, 2) >= 0;
     len = follows ? -1 : len === undefined ? total - off : toIndex(len, 'DataView length');
     if (off + len > total) throw new RangeError(`Invalid DataView length ${len}`);
-    const proto = new.target.prototype;
+    const proto = binaryPrototype(new.target, -102);
     living(buffer, 'DataView');
-    if (proto !== DataView.prototype) Object.setPrototypeOf(this, proto);
-    hide(this, VIEW, [buffer, off, len]);
+    const out = Object.create(proto);
+    hide(out, VIEW, [buffer, off, len]);
+    return out;
   }
   get buffer() { return viewOf(this)[0]; }
   get byteOffset() { const v = viewOf(this); if (viewLength(v) < 0) throw new TypeError('Cannot perform DataView.prototype.byteOffset on a detached ArrayBuffer'); return v[1]; }
@@ -227,6 +240,8 @@ class DataView {
   hide(DataView.prototype, 'set' + n, { ['set' + n](byteOffset, value) { const v = viewOf(this), i = toIndex(byteOffset, 'DataView offset'), x = big ? value : Number(value), little = !!arguments[2]; $.bytesSet(v[0], at(v, i), kind, x, little); } }['set' + n]);
 });
 builtin(DataView, 'DataView');
+Object.setPrototypeOf(DataView.prototype, Object.prototype);
+$.proto(-102, DataView.prototype);
 Object.defineProperty(DataView, 'length', { value: 1, configurable: true });
 
 if (!embedder) {

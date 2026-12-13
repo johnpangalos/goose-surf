@@ -153,6 +153,9 @@ recursive fn enter(es: Es&, msg: Val) {
         let f = hook_at(es, parent, "frameRealm");
         if is_callable(es, f) && h >= 0 { let x, ok = call2(es, f, v_undef(), v_int(slot), v_obj(h)); }
     }
+    // A replacement may have changed both the realm and its built-ins.
+    es.world = es.realm * 2;
+    adopt_command(es, msg.r, es.realm);
     show_realm(es, es.realm);
     commit(es, msg, keep);
 }
@@ -217,7 +220,33 @@ fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     out(es, "}"); reply_close(es);
 }
 
+// parse_line builds an acyclic tree of plain JSON objects and dense arrays.
+// Adopt it before handing it to a child. This covers nested arguments,
+// responses and the bootstrap options held by document callbacks.
+recursive fn adopt_command(es: Es&, o: i64, r: i64) {
+    if es.objs[o].cls == OC_ARRAY {
+        es.objs[o].proto = intrinsic_in(es, r, P_ARRAY) as i32;
+        let start = es.objs[o].el_start;
+        for i in es.objs[o].el_len {
+            let v = es.els[start + i];
+            if pv_k(v) == VK_OBJ { adopt_command(es, pv_r(v), r); }
+        }
+        return;
+    }
+    es.objs[o].proto = intrinsic_in(es, r, P_OBJECT) as i32;
+    var p = es.objs[o].first;
+    while p >= 0 {
+        let v = es.props[p].v;
+        if pv_k(v) == VK_OBJ { adopt_command(es, pv_r(v), r); }
+        p = es.props[p].next;
+    }
+}
+
 recursive fn handle(es: Es&, line: const u8[:]) -> bool {
+    // The destination is inside the command. Do not assign new records
+    // the prototypes of whichever document happened to run last.
+    es.realm = 0;
+    es.world = 0;
     let msg = parse_line(es, line);
     let t = param_str(es, msg, "t");
     if t < 0 { return false; }
@@ -232,6 +261,7 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
     }
     es.realm = realm;
     es.world = es.realm * 2;
+    if realm != 0 && !str_eq_ascii(es, t, "enter") { adopt_command(es, msg.r, realm); }
     if !es.realms[es.realm].gone {
         show_realm(es, es.realm);
         hook0(es, "wake");
@@ -306,8 +336,6 @@ fn main() {
     var line: u8[>..] = [];
     var es = Es {};
     es_init(es);
-    es.basics = plain_obj(es);
-    copy_props(es, es.global, es.basics);
     dom_init(es);
     es.doc_realm.insert(es.doc, 0);
     es.realms[0].doc = es.doc;

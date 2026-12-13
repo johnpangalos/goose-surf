@@ -5,7 +5,10 @@ import es_tier;
 // Errors
 
 fn make_error(es: Es&, proto: i64, msg: const u8[:]) -> Val {
-    let o = obj_new(es, proto, OC_ERROR);
+    return make_realm_error(es, builtin_world(es), proto, msg);
+}
+fn make_realm_error(es: Es&, r: i64, proto: i64, msg: const u8[:]) -> Val {
+    let o = obj_new(es, intrinsic_in(es, r, proto), OC_ERROR);
     let m = str_new(es, msg);
     put_prop(es, o, A_MESSAGE, v_str(m), PF_HIDDEN);
     put_prop(es, o, A_STACK, v_str(error_stack_text(es, proto, m)), PF_HIDDEN);
@@ -261,14 +264,18 @@ fn key_to_val(es: const Es&, key: i64) -> Val {
 }
 
 recursive fn to_object(es: Es&, v: Val) -> i64, bool {
+    return to_object_in(es, v, builtin_world(es));
+}
+
+recursive fn to_object_in(es: Es&, v: Val, r: i64) -> i64, bool {
     match v.k {
         VK_OBJ => { return v.r, true; },
         VK_UNDEF, VK_NULL => { throw_type(es, "Cannot convert undefined or null to object"); return -1, false; },
-        VK_BOOL => { let o = obj_new(es, P_BOOLEAN, OC_BOOLEAN); es.objs[o].pv = val_pack(v); return o, true; },
-        VK_NUM => { let o = obj_new(es, P_NUMBER, OC_NUMBER); es.objs[o].pv = val_pack(v); return o, true; },
-        VK_STR => { let o = obj_new(es, P_STRING, OC_STRING); es.objs[o].pv = val_pack(v); return o, true; },
-        VK_BIG => { let o = obj_new(es, P_BIGINT, OC_NUMBER); es.objs[o].pv = val_pack(v); return o, true; },
-        VK_SYM => { let o = obj_new(es, P_SYMBOL, OC_SYMBOL); es.objs[o].pv = val_pack(v); return o, true; },
+        VK_BOOL => { let o = obj_new(es, intrinsic_in(es, r, P_BOOLEAN), OC_BOOLEAN); es.objs[o].pv = val_pack(v); return o, true; },
+        VK_NUM => { let o = obj_new(es, intrinsic_in(es, r, P_NUMBER), OC_NUMBER); es.objs[o].pv = val_pack(v); return o, true; },
+        VK_STR => { let o = obj_new(es, intrinsic_in(es, r, P_STRING), OC_STRING); es.objs[o].pv = val_pack(v); return o, true; },
+        VK_BIG => { let o = obj_new(es, intrinsic_in(es, r, P_BIGINT), OC_NUMBER); es.objs[o].pv = val_pack(v); return o, true; },
+        VK_SYM => { let o = obj_new(es, intrinsic_in(es, r, P_SYMBOL), OC_SYMBOL); es.objs[o].pv = val_pack(v); return o, true; },
         _ => { throw_type(es, "Cannot convert to object"); return -1, false; },
     }
 }
@@ -513,14 +520,20 @@ recursive fn materialize(es: Es&, o: i64) {
         if nm < 0 { nm = A_EMPTY; }
         add_prop(es, o, A_NAME, v_str(nm), PF_CONF);
     }
+    // Legacy properties of ordinary non-strict functions shadow the
+    // restricted prototype accessors. Keep caller frames private.
+    if (tm.flags & (TF_STRICT | TF_ARROW | TF_METHOD | TF_ASYNC | TF_GEN | TF_CTOR)) == 0 {
+        add_prop(es, o, A_ARGUMENTS, v_null(), 0);
+        add_prop(es, o, atom(es, "caller"), v_null(), 0);
+    }
     if own_prop(es, o, A_PROTOTYPE) < 0 {
         if (tm.flags & TF_GEN) != 0 {
-            var gp = iter_proto(es, fn_world(es.objs[o].pv) >> 1, P_GENERATOR);
-            if (tm.flags & TF_ASYNC) != 0 { gp = P_ASYNC_GENERATOR; }
+            var gp = intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_GENERATOR);
+            if (tm.flags & TF_ASYNC) != 0 { gp = intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_ASYNC_GENERATOR); }
             let proto = obj_new(es, gp, OC_PLAIN);
             add_prop(es, o, A_PROTOTYPE, v_obj(proto), PF_WRITE);
         } else if es.objs[o].ctor {
-            let proto = obj_new(es, P_OBJECT, OC_PLAIN);
+            let proto = obj_new(es, intrinsic_in(es, fn_world(es.objs[o].pv) >> 1, P_OBJECT), OC_PLAIN);
             add_prop(es, proto, A_CONSTRUCTOR, v_obj(o), PF_HIDDEN);
             add_prop(es, o, A_PROTOTYPE, v_obj(proto), PF_WRITE);
         }
@@ -639,12 +652,12 @@ recursive fn get(es: Es&, base: Val, key: i64) -> Val, bool {
                 return v_undef(), true;
             }
         }
-        return get_from(es, P_STRING, key, base);
+        return get_from(es, js_intrinsic(es, P_STRING), key, base);
     }
-    if base.k == VK_NUM { return get_from(es, P_NUMBER, key, base); }
-    if base.k == VK_BOOL { return get_from(es, P_BOOLEAN, key, base); }
-    if base.k == VK_SYM { return get_from(es, P_SYMBOL, key, base); }
-    if base.k == VK_BIG { return get_from(es, P_BIGINT, key, base); }
+    if base.k == VK_NUM { return get_from(es, js_intrinsic(es, P_NUMBER), key, base); }
+    if base.k == VK_BOOL { return get_from(es, js_intrinsic(es, P_BOOLEAN), key, base); }
+    if base.k == VK_SYM { return get_from(es, js_intrinsic(es, P_SYMBOL), key, base); }
+    if base.k == VK_BIG { return get_from(es, js_intrinsic(es, P_BIGINT), key, base); }
     throw_null_prop(es, base, key, false);
     return v_undef(), false;
 }
@@ -881,28 +894,18 @@ recursive fn set(es: Es&, base: Val, key: i64, v: Val) -> bool {
     if is_nullish(base) {
         return throw_null_prop(es, base, key, true);
     }
-    // primitives: look for setters on the prototype; otherwise ignore
-    var proto = P_OBJECT;
-    if base.k == VK_STR { proto = P_STRING; }
-    if base.k == VK_NUM { proto = P_NUMBER; }
-    if base.k == VK_BOOL { proto = P_BOOLEAN; }
-    if base.k == VK_SYM { proto = P_SYMBOL; }
-    if base.k == VK_BIG { proto = P_BIGINT; }
-    var o = proto;
-    while o >= 0 {
-        let p = own(es, o, key);
-        if p >= 0 {
-            let pr = es.props[p];
-            if (pr.flags & PF_ACCESSOR) != 0 && es.accessors[prop_access(pr)].setter >= 0 {
-                let r, ok = call1(es, v_obj(es.accessors[prop_access(pr)].setter), base, v);
-                es.set_failed = false;
-                return ok;
-            }
-            es.set_failed = true; return true;
-        }
-        o = es.objs[o].proto;
+    // A primitive can reach an inherited setter or a proxy. It cannot
+    // retain a new own property when the lookup reaches the end.
+    var proto = js_intrinsic(es, P_OBJECT);
+    if base.k == VK_STR {
+        if key == A_LENGTH || (!key_is_sym(key) && str_index(es, key) >= 0 && str_index(es, key) < es.strs[base.r].len) { es.set_failed = true; return true; }
+        proto = js_intrinsic(es, P_STRING);
     }
-    es.set_failed = true; return true;
+    if base.k == VK_NUM { proto = js_intrinsic(es, P_NUMBER); }
+    if base.k == VK_BOOL { proto = js_intrinsic(es, P_BOOLEAN); }
+    if base.k == VK_SYM { proto = js_intrinsic(es, P_SYMBOL); }
+    if base.k == VK_BIG { proto = js_intrinsic(es, P_BIGINT); }
+    return set_on(es, proto, key, v, base);
 }
 
 // A silent [[Set]] failure throws in strict code.
@@ -1146,9 +1149,9 @@ fn make_closure(es: Es&, t: i64, env: i64) -> i64 {
 fn closure_in_world(es: Es&, t: i64, env: i64, world: i64) -> i64 {
     let f = es.tmpls[t].flags;
     var proto = P_FUNCTION;
-    if (f & TF_GEN) != 0 { proto = P_GENERATOR_FUNCTION; }
+    if (f & TF_GEN) != 0 { proto = if (f & TF_ASYNC) != 0 { P_ASYNC_GENERATOR_FUNCTION } else { P_GENERATOR_FUNCTION }; }
     else if (f & TF_ASYNC) != 0 { proto = P_ASYNC_FUNCTION; }
-    let o = obj_new(es, proto, OC_FUNC);
+    let o = obj_new(es, intrinsic_in(es, world >> 1, proto), OC_FUNC);
     es.objs[o].a = t;
     es.objs[o].pv = fn_pv(world, false, 0);
     es.objs[o].b = env;
@@ -1157,19 +1160,19 @@ fn closure_in_world(es: Es&, t: i64, env: i64, world: i64) -> i64 {
     return o;
 }
 fn make_native(es: Es&, id: i64, name: const u8[:], length: i64) -> i64 {
-    let o = obj_new(es, P_FUNCTION, OC_NATIVE);
+    let o = obj_new(es, js_intrinsic(es, P_FUNCTION), OC_NATIVE);
     es.objs[o].a = id;
     es.objs[o].callable = true;
-    es.objs[o].pv = pv_tag(1, 0);
+    es.objs[o].pv = pv_tag(1, (es.installing_realm * 2) as i32);
     add_prop(es, o, A_LENGTH, v_int(length), PF_CONF);
     add_prop(es, o, A_NAME, v_str(atom(es, name)), PF_CONF);
     return o;
 }
 fn make_native_anon(es: Es&, id: i64, length: i64) -> i64 {
-    let o = obj_new(es, P_FUNCTION, OC_NATIVE);
+    let o = obj_new(es, js_intrinsic(es, P_FUNCTION), OC_NATIVE);
     es.objs[o].a = id;
     es.objs[o].callable = true;
-    es.objs[o].pv = pv_tag(1, 0);
+    es.objs[o].pv = pv_tag(1, (es.installing_realm * 2) as i32);
     add_prop(es, o, A_LENGTH, v_int(length), PF_CONF);
     add_prop(es, o, A_NAME, v_str(A_EMPTY), PF_CONF);
     return o;
@@ -1229,13 +1232,33 @@ recursive fn construct_at(es: Es&, argbase: i64, argc: i64, newtarget: Val) -> V
 }
 
 // Ordinary object creation from constructor's prototype.
-recursive fn ordinary_create_from(es: Es&, newtarget: Val, fallback: i64, cls: i64) -> i64, bool {
-    var proto = fallback;
-    if newtarget.k == VK_OBJ {
-        let pv, ok = get(es, newtarget, A_PROTOTYPE);
-        if !ok { return -1, false; }
-        if pv.k == VK_OBJ { proto = pv.r; }
+// GetFunctionRealm follows transparent wrappers only after the observable
+// prototype read. That getter may itself revoke a proxy.
+recursive fn constructor_realm(es: Es&, target: i64) -> i64, bool {
+    var f = target;
+    while es.objs[f].cls == OC_BOUND || es.objs[f].cls == OC_PROXY {
+        if es.objs[f].cls == OC_PROXY && es.objs[f].b < 0 { return -1, throw_type(es, "Cannot use a revoked proxy as constructor"); }
+        f = es.objs[f].a;
     }
+    if es.objs[f].cls == OC_FUNC { return fn_world(es.objs[f].pv) >> 1, true; }
+    if es.objs[f].cls == OC_NATIVE {
+        if child_builtin(es.objs[f]) { return pv_r(es.objs[f].pv) >> 1, true; }
+        return 0, true;
+    }
+    return builtin_world(es), true;
+}
+recursive fn constructor_proto(es: Es&, newtarget: Val, fallback: i64) -> i64, bool {
+    if newtarget.k != VK_OBJ { return js_intrinsic(es, fallback), true; }
+    let pv, ok = get(es, newtarget, A_PROTOTYPE);
+    if !ok { return -1, false; }
+    if pv.k == VK_OBJ { return pv.r, true; }
+    let r, rok = constructor_realm(es, newtarget.r);
+    if !rok { return -1, false; }
+    return intrinsic_in(es, r, fallback), true;
+}
+recursive fn ordinary_create_from(es: Es&, newtarget: Val, fallback: i64, cls: i64) -> i64, bool {
+    let proto, ok = constructor_proto(es, newtarget, fallback);
+    if !ok { return -1, false; }
     return obj_new(es, proto, cls), true;
 }
 
@@ -1262,8 +1285,14 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
                 if !ok { return false; }
                 thisv = v_obj(o);
             }
-        } else if (flags & TF_STRICT) == 0 && is_nullish(thisv) {
-            thisv = v_obj(realm_this(es, fn_world(es.objs[f].pv)));
+        } else if (flags & TF_STRICT) == 0 && thisv.k != VK_OBJ {
+            let world = fn_world(es.objs[f].pv);
+            if is_nullish(thisv) { thisv = v_obj(realm_this(es, world)); }
+            else {
+                let boxed, ok = to_object_in(es, thisv, world >> 1);
+                if !ok { return false; }
+                thisv = v_obj(boxed);
+            }
         }
         let this_slot: i64 = es.tmpls[t].this_slot;
         if this_slot >= 0 { es.env_vals[ev + this_slot] = val_pack(thisv); }
@@ -1277,13 +1306,20 @@ recursive fn enter_frame(es: Es&, f: i64, argbase: i64, argc: i64, construct: bo
         if func_slot >= 0 { es.env_vals[ev + func_slot] = pv_tag(VK_OBJ, f as i32); }
         let args_slot: i64 = es.tmpls[t].args_slot;
         if args_slot >= 0 {
-            let a = obj_new(es, P_OBJECT, OC_ARGUMENTS);
+            let a = obj_new(es, intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_OBJECT), OC_ARGUMENTS);
             el_reserve(es, a, argc);
             let s: i64 = es.objs[a].el_start;
             for i in argc { es.els[s + i] = val_pack(es.stack[argbase + i]); }
             es.objs[a].el_len = argc as u32;
             add_prop(es, a, A_LENGTH, v_int(argc), PF_HIDDEN);
-            add_prop(es, a, key_sym(SYM_ITERATOR), get_from(es, P_ARRAY, key_sym(SYM_ITERATOR), v_undef()), PF_HIDDEN);
+            let r = fn_world(es.objs[f].pv) >> 1;
+            add_prop(es, a, key_sym(SYM_ITERATOR), v_obj(intrinsic_in(es, r, P_ARRAY_VALUES)), PF_HIDDEN);
+            if (flags & (TF_STRICT | TF_SIMPLE_PARAMS)) == TF_SIMPLE_PARAMS {
+                add_prop(es, a, A_CALLEE, v_obj(f), PF_HIDDEN);
+            } else {
+                let poison = intrinsic_in(es, r, P_THROW_TYPE_ERROR);
+                put_accessor(es, a, A_CALLEE, poison, poison, 0);
+            }
             es.env_vals[ev + args_slot] = pv_tag(VK_OBJ, a as i32);
         }
     }
@@ -1324,7 +1360,8 @@ recursive fn invoke(es: Es&, argbase: i64, argc: i64, construct: bool, newtarget
     if cls == OC_FUNC {
         let tf = es.tmpls[es.objs[f].a].flags;
         if (tf & TF_CTOR) != 0 && !construct {
-            return throw_type(es, "Class constructor cannot be invoked without 'new'");
+            es.exc = make_realm_error(es, fn_world(es.objs[f].pv) >> 1, P_TYPE_ERROR, "Class constructor cannot be invoked without 'new'");
+            return false;
         }
         if (tf & (TF_GEN | TF_ASYNC)) != 0 {
             return invoke_special(es, f, argbase, argc, tf);
@@ -1439,8 +1476,8 @@ recursive fn invoke_special(es: Es&, f: i64, argbase: i64, argc: i64, tf: i64) -
     es.susp.push(Suspended { frame: Frame { fobj: f, tmpl: 0, pc: 0, base: 0, env: 0, entry_env: 0, argc: 0, args: 0, hbase: 0 }, stack_start: 0, stack_len: 0, h_start: 0, h_len: 0 });
     if (tf & TF_GEN) != 0 {
         // generator: run prologue until GEN_START, then return generator object
-        var proto = iter_proto(es, fn_world(es.objs[f].pv) >> 1, P_GENERATOR);
-        if (tf & TF_ASYNC) != 0 { proto = P_ASYNC_GENERATOR; }
+        var proto = intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_GENERATOR);
+        if (tf & TF_ASYNC) != 0 { proto = intrinsic_in(es, fn_world(es.objs[f].pv) >> 1, P_ASYNC_GENERATOR); }
         let pv, ok0 = get_from(es, f, A_PROTOTYPE, v_obj(f));
         if !ok0 { es.sp = argbase - 2; return false; }
         if pv.k == VK_OBJ { proto = pv.r; }
@@ -1547,7 +1584,7 @@ const JOB_AWAIT: i32 = 2;     // d susp id, a value, b ok flag (bool)
 const JOB_CALLBACK: i32 = 3;  // a fn, b arg
 
 fn promise_new(es: Es&) -> i64 {
-    let o = obj_new(es, P_PROMISE, OC_PROMISE);
+    let o = obj_new(es, js_intrinsic(es, P_PROMISE), OC_PROMISE);
     var r = es.free_promise;
     if r >= 0 {
         es.free_promise = es.promises[r].first;
@@ -1681,7 +1718,7 @@ recursive fn promise_then(es: Es&, p: i64, onf: Val, onr: Val, derived: i64) {
 
 // Coerce a value to a promise (PromiseResolve with %Promise%).
 recursive fn to_promise(es: Es&, v: Val) -> i64 {
-    if v.k == VK_OBJ && es.objs[v.r].cls == OC_PROMISE && es.objs[v.r].proto == P_PROMISE { return v.r; }
+    if v.k == VK_OBJ && es.objs[v.r].cls == OC_PROMISE && es.objs[v.r].proto == js_intrinsic(es, P_PROMISE) { return v.r; }
     let p = promise_new(es);
     promise_resolve_val(es, p, v);
     return p;
@@ -1898,7 +1935,7 @@ fn iter_result(es: Es&, v: Val, done: bool) -> Val {
 // GetIterator: returns iterator object and next method.
 recursive fn get_iterator(es: Es&, v: Val) -> Val, Val, bool {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_ARRAY && array_iter_pristine(es, v.r) {
-        let it = obj_new(es, iter_proto(es, realm_now(es), P_ARRAY_ITER), OC_ITER);
+        let it = obj_new(es, js_intrinsic(es, P_ARRAY_ITER), OC_ITER);
         es.objs[it].a = ITK_ARRAY_VALUES;
         es.objs[it].b = v.r;
         es.objs[it].c = 0;
@@ -1910,6 +1947,9 @@ recursive fn get_iterator(es: Es&, v: Val) -> Val, Val, bool {
         throw_not_iterable(es, v);
         return v_undef(), v_undef(), false;
     }
+    return iterator_from_method(es, v, m);
+}
+recursive fn iterator_from_method(es: Es&, v: Val, m: Val) -> Val, Val, bool {
     let it, ok2 = call0(es, m, v);
     if !ok2 { return v_undef(), v_undef(), false; }
     if it.k != VK_OBJ { throw_type(es, "Result of the Symbol.iterator method is not an object"); return v_undef(), v_undef(), false; }
@@ -2714,8 +2754,8 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let name = code_operand(es, pc + 2);
             pc += 3;
             es.frames[fi].pc = pc;
-            var proto_parent = P_OBJECT;
-            var ctor_parent = P_FUNCTION;
+            var proto_parent = js_intrinsic(es, P_OBJECT);
+            var ctor_parent = intrinsic_in(es, es.frames[fi].world >> 1, P_FUNCTION);
             if has_super != 0 {
                 let sv = pop(es);
                 if sv.k == VK_NULL { proto_parent = -1; }
@@ -3308,6 +3348,12 @@ fn exec_scan_op(es: Es&, env: i64, pc: i64, code_base: i64, keep: bool) -> i64 {
     let exit = code_base + (if w3 < CODE_WIDE { w3 } else { code_wide(es, pc + 3, w3) });
     return scan_loop(es, env, top, operand, body, exit, keep);
 }
+// These errors are reported after the constructor body has returned.
+fn constructor_caller(es: const Es&, fi: i64) -> i64 {
+    if es.builtin_fp == fi { return es.builtin_realm; }
+    if fi > 0 { return es.frames[fi - 1].world >> 1; }
+    return es.realm;
+}
 fn exec_return_val(es: Es&, v_in: Val, fi: i64, env: i64) -> bool, bool {
     var v = v_in;
     let f_tmpl = es.frames[fi].tmpl;
@@ -3315,11 +3361,14 @@ fn exec_return_val(es: Es&, v_in: Val, fi: i64, env: i64) -> bool, bool {
     if es.frames[fi].construct {
         if v.k != VK_OBJ {
             if (es.tmpls[f_tmpl].flags & TF_DERIVED) != 0 && v.k != VK_UNDEF {
-                return false, false;
+                es.exc = make_realm_error(es, constructor_caller(es, fi), P_TYPE_ERROR,
+                    "Derived constructors may only return object or undefined");
+                return false, true;
             }
             v = val_unpack(es.env_vals[es.envs[f_entry_env].start + es.tmpls[f_tmpl].this_slot]);
             if v.k == VK_TDZ {
-                throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+                es.exc = make_realm_error(es, constructor_caller(es, fi), P_REFERENCE_ERROR,
+                    "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
                 return false, true;
             }
         }
@@ -4376,10 +4425,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             OP_RETURN => {
                 let v = pop(es);
                 let rok, f_stop = exec_return_val(es, v, fi, env);
-                if !rok {
-                    if !f_stop { ok = throw_type(es, "Derived constructors may only return object or undefined"); }
-                    else { ok = false; }
-                } else {
+                if !rok { ok = false; }
+                else {
                     if f_stop || es.fp <= floor { return 0; }
                     fi = es.fp - 1;
                     pc = es.frames[fi].pc;
@@ -4390,10 +4437,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             },
             OP_RET_UNDEF => {
                 let rok, f_stop = exec_return_val(es, v_undef(), fi, env);
-                if !rok {
-                    if !f_stop { ok = throw_type(es, "Derived constructors may only return object or undefined"); }
-                    else { ok = false; }
-                } else {
+                if !rok { ok = false; }
+                else {
                     if f_stop || es.fp <= floor { return 0; }
                     fi = es.fp - 1;
                     pc = es.frames[fi].pc;
@@ -4758,10 +4803,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             },
             OP_RETURN_RET => {
                 let rok, f_stop = exec_return_val(es, es.frames[fi].thisv, fi, env);
-                if !rok {
-                    if !f_stop { ok = throw_type(es, "Derived constructors may only return object or undefined"); }
-                    else { ok = false; }
-                } else {
+                if !rok { ok = false; }
+                else {
                     if f_stop || es.fp <= floor { return 0; }
                     fi = es.fp - 1;
                     pc = es.frames[fi].pc;
