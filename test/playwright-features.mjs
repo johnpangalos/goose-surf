@@ -217,6 +217,26 @@ T.styleSheetLifetime = async ({page,context}) => {
     const other = document.querySelector('iframe').contentDocument;
     other.body.innerHTML = '<style>b{font-size:21px}</style><b>frame</b>';
   });
+  const adopted = await page.evaluate(() => {
+    const shadow = document.querySelector('aside').shadowRoot;
+    const sheets = shadow.adoptedStyleSheets, first = new CSSStyleSheet(), last = new CSSStyleSheet();
+    first.replaceSync('p { margin-left: 12px }');
+    last.replaceSync('p { margin-left: 13px }');
+    let called = false;
+    Object.defineProperty(Array.prototype, '1', {
+      configurable:true, set() { called = true; }
+    });
+    try {
+      shadow.adoptedStyleSheets = [first, last];
+      sheets.pop();
+      sheets.push(last);
+    } finally { delete Array.prototype[1]; }
+    const result = [called, sheets === shadow.adoptedStyleSheets, sheets[1] === last,
+      getComputedStyle(shadow.querySelector('p')).marginLeft];
+    shadow.adoptedStyleSheets = [];
+    return result;
+  });
+  assert.deepEqual(adopted, [false,true,true,'13px']);
   const session = real ? null : await context.newCDPSession(page);
   const targetId = session && (await session.send('Target.getTargetInfo')).targetInfo.targetId;
   const samples = [];

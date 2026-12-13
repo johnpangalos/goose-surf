@@ -467,6 +467,10 @@ const clearForeignSheets = (node, destination) => {
   };
   for (const el of inclusive(node)) visit(el);
 };
+// Updating an observable array creates own indexed properties. An
+// inherited setter must never receive the private backing array.
+const setSheet = (target, key, value) => Object.defineProperty(target, key,
+  { __proto__:null, value, writable:true, enumerable:true, configurable:true });
 const adopt = (root, list) => {
   const sheets = [...list];
   for (const sheet of sheets) K.checkSheet(root, sheet);
@@ -475,7 +479,7 @@ const adopt = (root, list) => {
   if (root[ADOPTED]) {
     const target = root[ADOPTED_LIST];
     target.length = 0;
-    for (const sheet of sheets) target.push(sheet);
+    for (const sheet of sheets) setSheet(target, target.length, sheet);
     return root[ADOPTED];
   }
   const update = (t,k,v) => {
@@ -483,8 +487,11 @@ const adopt = (root, list) => {
     if (i >= 0) {
       if (i > t.length) return false;
       K.checkSheet(root,v);
-    } else if (k === 'length' && Number(v) > t.length) return false;
-    t[k] = v;
+      setSheet(t, k, v);
+    } else {
+      if (k === 'length' && Number(v) > t.length) return false;
+      t[k] = v;
+    }
     syncAdopted();
     return true;
   };
