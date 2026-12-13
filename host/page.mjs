@@ -49,6 +49,7 @@ export class Page {
   #formatting = new Map(); // frame -> active formatter calls
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
+  #axClients = new Set();
   #highlights = new Map();
   #styleUpdates = new Map();
   #styleClients = new Set();
@@ -290,6 +291,25 @@ export class Page {
       }));
     }
     return this.#styleUpdates.get(sessionId);
+  }
+  async accessibilityLoaded(frame) {
+    if (!this.#axClients.size) return;
+    const base = frame.base, watch = [...this.#axClients];
+    const result = await frame.hook('accessibility', {
+      method:'getRootAXNode', frameId:frame.id, base, offset:frame.number * NODE_STEP, watch
+    }).catch(()=>null);
+    if (!result?.node || frame.base !== base) return;
+    for (const sessionId of watch) if (this.#axClients.has(sessionId))
+      this.browser.send({sessionId,method:'Accessibility.loadComplete',params:{root:result.node}});
+  }
+  accessibilityChanged(frame,{session,base,nodes}) {
+    if (this.#axClients.has(session) && frame.base === base)
+      this.browser.send({sessionId:session,method:'Accessibility.nodesUpdated',params:{nodes}});
+  }
+  #stopAX(sessionId) {
+    if (!this.#axClients.delete(sessionId) || this.#closed) return;
+    for (const frame of this.main.tree()) if (frame.engine && frame.base)
+      frame.hook('releaseAX',sessionId).catch(()=>{});
   }
   styleUpdate(frame,data) { this.#styleUpdates.get(data.session)?.changed(frame,data); }
   watchStyles(frame) {
@@ -624,7 +644,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopAX(sessionId); if (this.#focusClients.has(sessionId)) this.#emulateFocus(sessionId, false); this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -697,6 +717,7 @@ export class Page {
       const watched = domain === 'WebMCP' && this.#watchingTools();
       domains.add(domain);
       if (domain === 'Network' && this.#cacheOverrides.has(sessionId)) await this.cacheOverride(sessionId,true);
+      if (domain === 'Accessibility') this.#axClients.add(sessionId);
       if (domain === 'WebMCP' && fresh) {
         if (watched) {
           for (const tools of this.#tools.values()) if (tools.size)
@@ -728,6 +749,7 @@ export class Page {
     }
     if (name === 'disable') {
       domains.delete(domain);
+      if (domain === 'Accessibility') this.#stopAX(sessionId);
       if (domain === 'WebMCP') this.#dropTools(sessionId);
       if (domain === 'Network') {
         this.network.disableBodies(sessionId);
@@ -1047,8 +1069,10 @@ export class Page {
           target = frame.base + '.' + node.backendNodeId;
         }
         if (!target && !['getFullAXTree', 'getRootAXNode'].includes(name)) throw new Error('Node identifier required');
+        const watch = this.#axClients.has(sessionId) &&
+          ['getRootAXNode','getChildAXNodes','getAXNodeAndAncestors'].includes(name) ? [sessionId] : undefined;
         const result = await frame.hook('accessibility', {
-          method:name, frameId:frame.id, base:frame.base, offset:frame.number * NODE_STEP, target,
+          method:name, watch, frameId:frame.id, base:frame.base, offset:frame.number * NODE_STEP, target,
           depth:name === 'getChildAXNodes' ? 1 : name === 'getFullAXTree' && p.depth >= 0 ? p.depth : undefined,
           role:p.role, accessibleName:p.accessibleName, fetchRelatives:p.fetchRelatives !== false
         });

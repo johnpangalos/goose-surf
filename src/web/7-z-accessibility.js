@@ -1,6 +1,6 @@
 // A document-local snapshot for CDP. Use the same backend ids as DOM.resolveNode.
 // Rebuild on demand so script changes to text, labels and form state are visible.
-forHost.accessibility = ({method, frameId, base, offset, target, depth, role, accessibleName, fetchRelatives}) => {
+const readAccessibility = ({method, frameId, base, offset, target, depth, role, accessibleName, fetchRelatives, rootOnly}) => {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
   const attr = (n, k) => $.attr(n, k);
   const hidden = n => attr(n, 'aria-hidden') === 'true' || attr(n, 'inert') !== null ||
@@ -88,6 +88,10 @@ forHost.accessibility = ({method, frameId, base, offset, target, depth, role, ac
     if (kind === 3 && !clean($.data(n))) continue;
     const tag = kind === 1 ? $.name(n) : '';
     if (kind === 1 && (hidden(n) || ['head','script','style','template'].includes(tag))) continue;
+    if (parent && rootOnly) {
+      parent.childIds.push(base + '.' + ($.backendId(n) + offset));
+      continue;
+    }
     const r = kind === 9 ? 'RootWebArea' : kind === 3 ? 'StaticText' : roleOf(n, tag);
     const id = $.backendId(n) + offset;
     const node = {nodeId: base + '.' + id, backendDOMNodeId:id, ignored:r === 'none',
@@ -103,6 +107,7 @@ forHost.accessibility = ({method, frameId, base, offset, target, depth, role, ac
     if (kind !== 3) for (const child of children(n)) queue.push([child, node]);
   }
   const root = index.get(base + '.' + ($.backendId(document) + offset));
+  if (method === 'updates') return index;
   if (method === 'getRootAXNode') return {node:root};
   const first = target ? index.get(target) : root;
   if (!first) return {nodes:[]};
@@ -127,4 +132,50 @@ forHost.accessibility = ({method, frameId, base, offset, target, depth, role, ac
     }
   }
   return {nodes};
+};
+
+// Keep serialized values for inspected nodes only. Snapshot queries do
+// not subscribe the entire tree. One rebuild serves all clients that have
+// expanded nodes in this document, and only while the document changes.
+let axClients, axFrame, axVersion;
+const updateAX = version => {
+  if (version === axVersion) return;
+  axVersion = version;
+  let rootOnly = true;
+  for (const seen of axClients.values()) {
+    if (seen.size > 1 || !seen.has(axFrame.root)) { rootOnly = false; break; }
+  }
+  const current = readAccessibility({...axFrame, method:'updates', rootOnly});
+  for (const [session, seen] of axClients) {
+    const nodes = [];
+    for (const [id, snapshot] of seen) {
+      const node = current.get(id);
+      if (!node) { seen.delete(id); continue; }
+      const next = JSON.stringify(node);
+      if (next !== snapshot) { seen.set(id, next); nodes.push(node); }
+    }
+    if (nodes.length) $.post('axNodes', JSON.stringify({session, base:axFrame.base, nodes}));
+  }
+};
+forHost.accessibility = args => {
+  const {method, frameId, base, offset, watch} = args;
+  const result = readAccessibility({...args, rootOnly:method === 'getRootAXNode'});
+  if (watch?.length) {
+    if (!axClients) {
+      axClients = new Map();
+      axFrame = {frameId,base,offset,root:base + '.' + ($.backendId(document) + offset)};
+      axVersion = $.renderVersion();
+      K.updateAX = updateAX;
+    }
+    for (const session of watch) {
+      let seen = axClients.get(session);
+      if (!seen) axClients.set(session, seen = new Map());
+      for (const node of result.nodes || [result.node]) seen.set(node.nodeId, JSON.stringify(node));
+    }
+  }
+  return result;
+};
+forHost.releaseAX = session => {
+  if (axClients?.delete(session) && axClients.size === 0)
+    axClients = axFrame = K.updateAX = null;
 };

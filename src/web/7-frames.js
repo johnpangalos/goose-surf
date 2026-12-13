@@ -291,6 +291,7 @@ K.settled = () => {
   // Every document gets this hook after every reply. Measuring an idle
   // frame would evict the other document's style and layout.
   const version = $.renderVersion();
+  if (K.updateAX) K.updateAX(version);
   if (inspectingStyles && version !== inspectedVersion) {
     inspectedVersion = version;
     inspectSheets.refresh();

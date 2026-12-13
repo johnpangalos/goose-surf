@@ -10,8 +10,8 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 183 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 8 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 185 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 6 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 6 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
@@ -22,7 +22,7 @@ sessions.
 
 | Domain | Handler | Acknowledged | Missing |
 | --- | --- | --- | --- |
-| Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
+| Accessibility | disable, enable, getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | — | — |
 | Browser | close, getVersion | — | — |
 | CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
 | DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | — |
@@ -72,10 +72,16 @@ tree queries with Chromium. Reads reflect the current DOM, including
 labels, descriptions, form values and checked states. Use a frame ID for
 a child document. Node identifiers remain stable within the document.
 
-This is a subset of accessible name and role computation. Complex ARIA
-relationships, generated text boxes, layout-based reading order and
-live accessibility events are incomplete. Do not rely on these snapshots
-as a conformance audit.
+Enable the domain before navigation to receive `loadComplete` with
+the new root. Reading the root, children or a node with its ancestors
+subscribes that client to `nodesUpdated` for the returned nodes. A full
+snapshot alone leaves descendants unwatched. Disable the domain to
+release the subscription. Clients receive batches after page commands,
+so intermediate states within a command can be skipped.
+
+Accessible names and roles cover a subset of ARIA. Complex relationships,
+generated text boxes and layout-based reading order are incomplete.
+These snapshots cannot establish accessibility conformance.
 
 ## Console and network history
 

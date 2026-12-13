@@ -157,6 +157,9 @@ export class Frame {
     if (name === 'DOMContentLoaded') this.refreshTitle();
     if (name === 'load') {
       this.#stopped();
+      // The first main document is the target's implicit about:blank. Its
+      // delayed load can race a client attaching to the newly opened tab.
+      if (!this.#initialBlank && (!this.main || this.#doc > 1)) this.page.accessibilityLoaded(this);
       // The parent dispatches the initial empty document's load synchronously.
       // A replacement may commit before this document ever fires load.
       if (!this.#initialBlank) this.parent?.engine?.fetched(-1, { frameLoaded: this.key });
@@ -192,6 +195,7 @@ export class Frame {
   #post(type, data) {
     const { page } = this;
     switch (type) {
+      case 'axNodes': page.accessibilityChanged(this,data); break;
       case 'styleUpdate': page.styleUpdate(this,data); break;
       case 'sheet': page.sheetEvent(this,data); break;
       case 'script': page.parsed(this, data); break;

@@ -3978,11 +3978,27 @@ T.accessibilityTree = async ({page, context}) => {
   assert.equal(path.at(-1).nodeId, doc.nodeId);
   const single = await ax('getPartialAXTree', {backendNodeId:path[0].backendDOMNodeId, fetchRelatives:false});
   assert.deepEqual(single.nodes.map(n => n.nodeId), [path[0].nodeId]);
+  const changed = new Promise(resolve => client.on('Accessibility.nodesUpdated', ({nodes}) => {
+    const button = nodes.find(n => n.nodeId === path[0].nodeId && n.name?.value === 'Confirm');
+    if (button) resolve(button);
+  }));
   await page.evaluate(() => document.getElementById('name').textContent = 'Confirm');
+  assert.equal((await changed).role.value, 'button');
   const {object} = await client.send('DOM.resolveNode', {nodeId});
   const revised = await ax('queryAXTree', {objectId:object.objectId, accessibleName:'Confirm'});
   assert.equal(revised.nodes[0].nodeId, path[0].nodeId);
+  const loaded = new Promise(resolve => client.once('Accessibility.loadComplete', ({root}) => resolve(root)));
+  await page.goto('data:text/html,' + encodeURIComponent('<!doctype html><title>Payment</title><body>Pay'));
+  const next = await loaded;
+  assert.equal(next.name.value, 'Payment');
+  assert.notEqual(next.nodeId, doc.nodeId);
   await ax('disable');
+  const late = [];
+  client.on('Accessibility.nodesUpdated', e => late.push(e));
+  client.on('Accessibility.loadComplete', e => late.push(e));
+  await page.evaluate(() => document.title = 'Paid');
+  await page.goto(base + '/form');
+  assert.deepEqual(late, []);
 };
 T.aria = async ({ page }) => {
   await page.goto(base + '/form');
