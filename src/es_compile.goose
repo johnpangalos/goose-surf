@@ -207,6 +207,8 @@ root struct Cs {
     targets: Target[>..] = [],
     patches: i64[>..] = [],  // linked patch lists: value = code pos, chain stored in buffer
     code: i64[>..] = [],
+    relocatable: bool = false,
+    refs: i64[>..] = [],
     fctx: FnCtx[>..] = [],
     nfns: i64 = 0,           // functions compiled so far
     cur_scope: i64 = -1,
@@ -259,6 +261,12 @@ fn code_operand(es: const Es&, pc: i64) -> i64 {
 fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     let start = es.code.len;
     for i in mark..c.code.len { code_push(es, c.code[i]); }
+    // Nested functions finish first. Publish only this function's operands,
+    // in the same order as the now permanent instruction stream.
+    var first = c.refs.len;
+    while first > 0 && c.refs[first - 1] >= mark { first -= 1; }
+    for i in first..c.refs.len { es.script_refs.push((start + c.refs[i] - mark) as i32); }
+    c.refs.resize(first, 0);
     c.code.resize(mark, 0);
     for i in marks..c.mark_pc.len {
         if es.quiet_tmpls == 0 { break; }
@@ -270,9 +278,15 @@ fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     return start;
 }
 fn emit(c: Cs&, op: i64) { c.code.push(op); }
-fn emit1(c: Cs&, op: i64, a: i64) { c.code.push(op); c.code.push(a); }
+fn emit1(c: Cs&, op: i64, a: i64) {
+    if c.relocatable && (op == OP_CONST || op == OP_CLOSURE || op == OP_REDUCE) { c.refs.push(c.code.len + 1); }
+    c.code.push(op); c.code.push(a);
+}
 fn emit2(c: Cs&, op: i64, a: i64, b: i64) { c.code.push(op); c.code.push(a); c.code.push(b); }
-fn emit3(c: Cs&, op: i64, a: i64, b: i64, d: i64) { c.code.push(op); c.code.push(a); c.code.push(b); c.code.push(d); }
+fn emit3(c: Cs&, op: i64, a: i64, b: i64, d: i64) {
+    if c.relocatable && op == OP_CLASS { c.refs.push(c.code.len + 1); }
+    c.code.push(op); c.code.push(a); c.code.push(b); c.code.push(d);
+}
 // Emit jump with placeholder; returns absolute code index of operand.
 fn emit_jump(c: Cs&, op: i64) -> i64 { c.code.push(op); c.code.push(-1); return c.code.len - 1; }
 fn emit_jnullish(c: Cs&, extra: i64) -> i64 { c.code.push(OP_JNULLISH); c.code.push(extra); c.code.push(-1); return c.code.len - 1; }

@@ -130,7 +130,7 @@ fn heap_slots(es: const Es&) -> i64 {
         es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 8 +
         (es.els.len + es.env_vals.len + es.consts.len) * 16 + es.envs.len * 32 +
         es.maptabs.len * 24 + es.mapents.len * 65 + es.strs.len * 46 +
-        es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len) * 4;
+        es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len + es.script_refs.len) * 4;
 }
 fn heap_used(es: const Es&) -> i64 {
     var free: i64 = 0;

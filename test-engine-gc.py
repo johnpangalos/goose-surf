@@ -110,7 +110,9 @@ def exchange(page, **message):
         if 'id' in event:
             assert event['id'] == message['id'] and 'result' in event, event
             assert 'exceptionDetails' not in event['result'], event
-            if message.get('method') == 'HeapProfiler.collectGarbage':
+            if message.get('method') == 'Runtime.getHeapUsage':
+                reply = event['result']
+            elif message.get('method') == 'HeapProfiler.collectGarbage':
                 assert event['result'] == {}, event
             else:
                 reply = event['result']['result']
@@ -813,6 +815,68 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     page.stdin.close()
     assert page.wait(timeout=10) == 0
 
+
+# Keep the middle unit alive, drop a large earlier one and keep appending
+# newer ones. This moves a suspended PC and its catch/finally targets, turns
+# wide constant operands into small ones, and changes template-site keys.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+
+    def run(expression, wait=False):
+        reply = exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={
+            'expression':expression, 'returnByValue':True, 'awaitPromise':wait})
+        return reply.get('value')
+
+    def after_collection():
+        exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+        return exchange(page, t='cdp', id=3, method='Runtime.getHeapUsage')['usedSize']
+
+    run('window.bulk=()=>[' + ','.join(map(str, range(66000))) + ']; void 0')
+    run("""
+      window.saved = (function() {
+        function capture(strings) { return strings; }
+        function tagged() { return capture`test`; }
+        function hot(a) { return a + 13.25; }
+        function make(x) {
+          return new class { field = x + 12; value() { return () => this.field + 7; } };
+        }
+        function stack() {
+          return new Error('marker').stack;
+        }
+        function* flow() {
+          try { yield 100; } catch (x) { yield x + 9; } finally { yield 31; }
+        }
+        async function wait() {
+          try { await new Promise((_, reject) => window.rejectNext = reject); }
+          catch (x) { return hot(x); }
+        }
+        const it = flow(); it.next();
+        for (let i=0; i<40; i++) hot(i);
+        return {it, tagged, before:tagged(), stack, trace:stack().split("\\n")[1],
+                hot, make, pending:wait()};
+      })(); void 0
+      //# sourceURL=relocated.js
+    """)
+    before = after_collection()
+    # Leave only the last of these closures alive past each collection.
+    for j in range(2):
+        run("""
+          window.bulk = null;
+          for (let i=0; i<170; i++) window.last = new Function('return ' + (START + i));
+          void 0
+        """.replace('START', str(1000*j)))
+        after = after_collection()
+        assert run("""[
+            saved.tagged() === saved.before, saved.stack().split("\\n")[1] === saved.trace,
+            saved.hot(1), saved.make(23).value()(), saved.hot.toString().includes('13.25'),
+            last()
+        ]""") == [True, True, 14.25, 42, True, 1000*j+169]
+    assert run('[saved.it.throw(11).value, saved.it.next().value, saved.it.next().done]') == [20, 31, True]
+    assert run('rejectNext(4); saved.pending', True) == 17.25
+    print('Released older bytecode and constants (bytes)', before-after)
+    assert before-after > 1024*1024, 'newer closures pinned discarded scripts'
 
 # Force large jumps in a retained function and large constant indices in
 # discarded scripts. Reusing the discarded addresses must preserve both.

@@ -2,6 +2,7 @@
 // yield its entire bytecode stack for partial collection. Native callers
 // can hold unregistered indices until they return. Never pause inside one.
 import es_vm;
+import es_script_gc;
 import os;
 import es_lib3;
 import es_lib;
@@ -19,7 +20,7 @@ fn gc_budget(es: Es&) {
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
 }
 fn gc_init(es: Es&, roots: i64) {
-    es.scripts.clear();
+    pin_scripts(es);
     es.gc_floor = roots;
     es.gc_candidates.clear();
     es.gc_text_size = 0;
@@ -1002,9 +1003,8 @@ fn gc_images(es: Es&) {
     es.img_order.resize(live);
     es.ipix.resize(n);
 }
-// Only trim a suffix of complete compilation units. A surviving parent can
-// instantiate any nested function later. Never move a live PC, template,
-// source position or branch target, even in a suspended call.
+// Most commands generate only transient code. Trim that suffix without
+// moving any live data. Pack older gaps only when enough scripts build up.
 fn gc_scripts(es: Es&) {
     if es.scripts.len == 0 { return; }
     var limit = es.quiet_tmpls;
@@ -1027,18 +1027,7 @@ fn gc_scripts(es: Es&) {
         else { es.gc_templates[keep] = site; keep += 1; }
     }
     es.gc_templates.resize(keep);
-    es.scripts.resize(n);
-    es.script_literals.resize(cut.literals);
-    es.tmpls.resize(cut.tmpl);
-    es.code.resize(cut.code);
-    es.wide_code.resize(cut.wide);
-    es.wide_base.resize((cut.code + 255) / 256);
-    es.consts.resize(cut.constants);
-    es.reductions.resize(cut.reductions);
-    es.mark_pc.resize(cut.marks);
-    es.mark_pos.resize(cut.marks);
-    es.src.resize(cut.src);
-    es.srcs.resize(cut.files);
+    truncate_scripts(es, n, cut);
 }
 // Do not recycle IDs referenced by the previous layout or animation state.
 // Free slots have kind zero and use next as a free list link.
@@ -1185,6 +1174,10 @@ fn gc_reclaim(es: Es&) -> bool {
     gc_trace(es, v_undef());
     gc_suspensions(es);
     gc_scripts(es);
+    if !es.gc_host && es.gc_floor > 0 && es.scripts.len >= es.gc_pack_at {
+        gc_pack_scripts(es);
+        es.gc_pack_at = es.scripts.len + 128;
+    }
     gc_compact_maps(es);
     gc_declarations(es);
     gc_text(es);

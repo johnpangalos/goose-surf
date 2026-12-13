@@ -186,13 +186,15 @@ struct Reaction { kind: i64, cap: i64, handler: Val, next: i64 = -1 }
 // Microtasks / jobs.
 struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 
-// Call frames.
-// A script's text, from start to end in Es.src. Its first line is `line` of the
-// URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
-// A script and its nested functions form one unit. Instructions and constants
-// can refer to each other within the unit by absolute indices.
-struct ScriptMark { literals: i64, tmpl: i64, code: i64, wide: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
+// A script and its nested functions form one unit. All of its absolute
+// operands refer to templates, constants and reductions in that same unit.
+struct ScriptMark {
+    literals: i64, tmpl: i64, code: i64, wide: i64, constants: i64,
+    reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
+}
 struct TemplateSite { pc: i64, obj: i64 }
+// A script's text in Es.src, starting on `line` of its URL. l0 and ln
+// index the line breaks in Es.src_nl, populated on demand.
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
     world: i64 = 0,   // inherited from the executing closure
@@ -594,6 +596,8 @@ root struct Es {
     tmpls: Tmpl[>..] = [],
     script_literals: i64[>..] = [], // managed name and value operands of scripts
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
+    script_refs: i32[>..] = [], // word offsets of absolute bytecode operands
+    gc_pack_at: i64 = 128,
     // Stable word offsets let the interpreter jump without decoding a stream.
     code: u16[>..] = [],
     wide_base: i32[>..] = [],
@@ -2445,4 +2449,20 @@ fn env_copy(es: Es&, e: i64) -> i64 {
     if src.len > 0 { es.env_vals[start..start + src.len].copy_from(es.env_vals[src.start..src.start + src.len]); }
     es.envs.push(Env { parent: src.parent, start: start, len: src.len });
     return id;
+}
+
+fn script_mark(es: const Es&, start: i64) -> ScriptMark {
+    return ScriptMark {
+        tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len,
+        constants: es.consts.len, reductions: es.reductions.len, marks: es.mark_pc.len,
+        src: start, files: es.srcs.len, literals: es.script_literals.len, refs: es.script_refs.len,
+    };
+}
+
+// Bootstrap code, modules and persisted CDP scripts can have template IDs
+// stored outside the closure graph. Never move or reuse this prefix.
+fn pin_scripts(es: Es&) {
+    es.scripts.clear();
+    es.script_refs.clear();
+    es.gc_pack_at = 128;
 }

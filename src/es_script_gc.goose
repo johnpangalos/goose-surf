@@ -1,0 +1,197 @@
+// Reclaim whole compilation units between commands. This is never called
+// by the collector that can interrupt a running bytecode stack.
+import es_compile;
+
+struct ScriptSlide { tmpl: i64, code: i64 }
+
+// Remove the old keys before installing any new ones. A moved site can land
+// on another site's old PC, and sites are in execution order.
+fn gc_move_sites(es: Es&, slides: const ScriptSlide[:]) {
+    let base = es.scripts[0].code;
+    for site in es.gc_templates {
+        if site.pc >= base { es.host_obj_cache.remove(site.pc + 7000000000000); }
+    }
+    var n: i64 = 0;
+    for i in es.gc_templates.len {
+        var site = es.gc_templates[i];
+        if site.pc >= base {
+            var lo: i64 = 0;
+            var hi = es.scripts.len;
+            while lo + 1 < hi {
+                let mid = (lo + hi) / 2;
+                if es.scripts[mid].code <= site.pc { lo = mid; } else { hi = mid; }
+            }
+            if slides[lo].code < 0 { continue; }
+            site.pc -= slides[lo].code;
+            es.host_obj_cache.insert(site.pc + 7000000000000, site.obj);
+        }
+        es.gc_templates[n] = site;
+        n += 1;
+    }
+    es.gc_templates.resize(n);
+}
+
+// The old and new streams can overlap. Read wide operands in emission
+// order, independent of the block index being rebuilt. Relocated indices
+// only decrease, so neither output stream can overtake its input.
+fn gc_move_code(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
+    let dt = src.tmpl - dst.tmpl;
+    let dc = src.constants - dst.constants;
+    let dr = src.reductions - dst.reductions;
+    var ref = src.refs;
+    var wide = src.wide;
+    for pc in src.code..end.code {
+        var word = es.code[pc] as i64;
+        if word >= CODE_WIDE { word = es.wide_code[wide]; wide += 1; }
+        if ref < end.refs && es.script_refs[ref] == pc {
+            let op = es.code[pc - 1] as i64;
+            if op == OP_CONST { word -= dc; }
+            else if op == OP_REDUCE { word -= dr; }
+            else { word -= dt; } // OP_CLOSURE and OP_CLASS
+            es.script_refs[dst.refs] = dst.code as i32;
+            dst.refs += 1;
+            ref += 1;
+        }
+        if (dst.code & 255) == 0 { es.wide_base[dst.code >> 8] = dst.wide as i32; }
+        if word >= 0 && word < CODE_WIDE {
+            es.code[dst.code] = word as! u16;
+        } else {
+            let off = dst.wide - es.wide_base[dst.code >> 8];
+            es.code[dst.code] = (CODE_WIDE + off) as! u16;
+            es.wide_code[dst.wide] = word as i32;
+            dst.wide += 1;
+        }
+        dst.code += 1;
+    }
+}
+
+fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
+    let ds = src.src - dst.src;
+    let dp = src.code - dst.code;
+    gc_move_code(es, src, end, dst);
+    for t in src.tmpl..end.tmpl {
+        var tm = es.tmpls[t];
+        tm.code_start -= dp;
+        if tm.src_end > 0 { tm.src_start -= ds; tm.src_end -= ds; }
+        es.tmpls[dst.tmpl] = tm;
+        dst.tmpl += 1;
+    }
+    for i in src.marks..end.marks {
+        es.mark_pc[dst.marks] = es.mark_pc[i] - dp;
+        es.mark_pos[dst.marks] = es.mark_pos[i] - ds;
+        dst.marks += 1;
+    }
+    for i in src.files..end.files {
+        var file = es.srcs[i];
+        file.start -= ds;
+        file.end -= ds;
+        es.srcs[dst.files] = file;
+        dst.files += 1;
+    }
+    es.src[dst.src..end.src-ds].copy_from(es.src[src.src..end.src]);
+    dst.src += end.src - src.src;
+    for i in src.literals..end.literals {
+        es.script_literals[dst.literals] = es.script_literals[i];
+        dst.literals += 1;
+    }
+    for i in src.constants..end.constants {
+        es.consts[dst.constants] = es.consts[i];
+        dst.constants += 1;
+    }
+    for i in src.reductions..end.reductions {
+        es.reductions[dst.reductions] = es.reductions[i];
+        dst.reductions += 1;
+    }
+}
+
+fn gc_pack_scripts(es: Es&) {
+    let base = es.scripts[0].tmpl;
+    let end = script_mark(es, es.src.len);
+    es.gc_index.clear();
+    es.gc_index.resize(end.tmpl - base, -1);
+    // A surviving function can still construct any child of its script.
+    for i in es.objs.len {
+        if es.gc_live[i] && es.objs[i].cls == OC_FUNC && es.objs[i].a >= base {
+            es.gc_index[es.objs[i].a - base] = 0;
+        }
+    }
+    for s in es.susp {
+        if s.state != GEN_DONE && s.frame.tmpl >= base { es.gc_index[s.frame.tmpl - base] = 0; }
+    }
+    var slides: ScriptSlide[>..] = [];
+    var dead = ScriptSlide { tmpl: 0, code: 0 };
+    var count: i64 = 0;
+    for i in es.scripts.len {
+        let start = es.scripts[i];
+        let stop = if i + 1 < es.scripts.len { es.scripts[i + 1] } else { end };
+        var live = false;
+        for t in start.tmpl..stop.tmpl {
+            if es.gc_index[t - base] >= 0 { live = true; es.gc_index[t - base] = i; }
+        }
+        if live {
+            slides.push(dead);
+            count += 1;
+        } else {
+            slides.push(ScriptSlide { tmpl: -1, code: -1 });
+            dead.tmpl += stop.tmpl - start.tmpl;
+            dead.code += stop.code - start.code;
+        }
+    }
+    if count == es.scripts.len { return; }
+    for i in es.objs.len {
+        if es.gc_live[i] && es.objs[i].cls == OC_FUNC && es.objs[i].a >= base {
+            es.objs[i].a -= slides[es.gc_index[es.objs[i].a - base]].tmpl;
+        }
+    }
+    for i in es.susp.len {
+        let s = es.susp[i];
+        if s.state == GEN_DONE || s.frame.tmpl < base { continue; }
+        let slide = slides[es.gc_index[s.frame.tmpl - base]];
+        es.susp[i].frame.tmpl -= slide.tmpl;
+        // A negative PC encodes a pending throw at -1 - pc.
+        if s.frame.pc < 0 { es.susp[i].frame.pc += slide.code; }
+        else { es.susp[i].frame.pc -= slide.code; }
+        for j in s.h_start..s.h_start+s.h_len { es.saved_handlers[j].pc -= slide.code; }
+    }
+    gc_move_sites(es, slides[..]);
+    var dst = es.scripts[0];
+    var n: i64 = 0;
+    for i in es.scripts.len {
+        if slides[i].code < 0 { continue; }
+        let start = es.scripts[i];
+        let stop = if i + 1 < es.scripts.len { es.scripts[i + 1] } else { end };
+        if n == i {
+            dst = stop;
+        } else {
+            dst.entry = if start.entry < 0 { -1 } else { start.entry - slides[i].tmpl };
+            es.scripts[n] = dst;
+            gc_move_script(es, start, stop, dst);
+        }
+        n += 1;
+    }
+    truncate_scripts(es, n, dst);
+    // Both caches contain absolute positions. Rebuild them lazily.
+    es.src_nl.clear();
+    for i in es.srcs.len { es.srcs[i].l0 = -1; es.srcs[i].ln = 0; }
+    es.thrown_pos = -1;
+    es.leaves.clear();
+    for i in es.tmpls.len {
+        if es.tmpls[i].tier >= HOT_CALLS { es.tmpls[i].tier = HOT_CALLS - 1; }
+    }
+}
+
+fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
+    es.scripts.resize(n);
+    es.script_refs.resize(cut.refs);
+    es.script_literals.resize(cut.literals);
+    es.tmpls.resize(cut.tmpl);
+    es.code.resize(cut.code);
+    es.wide_code.resize(cut.wide);
+    es.wide_base.resize((cut.code + 255) / 256);
+    es.consts.resize(cut.constants);
+    es.reductions.resize(cut.reductions);
+    es.mark_pc.resize(cut.marks);
+    es.mark_pos.resize(cut.marks);
+    es.src.resize(cut.src);
+    es.srcs.resize(cut.files);
+}

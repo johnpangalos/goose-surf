@@ -23,18 +23,19 @@ fn source_url(es: Es&, start: i64, end: i64) -> i64 {
     return es.src_url;
 }
 fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
-    let literals = es.script_literals.len;
+    let unit = script_mark(es, start);
     var p = Ps { collect_literals: es.gc_floor > 0 && !es.gc_host };
     p.base = start;
     p.s.append(es.src[start..end]);
     var flags: i64 = 0;
     if async_top { flags = FN_ASYNC; }
     let fi = parse_script(p, es, flags);
+    es.scripts.push(unit);
     es.srcs.push(Src { start: start, end: end, url: source_url(es, start, end), line: es.src_line });
     es.src_url = -1;
     es.src_line = 1;
     if p.err {
-        es.script_literals.resize(literals);
+        es.script_literals.resize(unit.literals);
         es.thrown_pos = start + p.err_pos;
         var b: u8[>..] = [];
         b.append(p.err_msg[..]);
@@ -42,9 +43,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         es.syntax_error = es.exc.r;
         return -1;
     }
-    var c = Cs {};
-    es.scripts.push(ScriptMark { literals: literals, tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len, constants: es.consts.len,
-        reductions: es.reductions.len, marks: es.mark_pc.len, src: start, files: es.srcs.len - 1 });
+    var c = Cs { relocatable: p.collect_literals };
     let t = compile_script(c, p, es, fi, false);
     if c.err {
         var b: u8[>..] = [];
@@ -92,7 +91,7 @@ fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
 //   1 when it awaits at its top level
 fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
     // Module records hold template IDs outside the ordinary closure graph.
-    es.scripts.clear();
+    pin_scripts(es);
     var p = Ps {};
     p.base = start;
     p.s.append(es.src[start..end]);

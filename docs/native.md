@@ -237,10 +237,18 @@ including inspection through the accessibility domain.
 The collector also recovers pixels from discarded canvases,
 copies and transferred bitmaps after the last owner disappears.
 
-The collector trims trailing scripts as complete units, including their
-source, instructions, constants and location maps. Live closures retain
-the whole unit so they can create nested functions later. Saved CDP
-scripts, module compilation and realm creation stop trimming at that point.
+Between commands, the VM releases unused scripts at the end of storage.
+After another 128 scripts accumulate, it can also close gaps left by
+older scripts. A live closure or suspended call keeps its whole script
+so it can still create nested functions. The compiler records which
+instructions need updating if their script moves. The collector adjusts
+those operands, source locations, tagged template identities and suspended
+calls, including their exception handlers. No code moves while the
+interpreter is running.
+
+Startup code, modules and saved CDP scripts can have template IDs outside
+the closure graph. Compiling a module or saving a script pins the code
+up to that point. Later scripts are still eligible for collection.
 
 The collector can share identical long UTF-16 ranges while retaining
 distinct string IDs. Numeric Wasm instances retain their imported
