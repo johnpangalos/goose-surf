@@ -2636,6 +2636,50 @@ T.storageFrames = async ({ page }) => {
   await page.waitForFunction(() => changes.length === 2);
   assert.deepEqual(await page.evaluate(() => changes), [['frame', 'one', true, 'two'], ['frame', 'two', true, 'two']]);
 };
+T.fixtureStorage = async ({browser,page,context}) => {
+  if (real) return;
+  const c = await context.newCDPSession(page);
+  const load = (storageState,browserContextId) => c.send('Kitesurf.setStorageState',{storageState,browserContextId});
+  const isolated = await browser.newContext();
+  try {
+    const second = await isolated.newPage(), tab = await context.newPage();
+    await Promise.all([page.goto(base+'/'),second.goto(base+'/'),tab.goto(base+'/')]);
+    await page.evaluate(()=>{
+      window.oldStore = localStorage;
+      oldStore.old='old'; sessionStorage.sessionValue='keep';
+      document.cookie='old=pref; path=/';
+    });
+    await second.evaluate(()=>{localStorage.theme='other'});
+    const fixture = {
+      cookies:[{name:'contrast',value:'high',url:base+'/test'}],
+      origins:[
+        {origin:base,localStorage:[{name:'theme',value:'blue'}]},
+        {origin:base+'/',localStorage:[{name:'theme',value:'green'},{name:'count',value:'2'}]}
+      ]
+    };
+    await load(fixture);
+    const read = () => page.evaluate(()=>[oldStore===localStorage,oldStore.length,oldStore.old ?? null,
+      localStorage.theme,sessionStorage.sessionValue,document.cookie]);
+    const good = [true,2,null,'green','keep','contrast=high'];
+    assert.deepEqual(await read(),good);
+    assert.deepEqual(await tab.evaluate(()=>[localStorage.theme,document.cookie]),['green','contrast=high']);
+    assert.equal(await second.evaluate(()=>localStorage.theme),'other');
+    await assert.rejects(load({cookies:[],origins:[{origin:base,localStorage:[{name:'key',value:1}]}]}));
+    await assert.rejects(load({cookies:[{name:'x',value:'t',domain:'localhost',url:base}]}));
+    assert.deepEqual(await read(),good);
+    const other = await isolated.newCDPSession(second);
+    const {targetInfo:{browserContextId}} = await other.send('Target.getTargetInfo');
+    assert.ok(browserContextId);
+    await load({origins:[{origin:base,localStorage:[{name:'theme',value:'grey'}]}]},browserContextId);
+    assert.equal(await second.evaluate(()=>localStorage.theme),'grey');
+    await tab.reload();
+    assert.deepEqual(await tab.evaluate(()=>[localStorage.theme,document.cookie]),['green','contrast=high']);
+    await load({});
+    assert.deepEqual(await read(),[true,0,null,undefined,'keep','']);
+    assert.equal(await second.evaluate(()=>localStorage.theme),'grey');
+    await tab.close();
+  } finally { await isolated.close(); await c.detach(); }
+};
 T.storageContexts = async ({ browser, page, context }) => {
   const isolated = await browser.newContext();
   try {

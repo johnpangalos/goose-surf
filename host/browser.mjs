@@ -2,6 +2,7 @@ import { Engine } from './engine.mjs';
 // The browser of one CDP connection: its contexts, targets and sessions.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fixtureStores } from './storage-state.mjs';
 import { CookieJar } from './cookies.mjs';
 import { Page, USER_AGENT } from './page.mjs';
 import { newId } from './common.mjs';
@@ -170,6 +171,36 @@ export class Browser {
     }
   }
   cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
+  #importStores({browserContextId,storageState}) {
+    if (browserContextId !== undefined && typeof browserContextId !== 'string')
+      throw Error('Expected browserContextId to be a string');
+    const context = this.#context(browserContextId);
+    const {cookies,localStorage} = fixtureStores(storageState);
+    const previous = context.localStorage;
+    context.cookies = cookies;
+    context.localStorage = localStorage;
+    this.cookiesChanged(context);
+    // One replacement per shared Storage object, even for thousands
+    // of keys. Preserve references returned to scripts before import.
+    for (const page of this.#pages.values()) {
+      if (page.context !== context) continue;
+      const seen = new Set();
+      for (const frame of page.main.tree()) {
+        const {origin} = frame;
+        if (frame.opaque || !frame.engine || frame.storageOwner !== frame ||
+            (!previous.has(origin) && !localStorage.has(origin))) continue;
+        const entries = [...(localStorage.get(origin) ?? [])];
+        frame.engine.fetched(-1,{storage:{kind:'localStorage',apply:true,entries}});
+        if (seen.has(origin)) continue;
+        seen.add(origin);
+        const storageId = {securityOrigin:origin,storageKey:origin+'/',isLocalStorage:true};
+        if (previous.has(origin)) page.emit('DOMStorage','DOMStorage.domStorageItemsCleared',{storageId});
+        for (const [key,newValue] of entries)
+          page.emit('DOMStorage','DOMStorage.domStorageItemAdded',{storageId,key,newValue});
+      }
+    }
+    return {};
+  }
   setCookies(context, cookies) {
     for (const c of cookies) if (!context.cookies.setParam(c)) throw Object.assign(new Error('Invalid cookie fields'), { code: -32602 });
     this.cookiesChanged(context);
@@ -340,6 +371,7 @@ export class Browser {
       case 'Network.clearBrowserCache':
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      case 'Kitesurf.setStorageState': return this.#importStores(p);
       case 'Kitesurf.getRendererInfo': return {...this.renderer};
       case 'Kitesurf.setPartialRaster':
         this.renderer.partialRaster = p.enabled !== false;

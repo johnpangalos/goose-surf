@@ -306,10 +306,13 @@ class Storage {
   clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
   _save(key, value) { if (this._local) $.post('storage', JSON.stringify({ kind: this._local, key, value })); }
 }
-K.storageNow = ({kind, key, oldValue, newValue, url, apply}) => {
+K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
   if (apply) {
     const items = K.stores[kind];
-    if (key === null) items.clear();
+    if (entries) {
+      items.clear();
+      for (const [k,v] of entries) items.set(k,v);
+    } else if (key === null) items.clear();
     else if (newValue === null) items.delete(key);
     else items.set(key, newValue);
   }

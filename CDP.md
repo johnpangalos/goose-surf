@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 169 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 170 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 17 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 16 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -32,7 +32,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
 | Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
-| Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setPartialRaster | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setStorageState, startSceneStream, stopSceneStream |
+| Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setPartialRaster, setStorageState | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
@@ -244,6 +244,15 @@ source ranges, shorthand lists and the full set of DOM mutation events
 remain incomplete.
 
 ## Storage behavior
+
+Use `Kitesurf.setStorageState` to replace cookies and local storage
+from a Playwright `storageState` fixture. An optional `browserContextId`
+selects the context. Omitting it selects the default. Existing pages
+receive the replacement, including an empty state that clears both
+stores. Session storage and IndexedDB are unchanged. The importer
+checks all entries before applying the batch. It accepts up to 10,000
+cookies, 1,000 origins and 5,242,880 UTF-16 units of keys and values
+per origin. See the [context isolation checks](test/playwright-features.mjs).
 
 The host keeps local storage per origin and browser context. Session
 storage also belongs to one tab. Page writes send individual changes to

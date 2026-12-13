@@ -12,7 +12,7 @@ url = (root.parent / 'src/web/4-a-url.js').read_text()
 print(url[:url.index('// A URL as the document reads it:')])
 encoding = (root / 'encoding.mjs').read_text()
 print(encoding[encoding.index('const NAMES'):encoding.index('// ------')].replace('export ', ''))
-for name in ['cookies', 'network', 'socket', 'engine', 'worker', 'frame', 'style-updates', 'dom-inspector', 'page', 'browser']:
+for name in ['cookies', 'storage-state', 'network', 'socket', 'engine', 'worker', 'frame', 'style-updates', 'dom-inspector', 'page', 'browser']:
     text = (root / f'{name}.mjs').read_text()
     exports = re.findall(r'^export (?:class |const |\{ )(\w+)', text, re.M)
     text = re.sub(r'^(?:import .*|export \{ .*?\};)$', '', text, flags=re.M)
