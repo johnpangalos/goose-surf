@@ -2120,8 +2120,14 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     let s = web_str(es, a1);
     let id = dict_or(es.css_ids, intern(es, s), -1);
     if id < 0 { return v_undef(), true; }
+    if id >= X_BORDER_TOP_WIDTH && id <= X_BORDER_LEFT_WIDTH {
+        let line = sv(es, st, X_BORDER_TOP_STYLE + id - X_BORDER_TOP_WIDTH);
+        if line.s == W_NONE || line.s == W_HIDDEN {
+            return v_str(px_text(es, line.a / st_zoom(es, st))), true;
+        }
+    }
     let v = sv(es, st, id);
-    if v.k == CV_KW { return v_str(v.s), true; }
+    if v.k == CV_KW && v.a == 0.0 && !css_aligns(id) { return v_str(v.s), true; }
     if v.k == CV_NUM && id == X_LINE_HEIGHT {
         let u0 = es.units.len;
         units_num(es, v.a);

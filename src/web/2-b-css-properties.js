@@ -218,7 +218,7 @@ clip ~ auto | <clip-rect> ~ auto
 clip-path ~ none | <url> | <basic-shape> || <geometry-box> ~ none
 clip-rule ~ nonzero | evenodd ~ nonzero ~ i
 color ~ <color> ~ canvastext ~ i
-color-interpolation ~ auto | sRGB | linearRGB ~ srgb ~ i
+color-interpolation ~ auto | srgb | linearrgb ~ srgb ~ i
 color-interpolation-filters ~ auto | srgb | linearrgb ~ linearrgb ~ i
 color-rendering ~ auto | optimizespeed | optimizequality ~ auto ~ i
 color-scheme ~ normal | [ light | dark | <custom-ident^only,normal> ]+ && only? ~ normal ~ i
@@ -228,7 +228,7 @@ column-gap ~ normal | <lp0> ~ normal
 column-height ~ auto | <length [0,∞]> ~ auto
 column-rule-color ~ <color> ~ currentcolor
 column-rule-style ~ <line-style> ~ none
-column-rule-width ~ <line-width> ~ medium
+column-rule-width ~ <line-width># ~ medium
 column-span ~ none | all ~ none
 column-width ~ auto | <length [0,∞]> ~ auto
 column-wrap ~ auto | nowrap | wrap ~ auto
@@ -413,13 +413,13 @@ page ~ auto | <custom-ident> ~ auto
 paint-order ~ normal | [fill | stroke | markers]{1,3} ~ normal ~ i
 perspective ~ none | <length [0,∞]> ~ none
 perspective-origin ~ <position> ~ 50% 50%
-pointer-events ~ auto | none | visiblePainted | visibleFill | visibleStroke | visible | painted | fill | stroke | all | bounding-box ~ auto ~ i
+pointer-events ~ auto | none | visiblepainted | visiblefill | visiblestroke | visible | painted | fill | stroke | all | bounding-box ~ auto ~ i
 position ~ static | relative | absolute | sticky | fixed | -webkit-sticky ~ static
 position-anchor ~ auto | none | normal | <dashed-ident> ~ normal
 position-area ~ none | <area> ~ none
 position-try-fallbacks ~ none | [ <dashed-ident> || <try-tactic> | <area> ]# ~ none
 position-try-order ~ normal | most-width | most-height | most-block-size | most-inline-size ~ normal
-position-visibility ~ always | anchors-visible || no-overflow || anchors-valid ~ anchors-visible
+position-visibility ~ always | anchor-valid || [ anchor-visible | anchors-visible ] || no-overflow ~ anchor-visible
 print-color-adjust ~ economy | exact ~ economy ~ i
 quotes ~ auto | none | [ <string> <string> ]+ ~ auto ~ i
 r ~ <lp0> ~ 0px
@@ -672,7 +672,7 @@ SERIAL['linear()'] = ps => { const out = []; let n = 0; const stops = []; let cu
 SERIAL['baseline-position'] = ps => { const s = texts(ps); return s.includes('last') ? ['last baseline'] : ['baseline']; };
 SERIAL["'justify-items"] = ps => { const s = texts(ps); return s; };
 SERIAL["'grid-auto-flow"] = ps => { const s = texts(ps); return s.length === 2 && s[0] === 'row' ? ['dense'] : s; };
-SERIAL["'contain"] = ps => { const s = texts(ps).join(' '); return [s === 'size layout style paint' ? 'strict' : s === 'layout style paint' ? 'content' : s]; };
+SERIAL["'contain"] = ps => { const s = texts(ps).join(' '); return [!CSSV.computed() ? s : s === 'size layout style paint' ? 'strict' : s === 'layout style paint' ? 'content' : s]; };
 SERIAL["'scroll-snap-type"] = ps => { const s = texts(ps); return s[1] === 'proximity' ? [s[0]] : s; };
 // Paint operations retain their order. Omitted operations follow in SVG default order.
 SERIAL["'paint-order"] = ps => {
@@ -758,7 +758,7 @@ SERIAL["'color-scheme"] = ps => texts(ps);
 SERIAL["'text-decoration-line"] = ps => texts(ps);
 SERIAL["'hyphenate-limit-chars"] = ps => { let s = texts(ps); if (s.length === 3 && s[2] === s[1]) s = s.slice(0, 2); if (s.length === 2 && s[1] === 'auto') s = s.slice(0, 1); return s; };
 SERIAL["'overflow-clip-margin"] = ps => { const s = texts(ps); if (s.length === 2) { if (s[0] === 'padding-box') return [s[1]]; if (s[1] === '0px') return [s[0]]; } return s; };
-SERIAL["'position-visibility"] = ps => texts(ps);
+SERIAL["'position-visibility"] = ps => texts(ps).map(x => x === 'anchors-visible' ? 'anchor-visible' : x);
 SERIAL['scroll()'] = ps => texts(ps).filter(x => x !== 'nearest' && x !== 'block');
 SERIAL['view()'] = ps => { const s = texts(ps).filter(x => x !== 'block'); const v = s.filter(x => x !== 'x' && x !== 'y' && x !== 'inline'); if (v.length === 2 && v[0] === v[1]) s.pop(); if (v.length && v.every(x => x === 'auto')) return s.filter(x => x !== 'auto'); return s; };
 SERIAL["'view-timeline-inset"] = ps => { const out = []; let cur = []; const end = () => { out.push(...(cur.length === 2 && cur[0] === cur[1] ? [cur[0]] : cur)); cur = []; }; for (const s of texts(ps)) if (s === ',') { end(); out.push(','); } else cur.push(s); end(); return out; };
@@ -1037,12 +1037,18 @@ short('background', [...BG, 'background-color'], T => {
   });
   if (r) r['background-color'] = color;
   return r;
-}, g => {
+}, (g, computed) => {
   const v = columns(g, BG);
   if (!v) return '';
   const col = g('background-color'), n = v[0].length, out = [];
   for (let i = 0; i < n; i++) {
     const [im, x, y, size, rep, att, org, clip] = v.map(c => c[i]), o = [];
+    if (computed) {
+      if (i === n - 1) o.push(col);
+      o.push(im, rep, att, x, y, '/', size, org, clip);
+      out.push(o.join(' '));
+      continue;
+    }
     if (im !== 'none') o.push(im);
     if (x !== '0%' || y !== '0%' || size !== 'auto') o.push(`${x} ${y}` + (size !== 'auto' ? ` / ${size}` : ''));
     if (rep !== 'repeat') o.push(rep);
@@ -1192,6 +1198,13 @@ pairShort('place-items', 'align-items', 'justify-items', x => x);
 pairShort('place-self', 'align-self', 'justify-self', x => x);
 anyShort('outline', 'outline-color outline-style outline-width');
 Object.assign(SHORTS.get('outline'), { parse: T => { const o = {}; if (T.length < 1 || T.length > 3) return null; for (const t of T) { let hit = false; for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) { const s = value(k, [t]); if (s !== null && !(k === 'outline-color' && s === 'auto')) { o[k] = s; hit = true; break; } } if (!hit && t.t === 'i' && t.l === 'auto' && !('outline-color' in o)) { o['outline-color'] = 'auto'; hit = true; } if (!hit) return null; } for (const k of ['outline-style', 'outline-width', 'outline-color']) if (!(k in o)) o[k] = initial(k); return o; }, text: g => { const v = ['outline-color', 'outline-style', 'outline-width'].filter(l => g(l) !== initial(l)).map(g); return v.length ? v.join(' ') : g('outline-style'); } });
+short('marker', 'marker-start marker-mid marker-end', T => {
+  const marker = value('marker-start', T);
+  return marker === null ? null : { 'marker-start':marker, 'marker-mid':marker, 'marker-end':marker };
+}, get => {
+  const start = get('marker-start');
+  return start === get('marker-mid') && start === get('marker-end') ? start : '';
+});
 anyShort('column-rule', 'column-rule-width column-rule-style column-rule-color');
 anyShort('list-style', 'list-style-position list-style-image list-style-type');
 Object.assign(SHORTS.get('list-style'), { parse: T => {

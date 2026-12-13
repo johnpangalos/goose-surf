@@ -1271,6 +1271,7 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
             }
             if !found {
                 if f == 0 { if anim { units_ascii(es, "none"); } else { units_ascii(es, "all"); } }
+                else if anim && f == 1 { units_ascii(es, "auto"); }
                 else if f == 1 || f == 3 { units_ascii(es, "0s"); }
                 else if f == 2 { units_ascii(es, "ease"); }
                 else if f == 4 && !anim { units_ascii(es, "normal"); }
@@ -5350,15 +5351,23 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         }
         es.cvals[at + X_JUSTIFY_ITEMS] = v;
     }
-    // no border line, no border width
     for i in 4 {
-        let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
-        if s == W_NONE || s == W_HIDDEN { es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(0.0); continue; }
-        // a whole number of the screen's pixels, one at least
-        let w = s_px(es, st, X_BORDER_TOP_WIDTH + i) * es.dpr;
-        if w <= 0.0 || w == floor(w) { continue; }
-        let whole = if w < 1.0 { 1.0 } else { floor(w + 0.0001) };
-        es.cvals[at + X_BORDER_TOP_WIDTH + i] = cv_px(whole / es.dpr);
+        let p = at + X_BORDER_TOP_WIDTH + i;
+        let line = at + X_BORDER_TOP_STYLE + i;
+        // A nonzero line snaps to at least one device pixel.
+        var width = es.cvals[p].a;
+        let w = width * es.dpr;
+        if w > 0.0 && w != floor(w) {
+            let whole = if w < 1.0 { 1.0 } else { floor(w + 0.0001) };
+            width = whole / es.dpr;
+        }
+        let s = es.cvals[line].s;
+        if s == W_NONE || s == W_HIDDEN {
+            // Typed OM exposes the computed width even when layout uses
+            // zero. The style keyword has room for this extra dimension.
+            es.cvals[line].a = width;
+            es.cvals[p] = cv_px(0.0);
+        } else if width != es.cvals[p].a { es.cvals[p] = cv_px(width); }
     }
     style_spaces(es, st);
     if es.col_any { style_colors(es, st); }

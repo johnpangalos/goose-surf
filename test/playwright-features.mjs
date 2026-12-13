@@ -310,6 +310,37 @@ T.styleSheetLifetime = async ({page,context}) => {
     }
   } finally { await session?.detach(); }
 };
+T.typedStyleValues = async ({ page }) => {
+  await page.setContent(String.raw`<!doctype html><main style="--a\,b: 7px; padding-left: var(--a\,b);
+    border-left: 5.65px none; font-size: 15px; transform: perspective(10em)"></main>`);
+  const result = await page.evaluate(() => {
+    const el = document.querySelector('main'), map = el.attributeStyleMap;
+    const typed = el.computedStyleMap(), used = getComputedStyle(el);
+    const count = new CSSMathSum(2, 3);
+    map.set('column-count', count);
+    count.values[0].value = 8;
+    map.get('column-count').values[1].value = 9;
+    const numbers = value => Array.from(value.values, term => term.value);
+    const counts = [numbers(map.get('column-count')), numbers(new Map(map).get('column-count')[0]),
+      typed.get('column-count').value];
+    el.style.columnCount = '6';
+    counts.push(map.get('column-count').value);
+    const durations = [String(typed.get('animation-duration')), used.animationDuration];
+    map.set('animation-duration', new CSSMathSum(CSS.s(1), CSS.ms(250)));
+    durations.push(String(map.get('animation-duration')), used.animationDuration);
+    const borders = [String(typed.get('border-left-width')), used.borderLeftWidth];
+    el.style.borderLeftStyle = 'solid';
+    borders.push(used.borderLeftWidth);
+    let error;
+    try { map.set('margin', CSS.px(3)); } catch (e) { error = e.name; }
+    return { counts, durations, borders, error, padding:used.paddingLeft,
+      transform:String(typed.get('transform')) };
+  });
+  assert.deepEqual(result, {
+    counts:[[2, 3], [2, 3], 5, 6], durations:['auto', '0s', 'calc(1s + 0.25s)', '1.25s'],
+    borders:['5px', '0px', '5px'], error:'TypeError', padding:'7px', transform:'perspective(150px)'
+  });
+};
 T.styleChanges = async ({ page }) => {
   await page.setContent(`<!doctype html><style>
     main { width:240px }

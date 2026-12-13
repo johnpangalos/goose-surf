@@ -30,7 +30,7 @@ const ident = (text, p, re) => {
   return [o, q];
 };
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
-const tokenize = text => {
+const tokenize = (text, comments) => {
   if (/[\0\ud800-\udfff]/.test(text)) text = text.replace(/\0/g, '\ufffd').toWellFormed();
   let p = 0;
   const n = text.length;
@@ -40,7 +40,12 @@ const tokenize = text => {
     while (p < n) {
       const c = text[p];
       if (c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f') { p++; w = true; continue; }
-      if (c === '/' && text[p + 1] === '*') { const e = text.indexOf('*/', p + 2); p = e < 0 ? n : e + 2; continue; }
+      if (c === '/' && text[p + 1] === '*') {
+        const start = p, e = text.indexOf('*/', p + 2);
+        p = e < 0 ? n : e + 2;
+        if (Array.isArray(comments)) comments.push([start,p]);
+        continue;
+      }
       if (c === close) { p++; out.tail = w; return out; }
       const s = p, t = one(c);
       t.w = w; t.s = s; t.e = p;
@@ -453,7 +458,12 @@ const numeric = (t, want, lo, hi) => {
   if (t.t !== 'd') return null;
   const d = UNITS[t.u];
   if (!d || d[0] !== base || !inRange(t.n, lo, hi)) return null;
-  if (C && base !== 'resolution' || (C && base === 'resolution')) { const [v, u] = canon(t.n, t.u); return numText(v) + u; }
+  if (C) {
+    const [v, u] = canon(t.n, t.u);
+    // Reify typed angles at their computed precision. Rounding happens
+    // when the CSSUnitValue is serialized, not before reading .value.
+    return (C.typed && base === 'angle' && Number.isFinite(v) ? String(v) : numText(v)) + u;
+  }
   return numText(t.n) + t.u;
 };
 const LEAF = {

@@ -106,7 +106,7 @@ const declare = (map, name, text, imp, append) => {
   }
   if (!append && !custom && plain(p, text)) {
     const prev = map.get(p);
-    if (prev && !prev.from && prev.absolute === undefined && prev.curve === undefined) { prev.v = text; prev.imp = imp; }
+    if (prev && !prev.from && prev.absolute === undefined && prev.curve === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; }
     else map.set(p, { v: text, imp, from: null });
     return true;
   }
@@ -170,15 +170,18 @@ const remove = (map, name) => {
 const none = [];
 const oneLong = new Set();
 for (const [p, d] of PROPS) if (d.in && d.in.length && SHORTS.get(d.in[d.in.length - 1]).longs.length === 1) oneLong.add(p);
+// Declarations keep the decoded identifier as their key. Escape it
+// again when a style edit writes the block back to the attribute.
+const declaredName = name => name.startsWith('--') ? CSSV.idText(name) : name;
 const oneLine = (map, cascade, hint) => {
   if (hint !== undefined && !oneLong.has(hint)) {
     const e = map.get(hint);
-    if (e && !e.from) return `${hint}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+    if (e && !e.from) return `${declaredName(hint)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
   }
   for (const [l, e] of map) {
     if (e.from) return '';
     if (oneLong.has(l)) return lines(map, cascade).join(' ');
-    return `${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+    return `${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
   }
   return '';
 };
@@ -187,7 +190,7 @@ const lines = (map, cascade) => {
   if (map.size === 1) {
     for (const [l, e] of map) {
       if (e.from) return [];
-      if (!oneLong.has(l)) return [`${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`];
+      if (!oneLong.has(l)) return [`${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`];
     }
   }
   const all = map.get('all');
@@ -220,7 +223,7 @@ const lines = (map, cascade) => {
       break;
     }
     if (hit || e.from) continue;
-    out.push(`${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`);
+    out.push(`${declaredName(l)}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`);
   }
   return out;
 };
@@ -468,7 +471,9 @@ const kept = (el, p, pe, plain) => {
   if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
   if (text === null || text === 'initial') return initial(el, p, pe);
   if (plain && lc(text) === 'currentcolor') return 'currentcolor';
-  const c = contextOf(from, from === el ? pe : ''), v = compute(c, p, text);
+  const c = contextOf(from, from === el ? pe : '');
+  c.typed = plain;
+  const v = compute(c, p, text);
   return v === null ? initial(el, p, pe) : v;
 };
 const WIDEWORD = CSSV.WIDE;
@@ -509,6 +514,10 @@ const imageSets = v => v.replace(/-webkit-image-set\(/g, 'image-set(').replace(/
   return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at, ...(type ? [type] : [])].join(' ');
 }).join(', ')})`);
 const finish = (el, p, v, pe) => {
+  if (p === 'offset-rotate' && /^(auto|reverse)( |$)/.test(v)) {
+    const angle = (parseFloat(v.split(' ')[1]) || 0) + (v.startsWith('reverse') ? 180 : 0);
+    return 'auto ' + CSSV.numText(angle) + 'deg';
+  }
   if (v in WIDTHS && /-width$/.test(p) && p !== 'scrollbar-width') return WIDTHS[v];
   if (/^corner-.*-shape$/.test(p)) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
   switch (p) {
@@ -586,21 +595,24 @@ const get = (el, name, pe, plain) => {
     const v = {};
     if (p === 'text-decoration' && get(el, 'text-decoration-color', pe, true) === 'currentcolor') v['text-decoration-color'] = 'currentcolor';
     if (p === 'text-emphasis') return `${get(el, 'text-emphasis-style', pe)} ${get(el, 'text-emphasis-color', pe)}`;
-    return sh.text(l => (l in v ? v[l] : (v[l] = get(el, l, pe))));
+    return sh.text(l => (l in v ? v[l] : (v[l] = get(el, l, pe))), true);
   }
   if (!PROPS.has(p)) return '';
   if (/first-l/.test(pe) && !OF_FIRST.test(p)) return PROPS.get(p).inherited ? get(el, p, '') : initial(el, p, pe);
   if (p in WHOLE && !plain) { const v = /-(?:width|height)$/.test(p) && $.style(el, p, pe) !== 'fit-content' ? '' : kept(el, p, pe); if (WHOLE[p].test(v)) return v; }
   if (p === 'caret-color' && !plain) { const v = kept(el, p, pe); return v === 'auto' ? $.style(el, 'color', pe) : finish(el, p, v, pe); }
   if (!native(p)) return finish(el, p, kept(el, p, pe, plain), pe);
-  if (!plain && p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
+  if (p === 'letter-spacing' && $.style(el, p, pe) === '0px') return 'normal';
   if (p === 'text-align' && $.style(el, p, pe) === 'match-parent') { const up = el.parentElement, a = up ? get(up, p, '') : 'start', rtl = up && $.style(up, 'direction') === 'rtl'; return a === 'start' ? (rtl ? 'right' : 'left') : a === 'end' ? (rtl ? 'left' : 'right') : a; }
   if (/^(?:fill|stroke|stop|flood)-opacity$|^stroke-miterlimit$|^r[xy]?$/.test(p) && native(p)) { const v = $.style(el, p, pe); return v[0] === '-' ? '0' + (/[a-z%]+$/.exec(v) || [''])[0] : p.endsWith('opacity') && +v > 1 ? '1' : v; }
-  if (p === 'outline-width') { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
+  if (p === 'outline-width' && !plain) { const w = parseFloat($.style(el, p, pe)); return (w >= 1 ? Math.floor(w) : w > 0 ? 1 : 0) + 'px'; }
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
   if (p === 'outline-offset') { const n = parseFloat($.style(el, p, pe)); return (n ? Math.sign(n) * Math.max(1, Math.floor(Math.abs(n))) : 0) + 'px'; }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
-  const raw = (plain && !/-color$|^transform$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  const raw = (plain && !/-color$|^border-spacing$/.test(p) && $.computed(el, p, pe)) || (plain && p !== 'color' && /color$/.test(p) && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
+  // On a time-based timeline an automatic duration resolves to zero.
+  if (!plain && p === 'animation-duration' && raw.includes('auto')) return raw.replace(/\bauto\b/g, '0s');
+  if (plain && p === 'transform' && raw !== 'none') return compute(contextOf(el, pe), p, raw) || raw;
   if (raw.startsWith('calc-size(')) return compute(contextOf(el, pe), p, raw) || raw;
   if (p === 'transform' && !plain && raw.startsWith('matrix(')) { const t = $.computed(el, p, pe); if (/3d\(|rotate[xy]|translatez|scalez|perspective/i.test(t)) return solid(el, pe, t) || raw; }
   if (p === 'display' && raw.endsWith('-box') && raw.startsWith('-webkit') && $.style(el, '-webkit-line-clamp', pe) !== 'none' && /^(vertical|block-axis)$/.test($.style(el, '-webkit-box-orient', pe))) return raw === '-webkit-box' ? 'flow-root' : 'inline-block';
@@ -630,7 +642,7 @@ const longhands = () => list || (list = [...PROPS.keys()].filter(p => p !== 'bor
 const locked = p => { fail('NoModificationAllowedError', `Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore ${p ? `the '${p}' property is` : 'they are'} read-only.`); };
 const style = (el, pe) => makeStyle({
   name: DECLS.propName,
-  names: () => ($.connected(el) ? longhands() : []),
+  names: () => ($.connected(el) ? longhands().concat(customs(el)) : []),
   get: p => { if (!p.startsWith('--') && !CSSP.isProperty(p)) return ''; K.motionCheck(); return get(el, p, pe); },
   priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
 });
