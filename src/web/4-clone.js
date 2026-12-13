@@ -85,9 +85,9 @@ const serialize = (value, transfer = [], what = '') => {
       case CLS.buffer: {
         if ($.bufferInfo(v, 1)) { put(['H', v]); return; }
         if ($.bufferInfo(v, 0)) notCloned('An ArrayBuffer is detached and could not be cloned.');
-        const n = $.bufferLength(v), max = $.bufferInfo(v, 2), c = $.buffer(max < 0 ? n : max, ArrayBuffer.prototype);
+        const n = $.bufferLength(v), max = $.bufferInfo(v, 2), c = $.buffer(n, ArrayBuffer.prototype);
         $.bytesCopy(v, 0, c, 0, n);
-        if (max >= 0) { $.bufferMark(c, max, 0); $.bufferResize(c, n); }
+        if (max >= 0) $.bufferMark(c, max, 0);
         put(['Y', c]);
         return;
       }
@@ -194,7 +194,7 @@ const unwire = text => {
   const [root, list, ports] = JSON.parse(text);
   return { root, ports, list: list.map(e => {
     switch (e[0]) {
-      case 'Y': { const s = atob(e[1]), b = $.buffer(e[2] < 0 ? s.length : e[2], ArrayBuffer.prototype); $.unlatin1(s, b); if (e[2] >= 0) { $.bufferMark(b, e[2], 0); $.bufferResize(b, s.length); } return ['Y', b]; }
+      case 'Y': { const s = atob(e[1]), b = $.buffer(s.length, ArrayBuffer.prototype); $.unlatin1(s, b); if (e[2] >= 0) $.bufferMark(b, e[2], 0); return ['Y', b]; }
       case 'X': return /^(Blob|File)$/.test(e[1]) ? ['X', e[1], [atob(e[2][0]), ...e[2].slice(1)]] : e;
       case 'P': return ['P', land(e[1])];
       case 'Z': return ['Z', ...e.slice(1).map(x => (typeof x === 'object' ? land(x) : x))];

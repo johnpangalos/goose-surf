@@ -1263,11 +1263,11 @@ fn gc_byte_range(es: Es&, start: i64, size: i64) {
     for i in (start / 256)..((start + size + 255) / 256) { es.gc_index[i] = 1; }
 }
 fn gc_buffer_size(o: Obj) -> i64 {
-    // A resizable JS buffer reserves its limit up front. Wasm buffers only
-    // expose current storage, and the memory owns its reserved capacity.
-    if o.d >= 0 && (o.d & 1) != 0 { return 0; }
-    if o.d >= 0 && (o.d & 4) != 0 { return o.b; }
-    return max(o.b, o.c);
+    // Only allocated bytes must move with a resizable buffer. Wasm memory
+    // tracks its reserved region separately from any exported view.
+    if o.d < 0 { return o.b; }
+    if (o.d & 1) != 0 { return 0; }
+    return max(o.b, o.d >> 8);
 }
 fn gc_bytes(es: Es&) {
     // Remove reverse entries before the collector reuses wrapper IDs.

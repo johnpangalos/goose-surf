@@ -17,9 +17,8 @@ const makeBuffer = (n, o, shared, proto, target) => {
   if (max !== undefined) { max = toIndex(max, 'array buffer max length', 9007199254740991); if (n > max) throw new RangeError('Invalid array buffer max length'); }
   if (target) proto = intrinsicPrototype(target, shared ? -101 : -100);
   if (n > 2147483647 || max > 2147483647) throw new RangeError('Invalid array buffer length');
-  const b = $.buffer(max === undefined ? n : max, proto);
+  const b = $.buffer(n, proto);
   if (max !== undefined || shared) $.bufferMark(b, max === undefined ? -1 : max, shared ? 2 : 0);
-  if (max !== undefined && max !== n) $.bufferResize(b, n);
   return b;
 };
 // The buffer's bytes in a new one; the old one is left without.

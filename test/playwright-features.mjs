@@ -3577,6 +3577,47 @@ T.pageDiagnostics = async ({page,context}) => {
   } finally { await second.close(); }
 };
 
+T.resizableStorage = async ({page, context}) => {
+  const c = await context.newCDPSession(page);
+  const storage = async () => {
+    await c.send('HeapProfiler.collectGarbage');
+    return (await c.send('Runtime.getHeapUsage')).backingStorageSize;
+  };
+  const start = await storage();
+  await page.evaluate(() => {
+    const b = new ArrayBuffer(4096, {maxByteLength: 64 * 1024 * 1024});
+    const live = new Uint8Array(b);
+    live[0] = 23;
+    live[4095] = 42;
+    globalThis.buffers = {b, live, fixed: new DataView(b, 4094, 2), copy: structuredClone(b)};
+  });
+  assert.ok(await storage() - start < 1024 * 1024, 'allocated the capacity of both buffers');
+  await page.evaluate(() => {
+    buffers.b.resize(8 * 1024 * 1024);
+    buffers.live[1000000] = 72;
+  });
+  assert.ok(await storage() - start >= 8 * 1024 * 1024);
+  assert.deepEqual(await page.evaluate(() => {
+    const {b, live, fixed, copy} = buffers;
+    const before = [live.length, fixed.getUint8(1), live[1000000], live[1000001]];
+    b.resize(21);
+    copy.resize(70000);
+    new Uint8Array(copy)[69999] = 97;
+    return before;
+  }), [8388608, 42, 72, 0]);
+  assert.ok(await storage() - start < 1024 * 1024, 'retained a large truncated suffix');
+  assert.deepEqual(await page.evaluate(() => {
+    const {b, live, fixed, copy} = buffers;
+    b.resize(4096);
+    const revived = fixed.getUint8(1);
+    const moved = b.transfer();
+    moved.resize(1000001);
+    const dest = new Uint8Array(moved);
+    return [revived, live.length, dest[0], dest[1000000], moved.maxByteLength,
+      new Uint8Array(copy)[4095], new Uint8Array(copy)[69999]];
+  }), [0, 0, 23, 0, 67108864, 42, 97]);
+};
+
 T.heapUsage = async ({page,context}) => {
   await page.setContent('<main>memory</main><iframe srcdoc="<p>child</p>"></iframe>');
   const c = await context.newCDPSession(page);

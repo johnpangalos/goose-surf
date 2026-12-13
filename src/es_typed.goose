@@ -1,6 +1,6 @@
 // Array buffers and their views. An OC_BUFFER's bytes are a region of
-// es.bytes (a = start, b = length, c = the most it may grow to or -1, d = BF_
-// flags). An OC_HOST object is an integer-indexed view: a = element kind, b =
+// es.bytes (a = start, b = length, c = maximum or -1, d = flags and
+// capacity). An OC_HOST object is an integer-indexed view: a = element kind, b =
 // buffer object, c = byte offset, d = length, or -1 when it follows its buffer.
 // The classes themselves are in web/1-typed.js.
 import es_vm;
@@ -23,7 +23,41 @@ const BF_DETACHED: i64 = 1;
 const BF_SHARED: i64 = 2;
 const BF_KEEP: i64 = 4;      // may not be detached
 
-fn buffer_flags(es: const Es&, o: i64) -> i64 { return max(0, es.objs[o].d); }
+// Keep the capacity of a resizable JS buffer above its flag byte in d.
+// The visible length (b) and the permitted maximum (c) are independent.
+// Fixed buffers and views of Wasm memory need no extra capacity here.
+fn buffer_flags(es: const Es&, o: i64) -> i64 { return max(0, es.objs[o].d) & 255; }
+fn buffer_resize(es: Es&, o: i64, size: i64) {
+    let v = es.objs[o];
+    let capacity = gc_buffer_size(v);
+    var cap = capacity;
+    if size > capacity {
+        if v.a + capacity == es.bytes.len {
+            // The arena already grows geometrically at its end.
+            cap = size;
+            es.bytes.resize(v.a + size, 0);
+        } else {
+            // Other buffers follow this one. Keep spare room for gradual
+            // growth and let GC reclaim the old range at its next pass.
+            cap = max(size, min(v.c, max(64, capacity + capacity / 2)));
+            let at = es.bytes.len;
+            es.bytes.resize(at + cap, 0);
+            es.bytes[at..at + v.b].copy_from(es.bytes[v.a..v.a + v.b]);
+            es.objs[o].a = at;
+        }
+    } else if size < v.b && size * 4 < capacity && capacity >= 65536 {
+        cap = size;
+        if v.a + capacity == es.bytes.len { es.bytes.resize(v.a + size); }
+        // A tail shrink reduces gc_weight before the collector samples it.
+        // Include large releases in the next command's page trim.
+        if capacity - size >= 4194304 { es.gc_finish = true; }
+    }
+    // A formerly hidden suffix can contain data from before a shrink.
+    let at = es.objs[o].a;
+    for i in v.b..min(size, capacity) { es.bytes[at + i] = 0; }
+    es.objs[o].d = (cap << 8) | (v.d & 255);
+    es.objs[o].b = size;
+}
 // Elements a view has now.
 fn typed_len(es: const Es&, o: i64) -> i64 {
     let x = es.objs[o];
@@ -400,17 +434,13 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         if a0.k != VK_OBJ { return v_int(-1), true; }
         return v_int(es.objs[a0.r].cls), true;
     }
-    if id == 1501 { // bufferMark(buffer, the most it may hold, flags): the buffer is made that long first
+    if id == 1501 { // bufferMark(buffer, maximum length or -1, flags)
         es.objs[a0.r].c = a1.n as! i64;
         es.objs[a0.r].d = a2.n as! i64;
         return a0, true;
     }
     if id == 1502 { // bufferResize(buffer, n)
-        let was = es.objs[a0.r].b;
-        let now = a1.n as! i64;
-        let at = es.objs[a0.r].a;
-        for i in now..was { es.bytes[at + i] = 0; }
-        es.objs[a0.r].b = now;
+        buffer_resize(es, a0.r, a1.n as! i64);
         return v_undef(), true;
     }
     if id == 1503 { // detach(buffer)
