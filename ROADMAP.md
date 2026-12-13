@@ -1108,6 +1108,27 @@ Kitesurf recorded drawing commands and resource references. Goose sent
 compressed pixels. These times exclude client replay and later resource
 requests. See the [benchmark instructions](docs/benchmarks.md).
 
+### Editing text in a list
+
+Replacing a label used to rebuild all 500 rows. Goose now reshapes the
+affected line and updates widths up to the root. The DOM still reports
+the removed and inserted text nodes. Changes to `:empty`, inherited
+direction and sibling selectors can trigger a wider style update.
+The [12-run comparison](docs/edited-rows.json) used the same scene
+workload and two ordinary Playwright tasks. Times are medians in ms.
+
+| Task | Goose `cab149b` | Goose `e1ad18b` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Edit 60 labels and record each scene | 166.01 | 106.59 | n/a | 131.17 |
+| Median scene capture after the first | 2.10 | 1.21 | n/a | 1.24 |
+| Create 500 rows, change classes 20 times and capture | 17.84 | 17.48 | 46.74 | 203.85 |
+| Load 500 rows, resize 20 times and capture | 17.08 | 16.84 | 62.44 | 187.65 |
+
+Both players reconstructed all 60 frames pixel for pixel. The two
+Goose builds sent the same 625,992 bytes. Chromium lacks the scene
+command. All 813 selected web-platform files kept their previous
+results, including 658 of the 659 files Kitesurf passed.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1128,7 +1149,7 @@ requests. See the [benchmark instructions](docs/benchmarks.md).
    removal after warmup. Longer runs with distinct pages can determine
    whether any pools still grow in proportion to page activity.
 3. **Rendering and timing.** Flat animated layers on a solid canvas can
-   reuse untouched pixels and compressed PNG bands. The [336-frame
+   reuse untouched pixels and compressed PNG bands. The [346-frame
    comparison](test/retained.mjs) includes separate changes in opposite
    corners, overlap, scrolling and clips. In a separate timing trace,
    projecting mixed corners used 5.48 ms of 12.69 ms of CPU per frame.

@@ -50,7 +50,8 @@ fields from every response. Client replay, later resource requests and
 page setup are outside the timer. The `compare scene` command runs
 Goose and Kitesurf. Chromium has no `Kitesurf.recordScene` command.
 [The nine-run measurements](scene-capture.json) include both Goose
-revisions and the reference container digest.
+revisions and the reference container digest. The [12-run follow-up](edited-rows.json)
+compares layout reuse across the `scene`, `script` and `resize` workloads.
 
 The `lifetime` workload records process tree PSS in KiB in one tab
 after every 100,000 padded values, then after every 20 navigations.
