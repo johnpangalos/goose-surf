@@ -358,8 +358,12 @@ K.enterFrame = f => {
     K.framePlace = $.embedder()[1];
   }
   G.name = f.name;
-  getter('parent', () => (!embedder ? windowFor('parent', '') : K.left && !embedder.elementAt(K.framePlace) ? null : embedder.window()));
-  getter('top', () => (!embedder ? windowFor('top', '') : K.left && !embedder.elementAt(K.framePlace) ? null : embedder.top()));
+  // A replaced document can still refer to the current outer window.
+  // Removing an ancestor detaches every descendant, even while the old
+  // document still contains the frame element.
+  const detached = () => K.left && (embedder.left || !embedder.elementAt(K.framePlace));
+  getter('parent', () => (!embedder ? windowFor('parent', '') : detached() ? null : embedder.window()));
+  getter('top', () => (!embedder ? windowFor('top', '') : detached() ? null : embedder.top()));
 };
 
 // ------------------------------------------------------------- workers

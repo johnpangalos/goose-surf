@@ -3872,7 +3872,12 @@ T.frameDocumentLifetime = async ({page,context}) => {
   }
   await page.evaluate(() => { delete window.saved; delete window.loadChild; });
   if (!real) assert.equal(await collect(),3);
-  await page.evaluate(() => { document.querySelector('iframe').remove(); });
+  assert.equal(await page.evaluate(() => {
+    const frame = document.querySelector('iframe');
+    const nested = frame.contentDocument.querySelector('iframe').contentWindow;
+    frame.remove();
+    return nested.parent === null;
+  }), true);
   if (!real) assert.equal(await collect(),1);
   await c.detach();
 };
