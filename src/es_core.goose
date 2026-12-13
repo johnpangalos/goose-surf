@@ -841,6 +841,7 @@ root struct Es {
     doc: i64 = -1,
     trimmed_doc: i64 = -1,
     dom_ver: i64 = 0,
+    element_ver: i64 = 0, // element inserted or removed, including moves between parents
     render_all: i64 = 0,   // last change that may affect any document
     render_tree: i64 = 0,  // last mutation in any connected document
     cls_pool: i64[>..] = [],       // elements' class names as atoms

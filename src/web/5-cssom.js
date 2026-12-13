@@ -454,7 +454,17 @@ const nestedBody = (r, text, own) => {
   const rules = [];
   let map = new Map(), first = own;
   const done = () => { if (first) { declared(r, map); } else if (map.size) rules.push(nestedDecls(map, r)); first = false; map = new Map(); };
-  DECLS.split(text, (n, v, imp) => { if (n === 'size' && r instanceof CSSPageRule) { const t = pageSize(v); if (t) { map.delete(n); map.set(n, { v: t, imp, from: null }); } } else DECLS.declare(map, n, v, imp, true); }, (head, body) => {
+  DECLS.split(text, (n, v, imp) => {
+    if (r instanceof CSSPageRule) {
+      if (needsTree(CSSV.tokenize(v))) return;
+      if (n === 'size') {
+        const t = pageSize(v);
+        if (t) { map.delete(n); map.set(n, { v:t, imp, from:null }); }
+        return;
+      }
+    }
+    DECLS.declare(map, n, v, imp, true);
+  }, (head, body) => {
     const x = makeRule(head.trim(), body, r, null, rules);
     if (!x) return;
     if (first || map.size) done();
@@ -498,7 +508,19 @@ const DESCRIPTORS = {
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
   'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
 };
-const descriptor = (kind, k, v) => { const syn = DESCRIPTORS[kind][k]; if (!syn) return null; if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(CSSV.tokenize(v)).some(fontEntry)) return null; if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v); const T = CSSV.tokenize(v); if (!T.length) return null; const p = CSSV.matchAll(CSSV.compile(syn), T); return p && (kind !== 'counter-style' || counterText(k, T)) ? CSSV.join(p) : null; };
+// Descriptors have no element whose siblings could supply the value.
+const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count'));
+const descriptor = (kind, k, v) => {
+  const syn = DESCRIPTORS[kind][k];
+  if (!syn) return null;
+  const T = CSSV.tokenize(v);
+  if (needsTree(T)) return null;
+  if (kind === 'font-face' && k === 'src' && !CSSV.splitComma(T).some(fontEntry)) return null;
+  if (/<any>/.test(syn)) return v.trim() === '' && k !== 'initial-value' ? null : CSSP.customText(v);
+  if (!T.length) return null;
+  const p = CSSV.matchAll(CSSV.compile(syn), T);
+  return p && (kind !== 'counter-style' || counterText(k, T)) ? CSSV.join(p) : null;
+};
 // What the grammar of a counter style's descriptor doesn't say: names that can't be, ranges the wrong way, and weights that don't go down.
 const counterText = (k, T) => {
   const named = t => t.t !== 'i' || !(CSSV.WIDE.has(t.l) || t.l === 'none' || t.l === 'default');

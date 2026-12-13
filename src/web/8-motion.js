@@ -650,16 +650,26 @@ class KeyframeEffect extends AnimationEffect {
 }
 tag(KeyframeEffect, 'KeyframeEffect');
 // property -> [{at, value, ease}], every one with a start and an end.
+const treeFunction = /\bsibling-(?:index|count)\(/i;
+const registeredFrame = (target, name, text) => {
+  const syntax = $.registered(name);
+  if (!syntax || !/^<(?:time|resolution|angle|number|integer|percentage|length|length-percentage|color)>[+#]?$/.test(syntax)) return text;
+  const tokens = CSSV.tokenize(text), context = COMPUTED.contextOf(target, '');
+  const parts = CSSV.computing(context, () => CSSV.matchAll(CSSV.compile(syntax), tokens));
+  return parts ? CSSV.join(parts) : text;
+};
 const tracksOf = s => {
-  if (s.tracks) return s.tracks;
+  if (s.tracks && (s.tracks.tree === undefined || s.tracks.tree === $.version(true))) return s.tracks;
   // animate() can run before insertion. Resolve the declarations when
   // the target first has a style, so a detached sample cannot cache an
   // empty set of tracks for the rest of the animation.
   if (!$.connected(s.target)) return [];
   const tracks = new Map();
+  let tree = false;
   for (const f of s.frames) {
     const text = Object.keys(f.props).map(k => `${keyName(k)}:${f.props[k]}`).join(';');
     if (!text) continue;
+    if (treeFunction.test(text)) tree = true;
     const l = $.longhands(s.target, text);
     const seen = new Map();
     for (let i = 0; i < l.length; i += 2) if (!/^(?:animation|transition)-/.test(l[i])) seen.set(l[i], l[i].startsWith('--') && /^(?:revert|revert-layer|unset)$/i.test(l[i + 1]) ? $.style(s.target, l[i]) : l[i + 1]);
@@ -670,6 +680,7 @@ const tracksOf = s => {
       if (k === 'interpolate-size') continue;
       let value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
+      if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
       const composite = f.composite === 'auto' ? s.composite : f.composite;
       if (composite !== 'replace' && sizingProperty.test(k)) {
         const add = sizePlan(s.target, underlyingValue(s.target, k), value, true);
@@ -684,6 +695,7 @@ const tracksOf = s => {
     if (l[l.length - 1].at < 1) l.push({ at: 1, value: underlyingValue(s.target, k), ease: straight });
   }
   const list = [...tracks];
+  if (tree) list.tree = $.version(true);
   list.samples = sharedSamples(list);
   return s.tracks = list;
 };

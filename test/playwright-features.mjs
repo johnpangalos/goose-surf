@@ -3237,6 +3237,33 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.siblingAnimations = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    @property --delay { syntax: "<time>"; inherits: false; initial-value: 0s }
+    @keyframes step {
+      from { top: calc(10px * sibling-index()); --delay: calc(2s * sibling-count()) }
+      to { top: 0px; --delay: 0s }
+    }
+    b { position:absolute; animation:step 1s step-end paused both }
+  </style><main><i></i><b></b><u></u></main>`);
+  const rows = await page.evaluate(() => {
+    const t = document.querySelector('b'), parent = t.parentNode;
+    const anim = t.getAnimations()[0], style = getComputedStyle(t);
+    anim.currentTime = 500;
+    const read = () => [style.top, style.getPropertyValue('--delay'), anim.currentTime,
+      t.getAnimations()[0] === anim];
+    const rows = [read()];
+    parent.append(parent.firstChild);
+    rows.push(read());
+    parent.lastChild.remove();
+    rows.push(read());
+    parent.prepend(document.createTextNode('a'), document.createElement('span'));
+    rows.push(read());
+    return rows;
+  });
+  assert.deepEqual(rows, [['20px','6s',500,true], ['10px','6s',500,true],
+    ['10px','4s',500,true], ['20px','6s',500,true]]);
+};
 T.frameClock = async ({page}) => {
   const values = await page.evaluate(() => new Promise(resolve => {
     const start = performance.now(), origin = performance.timeOrigin, wall = Date.now;

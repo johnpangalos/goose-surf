@@ -1990,6 +1990,9 @@ fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {
         if b >= 0 { up = es.boxes[b].parent; }
         if b >= 0 && (up < 0 || es.boxes[up].kind != BX_FLEX && es.boxes[up].kind != BX_GRID) && sv(es, st, X_ASPECT_RATIO).k != CV_STR { return px_text(es, 0.0); }
     }
+    // A static inset has no used position. Keep the percentage term
+    // for CSSOM instead of resolving against the viewport.
+    if v.k == CV_CALC && p >= X_TOP && p <= X_LEFT && s_kw(es, st, X_POSITION) == W_STATIC && s_pct(es, st, p) { return v.s; }
     if v.k == CV_CALC && p >= X_MARGIN_TOP && p <= X_LEFT { return px_text(es, (s_len(es, st, p, es.vw)) / z); }
     return css_value_text(es, st, p);
 }

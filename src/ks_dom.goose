@@ -278,6 +278,7 @@ fn touch_direction(es: Es&, parent: i64) {
 }
 // Node n comes into or (gone) goes out of parent's children.
 fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
+    if es.nodes[n].kind == NK_ELEMENT { es.element_ver += 1; }
     let clean = es.layout_ver >= es.render_tree && es.layout_ver >= es.render_all;
     if !touch_node(es, parent) { return; }
     if es.sx_auto_dir { touch_direction(es, parent); }

@@ -181,14 +181,20 @@ recursive fn cq_style(es: Es&, lo: i64, hi: i64) -> i64 {
     let st = es.nodes[es.mq_node].style;
     let have = css_var_value(es, es.styles[st].vars, intern(es, w));
     if sp.pos >= hi { return css_yes(have >= 0); }
-    if sp_unit(es, sp, 0) != ':' { return 2; }
+    let op = sp_unit(es, sp, 0);
+    if op != ':' && op != '=' { return 2; }
     sp.pos += 1;
     let text = css_text(es, sp.pos, hi);
     let full = css_subst(es, text, es.styles[st].vars, true);
     if full < 0 { return 0; }
-    let a = str_trim(es, full, true, true);
+    var a = str_trim(es, full, true, true);
     if str_eq_ascii(es, a, "initial") { return css_yes(have < 0); }
     if have < 0 { return 0; }
+    let reg = dict_or(es.reg_at, intern(es, w), -1);
+    if reg >= 0 {
+        a = reg_value(es, st, a, es.regs[reg].syntax);
+        if a < 0 { return 0; }
+    }
     let b = str_trim(es, have, true, true);
     return css_yes(str_eq(es, a, b));
 }

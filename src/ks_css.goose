@@ -2423,7 +2423,27 @@ fn css_media_len(es: Es&, t: VTok) -> f64 {
 fn css_media_num(es: Es&, m: i64, n: i64) -> f64, bool {
     let t = es.vt[m];
     if n == 1 && (t.t == VT_NUM || t.t == VT_DIM) { let x = css_media_len(es, t); return x, true; }
-    if n == 1 && t.t == VT_FUNC { for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } } let v = css_value(es, t, 'l'); if v.k == CV_CALC { var fs = 16.0; if es.mq_node >= 0 { fs = s_fs(es, es.nodes[es.mq_node].style); } let x = css_calc(es, v.s, fs, 0.0); return x, true; } if v.k == CV_NUM || v.k == CV_LEN { return v.a, true; } if v.k == CV_DIM { let x = css_abs_px(es, v.a, v.s, 16.0); return x, true; } return 0.0, false; }
+    if n == 1 && t.t == VT_FUNC {
+        for i in t.lo..t.hi { if es.units[i] as i64 == '%' { return 0.0, false; } }
+        if es.mq_node < 0 && (str_eq_ascii(es, t.s, "sibling-index") || str_eq_ascii(es, t.s, "sibling-count") || units_have(es, t.lo, t.hi, "sibling-index(") || units_have(es, t.lo, t.hi, "sibling-count(")) { return 0.0, false; }
+        let v = css_value(es, t, 'l');
+        if v.k == CV_CALC || v.k == CV_DIM {
+            // Container queries measure relative to their container. A
+            // viewport query has no element or inherited font context.
+            es.cx_node = es.mq_node;
+            var st: i64 = -1;
+            var fs = 16.0;
+            if es.mq_node >= 0 { st = es.nodes[es.mq_node].style; fs = fs_for(es, st); }
+            es.cx_st = st;
+            es.cx_lh = st;
+            es.cx_zoom = 1.0;
+            if v.k == CV_CALC { let x = css_calc(es, v.s, fs, 0.0); return x, true; }
+            let x = css_abs_px(es, v.a, v.s, fs);
+            return x, true;
+        }
+        if v.k == CV_NUM || v.k == CV_LEN { return v.a, true; }
+        return 0.0, false;
+    }
     if n == 3 && t.t == VT_NUM && es.vt[m + 1].t == VT_CHAR && es.vt[m + 1].s == '/' && es.vt[m + 2].t == VT_NUM { return t.a / es.vt[m + 2].a, true; }
     return 0.0, false;
 }

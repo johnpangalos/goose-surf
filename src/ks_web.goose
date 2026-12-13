@@ -1531,7 +1531,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.hp_seen.clear();
         return v_obj(l), true;
     }
-    if id == 1480 { return v_int(es.dom_ver), true; }
+    if id == 1480 {
+        if a0.k == VK_BOOL && a0.r != 0 { return v_int(es.element_ver), true; }
+        return v_int(es.dom_ver), true;
+    }
     if id == 1569 { // thrownAt(error): the URL, line and column of what was thrown last, if that's a script that doesn't parse's error (or no error)
         if a0.k == VK_OBJ && a0.r != es.syntax_error { return v_null(), true; }
         let k, line, col = source_place(es, es.thrown_pos);
