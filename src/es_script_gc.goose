@@ -46,7 +46,7 @@ fn gc_move_code(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
         if ref < end.refs && es.script_refs[ref] == pc {
             let op = es.code[pc - 1] as i64;
             if op == OP_CONST { word -= dc; }
-            else if op == OP_REDUCE { word -= dr; }
+            else if op == OP_REDUCE || op == OP_REDUCE_RESULT { word -= dr; }
             else { word -= dt; } // OP_CLOSURE and OP_CLASS
             es.script_refs[dst.refs] = dst.code as i32;
             dst.refs += 1;

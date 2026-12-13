@@ -53,7 +53,7 @@ fn series_value(es: Es&, s: Series, i: i64) -> Val {
 // Called at the back edge after the regular update. Commit only complete
 // iterations. On a failed guard the VM resumes at the test of the first
 // unprocessed index, with both locals up to date. Preserve addition order.
-fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
+fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
     let plan = es.reductions[id];
     let top = base + plan.top;
     if plan.warmup > 0 { es.reductions[id].warmup -= 1; return top; }
@@ -118,6 +118,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     }
     if i == start_i { es.reductions[id].warmup = 8; return top; }
     es.env_vals[acc] = val_pack_num(sum);
+    if keep { es.stack[es.frames[es.fp - 1].base] = v_num(sum); }
     es.env_vals[index] = val_pack_num(i as f64);
     if (i as f64) < n { return top; }
     return base + code_operand(es, base + plan.exit);

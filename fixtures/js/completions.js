@@ -1,0 +1,27 @@
+// Compare the value of the whole statement list, including optimized loops.
+for (const code of [
+ 'try { throw new Error("test") } catch { 42 }',
+ '5; try { 2 } finally { 9 }',
+ '5; try { 2; throw 3 } catch (x) { x+7 } finally { 8 }',
+ '5; try { 2; throw 3 } catch {}',
+ '1; loop: { try { 3 } finally { 8; break loop } }',
+ '1; loop: { try { 3 } finally { break loop } }',
+ '1; loop: { try { 3; break loop } finally { 8 } }',
+ '1; loop: { try { throw 6 } finally { 7; break loop } }',
+ '1; for(const x of [3,4,5]){ try { 3; } finally { x; continue } }',
+ '1; { let a=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,"hi"]; let b=0; for(let i=0;i<a.length;i++) b += a[i] }',
+ '1; { 7; var a }',
+ '1; if (true) { 4 } else { 6 }',
+ '1; if (false) { 4 }',
+ '1; while(false) {}',
+ '1; for (let i=0;i<5;i++) { i*2 }',
+ 'for (const x of [3,4,5]) { x; if(x===4)break }',
+ '1; for (const x of [3,4,5]) { x+5 }',
+ '1; switch (3) { case 3: 7; break; default: 8 }',
+ '1; switch (3) {}',
+ '1; block: { 3; break block; 5 }',
+ '1; { function f(){ 7 } }',
+ '{ let sum = 0; for (let i=0; i<128; ++i) sum += i }',
+ '{ let a = [1,2,3]; for(let i=0; i<a.length; ++i) if(a[i]===3) 18 }',
+ '{ let a = [1,2,3]; for(let i=0; i<a.length; ++i) if(a[i]===2) 18 }'
+]) console.log(String(eval(code)));

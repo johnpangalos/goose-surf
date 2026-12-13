@@ -351,7 +351,7 @@ fn scan_items(es: Es&, o: i64) -> i64 {
 // Skip dense unequal entries. Jumps directly to `body` on an exact non-hole
 // match, to `exit` when reaching `len` without a hole, or back to `top`
 // before any hole, guard miss, or chunk boundary with the index up to date.
-fn scan_loop(es: Es&, env: i64, top: i64, operand: i64, body: i64, exit: i64) -> i64 {
+fn scan_loop(es: Es&, env: i64, top: i64, operand: i64, body: i64, exit: i64, keep: bool) -> i64 {
     let env_start = es.envs[env].start;
     var at: i64 = 0;
     var arr_pc: i64 = 0;
@@ -380,6 +380,9 @@ fn scan_loop(es: Es&, env: i64, top: i64, operand: i64, body: i64, exit: i64) ->
     let start_i = f64_to_index(start.n);
     if start_i < 0 { return top; }
     if start_i >= len { return exit; }
+    // A nonempty batch enters at least one if statement. The last match
+    // remains the result only when no subsequent iteration supersedes it.
+    if keep { es.stack[es.frames[es.fp - 1].base] = v_undef(); }
     var needle_u: u64 = PV_UNDEF;
     let nop = es.code[operand];
     if nop == OP_GET_LOCAL {
@@ -3126,8 +3129,10 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     }
                 }
             },
-            OP_REDUCE => { pc = reduce_loop(es, code_operand(es, pc), code_base, env); },
-            OP_SCAN => {
+            OP_REDUCE, OP_REDUCE_RESULT => {
+                pc = reduce_loop(es, code_operand(es, pc), code_base, env, op == OP_REDUCE_RESULT);
+            },
+            OP_SCAN, OP_SCAN_RESULT => {
                 let w0 = es.code[pc] as i64;
                 let top = code_base + (if w0 < CODE_WIDE { w0 } else { code_wide(es, pc, w0) });
                 let w1 = es.code[pc + 1] as i64;
@@ -3136,7 +3141,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let body = code_base + (if w2 < CODE_WIDE { w2 } else { code_wide(es, pc + 2, w2) });
                 let w3 = es.code[pc + 3] as i64;
                 let exit = code_base + (if w3 < CODE_WIDE { w3 } else { code_wide(es, pc + 3, w3) });
-                pc = scan_loop(es, env, top, operand, body, exit);
+                pc = scan_loop(es, env, top, operand, body, exit, op == OP_SCAN_RESULT);
             },
             OP_JMP, OP_JT => {
                 if op == OP_JT {
@@ -3322,6 +3327,13 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     code_base = es.tmpls[es.frames[fi].tmpl].code_start;
                 }
             },
+            OP_SAVE_COMPLETION => {
+                let base = es.frames[fi].base;
+                let value = es.stack[base];
+                es.stack[base] = v_undef();
+                push(es, value);
+            },
+            OP_COMPLETION => { let value = pop(es); es.stack[es.frames[fi].base] = value; },
             OP_SET_RET => { es.frames[fi].thisv = pop(es); },
             OP_THROW => {
                 es.exc = pop(es);

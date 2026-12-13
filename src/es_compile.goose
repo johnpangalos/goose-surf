@@ -148,6 +148,10 @@ const OP_SET_LOCAL: i64 = 133;    // slot (hops == 0, keeps value)
 const OP_STEP: i64 = 157; // hops, slot, signed skip over generic update
 const OP_SCAN: i64 = 159; // loop test, comparison operand
 const OP_REDUCE: i64 = 158; // plan index, replaces the back edge
+const OP_COMPLETION: i64 = 160; // replace the script result below statement temporaries
+const OP_REDUCE_RESULT: i64 = 161;
+const OP_SCAN_RESULT: i64 = 162;
+const OP_SAVE_COMPLETION: i64 = 163; // save the result while running finally
 const OP_GET_METHOD: i64 = 156; // atom: receiver -> method receiver
 
 // Binding kinds.
@@ -198,6 +202,7 @@ struct FnCtx {
 }
 
 root struct Cs {
+    result_depth: i64 = -1, // which function context is compiling the script body
     has_template_site: bool = false,
     hidden: Target[>..] = [],
     jstack: i64[>..] = [],
@@ -280,7 +285,7 @@ fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
 }
 fn emit(c: Cs&, op: i64) { c.code.push(op); }
 fn emit1(c: Cs&, op: i64, a: i64) {
-    if c.relocatable && (op == OP_CONST || op == OP_CLOSURE || op == OP_REDUCE) { c.refs.push(c.code.len + 1); }
+    if c.relocatable && (op == OP_CONST || op == OP_CLOSURE || op == OP_REDUCE || op == OP_REDUCE_RESULT) { c.refs.push(c.code.len + 1); }
     c.code.push(op); c.code.push(a);
 }
 fn emit2(c: Cs&, op: i64, a: i64, b: i64) { c.code.push(op); c.code.push(a); c.code.push(b); }
@@ -1470,13 +1475,27 @@ fn emit_async_close(c: Cs&) {
     emit(c, OP_AWAIT);
     emit(c, OP_POP);
 }
+// Only a normally completed finally restores the value from try or catch.
+// Mark the saved value for removal if break or continue exits the finalizer.
+recursive fn compile_finally(c: Cs&, p: const Ps&, es: Es&, fin: i64) {
+    let save = c.result_depth == c.fctx.len;
+    if save {
+        emit(c, OP_SAVE_COMPLETION);
+        push_target(c, -1, 7, false);
+    }
+    compile_stmt(c, p, es, fin);
+    if save {
+        c.targets.pop();
+        emit(c, OP_COMPLETION);
+    }
+}
 recursive fn compile_finally_inline(c: Cs&, p: const Ps&, es: Es&, fin: i64, at: i64) {
     // Temporarily hide targets at and above `at` while compiling finally.
     let mark = c.targets.len;
     let hb = c.hidden.len;
     for j in at..mark { c.hidden.push(c.targets[j]); }
     c.targets.resize(at, Target { label: -1, kind: 0, brk: -1, cont: -1, cont_pc: -1, fin_node: -1, is_loop: false });
-    compile_stmt(c, p, es, fin);
+    compile_finally(c, p, es, fin);
     for j in hb..c.hidden.len { c.targets.push(c.hidden[j]); }
     c.hidden.resize(hb, Target { label: -1, kind: 0, brk: -1, cont: -1, cont_pc: -1, fin_node: -1, is_loop: false });
 }
@@ -1550,13 +1569,26 @@ fn leave_block(c: Cs&, pushed: bool) {
     pop_scope(c);
 }
 
+// A declaration or an empty block leaves the last value alone. A conditional,
+// loop, switch or try statement has its own initially undefined result.
+fn begin_result(c: Cs&, kind: i64) {
+    if c.result_depth != c.fctx.len { return; }
+    match kind {
+        N_IF, N_WHILE, N_DO, N_FOR, N_FOR_IN, N_FOR_OF, N_SWITCH, N_TRY, N_WITH => {
+            emit(c, OP_UNDEF);
+            emit(c, OP_COMPLETION);
+        },
+        _ => {},
+    }
+}
 recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if id < 0 { return; }
     let n = p.nodes[id];
+    begin_result(c, n.k);
     match n.k {
         N_EXPR => {
             compile_expr(c, p, es, n.a);
-            emit(c, OP_POP);
+            emit(c, if c.result_depth == c.fctx.len { OP_COMPLETION } else { OP_POP });
         },
         N_VAR => { compile_var(c, p, es, id); },
         N_FUNC_DECL => {},
@@ -1676,6 +1708,9 @@ recursive fn compile_labeled(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let n = p.nodes[id];
     let body = n.b;
     let bk = p.nodes[body].k;
+    if bk == N_WHILE || bk == N_DO || bk == N_FOR || bk == N_FOR_IN || bk == N_FOR_OF || bk == N_SWITCH {
+        begin_result(c, bk);
+    }
     if bk == N_WHILE { compile_while(c, p, es, body, n.a); return; }
     if bk == N_DO { compile_do(c, p, es, body, n.a); return; }
     if bk == N_FOR { compile_for(c, p, es, body, n.a); return; }
@@ -1779,7 +1814,11 @@ fn scan_operand(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64, i
     let p = arr + var_op_len(code[arr]);
     if p + 4 >= code.len || jf != fn_start(c) + top + p + 4 ||
        code[p] != OP_GET_PROP || code[p + 1] != A_LENGTH || code[p + 2] != OP_LT || code[p + 3] != OP_JF { return -1, -1; }
-    let body_test = p + 5;
+    var body_test = p + 5;
+    if c.result_depth == c.fctx.len {
+        if body_test + 2 >= code.len || code[body_test] != OP_UNDEF || code[body_test + 1] != OP_COMPLETION { return -1, -1; }
+        body_test += 2;
+    }
     var a = body_test;
     var needle: i64 = -1;
     var matched_first = false;
@@ -1847,7 +1886,8 @@ fn lower_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i6
     if i + 2 >= code.len || code[i] < OP_ADD || code[i] > OP_DIV || !is_set_var_op(code[i + 1]) ||
         !same_var(code, i + 1, acc) { return -1; }
     let sl = var_op_len(code[i + 1]);
-    if i + 1 + sl + 1 != code.len || code[i + 1 + sl] != OP_POP { return -1; }
+    let result_op = if c.result_depth == c.fctx.len { OP_COMPLETION } else { OP_POP };
+    if i + 1 + sl + 1 != code.len || code[i + 1 + sl] != result_op { return -1; }
     if is_get_var_op(code[limit]) && same_var(code, limit, acc) { return -1; }
     let plan = es.reductions.len;
     es.reductions.push(Reduction { top: top, limit: top + limit, acc: top + acc,
@@ -1951,10 +1991,10 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var scan_exit_at: i64 = -1;
     if plan >= 0 {
         if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
-        emit1(c, OP_REDUCE, plan);
+        emit1(c, if c.result_depth == c.fctx.len { OP_REDUCE_RESULT } else { OP_REDUCE }, plan);
     } else if needle >= 0 {
         if enter_scan >= 0 { patch(c, enter_scan); }
-        c.code.push(OP_SCAN);
+        c.code.push(if c.result_depth == c.fctx.len { OP_SCAN_RESULT } else { OP_SCAN });
         c.code.push(top);
         c.code.push(needle);
         c.code.push(scan_body);
@@ -2179,7 +2219,8 @@ recursive fn compile_try(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         emit(c, OP_TRY_POP);
         let jover = emit_jump(c, OP_JMP);
         patch(c, jcatch);
-        // exception on stack
+        // The handler starts with a fresh result and the exception on the stack.
+        begin_result(c, N_TRY);
         if param >= 0 {
             let s = push_scope(c, false, true);
             collect_pattern_names(c, p, param, s, BK_CATCH);
@@ -2201,11 +2242,14 @@ recursive fn compile_try(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if fin >= 0 {
         c.targets.pop();
         emit(c, OP_TRY_POP);
-        compile_stmt(c, p, es, fin);
+        compile_finally(c, p, es, fin);
         let jend = emit_jump(c, OP_JMP);
         patch(c, jfin_handler);
-        // exception on stack: run finally then rethrow
+        // An abrupt exit discards the pending exception as well.
+        push_target(c, -1, 7, false);
+        begin_result(c, N_TRY);
         compile_stmt(c, p, es, fin);
+        c.targets.pop();
         emit(c, OP_THROW);
         patch(c, jend);
     }
@@ -2598,7 +2642,8 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
         emit2(c, OP_SET_GLOBAL, p.funcs[f].name, 2);
         emit(c, OP_POP);
     }
-    // body; the completion value of the last expression statement is returned
+    // Reserve the first operand slot for the result of the statement list.
+    c.result_depth = c.fctx.len;
     emit(c, OP_UNDEF);
     for i in fr.nbody {
         let st = p.lists[fr.body + i];
@@ -2619,6 +2664,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     es.tmpls[t].code_len = (es.code.len - start) as i32;
     es.tmpls[t].src_start = fr.src_start as i32;
     es.tmpls[t].src_end = fr.src_end as i32;
+    c.result_depth = -1;
     let _e = eval_mode;
     return t;
 }
