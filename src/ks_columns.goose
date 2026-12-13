@@ -15,9 +15,9 @@ fn kept_of(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:], up:
 }
 // Is b laid out in columns?
 fn in_columns(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.kind != BX_BLOCK || x.anon || x.st < 0 { return false; }
-    return sv(es, x.st, X_COLUMN_COUNT).k == CV_NUM || es.styles[x.st].cols;
+    let st = es.boxes[b].st;
+    if es.boxes[b].kind != BX_BLOCK || es.boxes[b].anon || st < 0 { return false; }
+    return sv(es, st, X_COLUMN_COUNT).k == CV_NUM || es.styles[st].cols;
 }
 // How many columns a style says, 0 if it doesn't, and how wide, less than 0 if not.
 fn columns_said(es: Es&, st: i64) -> i64, f64 {

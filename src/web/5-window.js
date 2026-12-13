@@ -26,7 +26,7 @@ let document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);
 // Elements are reachable from the global scope by id (and some by name).
-const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k); if (framed) return K.frameWindow(framed); return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,embed,object)[name="${k}"]`, false); };
+const namedItem = k => { if (typeof k === 'string' && /^\d+$/.test(k)) { const f = K.frameElements()[k]; return f ? K.frameWindow(f) : null; } if (typeof k !== 'string' || !G.document || !/^[\w-]+$/.test(k)) return null; const framed = K.frameCount() && K.frameElements().find(f => $.attr(f, 'name') === k); if (framed) return K.frameWindow(framed); if (!$.hasName(k)) return null; return $.query(G.document, `#${CSS.escape(k)}`, false) || $.query(G.document, `:is(form,img,embed,object)[name="${k}"]`, false); };
 Object.setPrototypeOf(Window.prototype, new Proxy(Object.create(EventTarget.prototype), { get: (t, k, r) => (k in t ? Reflect.get(t, k, r) : namedItem(k) || undefined), has: (t, k) => k in t || namedItem(k) !== null }));
 const getter = (n, get, set) => Object.defineProperty(G, n, { get, set: set || function (v) { Object.defineProperty(G, n, { value: v, writable: true, configurable: true }); }, configurable: true, enumerable: true });
 const vp = () => $.viewport();
@@ -756,9 +756,10 @@ K.style = (n, parsed) => {
   // Both parser-created and dynamically inserted sheets delay window load.
   K.pending++;
   const loaded = () => setTimeout(() => { fireSimple(n, 'load'); K.settle(); }, 0);
-  if (!/@import/i.test(text)) {
-    if (/@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); }
-    if (n[RULED] || /@(font-face|supports)/i.test(text)) readFonts(n, text, K.baseURL());
+  const hasAt = text.includes('@');
+  if (!hasAt || !/@import/i.test(text)) {
+    if (hasAt && /@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); }
+    if (n[RULED] || (hasAt && /@(font-face|supports)/i.test(text))) readFonts(n, text, K.baseURL());
     loaded();
     return;
   }

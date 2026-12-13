@@ -34,6 +34,8 @@ const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
 
+var ever_parsed_host: bool = false;
+
 // mode: 1 inside :has(), 2 a single compound, 4 without pseudo-elements.
 struct SelP { pos: i64, end: i64, err: bool = false, mode: i64 = 0 }
 
@@ -632,6 +634,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         let l = sel_parse_list(es, sp, true, false, false);
                         if sp.err || es.sel[l] != 1 { sp.err = true; return -1; }
                         sp_simple(es, SK_HOST, l, 0, 0, 0);
+                        ever_parsed_host = true;
                         spec += 1000;
                     } else if str_eq_ascii(es, nm, "nth-child") { let l = sp_nth(es, sp, 0); if sp.err { return -1; } spec += 1000; if l >= 0 { spec += sel_max_spec(es, l); } }
                     else if str_eq_ascii(es, nm, "nth-last-child") { let l = sp_nth(es, sp, 1); if sp.err { return -1; } spec += 1000; if l >= 0 { spec += sel_max_spec(es, l); } }
@@ -676,7 +679,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if str_eq_ascii(es, nm, "first-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "last-of-type") { sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "only-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
-                else if str_eq_ascii(es, nm, "host") { sp_simple(es, SK_HOST, -1, 0, 0, 0); spec += 1000; }
+                else if str_eq_ascii(es, nm, "host") { sp_simple(es, SK_HOST, -1, 0, 0, 0); ever_parsed_host = true; spec += 1000; }
                 else {
                     let pid = pseudo_id(es, nm);
                     if pid < 0 { sp.err = true; return -1; }
@@ -806,11 +809,25 @@ fn has_word(es: const Es&, a: i64, b: i64, ci: bool) -> bool {
     }
     return false;
 }
+var nc_gen: i64[64] = [0; 64];
+var nc_v: i64[64] = [0; 64];
+var nc_c0: i64[64] = [0; 64];
+var nc_cn: i64[64] = [0; 64];
+
 // An element's classes, as atoms each once: where in es.cls_pool and how many.
-fn node_classes(es: Es&, n: i64) -> i64, i64 {
-    let v = attr_get(es, n, A_CLASS);
+fn node_classes_v(es: Es&, n: i64, v: i64) -> i64, i64 {
     if v < 0 { return 0, 0; }
     if es.nodes[n].csrc == v { return es.nodes[n].c0, es.nodes[n].cn; }
+    let active = cur_style_root >= 0;
+    let slot = v & 63;
+    if active && nc_gen[slot] == cls_cache_gen && nc_v[slot] == v {
+        let c0 = nc_c0[slot];
+        let cn = nc_cn[slot];
+        es.nodes[n].csrc = v;
+        es.nodes[n].c0 = c0;
+        es.nodes[n].cn = cn;
+        return c0, cn;
+    }
     let c0 = es.cls_pool.len;
     let s = es.strs[v];
     var i: i64 = 0;
@@ -824,10 +841,22 @@ fn node_classes(es: Es&, n: i64) -> i64, i64 {
         for k in c0..es.cls_pool.len { if es.cls_pool[k] == a { twice = true; } }
         if !twice { es.cls_pool.push(a); }
     }
+    let cn = es.cls_pool.len - c0;
     es.nodes[n].csrc = v;
     es.nodes[n].c0 = c0;
-    es.nodes[n].cn = es.cls_pool.len - c0;
-    return c0, es.cls_pool.len - c0;
+    es.nodes[n].cn = cn;
+    if active {
+        nc_gen[slot] = cls_cache_gen;
+        nc_v[slot] = v;
+        nc_c0[slot] = c0;
+        nc_cn[slot] = cn;
+    }
+    return c0, cn;
+}
+fn node_classes(es: Es&, n: i64) -> i64, i64 {
+    if es.nodes[n].csrc >= 0 { return es.nodes[n].c0, es.nodes[n].cn; }
+    if es.nodes[n].attr < 0 { return 0, 0; }
+    return node_classes_v(es, n, attr_get(es, n, A_CLASS));
 }
 // -- a filter of the names of the elements above the one being styled, which
 // tells most selectors that need one up there that it isn't
@@ -954,17 +983,118 @@ fn attr_matches(es: const Es&, v: i64, op: i64, val: i64, ci: bool) -> bool {
     while i + wl <= vl { if units_at(es, v, i, val, ci) { return true; } i += 1; }
     return false;
 }
+var nth_ver: i64 = -1;
+var nth_parent: i64 = -1;
+var nth_node: i64 = -1;
+var nth_idx: i64 = 0;
+var nth_total: i64 = -1;
+var ntht_ver: i64 = -1;
+var ntht_parent: i64 = -1;
+var ntht_name: i64 = -1;
+var ntht_ns: i64 = -1;
+var ntht_node: i64 = -1;
+var ntht_idx: i64 = 0;
+var ntht_total: i64 = -1;
+
 fn same_type(es: const Es&, a: i64, b: i64) -> bool { return es.nodes[a].name == es.nodes[b].name && es.nodes[a].ns == es.nodes[b].ns; }
 recursive fn sel_nth(es: Es&, n: i64, a: i64, b: i64, kind: i64, of: i64, scope: i64) -> bool {
     if of >= 0 && !sel_list_match(es, n, of, scope) { return false; }
-    var idx = 1;
+    var idx: i64 = 1;
     let back = kind == 1 || kind == 3;
     let typed = kind >= 2;
-    var c = n;
-    loop {
-        if back { c = es.nodes[c].next; } else { c = es.nodes[c].prev; }
-        if c < 0 { break; }
-        if es.nodes[c].kind == NK_ELEMENT && (!typed || same_type(es, c, n)) && (of < 0 || sel_list_match(es, c, of, scope)) { idx += 1; }
+    let p = es.nodes[n].parent;
+    if of < 0 && p >= 0 {
+        if !typed {
+            var fwd: i64 = 1;
+            if nth_ver == es.dom_ver && nth_parent == p {
+                if n == nth_node { fwd = nth_idx; }
+                else if prev_el(es, es.nodes[n].prev) == nth_node { fwd = nth_idx + 1; }
+                else if next_el(es, es.nodes[n].next) == nth_node { fwd = nth_idx - 1; }
+                else {
+                    var c = es.nodes[n].prev;
+                    while c >= 0 {
+                        if es.nodes[c].kind == NK_ELEMENT { fwd += 1; }
+                        c = es.nodes[c].prev;
+                    }
+                }
+                nth_node = n;
+                nth_idx = fwd;
+            } else {
+                var c = es.nodes[n].prev;
+                while c >= 0 {
+                    if es.nodes[c].kind == NK_ELEMENT { fwd += 1; }
+                    c = es.nodes[c].prev;
+                }
+                nth_ver = es.dom_ver;
+                nth_parent = p;
+                nth_node = n;
+                nth_idx = fwd;
+                nth_total = -1;
+            }
+            if !back { idx = fwd; }
+            else {
+                if nth_total < 0 {
+                    var rem: i64 = 0;
+                    var c = es.nodes[n].next;
+                    while c >= 0 {
+                        if es.nodes[c].kind == NK_ELEMENT { rem += 1; }
+                        c = es.nodes[c].next;
+                    }
+                    nth_total = fwd + rem;
+                }
+                idx = nth_total - fwd + 1;
+            }
+        } else {
+            let nm = es.nodes[n].name;
+            let ns = es.nodes[n].ns;
+            var fwd: i64 = 1;
+            if ntht_ver == es.dom_ver && ntht_parent == p && ntht_name == nm && ntht_ns == ns {
+                if n == ntht_node { fwd = ntht_idx; }
+                else {
+                    var c = es.nodes[n].prev;
+                    while c >= 0 {
+                        if c == ntht_node { fwd += ntht_idx; break; }
+                        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == nm && es.nodes[c].ns == ns { fwd += 1; }
+                        c = es.nodes[c].prev;
+                    }
+                }
+                ntht_node = n;
+                ntht_idx = fwd;
+            } else {
+                var c = es.nodes[n].prev;
+                while c >= 0 {
+                    if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == nm && es.nodes[c].ns == ns { fwd += 1; }
+                    c = es.nodes[c].prev;
+                }
+                ntht_ver = es.dom_ver;
+                ntht_parent = p;
+                ntht_name = nm;
+                ntht_ns = ns;
+                ntht_node = n;
+                ntht_idx = fwd;
+                ntht_total = -1;
+            }
+            if !back { idx = fwd; }
+            else {
+                if ntht_total < 0 {
+                    var rem: i64 = 0;
+                    var c = es.nodes[n].next;
+                    while c >= 0 {
+                        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == nm && es.nodes[c].ns == ns { rem += 1; }
+                        c = es.nodes[c].next;
+                    }
+                    ntht_total = fwd + rem;
+                }
+                idx = ntht_total - fwd + 1;
+            }
+        }
+    } else {
+        var c = n;
+        loop {
+            if back { c = es.nodes[c].next; } else { c = es.nodes[c].prev; }
+            if c < 0 { break; }
+            if es.nodes[c].kind == NK_ELEMENT && (!typed || same_type(es, c, n)) && (of < 0 || sel_list_match(es, c, of, scope)) { idx += 1; }
+        }
     }
     let d = idx - b;
     if a == 0 { return d == 0; }
@@ -1311,7 +1441,22 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     let at = c + 3 + i * 3;
     let comb = es.sel[at];
     let simples = es.sel[at + 1];
-    for k in es.sel[at + 2] { if !sel_simple(es, n, simples + k * 5, scope) { return false; } }
+    let nsim = es.sel[at + 2];
+    for k in nsim {
+        let sat = simples + k * 5;
+        let sk = es.sel[sat];
+        if sk == SK_TAG {
+            let a = es.sel[sat + 1];
+            if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
+            else if es.nodes[n].name != es.sel[sat + 2] { return false; }
+        } else if sk == SK_CLASS && !es.doc_quirks {
+            let a = es.sel[sat + 1];
+            let c0, cn = node_classes(es, n);
+            var ok = false;
+            for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
+            if !ok { return false; }
+        } else if !sel_simple(es, n, sat, scope) { return false; }
+    }
     if i + 1 >= es.sel[c + 2] {
         if comb == 0 { return true; }
         return sel_relates(es, n, es.sel_anchor, comb);
@@ -1328,7 +1473,7 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         }
         return false;
     }
-    if comb == ' ' || comb == '>' {
+    if ever_parsed_host && (comb == ' ' || comb == '>') {
         // from the top of a shadow tree to its host
         let hosted = sel_hosts(es, c, i + 1);
         if hosted {

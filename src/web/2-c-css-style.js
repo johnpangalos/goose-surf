@@ -66,6 +66,8 @@ const blockEnd = (text, i) => {
 // Numbers, and lengths in pixels, are what scripts set over and over: those
 // that a property takes whatever they are need no parsing.
 const anyNumber = new Map(), anyLength = new Map();
+for (const p of 'width height min-width max-width min-height max-height inline-size block-size min-inline-size max-inline-size min-block-size max-block-size top right bottom left inset-block-start inset-block-end inset-inline-start inset-inline-end margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left font-size line-height flex-basis row-gap column-gap border-top-width border-right-width border-bottom-width border-left-width border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius letter-spacing word-spacing text-indent outline-width outline-offset'.split(' ')) anyLength.set(p, true);
+for (const p of 'opacity line-height flex-grow flex-shrink zoom'.split(' ')) anyNumber.set(p, true);
 const plain = (p, text) => {
   const n = parseFloat(text);
   if (!(n >= 0 && n < 1e6)) return false;
@@ -102,7 +104,12 @@ const declare = (map, name, text, imp, append) => {
     for (const [k,e] of important) map.set(k,e);
     return true;
   }
-  if (!append && !custom && plain(p, text)) { map.set(p, { v: text, imp, from: null }); return true; }
+  if (!append && !custom && plain(p, text)) {
+    const prev = map.get(p);
+    if (prev && !prev.from && prev.absolute === undefined && prev.curve === undefined) { prev.v = text; prev.imp = imp; }
+    else map.set(p, { v: text, imp, from: null });
+    return true;
+  }
   const r = CSSP.parse(name, text);
   if (!r) return false;
   const put = (l, e) => { if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
@@ -161,7 +168,28 @@ const remove = (map, name) => {
   return did;
 };
 const none = [];
+const oneLong = new Set();
+for (const [p, d] of PROPS) if (d.in && d.in.length && SHORTS.get(d.in[d.in.length - 1]).longs.length === 1) oneLong.add(p);
+const oneLine = (map, cascade, hint) => {
+  if (hint !== undefined && !oneLong.has(hint)) {
+    const e = map.get(hint);
+    if (e && !e.from) return `${hint}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+  }
+  for (const [l, e] of map) {
+    if (e.from) return '';
+    if (oneLong.has(l)) return lines(map, cascade).join(' ');
+    return `${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`;
+  }
+  return '';
+};
 const lines = (map, cascade) => {
+  if (map.size === 0) return [];
+  if (map.size === 1) {
+    for (const [l, e] of map) {
+      if (e.from) return [];
+      if (!oneLong.has(l)) return [`${l}: ${cascade && e.curve || e.v}${e.imp ? ' !important' : ''};`];
+    }
+  }
   const all = map.get('all');
   if (all) {
     // Serialization expands conflicting overrides. Deleting the
@@ -196,7 +224,7 @@ const lines = (map, cascade) => {
   }
   return out;
 };
-return { propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, shortText };
+return { propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, oneLine, shortText };
 })();
 
 const SD = $.symbol('style data');
@@ -258,7 +286,7 @@ const blockData = (load, save, extra) => ({
   set(p, v, imp) {
     const map = load();
     if (v === '') { if (DECLS.remove(map, p)) save(map); return; }
-    if (DECLS.declare(map, p, v, imp, false)) save(map);
+    if (DECLS.declare(map, p, v, imp, false)) save(map, p);
   },
   setText(v) { const map = load(); map.clear(); DECLS.read(v, map); save(map); },
   ...extra,
@@ -309,11 +337,18 @@ const inlineBlock = el => cached(el, 'inlineBlock', () => {
   // Capture URLs already present in markup when exposing the declaration
   // block. Its first write can occur after a change to the document base.
   load();
-  return [load, m => {
-    const t = DECLS.lines(m, true).join(' ');
+  return [load, (m, hint) => {
+    const t = m.size === 0 ? '' : m.size === 1 ? DECLS.oneLine(m, true, hint) : DECLS.lines(m, true).join(' ');
     src = t; map = m;
     const resolved = resolve(m, t);
-    if (!resolved) { el.setAttribute('style', t); return; }
+    if (!resolved) {
+      if (!observers.length && !el[ATTRS] && !el[UP] && el.setAttribute === Element.prototype.setAttribute) {
+        $.setAttr(el, 'style', t);
+      } else {
+        el.setAttribute('style', t);
+      }
+      return;
+    }
     const old = $.attr(el, 'style');
     $.setAttr(el, 'style', t, DECLS.lines(resolved, true).join(' '));
     attrChanged(el, 'style', old, t, null);

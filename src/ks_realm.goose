@@ -230,6 +230,7 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         let obj = seed_resolve(es, pin.obj);
         es.gc_owned.push(RealmRoot { realm: r, key: key, obj: obj });
         if es.protos.contains(key) { es.protos.update(key, obj) { it = obj; }; } else { es.protos.insert(key, obj); }
+        proto_cache_gen += 1;
     }
     es.realms[r].hooks = seed_resolve(es, es.seed_hooks);
     // These records were traced when the image was built. The new

@@ -3,7 +3,7 @@ import ks_columns;
 
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool { return b >= 0 && !es.boxes[b].anon && es.boxes[b].kind == BX_INLINE && es.boxes[b].st >= 0 && s_kw(es, es.boxes[b].st, X_DISPLAY) == W_RUBY; }
-fn ruby_text(es: const Es&, c: i64) -> bool { let x = es.boxes[c]; return !x.anon && x.kind != BX_TEXT && x.out == 0 && s_kw(es, x.st, X_DISPLAY) == W_RUBY_TEXT; }
+fn ruby_text(es: const Es&, c: i64) -> bool { return !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && s_kw(es, es.boxes[c].st, X_DISPLAY) == W_RUBY_TEXT; }
 // Every text over a base, with the base, is a box of its own in the line.
 fn ruby_fixup(es: Es&, b: i64) {
     var any = false;
@@ -47,9 +47,9 @@ fn ruby_centres(es: Es&, b: i64) -> bool {
 fn ruby_empty_atom(es: const Es&, b: i64) -> i64 {
     let c = es.boxes[b].first;
     if c < 0 || es.boxes[b].last != c { return -1; }
-    let x = es.boxes[c];
-    if x.first >= 0 || x.anon || x.out != 0 || !x.inl || x.st < 0 { return -1; }
-    return if s_kw(es, x.st, X_DISPLAY) == W_INLINE_BLOCK { c } else { -1 };
+    let st = es.boxes[c].st;
+    if es.boxes[c].first >= 0 || es.boxes[c].anon || es.boxes[c].out != 0 || !es.boxes[c].inl || st < 0 { return -1; }
+    return if s_kw(es, st, X_DISPLAY) == W_INLINE_BLOCK { c } else { -1 };
 }
 // Lays out a base and its text, w wide.
 recursive fn lay_ruby(es: Es&, b: i64, w: f64) -> f64 {
@@ -188,6 +188,7 @@ fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
 }
 // Tells where a line may break between texts of different elements.
 fn join_items(es: Es&, b: i64, mark: i64) {
+    if es.items.len - mark <= 1 { return; }
     var was: i64 = -1;
     for j in mark..es.items.len {
         let it = es.items[j];

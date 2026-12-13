@@ -771,7 +771,7 @@ const setStringAttribute = (el, n, v) => {
   v = str(v);
   // These names have no element-specific insertion steps. Preserve
   // attribute node identity, observer records and upgrade callbacks.
-  if ((n === 'class' || n === 'id') && !observers.length && !el[ATTRS] && !el[UP]) {
+  if ((n === 'class' || n === 'id' || n === 'style') && !observers.length && !el[ATTRS] && !el[UP]) {
     $.setAttr(el, n, v);
     return;
   }
@@ -1284,8 +1284,8 @@ class HTMLElement extends Element {
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
   get draggable() { return $.attr(this, 'draggable') === 'true'; }
   set draggable(v) { this.setAttribute('draggable', !!v); }
-  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true) / $.zoom(this)); }
-  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false) / $.zoom(this)); }
+  get offsetWidth() { K.motionCheck(); return Math.round($.metrics(this, true, true)); }
+  get offsetHeight() { K.motionCheck(); return Math.round($.metrics(this, false, true)); }
   get offsetParent() { if (!$.rects(this).length || $.name(this) === 'body' || $.style(this, 'position') === 'fixed') return null; let p = this.parentElement; const z = $.zoom(this); while (p) { if ($.name(p) === 'body' || $.zoom(p) !== z || $.style(p, 'position') !== 'static' || ['td', 'th', 'table'].includes($.name(p))) return p; p = p.parentElement; } return null; }
   get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
   get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }

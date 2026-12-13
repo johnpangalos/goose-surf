@@ -285,7 +285,7 @@ struct Hs {
     root: i64 = -1,
     pos: i64 = 0, end: i64 = 0,   // the source left, in es.units
     final: bool = false,          // no more source follows
-    frag: bool = false,
+    frag: bool = false, saw_p: bool = false,
     ctx: i64 = -1, ctx_ns: i64 = 0, ctx_point: bool = false, ctx_math: bool = false, // a fragment's context element
     mode: i64 = 0, omode: i64 = 0,
     head: i64 = -1, form: i64 = -1,

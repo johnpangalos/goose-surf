@@ -36,6 +36,8 @@ fn is_digit_unit(c: i64) -> bool { return c >= '0' && c <= '9'; }
 fn is_html_ws(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 12 || c == 13; }
 fn ascii_lower(c: i64) -> i64 { if c >= 'A' && c <= 'Z' { return c + 32; } return c; }
 
+var tag_code_arr: u32[512] = [0; 512];
+
 fn tags_init(es: Es&) {
     var at: i64 = 0;
     var code: i64 = 1;
@@ -43,6 +45,13 @@ fn tags_init(es: Es&) {
         if TAG_NAMES[i] == ' ' {
             let a = atom(es, TAG_NAMES[at..i]);
             es.tag_codes.insert(a, code);
+            var is_ord = i > at;
+            for j in at..i {
+                let ch = TAG_NAMES[j];
+                if ch >= 'a' && ch <= 'z' { continue; }
+                if j == at || ch < '0' || ch > '9' { is_ord = false; break; }
+            }
+            if a >= 0 && a < 512 { tag_code_arr[a] = (code | (if is_ord { 65536 } else { 0 })) as! u32; }
             code += 1;
             at = i + 1;
         }
@@ -168,9 +177,8 @@ fn html_entity(es: Es&, p: i64, end: i64, in_attr: bool) -> i64 {
 
 // ----------------------------------------------------- stack of open elements
 fn tag_code(es: const Es&, name: i64) -> i64 {
-    let hit = es.tag_codes.get(name);
-    if hit { return hit; }
-    return 0;
+    if name >= 0 && name < 512 { return (tag_code_arr[name] as i64) & 65535; }
+    return dict_or(es.tag_codes, name, 0);
 }
 // Tag code of an HTML element, 0 for anything else.
 fn node_code(es: const Es&, n: i64) -> i64 {
@@ -249,6 +257,7 @@ fn h_implied_all(es: Es&) {
     }
 }
 fn h_close_p(es: Es&) {
+    if !es.h.saw_p { return; }
     if h_scope(es, HT_P, 2) >= 0 { h_implied(es, HT_P); h_pop_until(es, HT_P); }
 }
 fn h_close_cell(es: Es&) {
@@ -268,6 +277,7 @@ fn h_close_cell(es: Es&) {
 // override): a parent and the child to insert before (-1 to append).
 fn h_place(es: Es&, target: i64) -> i64, i64 {
     if target < 0 { return es.h.root, -1; }
+    if !es.h.foster && es.nodes[target].name != A_TEMPLATE { return target, -1; }
     let k = node_code(es, target);
     if es.h.foster && tag_has(k, TB_TABLEY) {
         var i = es.hp_stack.len - 1;
@@ -322,7 +332,29 @@ fn h_text(es: Es&, lo: i64, hi: i64) {
     let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
     node_insert(es, p, t, b);
 }
+// Insert units lo..hi directly from es.units (clean text fast path).
+fn h_text_units(es: Es&, lo: i64, hi: i64) {
+    if lo >= hi { return; }
+    let p, b = h_place(es, h_top(es));
+    if es.nodes[p].kind == NK_DOCUMENT { return; }
+    let code = node_code(es, p);
+    let managed = code == HT_SCRIPT || code == HT_STYLE;
+    let start = es.units.len;
+    var prev: i64 = es.nodes[p].last;
+    if b >= 0 { prev = es.nodes[b].prev; }
+    if prev >= 0 && es.nodes[prev].kind == NK_TEXT {
+        units_add(es, es.nodes[prev].data);
+        for i in lo..hi { let u = es.units[i]; es.units.push(u); }
+        let joined = if managed { js_tail(es, start) } else { str_from_tail(es, start) };
+        change_text(es, prev, joined);
+        return;
+    }
+    for i in lo..hi { let u = es.units[i]; es.units.push(u); }
+    let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
+    node_insert(es, p, t, b);
+}
 fn h_new(es: Es&, name: i64, ns: i64) -> i64 {
+    if name == A_P && ns == 0 { es.h.saw_p = true; }
     let n = node_new(es, NK_ELEMENT, name);
     es.nodes[n].ns = ns;
     return n;
@@ -438,7 +470,8 @@ fn h_copy(es: Es&, src: i64) -> i64 {
 fn h_reconstruct(es: Es&) {
     if h_fmt_len(es) == 0 { return; }
     var i = es.hp_fmt.len - 1;
-    if es.hp_fmt[i] < 0 || h_on_stack(es, es.hp_fmt[i]) >= 0 { return; }
+    let last = es.hp_fmt[i];
+    if last < 0 || last == h_top(es) || h_on_stack(es, last) >= 0 { return; }
     while i > es.h.fbase {
         if es.hp_fmt[i - 1] < 0 || h_on_stack(es, es.hp_fmt[i - 1]) >= 0 { break; }
         i -= 1;
@@ -463,6 +496,11 @@ fn h_special(es: const Es&, n: i64) -> bool {
 // The adoption agency: an end tag for a formatting element.
 fn h_adoption(es: Es&, name: i64, c: i64) {
     let top = h_top(es);
+    if es.hp_fmt.len > es.h.fbase && es.hp_fmt[es.hp_fmt.len - 1] == top && node_code(es, top) == c {
+        h_pop(es);
+        es.hp_fmt.resize(es.hp_fmt.len - 1);
+        return;
+    }
     if node_code(es, top) == c && h_fmt_find(es, top) < 0 { h_pop(es); return; }
     for round in 8 {
         let fi = h_fmt_tag(es, c);
@@ -545,6 +583,13 @@ fn h_scope_node(es: const Es&, at: i64) -> i64 {
 }
 // Any other end tag in body.
 fn h_any_end(es: Es&, name: i64) {
+    if es.hp_stack.len > es.h.base {
+        let top = es.hp_stack[es.hp_stack.len - 1];
+        if es.nodes[top].ns == 0 && es.nodes[top].name == name {
+            es.hp_stack.resize(es.hp_stack.len - 1);
+            return;
+        }
+    }
     var i = es.hp_stack.len - 1;
     while i >= es.h.base {
         let n = es.hp_stack[i];
@@ -1213,6 +1258,7 @@ fn h_body_end(es: Es&, name: i64, c: i64) -> bool {
         return c == HT_HTML;
     }
     if tag_has(c, TB_ENDBLOCK) {
+        if h_top_code(es) == c { h_pop(es); return false; }
         if h_scope(es, c, 0) < 0 { return false; }
         h_implied(es, 0);
         h_pop_until(es, c);
@@ -1411,19 +1457,33 @@ const QUIRKY_DOCTYPES: const u8[:] = "+//Silmaril//dtd html Pro v0r11 19970101//
 // Reads the tag at es.h.pos (at its name) into hp_an and hp_av. Returns its
 // name, or -1 when the source ends inside it.
 fn h_tag(es: Es&) -> i64 {
-    es.hp_nb.clear();
     es.hp_an.clear();
     es.hp_av.clear();
     es.h.selfclose = false;
     let end = es.h.end;
     var p = es.h.pos;
+    let n0 = p;
+    var nclean = true;
     while p < end {
         let c = es.units[p] as i64;
         if is_html_ws(c) || c == '>' || c == '/' { break; }
-        if c == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(c) as u16); }
+        if c == 0 || (c >= 'A' && c <= 'Z') { nclean = false; break; }
         p += 1;
     }
-    let name = atom_units(es, es.hp_nb[..]);
+    var name: i64 = 0;
+    if nclean {
+        name = atom_units(es, es.units[n0..p]);
+    } else {
+        es.hp_nb.clear();
+        for k in n0..p { es.hp_nb.push(es.units[k]); }
+        while p < end {
+            let c = es.units[p] as i64;
+            if is_html_ws(c) || c == '>' || c == '/' { break; }
+            if c == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(c) as u16); }
+            p += 1;
+        }
+        name = atom_units(es, es.hp_nb[..]);
+    }
     loop {
         while p < end && (is_html_ws(es.units[p]) || es.units[p] == '/') {
             es.h.selfclose = es.units[p] == '/' && p + 1 < end && es.units[p + 1] == '>';
@@ -1431,33 +1491,66 @@ fn h_tag(es: Es&) -> i64 {
         }
         if p >= end { es.h.pos = p; return -1; }
         if es.units[p] == '>' { es.h.pos = p + 1; return name; }
-        es.hp_nb.clear();
         let first = p;
+        var aclean = true;
         while p < end {
             let d = es.units[p] as i64;
             if is_html_ws(d) || d == '>' || d == '/' || (d == '=' && p > first) { break; }
-            if d == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(d) as u16); }
+            if d == 0 || (d >= 'A' && d <= 'Z') { aclean = false; break; }
             p += 1;
         }
-        let an = atom_units(es, es.hp_nb[..]);
+        var an: i64 = 0;
+        if aclean {
+            an = atom_units(es, es.units[first..p]);
+        } else {
+            es.hp_nb.clear();
+            for k in first..p { es.hp_nb.push(es.units[k]); }
+            while p < end {
+                let d = es.units[p] as i64;
+                if is_html_ws(d) || d == '>' || d == '/' || (d == '=' && p > first) { break; }
+                if d == 0 { es.hp_nb.push(0xFFFD); } else { es.hp_nb.push(ascii_lower(d) as u16); }
+                p += 1;
+            }
+            an = atom_units(es, es.hp_nb[..]);
+        }
         while p < end && is_html_ws(es.units[p]) { p += 1; }
-        es.hp_vb.clear();
+        var direct_val = false;
+        var v0: i64 = 0;
+        var v1: i64 = 0;
         if p < end && es.units[p] == '=' {
             p += 1;
             while p < end && is_html_ws(es.units[p]) { p += 1; }
             if p < end && (es.units[p] == '"' || es.units[p] == '\'') {
                 let q = es.units[p];
                 p += 1;
-                while p < end && es.units[p] != q { p = h_value_unit(es, p, end); }
-                if p < end { p += 1; } else { es.h.pos = p; return -1; }
+                v0 = p;
+                while p < end && es.units[p] != q && es.units[p] != '&' && es.units[p] != 0 { p += 1; }
+                if p < end && es.units[p] == q {
+                    v1 = p;
+                    direct_val = true;
+                    p += 1;
+                } else {
+                    es.hp_vb.clear();
+                    for k in v0..p { es.hp_vb.push(es.units[k]); }
+                    while p < end && es.units[p] != q { p = h_value_unit(es, p, end); }
+                    if p < end { p += 1; } else { es.h.pos = p; return -1; }
+                }
             } else {
+                es.hp_vb.clear();
                 while p < end && !is_html_ws(es.units[p]) && es.units[p] != '>' { p = h_value_unit(es, p, end); }
             }
+        } else {
+            direct_val = true;
         }
         var dup = false;
         for i in es.hp_an.len { if es.hp_an[i] == an { dup = true; } }
         if dup { continue; }
-        let val = if an == A_CLASS { traced_atom(es, es.hp_vb[..]) } else { atom_units(es, es.hp_vb[..]) };
+        var val: i64 = 0;
+        if direct_val {
+            val = if an == A_CLASS { traced_atom(es, es.units[v0..v1]) } else { atom_units(es, es.units[v0..v1]) };
+        } else {
+            val = if an == A_CLASS { traced_atom(es, es.hp_vb[..]) } else { atom_units(es, es.hp_vb[..]) };
+        }
         es.hp_an.push(an);
         es.hp_av.push(val);
     }
@@ -1733,6 +1826,30 @@ fn h_run(es: Es&) -> i64 {
             }
         }
         // A run of text.
+        if !es.h.skip_nl && es.h.mode == IM_BODY && !h_foreign(es, 1, 0) {
+            var i = p;
+            var has_non_ws = false;
+            while i < end {
+                let t = es.units[i] as i64;
+                if t == '<' || t == '&' || t == 0 { break; }
+                if !is_html_ws(t) { has_non_ws = true; }
+                i += 1;
+            }
+            if i > p && (i >= end || es.units[i] == '<') {
+                var term = i >= end;
+                if !term && i + 1 < end {
+                    let d = es.units[i + 1] as i64;
+                    term = is_alpha_unit(d) || d == '!' || d == '?' || (d == '/' && (i + 2 < end || !es.h.final));
+                }
+                if term {
+                    es.h.pos = i;
+                    if has_non_ws { es.h.frameset_ok = false; }
+                    if es.hp_fmt.len > es.h.fbase { h_reconstruct(es); }
+                    h_text_units(es, p, i);
+                    continue;
+                }
+            }
+        }
         es.hp_vb.clear();
         var i = p;
         while i < end {

@@ -307,6 +307,24 @@ T.styleChanges = async ({ page }) => {
     return [rows, first.offsetWidth];
   });
   assert.deepEqual(result, [[[3],[3,6],[3,6],[3,9],[3,6,9],[3,9]],179]);
+  // Checking :has() during invalidation can read the previous class list.
+  // Both selector matching and layout must see the new one immediately.
+  await page.setContent(`<!doctype html><style>
+    section:has(.marker) em { color:red }
+    div:nth-child(even of .item) { height:31px }
+  </style><main><div></div><div class=item></div><div class=item></div></main>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const child = document.querySelector('main').lastElementChild;
+    const state = () => [child.matches('.item'), child.offsetHeight];
+    const seen = [state()];
+    child.className = 'changed';
+    seen.push(state());
+    child.setAttributeNS(null, 'class', 'item');
+    seen.push(state());
+    child.removeAttribute('class');
+    seen.push(state());
+    return seen;
+  }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
 // Seek to distinct positions. The current declaration and values held by
@@ -3771,6 +3789,13 @@ T.frameFocus = async ({page}) => {
 T.frames = async ({ page }) => {
   await page.goto(base + '/frames');
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText({ timeout: 3000 }), 'Two');
+  // An iframe can run its own HTML parser while the parent is between tokens.
+  const html = `<!doctype html><body><iframe></iframe><p>First<script>
+    document.querySelector('iframe').contentDocument.body.innerHTML = '<strong>Child</strong>';
+  </script><div>Second</div>`;
+  await page.goto('data:text/html,' + encodeURIComponent(html));
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('div').parentNode.localName,
+    document.querySelector('iframe').contentDocument.body.textContent]), ['body','Child']);
 };
 T.frameGlobals = async ({page}) => {
   await page.goto(base + '/');

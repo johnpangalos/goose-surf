@@ -19,17 +19,18 @@ fn s_word(es: const Es&, st: i64, p: i64, w: i64) -> bool {
 // The directions in which a box's size takes no account of what is in it:
 // 1 across, 2 down.
 fn sizeless(es: Es&, b: i64) -> i64 {
-    let x = es.boxes[b];
-    if x.anon || x.st < 0 || x.kind == BX_INLINE || x.kind == BX_TEXT { return 0; }
-    var r = cq_type(es, x.st);
-    let v = sv(es, x.st, X_CONTAIN);
+    let st = es.boxes[b].st;
+    let kind = es.boxes[b].kind;
+    if es.boxes[b].anon || st < 0 || kind == BX_INLINE || kind == BX_TEXT { return 0; }
+    var r = cq_type(es, st);
+    let v = sv(es, st, X_CONTAIN);
     if v.k == CV_STR || v.k == CV_KW && v.s != W_NONE {
-        if s_word(es, x.st, X_CONTAIN, W_STRICT) || s_word(es, x.st, X_CONTAIN, atom(es, "size")) { r = 3; }
-        else if s_word(es, x.st, X_CONTAIN, atom(es, "inline-size")) { r |= 1; }
+        if s_word(es, st, X_CONTAIN, W_STRICT) || s_word(es, st, X_CONTAIN, atom(es, "size")) { r = 3; }
+        else if s_word(es, st, X_CONTAIN, atom(es, "inline-size")) { r |= 1; }
     }
     if r == 0 { return 0; }
-    let d = s_kw(es, x.st, X_DISPLAY);
-    if d == W_TABLE || d == W_INLINE_TABLE || x.kind == BX_ROW || x.kind == BX_GROUP || d == W_TABLE_CELL { return 0; }
+    let d = s_kw(es, st, X_DISPLAY);
+    if d == W_TABLE || d == W_INLINE_TABLE || kind == BX_ROW || kind == BX_GROUP || d == W_TABLE_CELL { return 0; }
     return r;
 }
 // The element whose style another inherits: what it is slotted in, the host of

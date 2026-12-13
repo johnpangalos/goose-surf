@@ -26,7 +26,7 @@ fn show_realm(es: Es&, r: i64) {
     let o = es.shown;
     if r == o { return; }
     es.shown = r;
-    if es.web_fonts.len > 0 { es.face_of.clear(); }
+    if es.web_fonts.len > 0 { es.face_of.clear(); font_cache_gen += 1; }
     es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
     es.realms[o].quirks = es.doc_quirks; es.realms[o].limited = es.doc_limited; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
     es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
@@ -63,7 +63,7 @@ fn source_is(es: Es&, url: Val, line: Val) {
     if url.k == VK_STR { es.src_url = url.r; }
     if line.k == VK_NUM { es.src_line = line.n as! i64; }
 }
-fn fonts_changed(es: Es&) { es.raster_ver = -1; es.face_of.clear(); es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
+fn fonts_changed(es: Es&) { es.raster_ver = -1; es.face_of.clear(); font_cache_gen += 1; es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; }
 fn font_from(es: Es&, t: i64) -> i64 {
     let s = es.strs[t];
     es.isrc.clear();
@@ -74,31 +74,64 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1567 || id == 1575;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1567 || id == 1575 || id == 1603;
 }
+var html_proto_gen: i64 = 0;
+var html_proto_count: i64 = -1;
+var html_proto_arr: i32[512] = [0; 512];
+
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
     let d = es.nodes[n];
-    var key = -(10 + d.kind);
-    if d.kind == NK_ELEMENT {
-        key = PK_OTHER;
-        if d.ns == 1 {
-            es.buf.clear();
-            es.buf.append("svg ");
-            str_utf8(es, d.name, es.buf);
-            key = atom(es, es.buf[..]);
-            if !es.protos.contains(key + proto_base(es, n)) { key = PK_SVG; }
-        }
-        if d.ns == 2 { key = -5; }
-        if d.ns == 0 {
-            key = d.name;
-            if !es.protos.contains(key + proto_base(es, n)) { key = if has_dash(es, d.name) { PK_HTML_DEFAULT } else { -6 }; }
-        }
-    }
-    if d.kind == NK_FRAGMENT && d.host >= 0 { key = PK_SHADOW; }
+    let pb = proto_base(es, n);
     var proto = P_OBJECT;
-    let hit = es.protos.get(key + proto_base(es, n));
-    if hit { proto = hit; }
+    if d.kind == NK_ELEMENT && d.ns == 0 {
+        let nm = d.name;
+        if pb == 0 && nm >= 0 && nm < 512 {
+            if html_proto_gen != proto_cache_gen || html_proto_count != es.protos.count {
+                for i in 512 { html_proto_arr[i] = 0; }
+                html_proto_gen = proto_cache_gen;
+                html_proto_count = es.protos.count;
+            }
+            let cached = html_proto_arr[nm] as i64;
+            if cached > 0 {
+                proto = cached - 1;
+            } else {
+                let hit = es.protos.get(nm);
+                if hit { proto = hit; }
+                else {
+                    let fk = if has_dash(es, nm) { PK_HTML_DEFAULT } else { -6 };
+                    let fhit = es.protos.get(fk);
+                    if fhit { proto = fhit; }
+                }
+                html_proto_arr[nm] = (proto + 1) as! i32;
+            }
+        } else {
+            let hit = es.protos.get(nm + pb);
+            if hit { proto = hit; }
+            else {
+                let fk = if has_dash(es, nm) { PK_HTML_DEFAULT } else { -6 };
+                let fhit = es.protos.get(fk + pb);
+                if fhit { proto = fhit; }
+            }
+        }
+    } else {
+        var key = -(10 + d.kind);
+        if d.kind == NK_ELEMENT {
+            key = PK_OTHER;
+            if d.ns == 1 {
+                es.buf.clear();
+                es.buf.append("svg ");
+                str_utf8(es, d.name, es.buf);
+                key = atom(es, es.buf[..]);
+                if !es.protos.contains(key + pb) { key = PK_SVG; }
+            }
+            if d.ns == 2 { key = -5; }
+        }
+        if d.kind == NK_FRAGMENT && d.host >= 0 { key = PK_SHADOW; }
+        let hit = es.protos.get(key + pb);
+        if hit { proto = hit; }
+    }
     let o = obj_new(es, proto, OC_NODE);
     es.objs[o].a = n;
     if d.kind == NK_DOCUMENT { es.objs[o].b = NODE_DOC; }
@@ -335,6 +368,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "interfaceNames", 1596);
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
+    web_fn(es, o, "hasName", 1603);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -677,6 +711,7 @@ fn append_batch(es: Es&, parent: i64, list: i64, base: i64, n: i64) -> bool {
 // A subset of valid HTML names which need no case conversion. Leave
 // non-ASCII names, invalid names and custom elements to the prelude.
 fn ordinary_tag(es: const Es&, name: i64) -> bool {
+    if name >= 0 && name < 512 && ((tag_code_arr[name] as i64) & 65536) != 0 { return true; }
     let s = str_units(es, name);
     if s.len == 0 { return false; }
     for i in s.len {
@@ -840,7 +875,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
-        1585 => { return; }, // asciiLower only reads the input
+        1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},
     }
@@ -888,6 +923,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1603 {
+        if es.doc_quirks { return v_bool(true), true; }
+        let s = web_str(es, a0);
+        let u = str_units(es, s);
+        let a = existing_atom(es, u, str_hash_units(u));
+        return v_bool(a >= 0 && es.names_used.contains(a)), true;
+    }
     if id == 1599 && a0.k == VK_OBJ {
         // Only used on freshly constructed interface prototypes. Update
         // their own class descriptors without materializing JS copies.
@@ -1414,6 +1456,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         key += realm_now(es) << 40;
         es.gc_owned.push(RealmRoot { realm: realm_now(es), key: key, obj: a1.r });
         if es.protos.contains(key) { es.protos.update(key, a1.r) { it = a1.r; }; } else { es.protos.insert(key, a1.r); }
+        proto_cache_gen += 1;
         return v_undef(), true;
     }
     if id == 1401 {

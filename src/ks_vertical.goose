@@ -123,13 +123,13 @@ recursive fn lay_vertical_root(es: Es&, r: i64, back: bool) {
 // inline size comes from the parent's block axis, falling back to the initial
 // containing block when that size is indefinite.
 fn vertical_context(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || (x.kind != BX_BLOCK && x.kind != BX_GRID && x.kind != BX_FLEX) { return false; }
-    let mode = s_kw(es, x.st, X_WRITING_MODE);
+    let kind = es.boxes[b].kind;
+    if es.boxes[b].anon || (kind != BX_BLOCK && kind != BX_GRID && kind != BX_FLEX) { return false; }
+    let mode = s_kw(es, es.boxes[b].st, X_WRITING_MODE);
     if writing_axis(mode) == 0 { return false; }
     // Mixed subgrids still take their track lengths from the containing
     // grid's physical axes, including across another writing-mode change.
-    if x.kind != BX_GRID { return true; }
+    if kind != BX_GRID { return true; }
     return parallel_grid(es, b, mode);
 }
 recursive fn parallel_grid(es: const Es&, b: i64, mode: i64) -> bool {

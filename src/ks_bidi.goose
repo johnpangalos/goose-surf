@@ -75,13 +75,7 @@ fn bidi_items(es: Es&, b: i64, mark: i64) -> bool {
     let ub = bidi_style(es, r);
     let rtl = is_rtl(es, b);
     let plain = ub == W_PLAINTEXT;
-    var need = rtl || ub == W_BIDI_OVERRIDE || ub == W_ISOLATE_OVERRIDE;
-    for j in mark..end {
-        if need { break; }
-        let it = es.items[j];
-        if it.k == IT_OPEN { if is_rtl(es, it.box) { need = true; } }
-        else if it.k == IT_WORD { for q in it.s..it.s + it.n { if unit_is_bidi(es.ltext[q] as i64) { need = true; break; } } }
-    }
+    let need = il_has_bidi || rtl || ub == W_BIDI_OVERRIDE || ub == W_ISOLATE_OVERRIDE;
     if !need { return false; }
     es.bd_out.clear();
     es.bd_open.clear();

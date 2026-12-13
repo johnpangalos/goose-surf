@@ -171,8 +171,63 @@ fn is_unseen(cp: i64) -> bool {
     if cp < 0x200B { return cp == 0xAD || cp == 0x34F || cp == 0x61C; }
     return cp <= 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp >= 0xE0000;
 }
+struct AsciiFace { kern_at: i64 = 0, kern_n: i64 = 0, state: i64 = 0, lk0: i64 = 0, lk1: i64 = 0 }
+struct AsciiChar { gid: i64 = 0, adv: f64 = 0.0 }
+var ascii_faces: AsciiFace[>..] = [];
+var ascii_chars: AsciiChar[>..] = [];
+
+fn ascii_prepare(es: Es&, face: i64) -> bool {
+    if face < 0 || face >= es.faces.len { return false; }
+    if face < ascii_faces.len && ascii_faces[face].state != 0 { return ascii_faces[face].state == 1; }
+    let f = es.faces[face];
+    if !f.ok || f.chain >= 0 || f.subs_n > 0 || f.ligs_n > 0 || f.kerns_n > 0 || f.whole || f.nhm <= 0 || f.upem <= 0.0 {
+        if face >= ascii_faces.len { ascii_faces.resize(face + 1, AsciiFace {}); }
+        ascii_faces[face].state = -1;
+        return false;
+    }
+    let need = face + 1;
+    if ascii_faces.len < need { ascii_faces.resize(need, AsciiFace {}); }
+    if ascii_chars.len < need * 128 { ascii_chars.resize(need * 128, AsciiChar {}); }
+    let base = face * 128;
+    var maxg: i64 = 0;
+    for c in 128 {
+        let g = face_lookup(es, face, c);
+        ascii_chars[base + c].gid = g;
+        ascii_chars[base + c].adv = hmtx_adv(es, face, g);
+        if g > maxg { maxg = g; }
+    }
+    let kface = if f.base >= 0 { f.base } else { face };
+    var lk0: i64 = 0;
+    var lk1: i64 = 0;
+    if !f.nokern && kface >= 0 && kface < ascii_faces.len && ascii_faces[kface].kern_at > 0 && maxg > 0 {
+        let kat = ascii_faces[kface].kern_at;
+        let kn = fu16(es, kat + 6);
+        // A collision only adds a kern_of lookup. Keep scratch storage
+        // independent of glyph numbering, including for large fonts.
+        var left: bool[1024] = [false; 1024];
+        for ki in kn {
+            let lg = fu16(es, kat + 14 + ki * 6);
+            if lg > 0 && lg <= maxg { left[lg & 1023] = true; }
+        }
+        for c in 128 {
+            let g = ascii_chars[base + c].gid;
+            if g > 0 && left[g & 1023] {
+                if c < 64 { lk0 = lk0 | (1 << c); }
+                else { lk1 = lk1 | (1 << (c - 64)); }
+            }
+        }
+    }
+    ascii_faces[face].lk0 = lk0;
+    ascii_faces[face].lk1 = lk1;
+    ascii_faces[face].state = 1;
+    return true;
+}
+
 // Advance of a character in em units.
 fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
+    if cp >= 0 && cp < 128 && first >= 0 && first < ascii_faces.len && ascii_faces[first].state == 1 {
+        return ascii_chars[first * 128 + cp].adv;
+    }
     let face = face_for(es, first, cp);
     let key = face * 0x200000 + cp;
     let hit = es.advs.get(key);
@@ -236,6 +291,10 @@ fn style_face(es: Es&, st: i64) -> i64 {
     return face_variant(es, f, spec);
 }
 fn style_face_plain(es: Es&, st: i64) -> i64 {
+    if !style_building && st >= 0 {
+        let row = es.styles[st].values / NX;
+        if row < style_row_cache.len && style_row_cache[row].rfgen == font_cache_gen { return style_row_cache[row].rface; }
+    }
     let weight = s_num(es, st, X_FONT_WEIGHT, 400.0);
     let it = s_kw(es, st, X_FONT_STYLE);
     let italic = it == W_ITALIC || it == W_OBLIQUE || sv(es, st, X_FONT_STYLE).k == CV_STR;
@@ -243,12 +302,23 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     if weight >= 600.0 { kind = 1; }
     if italic { kind += 2; }
     let v = sv(es, st, X_FONT_FAMILY);
-    if v.s < 0 { face_load(es, 4 + kind); return 4 + kind; }
-    let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
-    let hit = es.face_of.get(key);
-    if hit { return hit; }
-    let f = face_of_list(es, v.s, weight, italic, kind);
-    es.face_of.insert(key, f);
+    var f: i64 = 0;
+    if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
+    else {
+        let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
+        let hit = es.face_of.get(key);
+        if hit { f = hit; }
+        else {
+            f = face_of_list(es, v.s, weight, italic, kind);
+            es.face_of.insert(key, f);
+        }
+    }
+    if !style_building && st >= 0 {
+        let row = es.styles[st].values / NX;
+        if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
+        style_row_cache[row].rface = f;
+        style_row_cache[row].rfgen = font_cache_gen;
+    }
     return f;
 }
 fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
@@ -371,8 +441,39 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
     var pg: i64 = -1;
     var pf: i64 = -1;
     var i = lo;
-    while i < lo + n {
-        let shown, g, used, c = next_glyph(es, face, i, lo + n, spacing == 0.0);
+    let end = lo + n;
+    if n > 0 && ascii_prepare(es, face) {
+        let base = face * 128;
+        let lk0 = ascii_faces[face].lk0;
+        let lk1 = ascii_faces[face].lk1;
+        let nokern = es.faces[face].nokern || (lk0 == 0 && lk1 == 0);
+        let kface = if es.faces[face].base >= 0 { es.faces[face].base } else { face };
+        let upem = es.faces[face].upem;
+        let hosted = es.hosted;
+        var pc: i64 = -1;
+        while i < end {
+            let c = es.ltext[i] as i64;
+            if c >= 128 { break; }
+            if hosted && i + 1 < end {
+                let nx = es.ltext[i + 1] as i64;
+                if nx == 0xFE0F || nx == 0x20E3 { break; }
+            }
+            w += ascii_chars[base + c].adv * size + spacing;
+            if !nokern && pc >= 0 {
+                let has_l = if pc < 64 { (lk0 & (1 << pc)) != 0 } else { (lk1 & (1 << (pc - 64))) != 0 };
+                if has_l {
+                    let lg = ascii_chars[base + pc].gid;
+                    if lg > 0 { k += (kern_of(es, kface, lg, ascii_chars[base + c].gid) as f64) / upem; }
+                }
+            }
+            pc = c;
+            i += 1;
+        }
+        if i >= end { return w + k * size; }
+        if pc >= 0 { pg = ascii_chars[base + pc].gid; pf = face; }
+    }
+    while i < end {
+        let shown, g, used, c = next_glyph(es, face, i, end, spacing == 0.0);
         w += adv_px(es, shown, g, c, size) + spacing;
         if pg > 0 && pf == shown { k += pair_em(es, shown, pg, g); }
         pg = g;
@@ -388,12 +489,47 @@ fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i6
     return w + pair_of(es, face, es.ltext[lo + k - 1] as i64, es.ltext[lo + k] as i64) * font_size(size);
 }
 fn kern_of(es: const Es&, face: i64, l: i64, r: i64) -> i64 {
+    if face >= 0 && face < ascii_faces.len {
+        let kn = ascii_faces[face].kern_n;
+        if kn > 0 {
+            let base = ascii_faces[face].kern_at + 14;
+            let want = (l << 16) | r;
+            var lo: i64 = 0;
+            var hi = kn;
+            while lo < hi {
+                let mid = (lo + hi) >> 1;
+                let e = base + mid * 6;
+                let k = (fu16(es, e) << 16) | fu16(es, e + 2);
+                if k == want { return fi16(es, e + 4); }
+                if k < want { lo = mid + 1; } else { hi = mid; }
+            }
+            return 0;
+        }
+        if kn == 0 { return 0; }
+    }
     let v = es.kerns.get((face << 32) | (l << 16) | r);
     if v { return v; }
     return 0;
 }
 fn face_kern(es: Es&, face: i64, at: i64) {
+    if face >= ascii_faces.len { ascii_faces.resize(face + 1, AsciiFace {}); }
     let n = fu16(es, at + 6);
+    var sorted = ascii_faces[face].kern_at == 0 && n > 0;
+    if sorted {
+        var prev: i64 = -1;
+        for i in n {
+            let e = at + 14 + i * 6;
+            let k = (fu16(es, e) << 16) | fu16(es, e + 2);
+            if k <= prev { sorted = false; break; }
+            prev = k;
+        }
+    }
+    ascii_faces[face].kern_at = at;
+    if sorted {
+        ascii_faces[face].kern_n = n;
+        return;
+    }
+    ascii_faces[face].kern_n = -1;
     for i in n {
         let e = at + 14 + i * 6;
         es.kerns.insert((face << 32) | (fu16(es, e) << 16) | fu16(es, e + 2), fi16(es, e + 4));

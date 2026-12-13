@@ -2,11 +2,45 @@
 // display list, hit testing, and the natives and queries built on them.
 import ks_layout;
 
-fn positioned(es: const Es&, b: i64) -> bool { let x = es.boxes[b]; return !x.anon && x.kind != BX_TEXT && s_kw(es, x.st, X_POSITION) != W_STATIC; }
+const SF_POS: i64 = 1;
+const SF_XFORM: i64 = 2;
+const SF_FILTER: i64 = 4;
+const SF_FIX_BLK: i64 = 8;
+const SF_EFFECTS: i64 = 16;
+const SF_ZINDEX: i64 = 32;
+const SF_OVF: i64 = 64;
+const SF_BLEND: i64 = 128;
+
+var dl_has_layer: bool = true;
+var dl_has_float: bool = true;
+
+fn style_flags(es: const Es&, st: i64) -> i64 {
+    if st < 0 { return 0; }
+    let row = es.styles[st].values / NX;
+    if row < style_row_cache.len && style_row_cache[row].sgen == style_row_gen { return style_row_cache[row].sflags; }
+    var fl: i64 = 0;
+    if s_kw(es, st, X_POSITION) != W_STATIC { fl = fl | SF_POS; }
+    if sv(es, st, X_TRANSFORM).k == CV_STR { fl = fl | SF_XFORM; }
+    let flt = sv(es, st, X_FILTER).k == CV_STR || sv(es, st, X_BACKDROP_FILTER).k == CV_STR;
+    if flt || s_says(es, st, X_WILL_CHANGE, "filter") { fl = fl | SF_FILTER; }
+    if s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_WILL_CHANGE, "transform") { fl = fl | SF_FIX_BLK; }
+    let blend = s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL;
+    if blend { fl = fl | SF_BLEND; }
+    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE { fl = fl | SF_EFFECTS; }
+    if sv(es, st, X_Z_INDEX).k == CV_NUM { fl = fl | SF_ZINDEX; }
+    if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE { fl = fl | SF_OVF; }
+    if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
+    style_row_cache[row].sflags = fl;
+    style_row_cache[row].sgen = style_row_gen;
+    return fl;
+}
+
+fn positioned(es: const Es&, b: i64) -> bool { return !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (style_flags(es, es.boxes[b].st) & SF_POS) != 0; }
 fn transformed(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE { return false; }
-    return sv(es, x.st, X_TRANSFORM).k == CV_STR || es.styles[x.st].parts;
+    let k = es.boxes[b].kind;
+    if es.boxes[b].anon || k == BX_TEXT || k == BX_INLINE { return false; }
+    let st = es.boxes[b].st;
+    return es.styles[st].parts || (style_flags(es, st) & SF_XFORM) != 0;
 }
 // Does a property's text have a word in it?
 fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
@@ -24,12 +58,12 @@ fn s_says(es: const Es&, st: i64, p: i64, w: const u8[:]) -> bool {
 }
 // Does b hold the fixed boxes in it?
 fn holds_fixed(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT { return false; }
-    if x.kind == BX_INLINE { return sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR || s_says(es, x.st, X_WILL_CHANGE, "filter"); }
-    if sv(es, x.st, X_TRANSFORM).k == CV_STR || es.styles[x.st].parts || sv(es, x.st, X_FILTER).k == CV_STR || sv(es, x.st, X_BACKDROP_FILTER).k == CV_STR { return true; }
-    if (s_says(es, x.st, X_CONTAIN, "strict") || s_says(es, x.st, X_CONTAIN, "content") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "layout")) { return true; }
-    return (s_says(es, x.st, X_WILL_CHANGE, "transform") || s_says(es, x.st, X_WILL_CHANGE, "filter"));
+    let k = es.boxes[b].kind;
+    if es.boxes[b].anon || k == BX_TEXT { return false; }
+    let st = es.boxes[b].st;
+    let fl = style_flags(es, st);
+    if k == BX_INLINE { return (fl & SF_FILTER) != 0; }
+    return es.styles[st].parts || (fl & (SF_XFORM | SF_FILTER | SF_FIX_BLK)) != 0;
 }
 fn tm_mul(es: Es&, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     let ma = es.tm[0]; let mb = es.tm[1]; let mc = es.tm[2]; let md = es.tm[3]; let me = es.tm[4]; let mf = es.tm[5];
@@ -566,12 +600,14 @@ fn rounded(es: const Es&, st: i64) -> bool {
 // Does b clip (and scroll) its contents? The root's and body's overflow
 // belong to the viewport.
 fn clips_content(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.anon { return false; }
-    if x.kind == BX_REPL { return true; }
-    if x.parent < 0 { return false; }
-    if s_kw(es, x.st, X_OVERFLOW_Y) == W_VISIBLE && s_kw(es, x.st, X_OVERFLOW_X) == W_VISIBLE { return false; }
-    if x.node >= 0 && es.nodes[x.node].name == A_BODY && es.boxes[x.parent].st >= 0 { return s_kw(es, es.boxes[x.parent].st, X_OVERFLOW_Y) != W_VISIBLE; }
+    let kind = es.boxes[b].kind;
+    if kind == BX_TEXT || kind == BX_INLINE || es.boxes[b].anon { return false; }
+    if kind == BX_REPL { return true; }
+    let parent = es.boxes[b].parent;
+    if parent < 0 { return false; }
+    if (style_flags(es, es.boxes[b].st) & SF_OVF) == 0 { return false; }
+    let node = es.boxes[b].node;
+    if node >= 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 { return s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) != W_VISIBLE; }
     return true;
 }
 fn scroll_axis(es: const Es&, st: i64, prop: i64) -> bool {
@@ -583,49 +619,54 @@ fn scroll_axis(es: const Es&, st: i64, prop: i64) -> bool {
 // descendants of the containing block cb.
 // Returns the rightmost and lowest extent.
 recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
-    let x = es.boxes[b];
+    let kind = es.boxes[b].kind;
+    let anon = es.boxes[b].anon;
+    let st = es.boxes[b].st;
+    let parent = es.boxes[b].parent;
     let stx = es.stx;
     let sty = es.sty;
     let fcb = es.fcb;
     let fclip = es.fclip;
-    var ax = ox + x.x;
-    var ay = oy + x.y;
-    if x.kind == BX_TEXT || x.kind == BX_INLINE || x.kind == BX_BR { ax = ox; ay = oy; }
-    if x.parent < 0 { ax = ox; ay = oy; }
+    var ax = ox + es.boxes[b].x;
+    var ay = oy + es.boxes[b].y;
+    if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
     var al = alpha;
-    let own = !x.anon && x.kind != BX_TEXT;
+    let own = !anon && kind != BX_TEXT;
+    let fl = if own { style_flags(es, st) } else { 0 };
     if own {
-        let pos = s_kw(es, x.st, X_POSITION);
-        if pos == W_RELATIVE {
-            var bw = es.vw;
-            var bh = -1.0;
-            let c = flow_cb(es, x.parent);
-            if c >= 0 {
-                bw = max(0.0, es.boxes[c].w - hedge(es, c));
-                if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
+        if (fl & SF_POS) != 0 {
+            let pos = s_kw(es, st, X_POSITION);
+            if pos == W_RELATIVE {
+                var bw = es.vw;
+                var bh = -1.0;
+                let c = flow_cb(es, parent);
+                if c >= 0 {
+                    bw = max(0.0, es.boxes[c].w - hedge(es, c));
+                    if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
+                }
+                let t0 = !s_auto(es, st, X_TOP) && !(bh < 0.0 && s_pct(es, st, X_TOP));
+                let t1 = !s_auto(es, st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, st, X_BOTTOM));
+                if !s_auto(es, st, X_LEFT) { ax += s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { ax -= s_len(es, st, X_RIGHT, bw); }
+                if t0 { ay += s_len(es, st, X_TOP, bh); } else if t1 { ay -= s_len(es, st, X_BOTTOM, bh); }
             }
-            let t0 = !s_auto(es, x.st, X_TOP) && !(bh < 0.0 && s_pct(es, x.st, X_TOP));
-            let t1 = !s_auto(es, x.st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, x.st, X_BOTTOM));
-            if !s_auto(es, x.st, X_LEFT) { ax += s_len(es, x.st, X_LEFT, bw); } else if !s_auto(es, x.st, X_RIGHT) { ax -= s_len(es, x.st, X_RIGHT, bw); }
-            if t0 { ay += s_len(es, x.st, X_TOP, bh); } else if t1 { ay -= s_len(es, x.st, X_BOTTOM, bh); }
-        }
-        else if pos == W_STICKY && x.parent >= 0 {
-            es.saw_sticky = true;
-            if es.unstuck == 0 {
-                es.boxes[b].ax = ax;
-                es.boxes[b].ay = ay;
-                es.boxes[b].sdx = 0.0;
-                es.boxes[b].sdy = 0.0;
-                let dx = sticky_shift(es, b, false);
-                let dy = sticky_shift(es, b, true);
-                ax += dx;
-                ay += dy;
-                es.boxes[b].sdx = dx;
-                es.boxes[b].sdy = dy;
+            else if pos == W_STICKY && parent >= 0 {
+                es.saw_sticky = true;
+                if es.unstuck == 0 {
+                    es.boxes[b].ax = ax;
+                    es.boxes[b].ay = ay;
+                    es.boxes[b].sdx = 0.0;
+                    es.boxes[b].sdy = 0.0;
+                    let dx = sticky_shift(es, b, false);
+                    let dy = sticky_shift(es, b, true);
+                    ax += dx;
+                    ay += dy;
+                    es.boxes[b].sdx = dx;
+                    es.boxes[b].sdy = dy;
+                }
             }
         }
-        if transformed(es, b) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
-        al = alpha * s_num(es, x.st, X_OPACITY, 1.0);
+        if kind != BX_INLINE && (es.styles[st].parts || (fl & SF_XFORM) != 0) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
     es.boxes[b].ax = ax;
     es.boxes[b].ay = ay;
@@ -636,31 +677,33 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     es.boxes[b].alpha = al;
     es.boxes[b].tf = es.cur_tf;
     if es.boxes[b].m3 >= 0 { settle_form(es, b); }
-    if es.cur_tf == es.ext_tf && x.w > 0.0 && x.h > 0.0 { es.ext_l = min(es.ext_l, ax); es.ext_t = min(es.ext_t, ay); }
-    if x.kind == BX_TEXT || x.kind == BX_BR { return ax, ay; }
-    if x.kind == BX_REPL { let rc = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb); es.boxes[b].iclip = rc; return ax + x.w, ay + x.h; }
+    let bw_ = es.boxes[b].w;
+    let bh_ = es.boxes[b].h;
+    if es.cur_tf == es.ext_tf && bw_ > 0.0 && bh_ > 0.0 { es.ext_l = min(es.ext_l, ax); es.ext_t = min(es.ext_t, ay); }
+    if kind == BX_TEXT || kind == BX_BR { return ax, ay; }
+    if kind == BX_REPL { let rc = clip_with(es, clip, ax + es.boxes[b].bl, ay + es.boxes[b].bt, ax + bw_ - es.boxes[b].br, ay + bh_ - es.boxes[b].bb); es.boxes[b].iclip = rc; return ax + bw_, ay + bh_; }
     var kcb = cb;
     var kac = aclip;
-    if own && positioned(es, b) { kcb = b; kac = clip; }
+    if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
     var kclip = clip;
     let clips = clips_content(es, b);
     if clips {
-        kclip = clip_with(es, clip, ax + x.bl, ay + x.bt, ax + x.w - x.br, ay + x.h - x.bb);
-        if rounded(es, x.st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
+        kclip = clip_with(es, clip, ax + es.boxes[b].bl, ay + es.boxes[b].bt, ax + bw_ - es.boxes[b].br, ay + bh_ - es.boxes[b].bb);
+        if rounded(es, st) { es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip; }
         es.boxes[b].iclip = kclip;
         if kcb == b { kac = kclip; }
-        if x.kind != BX_INLINE {
-            if scroll_axis(es, x.st, X_OVERFLOW_X) { es.stx = b; }
-            if scroll_axis(es, x.st, X_OVERFLOW_Y) { es.sty = b; }
+        if kind != BX_INLINE {
+            if scroll_axis(es, st, X_OVERFLOW_X) { es.stx = b; }
+            if scroll_axis(es, st, X_OVERFLOW_Y) { es.sty = b; }
         }
     }
-    if own && holds_fixed(es, b) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
+    if own && (if kind == BX_INLINE { (fl & SF_FILTER) != 0 } else { es.styles[st].parts || (fl & (SF_XFORM | SF_FILTER | SF_FIX_BLK)) != 0 }) { kcb = b; kac = kclip; es.fcb = b; es.fclip = kclip; }
     es.boxes[b].stx = es.stx;
     es.boxes[b].sty = es.sty;
-    if x.kind == BX_INLINE {
+    if kind == BX_INLINE {
         var mr = ax;
         var mb = ay;
-        var c = x.first;
+        var c = es.boxes[b].first;
         while c >= 0 {
             if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, clip, al); mr = max(mr, r); mb = max(mb, d); }
             else { let r, d = place(es, c, ax, ay, kclip, kac, kcb, al); mr = max(mr, r); mb = max(mb, d); }
@@ -674,31 +717,43 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     }
     var sx = 0.0;
     var sy = 0.0;
-    let scroll_x = clips && scroll_axis(es, x.st, X_OVERFLOW_X);
-    let scroll_y = clips && scroll_axis(es, x.st, X_OVERFLOW_Y);
-    if x.node >= 0 && !x.anon {
-        if scroll_x { sx = es.nodes[x.node].sx; } else { es.nodes[x.node].sx = 0.0; }
-        if scroll_y { sy = es.nodes[x.node].sy; } else { es.nodes[x.node].sy = 0.0; }
+    let scroll_x = clips && scroll_axis(es, st, X_OVERFLOW_X);
+    let scroll_y = clips && scroll_axis(es, st, X_OVERFLOW_Y);
+    let node = es.boxes[b].node;
+    if node >= 0 && !anon {
+        if scroll_x { sx = es.nodes[node].sx; } else { es.nodes[node].sx = 0.0; }
+        if scroll_y { sy = es.nodes[node].sy; } else { es.nodes[node].sy = 0.0; }
     }
-    var mr = ax + x.w;
-    var mb = ay + x.h;
+    var mr = ax + bw_;
+    var mb = ay + bh_;
     let saw = es.saw_sticky;
     let ext_l = es.ext_l; let ext_t = es.ext_t; let ext_tf = es.ext_tf;
-    let back = if clips || x.vertical_stack { scrolls_back(es, b) } else { 0 };
+    let back = if clips || es.boxes[b].vertical_stack { scrolls_back(es, b) } else { 0 };
     es.boxes[b].back = back;
     if clips { es.ext_tf = es.cur_tf; }
     // what is on the border doesn't scroll
     let legend = if clips { legend_of(es, b) } else { -1 };
+    let bbl = es.boxes[b].bl;
+    let bbt = es.boxes[b].bt;
+    let bbr = es.boxes[b].br;
+    let bbb = es.boxes[b].bb;
+    let bpl = es.boxes[b].pl;
+    let bpr = es.boxes[b].pr;
+    let bpt = es.boxes[b].pt;
+    let bpb = es.boxes[b].pb;
+    let bcdy = es.boxes[b].cdy;
+    let bf0 = es.boxes[b].f0;
+    let bfn = es.boxes[b].fn_;
     for round in 3 {
         if clips { es.ext_l = 1.0e9; es.ext_t = 1.0e9; }
         // first without anything stuck, for the extent of the contents
         if clips && round == 0 { es.unstuck += 1; es.saw_sticky = false; }
         let bx = ax - sx;
-        let by = ay - sy + x.cdy;
-        mr = ax - sx + x.bl;
-        mb = ay - sy + x.bt;
-        if !clips { mr = ax + x.w; mb = ay + x.h; }
-        var c = x.first;
+        let by = ay - sy + bcdy;
+        mr = ax - sx + bbl;
+        mb = ay - sy + bbt;
+        if !clips { mr = ax + bw_; mb = ay + bh_; }
+        var c = es.boxes[b].first;
         while c >= 0 {
             var r = 0.0;
             var d = 0.0;
@@ -709,47 +764,49 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 r = r1;
                 d = d1;
                 // a scroller also reaches its children's margins and padding
-                let k = es.boxes[c];
-                if clips && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
-                    let under = if x.pb == 0.0 && x.bb == 0.0 && !is_bfc(es, b) { 0.0 } else { k.mb };
-                    d = max(d, by + k.y + k.h + under + x.pb);
-                    r = max(r, bx + k.x + k.w + k.mr + x.pr);
-                    es.ext_l = min(es.ext_l, bx + k.x - k.ml - x.pl);
-                    es.ext_t = min(es.ext_t, by + k.y - max(0.0, k.mt) - x.pt);
+                if clips {
+                    let ck = es.boxes[c].kind;
+                    if ck != BX_TEXT && ck != BX_INLINE && ck != BX_BR {
+                        let under = if bpb == 0.0 && bbb == 0.0 && !is_bfc(es, b) { 0.0 } else { es.boxes[c].mb };
+                        d = max(d, by + es.boxes[c].y + es.boxes[c].h + under + bpb);
+                        r = max(r, bx + es.boxes[c].x + es.boxes[c].w + es.boxes[c].mr + bpr);
+                        es.ext_l = min(es.ext_l, bx + es.boxes[c].x - es.boxes[c].ml - bpl);
+                        es.ext_t = min(es.ext_t, by + es.boxes[c].y - max(0.0, es.boxes[c].mt) - bpt);
+                    }
                 }
             }
             mr = max(mr, r);
             mb = max(mb, d);
             c = es.boxes[c].next;
         }
-        for i in x.f0..x.f0 + x.fn_ {
+        for i in bf0..bf0 + bfn {
             let f = es.frags[i];
             mr = max(mr, bx + f.x + f.w);
-            if clips { es.ext_l = min(es.ext_l, bx + f.x - x.pl); }
+            if clips { es.ext_l = min(es.ext_l, bx + f.x - bpl); }
             if f.k == 1 { mb = max(mb, by + f.y + f.h); }
         }
         if !clips { break; }
-        let cwid = x.w - x.bl - x.br;
-        let chei = x.h - x.bt - x.bb;
-        let sw = max(cwid, if (back & 1) != 0 { bx + x.bl + cwid - es.ext_l } else { mr - bx - x.bl });
-        let sh = max(chei, if (back & 2) != 0 { ay - sy + x.bt + chei - es.ext_t } else { mb - (ay - sy) - x.bt });
+        let cwid = bw_ - bbl - bbr;
+        let chei = bh_ - bbt - bbb;
+        let sw = max(cwid, if (back & 1) != 0 { bx + bbl + cwid - es.ext_l } else { mr - bx - bbl });
+        let sh = max(chei, if (back & 2) != 0 { ay - sy + bbt + chei - es.ext_t } else { mb - (ay - sy) - bbt });
         if round == 0 { es.boxes[b].sw = sw; es.boxes[b].sh = sh; }
         let again = round == 0 && es.unstuck == 1 && es.saw_sticky;
         if round == 0 { es.unstuck -= 1; es.saw_sticky = es.saw_sticky || saw; }
         let x0, x1 = scroll_span(if scroll_x { sw - cwid } else { 0.0 }, (back & 1) != 0);
         let y0, y1 = scroll_span(if scroll_y { sh - chei } else { 0.0 }, (back & 2) != 0);
-        if x.node < 0 || (!again && sx >= x0 - 0.01 && sx <= x1 + 0.01 && sy >= y0 - 0.01 && sy <= y1 + 0.01) { break; }
+        if node < 0 || (!again && sx >= x0 - 0.01 && sx <= x1 + 0.01 && sy >= y0 - 0.01 && sy <= y1 + 0.01) { break; }
         sx = max(x0, min(sx, x1));
         sy = max(y0, min(sy, y1));
-        es.nodes[x.node].sx = sx;
-        es.nodes[x.node].sy = sy;
+        es.nodes[node].sx = sx;
+        es.nodes[node].sy = sy;
     }
     es.stx = stx;
     es.sty = sty;
     es.fcb = fcb;
     es.fclip = fclip;
     if clips { es.ext_tf = ext_tf; es.ext_l = min(ext_l, ax); es.ext_t = min(ext_t, ay); }
-    if clips { return ax + x.w, ay + x.h; }
+    if clips { return ax + bw_, ay + bh_; }
     return mr, mb;
 }
 // Lay out and place the absolutely positioned box c; (ox, oy) is its parent's
@@ -1002,25 +1059,39 @@ fn inline_bounds(es: Es&, b: i64) -> Rect {
 // 3 a transformed box, 4 a box with effects, whose items follow up to f.
 // Must a box be painted as a whole before it goes onto the page?
 fn has_effects(es: const Es&, st: i64) -> bool {
-    return s_num(es, st, X_OPACITY, 1.0) < 1.0 || other_effects(es, st);
+    return (style_flags(es, st) & SF_EFFECTS) != 0;
 }
 fn other_effects(es: const Es&, st: i64) -> bool {
     if s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
     return s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE;
 }
 fn is_layered(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || x.kind == BX_TEXT || x.kind == BX_BR { return false; }
-    if x.top > 0 { return true; }
-    if positioned(es, b) || holds_fixed(es, b) || has_effects(es, x.st) || x.m3 >= 0 { return true; }
-    if x.parent >= 0 && (es.boxes[x.parent].kind == BX_FLEX || es.boxes[x.parent].kind == BX_GRID) { return sv(es, x.st, X_Z_INDEX).k == CV_NUM; }
+    let k = es.boxes[b].kind;
+    if es.boxes[b].anon || k == BX_TEXT || k == BX_BR { return false; }
+    if es.boxes[b].top > 0 || es.boxes[b].m3 >= 0 { return true; }
+    let st = es.boxes[b].st;
+    let fl = style_flags(es, st);
+    if k == BX_INLINE {
+        if (fl & (SF_POS | SF_FILTER | SF_EFFECTS)) != 0 { return true; }
+    } else {
+        if es.styles[st].parts || (fl & (SF_POS | SF_XFORM | SF_FILTER | SF_FIX_BLK | SF_EFFECTS)) != 0 { return true; }
+    }
+    if (fl & SF_ZINDEX) != 0 {
+        let p = es.boxes[b].parent;
+        if p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { return true; }
+    }
     return false;
 }
 fn is_context(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.top > 0 || sv(es, x.st, X_Z_INDEX).k == CV_NUM { return true; }
-    let p = s_kw(es, x.st, X_POSITION);
-    return p == W_FIXED || p == W_STICKY || holds_fixed(es, b) || has_effects(es, x.st) || x.m3 >= 0;
+    if es.boxes[b].top > 0 || es.boxes[b].m3 >= 0 { return true; }
+    let st = es.boxes[b].st;
+    let fl = style_flags(es, st);
+    if (fl & (SF_ZINDEX | SF_EFFECTS)) != 0 { return true; }
+    if (fl & SF_POS) != 0 {
+        let p = s_kw(es, st, X_POSITION);
+        if p == W_FIXED || p == W_STICKY { return true; }
+    }
+    return holds_fixed(es, b);
 }
 recursive fn layer_collect(es: Es&, b: i64) {
     var c = es.boxes[b].first;
@@ -1104,7 +1175,7 @@ recursive fn paint_scene(es: Es&, b: i64, context: bool) {
 }
 recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     let mark = es.zl.len;
-    if context {
+    if context && dl_has_layer {
         layer_collect(es, b);
         var i = mark + 1;
         while i < es.zl.len {
@@ -1125,10 +1196,10 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT && (has_effects(es, es.boxes[b].st) || (es.any_blend && context && is_context(es, b))) { whole = es.dl.len; es.dl.push(DItem { k: 4, box: b }); }
     if es.boxes[b].kind != BX_INLINE { es.dl.push(DItem { k: 1, box: b }); }
     for i in mark..end { let z = es.zl[i]; if z.z < 0.0 { paint_context(es, z.box, z.sc); } }
-    if es.boxes[b].kind == BX_INLINE { paint_floats(es, b); paint_inline_box(es, b); }
+    if es.boxes[b].kind == BX_INLINE { if dl_has_float { paint_floats(es, b); } paint_inline_box(es, b); }
     else {
         paint_blocks(es, b);
-        paint_floats(es, b);
+        if dl_has_float { paint_floats(es, b); }
         paint_inline(es, b);
     }
     for i in mark..end { let z = es.zl[i]; if z.z >= 0.0 { paint_context(es, z.box, z.sc); } }
@@ -1142,12 +1213,13 @@ recursive fn paint_blocks(es: Es&, b: i64) {
     if paints_items(es, b) { return; }
     var c = es.boxes[b].first;
     while c >= 0 {
-        let x = es.boxes[c];
-        if x.out == 0 && !x.inl && x.kind != BX_TEXT && !is_layered(es, c) {
+        let kind = es.boxes[c].kind;
+        let nx = es.boxes[c].next;
+        if es.boxes[c].out == 0 && !es.boxes[c].inl && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
             es.dl.push(DItem { k: 1, box: c });
-            if x.kind != BX_REPL { paint_blocks(es, c); }
+            if kind != BX_REPL { paint_blocks(es, c); }
         }
-        c = x.next;
+        c = nx;
     }
     if es.boxes[b].kind == BX_TABLE && es.boxes[b].bare { es.dl.push(DItem { k: 5, box: b }); }
 }
@@ -1155,14 +1227,17 @@ recursive fn paint_floats(es: Es&, b: i64) {
     if paints_items(es, b) { return; }
     var c = es.boxes[b].first;
     while c >= 0 {
-        let x = es.boxes[c];
-        if x.out == 1 || x.out == 2 { if !is_layered(es, c) { paint_context(es, c, false); } }
-        else if x.out == 0 && x.kind != BX_TEXT && x.kind != BX_REPL && !is_layered(es, c) && (!x.inl || x.kind == BX_INLINE) { paint_floats(es, c); }
-        c = x.next;
+        let out_ = es.boxes[c].out;
+        let kind = es.boxes[c].kind;
+        let nx = es.boxes[c].next;
+        if out_ == 1 || out_ == 2 { if !dl_has_layer || !is_layered(es, c) { paint_context(es, c, false); } }
+        else if out_ == 0 && kind != BX_TEXT && kind != BX_REPL && (!dl_has_layer || !is_layered(es, c)) && (!es.boxes[c].inl || kind == BX_INLINE) { paint_floats(es, c); }
+        c = nx;
     }
 }
 // Is box i inside an inline box that paints in its own layer (below root)?
 fn in_layer(es: const Es&, i: i64, root: i64) -> i64 {
+    if !dl_has_layer { return -1; }
     var p = i;
     while p >= 0 && p != root {
         if es.boxes[p].kind == BX_INLINE && is_layered(es, p) { return p; }
@@ -1171,41 +1246,54 @@ fn in_layer(es: const Es&, i: i64, root: i64) -> i64 {
     return -1;
 }
 recursive fn paint_inline(es: Es&, b: i64) {
-    let x = es.boxes[b];
-    if x.ifc {
-        var i = x.f0 + x.fn_ - 1;
-        while i >= x.f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, b) < 0 { es.dl.push(DItem { k: 2, box: b, f: i }); } i -= 1; }
-        for j in x.f0..x.f0 + x.fn_ { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, b) < 0 { es.dl.push(DItem { k: 2, box: b, f: j }); } }
+    if es.boxes[b].ifc {
+        let f0 = es.boxes[b].f0;
+        let f1 = f0 + es.boxes[b].fn_;
+        if !dl_has_layer {
+            var i = f1 - 1;
+            while i >= f0 { if es.frags[i].k == 2 { es.dl.push(DItem { k: 2, box: b, f: i }); } i -= 1; }
+            for j in f0..f1 { if es.frags[j].k == 1 { es.dl.push(DItem { k: 2, box: b, f: j }); } }
+        } else {
+            var i = f1 - 1;
+            while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, b) < 0 { es.dl.push(DItem { k: 2, box: b, f: i }); } i -= 1; }
+            for j in f0..f1 { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, b) < 0 { es.dl.push(DItem { k: 2, box: b, f: j }); } }
+        }
         paint_atoms(es, b);
         return;
     }
-    var c = x.first;
+    let items = paints_items(es, b);
+    var c = es.boxes[b].first;
     while c >= 0 {
-        let y = es.boxes[c];
-        if paints_items(es, b) { if y.out == 0 && y.kind != BX_TEXT && !is_layered(es, c) { paint_context(es, c, false); } }
-        else if y.out == 0 && y.kind != BX_REPL && y.kind != BX_TEXT && !is_layered(es, c) { paint_inline(es, c); }
-        c = y.next;
+        let kind = es.boxes[c].kind;
+        let nx = es.boxes[c].next;
+        if es.boxes[c].out == 0 && kind != BX_TEXT && (!dl_has_layer || !is_layered(es, c)) {
+            if items { paint_context(es, c, false); }
+            else if kind != BX_REPL { paint_inline(es, c); }
+        }
+        c = nx;
     }
 }
 recursive fn paint_atoms(es: Es&, b: i64) {
     var c = es.boxes[b].first;
     while c >= 0 {
-        let x = es.boxes[c];
-        if x.out == 0 && !x.cut && !is_layered(es, c) {
-            if x.kind == BX_INLINE { paint_atoms(es, c); }
-            else if x.kind != BX_TEXT && x.kind != BX_BR { paint_context(es, c, false); }
+        let kind = es.boxes[c].kind;
+        let nx = es.boxes[c].next;
+        if es.boxes[c].out == 0 && !es.boxes[c].cut && (!dl_has_layer || !is_layered(es, c)) {
+            if kind == BX_INLINE { paint_atoms(es, c); }
+            else if kind != BX_TEXT && kind != BX_BR { paint_context(es, c, false); }
         }
-        c = x.next;
+        c = nx;
     }
 }
 // A positioned inline box: its own fragments and those inside it.
 recursive fn paint_inline_box(es: Es&, b: i64) {
     let root = ifc_root(es, b);
     if root < 0 { return; }
-    let x = es.boxes[root];
-    var i = x.f0 + x.fn_ - 1;
-    while i >= x.f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, root) == b { es.dl.push(DItem { k: 2, box: root, f: i }); } i -= 1; }
-    for j in x.f0..x.f0 + x.fn_ { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, root) == b { es.dl.push(DItem { k: 2, box: root, f: j }); } }
+    let f0 = es.boxes[root].f0;
+    let f1 = f0 + es.boxes[root].fn_;
+    var i = f1 - 1;
+    while i >= f0 { if es.frags[i].k == 2 && in_layer(es, es.frags[i].box, root) == b { es.dl.push(DItem { k: 2, box: root, f: i }); } i -= 1; }
+    for j in f0..f1 { if es.frags[j].k == 1 && in_layer(es, es.frags[j].box, root) == b { es.dl.push(DItem { k: 2, box: root, f: j }); } }
     paint_atoms(es, b);
 }
 fn display_list(es: Es&) {
@@ -1215,8 +1303,20 @@ fn display_list(es: Es&) {
     es.dl.clear();
     es.zl.clear();
     es.any_blend = false;
-    for i in es.boxes.len { let st = es.boxes[i].st; if st >= 0 && s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { es.any_blend = true; } }
+    var any_layer = false;
+    var any_float = false;
+    for i in es.boxes.len {
+        let st = es.boxes[i].st;
+        if st >= 0 && (style_flags(es, st) & SF_BLEND) != 0 { es.any_blend = true; }
+        if !any_layer && is_layered(es, i) { any_layer = true; }
+        let o = es.boxes[i].out;
+        if o == 1 || o == 2 { any_float = true; }
+    }
+    dl_has_layer = any_layer;
+    dl_has_float = any_float;
     if es.root_box >= 0 { paint_context(es, es.root_box, true); }
+    dl_has_layer = true;
+    dl_has_float = true;
 }
 // Is box b of something inert, or outside of the dialog that is modal?
 fn inert_at(es: Es&, b: i64) -> bool {
@@ -2265,12 +2365,14 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1453 {
         layout_ensure(es, a1.k == VK_BOOL);
+        var z = 1.0;
+        if a2.k == VK_BOOL && truthy(es, a2) && n >= 0 && es.nodes[n].style >= 0 { z = es.styles[es.nodes[n].style].zoom; }
         if es.placement_pending {
             let b = es.nodes[n].box;
             if b >= 0 && es.boxes[b].kind == BX_BLOCK && es.boxes[b].sl_n == 0 {
                 let size = if truthy(es, a1) { es.boxes[b].w } else { es.boxes[b].h };
                 // On the layout grid, snapping both edges cancels the origin.
-                if snap(size) == size { return v_num(size), true; }
+                if snap(size) == size { return v_num(size / z), true; }
             }
             layout_place(es);
         }
@@ -2280,8 +2382,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             es.rect_flat = true;
             let r = node_rect(es, n);
             es.rect_flat = false;
-            if truthy(es, a1) { return v_num(snap(r.x + r.w) - snap(r.x)), true; }
-            return v_num(snap(r.y + r.h) - snap(r.y)), true;
+            if truthy(es, a1) { return v_num((snap(r.x + r.w) - snap(r.x)) / z), true; }
+            return v_num((snap(r.y + r.h) - snap(r.y)) / z), true;
         }
         let o = array_new(es);
         let b = es.nodes[n].box;

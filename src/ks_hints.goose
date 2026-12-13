@@ -4,8 +4,12 @@ import ks_css;
 // Which elements have any, and how they're read.
 const HINT_TAGS = "form:91 textarea:92 img:1 iframe:2 embed:2 object:2 video:2 input:3 table:10 td:11 th:11 tr:12 tbody:13 thead:13 tfoot:13 col:14 colgroup:14 body:20 hr:21 font:22 p:23 div:23 h1:23 h2:23 h3:23 h4:23 h5:23 h6:23 caption:24 br:25 pre:26 legend:23 marquee:27 select:28 frameset:20";
 
+var hint_kind_ready: bool = false;
+var hint_kind_arr: u8[512] = [0; 512];
+
 fn hint_kind(es: Es&, nm: i64) -> i64 {
-    if es.hint_tags.count == 0 {
+    if !hint_kind_ready {
+        hint_kind_ready = true;
         let t = HINT_TAGS;
         var i: i64 = 0;
         while i < t.len {
@@ -16,9 +20,11 @@ fn hint_kind(es: Es&, nm: i64) -> i64 {
             for j in c + 1..e { k = k * 10 + (t[j] as i64) - '0'; }
             let a = atom(es, t[i..c]);
             es.hint_tags.insert(a, k);
+            if a >= 0 && a < 512 { hint_kind_arr[a] = k as! u8; }
             i = e + 1;
         }
     }
+    if nm >= 0 && nm < 512 { return hint_kind_arr[nm] as i64; }
     return dict_or(es.hint_tags, nm, 0);
 }
 fn at(es: Es&, n: i64, name: const u8[:]) -> i64 { return attr_get(es, n, atom(es, name)); }
@@ -130,14 +136,16 @@ fn hint_back(es: Es&, n: i64) {
     say(es, "\");");
 }
 fn hint_text_align(es: Es&, n: i64) {
-    let a = at(es, n, "align");
+    let a = attr_get(es, n, A_ALIGN);
+    if a < 0 { return; }
     if says(es, a, "center") || says(es, a, "middle") { say(es, "text-align:center;"); }
     else if says(es, a, "left") { say(es, "text-align:left;"); }
     else if says(es, a, "right") { say(es, "text-align:right;"); }
     else if says(es, a, "justify") { say(es, "text-align:justify;"); }
 }
 fn hint_valign(es: Es&, n: i64) {
-    let a = at(es, n, "valign");
+    let a = attr_get(es, n, A_VALIGN);
+    if a < 0 { return; }
     if says(es, a, "top") { say(es, "vertical-align:top;"); }
     else if says(es, a, "middle") { say(es, "vertical-align:middle;"); }
     else if says(es, a, "bottom") { say(es, "vertical-align:bottom;"); }
@@ -189,7 +197,14 @@ fn hint_img_border(es: Es&, n: i64) {
 }
 fn hints_of(es: Es&, n: i64) {
     let k = hint_kind(es, es.nodes[n].name);
-    if k == 0 || (es.nodes[n].attr < 0 && !es.doc_quirks && k != 11 && k != 13 && k != 14 && k != 12) { return; }
+    if k == 0 { return; }
+    let a0 = es.nodes[n].attr;
+    var no_hint_attr = a0 < 0;
+    if !no_hint_attr && es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 {
+        let an = es.attrs[a0].name;
+        if an == A_CLASS || an == A_ID || an == A_STYLE { no_hint_attr = true; }
+    }
+    if no_hint_attr && !es.doc_quirks && (k < 11 || k > 14) { return; }
     es.hbuf.clear();
     if k == 1 { hint_replaced(es, n); hint_img_border(es, n); }
     else if k == 2 {

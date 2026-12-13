@@ -22,6 +22,24 @@ var A_HR: i64 = -1; var A_PRE: i64 = -1; var A_MULTIPLE: i64 = -1; var A_SIZE: i
 var A_ROWS: i64 = -1; var A_COLS: i64 = -1; var A_COLSPAN: i64 = -1; var A_ROWSPAN: i64 = -1;
 var A_ALIGN: i64 = -1; var A_VALIGN: i64 = -1; var A_BGCOLOR: i64 = -1; var A_BORDER: i64 = -1;
 var A_START_ATTR: i64 = -1; var A_VALUE_ATTR: i64 = -1; var A_NAME_ATTR: i64 = -1;
+var A_TEXT: i64 = -1; var A_DOC_FRAG: i64 = -1;
+var A_PROGRESS: i64 = -1; var A_METER: i64 = -1; var A_EMBED: i64 = -1;
+var style_row_gen: i64 = 1;
+var font_cache_gen: i64 = 1;
+var style_building: bool = false;
+var cur_style_root: i64 = -1;
+var cls_cache_gen: i64 = 1;
+var proto_cache_gen: i64 = 1;
+
+struct StyleRowCache {
+    sgen: i64 = 0, sflags: i64 = 0,
+    lgen: i64 = 0, lflags: i64 = 0,
+    rfgen: i64 = 0, rface: i64 = -1,
+    mgen: i64 = 0, mface: i64 = 0,
+    fs: f64 = 0.0, lh: f64 = 0.0, asc: f64 = 0.0, desc: f64 = 0.0,
+    xh: f64 = 0.0, sa: f64 = 0.0, sd: f64 = 0.0, sp: f64 = 0.0
+}
+var style_row_cache: StyleRowCache[>..] = [];
 
 fn dom_init(es: Es&) {
     A_HTML = atom(es, "html"); A_HEAD = atom(es, "head"); A_BODY = atom(es, "body"); A_TITLE = atom(es, "title");
@@ -45,6 +63,8 @@ fn dom_init(es: Es&) {
     A_ROWS = atom(es, "rows"); A_COLS = atom(es, "cols"); A_COLSPAN = atom(es, "colspan"); A_ROWSPAN = atom(es, "rowspan");
     A_ALIGN = atom(es, "align"); A_VALIGN = atom(es, "valign"); A_BGCOLOR = atom(es, "bgcolor"); A_BORDER = atom(es, "border");
     A_START_ATTR = atom(es, "start"); A_VALUE_ATTR = atom(es, "value"); A_NAME_ATTR = atom(es, "name");
+    A_TEXT = atom(es, "#text"); A_DOC_FRAG = atom(es, "#document-fragment");
+    A_PROGRESS = atom(es, "progress"); A_METER = atom(es, "meter"); A_EMBED = atom(es, "embed");
     es.doc = node_new(es, NK_DOCUMENT, atom(es, "#document"));
 }
 
@@ -80,7 +100,7 @@ fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
     return id;
 }
 fn text_new(es: Es&, data: i64) -> i64 {
-    let id = node_new(es, NK_TEXT, atom(es, "#text"));
+    let id = node_new(es, NK_TEXT, A_TEXT);
     es.nodes[id].data = data;
     return id;
 }
@@ -88,7 +108,7 @@ fn text_new(es: Es&, data: i64) -> i64 {
 // Children live in a template's content fragment when parsing or cloning.
 fn template_content(es: Es&, n: i64) -> i64 {
     if es.nodes[n].content < 0 {
-        let f = node_new(es, NK_FRAGMENT, atom(es, "#document-fragment"));
+        let f = node_new(es, NK_FRAGMENT, A_DOC_FRAG);
         es.nodes[n].content = f;
     }
     return es.nodes[n].content;
@@ -170,6 +190,12 @@ recursive fn has_sees_under(es: Es&, n: i64) -> bool {
 }
 // An attribute (or state) of element n is changing from was to now (string ids or -1).
 fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
+    // :has() invalidation may read and cache the old class list. Drop
+    // it after invalidation, just before mutating the attribute.
+    mark_attr_change(es, n, name, was, now);
+    if name == A_CLASS { es.nodes[n].csrc = -1; }
+}
+fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if !touch_node(es, n) { return; }
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
@@ -380,11 +406,15 @@ fn attr_has(es: const Es&, n: i64, name: i64) -> bool { return attr_find(es, n, 
 // Does a style attribute say anything about transitions or animations?
 fn says_motion(es: const Es&, val: i64) -> bool {
     let s = es.strs[val];
+    let end = s.start + s.len;
     var i = s.start;
-    while i + 5 < s.start + s.len {
-        let c = es.units[i] as i64;
-        if c == 't' && es.units[i + 1] as i64 == 'r' && es.units[i + 4] as i64 == 's' && es.units[i + 5] as i64 == 'i' { return true; }
-        if c == 'a' && es.units[i + 1] as i64 == 'n' && es.units[i + 2] as i64 == 'i' && es.units[i + 3] as i64 == 'm' { return true; }
+    while i < end {
+        let c = ascii_lower(es.units[i] as i64);
+        if c == '\\' { return true; }
+        if i + 5 < end {
+            if c == 't' && ascii_lower(es.units[i + 1] as i64) == 'r' && ascii_lower(es.units[i + 4] as i64) == 's' && ascii_lower(es.units[i + 5] as i64) == 'i' { return true; }
+            if c == 'a' && ascii_lower(es.units[i + 1] as i64) == 'n' && ascii_lower(es.units[i + 2] as i64) == 'i' && ascii_lower(es.units[i + 3] as i64) == 'm' { return true; }
+        }
         i += 1;
     }
     return false;
@@ -400,12 +430,20 @@ fn attr_new(es: Es&, attr: DAttr) -> i64 {
     return es.attrs.len - 1;
 }
 fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
+    let a0 = es.nodes[n].attr;
+    if a0 < 0 {
+        touch_attr(es, n, name, -1, val);
+        if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
+        if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
+        es.nodes[n].attr = attr_new(es, DAttr { name: name, val: val });
+        return;
+    }
     let was = attr_get(es, n, name);
     touch_attr(es, n, name, was, val);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
     if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
     var last: i64 = -1;
-    var a = es.nodes[n].attr;
+    var a = a0;
     while a >= 0 {
         if es.attrs[a].name == name { es.attrs[a].val = val; es.attrs[a].resolved = -1; return; }
         last = a;

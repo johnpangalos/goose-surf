@@ -4,20 +4,20 @@ import ks_columns;
 // The legend that goes on the border of b, if b is a fieldset with one: the
 // first that is neither afloat nor placed.
 fn legend_of(es: const Es&, b: i64) -> i64 {
-    let x = es.boxes[b];
-    if x.anon || x.node < 0 || !is_el(es, x.node, A_FIELDSET) { return -1; }
-    var c = x.first;
+    let node = es.boxes[b].node;
+    if es.boxes[b].anon || node < 0 || !is_el(es, node, A_FIELDSET) { return -1; }
+    var c = es.boxes[b].first;
     while c >= 0 {
-        let k = es.boxes[c];
-        if !k.anon && k.kind != BX_TEXT && k.out == 0 && is_el(es, k.node, A_LEGEND) { return c; }
-        c = k.next;
+        if !es.boxes[c].anon && es.boxes[c].kind != BX_TEXT && es.boxes[c].out == 0 && is_el(es, es.boxes[c].node, A_LEGEND) { return c; }
+        c = es.boxes[c].next;
     }
     return -1;
 }
 fn is_legend(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || x.node < 0 || x.parent < 0 || !is_el(es, x.node, A_LEGEND) { return false; }
-    return legend_of(es, x.parent) == b;
+    let node = es.boxes[b].node;
+    let parent = es.boxes[b].parent;
+    if es.boxes[b].anon || node < 0 || parent < 0 || !is_el(es, node, A_LEGEND) { return false; }
+    return legend_of(es, parent) == b;
 }
 // Takes child c out of b's list, and tells what came before it.
 fn box_unlink(es: Es&, b: i64, c: i64) -> i64 {

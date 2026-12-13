@@ -124,6 +124,16 @@ fn wide_kind(c: i64) -> i64 {
 }
 // How much nearer, in ems, the second of two characters is drawn.
 fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
+    if a >= 0 && a < 128 && b >= 0 && b < 128 && face >= 0 && face < ascii_faces.len && ascii_faces[face].state == 1 {
+        if es.faces[face].nokern { return 0.0; }
+        let has_l = if a < 64 { (ascii_faces[face].lk0 & (1 << a)) != 0 } else { (ascii_faces[face].lk1 & (1 << (a - 64))) != 0 };
+        if !has_l { return 0.0; }
+        let base = face * 128;
+        let l = ascii_chars[base + a].gid;
+        if l <= 0 { return 0.0; }
+        let kface = if es.faces[face].base >= 0 { es.faces[face].base } else { face };
+        return (kern_of(es, kface, l, ascii_chars[base + b].gid) as f64) / es.faces[face].upem;
+    }
     let s = face_for(es, face, a);
     if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) { return -0.5; }
     if face_for(es, face, b) != s { return 0.0; }
