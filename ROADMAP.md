@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 195 have handlers and 2 are acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,116 of 12,862 files passed, including 9,629 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,148 of 12,862 files passed, including 9,634 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -79,10 +79,10 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `3b1a7db`, Goose passed 86.4% of Kitesurf’s 12,862 selected files
-on the first attempt, including 99.3% of the expected passes. The
-[run record](docs/wpt-png4.json) includes the revisions, the
-seven files rerun and 60 remaining misses among Kitesurf’s expected
+At `c98db18`, Goose passed 86.7% of Kitesurf’s 12,862 selected files
+on the first attempt, including 99.4% of the expected passes. The
+[run record](docs/wpt-snapshot.json) includes the revisions, the
+two files rerun and 59 remaining misses among Kitesurf’s expected
 passes after that rerun. Each file counts once regardless of how many
 assertions it contains.
 
@@ -95,16 +95,17 @@ assertions it contains.
 | [First attempt](docs/wpt-frames.json) at `37da821` | 11,088 | 1,609 | 125 | 39 | 1 | 9,629 |
 | [First attempt](docs/wpt-script-loops.json) at `510b37a` | 11,100 | 1,605 | 118 | 38 | 1 | 9,625 |
 | With seven results replaced by their rerun | 11,106 | 1,602 | 115 | 38 | 1 | 9,629 |
-| First attempt at `3b1a7db` | 11,116 | 1,582 | 124 | 39 | 1 | 9,629 |
+| [First attempt](docs/wpt-png4.json) at `3b1a7db` | 11,116 | 1,582 | 124 | 39 | 1 | 9,629 |
 | With seven results replaced by their rerun | 11,122 | 1,582 | 118 | 39 | 1 | 9,635 |
+| First attempt at `c98db18` | 11,148 | 1,563 | 111 | 39 | 1 | 9,634 |
+| With two results replaced by their rerun | 11,150 | 1,562 | 110 | 39 | 1 | 9,636 |
 
-The latest run included 1,487 passes on files marked fail, timeout, error
-or skip by Kitesurf. Six timeout cases passed with two workers and a
-68-second limit. A timer scheduled from a microtask took 4.9 ms and 4.2 ms
-on the two attempts, above the test's 4 ms threshold. The earlier run at
-`510b37a` used 25 seconds per file on the first attempt and 45 on retry.
-The latest run used 34 and 68 seconds, so the counts reflect both engine
-changes and different conditions. The runner reports a crash for a
+The latest run passed 1,514 files marked fail, timeout, error or skip
+by Kitesurf. Two focus tests that had passed in earlier runs missed
+on the first attempt. Both passed on retry. The earlier run at
+`3b1a7db` used 34 seconds per file on the first attempt and 68 on retry.
+The latest used 55 and 87 seconds, so the counts reflect engine changes
+and different test conditions. The runner reports a crash for a
 link error handler that navigates to `about:blank` because its evaluation
 context disappears. All runs used the Node adapter and native page engine.
 
@@ -120,11 +121,11 @@ and build the browser. The runner reports a nonzero exit when expected
 passes are missing. Check the count in each output before comparing.
 
 ```sh
-export ONCE=1 WORKERS=6 TIMEOUT=34000
+export ONCE=1 WORKERS=5 TIMEOUT=55000
 RESULTS=out/first.json node test/wpt-suite.mjs --groups
-# Optional repeat of the seven files retried at 3b1a7db
-node -p "JSON.stringify(require('./docs/wpt-png4.json').rerunTests)" >out/retry-list.json
-WORKERS=2 TIMEOUT=68000 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
+# Optional repeat of the two files retried at c98db18
+node -p "JSON.stringify(require('./docs/wpt-snapshot.json').rerunTests)" >out/retry-list.json
+WORKERS=2 TIMEOUT=87000 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
 ```
 
 ## Animation checks
