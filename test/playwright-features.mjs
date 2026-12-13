@@ -1362,6 +1362,27 @@ T.decoderLifetime = async ({page}) => {
     ['windows-1252','€£é'], ['utf-16le','🪿'],
   ], 'TypeError', 'A']);
 };
+T.arrayResults = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const handlers = Array.prototype.concat(null, 'ready').filter(Boolean);
+    const a = new Uint8Array([5]);
+    const other = new Uint8Array(4);
+    const inherited = Reflect.get(a, 'length', other);
+    const original = a.length;
+    Object.defineProperty(a, 'length', {value: 3, configurable: true});
+    a[Symbol.isConcatSpreadable] = true;
+    const result = [].concat(a);
+    const own = a.length;
+    delete a.length;
+    const replacement = Object.create(Object.getPrototypeOf(a), {length: {get: () => 6}});
+    Object.setPrototypeOf(a, replacement);
+    const custom = a.length;
+    delete a[Symbol.isConcatSpreadable];
+    Object.setPrototypeOf(a, Uint8Array.prototype);
+    return [handlers, original, inherited, own, result.length, Object.keys(result), result[0], custom, a.length];
+  });
+  assert.deepEqual(values, [['ready'], 1, 4, 3, 3, ['0'], 5, 6, 1]);
+};
 T.textBuffers = async ({page}) => {
   const values = await page.evaluate(() => {
     const e = new TextEncoder(), d = new TextDecoder();

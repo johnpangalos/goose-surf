@@ -240,7 +240,20 @@ recursive fn node_names(es: Es&, o: i64, enum_only: bool) {
 // Property hooks of views: value, handled?, no exception?
 fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key_is_sym(key) { return v_undef(), false, true; }
-    if key == A_LENGTH { return v_int(typed_len(es, o)), true, true; }
+    if key == A_LENGTH {
+        // Unlike an Array, a view inherits length. Only the original
+        // getter applied to the view itself can read its size directly.
+        if receiver.k == VK_OBJ && receiver.r == o && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
+            let p = cached_proto_prop(es, o, es.objs[o].proto, key);
+            if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
+                let g = es.accessors[prop_access(es.props[p])].getter;
+                if g >= 0 && es.objs[g].cls == OC_FUNC && es.tmpl_tier[es.objs[g].a] == -11 {
+                    return v_int(typed_len(es, o)), true, true;
+                }
+            }
+        }
+        return v_undef(), false, true;
+    }
     let i = view_index(es, key);
     if i < 0 { return v_undef(), false, true; }
     return typed_get(es, o, i), true, true;

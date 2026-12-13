@@ -669,6 +669,8 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             var ntv = a0;
             if argc > 2 { ntv = a2; }
             if !is_ctor(es, a0) { throw_type(es, "Reflect.construct target is not a constructor"); return v_undef(), false; }
+            if !is_ctor(es, ntv) { return v_undef(), throw_type(es, "Reflect.construct newTarget is not a constructor"); }
+            if a1.k != VK_OBJ { return v_undef(), throw_type(es, "Reflect.construct requires an object argument list"); }
             let len, ok = len_of(es, a1);
             if !ok { return v_undef(), false; }
             let base = es.sp;

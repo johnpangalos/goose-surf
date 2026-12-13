@@ -24,7 +24,8 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get,
   Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length').get,
   Element.prototype.setAttribute, Object.getOwnPropertyDescriptor(Element.prototype, 'className').set,
-  Object.getOwnPropertyDescriptor(Element.prototype, 'id').set);
+  Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get);
 let document = $.document();
 expose('document', K.document = document);
 for (const n of ['window', 'self', 'frames', 'parent', 'top']) expose(n, G);

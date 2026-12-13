@@ -756,14 +756,9 @@ recursive fn set_length(es: Es&, o: i64, v: Val) -> bool {
 
 // What is set through a proxy becomes a property of what it stands for, by way
 // of the traps for properties.
-recursive fn proxy_receive(es: Es&, p: i64, obj: i64, key: i64, v: Val) -> bool {
-    if es.objs[p].a == obj && es.objs[p].b >= 0 {
-        let t, ok = proxy_trap(es, p, atom(es, "defineProperty"));
-        if !ok { return false; }
-        let u, ok2 = proxy_trap(es, p, atom(es, "getOwnPropertyDescriptor"));
-        if !ok2 { return false; }
-        if t.k == VK_UNDEF && u.k == VK_UNDEF { return set_on(es, obj, key, v, v_obj(obj)); }
-    }
+recursive fn proxy_receive(es: Es&, p: i64, key: i64, v: Val) -> bool {
+    // Looking ahead for missing traps is itself observable when the
+    // handler is a proxy or defines accessors. Use the specified order.
     let was, ok3 = proxy_get_own_descriptor(es, p, key);
     if !ok3 { return false; }
     var d: Val[6] = [v_hole(); 6];
@@ -843,7 +838,7 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
     }
     if receiver.k != VK_OBJ { es.set_failed = true; return true; }
     let r = receiver.r;
-    if es.objs[r].cls == OC_PROXY { return proxy_receive(es, r, obj, key, v); }
+    if es.objs[r].cls == OC_PROXY { return proxy_receive(es, r, key, v); }
     let p = own(es, r, key);
     if p >= 0 {
         if (es.props[p].flags & (PF_ACCESSOR | PF_WRITE)) == PF_WRITE { es.props[p].v = val_pack(v); }

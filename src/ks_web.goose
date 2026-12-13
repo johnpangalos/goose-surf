@@ -986,7 +986,7 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
         es.sp = base - 1;
         return true;
     }
-    if op == 5 { return false; } // the HTMLCollection getter is guarded by scan_items
+    if op == 5 || op == 9 { return false; } // guarded in scan_items and host_get
     let w = es.dom_watch;
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || es.objs[w].el_cap < 5 { return false; }
     let ws: i64 = es.objs[w].el_start;
@@ -1153,10 +1153,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Called directly from a prelude method. The method frame already
     // knows its actual arity, without allocating an arguments object.
     if id == 1587 {
-        if !es.hosted && es.dom_watch < 0 && argc == 10 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
+        if !es.hosted && es.dom_watch < 0 && argc == 11 && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_ARRAY {
             es.dom_watch = a0.r;
             es.dom_document = atom(es, "document");
-            for i in 9 {
+            for i in 10 {
                 let v = es.stack[ab + 1 + i];
                 if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpl_tier[es.objs[v.r].a] = (-2 - i) as i16; }
             }
