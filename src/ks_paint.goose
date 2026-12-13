@@ -2624,22 +2624,58 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
 fn span_add(es: Es&, ink: InkRect, color: i64, mask: i64, step: i64) {
     span_record(es, PaintSpan { ink: ink, color: color, mask: mask, step: step }, false);
 }
+fn same_span(a: PaintSpan, b: PaintSpan) -> bool {
+    return a.image == b.image && a.color == b.color && a.mask == b.mask && a.step == b.step &&
+        a.ink.x == b.ink.x && a.ink.y == b.ink.y && a.ink.end == b.ink.end && a.ink.bottom == b.ink.bottom;
+}
+// A span repaint always encodes entire rows. Glyphs with disjoint ink on
+// the same text line therefore only need one vertical damage interval.
+fn span_dirty(es: Es&, ink: InkRect) {
+    if ink.y >= ink.bottom { return; }
+    frame_invalidate(es, InkRect { x: 0, end: es.pw, y: ink.y, bottom: ink.bottom });
+}
 fn span_record(es: Es&, op: PaintSpan, changed: bool) {
     let ink = op.ink;
     if ink.x >= ink.end || ink.y >= ink.bottom { return; }
     let i = es.span_count;
     if i >= 8192 { es.span_failed = true; return; }
     es.span_count += 1;
-    if i == es.spans.len {
-        es.spans.push(op);
-    } else {
-        let was = es.spans[i];
-        if !changed && was.image == op.image && was.color == op.color && was.mask == op.mask && was.step == op.step &&
-            was.ink.x == ink.x && was.ink.y == ink.y && was.ink.end == ink.end && was.ink.bottom == ink.bottom { return; }
-        if es.frame_partial { frame_invalidate(es, was.ink); }
-        es.spans[i] = op;
+    if !es.frame_partial {
+        if i == es.spans.len { es.spans.push(op); }
+        else { es.spans[i] = op; }
+        return;
     }
-    if es.frame_partial { frame_invalidate(es, ink); }
+    // A replaced image may use the same slot and rectangle.
+    if changed { span_dirty(es, ink); }
+    if es.span_change < 0 {
+        if i < es.spans.len && same_span(es.spans[i], op) { return; }
+        es.span_change = i;
+    }
+    es.spans.push(op);
+}
+// From the first change onward, the new paint operations follow the old
+// ones in the same buffer. Compare from the end too, so adding a letter
+// cannot invalidate every line that follows it.
+fn span_finish(es: Es&) {
+    let n = es.span_count;
+    let first = es.span_change;
+    if first < 0 {
+        for i in n..es.spans.len { span_dirty(es, es.spans[i].ink); }
+        return;
+    }
+    let at = es.spans.len - (n - first);
+    var old = at - first;
+    var now = n - first;
+    while old > 0 && now > 0 && same_span(es.spans[first + old - 1], es.spans[at + now - 1]) {
+        old -= 1;
+        now -= 1;
+    }
+    for i in max(old, now) {
+        if i < old && i < now && same_span(es.spans[first + i], es.spans[at + i]) { continue; }
+        if i < old { span_dirty(es, es.spans[first + i].ink); }
+        if i < now { span_dirty(es, es.spans[at + i].ink); }
+    }
+    es.spans[first..n].copy_from(es.spans[at..]);
 }
 // The owner can write the same canvas between any two captures. Index
 // reuse and resizes get a new image serial. In-place changes carry the
@@ -2663,7 +2699,7 @@ fn span_image(es: Es&, ink: InkRect, src: i64, x: f64, y: f64, kx: f64, ky: f64)
         var dirty = ink;
         dirty.y = max(ink.y, (floor(y + ((m.dirty_start-1) as f64) / ky) as! i64) - 1);
         dirty.bottom = min(ink.bottom, (ceil_f(y + ((m.dirty_end+1) as f64) / ky) as! i64) + 1);
-        frame_invalidate(es, dirty);
+        span_dirty(es, dirty);
     }
     span_record(es, PaintSpan { ink: ink, image: i }, changed);
 }
@@ -2713,6 +2749,7 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
     es.frame_damage.clear();
     es.frame_partial = reuse;
     es.span_count = 0;
+    es.span_change = -1;
     es.span_image_count = 0;
     es.span_failed = false;
     es.record_spans = true;
@@ -2732,7 +2769,7 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
     }
     es.record_spans = false;
     if es.span_failed { es.frame_partial = false; return false; }
-    if reuse { for i in es.span_count..es.spans.len { frame_invalidate(es, es.spans[i].ink); } }
+    if reuse { span_finish(es); }
     es.spans.resize(es.span_count);
     es.span_images.resize(es.span_image_count);
     for image in es.span_images { es.imgs[image.src].dirty_end = 0; }

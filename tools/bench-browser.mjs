@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http]
+// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|lifetime|churn|resources|frames|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http'].includes(workload));
+assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'lifetime', 'churn', 'resources', 'frames', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -30,7 +30,7 @@ const style = `<!doctype html><style>
   .row span{display:inline-block;width:var(--v179)}
   .row b{color:#145} .row.selected{height:32px}
 </style>`;
-const html = workload === 'script' ? style + `<main></main><script>
+const html = workload === 'script' || workload === 'scene' ? style + `<main></main><script>
   const list = document.querySelector('main');
   for (let i = 0; i < ${rows}; i++) {
     const row = document.createElement('div');
@@ -323,21 +323,54 @@ async function measureCollections(page) {
   return {total};
 }
 
+// The two Kitesurf endpoints can record an image or a display list. This
+// measures delivery to the client, excluding replay and any later fetches.
+async function measureScene(page, i, session, targets) {
+  const {targetInfos} = await session.send('Target.getTargets');
+  const pages = targetInfos.filter(t=>t.type==='page' && !targets.has(t.targetId));
+  assert.equal(pages.length,1);
+  const targetId = pages[0].targetId;
+  await page.setContent(html);
+  let prev, partial=0, encodedBytes=0;
+  const times=[];
+  const totalStart = performance.now();
+  for (let j=0;j<60;j++) {
+    await page.evaluate(x=>document.querySelectorAll('b')[x%24].textContent='Updated '+x,j);
+    const start = performance.now();
+    const r = await session.send('Kitesurf.recordScene',{targetId,inlineResources:true,allowPartial:true,
+      ...(j ? {sinceSeq:prev,baseSeq:prev} : {})});
+    const ms = performance.now()-start;
+    assert(!r.error && !r.unchanged && r.sceneB64 && r.seq!==prev,r.error);
+    if (r.partial) { assert.equal(r.baseSeq,prev); partial++; }
+    if (j) times.push(ms);
+    encodedBytes += r.resourceBatchB64.length+r.sceneB64.length;
+    prev = r.seq;
+  }
+  const elapsed = performance.now()-totalStart;
+  assert.equal(await page.evaluate(()=>document.querySelectorAll('b')[11].textContent),'Updated 59');
+  return {total:elapsed,medianUpdateSceneMs:times.sort((a,b)=>a-b)[29],encodedBytes,partial};
+}
+
 async function measure(lane, i) {
   const { context, pid, data } = lane;
   const sample = () => pid ? treeKiB(pid) : null;
   // Sample during a separate, untimed iteration to keep /proc I/O out of latencies.
-  let sampler;
+  let sampler, session;
   if (i > runs && pid) sampler = setInterval(() => { lane.peak = Math.max(lane.peak, sample()); }, 10);
   try {
+    let targets;
+    if (workload === 'scene') {
+      session = await context.browser().newBrowserCDPSession();
+      targets = new Set((await session.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
+    }
     const page = await context.newPage();
-    await page.setViewportSize({width:1280, height:800});
+    await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
-    const times = await run(page, i);
+    const times = await run(page, i, session, targets);
     if (cpu) times.cpuMs = treeSample(pid, cpu);
     assert.deepEqual(errors, []);
     const pss = sample();
@@ -347,7 +380,7 @@ async function measure(lane, i) {
     if (i && i <= runs) data.push(result);
     if (env.VERBOSE) console.error(result);
     await page.close();
-  } finally { clearInterval(sampler); }
+  } finally { clearInterval(sampler); await session?.detach(); }
 }
 
 // Use a fresh loopback URL for each same-origin document. Measure retained
@@ -662,6 +695,10 @@ try {
   const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf']
     : target === 'paired' ? ['baseline', 'goose'] : [target];
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
+  if (workload === 'scene' && kinds.includes('chromium')) {
+    assert(target==='compare','recordScene requires Goose or Kitesurf');
+    kinds.splice(kinds.indexOf('chromium'),1);
+  }
   const lanes = [];
   for (const kind of kinds) lanes.push(await launch(kind));
   if (workload === 'http') {

@@ -156,6 +156,21 @@ export async function sceneStream(page,base) {
   assert.equal((await send('getRbiResources',{missingB64})).batchB64,'AAAAAA==');
   await send('stopSceneStream');
   await assert.rejects(send('getSceneResources',{missingB64:needed}),/not running/);
+  await page.setContent('<style>body{margin:0;font:14px/24px Arial}</style>' +
+    Array.from({length:22},(_,i)=>'<div>Item '+i+' <b>Details</b></div>').join(''));
+  let prev = await record();
+  play(1,bytes(prev.resourceBatchB64));
+  play(15,fields(prev.seq,1),bytes(prev.sceneB64));
+  let raw;
+  for (const label of ['Available today','New','','Details again']) {
+    await page.evaluate(text=>document.querySelectorAll('b')[4].textContent=text,label);
+    const change = await record({allowPartial:true,sinceSeq:prev.seq,baseSeq:prev.seq});
+    assert(change.partial && change.clip.y+change.clip.h < height/2);
+    play(1,bytes(change.resourceBatchB64));
+    raw = play(16,fields(change.seq,prev.seq,0,change.clip.y,1),bytes(change.sceneB64));
+    prev = change;
+  }
+  assert.deepEqual(rawRgb(raw,width,height),await screenshot());
   await start();
   await wait(5);
   play(1,fresh.batch);

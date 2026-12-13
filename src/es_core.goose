@@ -963,7 +963,7 @@ root struct Es {
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
-    span_count: i64 = 0, spans: PaintSpan[>..] = [],
+    span_count: i64 = 0, span_change: i64 = -1, spans: PaintSpan[>..] = [],
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands

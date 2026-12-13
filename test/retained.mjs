@@ -271,6 +271,8 @@ function textBands(engine, scale, fresh) {
   if (!fresh) {
     assert.equal(modes[1],true);
     assert.equal(modes[2],true);
+    // Replacing a label with fewer glyphs keeps later text bands intact.
+    assert.equal(modes[3],true);
     assert.equal(modes[7],false);
   }
   return images;
