@@ -183,6 +183,7 @@ fn css_init(es: Es&) {
         i += 1;
         id += 1;
     }
+    es.css_ids.insert(atom(es, "-webkit-text-orientation"), X_TEXT_ORIENTATION);
     let ws = CSS_WORDS;
     i = 0;
     while i < ws.len {
@@ -2619,7 +2620,18 @@ fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
     if caps { return es.faces[f].cap * fs / es.faces[f].upem; }
     return es.faces[f].xh * fs / es.faces[f].upem;
 }
-fn unit_ch(es: Es&, fs: f64) -> f64 { if es.cx_st < 0 { return fs * 0.5561523; } return char_adv(es, style_face(es, es.cx_st), '0') * fs; }
+fn unit_ch(es: Es&, fs: f64) -> f64 {
+    let st = es.cx_st;
+    if st < 0 { return fs * 0.5561523; }
+    let face = style_face(es, st);
+    // ch follows the advance of the zero in the inline direction.
+    if run_orientation(es, st) > 0 {
+        let shown = face_for(es, face, '0');
+        let id, _standing = vertical_glyph(es, shown, face_gid(es, shown, '0'), '0', 1);
+        return upright_advance(es, shown, id, fs);
+    }
+    return char_adv(es, face, '0') * fs;
+}
 fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
     var v = v0;
     if es.cx_zoom != 1.0 && !(u == U_EM || u == U_CH || u == U_EX || u == U_LH || u == U_CAP || u == U_IC || (u >= U_CQW && u <= U_CQMAX)) {
@@ -4682,7 +4694,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
     style_set(es, st, p, cv_kw(W_UNSET));
 }
 fn css_reverts(w: i64) -> bool { return w == W_REVERT || w == W_REVERT_LAYER || w == W_REVERT_RULE; }
-fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_ZOOM { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
+fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM { return 1; } if p == X_FONT_SIZE { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
 // The size relative font sizes count from: the parent's, except that plain
 // `monospace` text is 13/16 the size.

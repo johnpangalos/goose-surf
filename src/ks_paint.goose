@@ -656,30 +656,36 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0) + extra;
     let size = fs * es.p_s;
-    let by = r0(if down { dev_x(es, y) } else { dev_y(es, y) }) as! i64;
-    var pen = x;
+    let base = r0(if down { dev_x(es, y) } else { dev_y(es, y) }) as! i64;
+    let mode = if down { s_kw(es, st, X_WRITING_MODE) } else { W_HORIZONTAL_TB };
+    let up = mode == W_SIDEWAYS_LR;
+    let orient = if down && !up && mode != W_SIDEWAYS_RL { text_orientation(es, st) } else { -1 };
+    var pen = if up { 0.0 - x } else { x };
     var prev: i64 = -1;
     var pf: i64 = -1;
     var i: i64 = 0;
     while i < n {
-        let shown, g, used, c = next_glyph(es, face, lo + i, lo + n, sp == 0.0);
+        let shown, orig, used, c = next_glyph(es, face, lo + i, lo + n, orient <= 0 && sp == 0.0);
         i += used;
-        if prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * fs; }
-        prev = g;
+        let g, upright = vertical_glyph(es, shown, orig, c, orient);
+        if !upright && prev >= 0 && pf == shown { pen += pair_em(es, shown, prev, g) * fs; }
+        prev = if upright { -1 } else { g };
         pf = shown;
-        let dx = if down { dev_y(es, pen) } else { dev_x(es, pen) };
-        let advance = adv_px(es, shown, g, c, fs);
-        pen += advance + sp;
-        if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
+        var by = base;
+        var dx = if up { 0.0 - dev_y(es, 0.0 - pen) } else if down { dev_y(es, pen) } else { dev_x(es, pen) };
+        let advance = adv_px(es, shown, g, if g == orig { c } else { -1 }, fs);
+        let cell = if upright { upright_advance(es, shown, g, fs) } else { advance };
+        if !upright || !is_unseen(c) { pen += cell + sp; }
+        if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
-        if down && (is_cjk(c) || es.faces[shown].cblc > 0) {
+        if upright {
             let asc = face_asc(es, shown, fs);
             let desc = face_desc(es, shown, fs);
-            let middle = y + (asc - desc) * 0.5;
-            draw_text(es, st, lo + i - used, used, middle - advance * 0.5, pen - sp - (advance - asc + desc) * 0.5, color, alpha, 0.0);
-            continue;
+            let middle = y + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
+            dx = dev_x(es, middle - advance * 0.5);
+            by = r0(dev_y(es, pen - sp - (cell - asc + desc) * 0.5)) as! i64;
         }
-        if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a); continue; }
+        if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a, down && !upright, up); continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
         let sub = (q - ix * 4.0) as! i64;
@@ -687,7 +693,16 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         let m = es.gimgs[gi];
         let gx = (ix as! i64) + m.left;
         let gy = by - m.top;
-        if down {
+        if up {
+            for yy in max(0, es.cx0 - gy)..min(m.h, es.cx1 - gy) {
+                for xx in max(0, -gx - es.cy1)..min(m.w, -gx - es.cy0) {
+                    let cov = es.gcov[m.at + yy * m.w + xx] as f64;
+                    if cov > 0.0 { blend(es, gy + yy, -gx - xx - 1, color, a * cov / 255.0); }
+                }
+            }
+            continue;
+        }
+        if down && !upright {
             let right = by + m.top;
             for yy in max(0, right - es.cx1)..min(m.h, right - es.cx0) {
                 for xx in max(0, es.cy0 - gx)..min(m.w, es.cy1 - gx) {
@@ -1576,7 +1591,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64) {
         pf = shown;
         let dx = dev_x(es, pen);
         pen += adv_px(es, shown, g, c, fs) + sp;
-        if g == 0 || c == 32 || c == 0xA0 || is_unseen(c) { continue; }
+        if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
         es.segs.clear();
         glyph_outline(es, shown, g, k, 0.0, 0.0, 0.0 - k, 0.0, 0.0, 0);
@@ -1669,6 +1684,15 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
     }
 }
 // The shadows of a text fragment.
+// Shadow offsets are physical even when the baseline is vertical.
+fn draw_oriented_run(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64) {
+    if es.boxes[f.box].vertical_stack {
+        let start = if s_kw(es, st, X_WRITING_MODE) == W_SIDEWAYS_LR { y + f.h } else { y };
+        draw_glyph_run(es, st, f.s, f.n, start, x, color, 1.0, 0.0, true);
+    } else {
+        draw_text(es, st, f.s, f.n, x, y, color, 1.0, 0.0);
+    }
+}
 fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
     let st = es.boxes[f.box].st;
     let v = sv(es, st, X_TEXT_SHADOW);
@@ -1698,7 +1722,7 @@ fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
             i += 1;
         }
         if k < 2 || (color & 255) == 0 { continue; }
-        if l2 == 0.0 { draw_text(es, st, f.s, f.n, x + l0, y + l1, color, 1.0, 0.0); continue; }
+        if l2 == 0.0 { draw_oriented_run(es, st, f, x + l0, y + l1, color); continue; }
         blur_text(es, st, f, x + l0, y + l1, l2 * es.p_s / 2.0, color);
     }
     es.vt.resize(mark);
@@ -1707,10 +1731,11 @@ fn draw_text_shadows(es: Es&, f: Frag, x: f64, y: f64) {
 fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) {
     let r = ceil_f(sigma * 2.5) as! i64;
     let size = s_fs(es, st) * es.p_s;
+    let down = es.boxes[f.box].vertical_stack;
     let x0 = max(es.cx0 - r, (floor(dev_x(es, x) - size) as! i64) - r);
     let x1 = min(es.cx1 + r, (ceil_f(dev_x(es, x + f.w) + size) as! i64) + r);
     let y0 = max(es.cy0 - r, (floor(dev_y(es, y) - size * 1.5) as! i64) - r);
-    let y1 = min(es.cy1 + r, (ceil_f(dev_y(es, y) + size) as! i64) + r);
+    let y1 = min(es.cy1 + r, (ceil_f(dev_y(es, if down { y + f.h } else { y }) + size) as! i64) + r);
     let w = x1 - x0;
     let h = y1 - y0;
     if w <= 0 || h <= 0 || w * h > 40000000 { return; }
@@ -1720,7 +1745,7 @@ fn blur_text(es: Es&, st: i64, f: Frag, x: f64, y: f64, sigma: f64, color: i64) 
     es.sh_buf.resize(w * h, 0.0);
     es.sh_tmp.resize(w * h, 0.0);
     es.sh_on = true;
-    draw_text(es, st, f.s, f.n, x, y, 255, 1.0, 0.0);
+    draw_oriented_run(es, st, f, x, y, 255);
     es.sh_on = false;
     var ks: f64[512] = [0.0; 512];
     let rr = min(r, 255);
@@ -1760,15 +1785,18 @@ fn paint_item(es: Es&, d: DItem) {
             let fs = s_fs(es, q.st);
             let sp = s_len(es, q.st, X_LETTER_SPACING, 0.0);
             let extent = if q.vertical_stack { f.h } else { f.w };
-            var xa = text_width(es, face, fs, sp, f.s, sa);
-            var xz = text_width(es, face, fs, sp, f.s, sz);
+            let orient = if q.vertical_stack { run_orientation(es, q.st) } else { -1 };
+            var xa = line_width(es, orient, face, fs, sp, f.s, sa);
+            var xz = line_width(es, orient, face, fs, sp, f.s, sz);
             if sz == f.n { xz = extent; }
-            if f.rev { let t = xa; xa = extent - xz; xz = extent - t; }
+            let up = q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+            if f.rev != up { let t = xa; xa = extent - xz; xz = extent - t; }
             if q.vertical_stack { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), CHOSEN, 1.0); }
             else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), CHOSEN, 1.0); }
         }
         if q.vertical_stack {
-            draw_glyph_run(es, q.st, f.s, f.n, y, q.ax + f.base, s_color_own(es, q.st), 1.0, 0.0, true);
+            draw_text_shadows(es, f, q.ax + f.base, y);
+            draw_oriented_run(es, q.st, f, q.ax + f.base, y, s_color_own(es, q.st));
             return;
         }
         // justified spaces and letters carry their own widths

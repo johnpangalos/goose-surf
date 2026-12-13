@@ -249,7 +249,7 @@ fn emoji_pic(es: Es&, face: i64, g: i64) -> i64 {
 }
 fn signed8(v: i64) -> f64 { if v > 127 { return (v - 256) as f64; } return v as f64; }
 // Draws an emoji with its pen at (x, y) of the device.
-fn draw_emoji(es: Es&, face: i64, g: i64, size: f64, x: f64, y: f64, alpha: f64) {
+fn draw_emoji(es: Es&, face: i64, g: i64, size: f64, x: f64, y: f64, alpha: f64, down: bool, up: bool) {
     let p = es.emojis[emoji_pic(es, face, g)];
     if p.img < 0 { return; }
     let m = es.imgs[p.img];
@@ -260,10 +260,10 @@ fn draw_emoji(es: Es&, face: i64, g: i64, size: f64, x: f64, y: f64, alpha: f64)
     let kx = (m.w as f64) / w; let ky = (m.h as f64) / h;
     let bx = x0 as! i64; let by = y0 as! i64;
     for yy in 0..h as! i64 {
-        let py = by + yy;
-        if es.sh_on { if py - es.sh_y < 0 || py - es.sh_y >= es.sh_h { continue; } } else if py < es.cy0 || py >= es.cy1 { continue; }
         for xx in 0..w as! i64 {
-            let px = bx + xx;
+            let px = if up { by + yy } else if down { 2 * (y as! i64) - by - yy - 1 } else { bx + xx };
+            let py = if up { -bx - xx - 1 } else if down { bx + xx } else { by + yy };
+            if es.sh_on { if py - es.sh_y < 0 || py - es.sh_y >= es.sh_h { continue; } } else if py < es.cy0 || py >= es.cy1 { continue; }
             if es.sh_on { if px - es.sh_x < 0 || px - es.sh_x >= es.sh_w { continue; } } else if px < es.cx0 || px >= es.cx1 { continue; }
             let c, a = img_at(es, m, ((xx as f64) + 0.5) * kx, ((yy as f64) + 0.5) * ky, kx, ky, false);
             if a <= 0.0 { continue; }

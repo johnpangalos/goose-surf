@@ -1313,7 +1313,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     let auto_w = w < 0.0;
     if auto_w { w = cbw - ml - mr; }
     w = clamp_w(es, b, w, cbw);
-    if kind == BX_TABLE { w = max(w, table_least(es, b)); }
+    if kind == BX_TABLE && !vertical_context(es, b) { w = max(w, table_least(es, b)); }
     if auto_w && w >= cbw - ml - mr - 0.001 { return w; }
     let st = es.boxes[b].st;
     let la = s_kw(es, st, X_MARGIN_LEFT) == W_AUTO;
@@ -1362,7 +1362,7 @@ recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
         if endless_table(es, b) { w = max(lo, avail); }
     }
     w = clamp_w(es, b, w, cbw);
-    if es.boxes[b].kind == BX_TABLE { w = max(w, table_least(es, b)); }
+    if es.boxes[b].kind == BX_TABLE && !vertical_context(es, b) { w = max(w, table_least(es, b)); }
     return w;
 }
 
@@ -2015,7 +2015,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     else if kind == BX_TABLE { h = content + ve; }
     // but no less than the content takes
-    else if !anon && kind == BX_BLOCK && is_cell(es, b) { h = max(h, content + ve); }
+    // The table fixes the physical column width. For an orthogonal
+    // cell this is the logical height, so a tall line may overflow it.
+    else if !anon && kind == BX_BLOCK && b != es.axis_box && is_cell(es, b) { h = max(h, content + ve); }
     else if by_ratio && content + ve > h + 0.001 && s_kw(es, st, X_MIN_HEIGHT) == W_AUTO && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE { h = clamp_h(es, b, content + ve, cbh); }
     es.boxes[b].h = h;
     // a button centres its content
@@ -2074,9 +2076,21 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         let out_ = es.boxes[c].out;
         if out_ >= 3 {
             all_fit = false;
-            bx_set_sux(es, c, px);
-            if is_rtl(es, b) { bx_set_sux(es, c, px + cw); }
-            bx_set_suy(es, c, py + y + max(pm, 0.0));
+            let sy = y + max(pm, 0.0);
+            var sx = if rtl { cw } else { 0.0 };
+            // A blockified inline still has a hypothetical inline position.
+            // Place a zero-width item in the line left by preceding floats.
+            if es.styles[es.boxes[c].st].was_inline {
+                let st = es.boxes[b].st;
+                let l, r = float_band(es, sy, line_height(es, st), cw);
+                let align = text_alignment(es, st);
+                if align == W_CENTER { sx = (l + r) / 2.0; }
+                else if align == W_RIGHT || (align == W_END && !rtl) ||
+                        (rtl && align != W_LEFT && align != W_END) { sx = r; }
+                else { sx = l; }
+            }
+            bx_set_sux(es, c, px + sx);
+            bx_set_suy(es, c, py + sy);
             c = es.boxes[c].next;
             continue;
         }
@@ -2349,9 +2363,11 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
     let fs = if rm >= 0 { style_row_cache[rm].fs } else { s_fs(es, st) };
     var s = es.strs[es.boxes[b].txt];
     if bx_t1(es, b) >= 0 { s.len = bx_t1(es, b); }
-    let space = (if rm >= 0 { style_row_cache[rm].sp } else { char_adv(es, face, 32) * font_size(fs) }) + sp + wsp;
+    let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, st) } else { -1 };
+    let upright = orient > 0;
+    let space = (if upright { upright_space(es, face, fs) } else if rm >= 0 { style_row_cache[rm].sp } else { char_adv(es, face, 32) * font_size(fs) }) + sp + wsp;
     var i = bx_t0(es, b);
-    if (fl & LF_PLAIN_TEXT) != 0 && ascii_prepare(es, face) {
+    if !upright && (fl & LF_PLAIN_TEXT) != 0 && ascii_prepare(es, face) {
         let size = font_size(fs);
         let base = face * 128;
         let lk0 = ascii_faces[face].lk0;
@@ -2467,12 +2483,12 @@ fn inl_text(es: Es&, b: i64, cw: f64) {
         }
         let n = es.ltext.len - at;
         if any_arab { arab_join(es, face, at, n); }
-        let w = text_width(es, face, fs, sp, at, n);
+        let w = line_width(es, orient, face, fs, sp, at, n);
         if any_break && n > 1 && (cw >= 0.0 && w > cw || wb == W_BREAK_ALL) {
             var k: i64 = 0;
             while k < n {
                 let m = char_span(es.ltext[at..at + n], k);
-                let cwid = text_width(es, face, fs, sp, at + k, m);
+                let cwid = line_width(es, orient, face, fs, sp, at + k, m);
                 es.items.push(LItem { k: IT_WORD, box: b, s: at + k, n: m, d0: st0 + k, dn: m, w: cwid, brk: true, wrap: true });
                 k += m;
             }
@@ -2518,6 +2534,11 @@ fn kern_items(es: Es&, mark: i64) {
                         let has_l = if a < 64 { (ascii_faces[face].lk0 & (1 << a)) != 0 } else { (ascii_faces[face].lk1 & (1 << (a - 64))) != 0 };
                         if !has_l { skip = true; }
                     }
+                }
+                if !skip && es.axis_box >= 0 && !es.axis_sideways {
+                    let orient = text_orientation(es, st);
+                    if orient > 0 || sw != st && text_orientation(es, sw) > 0 ||
+                            orient == 0 && (vertical_kind(a) != 0 || vertical_kind(b2) != 0) { skip = true; }
                 }
                 if !skip && (st == sw || face == style_face(es, sw) && s_fs(es, st) == s_fs(es, sw)) {
                     let k = pair_of(es, face, a, b2);

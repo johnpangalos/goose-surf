@@ -2127,6 +2127,57 @@ T.debuggerSources = async ({page, context}) => {
   await other.detach();
   await client.detach();
 };
+T.verticalFlow = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 }
+    .line { display: inline-block; vertical-align: top; font: 20px/32px Arial; white-space: nowrap }
+    .column { writing-mode: vertical-rl; text-orientation: upright }
+    #floatBox { width: 200px; position: relative; text-align: center }
+    #floatBox i { float: left; width: 60px; height: 40px }
+    #floatBox b { display: inline; position: absolute; width: 5px; height: 5px }
+    #pop { border: 0; padding: 0; margin: 0; inset: auto; width: 50px; height: 30px }
+    table { border-spacing: 0; writing-mode: sideways-lr }
+    td { padding: 0; width: 28px; height: 16px }
+  </style>
+  <div id="floatBox"><div style="height:20px"></div><i></i><b></b></div>
+  <div style="clear:both"></div>
+  <div class="line" style="writing-mode:sideways-lr">Wi</div>
+  <div class="line" style="writing-mode:sideways-rl">Wi</div>
+  <div class="line column">Wi</div>
+  <div class="column" id="units" style="height:5ch;width:5ch;font-size:20px">00000</div>
+  <table><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>
+  <div style="position:relative; margin:40px; writing-mode:sideways-lr"><div id="pop" popover></div></div>`);
+  const result = await page.evaluate(() => {
+    const rect = el => el.getBoundingClientRect();
+    const lines = [...document.querySelectorAll('.line')].map(el => {
+      const row = [0,1].map(i => {
+        const range = document.createRange();
+        range.setStart(el.firstChild,i);
+        range.setEnd(el.firstChild,i+1);
+        return rect(range);
+      });
+      return [row[0].top > row[1].top, row[0].height === row[1].height];
+    });
+    const [a,b,c] = [...document.querySelectorAll('td')].map(rect);
+    const units = document.querySelector('#units');
+    const zeros = document.createRange();
+    zeros.selectNodeContents(units);
+    const ch = rect(units).width === rect(zeros).height && rect(units).height === rect(zeros).height;
+    units.style.textOrientation = 'sideways';
+    const shorter = rect(units).height < 100;
+    const abs = rect(document.querySelector('#floatBox b'));
+    const pop = document.querySelector('#pop');
+    pop.showPopover();
+    const first = rect(pop);
+    document.documentElement.style.writingMode = 'sideways-lr';
+    const box = rect(pop);
+    return {lines, ch, shorter, table:[b.left-a.left,b.top-a.top,c.left-a.left,c.top-a.top],
+      abs:[abs.left,abs.top],popover:[first.left,first.top,box.left,innerHeight-box.bottom]};
+  });
+  assert.deepEqual(result, {lines:[[true,false],[false,false],[false,true]],ch:true,shorter:true,table:[0,-16,28,0],
+    abs:[130,20],popover:[0,0,0,0]});
+};
+
 T.wasmModules = async ({page}) => {
   const values = await page.evaluate(async () => {
     const W = WebAssembly;

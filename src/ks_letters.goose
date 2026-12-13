@@ -201,9 +201,12 @@ recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
 // The glyph a face's features put in place of one.
 fn glyph_swap(es: const Es&, face: i64, g0: i64) -> i64 {
     let f = es.faces[face];
+    return glyph_substitute(es, f.subs_at, f.subs_n, g0);
+}
+fn glyph_substitute(es: const Es&, at: i64, n: i64, g0: i64) -> i64 {
     var g = g0;
-    for q in f.subs_n {
-        let look = es.looks[f.subs_at + q];
+    for q in n {
+        let look = es.looks[at + q];
         for k in fu16(es, look + 4) {
             let sub = sub_table(es, look, k);
             let c = coverage(es, sub + fu16(es, sub + 2), g);

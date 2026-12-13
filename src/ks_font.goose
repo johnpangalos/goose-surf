@@ -49,6 +49,8 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x6e616d65 { f.names = off; f.names_len = fu32(es, e + 12); }
         else if tag == 0x6d617870 { f.nglyphs = fu16(es, off + 4); }   // maxp
         else if tag == 0x686d7478 { f.hmtx = off; }
+        else if tag == 0x76686561 && fu32(es, e + 12) >= 36 { f.nvm = fu16(es, off + 34); } // vhea
+        else if tag == 0x766d7478 { f.vmtx = off; } // vmtx
         else if tag == 0x6c6f6361 { f.loca = off; }
         else if tag == 0x676c7966 { f.glyf = off; }
         else if tag == 0x636d6170 {                                    // cmap
@@ -400,6 +402,10 @@ fn font_take(es: Es&, at: i64, index: i64) -> i64 {
         find_lookups(es, f.gsub, "ligarligclig", 4, 7);
         es.faces[i].ligs_at = n;
         es.faces[i].ligs_n = es.looks.len - n;
+        let vert = es.looks.len;
+        find_lookups(es, f.gsub, "vert", 1, 7);
+        es.faces[i].vert_at = vert;
+        es.faces[i].vert_n = es.looks.len - vert;
     }
     if f.gpos > 0 {
         let n = es.looks.len;

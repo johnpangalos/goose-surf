@@ -817,13 +817,14 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
 fn static_rtl(es: const Es&, c: i64) -> bool {
     let b = ifc_root(es, c);
     if b < 0 { return false; }
-    if es.boxes[b].vertical_stack { return s_kw(es, es.boxes[b].st, X_WRITING_MODE) == W_VERTICAL_RL; }
+    if es.boxes[b].vertical_stack { return writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) < 0; }
     return es.boxes[b].kind != BX_GRID && es.boxes[b].kind != BX_FLEX && inline_from_end(es, c, b);
 }
 fn inline_from_end(es: const Es&, c: i64, root: i64) -> bool {
     let ext = es.boxes[c].ext;
-    if ext >= 0 && es.b_ext[ext].inline_anchor >= 0 { return es.b_ext[ext].inline_anchor == 1; }
-    return is_rtl(es, root);
+    let up = es.boxes[root].vertical_stack && s_kw(es, es.boxes[root].st, X_WRITING_MODE) == W_SIDEWAYS_LR;
+    if ext >= 0 && es.b_ext[ext].inline_anchor >= 0 { return (es.b_ext[ext].inline_anchor == 1) != up; }
+    return is_rtl(es, root) != up;
 }
 fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     let x = es.boxes[c];
@@ -832,6 +833,15 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     if x.parent < 0 { return at, 0.0, 0.0; }
     let b = x.parent;
     let p = es.boxes[b];
+    if bx_top(es, c) > 0 {
+        // Top-layer boxes use the initial containing block and its logical
+        // start corner, independent of the last in-flow child of the root.
+        let bs = flow_prop(es, p.st, X_TOP);
+        let is = flow_prop(es, p.st, X_LEFT);
+        let end = if col { X_RIGHT } else { X_BOTTOM };
+        let span = if col { es.vw } else { es.vh };
+        return 0.0, span, if bs == end || is == end { 1.0 } else { 0.0 };
+    }
     // The line box establishes the static position. An intermediate
     // inline may itself run in the opposite direction.
     if !col && p.kind != BX_GRID {
@@ -845,10 +855,10 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
     let own = col && is_rtl(es, c);
     if p.kind == BX_GRID {
         if p.vertical_stack {
-            let reverse = s_kw(es, p.st, X_WRITING_MODE) == W_VERTICAL_RL;
+            let reverse = writing_axis(s_kw(es, p.st, X_WRITING_MODE)) < 0;
             if col {
                 let left = if reverse { at - size } else { at };
-                return left, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), reverse, s_kw(es, x.st, X_WRITING_MODE) == W_VERTICAL_RL);
+                return left, size, align_share(self_align(es, b, c, X_ALIGN_SELF, X_ALIGN_ITEMS), reverse, writing_axis(s_kw(es, x.st, X_WRITING_MODE)) < 0);
             }
             return at, size, align_share(self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS), rtl, is_rtl(es, c));
         }
@@ -886,6 +896,8 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     var cb = cb0;
     var kc = aclip;
     if es.boxes[c].out == 4 { cb = es.fcb; kc = es.fclip; }
+    let top_layer = bx_top(es, c) > 0;
+    if top_layer { cb = -1; kc = 0; }
     let fixed = es.boxes[c].out == 4 && cb < 0;
     var kcb = cb;
     if fixed { x0 = es.doc_sx; y0 = es.doc_sy; kcb = -1; kc = 0; }
@@ -915,6 +927,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         up = v.parent;
     }
     if held { ox += es.doc_sx; oy += es.doc_sy; }
+    if top_layer { ox = x0; oy = y0; }
     let own = es.boxes[c];
     var acol = false;
     var arow = false;
@@ -971,6 +984,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             let at = ox + sx + sw * share;
             if share == 0.5 { avail = max(0.0, 2.0 * min(at - x0, x0 + cw - at) - m); }
             else if share == 1.0 && sw > 0.0 { avail = max(0.0, at - x0 - m); }
+            else if top_layer { avail = max(0.0, cw - m); }
         }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, ch), cw); }
@@ -1584,7 +1598,10 @@ fn doc_runs_left(es: Es&, r: i64) -> bool {
 fn scrolls_back(es: Es&, b: i64) -> i64 {
     let x = es.boxes[b];
     let rtl = is_rtl(es, b);
-    if x.vertical_stack { return (if s_kw(es, x.st, X_WRITING_MODE) == W_VERTICAL_RL { 1 } else { 0 }) | (if rtl { 2 } else { 0 }); }
+    if x.vertical_stack {
+        let axis = writing_axis(s_kw(es, x.st, X_WRITING_MODE));
+        return (if axis < 0 { 1 } else { 0 }) | (if rtl != (axis == 2) { 2 } else { 0 });
+    }
     if x.kind != BX_FLEX { return if rtl { 1 } else { 0 }; }
     let row = flex_is_row(es, b);
     let dir = s_kw(es, x.st, X_FLEX_DIRECTION);
@@ -1687,18 +1704,29 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
         let a = max(0, min(f.n as i64, lo - (f.d0 as i64)));
         let z = max(a, min(f.n as i64, hi - (f.d0 as i64)));
-        var xa = text_upto(es, face, fs, sp, f.s, a, f.n);
-        var xz = text_upto(es, face, fs, sp, f.s, z, f.n);
+        let orient = if x.vertical_stack { run_orientation(es, x.st) } else { -1 };
+        var xa = line_prefix(es, orient, face, fs, sp, f.s, a, f.n);
+        var xz = line_prefix(es, orient, face, fs, sp, f.s, z, f.n);
         let extent = if x.vertical_stack { f.h } else { f.w };
-        if f.rev { xa = extent - text_width(es, face, fs, sp, f.s + f.n - a, a); xz = extent - text_width(es, face, fs, sp, f.s + f.n - z, z); }
+        if f.rev {
+            xa = extent - line_width(es, orient, face, fs, sp, f.s + f.n - a, a);
+            xz = extent - line_width(es, orient, face, fs, sp, f.s + f.n - z, z);
+        }
         if z == f.n && f.dn >= f.n { xz = if f.rev { 0.0 } else { extent }; }
+        if x.vertical_stack && s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_LR {
+            xa = extent - xa; xz = extent - xz;
+        }
         if xz < xa { let t = xa; xa = xz; xz = t; }
         let w = max(0.0, xz - xa);
         let fx = x.ax + f.x - es.doc_sx;
         let fy = x.ay + f.y - es.doc_sy;
         if es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
             let o = es.rect_out.len - 4;
-            if x.vertical_stack { es.rect_out[o + 3] = fy + xz - es.rect_out[o + 1]; }
+            if x.vertical_stack {
+                let far = max(es.rect_out[o + 1] + es.rect_out[o + 3], fy + xz);
+                es.rect_out[o + 1] = min(es.rect_out[o + 1], fy + xa);
+                es.rect_out[o + 3] = far - es.rect_out[o + 1];
+            }
             else { es.rect_out[o + 2] = fx + xz - es.rect_out[o]; }
         } else if !(lo == hi && es.rect_out.len > mark) {
             if x.vertical_stack { es.rect_out.push(fx); es.rect_out.push(fy + xa); es.rect_out.push(f.w); es.rect_out.push(w); }
@@ -1714,9 +1742,10 @@ fn caret_in(es: Es&, st: i64, lo: i64, n: i64, x: f64) -> i64 {
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
+    let orient = run_orientation(es, st);
     var was = 0.0;
     for i in n {
-        let now = text_upto(es, face, fs, sp, lo, i + 1, n);
+        let now = line_prefix(es, orient, face, fs, sp, lo, i + 1, n);
         if x < (was + now) / 2.0 { return i; }
         was = now;
     }
@@ -1766,6 +1795,7 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     let f = es.frags[best];
     let q = es.boxes[f.box];
     var at: i64 = 0;
+    if q.vertical_stack && s_kw(es, q.st, X_WRITING_MODE) == W_SIDEWAYS_LR { into = f.h - into; }
     if f.rev { at = f.n - caret_in(es, q.st, f.s, f.n, into); } else { at = caret_in(es, q.st, f.s, f.n, into); }
     return q.node, f.d0 + min(at, f.dn);
 }

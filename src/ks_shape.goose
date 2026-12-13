@@ -135,8 +135,10 @@ fn pair_of(es: Es&, face: i64, a: i64, b: i64) -> f64 {
         return (kern_of(es, kface, l, ascii_chars[base + b].gid) as f64) / es.faces[face].upem;
     }
     let s = face_for(es, face, a);
-    if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) { return -0.5; }
     if face_for(es, face, b) != s { return 0.0; }
+    // A half-width punctuation glyph has no spare half-em to remove.
+    if a >= 0x3001 && b >= 0x3001 && wide_mark(a, b) &&
+            char_adv(es, s, a) >= 1.0 && char_adv(es, s, b) >= 1.0 { return -0.5; }
     let l = face_gid(es, s, a);
     let r = face_gid(es, s, b);
     return pair_em(es, s, l, r);

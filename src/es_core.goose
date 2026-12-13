@@ -476,7 +476,7 @@ struct Face {
     names: i64 = 0, names_len: i64 = 0,  // OpenType name table, including collection faces
     em: f64 = 0.0,                    // how much of an em is above the baseline
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
-    cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
+    cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, vmtx: i64 = 0, nvm: i64 = 0, vert_at: i64 = 0, vert_n: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
     avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
     cff: i64 = 0, cff_chars: i64 = 0, cff_global: i64 = 0, cff_own: i64 = -1, cff_fds: i64 = 0, cff_pick: i64 = 0,
     chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
@@ -1040,7 +1040,7 @@ root struct Es {
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     cvals: CVal[>..] = [],
-    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, axis_lr: bool = false,
+    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],

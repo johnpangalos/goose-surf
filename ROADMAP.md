@@ -1386,10 +1386,21 @@ previous result, including 689 of 691 upstream passes.
 
 ## Vertical writing
 
-Documents and embedded sections can use `vertical-lr` or `vertical-rl`.
-The engine runs block, inline, flex, grid and column layout on the
-writing axes. It converts the resulting boxes and text fragments to
-screen coordinates before positioning, scrolling and hit testing.
+Documents and embedded sections can use `vertical-lr`, `vertical-rl`,
+`sideways-lr` and `sideways-rl`. Block, inline, table, flex, grid and
+column layout run on the writing axes. The engine converts boxes and
+text fragments to screen coordinates before positioning, scrolling and
+hit testing. Upright glyphs use vertical advances and alternates when
+the font provides them. The [orientation table](src/ks_vertical.goose)
+comes from Unicode 17.0 via a [build-time helper](tools/vertical-orientation.c).
+
+In a separate comparison of 188 CSS test and reference pairs at 800 × 600,
+77 pairs initially produced identical pixels. With sideways text, upright
+glyphs and static positioning fixes, 123 pairs matched. Chromium matched
+132 pairs in the same selection. Of those 132, Goose improved from 42
+matches to 97 and kept every earlier match. The
+[`verticalFlow` check](test/playwright-features.mjs) exercises character
+ranges, the `ch` unit, table cells, floats and top-layer positioning.
 
 In a selection of 1,734 files covering vertical writing, grid, positioning,
 selection and overflow, passes rose from 1,384 to 1,407. All earlier
