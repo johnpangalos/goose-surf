@@ -110,7 +110,10 @@ def exchange(page, **message):
         if 'id' in event:
             assert event['id'] == message['id'] and 'result' in event, event
             assert 'exceptionDetails' not in event['result'], event
-            reply = event['result']['result']
+            if message.get('method') == 'HeapProfiler.collectGarbage':
+                assert event['result'] == {}, event
+            else:
+                reply = event['result']['result']
     raise RuntimeError(f'engine stopped with status {page.wait()}')
 
 
@@ -681,5 +684,30 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('3,840 sets of promise combinators and revocable proxies, RSS (KiB)', callbacks)
     if len(sys.argv) == 1:
         assert max(callbacks[1:]) - min(callbacks[1:]) < 8 * 1024, 'completed callbacks kept growing'
+    page.stdin.close()
+    assert page.wait(timeout=10) == 0
+
+
+# Force large jumps in a retained function and large constant indices in
+# discarded scripts. Reusing the discarded addresses must preserve both.
+with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True, env={}) as page:
+    exchange(page, t='commit', url='https://fixture.invalid/',
+             html='<!doctype html>', metrics={'width': 640, 'height': 480})
+
+    def evaluate(expression):
+        reply = exchange(page, t='cdp', id=1, method='Runtime.evaluate',
+                         params={'expression':expression, 'returnByValue':True})
+        return reply['value']
+
+    body = 'x+=1;' * 12000
+    install = 'window.large = flag => {let x=0; if (flag) {' + body + '} return x+11}'
+    assert evaluate(install + ';[large(false), large(true)]') == [11, 12011]
+    for j in range(3):
+        data = ','.join(str(i+j) for i in range(66000))
+        script = '(()=>{const a=[' + data + ']; return [a[0], a[65280], a.at(-1), large(true)]})()'
+        assert evaluate(script) == [j, 65280+j, 65999+j, 12011]
+        exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+        assert evaluate('[large(true), large(false)]') == [12011, 11]
     page.stdin.close()
     assert page.wait(timeout=10) == 0

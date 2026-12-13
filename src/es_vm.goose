@@ -339,13 +339,24 @@ fn scan_loop(es: Es&, env: i64, top: i64, operand: i64) {
     let start = es.env_vals[at];
     let len = es.objs[items].el_len;
     if start.k != VK_NUM || !(start.n >= 0.0 && start.n < len as f64) || floor(start.n) != start.n { return; }
-    let needle = if es.code[operand] == OP_CONST { es.consts[es.code[operand + 1]] } else { es.env_vals[local_slot(es, env, operand + 1)] };
+    let needle = if es.code[operand] == OP_CONST { es.consts[code_operand(es, operand + 1)] } else { es.env_vals[local_slot(es, env, operand + 1)] };
     var i = start.n as! i64;
     let limit = min(len, i + 4096);
-    while i < limit {
-        let v = el_get(es, items, i);
-        if v.k == VK_HOLE || strict_eq(es, v, needle) { break; }
-        i += 1;
+    if needle.k == VK_OBJ && len <= es.objs[items].el_cap {
+        // Object equality only needs the reference. Never skip a hole,
+        // which may resolve to an inherited value or call a getter.
+        let base = es.objs[items].el_start;
+        while i < limit {
+            let item = es.els[base + i];
+            if item.k == VK_HOLE || (item.k == VK_OBJ && item.r == needle.r) { break; }
+            i += 1;
+        }
+    } else {
+        while i < limit {
+            let v = el_get(es, items, i);
+            if v.k == VK_HOLE || strict_eq(es, v, needle) { break; }
+            i += 1;
+        }
     }
     if i != start.n as! i64 { es.env_vals[at] = v_int(i); }
 }
@@ -399,7 +410,7 @@ recursive fn materialize(es: Es&, o: i64) {
         let tm = es.tmpls[t];
         if own_prop(es, o, A_LENGTH) < 0 { add_prop(es, o, A_LENGTH, v_int(tm.nparams), PF_CONF); }
         if own_prop(es, o, A_NAME) < 0 {
-            var nm = tm.name;
+            var nm: i64 = tm.name;
             if nm < 0 { nm = A_EMPTY; }
             add_prop(es, o, A_NAME, v_str(nm), PF_CONF);
         }
@@ -1786,14 +1797,11 @@ recursive fn iterable_to_array(es: Es&, v: Val) -> i64, bool {
 // ---------------------------------------------------------------------------
 // Operators
 
-// A new decimal representation in a JS addition is temporary unless
+// A decimal string created by JS addition or String() is temporary unless
 // retained by the result, interned as a key or reused from the cache.
-recursive fn addition_text(es: Es&, v: Val) -> i64, bool {
+recursive fn js_conversion_text(es: Es&, v: Val) -> i64, bool {
     if v.k != VK_NUM || es.gc_floor == 0 { return to_string(es, v); }
-    let before = es.strs.len;
-    let id = num_to_str(es, v.n);
-    if id < before || es.strs[id].atom == id { return id, true; }
-    return manage_result(es, id), true;
+    return number_text(es, v.n, true), true;
 }
 recursive fn op_add(es: Es&, a: Val, b: Val) -> Val, bool {
     if a.k == VK_NUM && b.k == VK_NUM { return v_num(a.n + b.n), true; }
@@ -1803,9 +1811,9 @@ recursive fn op_add(es: Es&, a: Val, b: Val) -> Val, bool {
     let pb, ok2 = to_primitive(es, b, 0);
     if !ok2 { return v_undef(), false; }
     if pa.k == VK_STR || pb.k == VK_STR {
-        let sa, ok3 = addition_text(es, pa);
+        let sa, ok3 = js_conversion_text(es, pa);
         if !ok3 { return v_undef(), false; }
-        let sb, ok4 = addition_text(es, pb);
+        let sb, ok4 = js_conversion_text(es, pb);
         if !ok4 { return v_undef(), false; }
         return v_str(str_concat(es, sa, sb)), true;
     }
@@ -2087,13 +2095,13 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_NULL => { push(es, v_null()); },
             OP_TRUE => { push(es, v_bool(true)); },
             OP_FALSE => { push(es, v_bool(false)); },
-            OP_CONST => { push(es, es.consts[es.code[pc]]); pc += 1; },
-            OP_STR => { push(es, v_str(es.code[pc])); pc += 1; },
+            OP_CONST => { push(es, es.consts[code_operand(es, pc)]); pc += 1; },
+            OP_STR => { push(es, v_str(code_operand(es, pc))); pc += 1; },
             OP_POP => { es.sp -= 1; },
             OP_DUP => { push(es, es.stack[es.sp - 1]); },
             OP_DUP2 => { let a = es.stack[es.sp - 2]; let b = es.stack[es.sp - 1]; push(es, a); push(es, b); },
             OP_DUP3 => { let a = es.stack[es.sp - 3]; let b = es.stack[es.sp - 2]; let c = es.stack[es.sp - 1]; push(es, a); push(es, b); push(es, c); },
-            OP_PICK => { let n = es.code[pc]; pc += 1; push(es, es.stack[es.sp - 1 - n]); },
+            OP_PICK => { let n = code_operand(es, pc); pc += 1; push(es, es.stack[es.sp - 1 - n]); },
             OP_SWAP => { let a = es.stack[es.sp - 1]; es.stack[es.sp - 1] = es.stack[es.sp - 2]; es.stack[es.sp - 2] = a; },
             OP_ROT3 => {
                 let c = es.stack[es.sp - 1];
@@ -2118,40 +2126,40 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             },
             OP_GET_VAR => {
                 var e = env;
-                var h = es.code[pc];
+                var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                push(es, es.env_vals[es.envs[e].start + es.code[pc + 1]]);
+                push(es, es.env_vals[es.envs[e].start + code_operand(es, pc + 1)]);
                 pc += 2;
             },
             OP_GET_VAR_CHK => {
                 var e = env;
-                var h = es.code[pc];
+                var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                let v = es.env_vals[es.envs[e].start + es.code[pc + 1]];
+                let v = es.env_vals[es.envs[e].start + code_operand(es, pc + 1)];
                 if v.k == VK_TDZ {
-                    if es.code[pc + 2] == A_THIS_PSEUDO { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
+                    if code_operand(es, pc + 2) == A_THIS_PSEUDO { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
                     else { ok = throw_ref(es, "Cannot access variable before initialization"); }
                 } else { push(es, v); }
                 pc += 3;
             },
             OP_SET_VAR => {
                 var e = env;
-                var h = es.code[pc];
+                var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                es.env_vals[es.envs[e].start + es.code[pc + 1]] = es.stack[es.sp - 1];
+                es.env_vals[es.envs[e].start + code_operand(es, pc + 1)] = es.stack[es.sp - 1];
                 pc += 2;
             },
             OP_INIT_THIS => {
                 var e = env;
-                var h = es.code[pc];
+                var h = code_operand(es, pc);
                 while h > 0 { e = es.envs[e].parent; h -= 1; }
-                let slot = es.envs[e].start + es.code[pc + 1];
+                let slot = es.envs[e].start + code_operand(es, pc + 1);
                 if es.env_vals[slot].k != VK_TDZ { ok = throw_ref(es, "Super constructor may only be called once"); }
                 else { es.env_vals[slot] = es.stack[es.sp - 1]; }
                 pc += 2;
             },
             OP_GET_GLOBAL => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 let world = es.frames[fi].world;
                 let global = realm_global(es, world);
@@ -2177,7 +2185,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_TYPEOF_GLOBAL => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 let world = es.frames[fi].world;
                 let global = realm_global(es, world);
@@ -2194,8 +2202,8 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_SET_GLOBAL => {
-                let name = es.code[pc];
-                let mode = es.code[pc + 1];
+                let name = code_operand(es, pc);
+                let mode = code_operand(es, pc + 1);
                 pc += 2;
                 let v = es.stack[es.sp - 1];
                 let world = es.frames[fi].world;
@@ -2223,7 +2231,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_DECL_GVAR => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 let world = es.frames[fi].world;
                 let global = realm_global(es, world);
@@ -2235,7 +2243,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_DECL_GLEX => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 let v = pop(es);
                 let world = es.frames[fi].world;
@@ -2251,13 +2259,13 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_DEL_VAR => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 let r = delete_prop(es, realm_global(es, es.frames[fi].world), name);
                 push(es, v_bool(r));
             },
             OP_PUSH_ENV => {
-                env = env_new(es, env, es.code[pc]);
+                env = env_new(es, env, code_operand(es, pc));
                 pc += 1;
             },
             OP_POP_ENV => { env = es.envs[env].parent; },
@@ -2269,7 +2277,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             OP_COPY_ENV => { env = env_copy(es, env); },
             OP_THIS_GLOBAL => { push(es, v_obj(realm_this(es, es.frames[fi].world))); },
             OP_GET_PROP, OP_GET_METHOD, OP_GET_PROP_KEEP => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 let b = es.stack[es.sp - 1];
                 var v = v_undef();
@@ -2296,7 +2304,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_SET_PROP => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 let v = pop(es);
                 let b = es.stack[es.sp - 1];
@@ -2353,7 +2361,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 es.stack[es.sp - 1] = v;
             },
             OP_DEL_PROP => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 let b = pop(es);
                 if b.k == VK_OBJ {
@@ -2407,7 +2415,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_DEFINE_FIELD => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 let v = pop(es);
                 define_own(es, es.stack[es.sp - 1].r, key, v, PF_DEFAULT);
@@ -2419,8 +2427,8 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if !ok2 { ok = false; } else { define_own(es, es.stack[es.sp - 1].r, key, v, PF_DEFAULT); }
             },
             OP_DEFINE_ACCESSOR => {
-                let kind = es.code[pc];
-                let en = es.code[pc + 1];
+                let kind = code_operand(es, pc);
+                let en = code_operand(es, pc + 1);
                 pc += 2;
                 let f = pop(es);
                 let k = pop(es);
@@ -2466,13 +2474,13 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 ok = copy_data_properties(es, o, src, -1, 0);
             },
             OP_CLOSURE => {
-                let t = es.code[pc];
+                let t = code_operand(es, pc);
                 pc += 1;
                 push(es, v_obj(closure_in_world(es, t, env, es.frames[fi].world)));
             },
             OP_REGEX => {
-                let src = es.code[pc];
-                let flags = es.code[pc + 1];
+                let src = code_operand(es, pc);
+                let flags = code_operand(es, pc + 1);
                 pc += 2;
                 es.frames[fi].pc = pc;
                 let r, ok2 = regexp_create(es, src, flags);
@@ -2542,7 +2550,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if a.k == VK_NUM && b.k == VK_NUM && es.code[pc] == OP_JF {
                     es.sp -= 1;
                     if number_compare(op, a.n, b.n) { pc += 2; }
-                    else { pc = code_base + es.code[pc + 1]; }
+                    else { pc = code_base + code_operand(es, pc + 1); }
                 } else {
                     es.frames[fi].pc = pc;
                     let r, ok2 = op_compare(es, op, a, b);
@@ -2577,7 +2585,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 if ok2 { es.stack[es.sp - 1] = v_obj(o); } else { ok = false; }
             },
             OP_WITH_HAS => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 es.frames[fi].pc = pc;
                 let a = es.stack[es.sp - 1];
@@ -2597,7 +2605,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_HAS_PRIVATE => {
-                let key = es.code[pc];
+                let key = code_operand(es, pc);
                 pc += 1;
                 let b = es.stack[es.sp - 1];
                 if b.k != VK_OBJ { ok = throw_type(es, "Cannot use 'in' operator to search for a private field in a non-object"); }
@@ -2653,47 +2661,47 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             },
             OP_STEP => {
                 let slot = local_slot(es, env, pc);
-                let skip = es.code[pc + 2];
+                let skip = code_operand(es, pc + 2);
                 pc += 3;
                 if es.env_vals[slot].k == VK_NUM {
                     if skip > 0 { es.env_vals[slot].n += 1.0; pc += skip; }
                     else { es.env_vals[slot].n -= 1.0; pc -= skip; }
                 }
             },
-            OP_REDUCE => { pc = reduce_loop(es, es.code[pc], code_base, env); },
+            OP_REDUCE => { pc = reduce_loop(es, code_operand(es, pc), code_base, env); },
             OP_SCAN => {
-                let top = code_base + es.code[pc];
-                scan_loop(es, env, top, code_base + es.code[pc + 1]);
+                let top = code_base + code_operand(es, pc);
+                scan_loop(es, env, top, code_base + code_operand(es, pc + 1));
                 pc = top;
             },
-            OP_JMP => { pc = code_base + es.code[pc]; },
+            OP_JMP => { pc = code_base + code_operand(es, pc); },
             OP_JF => {
                 let v = pop(es);
-                if !truthy(es, v) { pc = code_base + es.code[pc]; } else { pc += 1; }
+                if !truthy(es, v) { pc = code_base + code_operand(es, pc); } else { pc += 1; }
             },
             OP_JT => {
                 let v = pop(es);
-                if truthy(es, v) { pc = code_base + es.code[pc]; } else { pc += 1; }
+                if truthy(es, v) { pc = code_base + code_operand(es, pc); } else { pc += 1; }
             },
             OP_JF_KEEP => {
-                if !truthy(es, es.stack[es.sp - 1]) { pc = code_base + es.code[pc]; } else { es.sp -= 1; pc += 1; }
+                if !truthy(es, es.stack[es.sp - 1]) { pc = code_base + code_operand(es, pc); } else { es.sp -= 1; pc += 1; }
             },
             OP_JT_KEEP => {
-                if truthy(es, es.stack[es.sp - 1]) { pc = code_base + es.code[pc]; } else { es.sp -= 1; pc += 1; }
+                if truthy(es, es.stack[es.sp - 1]) { pc = code_base + code_operand(es, pc); } else { es.sp -= 1; pc += 1; }
             },
             OP_JNN_KEEP => {
-                if !is_nullish(es.stack[es.sp - 1]) { pc = code_base + es.code[pc]; } else { es.sp -= 1; pc += 1; }
+                if !is_nullish(es.stack[es.sp - 1]) { pc = code_base + code_operand(es, pc); } else { es.sp -= 1; pc += 1; }
             },
             OP_JNULLISH => {
-                let extra = es.code[pc];
+                let extra = code_operand(es, pc);
                 if is_nullish(es.stack[es.sp - 1]) {
                     es.sp -= extra + 1;
                     push(es, v_undef());
-                    pc = code_base + es.code[pc + 1];
+                    pc = code_base + code_operand(es, pc + 1);
                 } else { pc += 2; }
             },
             OP_CALL, OP_NEW => {
-                let argc = es.code[pc];
+                let argc = code_operand(es, pc);
                 pc += 1;
                 es.frames[fi].pc = pc;
                 es.frames[fi].env = env;
@@ -2745,7 +2753,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
             },
             OP_SUPER_CALL, OP_SUPER_CALL_SPREAD => {
                 var argc: i64 = 0;
-                if op == OP_SUPER_CALL { argc = es.code[pc]; pc += 1; }
+                if op == OP_SUPER_CALL { argc = code_operand(es, pc); pc += 1; }
                 es.frames[fi].pc = pc;
                 if op == OP_SUPER_CALL_SPREAD {
                     let arr = pop(es);
@@ -2839,12 +2847,12 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 ok = throw_type(es, "Assignment to constant variable.");
             },
             OP_THROW_REF => {
-                let name = es.code[pc];
+                let name = code_operand(es, pc);
                 pc += 1;
                 ok = throw_not_defined(es, name);
             },
             OP_TRY_PUSH, OP_CATCH_PUSH => {
-                let target = code_base + es.code[pc];
+                let target = code_base + code_operand(es, pc);
                 pc += 1;
                 let h = Handler { frame: fi, pc: target, sp: es.sp, env: env, is_catch: op == OP_CATCH_PUSH };
                 if es.hp < es.handlers.len { es.handlers[es.hp] = h; } else { es.handlers.push(h); }
@@ -2863,7 +2871,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_ITER_STEP => {
-                let target = es.code[pc];
+                let target = code_operand(es, pc);
                 pc += 1;
                 es.frames[fi].pc = pc;
                 let it = es.stack[es.sp - 2];
@@ -2955,7 +2963,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 push(es, v_obj(en));
             },
             OP_FOR_IN_NEXT => {
-                let target = es.code[pc];
+                let target = code_operand(es, pc);
                 pc += 1;
                 let en = es.stack[es.sp - 1].r;
                 let keys = es.objs[en].b;
@@ -2975,7 +2983,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_COPY_REST => {
-                let n = es.code[pc];
+                let n = code_operand(es, pc);
                 pc += 1;
                 es.frames[fi].pc = pc;
                 let src = es.stack[es.sp - 1 - n];
@@ -2985,13 +2993,13 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 push(es, v_obj(o));
             },
             OP_ARG => {
-                let i = es.code[pc];
+                let i = code_operand(es, pc);
                 pc += 1;
                 let fr = es.frames[fi];
                 if i < fr.argc { push(es, es.stack[fr.args + i]); } else { push(es, v_undef()); }
             },
             OP_REST_ARGS => {
-                let i = es.code[pc];
+                let i = code_operand(es, pc);
                 pc += 1;
                 let fr = es.frames[fi];
                 let a = array_new(es);
@@ -3039,9 +3047,9 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_CLASS => {
-                let t = es.code[pc];
-                let has_super = es.code[pc + 1];
-                let name = es.code[pc + 2];
+                let t = code_operand(es, pc);
+                let has_super = code_operand(es, pc + 1);
+                let name = code_operand(es, pc + 2);
                 pc += 3;
                 es.frames[fi].pc = pc;
                 var proto_parent = P_OBJECT;
@@ -3069,14 +3077,14 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                     add_prop(es, ctor, A_NAME, v_str(if name >= 0 { name } else { A_EMPTY }), PF_CONF);
                     add_prop(es, ctor, A_PROTOTYPE, v_obj(proto), 0);
                     add_prop(es, proto, A_CONSTRUCTOR, v_obj(ctor), PF_HIDDEN);
-                    es.tmpls[t].name = name;
+                    es.tmpls[t].name = name as i32;
                     push(es, v_obj(ctor));
                     push(es, v_obj(proto));
                 }
             },
             OP_CLASS_METHOD => {
-                let kind = es.code[pc];
-                let st = es.code[pc + 1];
+                let kind = code_operand(es, pc);
+                let st = code_operand(es, pc + 1);
                 pc += 2;
                 let f = pop(es);
                 let k = pop(es);
@@ -3099,7 +3107,7 @@ recursive fn run(es: Es&, floor: i64) -> i64 {
                 }
             },
             OP_CLASS_FIELD => {
-                let st = es.code[pc];
+                let st = code_operand(es, pc);
                 pc += 1;
                 es.frames[fi].pc = pc;
                 let f = pop(es);
@@ -3191,7 +3199,7 @@ fn unwind(es: Es&, floor: i64) -> bool {
         es.hp -= 1;
         if h.is_catch && es.exc.k == VK_RETSIG { continue; }
         // a loop's handler is for its body, not for its iterator
-        if es.code[h.pc] == OP_LOOP_CATCH && es.frames[h.frame].pc <= es.tmpls[es.frames[h.frame].tmpl].code_start + es.code[h.pc + 1] { continue; }
+        if es.code[h.pc] == OP_LOOP_CATCH && es.frames[h.frame].pc <= es.tmpls[es.frames[h.frame].tmpl].code_start + code_operand(es, h.pc + 1) { continue; }
         es.fp = h.frame + 1;
         es.sp = h.sp;
         es.frames[h.frame].pc = h.pc;

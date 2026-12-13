@@ -802,6 +802,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593 => { return; }, // append and prelude setup
+        1477 => { return; }, // gc_text traces each active animation overlay
         1585 => { return; }, // asciiLower only reads the input
         1462, 1474, 1531 => { return; }, // UTF-8 conversion, image decode, draw
         _ => {},

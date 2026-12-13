@@ -929,6 +929,14 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
             css_push(es, id, cv_kw(t.s), imp);
             return;
         }
+        // Declarations and computed style rows are traced. Reuse a
+        // sampled transform without making every old frame a native root.
+        if id == X_TRANSFORM {
+            let at = es.units.len;
+            for i in lo..hi { es.units.push(es.units[i]); }
+            css_push(es, id, CVal { k: CV_STR, s: js_tail(es, at) }, imp);
+            return;
+        }
         var value = css_text(es, lo, hi);
         if id == X_BACKGROUND_IMAGE && hi - lo >= 512 { value = js_text(es, value); }
         css_push(es, id, CVal { k: CV_STR, s: value }, imp);

@@ -124,16 +124,16 @@ recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { ret
 // es_core's native records. These exclude allocator slack, hash indexes,
 // rendering buffers and the process hosting CDP.
 fn heap_slots(es: const Es&) -> i64 {
-    return es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 16 +
+    return es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 8 +
         (es.els.len + es.env_vals.len + es.consts.len) * 16 + es.envs.len * 32 +
-        es.maptabs.len * 24 + es.mapents.len * 72 + es.strs.len * 64 +
-        es.units.len * 2 + es.bytes.len + es.code.len * 4 + es.src.len;
+        es.maptabs.len * 24 + es.mapents.len * 65 + es.strs.len * 46 +
+        es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len) * 4;
 }
 fn heap_used(es: const Es&) -> i64 {
     var free: i64 = 0;
     var o = es.gc_free;
     while o >= 0 { free += 1; o = es.objs[o].a; }
-    return heap_slots(es) - free * 96 - es.gc_text_free.len * 64;
+    return heap_slots(es) - free * 96 - es.gc_text_free.len * 46;
 }
 fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     let used = heap_used(es);
@@ -224,6 +224,33 @@ recursive fn handle(es: Es&, line: const u8[:]) {
     }
 }
 
+// A build-time run records one bit per allocation during web.js setup.
+// Only the order of the free slots changes. Real reachability always comes
+// from this run's collection, even with an older or incomplete profile.
+fn boot_order(es: Es&, first: i64, data: const u8[:]) {
+    if data.len == 0 || data.len > 16384 { return; }
+    var lo = first;
+    var hi = first + data.len * 8;
+    es.objs.resize(hi, Obj { cls: -1 });
+    var prev: i64 = -1;
+    for i in data.len * 8 {
+        var slot = lo;
+        if ((data[i >> 3] as i64) & (1 << (i & 7))) != 0 { lo += 1; }
+        else { hi -= 1; slot = hi; }
+        if prev < 0 { es.gc_free = slot; } else { es.objs[prev].a = slot; }
+        prev = slot;
+    }
+}
+fn boot_record(es: const Es&, first: i64) {
+    var data: u8[>..] = [];
+    data.resize((es.objs.len - first + 7) / 8, 0);
+    for id in first..es.objs.len {
+        if es.objs[id].cls < 0 { continue; }
+        let i = id - first;
+        data[i >> 3] = ((data[i >> 3] as i64) | (1 << (i & 7))) as! u8;
+    }
+    write_stdout(data[..]);
+}
 // One document, made before the line that says what is in it is read: what
 // comes up to there is shared by every engine that comes of this process.
 fn main() {
@@ -242,6 +269,16 @@ fn main() {
     es.src.append("(() => {\n");
     var path: u8[>..] = [];
     arg(arg_count() - 1, path);
+    var mode: u8[>..] = [];
+    if arg_count() == 3 { arg(1, mode); }
+    let record = mode[..] == "--record-startup";
+    if !record {
+        let dir = path.len;
+        path.append("/web.slots");
+        var data: u8[>..] = [];
+        if read_file(path[..], data) { boot_order(es, roots, data[..]); }
+        path.resize(dir);
+    }
     path.append("/web.js");
     if !read_asset(path[..], es.src) { write_stderr("cannot read web.js\n"); return; }
     es.src.append("\n})();\n");
@@ -260,6 +297,7 @@ fn main() {
     } else { let e = es.exc; page_error(es, e); out_flush(es); }
     world_init(es, 0);
     gc_init(es, roots);
+    if record { boot_record(es, roots); return; }
     es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.

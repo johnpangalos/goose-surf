@@ -41,7 +41,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         return -1;
     }
     var c = Cs {};
-    es.scripts.push(ScriptMark { tmpl: es.tmpls.len, code: es.code.len, constants: es.consts.len,
+    es.scripts.push(ScriptMark { tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len, constants: es.consts.len,
         reductions: es.reductions.len, marks: es.mark_pc.len, src: start, files: es.srcs.len - 1 });
     let t = compile_script(c, p, es, fi, false);
     if c.err {

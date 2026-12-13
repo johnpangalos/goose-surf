@@ -99,7 +99,7 @@ const PF_HIDDEN: i64 = 6; // writable + configurable, not enumerable
 // Keep the common data-property record to 40 bytes. Only accessors
 // need a getter/setter pair, owned by a single property and reused on
 // redefinition. Slot zero is the empty pair.
-struct Accessor { getter: i64 = -1, setter: i64 = -1 }
+struct Accessor { getter: i32 = -1, setter: i32 = -1 }
 struct Prop {
     key: i64,
     v: Val,
@@ -115,10 +115,10 @@ struct Str {
     hash: u64 = 0,
     hashed: bool = false,
     managed: bool = false,
-    atom: i64 = -1,     // interned twin, -1 unknown
+    atom: i32 = -1,     // interned twin, -1 unknown
     index: i64 = -2,    // array index value, -1 none, -2 unknown
-    chain: i64 = -1,    // next atom with the same hash bucket
-    room: i64 = -1,     // where it can grow, -1 nowhere
+    chain: i32 = -1,    // next atom with the same hash bucket
+    room: i32 = -1,     // where it can grow, -1 nowhere
 }
 // Units from lo0 to hi0 that a string being added to grows into; lo..hi are taken.
 struct Room { lo0: i64, lo: i64, hi: i64, hi0: i64 }
@@ -144,19 +144,19 @@ const HOT_CALLS: i64 = 16;
 struct Tmpl {
     code_start: i64 = 0,
     code_len: i64 = 0,
-    nparams: i64 = 0,     // declared length
-    param_start: i64 = -1, // consecutive argument slots bound at frame entry
-    nslots: i64 = 0,      // env size
-    flags: i64 = 0,
-    name: i64 = -1,       // atom
+    nparams: i32 = 0,     // declared length
+    param_start: i32 = -1, // consecutive argument slots bound at frame entry
+    nslots: i32 = 0,      // env size
+    flags: i32 = 0,
+    name: i32 = -1,       // atom
     src_start: i64 = 0,
     src_end: i64 = 0,
-    this_slot: i64 = -1,
-    args_slot: i64 = -1,
-    newtarget_slot: i64 = -1,
-    func_slot: i64 = -1,
-    self_slot: i64 = -1,   // self binding for named function expressions
-    home_slot: i64 = -1,
+    this_slot: i32 = -1,
+    args_slot: i32 = -1,
+    newtarget_slot: i32 = -1,
+    func_slot: i32 = -1,
+    self_slot: i32 = -1,   // self binding for named function expressions
+    home_slot: i32 = -1,
     tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, -1 for generic, below -1 for host specializations
     world: i64 = 0,       // whose globals it sees, see Es.realms
 }
@@ -188,7 +188,7 @@ struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 // URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
 // A script and its nested functions form one unit. Instructions and constants
 // can refer to each other within the unit by absolute indices.
-struct ScriptMark { tmpl: i64, code: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
+struct ScriptMark { tmpl: i64, code: i64, wide: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
 struct TemplateSite { pc: i64, obj: i64 }
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
@@ -563,8 +563,10 @@ root struct Es {
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
-    // Final opcodes, slot indices and jump offsets. Keep compiler arithmetic wide.
-    code: i32[>..] = [],
+    // Stable word offsets let the interpreter jump without decoding a stream.
+    code: u16[>..] = [],
+    wide_base: i32[>..] = [],
+    wide_code: i32[>..] = [],
     reductions: Reduction[>..] = [],
     leaves: Leaf[>..] = [],
     consts: Val[>..] = [],
@@ -1522,7 +1524,7 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     for i in sa.len { es.units[lo + i] = es.units[sa.start + i]; }
     for i in sb.len { es.units[lo + sa.len + i] = es.units[sb.start + i]; }
     es.rooms.push(Room { lo0: lo0, lo: lo, hi: lo + n, hi0: lo + n + after });
-    es.strs.push(Str { start: lo, len: n, room: es.rooms.len - 1 });
+    es.strs.push(Str { start: lo, len: n, room: (es.rooms.len - 1) as i32 });
     return es.strs.len - 1;
 }
 
@@ -1537,13 +1539,13 @@ fn intern(es: Es&, id: i64) -> i64 {
     var cur = head;
     while cur >= 0 {
         if str_eq(es, cur, id) {
-            es.strs[id].atom = cur;
+            es.strs[id].atom = cur as i32;
             return cur;
         }
         cur = es.strs[cur].chain;
     }
-    es.strs[id].atom = id;
-    es.strs[id].chain = head;
+    es.strs[id].atom = id as i32;
+    es.strs[id].chain = head as i32;
     if head >= 0 { es.atoms.update(h, id) { it = id; }; }
     else { es.atoms.insert(h, id); }
     return id;
@@ -1721,7 +1723,8 @@ fn num_to_units(out: u16[>..]&, n: f64, scratch: u8[>..]&) {
 }
 fn push_ascii(out: u16[>..]&, s: const u8[:]) { for c in s { out.push(c as u16); } }
 
-fn num_to_str(es: Es&, n: f64) -> i64 {
+fn num_to_str(es: Es&, n: f64) -> i64 { return number_text(es, n, false); }
+fn number_text(es: Es&, n: f64, js: bool) -> i64 {
     if n == 0.0 { return atom(es, "0"); }
     if n >= 0.0 && n < 1000.0 && n == floor(n) {
         es.buf.clear();
@@ -1731,6 +1734,7 @@ fn num_to_str(es: Es&, n: f64) -> i64 {
     let start = es.units.len;
     var scratch: u8[>..] = [];
     num_to_units(es.units, n, scratch);
+    if js { return js_tail(es, start); }
     return str_from_tail(es, start);
 }
 
@@ -1989,7 +1993,7 @@ fn clear_access(es: Es&, p: i64) {
 }
 fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
     let a = es.props[p].access;
-    let pair = Accessor { getter: getter, setter: setter };
+    let pair = Accessor { getter: getter as i32, setter: setter as i32 };
     if a != 0 { es.accessors[a] = pair; }
     else {
         es.props[p].access = es.accessors.len as i32;

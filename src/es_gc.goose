@@ -22,6 +22,14 @@ fn gc_init(es: Es&, roots: i64) {
     // roots, then trace from the window and its hooks before forking. The
     // descriptor objects and scopes used during installation can go away.
     if roots < es.objs.len && gc_reclaim(es) {
+        // Sweep links free IDs in descending order. Drop the unused tail
+        // before trim_memory releases startup pages to the system.
+        var end = es.objs.len;
+        while end > roots && es.gc_free == end - 1 {
+            end -= 1;
+            es.gc_free = es.objs[end].a;
+        }
+        es.objs.resize(end);
         es.gc_index.clear();
         es.gc_live.clear();
         es.gc_env.clear();
@@ -92,6 +100,8 @@ fn gc_text(es: Es&) {
     for file in es.file_faces { gc_keep_text(es, file.name); }
     for i in es.nodes.len {
         let node = es.nodes[i];
+        let animated = es.css_over.get(i);
+        if animated { gc_keep_text(es, animated); }
         if node.creation_trace >= 0 { gc_keep_text(es, node.creation_trace as i64); }
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
     }
@@ -936,6 +946,8 @@ fn gc_scripts(es: Es&) {
     es.scripts.resize(n);
     es.tmpls.resize(cut.tmpl);
     es.code.resize(cut.code);
+    es.wide_code.resize(cut.wide);
+    es.wide_base.resize((cut.code + 255) / 256);
     es.consts.resize(cut.constants);
     es.reductions.resize(cut.reductions);
     es.mark_pc.resize(cut.marks);

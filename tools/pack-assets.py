@@ -32,3 +32,5 @@ for path in [src / "web.js", *fonts]:
     target.with_name(path.name + ".lz4").write_bytes(len(data).to_bytes(4, "little") + buf[:n])
 for name in ["host.js", "editing.js", "scene_host.wasm"]:
     shutil.copyfile(src / name, dest / name)
+if (src / "web.slots").exists():
+    shutil.copyfile(src / "web.slots", dest / "web.slots")

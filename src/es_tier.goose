@@ -4,8 +4,8 @@ import es_compile;
 
 fn local_slot(es: const Es&, env: i64, at: i64) -> i64 {
     var e = env;
-    for _ in es.code[at] { e = es.envs[e].parent; }
-    return es.envs[e].start + es.code[at + 1];
+    for _ in code_operand(es, at) { e = es.envs[e].parent; }
+    return es.envs[e].start + code_operand(es, at + 1);
 }
 
 // An index term has no array. A bad array guard stops before the next
@@ -16,7 +16,7 @@ fn invariant_term(v: Val) -> Series {
     return Series { start: 0 };
 }
 fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
-    if es.code[pc] == OP_CONST { return invariant_term(es.consts[es.code[pc + 1]]); }
+    if es.code[pc] == OP_CONST { return invariant_term(es.consts[code_operand(es, pc + 1)]); }
     let slot = local_slot(es, env, pc + 1);
     if slot == index { return Series {}; }
     let a = es.env_vals[slot];
@@ -25,7 +25,7 @@ fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
     }
     if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
     var key: i64 = -1;
-    if es.code[pc + 7] == OP_GET_PROP { key = es.code[pc + 8]; }
+    if es.code[pc + 7] == OP_GET_PROP { key = code_operand(es, pc + 8); }
     return Series { start: es.objs[a.r].el_start, len: es.objs[a.r].el_len, field: key, site: pc };
 }
 fn series_value(es: Es&, s: Series, i: i64) -> Val {
@@ -55,7 +55,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     let limit = base + plan.limit;
     var n: f64 = 0.0;
     if es.code[limit] == OP_CONST {
-        let v = es.consts[es.code[limit + 1]];
+        let v = es.consts[code_operand(es, limit + 1)];
         if v.k != VK_NUM { return top; }
         n = v.n;
     } else {
@@ -103,7 +103,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     es.env_vals[acc] = v_num(sum);
     es.env_vals[index] = v_int(i);
     if (i as f64) < n { return top; }
-    return base + es.code[base + plan.exit];
+    return base + code_operand(es, base + plan.exit);
 }
 
 // Compile frequently called leaves to native expression
@@ -114,18 +114,18 @@ fn leaf_operand(es: const Es&, t: i64, start: i64, end: i64) -> Operand, i64 {
     var x = Operand { site: start };
     var p = start;
     if p + 2 <= end && es.code[p] == OP_CONST {
-        x.constant = es.code[p + 1];
+        x.constant = code_operand(es, p + 1);
         return x, p + 2;
     }
-    if p + 3 <= end && es.code[p] == OP_GET_VAR && es.code[p + 1] == 0 {
-        x.arg = es.code[p + 2] - es.tmpls[t].param_start;
+    if p + 3 <= end && es.code[p] == OP_GET_VAR && code_operand(es, p + 1) == 0 {
+        x.arg = code_operand(es, p + 2) - es.tmpls[t].param_start;
         if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
         p += 3;
-    } else if p + 4 <= end && es.code[p] == OP_GET_VAR_CHK && es.code[p + 1] == 0 &&
-        es.code[p + 2] == es.tmpls[t].this_slot && es.code[p + 3] == A_THIS_PSEUDO {
+    } else if p + 4 <= end && es.code[p] == OP_GET_VAR_CHK && code_operand(es, p + 1) == 0 &&
+        code_operand(es, p + 2) == es.tmpls[t].this_slot && code_operand(es, p + 3) == A_THIS_PSEUDO {
         p += 4;
     } else { return x, -1; }
-    if p + 2 <= end && es.code[p] == OP_GET_PROP { x.key = es.code[p + 1]; p += 2; }
+    if p + 2 <= end && es.code[p] == OP_GET_PROP { x.key = code_operand(es, p + 1); p += 2; }
     return x, p;
 }
 fn leaf_op(op: i64) -> bool { return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV; }
@@ -142,7 +142,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
     if p + 3 <= end && es.code[p] == OP_DUP && es.code[p + 1] == OP_GET_PROP &&
         a.key < 0 && a.constant < 0 {
         leaf.store = true;
-        leaf.a.key = es.code[p + 2];
+        leaf.a.key = code_operand(es, p + 2);
         p += 3;
     }
     if p < end && es.code[p] != OP_RETURN {
@@ -154,7 +154,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
         p = bp + 1;
     }
     if leaf.store {
-        if leaf.first == 0 || p + 3 >= end || es.code[p] != OP_SET_PROP || es.code[p + 1] != leaf.a.key || es.code[p + 2] != OP_POP { return -1; }
+        if leaf.first == 0 || p + 3 >= end || es.code[p] != OP_SET_PROP || code_operand(es, p + 1) != leaf.a.key || es.code[p + 2] != OP_POP { return -1; }
         let result, rp = leaf_operand(es, t, p + 3, end);
         if rp < 0 || result.arg != a.arg || result.key != leaf.a.key { return -1; }
         p = rp;
@@ -162,14 +162,14 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
         // Recognize a ternary or an early return. Both paths must join
         // at a return without skipping any other bytecode.
         if p + 2 < end && es.code[p] == OP_JF {
-            let other = tm.code_start + es.code[p + 1];
+            let other = tm.code_start + code_operand(es, p + 1);
             if other <= p + 2 || other >= end { return -1; }
             let c, cp = leaf_operand(es, t, p + 2, other);
             let d, dp = leaf_operand(es, t, other, end);
             if cp < 0 || cp >= other || dp < 0 || dp >= end { return -1; }
             if es.code[cp] == OP_RETURN {
                 if cp + 1 != other { return -1; }
-            } else if es.code[cp] != OP_JMP || cp + 2 != other || tm.code_start + es.code[cp + 1] != dp {
+            } else if es.code[cp] != OP_JMP || cp + 2 != other || tm.code_start + code_operand(es, cp + 1) != dp {
                 return -1;
             }
             leaf.choose = true;

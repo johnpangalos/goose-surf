@@ -209,7 +209,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 es.buf.append(")");
                 return v_str(str_new(es, es.buf[..])), true;
             }
-            let x, ok = to_string(es, a0);
+            let x, ok = js_conversion_text(es, a0);
             if !ok { return v_undef(), false; }
             s = x;
         }
@@ -709,7 +709,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 radix = to_integer_f(r) as! i64;
                 if radix < 2 || radix > 36 { throw_range(es, "toString() radix must be between 2 and 36"); return v_undef(), false; }
             }
-            if radix == 10 { return v_str(num_to_str(es, n)), true; }
+            if radix == 10 { return v_str(number_text(es, n, true)), true; }
             return v_str(radix_string(es, n, radix)), true;
         },
         511 => {

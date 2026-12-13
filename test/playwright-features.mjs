@@ -219,6 +219,41 @@ T.styleChanges = async ({ page }) => {
   assert.deepEqual(result, [[[3],[3,6],[3,6],[3,9],[3,6,9],[3,9]],179]);
 };
 
+// Seek to distinct positions. The current declaration and values held by
+// script must survive collection, while previous frame strings can go.
+T.motionLifetime = async ({page,context}) => {
+  await page.setContent('<style>body{margin:0}div{width:20px;height:20px}</style><div></div>');
+  await page.evaluate(() => {
+    const box=document.querySelector('div');
+    const a=box.animate({transform:['translateX(0px)','translateX(256px)'],opacity:[0,1]},2048);
+    a.pause();
+    window.saved=[];
+    window.seek=start=>{
+      for (let i=start;i<start+64;i++) {
+        a.currentTime=i;
+        if (Math.abs(box.getBoundingClientRect().x-i/8)>.01) throw Error('Wrong position at '+i);
+      }
+      saved.push(String((start+63) / 2048));
+    };
+    window.position=()=>[box.getBoundingClientRect().x, +getComputedStyle(box).opacity, saved.slice()];
+  });
+  const c=await context.newCDPSession(page);
+  const targetId=real ? null : (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const samples=[], expected=[];
+  for (let start=0;start<1024;start+=64) {
+    await page.evaluate(i=>seek(i),start);
+    await c.send('HeapProfiler.collectGarbage');
+    const [x,opacity,saved]=await page.evaluate(()=>position());
+    const time=start+63;
+    expected.push(String(time/2048));
+    assert.deepEqual(saved,expected);
+    assert.ok(Math.abs(x-time/8)<.01 && Math.abs(opacity-time/2048)<.00001);
+    if (!real) samples.push((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes);
+  }
+  if (!real) assert.ok(samples.at(-1)-samples[4]<65536,JSON.stringify(samples));
+  await c.detach();
+};
+
 T.motionTiming = async ({ page }) => {
   const values = await page.evaluate(() => {
     const t = document.body.animate({opacity:[0, 1]}, {duration:100, delay:20, endDelay:30, iterations:2});

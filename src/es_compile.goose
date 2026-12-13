@@ -232,10 +232,26 @@ fn mark_at(c: Cs&, pos: i64) {
     c.mark_pc.push(c.code.len);
     c.mark_pos.push(pos);
 }
+// An opcode or small operand occupies a single word. Each block of 256
+// words can also address up to 256 signed operands in wide_code. Keeping
+// the two streams separate leaves jump offsets and source positions intact.
+const CODE_WIDE: i64 = 65280;
+fn code_push(es: Es&, v: i64) {
+    if (es.code.len & 255) == 0 { es.wide_base.push(es.wide_code.len as i32); }
+    if v >= 0 && v < CODE_WIDE { es.code.push(v as! u16); return; }
+    let off = es.wide_code.len - es.wide_base[es.code.len >> 8];
+    es.code.push((CODE_WIDE + off) as! u16);
+    es.wide_code.push(v as i32);
+}
+fn code_operand(es: const Es&, pc: i64) -> i64 {
+    let v = es.code[pc] as i64;
+    if v < CODE_WIDE { return v; }
+    return es.wide_code[es.wide_base[pc >> 8] + (v & 255)];
+}
 // A function's code, from mark on, is done: move it and its places to es.
 fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     let start = es.code.len;
-    for i in mark..c.code.len { es.code.push(c.code[i] as i32); }
+    for i in mark..c.code.len { code_push(es, c.code[i]); }
     c.code.resize(mark, 0);
     for i in marks..c.mark_pc.len {
         if es.quiet_tmpls == 0 { break; }
@@ -597,7 +613,7 @@ recursive fn compile_named(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
         let x = unparen(p, id);
         if p.nodes[x].k == N_FUNC {
             let t = compile_function(c, p, es, p.nodes[x].a);
-            es.tmpls[t].name = name;
+            es.tmpls[t].name = name as i32;
             emit1(c, OP_CLOSURE, t);
             return;
         }
@@ -2117,7 +2133,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let marks = c.mark_pc.len;
     c.nfns += 1;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags, inner: c.nfns });
-    es.tmpls[t].flags = tf;
+    es.tmpls[t].flags = tf as i32;
     let arrow = (fr.flags & FN_ARROW) != 0;
     let s = push_scope(c, true, true);
     c.scopes[s].arrow = arrow;
@@ -2125,22 +2141,22 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     // pseudo bindings
     if !arrow {
         let b_this = declare(c, s, A_THIS_PSEUDO, BK_PSEUDO);
-        es.tmpls[t].this_slot = c.binds[b_this].slot;
+        es.tmpls[t].this_slot = c.binds[b_this].slot as i32;
         let b_nt = declare(c, s, A_NEWTARGET_PSEUDO, BK_PSEUDO);
-        es.tmpls[t].newtarget_slot = c.binds[b_nt].slot;
+        es.tmpls[t].newtarget_slot = c.binds[b_nt].slot as i32;
         let b_home = declare(c, s, A_HOME_PSEUDO, BK_PSEUDO);
-        es.tmpls[t].home_slot = c.binds[b_home].slot;
+        es.tmpls[t].home_slot = c.binds[b_home].slot as i32;
         let b_fn = declare(c, s, A_FN_PSEUDO, BK_PSEUDO);
-        es.tmpls[t].func_slot = c.binds[b_fn].slot;
+        es.tmpls[t].func_slot = c.binds[b_fn].slot as i32;
         if fn_uses(p, es, fi, 0, A_ARGUMENTS) {
             let b_args = declare(c, s, A_ARGUMENTS, BK_VAR);
-            es.tmpls[t].args_slot = c.binds[b_args].slot;
+            es.tmpls[t].args_slot = c.binds[b_args].slot as i32;
         }
     }
     // self-name for named function expressions
     if (fr.flags & FN_EXPR) != 0 && fr.name >= 0 {
         let b_self = declare(c, s, fr.name, BK_FUNC);
-        es.tmpls[t].self_slot = c.binds[b_self].slot;
+        es.tmpls[t].self_slot = c.binds[b_self].slot as i32;
     }
     // Distinct simple parameters occupy a consecutive range. A duplicate
     // name or a collision with a pseudo binding must keep the normal prologue.
@@ -2152,7 +2168,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         collect_pattern_names(c, p, x, s, BK_PARAM);
     }
     if c.scopes[s].nslots - first_param != fr.nparams { direct = false; }
-    if direct { es.tmpls[t].param_start = first_param; }
+    if direct { es.tmpls[t].param_start = first_param as i32; }
     // vars & function-level lexicals
     if (fr.flags & FN_MODULE_BODY) == 0 {
         for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
@@ -2160,7 +2176,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     }
     if fr.nparams > 0 && fn_uses(p, es, fi, 0, A_ARGUMENTS) && es.tmpls[t].args_slot < 0 && !arrow {
         let b_args = declare(c, s, A_ARGUMENTS, BK_VAR);
-        es.tmpls[t].args_slot = c.binds[b_args].slot;
+        es.tmpls[t].args_slot = c.binds[b_args].slot as i32;
     }
     // Destructuring, defaults, rest or aliased slots need bytecode.
     if !direct { for i in fr.nparams {
@@ -2191,13 +2207,13 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     pop_scope(c);
     // move code into es.code
     let start = code_done(c, es, mark, marks);
-    if c.fctx[c.fctx.len - 1].inner == c.nfns && (tf & (TF_ASYNC | TF_GEN)) == 0 { es.tmpls[t].flags = es.tmpls[t].flags | TF_CLOSED; }
+    if c.fctx[c.fctx.len - 1].inner == c.nfns && (tf & (TF_ASYNC | TF_GEN)) == 0 { es.tmpls[t].flags = es.tmpls[t].flags | TF_CLOSED as i32; }
     c.fctx.pop();
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
-    es.tmpls[t].nparams = fr.length;
-    es.tmpls[t].nslots = c.scopes[s].nslots;
-    es.tmpls[t].name = fr.name;
+    es.tmpls[t].nparams = fr.length as i32;
+    es.tmpls[t].nslots = c.scopes[s].nslots as i32;
+    es.tmpls[t].name = fr.name as i32;
     es.tmpls[t].src_start = fr.src_start;
     es.tmpls[t].src_end = fr.src_end;
     return t;
@@ -2230,7 +2246,7 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
     var nm = name;
     if n.a >= 0 { nm = n.a; }
     if nm < 0 { nm = A_EMPTY; }
-    es.tmpls[ctor_t].name = nm;
+    es.tmpls[ctor_t].name = nm as i32;
     es.tmpls[ctor_t].src_start = (n.n as i64);
     es.tmpls[ctor_t].src_end = p.nodes[id].end + p.base;
     var has_super: i64 = 0;
@@ -2281,7 +2297,7 @@ fn default_ctor(c: Cs&, es: Es&, derived: bool, has_fields: bool) -> i64 {
     let t = es.tmpls.len;
     var flags = TF_CTOR | TF_STRICT;
     if derived { flags = flags | TF_DERIVED; }
-    es.tmpls.push(Tmpl { flags: flags });
+    es.tmpls.push(Tmpl { flags: flags as i32 });
     let start = es.code.len;
     // slots: this, newtarget, home, fn
     es.tmpls[t].this_slot = 0;
@@ -2290,13 +2306,13 @@ fn default_ctor(c: Cs&, es: Es&, derived: bool, has_fields: bool) -> i64 {
     es.tmpls[t].func_slot = 3;
     es.tmpls[t].nslots = 4;
     if derived {
-        es.code.push(OP_DEFAULT_SUPER as i32);
+        code_push(es, OP_DEFAULT_SUPER);
     } else {
-        es.code.push(OP_GET_VAR as i32); es.code.push(0); es.code.push(3);
-        es.code.push(OP_GET_VAR as i32); es.code.push(0); es.code.push(0);
-        es.code.push(OP_INIT_FIELDS as i32);
+        code_push(es, OP_GET_VAR); code_push(es, 0); code_push(es, 3);
+        code_push(es, OP_GET_VAR); code_push(es, 0); code_push(es, 0);
+        code_push(es, OP_INIT_FIELDS);
     }
-    es.code.push(OP_RET_UNDEF as i32);
+    code_push(es, OP_RET_UNDEF);
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
     return t;
@@ -2313,7 +2329,7 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     var tf: i64 = 0;
     if (fr.flags & FN_STRICT) != 0 { tf = TF_STRICT; }
     if (fr.flags & FN_ASYNC) != 0 { tf = tf | TF_ASYNC; }
-    es.tmpls[t].flags = tf;
+    es.tmpls[t].flags = tf as i32;
     let mark = c.code.len;
     let marks = c.mark_pc.len;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: fr.flags });
@@ -2379,20 +2395,20 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let fr = p.funcs[fi];
     let t = es.tmpls.len;
     es.tmpls.push(Tmpl { world: es.compile_world });
-    es.tmpls[t].flags = TF_STRICT;
+    es.tmpls[t].flags = TF_STRICT as i32;
     let mark = c.code.len;
     let marks = c.mark_pc.len;
     c.fctx.push(FnCtx { fi: fi, code_mark: mark, scope: -1, targets_mark: c.targets.len, tmpl: t, flags: FN_STRICT });
     let s = push_scope(c, true, true);
     c.fctx[c.fctx.len - 1].scope = s;
     let b_this = declare(c, s, A_THIS_PSEUDO, BK_PSEUDO);
-    es.tmpls[t].this_slot = c.binds[b_this].slot;
+    es.tmpls[t].this_slot = c.binds[b_this].slot as i32;
     let b_nt = declare(c, s, A_NEWTARGET_PSEUDO, BK_PSEUDO);
-    es.tmpls[t].newtarget_slot = c.binds[b_nt].slot;
+    es.tmpls[t].newtarget_slot = c.binds[b_nt].slot as i32;
     let b_home = declare(c, s, A_HOME_PSEUDO, BK_PSEUDO);
-    es.tmpls[t].home_slot = c.binds[b_home].slot;
+    es.tmpls[t].home_slot = c.binds[b_home].slot as i32;
     let b_fn = declare(c, s, A_FN_PSEUDO, BK_PSEUDO);
-    es.tmpls[t].func_slot = c.binds[b_fn].slot;
+    es.tmpls[t].func_slot = c.binds[b_fn].slot as i32;
     let b_meta = declare(c, s, atom(es, "%meta"), BK_CONST);
     let b_import = declare(c, s, atom(es, "%import"), BK_CONST);
     module_arg(c, 0, c.binds[b_meta].slot);
@@ -2426,7 +2442,7 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     c.fctx.pop();
     es.tmpls[t].code_start = start;
     es.tmpls[t].code_len = es.code.len - start;
-    es.tmpls[t].nslots = c.scopes[s].nslots;
+    es.tmpls[t].nslots = c.scopes[s].nslots as i32;
     es.tmpls[t].src_start = fr.src_start;
     es.tmpls[t].src_end = fr.src_end;
     return t;

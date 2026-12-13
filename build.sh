@@ -42,6 +42,14 @@ mkdir -p out/assets/fonts
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cat src/web/*.js > out/assets/web.js
+# Optional hint for the order of object allocations during page startup.
+# Building elsewhere can still work if this kernel cannot run the engine.
+if out/ks-engine --record-startup out/assets > out/assets/web.slots.new && [[ -s out/assets/web.slots.new ]]; then
+  mv out/assets/web.slots.new out/assets/web.slots
+else
+  rm -f out/assets/web.slots.new out/assets/web.slots
+  echo 'Skipping the optional startup allocation profile' >&2
+fi
 cp src/editing/commands.js out/assets/editing.js
 
 # Use the system HTTP/WebSocket implementation on supported Linux builds.
