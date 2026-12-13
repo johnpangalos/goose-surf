@@ -27,6 +27,10 @@ node tools/bench-browser.mjs goose mixed
 node tools/bench-browser.mjs goose cards
 node tools/bench-browser.mjs goose sparse
 node tools/bench-browser.mjs goose separated
+node tools/bench-browser.mjs goose layers
+node tools/bench-browser.mjs goose children
+node tools/bench-browser.mjs goose masks
+node tools/bench-browser.mjs goose backdrop
 node tools/bench-browser.mjs goose resources
 node tools/bench-browser.mjs goose lifetime
 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium static
@@ -117,6 +121,13 @@ that both the moving card and the stationary chart change in the PNG.
 The [frame tests](../test/retained.mjs) compare canvas edits inside a
 transformed group with fresh redraws at three device scales.
 
+The [moving label comparison](animated-effects.json) used `RUNS=12`
+and `CPU_TIME=1` with `compare`. Use the host, engine and assets from
+`82728c9` as the baseline and `ed8965d` as the newer browser. In
+`children` the eleventh card animates its label independently while its
+chart stays still. The `masks` and `backdrop` cases keep the chart updates
+and add a gradient mask or an inverted backdrop to each label.
+
 The [partial frame comparison](partial-rendering.json) used
 `RUNS=12 CPU_TIME=1` with `compare` for `sparse`, `separated`, `cards`,
 `mixed` and `paint`. Use the host, engine and assets from `a44d5dd`
@@ -134,7 +145,7 @@ and a previous build.
 
 For recording, see [CDP screencasts](../CDP.md#screencast-behavior).
 
-Each row benchmark uses a fresh page in a warm browser,
+Each of `script`, `static` and `resize` uses a fresh page in a warm browser,
 loads 500 rows, changes the first row's height 20 times while reading
 layout, and takes a 1280 × 800 PNG. It checks geometry, content and sample
 pixels. Timings in milliseconds exclude browser startup and page creation.
@@ -284,3 +295,24 @@ and the chart update uses `canvas` and `medianCaptureMs`. The rotating
 boxes chart uses the per-run `medianCaptureMs` for `paint` from
 [current-measurements.json](current-measurements.json). Each chart starts
 at zero and scales the bars to the largest value in that chart.
+
+
+## Starting a fresh browser
+
+The [startup samples](first-png.json) use a fresh process for every page.
+The timer covers the CDP connection, new page, `script` workload and
+PNG transfer. Each Chromium launch has a fresh profile. Both browsers
+can use files already cached in memory. The benchmark discards the first
+run for each browser, rotates their order and closes each process before
+starting the next one.
+
+```sh
+python3 tools/pack-assets.py out/assets out/packed
+RUNS=21 KS_HOST=out/ks-serve KS_ENGINE=out/ks-engine KS_ASSETS=out/packed \
+  CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs compare startup
+```
+
+For the recorded comparison, use the native build at `ed8965d` and
+also set `BASE_HOST`, `BASE_ENGINE` and `BASE_ASSETS` to the corresponding
+files and packed assets from `2e6a177`. Kitesurf uses an existing
+WebSocket endpoint and is omitted from this launch measurement.

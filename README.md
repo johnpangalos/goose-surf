@@ -19,6 +19,10 @@ long on this workload.
 
 ![Time to build, update and capture a page in milliseconds. Goose Surf 16.5, Chromium 44.9, Kitesurf 191.8.](docs/charts/page-time.svg)
 
+Starting a **fresh browser** for each job took
+[39.04 ms from launch through the PNG](ROADMAP.md#launch-through-the-first-png)
+on the same page. Chromium took 136.86 ms. Those are medians of 21 runs.
+
 ### Resize 500 rows 20 times in 1.99 ms
 
 In a [separate 18-run comparison](ROADMAP.md#resizing-a-list), each
@@ -67,16 +71,17 @@ frame scheduling.
 
 ### Moving cards with live charts
 
-We gave each card a chart and tilted its label. Two of 48 cards moved
-while a third redrew its chart. Goose Surf took **5.07 ms per PNG**
-and used **47.5 MiB** of memory across the browser. Chromium took
-50.18 ms and Kitesurf took 19.58 ms. When all 48 cards moved and
-contained text only, the times were 11.55, 34.18 and 14.38 ms respectively.
+Two cards moved while a third redrew its chart. Goose Surf took
+**4.95 ms per PNG** and used **35.6 MiB** across the browser.
+Chromium took 49.89 ms and Kitesurf took 19.92 ms. When all 48 cards
+moved and contained text only, the times were 8.57, 33.90 and 15.18 ms
+respectively. [See the results for moving labels and masks](ROADMAP.md#moving-labels-and-effects).
 
-Lower is better in each chart. Times exclude browser startup and page
-creation. The [page and memory tests](docs/compact-vm.json) and the
-[canvas test](docs/capture-bands.json) use medians of 12 runs. The [animation results](docs/animation-memory.json)
-are medians of nine runs.
+Lower is better in each chart. Chart times exclude browser startup and
+page creation. The [page and memory tests](docs/compact-vm.json),
+[canvas test](docs/capture-bands.json) and [card tests](docs/animated-effects.json)
+use medians of 12 runs. The [rotating boxes](docs/animation-memory.json)
+use medians of nine runs.
 
 [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
 

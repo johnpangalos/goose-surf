@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 139 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 142 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -1316,6 +1316,55 @@ older build added 456 KiB with all 48 text cards moving. This is one
 sample per page and build. The [raw observations](docs/compact-vm.json)
 include both PSS and the VM's text allocation count in bytes.
 
+### Launch through the first PNG
+
+For a job that runs just once, startup can take longer than the page
+itself. The native engine now starts with the window and compiled
+browser scripts it recorded at build time. An edited script still goes
+through the compiler. The [startup check](test/prelude.py) compares a
+packed build with a development tree and a locally edited script.
+
+| Median of 21 fresh processes | Start and open page | Total through first PNG | PSS after capture |
+| --- | ---: | ---: | ---: |
+| Goose `2e6a177` | 76.39 ms | 87.78 ms | 25.63 MiB |
+| Goose `ed8965d` | 26.63 ms | 39.04 ms | 25.89 MiB |
+| Chromium 159 | 65.83 ms | 136.86 ms | 255.43 MiB |
+
+Each browser created 500 rows in JavaScript, changed a class and read
+layout 20 times, then returned a 1280 × 800 PNG. Each total includes
+launch, CDP connection and page creation. The operating system could
+keep files cached. Kitesurf already had a running endpoint, so it has
+no comparable launch time here. [Samples](docs/first-png.json) and
+[commands](docs/benchmarks.md#starting-a-fresh-browser) include both
+Goose revisions.
+
+### Moving labels and effects
+
+On 48 cards with charts, a change to one label now refreshes only the
+layers that contain it. Canvas writes, image replacements and child
+animations use one revision counter. A child fading out still changes
+its parent's pixels. A gradient mask uses the group's own styles.
+A translucent group can also keep a filtered backdrop when all its
+source pixels come from inside the group.
+
+| Median seek to PNG | Goose `82728c9` | Goose `ed8965d` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| 48 moving boxes with mixed corners | 6.87 ms | 5.76 ms | 33.26 ms | 9.41 ms |
+| 48 moving text cards | 11.88 ms | 8.57 ms | 33.90 ms | 15.18 ms |
+| Two moving text cards | 3.41 ms | 3.30 ms | 48.80 ms | 15.23 ms |
+| Two moving cards and one updating chart | 4.99 ms | 4.95 ms | 49.89 ms | 19.92 ms |
+| Two moving cards and an independently animated label | 8.30 ms | 4.75 ms | 50.12 ms | 19.55 ms |
+| Updating chart and gradient masks on the labels | 27.57 ms | 4.54 ms | 50.36 ms | 21.37 ms |
+| Updating chart and backdrop filters on the labels | 24.50 ms | 4.60 ms | 49.99 ms | 24.07 ms |
+
+[Each of 12 runs](docs/animated-effects.json) measured 12 frames after
+two warm-ups. A separate check removed each effect or rewound the label
+and confirmed that the corresponding pixels changed in all three browsers.
+The extra retained images raised median process-tree PSS by 1.56 MiB
+with masks and 1.45 MiB with backdrop filters. References to other
+resources and backdrops that depend on the scene behind a group still
+require a fresh draw.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1338,16 +1387,13 @@ include both PSS and the VM's text allocation count in bytes.
    separate run. [Eight live frames](#keeping-eight-frames-live) kept
    their event and layout state through 9,600 replacements. At 2,400
    replacements Goose took 9.44 s compared with Chromium's 5.60 s.
-3. **Rendering and timing.** Animated layers on a solid canvas can
-   reuse untouched pixels and compressed PNG bands. The [426-frame
-   comparison](test/retained.mjs) includes separate changes in opposite
-   corners, overlap, scrolling and clips. In a separate timing trace,
-   projecting mixed corners used 5.48 ms of 12.69 ms of CPU per frame.
-   Mask generation took 0.05 ms. The next gains depend on reducing
-   projection cost and extending reuse to more display lists.
-   [Nested layers](#animated-layers-and-live-charts) can reuse static
-   effects and track changing canvases. Independently animated children,
-   backdrop filters and masks still take the full rendering path.
+3. **Rendering and timing.** The [570-frame comparison](test/retained.mjs)
+   covers scrolling, clips, shape edges and separate changes in opposite
+   corners. [Moving labels and effects](#moving-labels-and-effects)
+   can reuse local pixels. Group effects that read outside the group
+   and multiply blended layers remain expensive. Capture times describe
+   a client seeking a paused animation. They do not measure display
+   cadence under sustained script and layout work.
 4. **Broader compatibility.** The [CDP inventory](CDP.md) records 185
    handlers, 6 acknowledgments and 6 missing commands. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
