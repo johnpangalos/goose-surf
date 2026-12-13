@@ -10,11 +10,24 @@ import es_lib;
 fn gc_slots(es: const Es&) -> i64 {
     return es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
 }
+fn gc_slot_bytes(es: const Es&) -> i64 {
+    return es.objs.len * 85 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
+        es.envs.len * 12 + es.mapents.len * 29 + es.maptabs.len * 12;
+}
 fn gc_budget(es: Es&) {
     es.gc_retired = 0;
     let used = gc_slots(es);
     let slack = if es.gc_host { max(12288, used / 2) } else { max(16384, used / 4) };
     es.gc_next = used + slack;
+    // Large pages can reuse object slots while allocating many small
+    // properties and values. Avoid tracing the entire live graph on every
+    // such burst. Bound additional headroom and keep independent limits
+    // for text, images, buffers, frames, nodes and scripts.
+    es.gc_bytes_min = 0;
+    if !es.gc_host && used >= 131072 {
+        let bytes = gc_slot_bytes(es);
+        es.gc_bytes_min = bytes + min(8388608, bytes / 5);
+    }
     es.gc_node_next = es.nodes.len + 4096;
     es.gc_script_next = es.scripts.len + 2048;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
@@ -1170,16 +1183,27 @@ fn gc_sweep(es: Es&) {
     }
     es.objs.resize(end);
     var n: i64 = 0;
+    var first = es.props.len;
     for i in es.props.len {
         if es.gc_index[i] < 0 { continue; }
         es.gc_index[i] = n;
-        if i != n { es.props[n] = es.props[i]; }
+        if i != n {
+            if n < first { first = n; }
+            es.props[n] = es.props[i];
+        }
         n += 1;
     }
     es.props.resize(n);
-    // Keep shared pages read-only while their slots stay put. Dead
-    // objects have already lost their index entries above. Only moved
-    // properties need a new index value, even on a partially moved list.
+    // Dead objects have lost their entries. When much of the table has
+    // moved, translate the remaining slots in order rather than hashing
+    // and probing every key again. Frozen entries stay read-only.
+    let scan = es.pmap_count > 0 && es.pmap_slots.len <= 4 * (n - first);
+    if scan {
+        for j in es.pmap_slots.len {
+            let p = es.pmap_slots[j].prop;
+            if p >= first { es.pmap_slots[j].prop = es.gc_index[p] as i32; }
+        }
+    }
     es.field_ic.clear();
     es.global_ic.clear();
     es.dom_map_size_ver = -1;
@@ -1204,7 +1228,7 @@ fn gc_sweep(es: Es&) {
             let p = es.gc_index[old];
             let item = es.props[p];
             if item.next >= 0 && es.gc_index[item.next] != item.next { es.props[p].next = es.gc_index[item.next] as i32; }
-            if was_base || (o.indexed && p != old) { pmap_insert(es, pkey(i, item.key), p); }
+            if was_base || (!scan && o.indexed && p != old) { pmap_insert(es, pkey(i, item.key), p); }
             old = item.next;
         }
     }
@@ -1482,7 +1506,7 @@ fn gc_idle(es: Es&) {
     let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
-    if used < es.gc_next && within { return; }
+    if within && (used < es.gc_next || es.gc_bytes_min > 0 && gc_slot_bytes(es) < es.gc_bytes_min) { return; }
     // The initial DOM is usually live. Allow one further burst before
     // compacting it, regardless of how far the first load overshot the
     // budget. The long-lived host and large text bursts collect promptly.
@@ -1499,8 +1523,7 @@ fn gc_scratch(es: Es&) {
     es.gc_nodes.clear();
 }
 fn gc_weight(es: const Es&) -> i64 {
-    return es.objs.len * 85 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
-        es.envs.len * 12 + es.mapents.len * 29 + es.strs.len * 30 +
+    return gc_slot_bytes(es) + es.strs.len * 30 +
         es.units.len * 2 + es.bytes.len + es.ipix.len;
 }
 fn gc_collect(es: Es&) -> bool {
