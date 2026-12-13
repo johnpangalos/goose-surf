@@ -2874,10 +2874,8 @@ fn span_rgb(data: u8[>..]&, at: i64, color: i64, width: i64, stride: i64, rows: 
         data[row..row+size].copy_from(data[at..at+size]);
     }
 }
-// The first byte of every PNG row is the filter method. Leave it at zero.
 fn span_rows(es: Es&, start: i64, end: i64, stride: i64) {
-    es.zin.resize((end-start) * stride, 0);
-    span_rgb(es.zin, 1, es.span_bg, es.pw, stride, end-start);
+    for y in start..end { es.zin.append(es.scan_row[..]); }
     for i in es.spans.len {
         let op = es.spans[i];
         let r = op.ink;
@@ -3125,6 +3123,13 @@ fn png_bands(es: Es&) {
     let rows = band_rows(stride);
     let count = (es.ph + rows - 1) / rows;
     let keep = es.frame_ready;
+    // Materialize the background (including filter byte 0) just once.
+    // Append copies a whole row without clearing the band before painting.
+    if es.span_ready && keep {
+        es.scan_row.resize(stride + 1, 0);
+        es.scan_row[0] = 0;
+        span_rgb(es.scan_row, 1, es.span_bg, es.pw, stride + 1, 1);
+    }
     let prev = keep && es.frame_partial && es.png_bands.len == count;
     if !prev {
         es.png_bands.clear();
