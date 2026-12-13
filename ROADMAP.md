@@ -14,7 +14,7 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 120 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 121 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
@@ -1184,6 +1184,47 @@ against Chromium, replacing a stylesheet and immediately calling
 `getAnimations()` exposed a missed transition. Both hosts now find
 the transition and agree on the midpoint after 100 width changes.
 
+### Compact script storage
+
+The VM now uses two bytes per instruction word. Large and signed operands
+go into a separate table so jumps keep their original addresses. A small,
+optional allocation hint groups objects that survive startup together.
+The collector checks which objects are still in use before returning
+unused space to the system. For large arrays filled with a single value,
+an isolated write needs just one slot. A second change within the same
+256 entries creates a copy of that region.
+
+The [12-run comparison](docs/compact-vm.json) rotated all four builds
+with a fresh page per run. Each cell gives median elapsed time in ms
+and median browser process tree PSS in MiB.
+
+| Workload | Goose `a5c76d7` | Goose `8e6d79c` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Build, change and capture 500 rows | 16.66 / 31.38 | 16.50 / 28.08 | 44.93 / 186.43 | 191.84 / 587.25 |
+| Load, resize and capture 500 rows | 17.60 / 32.69 | 16.81 / 29.24 | 62.93 / 218.10 | 190.73 / 578.98 |
+| Change and check 1,024 entries out of ten million | 3.24 / 29.99 | 2.51 / 22.04 | 7.99 / 201.46 | 97.36 / 602.40 |
+| Search a changing DOM collection 4,000 times | 5.44 / 25.17 | 4.15 / 22.24 | 26.19 / 170.73 | 55.77 / 554.71 |
+| Seek and capture two moving text cards | 3.29 / 40.60 | 3.40 / 36.59 | 33.76 / 186.41 | 14.14 / 506.95 |
+| Seek and capture cards with a changing chart | 4.99 / 47.38 | 5.13 / 43.26 | 50.27 / 200.15 | 19.83 / 549.52 |
+
+All ten workloads used less memory. The five animation cases took
+0.11 to 0.34 ms longer per frame in this run. Capturing 60 edited
+scenes took 108.89 ms, up from 106.96 ms. With packed assets the build
+occupies 9.48 MiB, or 78.59 MiB including the linked libraries on this
+machine. Chromium measured 280.23 and 298.49 MiB respectively.
+
+The [collector checks](test-engine-gc.py) exercise long jumps,
+66,000 constants in a script, live closures and sparse writes across
+collections. The [animation check](test/playwright-features.mjs)
+keeps JavaScript references to earlier frame values while seeking 1,024
+times. The current transform stays live and obsolete strings can be freed.
+
+In a separate run with 1,001 screenshots per workload, PSS changed by
+at most 4 KiB between frames 501 and 1,001 on each of four pages. The
+older build added 456 KiB with all 48 text cards moving. This is one
+sample per page and build. The [raw observations](docs/compact-vm.json)
+include both PSS and the VM's text allocation count in bytes.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1218,7 +1259,7 @@ the transition and agree on the midpoint after 100 width changes.
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. Crypto, Intl and browser automation
    remain partial. The 500-row task achieved tenfold gains over Kitesurf
-   in time and PSS. Chromium took 2.8 times as long and used 6.0 times as
+   in time and PSS. Chromium took 2.7 times as long and used 6.6 times as
    much memory. With shared libraries included, the size ratio is 3.8.
    The broader target across both reference browsers remains open.
 
