@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 161 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 162 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 25 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 24 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -31,7 +31,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
 | Fetch | continueRequest, disable, enable, failRequest, fulfillRequest | — | continueWithAuth |
-| Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizeScrollGesture, synthesizeTapGesture | — | synthesizePinchGesture |
+| Input | dispatchDragEvent, dispatchKeyEvent, dispatchMouseEvent, dispatchTouchEvent, imeSetComposition, insertText, setIgnoreInputEvents, synthesizePinchGesture, synthesizeScrollGesture, synthesizeTapGesture | — | — |
 | Kitesurf | boaForceCollect, disposeRenderer, getConnectionInfo, getFontFaces, getLayoutMode, getMemoryStats, getMemprofDump, getNavigatePhases, getPageState, getPaintDamageSince, getRendererInfo, getSceneStats, getScreencastStatus, getSessionInfo, hasPendingCriticalResources, markPaintDamage, resetMemprof, setControlValue, setLayoutMode, setPartialRaster | — | getRbiResources, getSceneHostManifest, getSceneResources, readSceneHost, recordScene, sceneFrameAck, setOutboundFilters, setStorageState, startSceneStream, stopSceneStream |
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
@@ -252,6 +252,15 @@ frame under the pointer. The page can see the types while hovering. It
 gets the payload on drop if the target accepts an allowed operation.
 Cancelling clears the target. File drags and default text insertion are
 outside this subset.
+
+`Input.synthesizePinchGesture` uses a desktop wheel gesture by default.
+A page can cancel the gesture. Zoom ranges from 1× to 4× around the
+requested anchor. Visible viewport metrics, input coordinates, PNGs
+and screencasts follow the new scale. The layout viewport keeps its
+size. `Emulation.setPageScaleFactor` also accepts an absolute scale.
+The touch source sends two contacts to page handlers without desktop
+zoom. Intermediate frames, speed control and mobile viewport rules
+are outside this subset.
 
 `Input.dispatchTouchEvent` accepts individual contacts and batches. The
 engine tracks each identifier and its original hit target through movement,

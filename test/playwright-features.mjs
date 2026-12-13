@@ -2615,6 +2615,60 @@ T.composition = async ({page,context}) => {
   await page.waitForFunction(() => document.querySelector('div').scrollTop === 70);
   await client.detach();
 };
+T.pinch = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  await page.setViewportSize({width:640,height:480});
+  await page.setContent(`<!doctype html><style>
+    body{width:1280px;height:1200px;margin:0;background:#f4f4f4}
+    #chip{position:absolute;left:120px;top:80px;background:orange;width:80px;height:80px}
+  </style><div id="chip"></div>`);
+  await page.evaluate(() => {
+    window.changes = [];
+    for (const type of ['resize','scroll']) visualViewport.addEventListener(type, () => changes.push(type));
+    document.addEventListener('click', e => window.clicked = [e.target.id,e.clientX,e.clientY]);
+    document.addEventListener('wheel', e => {
+      if (e.ctrlKey && window.blockZoom) { e.preventDefault(); window.canceled = true; }
+    }, {passive:false});
+  });
+  const pinch = scaleFactor => c.send('Input.synthesizePinchGesture',{x:160,y:120,scaleFactor,relativeSpeed:1500});
+  const metrics = async () => {
+    const {cssLayoutViewport:l,cssVisualViewport:v} = await c.send('Page.getLayoutMetrics');
+    return [l.clientWidth,l.clientHeight,v.clientWidth,v.clientHeight,v.pageX,v.pageY,v.scale].map(n=>Math.round(n));
+  };
+  await pinch(2);
+  assert.deepEqual(await metrics(),[640,480,320,240,80,60,2]);
+  const {data} = await c.send('Page.captureScreenshot',{format:'png'});
+  const rgb = colors(Buffer.from(data,'base64'),640,480);
+  const pixel = (x,y) => rgb.readUIntBE(3*(y*640+x),3);
+  assert.deepEqual([pixel(60,55),pixel(90,55),pixel(230,190),pixel(250,190)],
+    [0xf4f4f4,0xffa500,0xffa500,0xf4f4f4]);
+  for (const type of ['mousePressed','mouseReleased'])
+    await c.send('Input.dispatchMouseEvent',{type,x:70,y:40,button:'left',clickCount:1});
+  assert.deepEqual(await page.evaluate(()=>clicked),['chip',150,100]);
+  assert.deepEqual(await page.evaluate(()=>{
+    const v=visualViewport;
+    return [innerWidth,innerHeight,v.width,v.height,v.offsetLeft,v.offsetTop,v.scale].map(n=>Math.round(n))
+      .concat(changes.includes('resize'),changes.includes('scroll'));
+  }),[640,480,320,240,80,60,2,true,true]);
+  await page.evaluate(()=>{ scrollTo(0,100); window.blockZoom = true; });
+  await pinch(1.5);
+  assert.equal(await page.evaluate(()=>window.canceled),true);
+  assert.deepEqual(await metrics(),[640,480,320,240,80,160,2]);
+  assert.equal(await page.evaluate(()=>Math.round(visualViewport.pageTop)),160);
+  await page.evaluate(()=>window.blockZoom = false);
+  await pinch(0.25);
+  assert.deepEqual(await metrics(),[640,480,640,480,0,100,1]);
+  await c.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
+  assert.deepEqual(await metrics(),[640,480,320,240,0,100,2]);
+  await c.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});
+  assert.deepEqual(await metrics(),[640,480,640,480,0,100,1]);
+  await page.evaluate(() => {
+    window.counts = [];
+    for (const t of ['touchstart','touchend']) document.addEventListener(t,e=>counts.push(e.touches.length));
+  });
+  await c.send('Input.synthesizePinchGesture',{x:320,y:240,scaleFactor:2,gestureSourceType:'touch'});
+  assert.deepEqual(await page.evaluate(()=>counts),[1,2,1,0]);
+};
 T.touchScroll = async ({page,context}) => {
   const client = await context.newCDPSession(page);
   const touch = (type,y) => client.send('Input.dispatchTouchEvent',{type,touchPoints:y ? [{x:80,y}] : []});

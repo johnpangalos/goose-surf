@@ -36,8 +36,19 @@ getter('origin', () => K.originHere()); getter('isSecureContext', () => /^(https
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 expose('name', ''); expose('status', '');
 expose('screen', { get width() { return vp()[0]; }, get height() { return vp()[1]; }, get availWidth() { return vp()[0]; }, get availHeight() { return vp()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } });
-expose('visualViewport', Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, scale: 1 }));
-Object.defineProperty(G.visualViewport, 'width', { get: () => vp()[0] }); Object.defineProperty(G.visualViewport, 'height', { get: () => vp()[1] });
+// Page scale clips a smaller window out of the layout viewport. Keep it
+// separate from devicePixelRatio and CSS pixels used by layout.
+const visual = { x:0, y:0, scale:1 };
+expose('visualViewport', new EventTarget());
+Object.defineProperties(G.visualViewport, {
+  width: { get: () => vp()[0] / visual.scale },
+  height: { get: () => vp()[1] / visual.scale },
+  offsetLeft: { get: () => visual.x },
+  offsetTop: { get: () => visual.y },
+  pageLeft: { get: () => vp()[2] + visual.x },
+  pageTop: { get: () => vp()[3] + visual.y },
+  scale: { get: () => visual.scale }
+});
 // The console: what counts and times is kept here.
 {
   // Wrap the native methods once per window. Mutating the shared console

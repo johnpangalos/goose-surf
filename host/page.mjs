@@ -325,6 +325,37 @@ export class Page {
   dropDialog(frame) { if (this.#dialog?.frame === frame) this.#closeDialog(false, ''); }
 
   // ------------------------------------------------------------- input
+  #zoom = null;
+  get #visual() {
+    return this.#zoom?.base === this.main.base ? this.#zoom : null;
+  }
+  async #setZoom(p) {
+    const base = this.main.base;
+    const v = await this.main.hook('viewportZoom',p);
+    if (this.main.base === base) this.#zoom = v.scale === 1 ? null : { base, ...v };
+    return {};
+  }
+  async #metrics() {
+    const m = await this.main.call('Page.getLayoutMetrics',{});
+    const v = this.#visual;
+    if (v) for (const w of [m.visualViewport, m.cssVisualViewport]) {
+      w.offsetX = v.x;
+      w.offsetY = v.y;
+      w.pageX += v.x;
+      w.pageY += v.y;
+      w.clientWidth /= v.scale;
+      w.clientHeight /= v.scale;
+      w.scale = v.scale;
+    }
+    return m;
+  }
+  async #setMetrics(p, override = true) {
+    this.metrics = override ? p : {};
+    const r = await this.main.call('Emulation.setDeviceMetricsOverride',p);
+    if (this.#visual) await this.#setZoom({absolute:this.#visual.scale});
+    return r;
+  }
+
   async #mouse(p) {
     const grabbed = this.#grab?.engine && p.type !== 'mousePressed' ? this.#grab : null;
     let target;
@@ -361,6 +392,10 @@ export class Page {
   async #capture(options) {
     await this.#drawFrames(this.main);
     await this.main.imagesLoaded();
+    if (!options.clip && this.#visual) {
+      const {cssVisualViewport:v} = await this.#metrics();
+      options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
+    }
     const result = await this.main.call('Page.captureScreenshot',
       {...options, reportRaster:true, skipPartial:!this.browser.renderer.partialRaster});
     this.browser.rendered(result.raster?.partial, result.raster?.size);
@@ -455,17 +490,17 @@ export class Page {
     cast.timer = setTimeout(async () => {
       if (cast !== this.#cast) return;
       try {
-        const { cssVisualViewport: v } = await this.main.call('Page.getLayoutMetrics', {});
+        const { cssVisualViewport: v } = await this.#metrics();
         if (cast !== this.#cast) return;
         const { pageX: x, pageY: y, clientWidth: width, clientHeight: height } = v;
         const dpr = this.metrics.deviceScaleFactor || 1;
         const { format, quality, maxWidth, maxHeight } = cast.options;
-        const scale = Math.min(1, maxWidth > 0 ? maxWidth / (width * dpr) : 1,
+        const scale = Math.min(v.scale, maxWidth > 0 ? maxWidth / (width * dpr) : 1,
           maxHeight > 0 ? maxHeight / (height * dpr) : 1);
         const start = Date.now();
         const { data } = await this.#capture({ format, quality, clip: { x, y, width, height, scale } });
         if (cast !== this.#cast) return;
-        const viewport = [x, y, width, height, dpr].join(',');
+        const viewport = [x, y, width, height, dpr, v.scale].join(',');
         if (data === cast.data && viewport === cast.viewport) {
           cast.idle = Math.min(250, cast.idle * 2);
           this.#scheduleCast(cast, Math.max(cast.interval, cast.idle));
@@ -476,8 +511,8 @@ export class Page {
         cast.idle = 16;
         cast.next = start + cast.interval;
         cast.pending = ++this.#castSequence;
-        const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width,
-          deviceHeight: height, scrollOffsetX: x, scrollOffsetY: y, timestamp: start / 1000 };
+        const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width*v.scale,
+          deviceHeight: height*v.scale, scrollOffsetX: x, scrollOffsetY: y, timestamp: start / 1000 };
         this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
           params: { data, metadata, sessionId: cast.pending } });
       } catch (e) {
@@ -495,6 +530,13 @@ export class Page {
     const domains = this.sessions.get(sessionId);
     const [domain, name] = method.split('.');
     if (domain === 'Input' && this.#ignoreInput.size && (name.startsWith('dispatch') || name.startsWith('synthesize'))) return {};
+    // CDP input positions are CSS pixels from the visible corner.
+    if (domain === 'Input' && this.#visual && method !== 'Input.synthesizePinchGesture') {
+      const {x,y} = this.#visual;
+      const toLayout = pt => ({...pt,x:pt.x+x,y:pt.y+y});
+      if (p.x != null && p.y != null) p = toLayout(p);
+      if (p.touchPoints) p = {...p,touchPoints:p.touchPoints.map(toLayout)};
+    }
     if (name === 'enable' && domain !== 'Fetch') {
       const fresh = !domains.has(domain);
       if (domain === 'Network') this.network.enableBodies(sessionId, p);
@@ -746,8 +788,8 @@ export class Page {
         return { base64Encoded: true, data, eof: true };
       }
       case 'IO.close': this.#streams.delete(p.handle); return {};
-      case 'Emulation.setDeviceMetricsOverride': this.metrics = p; return this.main.call(method, p);
-      case 'Emulation.clearDeviceMetricsOverride': this.metrics = {}; return this.main.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+      case 'Emulation.setDeviceMetricsOverride': return this.#setMetrics(p);
+      case 'Emulation.clearDeviceMetricsOverride': return this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
       case 'Emulation.setScriptExecutionDisabled':
         this.scriptsDisabled = !!p.value;
         await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p)));
@@ -889,6 +931,16 @@ export class Page {
         if (p.ignore) this.#ignoreInput.add(sessionId);
         else this.#ignoreInput.delete(sessionId);
         return {};
+      case 'Page.getLayoutMetrics': return this.#metrics();
+      case 'Input.synthesizePinchGesture': {
+        const {x,y,scaleFactor,gestureSourceType='default'} = p;
+        if (![x,y,scaleFactor].every(Number.isFinite) || scaleFactor <= 0 ||
+            !['default','mouse','touch'].includes(gestureSourceType)) throw Error('Expected a pinch with a positive scale');
+        return this.#setZoom({x,y,factor:scaleFactor,touch:gestureSourceType === 'touch'});
+      }
+      case 'Emulation.setPageScaleFactor':
+        if (!Number.isFinite(p.pageScaleFactor) || p.pageScaleFactor <= 0) throw Error('Invalid page scale');
+        return this.#setZoom({absolute:p.pageScaleFactor});
       case 'Input.dispatchDragEvent': {
         const { type, x, y, data } = p;
         if (!['dragEnter','dragOver','drop','dragCancel'].includes(type) ||

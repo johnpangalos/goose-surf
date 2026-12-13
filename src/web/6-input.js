@@ -1081,4 +1081,37 @@ K.touch = p => {
   }
 };
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
+// A desktop pinch is cancellable at the anchor. Deliver one wheel
+// update and finish the gesture synchronously, without a momentum phase.
+K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
+  if (touch) {
+    // Match the desktop touch path. The page handles two contacts,
+    // without automatically turning their motion into desktop zoom.
+    if (K.touching) return visual;
+    const points = dist => [-1,1].map((sign,id) => ({id,x:visual.x+x,y:visual.y+y+sign*dist}));
+    const start = 40 / Math.max(1,factor);
+    K.touch({type:'touchStart',touchPoints:points(start)});
+    K.touch({type:'touchMove',touchPoints:points(start*factor)});
+    K.touch({type:'touchEnd',touchPoints:[]});
+    return visual;
+  }
+  const scale = Math.max(1, Math.min(4, absolute ?? visual.scale * factor));
+  const [width,height] = vp();
+  if (factor !== undefined) {
+    const at = { x:visual.x+x, y:visual.y+y, modifiers:2 };
+    const t = K.hitTest(at.x,at.y) || document.documentElement;
+    if (!fire(t,new WheelEvent('wheel',mouseInit(at,{deltaY:-100*Math.log(factor)})))) return visual;
+  }
+  const shift = 1 - visual.scale / scale;
+  const clamp = (offset, anchor, size) => Math.max(0, Math.min(
+    size - size/scale, offset + Math.round(anchor * shift)));
+  const left = clamp(visual.x,x,width), top = clamp(visual.y,y,height);
+  const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
+  visual.scale = scale;
+  visual.x = left;
+  visual.y = top;
+  if (resized) fireSimple(G.visualViewport,'resize');
+  if (moved) fireSimple(G.visualViewport,'scroll');
+  return visual;
+};
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };
