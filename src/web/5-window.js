@@ -1093,6 +1093,17 @@ K.open = (d, keepWindow = false) => {
   if (d === document && (unloading || parser.aborted || parser.on || parser.level)) return;
   clearDocumentListeners(d, keepWindow);
   if (d !== document) { for (const c of $.kids(d, false)) removeNode(c); hide(d, WRITTEN, ''); return; }
+  // document.open() from another same-origin window adopts the entry
+  // document's URL without its fragment. The existing session-history
+  // entry keeps its URL until a history operation replaces it.
+  const owner = $.incumbent();
+  if (owner && owner !== G && owner.document && owner.document !== d) {
+    const url = owner.document.URL.split('#')[0];
+    if (/^https?:/.test(url) && new URL(url).origin === K.originHere()) {
+      K.url = url;
+      K.base = null;
+    }
+  }
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);

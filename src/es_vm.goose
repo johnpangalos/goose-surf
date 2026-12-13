@@ -575,6 +575,12 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
             let hv, handled, ok = node_named(es, o, key);
             if handled { return hv, ok; }
         }
+        // An adopted node retains its page wrapper, but code in the
+        // isolated world reads the interface of the containing document.
+        if cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 && !key_is_sym(key) {
+            o = node_interface(es, es.objs[o].a, es.frames[es.fp - 1].world >> 1);
+            continue;
+        }
         let p = own(es, o, key);
         if p >= 0 {
             let pr = es.props[p];
@@ -3927,7 +3933,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                             if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { es.stack[es.sp - 1] = val_unpack(es.props[pp].v); continue; }
                         }
-                    } else if (cls == OC_NODE && (es.objs[o].b <= 0 || (es.objs[o].b == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))))) ||
+                    } else if (cls == OC_NODE && (es.frames[fi].world & 1) == 0 && (es.objs[o].b <= 0 || (es.objs[o].b == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))))) ||
                               (cls == OC_ARGUMENTS && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 && (key == A_LENGTH || key_is_sym(key) || str_index(es, key) < 0)) {
                         var op_own: i64 = -1;
                         if es.objs[o].count > 0 || es.objs[o].seed_idx >= 0 { op_own = cached_field(es, pc, o, key); }
@@ -3978,7 +3984,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     } else if ((cls == OC_ARRAY && key != A_LENGTH) || cls == OC_MAP || cls == OC_SET) && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; hit = true; }
-                    } else if cls == OC_NODE {
+                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
                         let nb = es.objs[o].b;
                         if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                             let cnt = es.objs[o].count;

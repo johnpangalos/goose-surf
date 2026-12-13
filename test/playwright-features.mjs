@@ -3792,6 +3792,62 @@ T.indexedStorage = async ({page,context,browser}) => {
   } finally { await isolated.close(); if (!other.isClosed()) await other.close(); }
 };
 
+T.adoptedWorld = async ({page}) => {
+  await page.goto(base+'/panel#top');
+  const before = await page.evaluate(async () => {
+    const frame=document.createElement('iframe');
+    const loaded=new Promise(r=>frame.onload=r);
+    frame.hidden=true;
+    frame.srcdoc='<!doctype html>';
+    document.body.append(frame);
+    await loaded;
+    const w=frame.contentWindow;
+    w.document.open();
+    w.document.write('<!doctype html><body>');
+    w.document.close();
+    const url=w.document.URL;
+    w.history.replaceState(null,'','/gallery/');
+    const panel=document.createElement('main');
+    panel.style.paddingTop='1400px';
+    document.body.append(panel);
+    const root=panel.attachShadow({mode:'open'});
+    const b=w.document.createElement('button');
+    b.textContent='Next photo';
+    root.append(b);
+    // Virtual document components can present a different parent chain
+    // to their scripts while rendering in a shadow tree in the host.
+    const real=Object.getOwnPropertyDescriptor(w.Node.prototype,'parentNode');
+    Object.defineProperty(w.Node.prototype,'parentNode',{...real,get(){
+      return this===b ? w.document : real.get.call(this);
+    }});
+    Object.defineProperty(b,'getRootNode',{value:()=>w.document});
+    window.clips=[];
+    const c=new w.AbortController();
+    document.addEventListener('clip',()=>clips.push('clip'),{signal:c.signal});
+    const dep=AbortSignal.any([c.signal]);
+    document.dispatchEvent(new Event('clip'));
+    c.abort('cancelled');
+    document.dispatchEvent(new Event('clip'));
+    b.onclick=()=>clips.push(b.parentNode===w.document && b.getRootNode()===w.document ? 'guest' : 'host');
+    let rejected=false;
+    try { AbortSignal.any([c]); } catch(e) { rejected=e instanceof TypeError; }
+    const focus=new FocusEvent('focusout',{relatedTarget:b});
+    return [url,w.document.URL,dep.reason,rejected,focus.relatedTarget===b];
+  });
+  assert.deepEqual(before,[base+'/panel',base+'/gallery/','cancelled',true,true]);
+  const c=await page.context().newCDPSession(page);
+  try {
+    const frameId=(await c.send('Page.getFrameTree')).frameTree.frame.id;
+    const {executionContextId}=await c.send('Page.createIsolatedWorld',{frameId,worldName:'gallery'});
+    const {result}=await c.send('Runtime.evaluate',{contextId:executionContextId,returnByValue:true,
+      expression:`(() => { const root=document.querySelector('main').shadowRoot;
+        const b=root.querySelector('button'); return [b.parentNode===root,b.getRootNode()===root]; })()`});
+    assert.deepEqual(result.value,[true,true]);
+  } finally { await c.detach(); }
+  await page.locator('button').first().click({timeout:5000});
+  assert.deepEqual(await page.evaluate(()=>clips),['clip','guest']);
+};
+
 T.storage = async ({ page, context }) => {
   await page.goto(base + '/');
   await page.evaluate(() => { localStorage.setItem('k', 'v'); localStorage.other = 'x'; sessionStorage.s = '1'; });

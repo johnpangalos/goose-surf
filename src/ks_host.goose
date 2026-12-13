@@ -150,3 +150,5 @@ fn main() {
         gc_idle(es);
     }
 }
+
+fn node_interface(es: Es&, n: i64, nr: i64) -> i64 { return -1; }

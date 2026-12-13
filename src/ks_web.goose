@@ -127,12 +127,10 @@ fn realm_proto(es: Es&, r: i64, rel_key: i64) -> i64 {
     return -1;
 }
 
-fn node_wrap(es: Es&, n: i64) -> i64 {
-    if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
+fn node_interface(es: Es&, n: i64, nr: i64) -> i64 {
     let kind = es.nodes[n].kind;
     let ns = es.nodes[n].ns;
     let nm: i64 = es.nodes[n].name;
-    let nr = node_realm(es, n);
     let pb = nr << 40;
     var proto = P_OBJECT;
     if kind == NK_ELEMENT && ns == 0 {
@@ -181,6 +179,15 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
         let hit = realm_proto(es, nr, key);
         if hit >= 0 { proto = hit; }
     }
+    return proto;
+}
+
+fn node_wrap(es: Es&, n: i64) -> i64 {
+    if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
+    let kind = es.nodes[n].kind;
+    let ns = es.nodes[n].ns;
+    let nm: i64 = es.nodes[n].name;
+    let proto = node_interface(es, n, node_realm(es, n));
     let o = obj_new(es, proto, OC_NODE);
     es.objs[o].a = n;
     if kind == NK_DOCUMENT { es.objs[o].b = NODE_DOC; }

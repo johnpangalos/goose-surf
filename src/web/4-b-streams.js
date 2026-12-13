@@ -503,7 +503,7 @@ const readableFrom = iterable => {
 const pipeOptions = (o, what) => {
   o = asObject(o, what);
   const preventAbort = !!o.preventAbort, preventCancel = !!o.preventCancel, preventClose = !!o.preventClose, { signal } = o;
-  if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError(`${what}: member signal is not of type 'AbortSignal'.`);
+  if (signal !== undefined && !isAbortSignal(signal)) throw new TypeError(`${what}: member signal is not of type 'AbortSignal'.`);
   return { preventAbort, preventCancel, preventClose, signal };
 };
 const pipe = (source, dest, { preventAbort, preventCancel, preventClose, signal }) => {

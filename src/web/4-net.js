@@ -1,5 +1,6 @@
 // --------------------------------------------------------------- abort
 const ALGOS = $.symbol('abort algorithms'), AB = $.symbol('abort');
+const isAbortSignal = signal => !!signal && Object.prototype.hasOwnProperty.call(signal, ALGOS);
 const newSignal = (proto = AbortSignal.prototype) => { const s = Object.create(proto); hide(s, AB, { aborted: false, reason: undefined, sources: [], dependents: [], dependent: false }); hide(s, ALGOS, new Set()); return s; };
 const abortReason = r => (r === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : r);
 const abortSignal = (s, reason) => {
@@ -18,7 +19,7 @@ const anySignal = list => {
   for (const s of list) for (const src of s[AB].dependent ? s[AB].sources : [s]) if (!r[AB].sources.includes(src)) { r[AB].sources.push(src); src[AB].dependents.push(r); }
   return r;
 };
-const signalOf = s => { if (!s || !s[AB]) throw new TypeError('Illegal invocation'); return s[AB]; };
+const signalOf = s => { if (!isAbortSignal(s)) throw new TypeError('Illegal invocation'); return s[AB]; };
 class AbortSignal extends EventTarget {
   constructor() { illegal(); }
   get aborted() { return signalOf(this).aborted; }
@@ -36,7 +37,7 @@ class AbortSignal extends EventTarget {
   static any(signals) {
     need(1, arguments, "'any' on 'AbortSignal'");
     const list = [...signals];
-    for (const s of list) if (!s || !s[AB]) throw new TypeError("Failed to execute 'any' on 'AbortSignal': Failed to convert value to 'AbortSignal'.");
+    for (const s of list) if (!isAbortSignal(s)) throw new TypeError("Failed to execute 'any' on 'AbortSignal': Failed to convert value to 'AbortSignal'.");
     return anySignal(list);
   }
 }
@@ -622,7 +623,7 @@ class Request {
     });
     get('referrerPolicy', v => oneOf(v, REFERRER_POLICIES, 'ReferrerPolicy'));
     let signal = from ? input.signal : null;
-    if (init.signal !== undefined) { signal = init.signal; if (signal !== null && !(signal && signal[AB])) throw new TypeError(`${what}: Failed to convert value to 'AbortSignal'.`); }
+    if (init.signal !== undefined) { signal = init.signal; if (signal !== null && !isAbortSignal(signal)) throw new TypeError(`${what}: Failed to convert value to 'AbortSignal'.`); }
     if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') throw new TypeError(`${what}: 'only-if-cached' can be set only with 'same-origin' mode`);
     r.signal = anySignal(signal ? [signal] : []);
     if (r.mode === 'no-cors' && !/^(GET|HEAD|POST)$/.test(r.method)) throw new TypeError(`${what}: '${r.method}' is unsupported in no-cors mode.`);
