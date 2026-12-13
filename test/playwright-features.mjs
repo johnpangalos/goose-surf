@@ -3792,6 +3792,85 @@ T.indexedStorage = async ({page,context,browser}) => {
   } finally { await isolated.close(); if (!other.isClosed()) await other.close(); }
 };
 
+T.navigationEntries = async ({page}) => {
+  await page.goto(base+'/');
+  const actual = await page.evaluate(async () => {
+    const n=navigation, start=n.currentEntry, log=[];
+    const button=document.createElement('button');
+    document.body.append(button);
+    button.focus();
+    let pending, before, finished;
+    const info={source:'gallery'};
+    const details={index:1};
+    let signal;
+    n.addEventListener('navigate', e=>{
+      signal=e.signal;
+      log.push([e.navigationType,e.hashChange,e.info===info,e.destination.getState().index]);
+      e.intercept({
+        async precommitHandler(ctrl) {
+          before=location.hash;
+          await Promise.resolve();
+          ctrl.redirect('#photo2',{state:{index:2}});
+          ctrl.addHandler(()=>log.push('added'));
+        },
+        handler() {
+          log.push([location.hash,n.transition.to===e.destination,document.activeElement===button]);
+          return new Promise(r=>pending=r);
+        }
+      });
+    },{once:true});
+    const result=n.navigate('#photo1',{info,state:details});
+    result.finished.then(()=>finished=true);
+    details.index=3;
+    const a=await result.committed;
+    const state=a.getState();
+    state.index=9;
+    log.push([before,a.url.endsWith('#photo2'),a.getState().index,!!finished]);
+    pending();
+    log.push([await result.finished===a,document.activeElement===document.body,signal.aborted]);
+    const old=a.key;
+    a.ondispose=()=>log.push('disposed');
+    const b=await n.navigate('#photo3',{history:'replace'}).finished;
+    log.push([old===b.key,a.id!==b.id,a.index,n.canGoBack]);
+    n.updateCurrentEntry({state:{index:3}});
+    await n.traverseTo(start.key).finished;
+    log.push([n.currentEntry===start,n.canGoForward]);
+    const next=await n.forward().finished;
+    log.push([next===b,next.getState().index]);
+    n.onnavigate=e=>{signal=e.signal;e.preventDefault()};
+    const cancelled=n.navigate('#cancel');
+    const errors=await Promise.allSettled([cancelled.committed,cancelled.finished]);
+    log.push([signal.aborted,...errors.map(x=>x.reason.name),location.hash]);
+    return log;
+  });
+  assert.deepEqual(actual,[['push',true,true,1],['#photo2',true,true],'added',['',true,2,false],
+    [true,true,false],'disposed',[true,true,-1,true],[true,true],[true,3],
+    [true,'AbortError','AbortError','#photo3']]);
+};
+
+T.autofocusQueue = async ({page}) => {
+  await page.goto(base+'/');
+  const focused=await page.evaluate(async () => {
+    const first=document.createElement('input'), second=document.createElement('button');
+    first.autofocus=second.autofocus=true;
+    document.body.appendChild(first);
+    document.body.appendChild(second);
+    first.remove();
+    document.body.prepend(first);
+    const early=document.activeElement===document.body;
+    const flush=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    await flush();
+    const winner=document.activeElement===second;
+    second.blur();
+    const last=document.createElement('textarea');
+    last.autofocus=true;
+    document.body.appendChild(last);
+    await flush();
+    return [early,winner,document.activeElement===document.body];
+  });
+  assert.deepEqual(focused,[true,true,true]);
+};
+
 T.adoptedWorld = async ({page}) => {
   await page.goto(base+'/panel#top');
   const before = await page.evaluate(async () => {

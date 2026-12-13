@@ -61,6 +61,7 @@ fn tags_init(es: Es&) {
     es.hp_color = atom(es, "color");
     es.hp_face = atom(es, "face");
     es.hp_is = atom(es, "is");
+    es.hp_autofocus = atom(es, "autofocus");
     camel_init(es, SVG_TAGS, 0);
     camel_init(es, SVG_ATTRS, 1);
 }
@@ -381,7 +382,7 @@ fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
     if es.h.frag { return; }
     var dash = false;
     if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
-    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS || attr_has(es, n, es.hp_is) { es.hp_seen.push(n); }
+    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
 }
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);

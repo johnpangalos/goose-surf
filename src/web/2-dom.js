@@ -149,9 +149,10 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,meta', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,iframe,frame,meta,[autofocus]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
+      if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame') (last ||= []).push(el);
       else nowIn(el, n);

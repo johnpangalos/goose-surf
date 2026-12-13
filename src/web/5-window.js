@@ -121,6 +121,7 @@ const showFrame = () => {
   rafOff.clear();
   inFrame = true;
   try {
+    K.flushAutofocus();
     for (const [id, f] of l) {
       if (rafOff.has(id)) continue;
       try { f(t); } catch (e) { report(e); }
@@ -400,7 +401,14 @@ K.beforeUnload = () => {
     return true;
   } finally { unloading = false; }
 };
-const navigate = (url, o) => {
+const navigate = (url, o, source = null, user = false, formData = null) => {
+  if (K.navigate) {
+    const replace = o?.replace || (!user && !K.times.loadEventEnd) || url === K.url;
+    return K.navigate({url, type:replace ? 'replace' : 'push', source, user, formData, request:{...o,replace}});
+  }
+  loadDocument(url,o);
+};
+const loadDocument = (url, o) => {
   if (!K.beforeUnload()) return;
   if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
   $.post('navigate', JSON.stringify({ url, ...o }));
@@ -410,6 +418,10 @@ const historyEntry = (url, state, restoration = 'auto') => ({
   url, state, restoration, x: G.scrollX, y: G.scrollY
 });
 const sameDoc = (url, state, push) => {
+  if (K.navigate) return K.navigate({url, type:push ? 'push' : 'replace', classic:true, state});
+  writeHistory(url,state,push);
+};
+const writeHistory = (url, state, push) => {
   const h = hist[histAt], entry = historyEntry(url, state, h.restoration);
   if (push) {
     saveHistoryScroll(h);
@@ -455,13 +467,13 @@ K.runURL = (url, initial = false) => {
     } else if (initial) finishLoad();
   });
 };
-const goTo = (u, replace) => {
+const goTo = (u, replace, source = null, user = false) => {
   let t;
   try { t = new URL(str(u), K.baseURL()); } catch { fail('SyntaxError', `'${u}' is not a valid URL.`); }
   if (t.protocol === 'javascript:') { K.runURL(t.href); return; }
   const cur = new URL(K.url);
-  if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace); return; }
-  navigate(t.href, { replace: !!replace });
+  if (t.href.includes('#') && t.href.split('#')[0] === cur.href.split('#')[0]) { hashTo(t.href, replace, source, user); return; }
+  navigate(t.href, { replace: !!replace }, source, user);
 };
 // HTML fragment matching tries IDs then legacy names for the raw value
 // before repeating that lookup with its percent-decoded value.
@@ -472,17 +484,19 @@ const updateFragmentTarget = href => {
   let id = raw;
   try { id = decodeURIComponent(raw); } catch {}
   const n = indicated(raw) || (id !== raw && indicated(id));
+  K.fragmentTarget=!!n;
   $.target(n ? $.attr(n, 'id') || null : null);
   return { n, id };
 };
-const hashTo = (href, replace) => {
+const hashTo = (href, replace, source = null, user = false) => {
+  if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !K.times.loadEventEnd) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
   if (href !== old) sameDoc(href, null, !replace);
   const { n, id } = updateFragmentTarget(href);
   if (n) K.reveal(n, { block: 'start' }); else if (!id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   if (href !== old) setTimeout(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })), 0);
 };
-class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
+class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
 for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
@@ -518,9 +532,16 @@ class History {
   pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, structuredClone(s), true); }
   replaceState(s, t, u) { const url = historyURL(u, 'replaceState'); sameDoc(url, structuredClone(s), false); }
   // History.go takes a Web IDL long, not an arbitrary JavaScript value.
-  go(n = 0) { n |= 0; if (n === 0) { $.post('reload', '{}'); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
+  go(n = 0) { n |= 0; if (n === 0) { location.reload(); return; } if (hist[histAt + n]) setTimeout(() => K.traverse(n), 0); else $.post('history', JSON.stringify({ delta: n })); } back() { this.go(-1); } forward() { this.go(1); }
 }
 K.traverse = n => {
+  if (K.navigate && hist[histAt + n]) {
+    K.navigate({url:hist[histAt+n].url,type:'traverse',to:hist[histAt+n]});
+    return true;
+  }
+  return traverseHistory(n);
+};
+const traverseHistory = (n, changed, intercepted = false) => {
   const h = hist[histAt + n];
   if (!h) return false;
   saveHistoryScroll(hist[histAt]);
@@ -528,11 +549,14 @@ K.traverse = n => {
   const old = K.url;
   K.url = h.url;
   $.sameDocument(h.url, 2);
-  fire(G, new PopStateEvent('popstate', { state: h.state }));
+  if (changed) changed();
+  const pop = () => fire(G, new PopStateEvent('popstate', { state: h.state }));
+  if (intercepted) setTimeout(pop,0);
+  else pop();
   // Restore target styling without jumping to the fragment's scroll position.
   // State writes alone leave the target untouched.
   updateFragmentTarget(h.url);
-  if (h.restoration === 'auto') K.scroll(document, h.x, h.y);
+  if (!intercepted && h.restoration === 'auto') K.scroll(document, h.x, h.y);
   if (old.split('#')[0] === h.url.split('#')[0] && old !== h.url)
     fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: h.url }));
   return true;
@@ -871,6 +895,7 @@ const stopParsing = () => {
   setReady('complete');
 };
 K.stopLoading = () => {
+  if (K.abortNavigation) K.abortNavigation();
   cancelRefresh();
   const loading = K.readyState !== 'complete';
   // Stopping a subframe releases its parent's load delay. If only
@@ -885,6 +910,7 @@ const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
     if (!$.connected(n)) continue;
     const name = $.name(n);
+    if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if (name === 'link') K.link(n, true);
     else if (name === 'img') K.image(n);
     else if (name === 'iframe' || name === 'frame') K.frameChanged(n);
@@ -1133,6 +1159,7 @@ const WRITTEN = $.symbol('written');
 const finishLoad = () => {
   const firstFrame = initialScript;
   initialScript = false;
+  if (K.url.includes('#')) K.fragmentTarget=!!updateFragmentTarget(K.url).n;
   K.loaded = true;
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();

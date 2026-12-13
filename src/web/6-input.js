@@ -116,12 +116,53 @@ K.reveal = (n, o) => {
 // ------------------------------------------------------------------ focus
 K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden'; if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null; return ['button', 'select', 'textarea', 'iframe', 'summary'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false'); };
 // Does it have a box, or, if its display is contents, does what it's in?
-const focusShown = n => { while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
+const focusShown = n => {
+  // Image map areas use the box of their associated rendered image.
+  if ($.name(n)==='area') {
+    const map=$.closest(n,'map'), name=map && $.attr(map,'name');
+    return !!name && $.query(docOf(n),'img[usemap],object[usemap]',true).some(img =>
+      $.attr(img,'usemap')==='#'+name && $.rects(img).length>0 && $.style(img,'visibility')==='visible');
+  }
+  while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
 const focusable = n => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex')))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
 const isRadio = n => $.name(n) === 'input' && n.type === 'radio';
+// Autofocus is decided at a rendering opportunity, in insertion order.
+// A later insertion of the same element moves it to the end of the queue.
+let autofocusQueue, autofocusDone = false;
+K.offerAutofocus = (element, owner = K) => {
+  if (autofocusDone || !K.may('scripts') || !K.may('same-origin') || K.left) return;
+  if (K.frameParent) { K.frameParent.offerAutofocus(element,owner); return; }
+  if (!autofocusQueue) {
+    autofocusQueue = new Map();
+    G.requestAnimationFrame(() => {});
+  }
+  autofocusQueue.delete(element);
+  autofocusQueue.set(element,owner);
+};
+K.tryAutofocus = element => {
+  if (K.left || !$.connected(element) || docOf(element)!==document) return false;
+  if (K.sheets) return null;
+  if (K.fragmentTarget) return false;
+  if ($.closest(element, 'dialog,[popover]')) return false;
+  const target=delegates(element) ? focusDelegate(element,false) : element;
+  if (!target || !focusable(target)) return false;
+  K.focus(target);
+  return true;
+};
+K.flushAutofocus = () => {
+  if (!autofocusQueue) return;
+  if ($.focus() || K.focusOwner.current !== K || K.fragmentTarget) autofocusDone=true;
+  if (!autofocusDone) for (const [el,owner] of autofocusQueue) {
+    const focused=owner.tryAutofocus(el);
+    if (focused===null) { G.requestAnimationFrame(() => {}); return; }
+    autofocusQueue.delete(el);
+    if (focused) { autofocusDone=true; break; }
+  }
+  autofocusQueue=null;
+};
 const radioFocusHistory = new WeakMap();
 let radioFocusSerial = 0;
 K.focus = (n, o) => {
@@ -135,6 +176,7 @@ K.focus = (n, o) => {
     old = $.focus();
   }
   if (old === n) return;
+  if (K.navigationFocus) K.navigationFocus();
   // shown to have it, unless it was a mouse that gave it to what isn't typed in
   const seen = !!n && (o && o.focusVisible !== undefined ? !!o.focusVisible : isEditable(n) || n.isContentEditable || !!K.keyed || (!(o && o.mouse) && (!K.moused || (!!old && $.matches(old, ':focus-visible')))));
   if (old) {
@@ -283,7 +325,7 @@ K.click = (target, ev, trusted) => {
       if (to === '_top' || to === '_parent') G.open(href, to);
       else if (to && to !== '_self' && K.frameNamed(to, href)) return true;
       else if (to && to !== '_self') $.post('open', JSON.stringify({ url: href, link: true, noopener: !/\bopener\b/.test($.attr(a, 'rel') || '') }));
-      else goTo(href);
+      else goTo(href, false, a, trusted);
       return true;
     }
     case 'input': case 'button':
@@ -358,7 +400,11 @@ K.submitForm = (form, btn) => {
   if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) closeDialog(d, btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value')) : null, null); return; }
   const u = resolveURL(at('action', '') || K.url);
   if (!u) return;
-  const target = at('target', '') || '', go = o => formTo(target, hrefOf(u), o, form);
+  const target = at('target', '') || '', go = o => {
+    let data = null;
+    if (K.navigate && method === 'post') { data = new FormData(); data._l = list.slice(); }
+    formTo(target, hrefOf(u), o, form, data);
+  };
   if (u.scheme === 'javascript') { goTo(hrefOf(u)); return; }
   if (method !== 'post') { if (u.scheme !== 'mailto' && u.scheme !== 'data') { u.query = urlencoded(list, encoding); } go({}); return; }
   const enc = lc(at('enctype', ''));
@@ -367,10 +413,10 @@ K.submitForm = (form, btn) => {
   else go({ method: 'POST', body: urlencoded(list, encoding), contentType: 'application/x-www-form-urlencoded' });
 };
 // Navigates the window a form or link names.
-const formTo = (target, url, o, n) => {
+const formTo = (target, url, o, n, data = null) => {
   const to = lc(target);
-  if (to === '' || to === '_self') { navigate(url, o); return; }
-  if (to === '_top' || to === '_parent') { if (!K.inFrame) navigate(url, o); else G.open(url, to); return; }
+  if (to === '' || to === '_self') { navigate(url, o, n, false, data); return; }
+  if (to === '_top' || to === '_parent') { if (!K.inFrame) navigate(url, o, n, false, data); else G.open(url, to); return; }
   if (to !== '_blank' && K.frameNamed(target, url, o)) return;
   $.post('open', JSON.stringify({ url, link: true, ...o, noopener: /\b(noopener|noreferrer)\b/.test($.attr(n, 'rel') || '') || (to === '_blank' && !/\bopener\b/.test($.attr(n, 'rel') || '')) }));
 };
