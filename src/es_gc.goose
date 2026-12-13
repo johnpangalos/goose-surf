@@ -116,6 +116,14 @@ fn gc_init(es: Es&, roots: i64) {
     gc_boot_text(es);
     es.field_ic.clear();
     es.proto_ic.clear();
+    es.global_ic.clear();
+    es.leaves.clear();
+    for i in es.tmpl_tier.len {
+        if es.tmpl_tier[i] >= -1 { es.tmpl_tier[i] = 0; }
+    }
+    es.dom_map_size_ver = -1;
+    es.dom_doc_ver = -1;
+    es.dom_doc_prop = -1;
     es.recent_text.clear();
     if es.sp == 0 && es.fp == 0 && es.hp == 0 {
         es.stack.clear();
@@ -1040,6 +1048,10 @@ fn gc_sweep(es: Es&) {
     // objects have already lost their index entries above. Only moved
     // properties need a new index value, even on a partially moved list.
     es.field_ic.clear();
+    es.global_ic.clear();
+    es.dom_map_size_ver = -1;
+    es.dom_doc_ver = -1;
+    es.dom_doc_prop = -1;
     es.proto_ver += 1;
     es.proto_bits.clear();
     for i in es.objs.len {

@@ -129,12 +129,13 @@ fn realm_proto(es: Es&, r: i64, rel_key: i64) -> i64 {
 
 fn node_wrap(es: Es&, n: i64) -> i64 {
     if es.nodes[n].wrap >= 0 { return es.nodes[n].wrap; }
-    let d = es.nodes[n];
+    let kind = es.nodes[n].kind;
+    let ns = es.nodes[n].ns;
+    let nm: i64 = es.nodes[n].name;
     let nr = node_realm(es, n);
     let pb = nr << 40;
     var proto = P_OBJECT;
-    if d.kind == NK_ELEMENT && d.ns == 0 {
-        let nm = d.name;
+    if kind == NK_ELEMENT && ns == 0 {
         if pb == 0 && nm >= 0 && nm < 512 {
             if html_proto_gen != proto_cache_gen || html_proto_count != es.protos.count {
                 for i in 512 { html_proto_arr[i] = 0; }
@@ -164,28 +165,28 @@ fn node_wrap(es: Es&, n: i64) -> i64 {
             }
         }
     } else {
-        var key: i64 = -(10 + (d.kind as i64));
-        if d.kind == NK_ELEMENT {
+        var key: i64 = -(10 + (kind as i64));
+        if kind == NK_ELEMENT {
             key = PK_OTHER;
-            if d.ns == 1 {
+            if ns == 1 {
                 es.buf.clear();
                 es.buf.append("svg ");
-                str_utf8(es, d.name, es.buf);
+                str_utf8(es, nm, es.buf);
                 key = atom(es, es.buf[..]);
                 if realm_proto(es, nr, key) < 0 { key = PK_SVG; }
             }
-            if d.ns == 2 { key = -5; }
+            if ns == 2 { key = -5; }
         }
-        if d.kind == NK_FRAGMENT && nd_host(es, n) >= 0 { key = PK_SHADOW; }
+        if kind == NK_FRAGMENT && nd_host(es, n) >= 0 { key = PK_SHADOW; }
         let hit = realm_proto(es, nr, key);
         if hit >= 0 { proto = hit; }
     }
     let o = obj_new(es, proto, OC_NODE);
     es.objs[o].a = n;
-    if d.kind == NK_DOCUMENT { es.objs[o].b = NODE_DOC; }
-    else if d.kind == NK_ELEMENT && d.ns == 0 {
-        if d.name == A_FORM { es.objs[o].b = NODE_FORM; }
-        else if d.name == A_SELECT { es.objs[o].b = NODE_SELECT; }
+    if kind == NK_DOCUMENT { es.objs[o].b = NODE_DOC; }
+    else if kind == NK_ELEMENT && ns == 0 {
+        if nm == A_FORM { es.objs[o].b = NODE_FORM; }
+        else if nm == A_SELECT { es.objs[o].b = NODE_SELECT; }
     }
     es.nodes[n].wrap = o as i32;
     return o;
@@ -938,11 +939,13 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
 // Attribute writes with no type-specific follow-up. Keep conversion,
 // observer delivery, existing Attr wrappers and custom element reactions
 // in JS. Named attribute setters do not dispatch through this.setAttribute.
-fn simple_attribute(es: Es&, op: i64, base: i64, argc: i64, n: i64) -> bool {
+fn simple_attribute(es: Es&, op: i64, base: i64, argc: i64, n: i64, ws: i64) -> bool {
     let receiver = es.stack[base - 1];
     if es.nodes[n].kind != NK_ELEMENT || es.objs[receiver.r].count != 0 || es.objs[receiver.r].seed_idx >= 0 { return false; }
-    let watch = el_get(es, es.dom_watch, 0);
-    if watch.k != VK_OBJ || es.objs[watch.r].cls != OC_ARRAY || es.objs[watch.r].el_len != 0 { return false; }
+    let u0 = es.els[ws];
+    if u0 < PV_TAG || ((u0 >> 32) & 0xFFFF) != VK_OBJ { return false; }
+    let wo: i64 = pv_r(u0);
+    if es.objs[wo].cls != OC_ARRAY || es.objs[wo].el_len != 0 { return false; }
     let value = arg(es, base, argc, if op == 6 { 1 } else { 0 });
     if value.k != VK_STR { return false; }
     var key = if op == 7 { A_CLASS } else { A_ID };
@@ -977,30 +980,53 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
     }
     if op == 5 { return false; } // the HTMLCollection getter is guarded by scan_items
     let w = es.dom_watch;
-    if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || truthy(es, el_get(es, w, 4)) { return false; }
+    if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || es.objs[w].el_cap < 5 { return false; }
+    let ws: i64 = es.objs[w].el_start;
+    let u4 = es.els[ws + 4];
+    if u4 != PV_FALSE && u4 != PV_UNDEF && u4 != PV_NULL && truthy(es, val_unpack(u4)) { return false; }
     let parent = node_of(es, es.stack[base - 1]);
     if parent < 0 { return false; }
-    if op >= 6 && op <= 8 { return simple_attribute(es, op, base, argc, parent); }
-    let map = el_get(es, w, 3);
-    if map.k != VK_OBJ || es.objs[map.r].cls != OC_MAP || es.maptabs[es.objs[map.r].a].size != 0 { return false; }
+    if op >= 6 && op <= 8 { return simple_attribute(es, op, base, argc, parent, ws); }
+    let u3 = es.els[ws + 3];
+    if u3 < PV_TAG || ((u3 >> 32) & 0xFFFF) != VK_OBJ { return false; }
+    let mo: i64 = pv_r(u3);
+    if es.objs[mo].cls != OC_MAP || es.maptabs[es.objs[mo].a].size != 0 { return false; }
     // A user-defined Map.size getter must still run in the slow path.
-    let p = own_prop(es, P_MAP, A_SIZE);
-    if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
-    let g = es.accessors[prop_access(es.props[p])].getter;
-    if g < 0 || es.objs[g].cls != OC_NATIVE || es.objs[g].a != 806 { return false; }
+    if es.dom_map_size_ver != es.proto_ver {
+        mark_proto(es, P_MAP);
+        let p = own_prop(es, P_MAP, A_SIZE);
+        if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
+        let g = es.accessors[prop_access(es.props[p])].getter;
+        if g < 0 || es.objs[g].cls != OC_NATIVE || es.objs[g].a != 806 { return false; }
+        es.dom_map_size_ver = es.proto_ver;
+    }
     let v = arg(es, base, argc, 0);
     var result = v_undef();
     if op == 0 {
         if parent != es.doc || v.k != VK_STR || arg(es, base, argc, 1).k != VK_UNDEF || !ordinary_tag(es, v.r) { return false; }
-        let d = own_prop(es, es.global, es.dom_document);
-        if d < 0 || (es.props[d].flags & PF_ACCESSOR) != 0 || node_of(es, val_unpack(es.props[d].v)) != parent { return false; }
-        text_escape(es, v);
-        let name = intern(es, v.r);
+        var d: i64 = es.dom_doc_prop;
+        if es.dom_doc_ver != es.proto_ver || d < 0 || es.props[d].key != es.dom_document || (es.props[d].flags & PF_DELETED) != 0 {
+            mark_proto(es, es.global);
+            d = own_prop(es, es.global, es.dom_document);
+            if d < 0 { return false; }
+            es.dom_doc_prop = d as i32;
+            es.dom_doc_ver = es.proto_ver;
+        }
+        if (es.props[d].flags & PF_ACCESSOR) != 0 { return false; }
+        let dv = es.props[d].v;
+        if dv < PV_TAG || ((dv >> 32) & 0xFFFF) != VK_OBJ || es.objs[pv_r(dv)].cls != OC_NODE || es.objs[pv_r(dv)].a != parent { return false; }
+        var name: i64 = v.r;
+        if es.strs[name].atom != name {
+            text_escape(es, v);
+            name = intern(es, name);
+        }
         result = v_node(es, node_new(es, NK_ELEMENT, name));
     } else {
         for i in 3 {
-            let a = el_get(es, w, i);
-            if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || es.objs[a.r].el_len != 0 { return false; }
+            let ui = es.els[ws + i];
+            if ui < PV_TAG || ((ui >> 32) & 0xFFFF) != VK_OBJ { return false; }
+            let ao: i64 = pv_r(ui);
+            if es.objs[ao].cls != OC_ARRAY || es.objs[ao].el_len != 0 { return false; }
         }
         if op == 1 {
             if !try_append(es, parent, node_of(es, v)) { return false; }

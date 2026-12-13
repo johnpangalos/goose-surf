@@ -49,6 +49,10 @@ fn es_init(es: Es&) {
     es.accessors.push(Accessor {});
     es.field_ic.clear();
     es.proto_ic.clear();
+    es.global_ic.clear();
+    es.dom_map_size_ver = -1;
+    es.dom_doc_ver = -1;
+    es.dom_doc_prop = -1;
     A_EMPTY = atom(es, "");
     A_LENGTH = atom(es, "length");
     A_PROTOTYPE = atom(es, "prototype");
@@ -1345,22 +1349,50 @@ recursive fn array_species_create(es: Es&, orig: Val, n: i64) -> i64, bool {
     return a, true;
 }
 
+recursive fn throw_not_fn(es: Es&, v: Val) {
+    var b: u8[>..] = [];
+    describe_for_error(es, v, b);
+    b.append(" is not a function");
+    throw_type(es, b[..]);
+}
 // Merge sort helper with JS comparator. Returns false on exception.
 recursive fn sort_compare(es: Es&, cmp: Val, a: Val, b: Val) -> i64, bool {
     if a.k == VK_UNDEF && b.k == VK_UNDEF { return 0, true; }
     if a.k == VK_UNDEF { return 1, true; }
     if b.k == VK_UNDEF { return -1, true; }
     if cmp.k != VK_UNDEF {
-        let r, ok = call2(es, cmp, v_undef(), a, b);
+        var r = v_undef();
+        var ok = true;
+        if cmp.k == VK_OBJ && es.objs[cmp.r].cls == OC_FUNC {
+            let t = es.objs[cmp.r].a;
+            if (es.tmpls[t].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0 {
+                let base = es.sp;
+                push(es, cmp); push(es, v_undef()); push(es, a); push(es, b);
+                if try_leaf(es, t, base + 2, 2) {
+                    r = pop(es);
+                } else {
+                    let rv, okc = call_at(es, base + 2, 2);
+                    r = rv; ok = okc;
+                }
+            } else {
+                let rv, okc = call2(es, cmp, v_undef(), a, b);
+                r = rv; ok = okc;
+            }
+        } else {
+            let rv, okc = call2(es, cmp, v_undef(), a, b);
+            r = rv; ok = okc;
+        }
         if !ok { return 0, false; }
+        if r.k == VK_NUM {
+            if r.n < 0.0 { return -1, true; }
+            if r.n > 0.0 { return 1, true; }
+            return 0, true;
+        }
         let n, ok2 = to_number(es, r);
         if !ok2 { return 0, false; }
         if n < 0.0 { return -1, true; }
         if n > 0.0 { return 1, true; }
         return 0, true;
-    }
-    if a.k == VK_NUM && b.k == VK_NUM {
-        // default sort compares string forms
     }
     let sa, ok1 = to_string(es, a);
     if !ok1 { return 0, false; }
@@ -1408,19 +1440,43 @@ recursive fn merge_sort(es: Es&, vb: i64, tb: i64, lo: i64, hi: i64, cmp: Val) -
 
 recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64) -> Val, bool {
     let mark = es.ktmp.len;
+    let dense = o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].el_len <= es.objs[o.r].el_cap &&
+        es.objs[o.r].count == 0 && es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es);
     for i in len {
-        let v, ok2 = get_index(es, o, i as f64);
-        if !ok2 { es.ktmp.resize(mark); return v_undef(), false; }
+        var v = v_undef();
+        if dense && i < es.objs[o.r].el_len {
+            let u = es.els[(es.objs[o.r].el_start as i64) + i];
+            if u != PV_HOLE { v = val_unpack(u); }
+        } else {
+            let gv, ok2 = get_index(es, o, i as f64);
+            if !ok2 { es.ktmp.resize(mark); return v_undef(), false; }
+            v = gv;
+        }
         if is_nullish(v) { es.ktmp.push(A_EMPTY); continue; }
+        if v.k == VK_STR { es.ktmp.push(v.r); continue; }
         let s, ok3 = to_string(es, v);
         if !ok3 { es.ktmp.resize(mark); return v_undef(), false; }
         es.ktmp.push(s);
     }
+    let sep_len = es.strs[sep].len;
+    let sep_start = es.strs[sep].start;
+    var total_len: i64 = if len > 1 { sep_len * (len - 1) } else { 0 };
+    for i in len { total_len += es.strs[es.ktmp[mark + i]].len; }
     let st = es.units.len;
+    es.units.resize(st + total_len, 0);
+    var pos = st;
     for i in len {
-        if i > 0 { let ss = es.strs[sep]; for j in ss.len { es.units.push(es.units[ss.start + j]); } }
-        let ps = es.strs[es.ktmp[mark + i]];
-        for j in ps.len { es.units.push(es.units[ps.start + j]); }
+        if i > 0 && sep_len > 0 {
+            es.units[pos..pos + sep_len].copy_from(es.units[sep_start..sep_start + sep_len]);
+            pos += sep_len;
+        }
+        let sid = es.ktmp[mark + i];
+        let plen = es.strs[sid].len;
+        if plen > 0 {
+            let pstart = es.strs[sid].start;
+            es.units[pos..pos + plen].copy_from(es.units[pstart..pstart + plen]);
+            pos += plen;
+        }
     }
     es.ktmp.resize(mark);
     return fresh_text_result(es, str_from_tail(es, st)), true;
@@ -1672,6 +1728,15 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if a0.k != VK_UNDEF { let n, ok2 = to_number(es, a0); start = rel_index(n, len); }
             if a1.k != VK_UNDEF { let n, ok2 = to_number(es, a1); end = rel_index(n, len); }
             let out = array_new(es);
+            if fast && start < end && es.objs[o.r].el_len <= es.objs[o.r].el_cap && end <= es.objs[o.r].el_len {
+                let cnt = end - start;
+                el_reserve(es, out, cnt);
+                let ds: i64 = es.objs[out].el_start;
+                let ss: i64 = es.objs[o.r].el_start;
+                es.els[ds..ds + cnt].copy_from(es.els[ss + start..ss + end]);
+                es.objs[out].el_len = cnt as u32;
+                return v_obj(out), true;
+            }
             var i = start;
             while i < end {
                 if fast {
@@ -1876,32 +1941,71 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             let len, ok = len_of(es, o);
             if !ok { return v_undef(), false; }
             if !is_callable(es, a0) {
-                var b: u8[>..] = [];
-                describe_for_error(es, a0, b);
-                b.append(" is not a function");
-                throw_type(es, b[..]);
+                throw_not_fn(es, a0);
                 return v_undef(), false;
             }
             var out: i64 = -1;
             if id == 326 { out = array_new(es); }
-            if id == 327 { out = array_new(es); el_reserve(es, out, len); }
+            if id == 327 {
+                out = array_new(es);
+                el_reserve(es, out, len);
+                if es.objs[out].el_cap >= len { es.objs[out].el_len = len as u32; }
+            }
+            let is_arr = o.k == VK_OBJ && has_elements(es, o.r);
+            let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
+                (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
             for i in len {
-                if o.k == VK_OBJ && has_elements(es, o.r) {
-                    if i >= es.objs[o.r].el_len { break; }
-                    if el_get(es, o.r, i).k == VK_HOLE {
+                var v = v_undef();
+                if is_arr {
+                    let el_len: i64 = es.objs[o.r].el_len;
+                    if i >= el_len { break; }
+                    var found_el = false;
+                    if el_len <= es.objs[o.r].el_cap {
+                        let u = es.els[(es.objs[o.r].el_start as i64) + i];
+                        if u != PV_HOLE { v = val_unpack(u); found_el = true; }
+                    } else {
+                        let ev = el_get(es, o.r, i);
+                        if ev.k != VK_HOLE { v = ev; found_el = true; }
+                    }
+                    if !found_el {
                         let present, okp = has_property(es, o.r, index_atom(es, i));
                         if !present {
-                            if id == 327 { el_set(es, out, i, v_hole()); }
+                            if id == 327 && es.objs[out].el_cap < len { el_set(es, out, i, v_hole()); }
                             continue;
                         }
+                        let gv, ok2 = get_index(es, o, i as f64);
+                        if !ok2 { return v_undef(), false; }
+                        v = gv;
                     }
+                } else {
+                    let gv, ok2 = get_index(es, o, i as f64);
+                    if !ok2 { return v_undef(), false; }
+                    v = gv;
                 }
-                let v, ok2 = get_index(es, o, i as f64);
-                if !ok2 { return v_undef(), false; }
-                let r, ok3 = call3(es, a0, a1, v, v_int(i), o);
+                var r = v_undef();
+                var ok3 = true;
+                if cb_plain_fn {
+                    let base = es.sp;
+                    push(es, a0); push(es, a1); push(es, v); push(es, v_int(i)); push(es, o);
+                    if try_leaf(es, es.objs[a0.r].a, base + 2, 3) {
+                        r = pop(es);
+                    } else {
+                        let rv, okc = call_at(es, base + 2, 3);
+                        r = rv; ok3 = okc;
+                    }
+                } else {
+                    let rv, okc = call3(es, a0, a1, v, v_int(i), o);
+                    r = rv; ok3 = okc;
+                }
                 if !ok3 { return v_undef(), false; }
                 if id == 326 { if truthy(es, r) { el_push(es, out, v); } }
-                else if id == 327 { el_set(es, out, i, r); }
+                else if id == 327 {
+                    if es.objs[out].el_cap >= len {
+                        es.els[(es.objs[out].el_start as i64) + i] = val_pack(r);
+                    } else {
+                        el_set(es, out, i, r);
+                    }
+                }
                 else if id == 331 { if truthy(es, r) { return v_bool(true), true; } }
                 else if id == 332 { if !truthy(es, r) { return v_bool(false), true; } }
             }
@@ -1920,19 +2024,41 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             var acc = v_undef();
             var have = argc > 1;
             if have { acc = a1; }
+            let is_arr = o.k == VK_OBJ && has_elements(es, o.r);
+            let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
+                (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
             while k < len {
                 var i = k;
                 if rev { i = len - 1 - k; }
                 k += 1;
-                if o.k == VK_OBJ && has_elements(es, o.r) && el_get(es, o.r, i).k == VK_HOLE { continue; }
-                let v, ok2 = get_index(es, o, i as f64);
-                if !ok2 { return v_undef(), false; }
+                var v = v_undef();
+                if is_arr {
+                    let el_len: i64 = es.objs[o.r].el_len;
+                    if i >= el_len { continue; }
+                    if el_len <= es.objs[o.r].el_cap {
+                        let u = es.els[(es.objs[o.r].el_start as i64) + i];
+                        if u == PV_HOLE { continue; }
+                        v = val_unpack(u);
+                    } else {
+                        let ev = el_get(es, o.r, i);
+                        if ev.k == VK_HOLE { continue; }
+                        v = ev;
+                    }
+                } else {
+                    let gv, ok2 = get_index(es, o, i as f64);
+                    if !ok2 { return v_undef(), false; }
+                    v = gv;
+                }
                 if !have { acc = v; have = true; continue; }
                 let base = es.sp;
                 push(es, a0); push(es, v_undef()); push(es, acc); push(es, v); push(es, v_int(i)); push(es, o);
-                let r, ok3 = call_at(es, base + 2, 4);
-                if !ok3 { return v_undef(), false; }
-                acc = r;
+                if cb_plain_fn && try_leaf(es, es.objs[a0.r].a, base + 2, 4) {
+                    acc = pop(es);
+                } else {
+                    let r, ok3 = call_at(es, base + 2, 4);
+                    if !ok3 { return v_undef(), false; }
+                    acc = r;
+                }
             }
             if !have { throw_type(es, "Reduce of empty array with no initial value"); return v_undef(), false; }
             return acc, true;
@@ -1985,6 +2111,13 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if fast && len >= EL_REPEAT_MIN && start == 0 && end == len && es.objs[o.r].el_len == len &&
                 es.objs[o.r].extensible && pv_k(es.objs[o.r].pv) != VK_BOOL {
                 el_repeat(es, o.r, len, a0);
+                return o, true;
+            }
+            if fast && start < end && es.objs[o.r].el_len == len && es.objs[o.r].el_len <= es.objs[o.r].el_cap &&
+                pv_k(es.objs[o.r].pv) != VK_BOOL {
+                let s: i64 = es.objs[o.r].el_start;
+                let pv = val_pack(a0);
+                for i in start..end { es.els[s + i] = pv; }
                 return o, true;
             }
             for i in start..end { if !set_index(es, o, i as f64, a0) { return v_undef(), false; } }

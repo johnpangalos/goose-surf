@@ -140,3 +140,7 @@ T(() => {
   Object.defineProperty(obj, 'another', pair);
   return [r, Object.getOwnPropertyDescriptor(obj, 'another').get.name, obj.another];
 });
+T(() => {
+  const data = JSON.parse('{"__proto__":1,"id":2,"__proto__":3,"\\u0069d":4}');
+  return [Object.keys(data), data.__proto__, data.id, Object.getPrototypeOf(data) === Object.prototype];
+});

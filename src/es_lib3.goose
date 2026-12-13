@@ -6,27 +6,45 @@ import es_typed;
 // Hash tables for Map/Set (map_key_hash_pv, map_slot, map_new_tab, map_rehash live in es_core)
 
 fn map_find(es: Es&, tab: i64, key: Val) -> i64 {
-    if es.map_buckets.len == 0 { return -1; }
+    let nb = es.map_buckets.len;
+    if nb == 0 { return -1; }
     let pk = val_pack(key);
-    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
+    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((nb - 1) as u64)) as! i64;
     var e: i64 = es.map_buckets[slot];
     while e >= 0 {
-        let ent = es.mapents[e];
-        if ent.live && ent.tab == tab && (ent.key == pk || same_value_zero(es, val_unpack(ent.key), key)) { return e; }
-        e = ent.chain;
+        if es.mapents[e].live && es.mapents[e].tab == tab {
+            let ek = es.mapents[e].key;
+            if ek == pk || same_value_zero(es, val_unpack(ek), key) { return e; }
+        }
+        e = es.mapents[e].chain;
     }
     return -1;
 }
 fn map_put(es: Es&, tab: i64, key: Val, v: Val) {
     var k = key;
     if k.k == VK_NUM && k.n == 0.0 { k = v_num(0.0); }
-    let pv = val_pack(v);
-    let e = map_find(es, tab, k);
-    if e >= 0 { es.mapents[e].v = pv; return; }
-    if es.map_buckets.len == 0 { es.map_buckets.resize(64, -1); }
-    else if es.map_live >= es.map_buckets.len { map_rehash(es, es.map_buckets.len * 2); }
     let pk = val_pack(k);
-    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
+    let pv = val_pack(v);
+    let h = map_slot(tab, map_key_hash_pv(es, pk));
+    let nb = es.map_buckets.len;
+    if nb > 0 {
+        let slot0 = (h & ((nb - 1) as u64)) as! i64;
+        var e: i64 = es.map_buckets[slot0];
+        while e >= 0 {
+            if es.mapents[e].live && es.mapents[e].tab == tab {
+                let ek = es.mapents[e].key;
+                if ek == pk || same_value_zero(es, val_unpack(ek), k) {
+                    es.mapents[e].v = pv;
+                    return;
+                }
+            }
+            e = es.mapents[e].chain;
+        }
+        if es.map_live >= nb { map_rehash(es, nb * 2); }
+    } else {
+        es.map_buckets.resize(64, -1);
+    }
+    let slot = (h & ((es.map_buckets.len - 1) as u64)) as! i64;
     let id = es.mapents.len;
     let chain = es.map_buckets[slot];
     es.map_buckets[slot] = id as i32;

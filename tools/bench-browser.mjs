@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|startup|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -362,6 +362,97 @@ async function measureRows(page, i, spawned) {
 
 // Keep the array reachable until the process tree has been sampled. Check
 // each changed value and its two neighbors across the full index range.
+// These three workloads stop before a screenshot. They separate script
+// execution and DOM access from the cost of layout and PNG encoding.
+async function measureScript(page) {
+  const start = performance.now();
+  await page.setContent('<!doctype html><main></main>');
+  const result = await page.evaluate(task => {
+    const main = document.querySelector('main');
+    if (task === 'dom') {
+      let count = 0;
+      for (let round = 0; round < 5; round++) {
+        main.textContent = '';
+        for (let i = 0; i < 500; i++) {
+          const row = document.createElement('div');
+          row.className = 'row';
+          const name = document.createElement('span');
+          name.textContent = 'Item ' + i;
+          const desc = document.createElement('b');
+          desc.textContent = 'Details';
+          row.append(name, desc);
+          main.appendChild(row);
+        }
+        count += main.childNodes.length;
+      }
+      return [count, main.lastElementChild.textContent];
+    }
+    if (task === 'app') {
+      const items = [];
+      for (let id = 0; id < 500; id++) {
+        items.push({id, title:'Row ' + id, score:(id * 73) % 500, active:id % 3 === 0});
+      }
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = item.active ? 'row on' : 'row';
+        row.setAttribute('data-id', String(item.id));
+        const name = document.createElement('span');
+        name.textContent = item.title;
+        row.appendChild(name);
+        main.appendChild(row);
+      }
+      let checksum = 0;
+      const nodes = main.childNodes;
+      for (let cycle = 0; cycle < 5; cycle++) {
+        const sorted = items.filter(x => x.score >= 50).sort((a,b) => b.score - a.score || a.id - b.id);
+        const top = sorted.slice(0,200);
+        for (let i = 0; i < top.length; i++) {
+          const row = nodes[i], item = top[i];
+          row.className = (i + cycle) % 2 === 0 ? 'row active' : 'row';
+          row.firstChild.textContent = item.title + ':' + (item.score + cycle);
+          checksum += item.score;
+        }
+        const target = nodes[199];
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i] === target) { checksum += i; break; }
+        }
+      }
+      return [nodes.length, checksum, nodes[0].className, nodes[0].textContent, nodes[199].textContent];
+    }
+    function sieve(n) {
+      const flags = new Array(n + 1).fill(1);
+      let count = 0;
+      for (let i = 2; i <= n; i++) {
+        if (!flags[i]) continue;
+        count++;
+        for (let j = i * i; j <= n; j += i) flags[j] = 0;
+      }
+      return count;
+    }
+    function score(rows) {
+      let sum = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (r.active && r.kind === 'a') sum += r.x * r.y;
+        else sum -= r.x;
+      }
+      return sum;
+    }
+    const rows = [];
+    for (let i = 0; i < 1000; i++) rows.push({x:i, y:(i % 7) + 1, active:i % 2 === 0, kind:i % 3 ? 'a' : 'b'});
+    let sum = 0;
+    for (let i = 0; i < 50; i++) sum += score(rows);
+    return [sieve(15000), sum];
+  }, workload);
+  const total = performance.now() - start;
+  assert.deepEqual(result, {
+    dom:[2500, 'Item 499Details'],
+    app:[500, 400495, 'row active', 'Row 363:503', 'Row 100:304'],
+    compute:[1754, 16509100]
+  }[workload]);
+  return {total};
+}
+
 async function measureArray(page) {
   const start = performance.now();
   const result = await page.evaluate(() => {
@@ -451,9 +542,11 @@ async function measure(lane, i) {
     await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
-    const cpu = workload !== 'startup' && env.CPU_TIME === '1' && pid ? new Map() : null;
-    if (cpu) treeSample(pid, cpu);
+    const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
+    // A fresh launch includes all CPU time from process creation through
+    // the first PNG. The other workloads start with an existing page.
+    if (cpu && workload !== 'startup') treeSample(pid, cpu);
     const times = workload === 'startup'
       ? await measureRows(page, i, lane.spawned)
       : await run(page, i, session, targets);

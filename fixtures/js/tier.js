@@ -149,3 +149,36 @@ T(() => {
   return [first(original,'needle'), first(original,NaN), first([0,5,-0],-0),
     first([false,,true],undefined), first(obj,'a'), first(proxy,'z'), calls];
 });
+// The same callback runs on dense records, then encounters a getter
+// that changes the rest of the input while map is still iterating.
+T(() => {
+  function pick(item) { return item.enabled && (item.score || item.fallback); }
+  const input = [{enabled:true, score:3}, {enabled:true, score:0, fallback:9}, {enabled:false}];
+  for (let i=0; i<80; i++) input.map(pick);
+  let reads = 0;
+  Object.defineProperty(input[0], 'score', {get() {
+    reads++;
+    delete input[1];
+    input[2] = {enabled:true, score:'now'};
+    return 7;
+  }});
+  return [input.map(pick), reads];
+});
+// The iterator must see changes to both the length and the prototype.
+T(() => {
+  function walk(items, update) {
+    const seen = [];
+    for (const item of items) {
+      seen.push(item);
+      if (item === 1) update(items);
+    }
+    return seen;
+  }
+  for (let i=0; i<80; i++) walk([4,5,6], null);
+  const a = walk([1,2], items => {
+    items.push(3);
+    delete items[1];
+    Object.setPrototypeOf(items, Object.create(Array.prototype, {1:{get() { return 7; }}}));
+  });
+  return [a, walk([1,2,3], items => { items.length = 1; })];
+});

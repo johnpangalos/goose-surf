@@ -141,6 +141,8 @@ struct FieldCache { object: i32 = -1, prop: i32 = -1, offset: i32 = -1 }
 const FIELD_SITES: i64 = 1024;
 struct ProtoCache { ver: i32 = -1, proto: i32 = -1, holder: i32 = -1, key: i32 = -1, prop: i32 = -1 }
 const PROTO_SITES: i64 = 512;
+struct GlobalCache { ver: i32 = -1, world: i32 = -1, obj: i32 = -1, key: i32 = -1, kind: i32 = 0, idx: i32 = -1 }
+const GLOBAL_SITES: i64 = 512;
 struct PMapSlot { key: u64 = 0, prop: i32 = -1 }
 
 // Property flags.
@@ -195,6 +197,7 @@ struct Operand { arg: i32 = -1, constant: i32 = -1, key: i32 = -1, site: i32 = 0
 struct Leaf {
     a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
     first: i32 = 0, second: i32 = 0, combine: i32 = 0, store: bool = false, choose: bool = false,
+    chain_op: i16 = 0, next_leaf: i16 = -1,
 }
 const HOT_CALLS: i64 = 16;
 
@@ -690,10 +693,14 @@ root struct Es {
     proto_ver: i64 = 1,
     array_proto_ver: i64 = -1,
     proto_ic: ProtoCache[>..] = [],
+    global_ic: GlobalCache[>..] = [],
     proto_bits: u64[>..] = [],
     scan_proto: i32 = -1,
     scan_proto_ver: i64 = -1,
     scan_proto_tier: i32 = 0,
+    dom_map_size_ver: i64 = -1,
+    dom_doc_ver: i64 = -1,
+    dom_doc_prop: i32 = -1,
     base_pmap: PMapSlot[>..] = [],
     pmap_slots: PMapSlot[>..] = [],
     pmap_count: i64 = 0,
@@ -1510,11 +1517,11 @@ fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
     let hash = str_hash32(hash64);
     let slot = (hash & 8191) as! i64;
     let old: i64 = es.recent_text[slot];
-    if old >= 0 {
-        let t = es.strs[old];
-        if t.hash == hash && t.len == len && es.units[t.start..t.start+len] == text {
+    if old >= 0 && es.strs[old].hash == hash && es.strs[old].len == len {
+        let t_start = es.strs[old].start;
+        if es.units[t_start..t_start+len] == text {
             // A cache hit can pass a JS result to a native caller.
-            if t.managed && !js { es.strs[old].managed = false; }
+            if es.strs[old].managed && !js { es.strs[old].managed = false; }
             return old;
         }
     }
@@ -1660,6 +1667,39 @@ fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
     if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
     return v;
 }
+fn str_concat_num(es: Es&, a: i64, n: f64) -> i64 {
+    let alen = es.strs[a].len;
+    if alen == 0 { return number_text(es, n, es.gc_floor != 0); }
+    let iv = if n == 0.0 { 0 } else { f64_to_pos_uint52(n) };
+    if iv >= 0 {
+        var dig: u16[20] = [0; 20];
+        var ndig: i64 = 0;
+        if iv == 0 {
+            dig[0] = 48;
+            ndig = 1;
+        } else {
+            var x = iv;
+            while x > 0 {
+                dig[ndig] = (48 + (x % 10)) as! u16;
+                x /= 10;
+                ndig += 1;
+            }
+        }
+        let astart = es.strs[a].start;
+        let out = es.units.len;
+        es.units.resize(out + alen + ndig, 0);
+        es.units[out..out + alen].copy_from(es.units[astart..astart + alen]);
+        for i in ndig {
+            es.units[out + alen + i] = dig[ndig - 1 - i];
+        }
+        let before = es.strs.len;
+        let v = str_appended(es, out, out, true);
+        if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
+        return v;
+    }
+    let sb = number_text(es, n, es.gc_floor != 0);
+    return str_concat(es, a, sb);
+}
 // Rooms occupy disjoint monotonic spans in es.units, so locate by binary search.
 fn room_for(es: const Es&, at: i64) -> i64 {
     let n = es.rooms.len;
@@ -1678,54 +1718,58 @@ fn room_for(es: const Es&, at: i64) -> i64 {
     return -1;
 }
 fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
-    if es.strs[a].len == 0 { return b; }
-    if es.strs[b].len == 0 { return a; }
-    let sa = es.strs[a];
-    let sb = es.strs[b];
+    let alen = es.strs[a].len;
+    if alen == 0 { return b; }
+    let blen = es.strs[b].len;
+    if blen == 0 { return a; }
+    let astart = es.strs[a].start;
+    let bstart = es.strs[b].start;
     // Extend in place when a ends the arena.
-    if sa.start + sa.len == es.units.len {
-        let start: i64 = sa.start;
-        for i in sb.len { es.units.push(es.units[sb.start + i]); }
-        return str_appended(es, start, start + sa.len, true);
+    if astart + alen == es.units.len {
+        let old_len = es.units.len;
+        es.units.resize(old_len + blen, 0);
+        es.units[old_len..old_len + blen].copy_from(es.units[bstart..bstart + blen]);
+        return str_appended(es, astart, old_len, true);
     }
-    let n: i64 = sa.len + sb.len;
+    let n: i64 = alen + blen;
     if n < 64 {
         let start = es.units.len;
-        for i in sa.len { es.units.push(es.units[sa.start + i]); }
-        for i in sb.len { es.units.push(es.units[sb.start + i]); }
+        es.units.resize(start + n, 0);
+        es.units[start..start + alen].copy_from(es.units[astart..astart + alen]);
+        es.units[start + alen..start + n].copy_from(es.units[bstart..bstart + blen]);
         return str_appended(es, start, start, true);
     }
     // One that keeps being added to has room on that side for as much again,
     // and shares what it has with what it becomes.
     if es.rooms.len > 0 {
-        let ra = room_for(es, sa.start + sa.len);
+        let ra = room_for(es, astart + alen);
         if ra >= 0 {
             let r = es.rooms[ra];
-            if r.hi == sa.start + sa.len && sa.start >= r.lo && r.hi + sb.len <= r.hi0 {
-                for i in sb.len { es.units[r.hi + i] = es.units[sb.start + i]; }
-                es.rooms[ra].hi = (r.hi + sb.len) as i32;
-                es.strs.push(Str { start: sa.start, len: n });
+            if r.hi == astart + alen && astart >= r.lo && r.hi + blen <= r.hi0 {
+                es.units[r.hi..r.hi + blen].copy_from(es.units[bstart..bstart + blen]);
+                es.rooms[ra].hi = (r.hi + blen) as i32;
+                es.strs.push(Str { start: astart, len: n });
                 return es.strs.len - 1;
             }
         }
-        let rb = room_for(es, sb.start);
+        let rb = room_for(es, bstart);
         if rb >= 0 {
             let r = es.rooms[rb];
-            if r.lo == sb.start && sb.start + sb.len <= r.hi && r.lo - sa.len >= r.lo0 {
-                for i in sa.len { es.units[r.lo - sa.len + i] = es.units[sa.start + i]; }
-                es.rooms[rb].lo = (r.lo - sa.len) as i32;
-                es.strs.push(Str { start: r.lo - sa.len, len: n });
+            if r.lo == bstart && bstart + blen <= r.hi && r.lo - alen >= r.lo0 {
+                es.units[r.lo - alen..r.lo].copy_from(es.units[astart..astart + alen]);
+                es.rooms[rb].lo = (r.lo - alen) as i32;
+                es.strs.push(Str { start: r.lo - alen, len: n });
                 return es.strs.len - 1;
             }
         }
     }
     let lo0 = es.units.len;
-    let before = if sb.len > sa.len { n } else { 0 };
-    let after = if sb.len > sa.len { 0 } else { n };
+    let before = if blen > alen { n } else { 0 };
+    let after = if blen > alen { 0 } else { n };
     let lo = lo0 + before;
     es.units.resize(lo + n + after, 0);
-    for i in sa.len { es.units[lo + i] = es.units[sa.start + i]; }
-    for i in sb.len { es.units[lo + sa.len + i] = es.units[sb.start + i]; }
+    es.units[lo..lo + alen].copy_from(es.units[astart..astart + alen]);
+    es.units[lo + alen..lo + n].copy_from(es.units[bstart..bstart + blen]);
     es.rooms.push(Room { lo0: lo0 as i32, lo: lo as i32, hi: (lo + n) as i32, hi0: (lo + n + after) as i32 });
     es.strs.push(Str { start: lo, len: n });
     return es.strs.len - 1;
@@ -2027,14 +2071,42 @@ fn push_ascii(out: u16[>..]&, s: const u8[:]) { for c in s { out.push(c as u16);
 fn num_to_str(es: Es&, n: f64) -> i64 { return number_text(es, n, false); }
 fn number_text(es: Es&, n: f64, js: bool) -> i64 {
     if n == 0.0 { return atom(es, "0"); }
-    if n >= 0.0 && n < 1000.0 && n == floor(n) {
-        es.buf.clear();
-        format(es.buf, n as! i64);
-        return atom(es, es.buf[..]);
+    let iv = f64_to_pos_uint52(n);
+    if iv > 0 {
+        if iv < 1000 {
+            var d: u8[3] = [0; 3];
+            var len: i64 = 0;
+            if iv < 10 {
+                d[0] = (48 + iv) as! u8;
+                len = 1;
+            } else if iv < 100 {
+                d[0] = (48 + iv / 10) as! u8;
+                d[1] = (48 + iv % 10) as! u8;
+                len = 2;
+            } else {
+                d[0] = (48 + iv / 100) as! u8;
+                d[1] = (48 + (iv / 10) % 10) as! u8;
+                d[2] = (48 + iv % 10) as! u8;
+                len = 3;
+            }
+            return atom(es, d[0..len]);
+        }
+        var rev: u16[20] = [0; 20];
+        var v = iv;
+        var k: i64 = 0;
+        while v > 0 {
+            rev[k] = (48 + v % 10) as! u16;
+            v = v / 10;
+            k += 1;
+        }
+        let start = es.units.len;
+        es.units.resize(start + k, 0);
+        for i in k { es.units[start + i] = rev[k - 1 - i]; }
+        if js { return js_tail(es, start); }
+        return str_from_tail(es, start);
     }
     let start = es.units.len;
-    var scratch: u8[>..] = [];
-    num_to_units(es.units, n, scratch);
+    num_to_units(es.units, n, es.buf);
     if js { return js_tail(es, start); }
     return str_from_tail(es, start);
 }
@@ -2118,29 +2190,27 @@ fn f64_from(b: u64) -> f64 { return binary::f64_of_bits(b); }
 // Fast exact IEEE-754 float-to-integer extraction without libm floor/trunc/fmod.
 // Accepts +0.0 and -0.0 as 0, and exact integers in [1, 2^32 - 2]; returns -1 otherwise.
 fn f64_to_index(n: f64) -> i64 {
-    let bits = binary::bits_of_f64(n);
-    if (bits << 1) == 0 { return 0; }
-    let exp = bits >> 52;
-    if exp < 1023 || exp > 1054 { return -1; }
-    let e = exp - 1023;
-    if (bits << (12 + e)) != 0 { return -1; }
-    let idx = (((bits & 0x000FFFFFFFFFFFFF) | 0x0010000000000000) >> (52 - e)) as! i64;
-    if idx == 4294967295 { return -1; }
-    return idx;
+    if n >= 0.0 && n < 4294967295.0 {
+        let i = n as! i64;
+        if (i as f64) == n { return i; }
+    }
+    return -1;
 }
 // Exact non-negative integer in [0, 2^52) with positive sign bit (rejects -0.0); -1 otherwise.
 fn f64_to_pos_uint52(n: f64) -> i64 {
-    let bits = binary::bits_of_f64(n);
-    if bits == 0 { return 0; }
-    let exp = bits >> 52;
-    if exp < 1023 || exp > 1074 { return -1; }
-    let e = exp - 1023;
-    if (bits << (12 + e)) != 0 { return -1; }
-    return (((bits & 0x000FFFFFFFFFFFFF) | 0x0010000000000000) >> (52 - e)) as! i64;
+    if n > 0.0 && n < 4503599627370496.0 {
+        let i = n as! i64;
+        if (i as f64) == n { return i; }
+        return -1;
+    }
+    if n == 0.0 && binary::bits_of_f64(n) == 0 { return 0; }
+    return -1;
 }
 
 // ToInt32 / ToUint32
 fn to_int32(n: f64) -> i64 {
+    if n >= -2147483648.0 && n < 2147483648.0 { return n as! i64; }
+    if n >= 2147483648.0 && n < 4294967296.0 { return (n as! i64) - 4294967296; }
     if n != n || n - n != 0.0 { return 0; }
     var t = trunc_f(n);
     // modulo 2^32
@@ -2151,6 +2221,7 @@ fn to_int32(n: f64) -> i64 {
     return u;
 }
 fn to_uint32(n: f64) -> i64 {
+    if n >= 0.0 && n < 4294967296.0 { return n as! i64; }
     let v = to_int32(n);
     if v < 0 { return v + 4294967296; }
     return v;
@@ -2780,29 +2851,33 @@ fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
 }
 // Only for ordinary objects. Props append in order, and removal leaves
 // a tombstone. An unbroken range therefore belongs entirely to this object.
-fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
+fn cached_field_miss(es: Es&, at: i64, o: i64, key: i64) -> i64 {
     if es.field_ic.len == 0 { es.field_ic.resize(FIELD_SITES, FieldCache {}); }
-    let at = site & (FIELD_SITES - 1);
-    let ic = es.field_ic[at];
-    let first = es.objs[o].first;
-    let last = es.objs[o].last;
-    if first < 0 {
-        if es.objs[o].seed_idx >= 0 {
-            let p = own_prop(es, o, key);
-            if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - es.objs[o].first) as i32 }; }
-            return p;
-        }
-        return -1;
-    }
-    var p: i64 = ic.prop;
-    if ic.object != o {
-        if ic.offset < 0 || last - first + 1 != es.objs[o].count { p = -1; }
-        else { p = first + ic.offset; }
-    }
-    if p >= first && p <= last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
-    p = own_prop(es, o, key);
+    let p = own_prop(es, o, key);
     if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - es.objs[o].first) as i32 }; }
     return p;
+}
+fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
+    let at = site & (FIELD_SITES - 1);
+    if es.field_ic.len > 0 {
+        let ic = es.field_ic[at];
+        if ic.object == o {
+            let p: i64 = ic.prop;
+            if p >= es.objs[o].first && p <= es.objs[o].last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
+        } else {
+            let first: i64 = es.objs[o].first;
+            if first < 0 && es.objs[o].seed_idx < 0 { return -1; }
+            let off: i64 = ic.offset;
+            if off >= 0 && first >= 0 {
+                let last: i64 = es.objs[o].last;
+                if last - first + 1 == es.objs[o].count {
+                    let p = first + off;
+                    if p <= last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
+                }
+            }
+        }
+    }
+    return cached_field_miss(es, at, o, key);
 }
 fn mark_proto(es: Es&, o: i64) {
     let w = o >> 6;
@@ -2820,6 +2895,7 @@ fn proto_touch(es: Es&, o: i64) {
 // Cache prototype-chain property lookups keyed by (site, start_proto, key, proto_ver).
 // Only caches chains of ordinary objects (OC_PLAIN, or OC_ARRAY for non-index non-length keys).
 recursive fn cached_proto_walk(es: Es&, at: i64, start_proto: i64, key: i64) -> i64 {
+    if es.proto_ic.len == 0 { es.proto_ic.resize(PROTO_SITES, ProtoCache {}); }
     var o = start_proto;
     var depth = 0;
     let non_index = key_is_sym(key) || (key != A_LENGTH && str_index(es, key) < 0);
@@ -2840,14 +2916,14 @@ recursive fn cached_proto_walk(es: Es&, at: i64, start_proto: i64, key: i64) -> 
 }
 fn cached_proto_prop(es: Es&, site: i64, start_proto: i64, key: i64) -> i64 {
     if start_proto < 0 { return -2; }
-    if es.proto_ic.len == 0 { es.proto_ic.resize(PROTO_SITES, ProtoCache {}); }
     let at = site & (PROTO_SITES - 1);
-    let ic = es.proto_ic[at];
-    if ic.ver == (es.proto_ver as! i32) && ic.proto == start_proto && ic.key == key {
-        let h: i64 = ic.holder;
-        let p: i64 = ic.prop;
-        if h >= 0 && es.objs[h].count > 0 && p >= es.objs[h].first && p <= es.objs[h].last {
-            return p;
+    if es.proto_ic.len > 0 {
+        if es.proto_ic[at].ver == (es.proto_ver as! i32) && es.proto_ic[at].proto == start_proto && es.proto_ic[at].key == key {
+            let h: i64 = es.proto_ic[at].holder;
+            let p: i64 = es.proto_ic[at].prop;
+            if h >= 0 && es.objs[h].count > 0 && p >= es.objs[h].first && p <= es.objs[h].last {
+                return p;
+            }
         }
     }
     return cached_proto_walk(es, at, start_proto, key);
@@ -2974,12 +3050,13 @@ fn el_uniform(es: const Es&, obj: i64) -> bool {
     return es.objs[obj].el_cap == 1 && es.objs[obj].el_len > 1;
 }
 fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
-    let o = es.objs[obj];
-    if i < 0 || i >= o.el_len { return v_hole(); }
-    if o.el_len <= o.el_cap { return val_unpack(es.els[o.el_start + i]); }
-    if o.el_cap > 1 {
-        let start: i64 = o.el_start;
-        let mask = (((o.el_cap as i64) - 2) >> 1) - 1;
+    let el_len: i64 = es.objs[obj].el_len;
+    if i < 0 || i >= el_len { return v_hole(); }
+    let el_cap: i64 = es.objs[obj].el_cap;
+    let start: i64 = es.objs[obj].el_start;
+    if el_len <= el_cap { return val_unpack(es.els[start + i]); }
+    if el_cap > 1 {
+        let mask = ((el_cap - 2) >> 1) - 1;
         let tag = (i + 1) as! i32;
         var slot = el_hash(i, mask);
         loop {
@@ -2990,19 +3067,20 @@ fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
             slot = (slot + 1) & mask;
         }
     }
-    return val_unpack(es.els[o.el_start]);
+    return val_unpack(es.els[start]);
 }
 // A growing run of writes eventually becomes cheaper as a dense array.
 // Keep compact override tables to at most a quarter of dense storage.
 fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
-    let o = es.objs[obj];
-    let start: i64 = o.el_start;
+    let el_cap: i64 = es.objs[obj].el_cap;
+    let el_len: i64 = es.objs[obj].el_len;
+    let start: i64 = es.objs[obj].el_start;
     let tag = (i + 1) as! i32;
     let pv = val_pack(v);
     var count: i64 = 0;
     var new_buckets = EL_HASH_INIT;
-    if o.el_cap > 1 {
-        let buckets = ((o.el_cap as i64) - 2) >> 1;
+    if el_cap > 1 {
+        let buckets = (el_cap - 2) >> 1;
         let mask = buckets - 1;
         count = pv_r(es.els[start + 1]);
         var slot = el_hash(i, mask);
@@ -3027,18 +3105,18 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
         new_buckets = buckets * 2;
     }
     let new_cap = 2 + (new_buckets << 1);
-    if new_cap >= o.el_len || new_cap > (o.el_len as i64) / 4 { return false; }
+    if new_cap >= el_len || new_cap > el_len / 4 { return false; }
     let fill = es.els[start];
     let nmask = new_buckets - 1;
     var nstart = es.els.len;
-    if o.el_cap == 1 && start + 1 == es.els.len {
+    if el_cap == 1 && start + 1 == es.els.len {
         nstart = start;
         es.els.resize(nstart + new_cap, PV_UNDEF);
     } else {
         es.els.resize(nstart + new_cap, PV_UNDEF);
         es.els[nstart] = fill;
-        if o.el_cap > 1 {
-            let old_buckets = ((o.el_cap as i64) - 2) >> 1;
+        if el_cap > 1 {
+            let old_buckets = (el_cap - 2) >> 1;
             for b in old_buckets {
                 let oat = start + 2 + (b << 1);
                 let ok = pv_r(es.els[oat]);
@@ -3083,23 +3161,25 @@ fn el_expand(es: Es&, obj: i64, n: i64) {
     es.objs[obj].el_cap = n as u32;
 }
 fn el_reserve(es: Es&, obj: i64, n: i64) {
-    let o = es.objs[obj];
-    if o.el_len > o.el_cap {
-        el_expand(es, obj, max(o.el_len as i64, n));
+    let el_len: i64 = es.objs[obj].el_len;
+    let el_cap: i64 = es.objs[obj].el_cap;
+    if el_len > el_cap {
+        el_expand(es, obj, max(el_len, n));
         return;
     }
-    if n <= o.el_cap { return; }
-    var cap = max((o.el_cap as i64) * 2, 4);
+    if n <= el_cap { return; }
+    var cap = max(el_cap * 2, 4);
     while cap < n { cap *= 2; }
+    let el_start: i64 = es.objs[obj].el_start;
     // Extend in place if at the end of the arena.
-    if (o.el_start as i64) + (o.el_cap as i64) == es.els.len && o.el_cap > 0 {
-        es.els.resize((o.el_start as i64) + cap, PV_HOLE);
+    if el_start + el_cap == es.els.len && el_cap > 0 {
+        es.els.resize(el_start + cap, PV_HOLE);
         es.objs[obj].el_cap = cap as u32;
         return;
     }
     let start = es.els.len;
     es.els.resize(start + cap, PV_HOLE);
-    if o.el_len > 0 { es.els[start..start + o.el_len].copy_from(es.els[o.el_start..o.el_start + o.el_len]); }
+    if el_len > 0 { es.els[start..start + el_len].copy_from(es.els[el_start..el_start + el_len]); }
     es.objs[obj].el_start = start as u32;
     es.objs[obj].el_cap = cap as u32;
 }
@@ -3124,19 +3204,28 @@ fn el_grow_sparse(es: Es&, obj: i64, n: i64) -> bool {
     return true;
 }
 fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
-    let o = es.objs[obj];
-    if i < o.el_len && o.el_len > o.el_cap {
+    let el_len: i64 = es.objs[obj].el_len;
+    let el_cap: i64 = es.objs[obj].el_cap;
+    if i < el_len {
+        if el_len <= el_cap {
+            es.els[(es.objs[obj].el_start as i64) + i] = val_pack(v);
+            return;
+        }
         if el_patch(es, obj, i, v) { return; }
-        el_expand(es, obj, o.el_len);
-    }
-    if i >= o.el_len {
-        if (i == o.el_len && o.el_len > o.el_cap) || (i > o.el_len && el_grow_sparse(es, obj, i + 1)) {
+        el_expand(es, obj, el_len);
+    } else {
+        if i == el_len && el_len < el_cap {
+            es.els[(es.objs[obj].el_start as i64) + i] = val_pack(v);
+            es.objs[obj].el_len = (i + 1) as u32;
+            return;
+        }
+        if (i == el_len && el_len > el_cap) || (i > el_len && el_grow_sparse(es, obj, i + 1)) {
             es.objs[obj].el_len = (i + 1) as u32;
             if el_patch(es, obj, i, v) { return; }
         }
         el_reserve(es, obj, i + 1);
         let s: i64 = es.objs[obj].el_start;
-        for j in (o.el_len as i64)..i { es.els[s + j] = PV_HOLE; }
+        for j in el_len..i { es.els[s + j] = PV_HOLE; }
         es.objs[obj].el_len = (i + 1) as u32;
     }
     es.els[(es.objs[obj].el_start as i64) + i] = val_pack(v);
