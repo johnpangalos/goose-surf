@@ -434,8 +434,29 @@ async function measureFrames({kind, context, pid}) {
   assert(pid, 'Frame measurements require a browser PID');
   const batches = Number(env.BATCHES ?? 6);
   assert(Number.isSafeInteger(batches) && batches > 0);
+  const varied = env.VARIED_FRAMES === '1';
   const server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html');
+    const match = varied && /^\/frame\?(\d+)$/.exec(request.url);
+    if (match) {
+      // The URL, identifiers, style rule and script source all change.
+      const id = match[1];
+      response.end(`<!doctype html><meta charset="utf-8">
+        <style>.entry${id}{width:${20+id%50}px}</style>
+        <div class="entry${id}"></div>
+        <script>
+          function render${id}(item) {
+            item.textContent = 'frame ${id}';
+            return getComputedStyle(item).width;
+          }
+          document.title = render${id}(document.querySelector('.entry${id}'));
+        </script>`);
+      return;
+    }
+    if (varied) {
+      response.end('<!doctype html><meta charset="utf-8"><style>iframe{position:absolute;visibility:hidden;width:96px;height:40px}</style><body></body>');
+      return;
+    }
     response.end('<!doctype html><meta charset="utf-8"><style>iframe{display:none}</style><body></body>');
   });
   const page = await context.newPage(), data = [];
@@ -447,20 +468,22 @@ async function measureFrames({kind, context, pid}) {
     if (heap) data.push({removed:0,pss:treeKiB(pid),heap:await heap.read()});
     for (let batch=0;batch<batches;batch++) {
       const start = performance.now();
-      const names = await page.evaluate(batch => Promise.all(Array.from({length:6},(_,i) =>
+      const names = await page.evaluate(([batch, varied]) => Promise.all(Array.from({length:6},(_,i) =>
         new Promise(resolve => {
           const frame = document.createElement('iframe');
           frame.src = '/frame?' + (batch*6+i);
           frame.onload = () => {
-            const name = frame.contentDocument.characterSet;
+            const doc = frame.contentDocument;
+            const name = varied ? [doc.title, doc.querySelector('div')?.textContent] : doc.characterSet;
             frame.remove();
             resolve(name);
           };
           document.body.append(frame);
         })
-      )),batch);
+      )),[batch,varied]);
       const ms = performance.now()-start;
-      assert.deepEqual(names,Array(6).fill('UTF-8'));
+      if (varied) assert.deepEqual(names,Array.from({length:6},(_,i) => [20+(batch*6+i)%50+'px','frame '+(batch*6+i)]));
+      else assert.deepEqual(names,Array(6).fill('UTF-8'));
       const pss = treeKiB(pid);
       assert(pss > 0);
       const sample = {removed:(batch+1)*6,ms,pss};
@@ -468,7 +491,7 @@ async function measureFrames({kind, context, pid}) {
       data.push(sample);
     }
     if (heap) await heap.close();
-    console.log(JSON.stringify({kind,workload:'frames',unit:'KiB',data}));
+    console.log(JSON.stringify({kind,workload:varied?'variedFrames':'frames',unit:'KiB',data}));
   } finally {
     server.close();
     await page.close();

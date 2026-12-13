@@ -3429,6 +3429,7 @@ T.detachedFrames = async ({page,context}) => {
       const frame = document.createElement('iframe');
       frame.onload = () => resolve(frame);
       frame.srcdoc = `<title>${title}</title><p>${title}</p><script>
+        /*${title.repeat(100)}*/\r\n
         const original = document.title;
         window.sample = () => original;
       </script>`;
@@ -3489,11 +3490,13 @@ T.detachedFrames = async ({page,context}) => {
     const [node,fn,win] = window.held;
     const result = [node.textContent,node.ownerDocument.title,fn(),win.document.title,
       window.bound(),window.countersDistinct,window.liveProxy.answer,
-      heldDate.getTime(),heldDate.error.name,heldDate.error.message,heldDate.label.valueOf()];
+      heldDate.getTime(),heldDate.error.name,heldDate.error.message,heldDate.label.valueOf(),
+      node.ownerDocument.querySelector('script').textContent.includes('/*' + 'node'.repeat(100) + '*/\n'),
+      fn.toString().includes('original')];
     window.revoke();
     try { window.liveProxy.answer; } catch (e) { result.push(e.name); }
     return result;
-  }),['node','node','closure','window','closure',true,42,42,'DataError','kept','label','TypeError']);
+  }),['node','node','closure','window','closure',true,42,42,'DataError','kept','label',true,true,'TypeError']);
 };
 T.accessibilityTree = async ({page, context}) => {
   await page.setContent(`<title>Cart</title><main>

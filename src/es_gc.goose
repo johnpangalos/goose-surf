@@ -115,12 +115,18 @@ fn gc_text(es: Es&) {
         // This memo uses string IDs. Rebuild it on demand after recycling.
         es.css_img_seen.clear();
     }
+    // The protocol string cache is weak. Drop entries before the
+    // associated IDs can be reassigned to another value.
+    for i in es.wire_ids.len {
+        let v = es.wire_ids[i];
+        if v >= 0 && v < es.gc_strings.len && es.gc_strings[v] { es.wire_ids[i] = -1; }
+    }
     es.gc_drop.clear();
     es.gc_drop.resize((es.units.len + 63) / 64, 0);
     for id in es.gc_candidates {
         if es.gc_strings[id] {
             let s = es.strs[id];
-            if es.inline_by_str.contains(id) { continue; }
+            if es.inline_by_str.contains(id) || es.sheet_by_str.contains(id) { continue; }
             if s.len <= 128 && es.recent_text.len > 0 {
                 let at = (s.hash & 8191) as! i64;
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }

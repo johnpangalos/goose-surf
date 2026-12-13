@@ -1084,7 +1084,9 @@ fn wire_string(es: Es&, text: const u16[:]) -> i64 {
     let slot = (text.len ^ (str_hash_units(text[..32]) as! i64)) & 255;
     let old = es.wire_ids[slot];
     if old >= 0 && str_units(es, old) == text { return old; }
-    let id = str_new_units(es, text);
+    // This branch only handles strings longer than the short text cache,
+    // so the new entry can take a free slot before any consumer sees it.
+    let id = manage_result(es, str_new_units(es, text));
     es.wire_ids[slot] = id;
     return id;
 }

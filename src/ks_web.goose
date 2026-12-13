@@ -831,6 +831,8 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1441, 1473 => { return; }, // source copied into the compiler, URL traced by srcs
+        1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443 => { return; }, // synchronous post, traced hooks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600 => { return; }, // append and prelude setup
@@ -1290,10 +1292,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, s), true;
     }
     if id == 1447 { // rest(): the source feed left
-        let start = es.units.len;
+        if es.h.end == es.h.pos { return v_str(A_EMPTY), true; }
         let id2 = es.strs.len;
         es.strs.push(Str { start: es.h.pos, len: es.h.end - es.h.pos });
-        return v_str(id2), true;
+        return v_str(manage_result(es, id2)), true;
     }
     if id == 1448 {
         es.hp_slots = a1.k == VK_OBJ;
