@@ -1,6 +1,7 @@
 // A page target: its frames, and the CDP methods of its sessions.
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
+import { DomInspector } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
 import { Frame } from './frame.mjs';
 import { PageNetwork } from './network.mjs';
@@ -39,6 +40,7 @@ export class Page {
   #nextScript = 1;
   #inspected = new Map(); // CDP session -> last five selected nodes, newest first
   #compiled = new Map(); // Runtime session -> one-shot scripts
+  #domInspectors = new Map();
   #styleUpdates = new Map();
   #styleClients = new Set();
   #sheets = new Map();
@@ -178,6 +180,15 @@ export class Page {
     this.#traceRanges.delete(sessionId);
     return stopping;
   }
+  #dom(sessionId) {
+    if (!this.#domInspectors.has(sessionId)) this.#domInspectors.set(sessionId,new DomInspector(NODE_STEP));
+    return this.#domInspectors.get(sessionId);
+  }
+  #stopDom(sessionId) {
+    this.#domInspectors.get(sessionId)?.forget();
+    this.#domInspectors.delete(sessionId);
+    return this.#stopTracing(sessionId);
+  }
   #updates(sessionId) {
     if (!this.#styleUpdates.has(sessionId)) {
       this.#styleUpdates.set(sessionId, new StyleUpdates(sessionId, NODE_STEP, nodeId => {
@@ -246,6 +257,7 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
+    if (frame.main) this.#domInspectors.clear();
     if (frame.main) for (const state of this.#styleUpdates.values()) state.forget(frame);
     if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) { this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0; }
@@ -253,6 +265,7 @@ export class Page {
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    for (const agent of this.#domInspectors.values()) agent.forget(frame);
     for (const state of this.#styleUpdates.values()) state.forget(frame);
     this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
     for (const [styleSheetId,entry] of this.#sheets) if (entry.frame === frame) {
@@ -504,7 +517,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopTracing(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#stopCast(sessionId); }
   #stopCast(owner) {
     if (!this.#cast || (owner !== undefined && owner !== this.#cast.owner)) return;
     clearTimeout(this.#cast.timer);
@@ -607,7 +620,7 @@ export class Page {
         await this.cacheOverride(sessionId,false);
       }
       if (domain === 'DOM') {
-        await this.#stopTracing(sessionId);
+        await this.#stopDom(sessionId);
         this.#styleUpdates.get(sessionId)?.stop(true);
         this.#styleUpdates.delete(sessionId);
       }
@@ -846,6 +859,14 @@ export class Page {
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
         return this.#call(this.#frameOf(p), method, { ...p, data });
       }
+      case 'DOM.performSearch': return this.#dom(sessionId).search(this.main.tree(),p.query);
+      case 'DOM.getSearchResults': return this.#dom(sessionId).results(p,this.#updates(sessionId));
+      case 'DOM.discardSearchResults': return this.#dom(sessionId).discard(p.searchId);
+      case 'DOM.markUndoableState': return this.#dom(sessionId).mark();
+      case 'DOM.undo': case 'DOM.redo': return this.#dom(sessionId).replay(name);
+      case 'DOM.setAttributeValue': case 'DOM.removeAttribute': case 'DOM.setNodeValue':
+      case 'DOM.removeNode': case 'DOM.moveTo':
+        return this.#dom(sessionId).edit(this.#frameOf(p),name,p);
       case 'DOM.getNodeStackTraces': {
         const {epoch,creation} = await this.#call(this.#frameOf(p),method,p);
         const tracked = this.#traceRanges.get(sessionId)?.some(r => epoch >= r.start && epoch < r.end);

@@ -196,6 +196,7 @@ const forHost = {
     return {seq:$.version(), scrollX:v[2], scrollY:v[3], href:G.location.href, title:document.title};
   },
   fontFamilies() { return registeredFonts(); },
+  inspectDom,
   observeStyles,
   watchStyles(enabled) {
     inspectingStyles = enabled;

@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 163 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 167 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 23 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 19 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -26,7 +26,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
 | Browser | close, getVersion | — | — |
 | CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
-| DOM | describeNode, disable, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled | — | discardSearchResults, hideHighlight, highlightNode, markUndoableState, redo, undo |
+| DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | hideHighlight, highlightNode |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
@@ -79,6 +79,21 @@ may have empty names. Hidden text contributes no glyphs.
 `env()`. Insets for the safe area and keyboard are zero and the
 preferred text scale is one. The browser does not emulate a cutout
 or a software keyboard.
+
+## Searching and editing the DOM
+
+`DOM.performSearch` searches text, tag and attribute names, attribute values,
+CSS selectors and XPath across frames. Use `DOM.getSearchResults` with
+a half-open range, then `DOM.discardSearchResults` when done. A search
+snapshots the matching nodes. An element can still be retrieved after it
+stops matching. Search handles belong to one client and expire on navigation.
+
+`DOM.markUndoableState` starts a group of inspector edits. `DOM.undo` and
+`DOM.redo` replay the group, including changes to attributes and character
+data, removals and moves within a document. Undo restores the original
+node and its listeners. A new edit drops the redo history. The history
+does not include changes made by page scripts. The [browser checks](test/playwright-features.mjs)
+exercise search ranges, frames, grouped edits and collection.
 
 ## Node creation traces
 

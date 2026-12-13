@@ -670,6 +670,88 @@ T.flowGeometry = async ({ page }) => {
   assert.deepEqual(result, [[74,94,74,94,74,94,74,94], true, 70, [79,31.5],
                             100, 47, 10, 32, 64]);
 };
+T.domSearch = async ({page,context}) => {
+  const c = await context.newCDPSession(page), other = await context.newCDPSession(page);
+  await page.setContent('<main><p title="Pear" class="fruit">Lime</p><p class="fruit">Pear</p></main>');
+  for (const client of [c,other]) {
+    await client.send('DOM.enable');
+    await client.send('DOM.getDocument',{depth:-1});
+  }
+  const query = query => c.send('DOM.performSearch',{query});
+  const hits = (searchId,fromIndex,toIndex,client=c) => client.send('DOM.getSearchResults',{searchId,fromIndex,toIndex});
+  const drop = searchId => c.send('DOM.discardSearchResults',{searchId});
+  for (const q of ['.fruit','<p>','//main/p','pear']) {
+    const {searchId,resultCount} = await query(q);
+    assert.equal(resultCount,2,q);
+    const {nodeIds} = await hits(searchId,0,2);
+    const names = await Promise.all(nodeIds.map(async nodeId=>(await c.send('DOM.describeNode',{nodeId})).node.nodeName));
+    assert.deepEqual(names,['P',q === 'pear' ? '#text' : 'P'],q);
+    await drop(searchId);
+  }
+  const {searchId} = await query('.fruit');
+  await assert.rejects(hits(searchId,0,1,other));
+  await assert.rejects(hits(searchId,0,3));
+  const first = await hits(searchId,0,1);
+  await page.evaluate(()=>document.querySelectorAll('p')[1].className='changed');
+  await c.send('HeapProfiler.collectGarbage');
+  const second = await hits(searchId,1,2);
+  assert.notDeepEqual(first,second);
+  const {attributes} = await c.send('DOM.getAttributes',{nodeId:second.nodeIds[0]});
+  assert.deepEqual(attributes,['class','changed']);
+  const now = await query('.fruit');
+  assert.equal(now.resultCount,1);
+  await drop(now.searchId);
+  await drop(searchId);
+  await assert.rejects(hits(searchId,0,1));
+  await page.setContent('<button class="match"></button><iframe srcdoc="<aside class=match></aside>"></iframe>');
+  await c.send('DOM.getDocument',{depth:-1,pierce:true});
+  const both = await query('.match');
+  assert.equal(both.resultCount,2);
+  const frames = await hits(both.searchId,0,2);
+  const found = await Promise.all(frames.nodeIds.map(async nodeId=>(await c.send('DOM.describeNode',{nodeId})).node.nodeName));
+  assert.deepEqual(found.sort(),['ASIDE','BUTTON']);
+  await page.goto('data:text/html,fresh');
+  await assert.rejects(hits(both.searchId,0,2));
+  await other.detach();
+};
+T.domUndo = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  await page.setContent('<main><button class="x">alpha</button><span>beta</span></main>');
+  await page.evaluate(()=>{
+    window.btn = document.querySelector('button');
+    window.clicks = 0;
+    btn.addEventListener('click',()=>clicks++);
+  });
+  const dom = (name,p={}) => c.send('DOM.'+name,p);
+  await dom('enable');
+  const {root} = await dom('getDocument',{depth:-1});
+  const id = async selector => (await dom('querySelector',{nodeId:root.nodeId,selector})).nodeId;
+  const btn = await id('button'), span = await id('span');
+  const before = await page.innerHTML('main');
+  const text = (await dom('describeNode',{nodeId:btn,depth:1})).node.children[0].nodeId;
+  await dom('markUndoableState');
+  await dom('setAttributeValue',{nodeId:btn,name:'title',value:'press'});
+  await dom('removeAttribute',{nodeId:btn,name:'class'});
+  await dom('setNodeValue',{nodeId:text,value:'next'});
+  const changed = '<button title="press">next</button><span>beta</span>';
+  assert.equal(await page.innerHTML('main'),changed);
+  await dom('undo');
+  assert.equal(await page.innerHTML('main'),before);
+  await dom('redo');
+  assert.equal(await page.innerHTML('main'),changed);
+  await dom('markUndoableState');
+  await dom('removeNode',{nodeId:await id('button')});
+  assert.equal(await page.innerHTML('main'),'<span>beta</span>');
+  await c.send('HeapProfiler.collectGarbage');
+  await dom('undo');
+  assert.deepEqual(await page.evaluate(()=>{btn.click();return [btn===document.querySelector('button'),clicks]}),[true,1]);
+  await dom('markUndoableState');
+  await dom('moveTo',{nodeId:await id('button'),targetNodeId:span});
+  await dom('redo');
+  assert.equal(await page.innerHTML('main'),'<span>beta<button title="press">next</button></span>');
+  await dom('undo');
+  assert.equal(await page.innerHTML('main'),changed);
+};
 T.nodeTraces = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   await c.send('DOM.enable');
