@@ -579,6 +579,10 @@ tag(KeyframeEffect, 'KeyframeEffect');
 // property -> [{at, value, ease}], every one with a start and an end.
 const tracksOf = s => {
   if (s.tracks) return s.tracks;
+  // animate() can run before insertion. Resolve the declarations when
+  // the target first has a style, so a detached sample cannot cache an
+  // empty set of tracks for the rest of the animation.
+  if (!$.connected(s.target)) return [];
   const tracks = new Map();
   for (const f of s.frames) {
     const text = Object.keys(f.props).map(k => `${keyName(k)}:${f.props[k]}`).join(';');

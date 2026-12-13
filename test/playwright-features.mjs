@@ -400,6 +400,28 @@ T.motionDepth = async ({ page }) => {
   });
   assert.deepEqual(frames, [[.7071,.7071,-.7071,.7071,15], 80, 80, 0]);
 };
+T.motionBeforeInsertion = async ({ page }) => {
+  await page.setContent('<style>body{margin:0}span{display:block;width:40px;height:20px;opacity:.8}</style>');
+  const states = await page.evaluate(() => {
+    const box=document.createElement('div'), label=document.createElement('span');
+    box.append(label);
+    const a=label.animate({opacity:[.25,.75], transform:['translateX(0px)','translateX(80px)']},1000);
+    a.pause();
+    a.currentTime=250;
+    const read=()=>[label.getBoundingClientRect().x, +getComputedStyle(label).opacity];
+    document.body.append(box);
+    const first=read();
+    a.currentTime=750;
+    const second=read();
+    box.remove();
+    a.currentTime=500;
+    document.body.append(box);
+    const third=read();
+    a.cancel();
+    return [first,second,third,read()];
+  });
+  assert.deepEqual(states,[[20,.375],[60,.625],[40,.5],[0,.8]]);
+};
 T.motionSeek = async ({ page }) => {
   await page.setContent('<style>div{width:80px;height:40px}</style><div></div><div></div>');
   const frames = await page.evaluate(() => {
