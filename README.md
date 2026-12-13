@@ -55,28 +55,28 @@ nothing changed. Chromium took **15.8 times as long** and Kitesurf took
 
 ![Time to move a bar and capture one PNG in milliseconds. Goose Surf 2.10, Chromium 33.20, Kitesurf 8.34.](docs/charts/canvas.svg)
 
-### Seek and capture an animation in 10.8 ms
+### Seek and capture an animation in 6.66 ms
 
 We paused 48 rotating, fading boxes and set their playheads before each
-screenshot. The timer stops when Playwright receives the PNG.
-Goose Surf took **10.8 ms per frame**, including the seek. Chromium took
-33.7 ms and Kitesurf took 11.1 ms. These timings measure screenshot
-throughput. They don’t predict how smoothly a page plays live.
+screenshot. From the seek to Playwright receiving the PNG, Goose Surf
+took **6.66 ms** per frame, Chromium 33.41 ms and Kitesurf 8.93 ms.
+These times measure capture latency. Live playback also depends on
+frame scheduling.
 
-![Time to seek and capture one PNG in milliseconds. Goose Surf 10.8, Chromium 33.7, Kitesurf 11.1.](docs/charts/animation.svg)
+![Time to seek and capture one PNG in milliseconds. Goose Surf 6.66, Chromium 33.41, Kitesurf 8.93.](docs/charts/animation.svg)
 
-### Two moving cards on a mostly still page
+### Moving cards with live charts
 
-In a [separate 12-run comparison](ROADMAP.md#partial-frame-capture),
-we moved two of 48 text cards. Seeking and capturing a PNG took
-**5.50 ms** in Goose Surf, 50.89 ms in Chromium and 21.38 ms in Kitesurf.
-When all 48 cards moved, the times were 24.39, 73.57 and 30.86 ms
-respectively. The speedup depends on how much of the page changes.
+We gave each card a chart and tilted its label. Two of 48 cards moved
+while a third redrew its chart. Goose Surf took **4.97 ms** per PNG,
+Chromium 50.06 ms and Kitesurf 20.36 ms. That’s about **10× faster
+than Chromium** on this task. When all 48 cards moved and contained
+text only, the times were 12.07, 34.10 and 14.64 ms respectively.
 
 Lower is better in each chart. Times exclude browser startup and page
 creation. The [page, memory and chart results](docs/capture-bands.json)
-are medians of 12 runs. The [rotating boxes](docs/current-measurements.json)
-come from a separate seven-run comparison.
+are medians of 12 runs. The [animation results](docs/animated-layers.json)
+are medians of nine runs.
 
 [Reproduce the benchmarks](docs/benchmarks.md) · [Check compatibility](ROADMAP.md#acceptance-record)
 
@@ -153,8 +153,8 @@ benchmark machine brings that to 78.57 MiB.
   transformed solid backgrounds. When a box moves, it can reuse the shape,
   blend whole spans of pixels and sample the edges more precisely.
   Moving text and images can reuse up to 2 MiB of painted layers.
-  That helped cut [capture time for 48 animated text cards](ROADMAP.md#animated-cards-and-resource-lifetimes)
-  from 35.1 to 21.6 ms. For stationary layers, a separate cache of up
+  A [canvas inside a moving card](ROADMAP.md#animated-layers-and-live-charts)
+  updates the card when its pixels change. For stationary layers, a separate cache of up
   to 2 MiB stores finished pixels and the background underneath them.
   The painter checks the background before reuse so a moving object
   remains visible behind translucent text.

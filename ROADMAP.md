@@ -1129,6 +1129,33 @@ Goose builds sent the same 625,992 bytes. Chromium lacks the scene
 command. All 813 selected web-platform files kept their previous
 results, including 658 of the 659 files Kitesurf passed.
 
+### Animated layers and live charts
+
+Changing the saturation of a label used to reserve an extra 150 pixels on
+every side of the layer. The painter now expands bounds only for filters
+that can spread pixels. An animated card can also keep its local pixels
+when a label inside it has its own rotation, opacity or colour filter.
+Drawing into a canvas invalidates its card even if the CSS is unchanged.
+
+The [nine-run comparison](docs/animated-layers.json) timed a seek and
+PNG capture at 1280 × 800. Each run used 48 cards or boxes. Times are
+medians in ms per frame after two warmup frames.
+
+| What changed | Goose `e1ad18b` | Goose `eb99f81` | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: | ---: |
+| Two cards move and a third redraws its chart | 288.63 | 4.97 | 50.06 | 20.36 |
+| All solid boxes move | 7.61 | 6.66 | 33.41 | 8.93 |
+| All boxes with mixed corners move | 8.02 | 7.17 | 33.42 | 9.13 |
+| All text cards move | 12.57 | 12.07 | 34.10 | 14.64 |
+| Two text cards move | 3.35 | 3.46 | 34.42 | 14.70 |
+
+The chart workload used 93.62 MiB of browser PSS, compared with
+194.52 MiB for Chromium and 538.25 MiB for Kitesurf. The simpler
+two-card test took 0.11 ms longer than before. All 1,618 selected
+web-platform files retained their results. At 125% scale, applying
+`saturate(1)` to the nested labels used to change 3,756 pixels.
+Both Chromium and the new build left every pixel unchanged.
+
 ## Remaining release gates
 
 1. **Isolation and loading.** Keep trusted loopback fixtures only. The native
@@ -1148,14 +1175,16 @@ results, including 658 of the 659 files Kitesurf passed.
    85.50 MiB in use. The estimated heap grew by about 96 bytes per
    removal after warmup. Longer runs with distinct pages can determine
    whether any pools still grow in proportion to page activity.
-3. **Rendering and timing.** Flat animated layers on a solid canvas can
-   reuse untouched pixels and compressed PNG bands. The [346-frame
+3. **Rendering and timing.** Animated layers on a solid canvas can
+   reuse untouched pixels and compressed PNG bands. The [426-frame
    comparison](test/retained.mjs) includes separate changes in opposite
    corners, overlap, scrolling and clips. In a separate timing trace,
    projecting mixed corners used 5.48 ms of 12.69 ms of CPU per frame.
    Mask generation took 0.05 ms. The next gains depend on reducing
-   projection cost and extending reuse to more display lists. Flat pages with [mutable canvases](#capturing-changes-to-a-canvas)
-   can reuse bands. Nested effects still require full repaints.
+   projection cost and extending reuse to more display lists.
+   [Nested layers](#animated-layers-and-live-charts) can reuse static
+   effects and track changing canvases. Independently animated children,
+   backdrop filters and masks still take the full rendering path.
 4. **Broader compatibility.** The [CDP inventory](CDP.md) records 179
    handlers, 11 acknowledgments and 7 missing commands. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
