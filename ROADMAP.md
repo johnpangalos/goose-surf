@@ -14,13 +14,13 @@ the verified boundary.
 | Browser clients | All three Playwright and all three Puppeteer todo examples pass unchanged | [Upstream client runner](test/upstream-todo.mjs) |
 | State and output | Each add action sends one POST, adds a visible third row, changes the count and clears the input. The runner captures both PNG states and checks inline and streamed PDFs. | [Todo acceptance](#first-upstream-browser-acceptance-test) |
 | JavaScript and DOM | The native VM runs page scripts, promises and events. Collection preserves closures, active iterators and handles between commands. | [VM differential tests](test-js-engine.py), [collector tests](test-engine-gc.py), [page tests](test-engine-offline.py) |
-| Browser APIs | 121 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
+| Browser APIs | 126 local Playwright cases pass on each host with the native build using ICU and libcrypto, covering navigation, evaluation, input, network fixtures, text decoding, storage, frames, downloads, screenshots, PDF, animations and screencasts. | [Feature tests](test/playwright-features.mjs) |
 | Platform services | Native tests cover four SHA digests, AES-GCM, AES-CTR, AES-CBC, HMAC, HKDF, symmetric JSON Web Keys, localized display names, numbers, units, dates, ranges, relative times and lists, plural forms, collation and grapheme boundaries. A local comparison of CJK, Arabic, Thai and emoji text with Fontconfig matched Chromium's 190 px content height. | [Native adapter](docs/native.md#networking-and-platform-apis) |
 | Streaming | The page reads the first binary chunk before asking the server to send the rest. Reader cancellation closes the pending request. Both hosts and Chromium passed, including Brotli HTTP decoding with libsoup 3.8.1 on the native host. | [HTTP tests](test/playwright-features.mjs) |
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 179 have handlers, 11 are acknowledged without the requested behavior and 7 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | The first run passed 11,071 of 12,862 files, including 9,625 of 9,695 expected by Kitesurf. Two more passed on retry. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,088 of 12,862 files passed, including 9,629 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -77,22 +77,22 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `4d25977`, Goose passed 86.1% of Kitesurf’s 12,862 selected files
+At `37da821`, Goose passed 86.2% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.3% of the expected passes. The
-[run record](docs/wpt-vertical.json) lists both checkouts, every retry
-and the 68 remaining misses on Kitesurf’s expected passes. Each file
+[run record](docs/wpt-frames.json) lists both checkouts
+and the 66 remaining misses on Kitesurf’s expected passes. Each file
 counts once regardless of how many assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Earlier first attempt](docs/wpt-baseline.json) at `ad4bd89` | 10,932 | 1,626 | 260 | 43 | 1 | 9,513 |
 | Earlier run with 115 reruns | 11,041 | 1,626 | 153 | 41 | 1 | 9,611 |
-| First attempt at `4d25977` | 11,071 | 1,620 | 129 | 41 | 1 | 9,625 |
+| [First attempt](docs/wpt-vertical.json) at `4d25977` | 11,071 | 1,620 | 129 | 41 | 1 | 9,625 |
 | With two results replaced by their rerun | 11,073 | 1,620 | 127 | 41 | 1 | 9,627 |
+| First attempt at `37da821` | 11,088 | 1,609 | 125 | 39 | 1 | 9,629 |
 
-The two WebAssembly SIMD files that timed out after previously passing
-both passed in 5.3 seconds on two workers. The combined result includes
-1,446 passes on files marked fail, timeout, error or skip in Kitesurf’s
+The latest run needed no retries to match all previously observed passes.
+It includes 1,459 passes on files marked fail, timeout, error or skip in Kitesurf’s
 expectations. A link element error-handler test still reports a crash.
 All runs used the Node adapter and the native page engine.
 
@@ -103,13 +103,14 @@ forwarding those events, all 106 pairs passed in order in one tab
 (212 files). The [navigation regression case](test/playwright-features.mjs)
 checks both the CDP frame tree and the frames Playwright sees.
 
-To repeat the two runs, set the paths described in [Animation checks](#animation-checks)
+To repeat the full run, set the paths described in [Animation checks](#animation-checks)
 and build the browser. The runner reports a nonzero exit when expected
 passes are missing. Check the count in each output before comparing.
 
 ```sh
 export ONCE=1 WORKERS=6 TIMEOUT=25000
 RESULTS=out/first.json node test/wpt-suite.mjs --groups
+# Optional repeat of the two files retried at 4d25977
 node -p "JSON.stringify(require('./docs/wpt-vertical.json').rerunTests)" >out/retry-list.json
 WORKERS=2 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
 ```
@@ -900,6 +901,32 @@ The [samples](docs/long-session.json) cover one run per configuration.
 See the [image](docs/benchmarks.md#resource-lifetimes) and
 [iframe](docs/benchmarks.md#removing-same-origin-frames) benchmarks.
 
+### Different documents in one tab
+
+The browser now copies a prepared set of JavaScript interfaces into each
+new frame and collects retired globals in batches. Frames can still change
+their own prototypes and retain objects from removed documents.
+Loading and removing 600 frames took **1.50 s**, down from 7.13 s before
+interface reuse. Chromium took 1.08 s. The browser used 51.36 MiB at the
+end and 51.65 MiB after 2,400 removals in a longer run.
+
+A second workload assigns each frame its own HTML, stylesheet, function
+and text. It checks the computed width and DOM text before removal.
+The [samples](docs/frame-lifetime.json) cover one run per configuration,
+including loopback HTTP time. PSS covers the browser process tree.
+
+| Browser | 36 frames | 600 | 2,400 | Time for 2,400 |
+| --- | ---: | ---: | ---: | ---: |
+| Goose Surf `2ff5da8` | 51.57 MiB | 54.37 MiB | 64.87 MiB | 6.21 s |
+| Goose Surf `543b1bd` | 51.49 MiB | 52.54 MiB | 56.69 MiB | 6.42 s |
+| Chromium 159 | 199.99 MiB | 293.51 MiB | 328.11 MiB | 5.01 s |
+
+With collection forced after each batch, the estimated live heap grew
+by 3,211 bytes per removal between frames 36 and 2,400. Releasing script
+and document text with its last reader reduced that to 385 bytes.
+Rebuilding the stylesheet cache when its budget fills cut it to 298.
+Distinct identifiers and literal strings still occupy the atom table.
+
 ### Partial frame capture
 
 Moving two of 48 cards took **5.50 ms per PNG**, including the seek.
@@ -1241,9 +1268,8 @@ include both PSS and the VM's text allocation count in bytes.
    An independent isolation review remains open.
 2. **Long-running pages.** The [image test](#long-sessions) added
    11 KiB between images 1,040 and 4,160. Removing 600 frames now leaves
-   85.50 MiB in use. The estimated heap grew by about 96 bytes per
-   removal after warmup. Longer runs with distinct pages can determine
-   whether any pools still grow in proportion to page activity.
+   51.36 MiB in use. With [distinct documents](#different-documents-in-one-tab)
+   the estimated heap still grows by about 298 bytes per removal after warmup.
 3. **Rendering and timing.** Animated layers on a solid canvas can
    reuse untouched pixels and compressed PNG bands. The [426-frame
    comparison](test/retained.mjs) includes separate changes in opposite

@@ -247,6 +247,19 @@ BATCHES=100 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs
 BATCHES=60 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
 ```
 
+The [later measurements](frame-lifetime.json) use 100 and 400 batches
+for this encoding check. To exercise unique documents, set
+`VARIED_FRAMES=1`. Each iframe gets a new class, style rule, function and
+text value. The runner checks the document title containing the computed
+width and the text the frame’s script wrote. Elapsed time sums the six-frame
+operations and excludes PSS sampling. Use a fresh browser for each run.
+
+```sh
+VARIED_FRAMES=1 BATCHES=400 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
+VARIED_FRAMES=1 BATCHES=400 CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium frames
+VARIED_FRAMES=1 BATCHES=400 HEAP_STATS=1 KS_HOST=out/ks-serve node tools/bench-browser.mjs goose frames
+```
+
 ## Chart data
 
 [The seven-run series](current-measurements.json) includes a separate comparison

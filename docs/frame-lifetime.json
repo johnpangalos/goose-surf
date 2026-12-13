@@ -1,0 +1,468 @@
+{
+  "method": "Linux x64 with the compact native host and Chromium headless shell 159.0.8154.6. Each series starts a fresh browser. One run per configuration. Six distinct same-origin HTTP URLs per batch. Sum of measured Playwright evaluate times includes document loads, script execution and frame removal. Excludes PSS sampling, collection diagnostics, setup and teardown. Each PSS sample covers the browser process tree. The diagnostic runs sample PSS before forcing collection, then record page engine live heap estimates in bytes. Arrays show selected samples.",
+  "normalCollection": {
+    "encodingCheck": {
+      "4a953e8": {
+        "elapsedInPageOperationsMs": 7130.38,
+        "peakSamplePssKiB": 57473,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600
+        ],
+        "pssKiB": [
+          50021,
+          53926,
+          54002,
+          54317,
+          57382,
+          57417,
+          57426,
+          57473
+        ]
+      },
+      "543b1bd": {
+        "elapsedInPageOperationsMs": 1496.66,
+        "peakSamplePssKiB": 52589,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600
+        ],
+        "pssKiB": [
+          46705,
+          51909,
+          51961,
+          52281,
+          52509,
+          52533,
+          52545,
+          52589
+        ]
+      },
+      "Chromium 159": {
+        "elapsedInPageOperationsMs": 1076.59,
+        "peakSamplePssKiB": 291543,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600
+        ],
+        "pssKiB": [
+          180424,
+          200628,
+          215828,
+          252279,
+          283979,
+          281543,
+          287376,
+          291543
+        ]
+      }
+    },
+    "extendedEncodingCheck": {
+      "543b1bd": {
+        "elapsedInPageOperationsMs": 5860.08,
+        "peakSamplePssKiB": 52885,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          46733,
+          51905,
+          52005,
+          52345,
+          52557,
+          52581,
+          52592,
+          52636,
+          52729,
+          52809,
+          52885
+        ]
+      }
+    },
+    "distinctDocuments": {
+      "2ff5da8": {
+        "elapsedInPageOperationsMs": 6205.6,
+        "peakSamplePssKiB": 66423,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          47524,
+          52808,
+          52992,
+          53544,
+          54308,
+          54548,
+          54776,
+          55676,
+          58634,
+          64001,
+          66423
+        ]
+      },
+      "543b1bd": {
+        "elapsedInPageOperationsMs": 6419.14,
+        "peakSamplePssKiB": 58053,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          47505,
+          52729,
+          52833,
+          53205,
+          53601,
+          53645,
+          53665,
+          53801,
+          56889,
+          57781,
+          58053
+        ]
+      },
+      "Chromium 159": {
+        "elapsedInPageOperationsMs": 5011.4,
+        "peakSamplePssKiB": 336880,
+        "framesRemoved": [
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          182835,
+          204794,
+          222886,
+          261818,
+          292903,
+          289987,
+          294895,
+          300559,
+          312697,
+          320644,
+          335980
+        ]
+      }
+    }
+  },
+  "forcedCollection": {
+    "distinctDocuments": {
+      "2ff5da8": {
+        "peakSamplePssKiB": 66246,
+        "framesRemoved": [
+          0,
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          20114,
+          47354,
+          52669,
+          52857,
+          53393,
+          54129,
+          54394,
+          54630,
+          55525,
+          58473,
+          63841,
+          66246
+        ],
+        "usedSize": [
+          5567247,
+          11040306,
+          11135536,
+          11211220,
+          11399366,
+          11782008,
+          11972626,
+          12163028,
+          12926026,
+          14844582,
+          16785622,
+          18727048
+        ],
+        "textBytes": [
+          543056,
+          597088,
+          668720,
+          726096,
+          870174,
+          1163484,
+          1309850,
+          1456184,
+          2041668,
+          3517796,
+          5016132,
+          6515130
+        ],
+        "declarations": [
+          561,
+          567,
+          597,
+          621,
+          681,
+          801,
+          861,
+          921,
+          1161,
+          1761,
+          2361,
+          2961
+        ],
+        "liveRealms": [
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      },
+      "37da821": {
+        "peakSamplePssKiB": 55990,
+        "framesRemoved": [
+          0,
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          20009,
+          47272,
+          52475,
+          52584,
+          53008,
+          53408,
+          53464,
+          53552,
+          53748,
+          54312,
+          55511,
+          55990
+        ],
+        "usedSize": [
+          5566939,
+          10991234,
+          11004178,
+          11014372,
+          11038212,
+          11087110,
+          11111788,
+          11136426,
+          11235032,
+          11472304,
+          11692982,
+          11913484
+        ],
+        "textBytes": [
+          542794,
+          556020,
+          559488,
+          562230,
+          569050,
+          583678,
+          591014,
+          598356,
+          627732,
+          701842,
+          777574,
+          853268
+        ],
+        "declarations": [
+          561,
+          567,
+          597,
+          621,
+          681,
+          801,
+          861,
+          921,
+          1161,
+          1761,
+          2361,
+          2961
+        ],
+        "liveRealms": [
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      },
+      "543b1bd": {
+        "peakSamplePssKiB": 54254,
+        "framesRemoved": [
+          0,
+          6,
+          36,
+          60,
+          120,
+          240,
+          300,
+          360,
+          600,
+          1200,
+          1800,
+          2400
+        ],
+        "pssKiB": [
+          20041,
+          47310,
+          52541,
+          52669,
+          52234,
+          52615,
+          52675,
+          52719,
+          52842,
+          53127,
+          54011,
+          54254
+        ],
+        "usedSize": [
+          5566939,
+          10991234,
+          11004178,
+          11014372,
+          11038158,
+          11087002,
+          11089808,
+          11114446,
+          11190616,
+          11382856,
+          11534706,
+          11709524
+        ],
+        "textBytes": [
+          542794,
+          556020,
+          559488,
+          562230,
+          569042,
+          583662,
+          580672,
+          588014,
+          606684,
+          659314,
+          701362,
+          754648
+        ],
+        "declarations": [
+          561,
+          567,
+          597,
+          621,
+          681,
+          801,
+          609,
+          669,
+          654,
+          744,
+          579,
+          669
+        ],
+        "liveRealms": [
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    }
+  }
+}
