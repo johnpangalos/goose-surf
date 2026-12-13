@@ -837,7 +837,12 @@ class CSSTransition extends Animation { get transitionProperty() { return this[M
 tag(CSSTransition, 'CSSTransition');
 
 const relevant = (a, sample) => { const s = a.effect && a.effect[MOTION]; if (!s) return false; const n = sample || s.now(); return n.phase === 'before' || n.phase === 'active' || n.progress !== null; };
-const listAnimations = keep => { K.motion(); return [...live].filter(a => a.effect && a.effect[MOTION].target && relevant(a) && keep(a.effect[MOTION].target)).sort((a, b) => a[MOTION].seq - b[MOTION].seq); };
+const listAnimations = keep => {
+  // A newly inserted sheet can start the document's first transition
+  // before a layout read or timer has discovered it.
+  K.motion(true);
+  return [...live].filter(a => a.effect && a.effect[MOTION].target && relevant(a) && keep(a.effect[MOTION].target)).sort((a, b) => a[MOTION].seq - b[MOTION].seq);
+};
 const within = (root, n) => { for (; n; n = n.parentNode || n.host) if (n === root) return true; return false; };
 Object.defineProperties(Element.prototype, {
   animate: { value: function animate(frames, opts = undefined) {

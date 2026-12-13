@@ -183,6 +183,42 @@ T.motionTransforms = async ({ page }) => {
   assert.deepEqual(result, [[1,0,0,1,5,30], [.7071,.7071,-.7071,.7071,0,0],
     [0,-1,1,0,0,0], [1,0,0,1.5,0,0], [1.5,0,0,1.5,49,0], [0,1,-1,0,25,0]]);
 };
+T.styleChanges = async ({ page }) => {
+  await page.setContent(`<!doctype html><style>
+    main { width:240px }
+    main > div:first-child { margin-left:3px }
+    main > div:nth-child(even) { margin-left:6px }
+  </style><main><div></div></main>`);
+  const result = await page.evaluate(() => {
+    const main=document.querySelector('main'), first=main.firstChild;
+    const margins=()=>Array.from(main.children,el=>parseInt(getComputedStyle(el).marginLeft));
+    const rows=[margins()];
+    const second=main.appendChild(document.createElement('div'));
+    rows.push(margins());
+    main.prepend(second);
+    rows.push(margins());
+    document.querySelector('style').append('main > div:last-child { margin-left:9px }');
+    rows.push(margins());
+    const third=main.appendChild(document.createElement('div'));
+    rows.push(margins());
+    third.remove();
+    rows.push(margins());
+    // Consecutive changes leave obsolete computed values in the cascade.
+    // A replacement sheet must transition from the last visible width.
+    for (let i=0;i<100;i++) {
+      first.style.width=(30+i)+'px';
+      void first.offsetWidth;
+    }
+    first.style.width='';
+    document.querySelector('style').textContent='main > div { width:229px; transition:width 1s linear }';
+    const motion=first.getAnimations()[0];
+    motion.pause();
+    motion.currentTime=500;
+    return [rows, first.offsetWidth];
+  });
+  assert.deepEqual(result, [[[3],[3,6],[3,6],[3,9],[3,6,9],[3,9]],179]);
+};
+
 T.motionTiming = async ({ page }) => {
   const values = await page.evaluate(() => {
     const t = document.body.animate({opacity:[0, 1]}, {duration:100, delay:20, endDelay:30, iterations:2});
