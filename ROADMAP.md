@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,200 of 12,862 files passed, including 9,638 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,264 of 12,862 files passed, including 9,640 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -79,10 +79,10 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `5521a75`, Goose passed 87.1% of Kitesurf’s 12,862 selected files
+At `a04bdc8`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.4% of the expected passes. The
-[run record](docs/wpt-alignment.json) includes the revisions, runner
-settings and 57 remaining misses among Kitesurf’s expected passes.
+[run record](docs/wpt-observables.json) includes the revisions, runner
+settings and 54 remaining misses after one retry among Kitesurf’s expected passes.
 Each file counts once regardless of how many assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
@@ -99,14 +99,17 @@ Each file counts once regardless of how many assertions it contains.
 | [First attempt](docs/wpt-snapshot.json) at `c98db18` | 11,148 | 1,563 | 111 | 39 | 1 | 9,634 |
 | With two results replaced by their rerun | 11,150 | 1,562 | 110 | 39 | 1 | 9,636 |
 | [First attempt](docs/wpt-alignment.json) at `5521a75` | 11,200 | 1,516 | 107 | 38 | 1 | 9,638 |
+| [First attempt](docs/wpt-observables.json) at `a04bdc8` | 11,264 | 1,451 | 108 | 38 | 1 | 9,640 |
+| After retrying the focus timeout | 11,265 | 1,451 | 107 | 38 | 1 | 9,641 |
 
-The latest run passed 1,562 files marked fail, timeout, error or skip
-by Kitesurf. All previous passes held, including the two focus tests
-retried at `c98db18`. The 50 additional passes covered 39 alignment
-files, eight flexbox files, two object URL files and one broadcast
-channel file. At `5521a75` the runner used four workers, 55 seconds
-per file and no retries. At `c98db18` it used five workers, 55 seconds
-per file and 87 on retry. The runner reports a crash for a
+The latest run passed 1,624 files marked fail, timeout, error or skip
+by Kitesurf. Compared with `5521a75`, 44 DOM files, 20 CSS files and
+one shadow DOM file started passing. Three CSS Typed OM files closed
+gaps against Kitesurf. The runner used four workers and allowed 55
+seconds per file. One previous pass, `focus-visible-018-2.html`, timed
+out and passed alone in 631 ms with an 87-second allowance.
+
+The runner reports a crash for a
 link error handler that navigates to `about:blank` because its evaluation
 context disappears. All runs used the Node adapter and native page engine.
 
