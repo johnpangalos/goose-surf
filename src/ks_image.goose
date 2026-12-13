@@ -742,7 +742,7 @@ fn webp_encode(es: Es&, alpha: bool) {
     // tokens: a pixel, or -(length * 2^32 + distance)
     es.vtok.clear();
     es.zhash.clear();
-    for i in 65536 { es.zhash.push(-1); }
+    es.zhash.resize(65536, -1);
     es.vcount.clear(); es.vcode.clear();
     for i in 280 + 256 * 3 + 40 { es.vcount.push(0); es.vcode.push(0); }
     var i: i64 = 0;
@@ -756,8 +756,8 @@ fn webp_encode(es: Es&, alpha: bool) {
         if i > 0 && best < 4096 { let l = vmatch(es, i, i - 1, n); if l > 3 && l > best { best = l; dist = 1; } }
         if i + 1 < n {
             let h = ((es.vpix[i] * 2654435761 + es.vpix[i + 1] * 40503) >> 12) & 65535;
-            let at = es.zhash[h];
-            es.zhash[h] = i;
+            let at = es.zhash[h] as i64;
+            es.zhash[h] = i as i32;
             if at >= 0 && best < 4096 && i - at < 1000000 { let l = vmatch(es, i, at, n); if l > 3 && l > best { best = l; dist = i - at; } }
         }
         if best > 0 {

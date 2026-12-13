@@ -1166,7 +1166,9 @@ root struct Es {
     fa: u8[>..] = [],         // alpha of the framebuffer, when it has any
     zin: u8[>..] = [],
     zout: u8[>..] = [],
-    zhash: i64[>..] = [],
+    // 8,192 entries for PNG bands, 65,536 for small images, WebP or zlib.
+    zhash: i32[>..] = [],
+    zhash_base: i64 = 1,
     root_box: i64 = -1,
     // WebAssembly: what the modules say
     w_src: u8[>..] = [],
