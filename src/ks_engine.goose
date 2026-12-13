@@ -24,12 +24,42 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
 fn host_clock(es: Es&) { clock_tick(es); }
 fn clock_tick(es: Es&) { es.now_ms = page_ticks(es) / 10; }
 
+// Posted messages and immediate navigations need no clock tick. Give each
+// task a microtask checkpoint. Bound each turn so a continuous exchange
+// also lets timers, network activity and the host make progress.
+recursive fn dispatch_tasks(es: Es&) {
+    // Amortize the host round trip for bursts already waiting. A handler
+    // that keeps posting itself yields after one short group.
+    let budget = max(64, min(512, es.page_tasks.len - es.task_head));
+    for _ in budget {
+        if es.task_head >= es.page_tasks.len { break; }
+        let m = es.page_tasks[es.task_head];
+        es.task_head += 1;
+        if m.callback < 0 { continue; }
+        es.realm = m.realm;
+        let v, ok = call0(es, v_obj(m.callback), v_undef());
+        if !ok { let e = es.exc; host_report(es, e); }
+        run_microtasks(es);
+    }
+    if es.task_head == es.page_tasks.len {
+        es.page_tasks.resize(0);
+        es.task_head = 0;
+    } else if es.task_head * 2 >= es.page_tasks.len {
+        let n = es.page_tasks.len - es.task_head;
+        for i in n { es.page_tasks[i] = es.page_tasks[es.task_head + i]; }
+        es.page_tasks.resize(n);
+        es.task_head = 0;
+    }
+}
 // Run what is due, then tell the host when to wake the page.
 recursive fn settle(es: Es&) {
     run_microtasks(es);
+    if es.page_tasks.len > 0 { dispatch_tasks(es); }
     clock_tick(es);
     run_event_loop(es, 0);
     run_microtasks(es);
+    // Timers can dispatch load or another event that posts a message.
+    if es.page_tasks.len > 0 { dispatch_tasks(es); }
     report_rejections(es);
     for i in es.slots.len {
         let r = slot_realm(es, es.slots[i]);
@@ -38,7 +68,7 @@ recursive fn settle(es: Es&) {
         hook0(es, "settled");
     }
     clock_tick(es);
-    var due: i64 = -1;
+    var due: i64 = if es.page_tasks.len > 0 { 0 } else { -1 };
     for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
     out(es, "{\"idle\":");
     if due < 0 { out(es, "-1"); } else { out_int(es, max(0, due - es.now_ms)); }

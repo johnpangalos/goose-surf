@@ -763,7 +763,6 @@ const loadURL = (o, cb) => {
   queueTask(() => { if (inflight.delete(id)) cb(r); });
   return id;
 };
-const queueTask = f => { setTimeout(f, 0); };
 // The headers a page may see of a response from elsewhere.
 const exposedHeaders = (list, credentials) => {
   const names = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']);

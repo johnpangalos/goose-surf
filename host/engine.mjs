@@ -150,7 +150,12 @@ export class Engine {
       this.#guard();
       clearTimeout(this.#timer);
       if (this.#after) { this.#turn(); return; }
-      if (m.idle >= 0 && this.#owed <= 0) this.#timer = setTimeout(() => this.#send({ t: 'tick' }), Math.min(Math.max(m.idle, 1), 2 ** 31 - 1));
+      if (m.idle >= 0 && this.#owed <= 0) {
+        // A message backlog is runnable now. The asynchronous round trip
+        // through the page process already yields to the rest of the host.
+        if (m.idle === 0) this.#send({ t: 'tick' });
+        else this.#timer = setTimeout(() => this.#send({ t: 'tick' }), Math.min(m.idle, 2 ** 31 - 1));
+      }
       return;
     }
     // Associate the small raster report with its request. The native driver

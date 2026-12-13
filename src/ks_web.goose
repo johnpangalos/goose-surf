@@ -382,6 +382,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "publishHandlers", 1600);
     web_fn(es, o, "hasName", 1603);
     web_fn(es, o, "clockTicks", 1604);
+    web_fn(es, o, "queueTask", 1605);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -492,6 +493,9 @@ fn realm_end(es: Es&, r: i64) {
         es.gc_retired += es.seed_objs.len + es.seed_props.len + es.seed_vals.len + es.seed_entries.len;
     }
     es.realms[r].gone = true;
+    for i in es.task_head..es.page_tasks.len {
+        if es.page_tasks[i].realm == r { es.page_tasks[i].callback = -1; }
+    }
     for i in es.timers.len { if es.timers[i].realm == r { es.timers[i].live = false; } }
 }
 // The isolated world of a realm: the standard globals as they are before the
@@ -915,7 +919,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
         1441, 1473 => { return; }, // source copied into the compiler, URL traced by srcs
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
-        1440, 1443 => { return; }, // synchronous post, traced hooks
+        1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
         1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
@@ -968,6 +972,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
     if id == 1604 { return v_int(page_ticks(es)), true; }
+    if id == 1605 {
+        let realm = realm_now(es);
+        if !es.no_timers && !es.realms[realm].gone && is_callable(es, a0) {
+            es.page_tasks.push(PageTask { callback: a0.r, realm: realm as i32 });
+        }
+        return v_undef(), true;
+    }
     if id == 1603 {
         if es.doc_quirks { return v_bool(true), true; }
         let s = web_str(es, a0);

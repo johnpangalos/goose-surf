@@ -3838,6 +3838,40 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
+T.postedMessages = async ({page}) => {
+  await page.goto(base + '/');
+  const log = await page.evaluate(async () => {
+    const {port1,port2} = new MessageChannel();
+    const seen = [];
+    let ticks = 0, count = 0;
+    const pending = new Promise((resolve, reject) => {
+      // Queue before the destination is listening. Each message gets
+      // its own task, including a checkpoint for pending microtasks.
+      for (let i=0; i<128; ++i) port1.postMessage({i});
+      port2.onmessage = e => {
+        if (e.data.i !== seen.length) return reject(new Error('Out of order'));
+        Promise.resolve().then(() => {
+          seen.push(e.data.i);
+          if (seen.length === 128) resolve();
+        });
+      };
+    });
+    const relay = new Promise(resolve => {
+      window.onmessage = e => {
+        if (e.data !== 'relay') return;
+        if (++count < 512) postMessage('relay', '*');
+        else resolve();
+      };
+      // A chain of posted replies must leave time for other task sources.
+      postMessage('relay', '*');
+      setTimeout(() => { ++ticks; }, 0);
+    });
+    await Promise.all([pending, relay]);
+    port1.close(); port2.close();
+    return [seen.length, seen.at(-1), count, ticks];
+  });
+  assert.deepEqual(log, [128, 127, 512, 1]);
+};
 T.detachedMessages = async ({page}) => {
   await page.goto(base + '/');
   const log = await page.evaluate(async () => {

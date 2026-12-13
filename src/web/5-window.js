@@ -157,9 +157,9 @@ expose('postMessage', function postMessage(message, options) {
   // A saved window can outlive its document. Transfer the payload at
   // send time, but only a fully active target can receive the event.
   if (K.left) return;
-  setTimeout(() => {
+  queueTask(() => {
     if (!K.left && (target === '*' || target === K.originHere())) deliver(G, record, { origin, source });
-  }, 0);
+  });
 });
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
@@ -429,7 +429,7 @@ const sameDoc = (url, state, push) => {
 let initialScript = false;
 K.runURL = (url, initial = false) => {
   if (initial) { initialScript = true; loadGeneration++; }
-  setTimeout(() => {
+  queueTask(() => {
     if (K.left) return;
     let code = url.slice(11), v;
     if (K.may('scripts')) {
@@ -452,7 +452,7 @@ K.runURL = (url, initial = false) => {
       K.write(document, v);
       K.close(document);
     } else if (initial) finishLoad();
-  }, 0);
+  });
 };
 const goTo = (u, replace) => {
   let t;

@@ -248,12 +248,12 @@ const newPorts = () => {
   portsHere.set(b, two);
   return [dock(one), dock(two)];
 };
-const pumpPort = state => setTimeout(() => {
+const pumpPort = state => queueTask(() => {
   if (!state.on || !state.obj || !state.queue.length) return;
   const record = state.queue.shift();
   if (state.inner) state.inner(record);
   else deliver(state.obj, record);
-}, 0);
+});
 const toPort = (state, record) => { state.queue.push(record); if (state.on) pumpPort(state); };
 const startPort = state => { if (state.on) return; state.on = true; state.queue.forEach(() => pumpPort(state)); };
 const sendTo = (port, message, transfer) => {
@@ -277,10 +277,10 @@ const closePort = state => {
   const target = portsHere.get(other);
   if (target) otherClosed(target); else $.post('port', JSON.stringify({ closed: other }));
 };
-const otherClosed = state => setTimeout(() => {
+const otherClosed = state => queueTask(() => {
   state.other = null;
   if (state.obj) fire(state.obj, new Event('close'));
-}, 0);
+});
 // The host brought something for a port.
 K.portEvent = ({ id, data, closed }) => {
   const state = portsHere.get(id);
@@ -335,7 +335,7 @@ class BroadcastChannel extends EventTarget {
   close() { const i = casts.indexOf(this); if (i >= 0) casts.splice(i, 1); }
 }
 const hearCast = (name, record, from) => {
-  for (const c of casts) if (c !== from && c._name === name) setTimeout(() => { if (casts.includes(c)) deliver(c, record, { origin: K.originHere() }); }, 0);
+  for (const c of casts) if (c !== from && c._name === name) queueTask(() => { if (casts.includes(c)) deliver(c, record, { origin: K.originHere() }); });
 };
 K.broadcast = ({ name, data }) => hearCast(name, unwire(data), null);
 // The documents that share a process are of one origin.

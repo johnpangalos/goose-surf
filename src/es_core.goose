@@ -596,6 +596,7 @@ struct OpenI { box: i64, x: f64, shift: f64, cont: bool = false }
 // Where a line is: its box's content edges, its baseline and extent.
 struct LineAt { x0: f64, y0: f64, y: f64, base: f64, a: f64, d: f64, xh: f64, asc: f64, desc: f64 }
 
+struct PageTask { callback: i32, realm: i32 }
 struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, realm: i64 = 0 }
 
 root struct Es {
@@ -732,6 +733,8 @@ root struct Es {
     global_lex: dictionary<i64, i64> = dictionary<i64, i64> {},
     global_lex_env: i64 = -1,
     timers: HostTimer[>..] = [],
+    page_tasks: PageTask[>..] = [],
+    task_head: i64 = 0,
     timer_seq: i64 = 0,
     no_timers: bool = false,
     now_ms: i64 = 0,
