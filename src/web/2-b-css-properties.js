@@ -101,8 +101,8 @@ grid-line = auto | span && [ <integer [1,∞]> || <custom-ident^span,auto> ] | <
 baseline-position = [ first | last ]? baseline
 content-distribution = space-between | space-around | space-evenly | stretch
 overflow-position = unsafe | safe
-content-position = center | start | end | flex-start | flex-end
-self-position = center | start | end | self-start | self-end | flex-start | flex-end
+content-position = center | start | end | flex-start | flex-end | flow-start | flow-end
+self-position = center | start | end | self-start | self-end | flex-start | flex-end | flow-start | flow-end
 counter = counter( <custom-ident^none> [ , <counter-style> ]? ) | counters( <custom-ident^none> , <string> [ , <counter-style> ]? )
 counter-style = <counter-name> | <symbols()>
 symbols() = symbols( [ cyclic | symbolic | fixed ]? <string>+ ) | symbols( [ numeric | alphabetic ] <string>{2,} )
@@ -127,8 +127,8 @@ animation-one = <time [0,∞]> || <easing> || <time> || [ infinite | <number [0,
 lines(`
 accent-color ~ auto | <color> ~ auto ~ i
 align-content ~ normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position> ~ normal
-align-items ~ normal | stretch | <baseline-position> | <overflow-position>? <self-position> ~ normal
-align-self ~ auto | normal | stretch | <baseline-position> | <overflow-position>? <self-position> | anchor-center ~ auto
+align-items ~ [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> ~ normal
+align-self ~ auto | [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> | anchor-center ~ auto
 alignment-baseline ~ baseline | alphabetic | ideographic | middle | central | mathematical | text-before-edge | text-after-edge | before-edge | after-edge | hanging | text-top | text-bottom ~ baseline
 anchor-name ~ none | <dashed-ident># ~ none
 anchor-scope ~ none | all | <dashed-ident># ~ none
@@ -326,8 +326,8 @@ interactivity ~ auto | inert ~ auto ~ i
 interpolate-size ~ numeric-only | allow-keywords ~ numeric-only ~ i
 isolation ~ auto | isolate ~ auto
 justify-content ~ normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ] ~ normal
-justify-items ~ normal | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | legacy || [ left | right | center ] ~ legacy
-justify-self ~ auto | normal | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | anchor-center ~ auto
+justify-items ~ [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | legacy || [ left | right | center ] ~ legacy
+justify-self ~ auto | [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | anchor-center ~ auto
 left ~ auto | <inset-value> ~ auto
 letter-spacing ~ normal | <lp> ~ normal ~ i
 lighting-color ~ <color> ~ white
@@ -925,7 +925,11 @@ const pairShort = (name, a, b, split) => short(name, [a, b], T => {
     if (y !== null) return { [a]: x, [b]: y };
   }
   return null;
-}, g => { const x = g(a), y = g(b); if (split) { const z = split(x); return y === (z === undefined ? initial(b) : z) ? x : `${x} ${y}`; } return x === y ? x : `${x} ${y}`; });
+}, g => {
+  // A single baseline expands to 'baseline start' for place-content.
+  const x = g(a), y = g(b);
+  return x === y ? x : `${x} ${y}`;
+});
 // any of the longhands, in any order; what is left out gets its initial value
 const anyShort = (name, longs, syntax, omit) => {
   longs = longs.split(' ');

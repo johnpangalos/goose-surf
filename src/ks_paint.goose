@@ -1009,7 +1009,7 @@ const WHITE: i64 = 0xFFFFFFFF;
 fn draw_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, w: f64, y: f64, c: i64) {
     let plain = s_kw(es, st, X_UNICODE_BIDI) == W_PLAINTEXT;
     let rtl = bidi_text(es, lo, n, s_kw(es, st, X_DIRECTION) == W_RTL, plain);
-    let al = s_kw(es, st, X_TEXT_ALIGN);
+    let al = text_alignment(es, st);
     let room = w - text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, n);
     var at = x;
     if al == W_CENTER && room > 0.0 { at += room / 2.0; }
@@ -1025,7 +1025,7 @@ fn draw_chosen(es: Es&, st: i64, lo: i64, n: i64, from: i64, to: i64, x: f64, w:
     let face = style_face(es, st);
     let fs = s_fs(es, st);
     let sp = s_len(es, st, X_LETTER_SPACING, 0.0);
-    let al = s_kw(es, st, X_TEXT_ALIGN);
+    let al = text_alignment(es, st);
     let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
     let room = w - text_width(es, face, fs, sp, lo, n);
     var at = x;

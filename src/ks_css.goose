@@ -1063,16 +1063,31 @@ fn css_display_ok(es: const Es&, t: VTok) -> bool {
     let s = t.s;
     return s == W_NONE || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX;
 }
+// CSS keeps the authored spelling in the declaration but computes both
+// flex-* and flow-* to flow-relative alignment, including reversed axes.
+fn alignment_word(s: i64) -> i64 {
+    if s == W_FLOW_START { return W_FLEX_START; }
+    if s == W_FLOW_END { return W_FLEX_END; }
+    return s;
+}
+fn text_alignment(es: const Es&, st: i64) -> i64 {
+    let v = s_kw(es, st, X_TEXT_ALIGN);
+    if v == W_WEBKIT_LEFT { return W_LEFT; }
+    if v == W_WEBKIT_CENTER { return W_CENTER; }
+    if v == W_WEBKIT_RIGHT { return W_RIGHT; }
+    return v;
+}
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
 // (none if it isn't one). A safe one has an a of 1, an unsafe one 2.
 fn css_align(es: const Es&, id: i64, m: i64, end: i64) -> CVal, i64 {
     if m >= end || es.vt[m].t != VT_IDENT { return CVal {}, 0; }
-    let s = es.vt[m].s;
+    let s = alignment_word(es.vt[m].s);
     var next: i64 = -1;
-    if m + 1 < end && es.vt[m + 1].t == VT_IDENT { next = es.vt[m + 1].s; }
+    if m + 1 < end && es.vt[m + 1].t == VT_IDENT { next = alignment_word(es.vt[m + 1].s); }
     if next >= 0 && (s == W_SAFE || s == W_UNSAFE) {
-        if next == W_NORMAL || next == W_STRETCH || next == W_BASELINE || next == W_AUTO || next == W_SPACE_BETWEEN || next == W_SPACE_AROUND || next == W_SPACE_EVENLY || next == W_LEGACY { return CVal {}, 0; }
+        if next == W_NORMAL && (id == X_ALIGN_CONTENT || id == X_JUSTIFY_CONTENT) { return CVal {}, 0; }
+        if next == W_STRETCH || next == W_BASELINE || next == W_AUTO || next == W_SPACE_BETWEEN || next == W_SPACE_AROUND || next == W_SPACE_EVENLY || next == W_LEGACY { return CVal {}, 0; }
         var how = 1.0;
         if s == W_UNSAFE { how = 2.0; }
         return CVal { k: CV_KW, a: how, s: next as i32 }, 2;
@@ -5319,6 +5334,17 @@ fn style_spaces(es: Es&, st: i64) {
 }
 fn style_fix(es: Es&, st: i64, n: i64) {
     let at = es.styles[st].values;
+    // Only the two-keyword legacy value propagates through the initial
+    // justify-items value. Ordinary alignment stays non-inherited.
+    if s_kw(es, st, X_JUSTIFY_ITEMS) == W_LEGACY {
+        let parent = es.styles[st].parent;
+        var v = cv_kw(W_NORMAL);
+        if parent >= 0 {
+            let up = sv(es, parent, X_JUSTIFY_ITEMS);
+            if up.k == CV_KW && up.a == 3.0 { v = up; }
+        }
+        es.cvals[at + X_JUSTIFY_ITEMS] = v;
+    }
     // no border line, no border width
     for i in 4 {
         let s = s_kw(es, st, X_BORDER_TOP_STYLE + i);
@@ -5496,7 +5522,10 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
         if y.a != v.a { units_ascii(es, " "); units_num(es, y.a); units_ascii(es, "px"); }
         return str_from_tail(es, u0);
     }
-    if v.k == CV_KW && v.a != 0.0 && css_aligns(p) {
+    if v.k == CV_KW && css_aligns(p) {
+        if v.s == W_FLEX_START { v.s = W_FLOW_START as i32; }
+        else if v.s == W_FLEX_END { v.s = W_FLOW_END as i32; }
+        if v.a == 0.0 { return v.s; }
         let u0 = es.units.len;
         if v.a == 1.0 { units_ascii(es, "safe "); } else if v.a == 2.0 { units_ascii(es, "unsafe "); } else { units_ascii(es, "legacy "); }
         let w = es.strs[v.s];

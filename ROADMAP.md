@@ -155,6 +155,34 @@ ONCE=1 WORKERS=3 TIMEOUT=20000 TESTS=test/service-worker-tests.json \
   RESULTS=out/worker-tests.json node test/wpt-suite.mjs --groups
 ```
 
+## Alignment and text placement
+
+All 123 files from `css/css-align/` in the pinned selection passed in
+a focused run (3,651 assertions), up from 84. This includes both gap
+animations. Overshooting a keyframe can bring a gap down to zero.
+It can no longer make the browser discard the value and show the
+underlying gap for that frame.
+
+The engine accepts both `flex-start` and `flow-start` and computes them
+to `flow-start`. The two end keywords follow the same rule. It also
+accepts `safe normal` on item and self alignment. This follows the
+selected tests. Chromium 159 disagreed on some parsing and serialization
+cases, including `safe normal`.
+
+Four local snapshots at 1366 × 840 compared the same static HTML and
+embedded images with Chromium 159. The table shows the mean absolute
+difference per RGB channel on a 0–255 scale over the full image.
+The Google header and YouTube sign-in controls had used the wrong
+edge for flow alignment. These captures exclude site scripts, network
+requests and interaction.
+
+| Snapshot | Before | After |
+| --- | ---: | ---: |
+| Google | 1.564 | 0.448 |
+| YouTube | 1.830 | 1.052 |
+| Hacker News | 2.208 | 2.171 |
+| Playdate | 0.088 | 0.088 |
+
 ## Animation checks
 
 The [intrinsic sizing check](test-engine-intrinsic-size.mjs) compares

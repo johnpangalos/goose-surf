@@ -1323,7 +1323,11 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
         if la && ra { bx_set_ml(es, b, room / 2.0); bx_set_mr(es, b, room / 2.0); }
         else if la { bx_set_ml(es, b, room); }
         else if ra { bx_set_mr(es, b, room); }
-        else if parent >= 0 && es.boxes[parent].st >= 0 && str_eq_ascii(es, max(0, s_kw(es, es.boxes[parent].st, X_TEXT_ALIGN)), "-webkit-center") { bx_set_ml(es, b, room / 2.0); }
+        else if parent >= 0 && es.boxes[parent].st >= 0 {
+            let align = s_kw(es, es.boxes[parent].st, X_TEXT_ALIGN);
+            if align == W_WEBKIT_CENTER { bx_set_ml(es, b, room / 2.0); }
+            else if align == W_WEBKIT_RIGHT { bx_set_ml(es, b, room); }
+        }
     }
     return w;
 }
@@ -2023,7 +2027,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         let ac = s_kw(es, st, X_ALIGN_CONTENT);
         if ac == W_NORMAL || ac == W_STRETCH || ac == W_START || ac == W_FLEX_START || ac == W_BASELINE || ac == W_SPACE_BETWEEN { return; }
         let room = h - ve - content;
-        if room < 0.0 && (ac == W_SPACE_AROUND || ac == W_SPACE_EVENLY || s_safe(es, st, X_ALIGN_CONTENT)) { return; }
+        // Block content overflows toward the end unless the author
+        // explicitly requests unsafe alignment.
+        if room < 0.0 && sv(es, st, X_ALIGN_CONTENT).a != 2.0 { return; }
         bx_set_cdy(es, b, room);
         if ac == W_CENTER || ac == W_SPACE_AROUND || ac == W_SPACE_EVENLY { bx_set_cdy(es, b, room / 2.0); }
         if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, bx_b0(es, b) + (bx_cdy(es, b))); bx_set_b1(es, b, bx_b1(es, b) + (bx_cdy(es, b))); }
@@ -2677,7 +2683,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let lf = es.frags.len;
         // -- find the end of this line
         let rtl = es.items[p].pl == 1;
-        var align = if (bfl & LF_TA_START) != 0 { W_START } else { s_kw(es, st, X_TEXT_ALIGN) };
+        var align = if (bfl & LF_TA_START) != 0 { W_START } else { text_alignment(es, st) };
         if lay_has_ruby && align == W_START && ruby_centres(es, b) { align = W_CENTER; }
         if align == W_START { align = W_LEFT; if rtl { align = W_RIGHT; } }
         if align == W_END { align = W_RIGHT; if rtl { align = W_LEFT; } }
