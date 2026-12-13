@@ -29,22 +29,28 @@ const inHeader = type => { const m = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|(
 // been only what belongs in a head.
 const RAW = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes']);
 const HEAD = new Set(['script', 'noscript', 'style', 'link', 'meta', 'object', 'title', 'base', 'html', 'head']);
+// Labels and pragma attributes use HTML character references. Only
+// ASCII can contribute to an encoding label.
+const metaValue = text => text.replace(/&#(x[\da-f]+|\d+);?/gi, (_, n) => {
+  const cp = /^x/i.test(n) ? parseInt(n.slice(1), 16) : parseInt(n, 10);
+  return cp > 0 && cp < 128 ? String.fromCharCode(cp) : '\ufffd';
+}).replace(/&Tab;/g, '\t').replace(/&NewLine;/g, '\n').replace(/&lowbar;/g, '_');
 const inMeta = text => {
   const re = /<!--[^]*?(?:-->|$)|<[!?][^>]*>|<(\/?)([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
   let head = true;
   for (let m; (m = re.exec(text));) {
+    if (!head && m.index >= 1024) break;
     const tag = m[2]?.toLowerCase();
-    if (!tag) { if (!head && m.index >= 1024) break; continue; }
+    if (!tag) continue;
     if (!m[1] && tag === 'meta') {
-      const at = {};
-      for (const m2 of m[3].matchAll(/([^\s=/>"']+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g)) at[m2[1].toLowerCase()] ??= m2[2] ?? m2[3] ?? m2[4] ?? '';
+      const at = Object.create(null);
+      for (const m2 of m[3].matchAll(/([^\s=/>"']+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g)) at[m2[1].toLowerCase()] ??= metaValue(m2[2] ?? m2[3] ?? m2[4] ?? '');
       let label = at.charset;
       if (label === undefined && /^content-type$/i.test(at['http-equiv'] ?? '')) { const c = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i.exec(at.content ?? ''); label = c && (c[1] ?? c[2] ?? c[3]); }
       const name = label ? encodingOf(label) : null;
       if (name) return name.startsWith('UTF-16') ? 'UTF-8' : name === 'x-user-defined' ? 'windows-1252' : name;
     }
-    if (!HEAD.has(tag)) head = false;
-    if (!head && m.index >= 1024) break;
+    if (!HEAD.has(tag) || (m[1] && (tag === 'head' || tag === 'html'))) head = false;
     if (!m[1] && RAW.has(tag)) { const end = new RegExp(`</${tag}(?=[\\s/>])`, 'gi'); end.lastIndex = re.lastIndex; const e = end.exec(text); if (!e) break; re.lastIndex = e.index; }
   }
   return null;
