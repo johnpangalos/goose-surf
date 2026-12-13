@@ -4,24 +4,35 @@
    it does nothing. */
 #ifdef __linux__
 #define _GNU_SOURCE
+#endif
+#include <stdint.h>
+#include <time.h>
+#include <unistd.h>
+
+/* Elapsed time in 100 microsecond ticks. Keep this independent of the
+   wall clock used for Date, even across a system time adjustment. */
+int64_t ks_clock_ticks(void) {
+  struct timespec t;
+  if (clock_gettime(CLOCK_MONOTONIC, &t)) _exit(70);
+  return t.tv_sec * 10000 + t.tv_nsec / 100000;
+}
+
+#ifdef __linux__
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
-#include <unistd.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -187,11 +198,7 @@ static size_t check_pages(struct page_usage *children, size_t used, unsigned lon
   }
   return used;
 }
-static int64_t monotonic_ms(void) {
-  struct timespec t;
-  if (clock_gettime(CLOCK_MONOTONIC, &t)) _exit(70);
-  return t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
+static int64_t monotonic_ms(void) { return ks_clock_ticks() / 10; }
 
 static _Noreturn void stop_factory(int status) {
   unlink(socket_path);

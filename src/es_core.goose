@@ -786,7 +786,7 @@ root struct Es {
     svg_attrs: dictionary<i64, i64> = dictionary<i64, i64> {},
     ents: dictionary<i64, i64> = dictionary<i64, i64> {},
     ents_ready: bool = false,
-    wall_ms: f64 = 1767225600000.0,
+    start_ticks: i64 = 0,
     // page
     out: u8[>..] = [],          // pending output lines
     wire_ids: i64[>..] = [], // recent long command strings

@@ -3,7 +3,10 @@ K.readyState = 'loading';
 K.url = 'about:blank';
 K.siteURL = () => (/^about:/.test(K.url) && embedder ? embedder.siteURL() : K.url);
 K.origin = Date.now();
-K.now = () => Date.now() - K.origin;
+// Durations and frame times share the timer clock. The wall clock and
+// user replacements of Date.now affect neither the origin nor the rate.
+let originTicks = $.clockTicks();
+K.now = () => ($.clockTicks() - originTicks) / 10;
 K.baseURL = () => { const own = K.base || K.url; const b = G.document && $.query(G.document, 'base[href]', false); if (b) try { return new URL($.attr(b, 'href'), own).href; } catch {} return own; };
 class Window extends EventTarget {}
 tag(Window, 'Window');
@@ -151,7 +154,12 @@ const postArgs = (args, what) => {
 };
 expose('postMessage', function postMessage(message, options) {
   const [target, transfer] = postArgs(arguments), source = $.incumbent(), record = serialize(message, transfer), origin = K.originHere();
-  setTimeout(() => { if (target === '*' || target === K.originHere()) deliver(G, record, { origin, source }); }, 0);
+  // A saved window can outlive its document. Transfer the payload at
+  // send time, but only a fully active target can receive the event.
+  if (K.left) return;
+  setTimeout(() => {
+    if (!K.left && (target === '*' || target === K.originHere())) deliver(G, record, { origin, source });
+  }, 0);
 });
 expose('alert', m => { if (K.may('modals')) $.dialog('alert', m === undefined ? '' : str(m), ''); });
 expose('confirm', m => K.may('modals') && $.dialog('confirm', m === undefined ? '' : str(m), '') !== null);
@@ -1146,6 +1154,7 @@ K.start = (url, html, o) => {
   o = o || {};
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
+  originTicks = $.clockTicks();
   K.url = url; K.origin = Date.now(); K.sandbox = o.sandbox || null; if (!G.isSecureContext && !o.worker) K.insecure(); if (!G.isSecureContext) navInsecure(); K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.histLen = o.histLen; historyOffset = Math.max(0, o.histIndex || 0); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   hist[0] = historyEntry(url, null);
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');

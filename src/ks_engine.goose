@@ -22,7 +22,7 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
 }
 
 fn host_clock(es: Es&) { clock_tick(es); }
-fn clock_tick(es: Es&) { es.now_ms = (floor((time_ns() as f64) / 1000000.0) - es.wall_ms) as! i64; }
+fn clock_tick(es: Es&) { es.now_ms = page_ticks(es) / 10; }
 
 // Run what is due, then tell the host when to wake the page.
 recursive fn settle(es: Es&) {
@@ -310,7 +310,7 @@ fn main() {
     // high-water marks would otherwise be inherited by every new page.
     let _trimmed = trim_memory();
     if !read_line(line) { return; }
-    es.wall_ms = floor((time_ns() as f64) / 1000000.0);
+    es.start_ticks = ks_clock_ticks();
     es.random_state = random_seed() | 1;
     es.hosted = true;
     loop {

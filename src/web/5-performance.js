@@ -147,7 +147,7 @@ tag(PerformanceObserver, 'PerformanceObserver');
 K.times = {}; // milestones of this document, in milliseconds after its start
 const TIMINGS = ['navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd'];
 class PerformanceTiming { toJSON() { const o = {}; for (const k of TIMINGS) o[k] = this[k]; return o; } }
-for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom(?!ain)|^load/.test(k) ? (k in K.times ? K.origin + K.times[k] : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
+for (const k of TIMINGS) Object.defineProperty(PerformanceTiming.prototype, k, { get() { return /^(unload|redirect|secure)/.test(k) ? 0 : /^dom(?!ain)|^load/.test(k) ? (k in K.times ? K.origin + Math.floor(K.times[k]) : k === 'domLoading' ? K.origin : 0) : K.origin; }, enumerable: true, configurable: true });
 tag(PerformanceTiming, 'PerformanceTiming');
 const navigationEntry = () => madeEntry(PerformanceNavigationTiming, {
   name: K.url, entryType: 'navigation', startTime: 0, duration: K.times.loadEventEnd || 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],

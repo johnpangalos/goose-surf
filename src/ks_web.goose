@@ -10,6 +10,11 @@ import ks_sel;
 import es_wasm_run;
 import os;
 
+extern fn ks_clock_ticks() -> i64;
+fn page_ticks(es: const Es&) -> i64 {
+    if !es.hosted { return 0; }
+    return ks_clock_ticks() - es.start_ticks;
+}
 fn host_init(es: Es&) { tags_init(es); }
 fn host_now_ms(es: Es&) -> f64 { return floor((time_ns() as f64) / 1000000.0); }
 
@@ -376,6 +381,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "publishMembers", 1599);
     web_fn(es, o, "publishHandlers", 1600);
     web_fn(es, o, "hasName", 1603);
+    web_fn(es, o, "clockTicks", 1604);
     web_fn(es, o, "kids", 1439);
     web_fn(es, o, "post", 1440);
     web_fn(es, o, "run", 1441);
@@ -959,6 +965,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1588 { return v_int(backend_id(es, node_of(es, a0))), true; }
+    if id == 1604 { return v_int(page_ticks(es)), true; }
     if id == 1603 {
         if es.doc_quirks { return v_bool(true), true; }
         let s = web_str(es, a0);

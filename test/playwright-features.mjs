@@ -2794,6 +2794,23 @@ T.positionedInsets = async ({page}) => {
   ]);
 };
 
+T.frameClock = async ({page}) => {
+  const values = await page.evaluate(() => new Promise(resolve => {
+    const start = performance.now(), origin = performance.timeOrigin, wall = Date.now;
+    Date.now = () => 0;
+    const event = new Event('tick');
+    // The first callback can use a frame that began before this task.
+    requestAnimationFrame(previous => requestAnimationFrame(stamp => {
+      const timeline = document.timeline.currentTime;
+      const end = performance.now();
+      Date.now = wall;
+      resolve([event.timeStamp >= start, stamp > previous, end >= stamp,
+        timeline === stamp, end > start, performance.timeOrigin === origin]);
+    }));
+  }));
+  assert.deepEqual(values, [true,true,true,true,true,true]);
+};
+
 T.resourceTiming = async ({page}) => {
   await page.goto(base+'/two');
   const actual = await page.evaluate(async () => {
@@ -3820,6 +3837,28 @@ T.frameGlobals = async ({page}) => {
     return [names,await readB.call(a),await readA.call(b),document.title];
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
+};
+T.detachedMessages = async ({page}) => {
+  await page.goto(base + '/');
+  const log = await page.evaluate(async () => {
+    const received = [];
+    const f = document.createElement('iframe');
+    document.body.append(f);
+    const old = f.contentWindow;
+    old.addEventListener('message', e => received.push(e.data));
+    const sync = () => new Promise(resolve => {
+      window.addEventListener('message', resolve, {once:true});
+      window.postMessage('sync', '*');
+    });
+    old.postMessage('active', '*');
+    await sync();
+    old.postMessage('queued', '*');
+    f.remove();
+    old.postMessage('detached', '*');
+    await sync();
+    return received;
+  });
+  assert.deepEqual(log, ['active']);
 };
 T.frameDocumentLifetime = async ({page,context}) => {
   await page.goto(base + '/');
