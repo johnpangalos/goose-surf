@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 
 // A baseline engine must load the web bindings from its own revision.
 const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
@@ -191,6 +191,13 @@ function captureFrames(engine, commands) {
     if(line.raster) modes.push(line.partial);
     if(!line.result?.data)continue;
     const png=Buffer.from(line.result.data,'base64');
+    // Reused and freshly encoded bands must compose a valid PNG, including
+    // the IDAT checksum. Inflating just the payload cannot catch a stale CRC.
+    for (let at=8; at<png.length;) {
+      const end=at+8+png.readUInt32BE(at);
+      assert.equal(png.readUInt32BE(end),crc32(png.subarray(at+4,end)), 'PNG chunk checksum');
+      at=end+4;
+    }
     assert.equal(png.toString('ascii',37,41),'IDAT');
     const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
     assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));

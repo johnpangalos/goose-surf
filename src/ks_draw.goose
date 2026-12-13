@@ -43,10 +43,30 @@ fn layer_close(es: Es&, v: View) {
     let n = es.pw * es.ph;
     es.lay.clear();
     es.lay.resize(n * 4, 0);
-    for i in n {
-        for s in 3 { let c = es.fb[es.fb_at + i * 3 + s]; es.lay[i * 4 + s] = c; }
-        let a = es.la[es.la_at + i];
-        es.lay[i * 4 + 3] = a;
+    if n > 0 {
+        let src_fb = es.fb[es.fb_at..es.fb_at + n * 3];
+        let src_la = es.la[es.la_at..es.la_at + n];
+        let dst = es.lay[0..n * 4];
+        var i: i64 = 0;
+        while i + 16 <= n {
+            let rgb = src_fb[i * 3..i * 3 + 48];
+            let al = src_la[i..i + 16];
+            let d = dst[i * 4..i * 4 + 64];
+            const for <J> in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] {
+                d[J * 4] = rgb[J * 3];
+                d[J * 4 + 1] = rgb[J * 3 + 1];
+                d[J * 4 + 2] = rgb[J * 3 + 2];
+                d[J * 4 + 3] = al[J];
+            }
+            i += 16;
+        }
+        while i < n {
+            dst[i * 4] = src_fb[i * 3];
+            dst[i * 4 + 1] = src_fb[i * 3 + 1];
+            dst[i * 4 + 2] = src_fb[i * 3 + 2];
+            dst[i * 4 + 3] = src_la[i];
+            i += 1;
+        }
     }
     layer_restore(es, v);
 }
@@ -70,8 +90,104 @@ fn layer_back(es: Es&, v: View) {
 }
 // Puts es.lay, w x h pixels, down at (dx, dy).
 fn layer_onto(es: Es&, dx: i64, dy: i64, w: i64, h: i64, alpha: f64, mode: i64) {
-    for y in max(es.cy0, dy)..min(es.cy1, dy + h) {
-        for x in max(es.cx0, dx)..min(es.cx1, dx + w) {
+    let y0 = max(es.cy0, dy);
+    let y1 = min(es.cy1, dy + h);
+    let x0 = max(es.cx0, dx);
+    let x1 = min(es.cx1, dx + w);
+    if x1 <= x0 || y1 <= y0 || alpha <= 0.0 { return; }
+    if mode == 0 && !es.cm_on {
+        let count = x1 - x0;
+        let pw = es.pw;
+        let unit_a = alpha == 1.0;
+        if !es.in_layer {
+            for y in y0..y1 {
+                let s_off = ((y - dy) * w + (x0 - dx)) * 4;
+                let d_off = es.fb_at + (y * pw + x0) * 3;
+                let src = es.lay[s_off..s_off + count * 4];
+                let dst = es.fb[d_off..d_off + count * 3];
+                for x in count {
+                    let sp = x * 4;
+                    let a8 = src[sp + 3] as i64;
+                    if a8 == 0 { continue; }
+                    let dp = x * 3;
+                    if unit_a {
+                        if a8 == 255 {
+                            dst[dp] = src[sp]; dst[dp + 1] = src[sp + 1]; dst[dp + 2] = src[sp + 2];
+                        } else {
+                            let ia = 255 - a8;
+                            let v0 = (src[sp] as i64) * a8 + (dst[dp] as i64) * ia + 128;
+                            let v1 = (src[sp + 1] as i64) * a8 + (dst[dp + 1] as i64) * ia + 128;
+                            let v2 = (src[sp + 2] as i64) * a8 + (dst[dp + 2] as i64) * ia + 128;
+                            dst[dp] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                            dst[dp + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                            dst[dp + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                        }
+                    } else {
+                        let a = (a8 as f64) / 255.0 * alpha;
+                        let r = dst[dp] as f64; let g = dst[dp + 1] as f64; let b = dst[dp + 2] as f64;
+                        dst[dp] = (r + ((src[sp] as f64) - r) * a + 0.5) as! u8;
+                        dst[dp + 1] = (g + ((src[sp + 1] as f64) - g) * a + 0.5) as! u8;
+                        dst[dp + 2] = (b + ((src[sp + 2] as f64) - b) * a + 0.5) as! u8;
+                    }
+                }
+            }
+            return;
+        }
+        for y in y0..y1 {
+            let s_off = ((y - dy) * w + (x0 - dx)) * 4;
+            let row_k = y * pw + x0;
+            let src = es.lay[s_off..s_off + count * 4];
+            let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + count) * 3];
+            let dla = es.la[es.la_at + row_k..es.la_at + row_k + count];
+            for x in count {
+                let sp = x * 4;
+                let a8 = src[sp + 3] as i64;
+                if a8 == 0 { continue; }
+                let dp = x * 3;
+                let da = dla[x] as i64;
+                if unit_a {
+                    if a8 == 255 || da == 0 {
+                        dst[dp] = src[sp]; dst[dp + 1] = src[sp + 1]; dst[dp + 2] = src[sp + 2];
+                        dla[x] = a8 as! u8;
+                    } else if da == 255 {
+                        let ia = 255 - a8;
+                        let v0 = (src[sp] as i64) * a8 + (dst[dp] as i64) * ia + 128;
+                        let v1 = (src[sp + 1] as i64) * a8 + (dst[dp + 1] as i64) * ia + 128;
+                        let v2 = (src[sp + 2] as i64) * a8 + (dst[dp + 2] as i64) * ia + 128;
+                        dst[dp] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                        dst[dp + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                        dst[dp + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                    } else {
+                        let a = (a8 as f64) / 255.0;
+                        let under = (da as f64) / 255.0;
+                        let u1 = under * (1.0 - a);
+                        let o = a + u1;
+                        dst[dp] = (((src[sp] as f64) * a + (dst[dp] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 1] = (((src[sp + 1] as f64) * a + (dst[dp + 1] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 2] = (((src[sp + 2] as f64) * a + (dst[dp + 2] as f64) * u1) / o + 0.5) as! u8;
+                        dla[x] = (o * 255.0 + 0.5) as! u8;
+                    }
+                } else {
+                    let a = (a8 as f64) / 255.0 * alpha;
+                    if a >= 1.0 || da == 0 {
+                        dst[dp] = src[sp]; dst[dp + 1] = src[sp + 1]; dst[dp + 2] = src[sp + 2];
+                        dla[x] = (min(a, 1.0) * 255.0 + 0.5) as! u8;
+                    } else {
+                        let under = (da as f64) / 255.0;
+                        let u1 = under * (1.0 - a);
+                        let o = a + u1;
+                        dst[dp] = (((src[sp] as f64) * a + (dst[dp] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 1] = (((src[sp + 1] as f64) * a + (dst[dp + 1] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 2] = (((src[sp + 2] as f64) * a + (dst[dp + 2] as f64) * u1) / o + 0.5) as! u8;
+                        dla[x] = (o * 255.0 + 0.5) as! u8;
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
             let at = ((y - dy) * w + x - dx) * 4;
             let a8 = es.lay[at + 3];
             if a8 == 0 { continue; }
@@ -1579,7 +1695,12 @@ fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
     }
     es.vt.resize(mark);
 }
-fn tone_layer(es: Es&, n: i64, k: f64, d: f64) { for i in n * 3 { let c = es.fb[es.fb_at + i] as f64; es.fb[es.fb_at + i] = clamp8(c * k + d) as! u8; } }
+fn tone_layer(es: Es&, n: i64, k: f64, d: f64) {
+    var lut: u8[256] = [0; 256];
+    for i in 256 { lut[i] = clamp8((i as f64) * k + d) as! u8; }
+    let dst = es.fb[es.fb_at..es.fb_at + n * 3];
+    for i in n * 3 { dst[i] = lut[dst[i] as i64]; }
+}
 fn saturate_layer(es: Es&, n: i64, s: f64) {
     matrix_layer(es, n, [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]);
 }
@@ -1629,9 +1750,11 @@ fn drop_layer(es: Es&, w: i64, h: i64, x: f64, y: f64, sigma: f64, c: i64) {
 // ------------------------------------------------------------------ groups
 // Paint items lo..hi, all there is of box b, as one picture with its effects.
 recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
+    paint_effects_opacity(es, b, lo, hi, s_num(es, es.boxes[b].st, X_OPACITY, 1.0));
+}
+recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f64) {
     let q = es.boxes[b];
     let st = q.st;
-    let opacity = s_num(es, st, X_OPACITY, 1.0);
     if opacity <= 0.0 { return; }
     let x0, y0, x1, y1 = items_bounds(es, lo, hi, lb_tf(es, q));
     if x1 <= x0 || y1 <= y0 { return; }
@@ -1659,6 +1782,11 @@ recursive fn paint_effects(es: Es&, b: i64, lo: i64, hi: i64) {
     mask_layer(es, b, w, h);
     layer_close(es, v);
     if more > 0 { set_clip(es, q.clip); }
+    if es.frame_partial && !es.in_layer {
+        let clip = es.frame_clip;
+        es.cx0 = max(es.cx0, clip.x); es.cx1 = min(es.cx1, clip.end);
+        es.cy0 = max(es.cy0, clip.y); es.cy1 = min(es.cy1, clip.bottom);
+    }
     layer_onto(es, dx, dy, w, h, opacity, blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE)));
     es.cm_on = false;
 }
@@ -1689,13 +1817,20 @@ fn backdrop(es: Es&, b: i64) {
     let pw = es.pw;
     let solid = !es.in_layer;
     let v = layer_open(es, x0, y0, w, h);
-    for y in h { for x in w {
-        let at = (y + y0) * pw + x + x0;
-        for k in 3 { let c = es.fb[v.fb + at * 3 + k]; es.fb[es.fb_at + (y * w + x) * 3 + k] = c; }
-        var a: u8 = 255;
-        if !solid { a = es.la[v.la + at]; }
-        es.la[es.la_at + y * w + x] = a;
-    } }
+    for y in h {
+        let src_fb = v.fb + ((y + y0) * pw + x0) * 3;
+        let dst_fb = es.fb_at + y * w * 3;
+        es.fb[dst_fb..dst_fb + w * 3].copy_from(es.fb[src_fb..src_fb + w * 3]);
+        if !solid {
+            let src_la = v.la + (y + y0) * pw + x0;
+            let dst_la = es.la_at + y * w;
+            es.la[dst_la..dst_la + w].copy_from(es.la[src_la..src_la + w]);
+        }
+    }
+    if solid {
+        let dla = es.la[es.la_at..es.la_at + w * h];
+        for i in w * h { dla[i] = 255; }
+    }
     // SVG filter regions use coordinates relative to the copied layer.
     let saved = es.flt;
     es.flt.tx -= x0 as f64;
@@ -1704,12 +1839,31 @@ fn backdrop(es: Es&, b: i64) {
     es.flt = saved;
     let fx = x0 as f64; let fy = y0 as f64;
     let fade = s_num(es, q.st, X_OPACITY, 1.0);
-    for y in h { for x in w {
-        let c = shape_cov(s, (x as f64) + 0.5 + fx, (y as f64) + 0.5 + fy) * fade;
-        if c >= 1.0 { continue; }
-        let a = es.la[es.la_at + y * w + x] as f64;
-        es.la[es.la_at + y * w + x] = (a * c + 0.5) as! u8;
-    } }
+    if is_round(s) {
+        for y in h { for x in w {
+            let c = shape_cov(s, (x as f64) + 0.5 + fx, (y as f64) + 0.5 + fy) * fade;
+            if c >= 1.0 { continue; }
+            let a = es.la[es.la_at + y * w + x] as f64;
+            es.la[es.la_at + y * w + x] = (a * c + 0.5) as! u8;
+        } }
+    } else {
+        var flut: u8[256] = [0; 256];
+        if fade < 1.0 { for i in 256 { flut[i] = ((i as f64) * fade + 0.5) as! u8; } }
+        let dla = es.la[es.la_at..es.la_at + w * h];
+        for y in h {
+            let py = (y as f64) + 0.5 + fy;
+            let row = y * w;
+            if py < s.y0 || py >= s.y1 {
+                for x in w { dla[row + x] = 0; }
+                continue;
+            }
+            for x in w {
+                let px = (x as f64) + 0.5 + fx;
+                if px < s.x0 || px >= s.x1 { dla[row + x] = 0; }
+                else if fade < 1.0 { dla[row + x] = flut[dla[row + x] as i64]; }
+            }
+        }
+    }
     layer_close(es, v);
     set_clip(es, q.clip);
     layer_onto(es, x0, y0, w, h, 1.0, 0);

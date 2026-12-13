@@ -347,7 +347,7 @@ fn encode_band_fast(es: Es&, src: const u8[:], base: i64, row_stride: i64, is_la
                 acc |= ((lp & 65535) | (dv << (lnb as! u64))) << (nb as! u64);
                 nb += lnb + dn;
                 drain_word(es.zout, out, out_n, acc, nb);
-                if es.zout.len - at_start >= stored_budget {
+                if out_n == 0 && es.zout.len - at_start >= stored_budget {
                     es.zout.resize(at_start);
                     emit_stored_band(es.zout, src, is_last);
                     return;
@@ -364,7 +364,7 @@ fn encode_band_fast(es: Es&, src: const u8[:], base: i64, row_stride: i64, is_la
             acc |= (lit & 4095) << (nb as! u64);
             nb += (lit >> 12) as! i64;
             drain_word(es.zout, out, out_n, acc, nb);
-            if es.zout.len - at_start >= stored_budget {
+            if out_n == 0 && es.zout.len - at_start >= stored_budget {
                 es.zout.resize(at_start);
                 emit_stored_band(es.zout, src, is_last);
                 return;
@@ -382,7 +382,7 @@ fn encode_band_fast(es: Es&, src: const u8[:], base: i64, row_stride: i64, is_la
                     nb += (lit >> 12) as! i64;
                 }
                 drain_word(es.zout, out, out_n, acc, nb);
-                if es.zout.len - at_start >= stored_budget {
+                if out_n == 0 && es.zout.len - at_start >= stored_budget {
                     es.zout.resize(at_start);
                     emit_stored_band(es.zout, src, is_last);
                     return;

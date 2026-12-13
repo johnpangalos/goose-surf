@@ -365,14 +365,14 @@ struct Hs {
 
 struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
-struct PngBand { at: i64, end: i64, sum: i64 }
+struct PngBand { at: i64, end: i64, sum: i64, crc: u32 = 0 }
 struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
 struct PaintSpan { ink: InkRect, color: i64 = 0, mask: i64 = -1, step: i64 = 0, image: i64 = -1 }
 struct SpanImage { src: i64, serial: i64, x: f64, y: f64, kx: f64, ky: f64 }
 struct FrameLayer {
     revision: i64 = 0,
     node: i64 = -1, key: f64[15] = [0.0;15],
-    ink: InkRect = InkRect {}, item: i64 = -1,
+    ink: InkRect = InkRect {}, tight: InkRect = InkRect {}, item: i64 = -1, kind: u8 = 0,
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
@@ -629,7 +629,7 @@ struct ColShare { c: Col, w: f64 }
 // either pixels or the root of an SVG.
 struct RasterLayer {
     revision: i64 = 0,
-    node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64,
+    node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64, room: i64 = 0,
     ink: i64[4] = [0; 4], primary: u32 = 0,
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
@@ -1147,6 +1147,7 @@ root struct Es {
     fill_ink: i64[4] = [0; 4],
     fill_tag_at: i64 = -1,
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
+    frame_direct: bool = false,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
@@ -1154,11 +1155,12 @@ root struct Es {
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
+    idat_crc: i64 = -1,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     // A transform or group opacity can change without altering a layer's
     // own pixels. Record the last change inside each such group on the same
     // clock as image allocations and canvas writes.
-    raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
+    raster_ver: i64 = -1, in_replace: i64 = 0, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_tags: u8[>..] = [], raster_patches: u8[>..] = [],
     fill_mask: u8[>..] = [], fill_tags: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel

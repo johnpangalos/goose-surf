@@ -529,16 +529,60 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
     let y0 = max(es.cy0, floor(s.y0) as! i64);
     let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
     let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    if x1 <= x0 || y1 <= y0 { return; }
     let square = !is_round(s);
-    if square && a >= 1.0 && !es.in_layer && !es.cm_on {
+    if a >= 1.0 && !es.cm_on {
         let r = ((color >> 24) & 255) as! u8;
         let g = ((color >> 16) & 255) as! u8;
         let b = ((color >> 8) & 255) as! u8;
-        for y in y0..y1 {
-            var at = (y * es.pw + x0) * 3;
-            for x in x0..x1 { es.fb[es.fb_at + at] = r; es.fb[es.fb_at + at + 1] = g; es.fb[es.fb_at + at + 2] = b; at += 3; }
+        let pw = es.pw;
+        if square {
+            let w = x1 - x0;
+            for y in y0..y1 {
+                let row_k = y * pw + x0;
+                let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                for x in w { dst[x * 3] = r; dst[x * 3 + 1] = g; dst[x * 3 + 2] = b; }
+                if es.in_layer {
+                    let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
+                    for x in w { dla[x] = 255; }
+                }
+            }
+            return;
         }
-        return;
+        if s.tl_dx >= 0.0 && s.tr_dx >= 0.0 && s.br_dx >= 0.0 && s.bl_dx >= 0.0 {
+            let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv);
+            let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
+            for y in y0..y1 {
+                let py = (y as f64) + 0.5;
+                if py < s.y0 || py >= s.y1 {
+                    for x in x0..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                    continue;
+                }
+                var lc = s.x0;
+                if s.tl > 0.0 && py < s.y0 + lv { lc = max(lc, s.x0 + s.tl); }
+                if s.bl > 0.0 && py > s.y1 - kv { lc = max(lc, s.x0 + s.bl); }
+                var rc = s.x1;
+                if s.tr > 0.0 && py < s.y0 + rv { rc = min(rc, s.x1 - s.tr); }
+                if s.br > 0.0 && py > s.y1 - bv { rc = min(rc, s.x1 - s.br); }
+                let ix0 = max(x0, (floor(lc) as! i64) + 1);
+                let ix1 = min(x1, floor(rc) as! i64);
+                if ix0 < ix1 {
+                    for x in x0..ix0 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                    let w = ix1 - ix0;
+                    let row_k = y * pw + ix0;
+                    let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                    for x in w { dst[x * 3] = r; dst[x * 3 + 1] = g; dst[x * 3 + 2] = b; }
+                    if es.in_layer {
+                        let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
+                        for x in w { dla[x] = 255; }
+                    }
+                    for x in ix1..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                } else {
+                    for x in x0..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                }
+            }
+            return;
+        }
     }
     for y in y0..y1 { for x in x0..x1 {
         if square { blend(es, x, y, color, a); }
@@ -1833,6 +1877,84 @@ fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64
         span_image(es, InkRect { x: px0, y: py0, end: px1, bottom: py1 }, img, x0, y0, kx, ky);
         return;
     }
+    if px1 <= px0 || py1 <= py0 { return; }
+    if !round && !es.cm_on && alpha == 1.0 && kx == 1.0 && ky == 1.0 && x0 == floor(x0) && y0 == floor(y0) {
+        let ox = px0 - (x0 as! i64);
+        let oy = py0 - (y0 as! i64);
+        let w = px1 - px0;
+        let h = py1 - py0;
+        if ox >= 0 && ox + w <= m.w && oy >= 0 && oy + h <= m.h {
+            let pw = es.pw;
+            if !es.in_layer {
+                for dy in h {
+                    let s_off = m.at + ((oy + dy) * m.w + ox) * 4;
+                    let d_off = es.fb_at + ((py0 + dy) * pw + px0) * 3;
+                    let src = es.ipix[s_off..s_off + w * 4];
+                    let dst = es.fb[d_off..d_off + w * 3];
+                    var x: i64 = 0;
+                    while x < w {
+                        if x + 2 <= w && pixel_pair(src[x * 4..x * 4 + 8], 0) == 0 { x += 2; continue; }
+                        let sp = x * 4;
+                        let a = src[sp + 3] as i64;
+                        if a == 0 { x += 1; continue; }
+                        let dp = x * 3;
+                        if a == 255 {
+                            dst[dp] = src[sp]; dst[dp + 1] = src[sp + 1]; dst[dp + 2] = src[sp + 2];
+                        } else {
+                            let ia = 255 - a;
+                            let v0 = (src[sp] as i64) * a + (dst[dp] as i64) * ia + 128;
+                            let v1 = (src[sp + 1] as i64) * a + (dst[dp + 1] as i64) * ia + 128;
+                            let v2 = (src[sp + 2] as i64) * a + (dst[dp + 2] as i64) * ia + 128;
+                            dst[dp] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                            dst[dp + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                            dst[dp + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                        }
+                        x += 1;
+                    }
+                }
+                return;
+            }
+            for dy in h {
+                let s_off = m.at + ((oy + dy) * m.w + ox) * 4;
+                let row_k = (py0 + dy) * pw + px0;
+                let src = es.ipix[s_off..s_off + w * 4];
+                let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
+                var x: i64 = 0;
+                while x < w {
+                    if x + 2 <= w && pixel_pair(src[x * 4..x * 4 + 8], 0) == 0 { x += 2; continue; }
+                    let sp = x * 4;
+                    let a = src[sp + 3] as i64;
+                    if a == 0 { x += 1; continue; }
+                    let dp = x * 3;
+                    let da = dla[x] as i64;
+                    if a == 255 || da == 0 {
+                        dst[dp] = src[sp]; dst[dp + 1] = src[sp + 1]; dst[dp + 2] = src[sp + 2];
+                        dla[x] = a as! u8;
+                    } else if da == 255 {
+                        let ia = 255 - a;
+                        let v0 = (src[sp] as i64) * a + (dst[dp] as i64) * ia + 128;
+                        let v1 = (src[sp + 1] as i64) * a + (dst[dp + 1] as i64) * ia + 128;
+                        let v2 = (src[sp + 2] as i64) * a + (dst[dp + 2] as i64) * ia + 128;
+                        dst[dp] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                        dst[dp + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                        dst[dp + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                    } else {
+                        let af = (a as f64) / 255.0;
+                        let under = (da as f64) / 255.0;
+                        let u1 = under * (1.0 - af);
+                        let o = af + u1;
+                        dst[dp] = (((src[sp] as f64) * af + (dst[dp] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 1] = (((src[sp + 1] as f64) * af + (dst[dp + 1] as f64) * u1) / o + 0.5) as! u8;
+                        dst[dp + 2] = (((src[sp + 2] as f64) * af + (dst[dp + 2] as f64) * u1) / o + 0.5) as! u8;
+                        dla[x] = (o * 255.0 + 0.5) as! u8;
+                    }
+                    x += 1;
+                }
+            }
+            return;
+        }
+    }
     for y in py0..py1 { for x in px0..px1 {
         let color, a = pixel_sample(es, m, ((x as f64) - x0) * kx, ((y as f64) - y0) * ky, kx, ky);
         if a <= 0.0 { continue; }
@@ -1894,17 +2016,63 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
 fn filter_spreads(es: Es&, st: i64) -> bool {
     return outside_filter(es, st, X_FILTER);
 }
+inline fn ascii_lc(c: i64) -> i64 { if c >= 'A' && c <= 'Z' { return c + 32; } return c; }
+fn units_eq_ci(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
+    if hi - lo != w.len { return false; }
+    for i in w.len { if ascii_lc(es.units[lo + i] as i64) != (w[i] as i64) { return false; } }
+    return true;
+}
+fn units_ends_ci(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
+    if hi - lo < w.len { return false; }
+    let at = hi - w.len;
+    for i in w.len { if ascii_lc(es.units[at + i] as i64) != (w[i] as i64) { return false; } }
+    return true;
+}
 // A backdrop is clipped to the affected box. An ordinary filter can
 // expand its ink. SVG references can read independent resources in either.
 fn outside_filter(es: Es&, st: i64, prop: i64) -> bool {
     let v = sv(es, st, prop);
     if v.k != CV_STR { return false; }
-    let mark = es.vt.len;
     let q = es.strs[v.s];
-    css_tokens(es, q.start, q.start + q.len);
+    let lo = q.start;
+    let hi = q.start + q.len;
+    var depth: i64 = 0;
+    var tok: i64 = -1;
+    var complex = false;
+    var i = lo;
+    while i < hi {
+        let c = es.units[i] as i64;
+        if c == '\\' || c == '"' || c == '\'' || (c == '/' && i + 1 < hi && (es.units[i + 1] as i64) == '*') {
+            complex = true;
+            break;
+        }
+        if c == '(' {
+            if depth == 0 && tok >= 0 {
+                if units_eq_ci(es, tok, i, "url") ||
+                    (prop == X_FILTER && (units_eq_ci(es, tok, i, "blur") || units_eq_ci(es, tok, i, "drop-shadow"))) {
+                    return true;
+                }
+            }
+            depth += 1;
+            tok = -1;
+        } else if c == ')' {
+            if depth > 0 { depth -= 1; }
+            tok = -1;
+        } else if depth == 0 {
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+                if tok < 0 { tok = i; }
+            } else {
+                tok = -1;
+            }
+        }
+        i += 1;
+    }
+    if !complex { return false; }
+    let mark = es.vt.len;
+    css_tokens(es, lo, hi);
     var spread = false;
-    for i in mark..es.vt.len {
-        let t = es.vt[i];
+    for k in mark..es.vt.len {
+        let t = es.vt[k];
         if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "url") ||
             (prop == X_FILTER && (str_eq_ascii(es, t.s, "blur") || str_eq_ascii(es, t.s, "drop-shadow")))) {
             spread = true;
@@ -1969,27 +2137,65 @@ inline fn fast_trunc(x: f64) -> i64 {
 // propagates the nearest boundary, including the diagonals.
 fn finish_tags(tags: u8[:], w: i64, h: i64) {
     if w < 4 || h < 4 { return; }
-    for pass in 2 {
-        let step = if pass == 0 { 1 } else { -1 };
-        for j in 1..(h - 2) {
-            let y = if pass == 0 { j } else { h - 2 - j };
-            var i = if pass == 0 { y * w + 1 } else { y * w + w - 3 };
-            for _ in 1..(w - 2) {
-                let t = tags[i] as i64;
-                if t >= 2 {
-                    let k = i - step * w;
-                    let a = tags[k - 1] as i64; let b = tags[k] as i64;
-                    let c = tags[k + 1] as i64; let d = tags[i - step] as i64;
-                    let lo = min(min(a,b), min(c,d));
-                    let hi = max(max(a,b), max(c,d));
-                    var v: i64 = 0;
-                    if t >= 128 { v = min(255, max(128, lo + 1)); }
-                    else if hi >= 128 { v = 2; }
+    // Forward pass: top-left to bottom-right.
+    for y in 1..(h - 2) {
+        let prev = tags[(y - 1) * w..y * w];
+        let cur = tags[y * w..(y + 1) * w];
+        var d = cur[0] as i64;
+        var a = prev[0] as i64;
+        var b = prev[1] as i64;
+        for x in 1..(w - 2) {
+            let c = prev[x + 1] as i64;
+            let t = cur[x] as i64;
+            if t >= 2 {
+                let lo = min(min(a, b), min(c, d));
+                var v: i64 = 0;
+                if t >= 128 {
+                    v = min(255, max(128, lo + 1));
+                } else {
+                    let hi = max(max(a, b), max(c, d));
+                    if hi >= 128 { v = 2; }
                     else { v = min(127, max(2, lo + 1)); }
-                    if pass == 0 || v < t { tags[i] = v as! u8; }
                 }
-                i += step;
+                cur[x] = v as! u8;
+                d = v;
+            } else {
+                d = t;
             }
+            a = b;
+            b = c;
+        }
+    }
+    // Backward pass: bottom-right to top-left.
+    for j in 1..(h - 2) {
+        let y = h - 2 - j;
+        let next = tags[(y + 1) * w..(y + 2) * w];
+        let cur = tags[y * w..(y + 1) * w];
+        var x = w - 3;
+        var d = cur[x + 1] as i64;
+        var c = next[x + 1] as i64;
+        var b = next[x] as i64;
+        while x >= 1 {
+            let a = next[x - 1] as i64;
+            let t = cur[x] as i64;
+            if t >= 2 {
+                let lo = min(min(a, b), min(c, d));
+                var v: i64 = 0;
+                if t >= 128 {
+                    v = min(255, max(128, lo + 1));
+                } else {
+                    let hi = max(max(a, b), max(c, d));
+                    if hi >= 128 { v = 2; }
+                    else { v = min(127, max(2, lo + 1)); }
+                }
+                if v < t { cur[x] = v as! u8; d = v; }
+                else { d = t; }
+            } else {
+                d = t;
+            }
+            c = b;
+            b = a;
+            x -= 1;
         }
     }
 }
@@ -2000,17 +2206,17 @@ fn build_fill_tags(mask: const u8[:], w: i64, h: i64, tags: u8[:]) {
     if w < 2 || h < 2 { return; }
     let stride = w + 2;
     for y in 0..(h - 1) {
-        let r0 = (y + 1) * stride + 1;
-        let r1 = r0 + stride;
-        let out = y * w;
+        let r0 = mask[(y + 1) * stride + 1..(y + 1) * stride + 1 + w];
+        let r1 = mask[(y + 2) * stride + 1..(y + 2) * stride + 1 + w];
+        let out = tags[y * w..y * w + w];
         for x in 0..(w - 1) {
-            let a = mask[r0 + x] as i64;
-            let b = mask[r0 + x + 1] as i64;
-            let c = mask[r1 + x] as i64;
-            let d = mask[r1 + x + 1] as i64;
-            if (a | b | c | d) == 0 { tags[out + x] = 2; }
-            else if (a & b & c & d) == 255 { tags[out + x] = 128; }
-            else { tags[out + x] = 0; }
+            let a = r0[x] as i64;
+            let b = r0[x + 1] as i64;
+            let c = r1[x] as i64;
+            let d = r1[x + 1] as i64;
+            if (a | b | c | d) == 0 { out[x] = 2; }
+            else if (a & b & c & d) == 255 { out[x] = 128; }
+            else { out[x] = 0; }
         }
     }
     finish_tags(tags, w, h);
@@ -2025,31 +2231,33 @@ fn build_layer_tags(src: const u8[:], w: i64, h: i64, tags: u8[:]) -> i64[4], u3
     let stride = w * 4;
     for y in h {
         let row = y * stride;
+        let r0 = src[row..row + stride];
         var l: i64 = 0;
         var r = w;
-        while l < r && src[row + l * 4 + 3] == 0 { l += 1; }
+        while l < r && r0[l * 4 + 3] == 0 { l += 1; }
         if l < r {
-            while r > l && src[row + r * 4 - 1] == 0 { r -= 1; }
+            while r > l && r0[r * 4 - 1] == 0 { r -= 1; }
             ink[0] = min(ink[0], l); ink[1] = min(ink[1], y);
             ink[2] = max(ink[2], r); ink[3] = max(ink[3], y + 1);
         }
         if y + 1 >= h || w < 2 { continue; }
-        let next = row + stride;
-        let out = y * w;
-        var p00 = pixel_word(src, row);
-        var p01 = pixel_word(src, next);
+        let r1 = src[row + stride..row + stride * 2];
+        let out = tags[y * w..y * w + w];
+        var p00 = pixel_word(r0, 0);
+        var p01 = pixel_word(r1, 0);
         for x in 0..(w - 1) {
-            let p10 = pixel_word(src, row + (x + 1) * 4);
-            let p11 = pixel_word(src, next + (x + 1) * 4);
+            let off = (x + 1) * 4;
+            let p10 = pixel_word(r0, off);
+            let p11 = pixel_word(r1, off);
             if ((p00 | p10 | p01 | p11) >> 24) == 0 {
-                tags[out + x] = 2;
+                out[x] = 2;
             } else if p00 == p10 && p00 == p01 && p00 == p11 {
-                tags[out + x] = 1;
+                out[x] = 1;
                 if votes == 0 { cand = p00; votes = 1; }
                 else if p00 == cand { votes += 1; }
                 else { votes -= 1; }
             } else {
-                tags[out + x] = 0;
+                out[x] = 0;
             }
             p00 = p10;
             p01 = p11;
@@ -2057,11 +2265,11 @@ fn build_layer_tags(src: const u8[:], w: i64, h: i64, tags: u8[:]) -> i64[4], u3
     }
     if w >= 2 && h >= 2 && cand != 0 {
         for y in 0..(h - 1) {
-            let row = y * stride;
-            let out = y * w;
+            let r0 = src[y * stride..(y + 1) * stride];
+            let out = tags[y * w..y * w + w];
             for x in 0..(w - 1) {
-                if tags[out + x] == 1 && pixel_word(src, row + x * 4) == cand {
-                    tags[out + x] = 128;
+                if out[x] == 1 && pixel_word(r0, x * 4) == cand {
+                    out[x] = 128;
                 }
             }
         }
@@ -2072,13 +2280,13 @@ fn build_layer_tags(src: const u8[:], w: i64, h: i64, tags: u8[:]) -> i64[4], u3
 
 // Bound the whole bilinear footprint, including the transparent apron.
 // Round outwards so the regular pixel path still decides edge coverage.
-fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
+inline fn outer_columns(u: f64, step: f64, inv_step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
     let l = -1.0001; let r = (size as f64) + 0.0001;
     if step == 0.0 {
         if u < l || u > r { return lo, lo; }
         return lo, hi;
     }
-    let p = (l - u) / step; let q = (r - u) / step;
+    let p = (l - u) * inv_step; let q = (r - u) * inv_step;
     let x = max(lo as f64, min(p, q));
     let end = min(hi as f64, max(p, q));
     if !(x < end) { return lo, lo; }
@@ -2086,25 +2294,23 @@ fn outer_columns(u: f64, step: f64, size: i64, lo: i64, hi: i64) -> i64, i64 {
 }
 
 // Every pixel in a solid span blends to the same RGB when no earlier
-// layer intersects this group. Build a single row in that case and copy
-// from it instead of reading and blending the backdrop at every pixel.
-fn prepare_row(es: Es&, has_primary: bool, red: i64, green: i64, blue: i64, under: i64, item: i64, left: i64, right: i64) -> bool {
-    if !es.frame_ready || !has_primary || right <= left || right - left > 4096 { return false; }
+// layer intersects this group. Record the tight transformed bounds and
+// return the blended RGB without touching an intermediate scanline buffer.
+fn prepare_row(es: Es&, has_primary: bool, red: i64, green: i64, blue: i64, under: i64, item: i64, tight: InkRect) -> bool, u8, u8, u8 {
+    if !es.frame_ready { return false, 0, 0, 0; }
     var i: i64 = 0;
     while i < es.frame_layers.len && es.frame_layers[i].item < item { i += 1; }
-    if i == es.frame_layers.len || es.frame_layers[i].item != item { return false; }
+    if i == es.frame_layers.len || es.frame_layers[i].item != item { return false, 0, 0, 0; }
+    es.frame_layers[i].tight = tight;
+    if !has_primary || tight.end <= tight.x { return false, 0, 0, 0; }
     if under != 0 {
-        let ink = es.frame_layers[i].ink;
-        for j in i { if ink_overlap(ink, es.frame_layers[j].ink) { return false; } }
+        for j in i { if ink_overlap(tight, es.frame_layers[j].tight) { return false, 0, 0, 0; } }
     }
     let bg = es.frame_key[5] as! i64;
     let r = (red + ((bg >> 24) & 255) * under) / 255;
     let g = (green + ((bg >> 16) & 255) * under) / 255;
     let b = (blue + ((bg >> 8) & 255) * under) / 255;
-    let n = right - left;
-    es.scan_row.resize(n * 3, 0);
-    span_rgb(es.scan_row, 0, (r << 24) | (g << 16) | (b << 8), n, n * 3, 1);
-    return true;
+    return true, r as! u8, g as! u8, b as! u8;
 }
 
 struct AffineProj {
@@ -2116,29 +2322,48 @@ struct AffineProj {
     ink: i64[4], spans: bool, uniform: bool,
     red: i64, green: i64, blue: i64, weight: i64, under: i64,
     uni_r: u8, uni_g: u8, uni_b: u8,
+    bg_r: i64, bg_g: i64, bg_b: i64,
 }
 
-fn flush_primary(fb: u8[:], scan_row: const u8[:], row: i64, start: i64, stop: i64, p: const AffineProj&) {
+fn flush_primary_blend(row_fb: u8[:], start: i64, stop: i64, p: const AffineProj&) {
     if p.weight <= 0 || stop <= start { return; }
-    if p.uniform {
-        let count = stop - start;
-        let off = row + start * 3;
-        if count == 1 {
-            let d = fb[off..off + 3];
-            d[0] = p.uni_r; d[1] = p.uni_g; d[2] = p.uni_b;
-        } else {
-            fb[off..off + count * 3].copy_from(scan_row[..count * 3]);
+    let dst = row_fb[start * 3..stop * 3];
+    let size = dst.len;
+    let pr1 = p.red + 1; let pg1 = p.green + 1; let pb1 = p.blue + 1; let under = p.under;
+    var i: i64 = 0;
+    while i + 12 <= size {
+        let d = dst[i..i + 12];
+        const for <J> in [0, 3, 6, 9] {
+            let v0 = pr1 + (d[J] as i64) * under;
+            let v1 = pg1 + (d[J + 1] as i64) * under;
+            let v2 = pb1 + (d[J + 2] as i64) * under;
+            d[J] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+            d[J + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+            d[J + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
         }
-        return;
+        i += 12;
     }
-    let red = p.red; let green = p.green; let blue = p.blue; let under = p.under;
-    for x in start..stop {
-        let pos = row + x * 3;
-        let d = fb[pos..pos + 3];
-        d[0] = ((red + (d[0] as i64) * under) / 255) as! u8;
-        d[1] = ((green + (d[1] as i64) * under) / 255) as! u8;
-        d[2] = ((blue + (d[2] as i64) * under) / 255) as! u8;
+    while i < size {
+        let v0 = pr1 + (dst[i] as i64) * under;
+        let v1 = pg1 + (dst[i + 1] as i64) * under;
+        let v2 = pb1 + (dst[i + 2] as i64) * under;
+        dst[i] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+        dst[i + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+        dst[i + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+        i += 3;
     }
+}
+
+var alpha_unit: f64[256] = [0.0; 256];
+var alpha_id: u8[256] = [0; 256];
+var alpha_ready: bool = false;
+
+fn alpha_init() {
+    for i in 256 {
+        alpha_unit[i] = (i as f64) / 255.0;
+        alpha_id[i] = i as! u8;
+    }
+    alpha_ready = true;
 }
 
 // Do not rely on the incremental row calculation to choose between
@@ -2148,22 +2373,27 @@ inline fn inside_cell(u: f64, v: f64, iu: i64, iv: i64) -> bool {
     return fu > 0.0001 && fu < 0.9999 && fv > 0.0001 && fv < 0.9999;
 }
 
-// Project a coverage mask or an RGBA layer onto the opaque canvas. Well
-// inside a uniform region we can copy a whole run or skip empty pixels.
-// At the boundary, use the same coordinates and rounding as a full redraw.
-fn project_direct(fb: u8[:], src: const u8[:], tags: const u8[:], scan_row: const u8[:],
-                  alpha: const u8[:], solid: i64, p: const AffineProj&) {
+// Project a retained solid coverage mask onto the opaque canvas.
+fn project_solid(fb: u8[:], src: const u8[:], tags: const u8[:],
+                 alpha: const u8[256]&, solid: i64, p: const AffineProj&) {
     let stride = p.w + 2;
     let sr = ((solid >> 24) & 255) as f64;
     let sg = ((solid >> 16) & 255) as f64;
     let sb = ((solid >> 8) & 255) as f64;
+    let pr1 = p.red + 1; let pg1 = p.green + 1; let pb1 = p.blue + 1; let under = p.under;
     let wf = p.w as f64; let hf = p.h as f64;
     let wm1 = (p.w - 1) as f64; let hm1 = (p.h - 1) as f64;
-    let row_bytes = p.w * 4;
     let unit_ps = p.ps == 1.0;
+    let unit_det = p.det == 1.0;
+    let inv_du = if p.du != 0.0 { 1.0 / p.du } else { 0.0 };
+    let inv_dv = if p.dv != 0.0 { 1.0 / p.dv } else { 0.0 };
     let max_ca = max(abs_f(p.tc), abs_f(p.ta));
+    let uni_bg = p.uniform;
+    let uni_r = p.uni_r; let uni_g = p.uni_g; let uni_b = p.uni_b;
+    let bgr = p.bg_r as f64; let bgg = p.bg_g as f64; let bgb = p.bg_b as f64;
+    let dsr = sr - bgr; let dsg = sg - bgg; let dsb = sb - bgb;
     for y in p.oy0..p.oy1 {
-        let dy = ((y as f64) + 0.5) / p.ps + p.pdy - p.tf;
+        let dy = if unit_ps { (y as f64) + 0.5 + p.pdy - p.tf } else { ((y as f64) + 0.5) / p.ps + p.pdy - p.tf };
         let cdy = p.tc * dy; let ady = p.ta * dy;
         let row = p.fb_at + y * p.pw * 3;
         var start = p.ox0;
@@ -2171,11 +2401,13 @@ fn project_direct(fb: u8[:], src: const u8[:], tags: const u8[:], scan_row: cons
         var u0 = 0.0; var v0 = 0.0;
         let row_spans = p.spans && max_ca * abs_f(dy / p.det * p.k) < 1.0e8;
         if row_spans {
-            u0 = ((p.td * p.dx0 - cdy) / p.det - p.x0) * p.k - 0.5;
-            v0 = ((ady - p.tb * p.dx0) / p.det - p.y0) * p.k - 0.5;
-            let l, r = outer_columns(u0 - (p.ink[0] as f64), p.du, p.ink[2] - p.ink[0], p.ox0, p.ox1);
-            start, stop = outer_columns(v0 - (p.ink[1] as f64), p.dv, p.ink[3] - p.ink[1], l, r);
+            u0 = ((if unit_det { p.td * p.dx0 - cdy } else { (p.td * p.dx0 - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            v0 = ((if unit_det { ady - p.tb * p.dx0 } else { (ady - p.tb * p.dx0) / p.det }) - p.y0) * p.k - 0.5;
+            let l, r = outer_columns(u0 - (p.ink[0] as f64), p.du, inv_du, p.ink[2] - p.ink[0], p.ox0, p.ox1);
+            start, stop = outer_columns(v0 - (p.ink[1] as f64), p.dv, inv_dv, p.ink[3] - p.ink[1], l, r);
         }
+        if stop <= start { continue; }
+        let row_fb = fb[row..row + stop * 3];
         var x = start;
         while x < stop {
             if row_spans {
@@ -2202,7 +2434,212 @@ fn project_direct(fb: u8[:], src: const u8[:], tags: const u8[:], scan_row: cons
                                 r = ntag - 128;
                                 if r == 0 && !inside_cell(ux, vx, niu, niv) { break; }
                             }
-                            flush_primary(fb, scan_row, row, span_start, x, p);
+                            if uni_bg {
+                                if p.weight > 0 {
+                                    let dst = row_fb[span_start * 3..x * 3];
+                                    let size = dst.len;
+                                    var off: i64 = 0;
+                                    while off + 12 <= size {
+                                        let d = dst[off..off + 12];
+                                        const for <J> in [0, 3, 6, 9] {
+                                            d[J] = uni_r; d[J + 1] = uni_g; d[J + 2] = uni_b;
+                                        }
+                                        off += 12;
+                                    }
+                                    while off < size {
+                                        dst[off] = uni_r; dst[off + 1] = uni_g; dst[off + 2] = uni_b;
+                                        off += 3;
+                                    }
+                                }
+                            } else {
+                                flush_primary_blend(row_fb, span_start, x, p);
+                            }
+                            continue;
+                        }
+                    } else if tag >= 2 {
+                        let r = tag - 2;
+                        if r > 0 || inside_cell(ux, vx, iu, iv) {
+                            x = min(stop, x + 1 + ((r * p.inv_step) >> 16));
+                            continue;
+                        }
+                    } else if inside_cell(ux, vx, iu, iv) {
+                        let at = (iv + 1) * stride + iu + 1;
+                        let t0 = src[at] as i64; let t1 = src[at + 1] as i64;
+                        let b0 = src[at + stride] as i64; let b1 = src[at + stride + 1] as i64;
+                        if (t0 | t1 | b0 | b1) != 0 {
+                            if (t0 & t1 & b0 & b1) == 255 {
+                                let pos = x * 3;
+                                if uni_bg {
+                                    row_fb[pos] = uni_r; row_fb[pos + 1] = uni_g; row_fb[pos + 2] = uni_b;
+                                } else {
+                                    let v0 = pr1 + (row_fb[pos] as i64) * under;
+                                    let v1 = pg1 + (row_fb[pos + 1] as i64) * under;
+                                    let v2 = pb1 + (row_fb[pos + 2] as i64) * under;
+                                    row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                                }
+                            } else {
+                                let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
+                                let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+                                let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
+                                let fu = u - (iu as f64); let fv = v - (iv as f64);
+                                let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                                let a = (alpha[t0] as f64) * (ifu * ifv) + (alpha[t1] as f64) * (fu * ifv)
+                                      + (alpha[b0] as f64) * (ifu * fv) + (alpha[b1] as f64) * (fu * fv);
+                                let cov = min(1.0, a / 255.0);
+                                if cov > 0.0 {
+                                    let pos = x * 3;
+                                    if uni_bg {
+                                        row_fb[pos] = fast_trunc(bgr + dsr * cov + 0.5) as! u8;
+                                        row_fb[pos + 1] = fast_trunc(bgg + dsg * cov + 0.5) as! u8;
+                                        row_fb[pos + 2] = fast_trunc(bgb + dsb * cov + 0.5) as! u8;
+                                    } else {
+                                        let dr = row_fb[pos] as f64; let dg = row_fb[pos + 1] as f64; let db = row_fb[pos + 2] as f64;
+                                        row_fb[pos] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
+                                        row_fb[pos + 1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
+                                        row_fb[pos + 2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                                    }
+                                }
+                            }
+                        }
+                        x += 1;
+                        continue;
+                    }
+                }
+            }
+            let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
+            let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
+            if u >= -1.0 && v >= -1.0 && u < wf && v < hf {
+                let iu = if u < 0.0 { -1 } else { fast_trunc(u) };
+                let iv = if v < 0.0 { -1 } else { fast_trunc(v) };
+                let at = (iv + 1) * stride + iu + 1;
+                let t0 = src[at] as i64; let t1 = src[at + 1] as i64;
+                let b0 = src[at + stride] as i64; let b1 = src[at + stride + 1] as i64;
+                if (t0 | t1 | b0 | b1) != 0 {
+                    if (t0 & t1 & b0 & b1) == 255 {
+                        let pos = x * 3;
+                        if uni_bg {
+                            row_fb[pos] = uni_r; row_fb[pos + 1] = uni_g; row_fb[pos + 2] = uni_b;
+                        } else {
+                            let v0 = pr1 + (row_fb[pos] as i64) * under;
+                            let v1 = pg1 + (row_fb[pos + 1] as i64) * under;
+                            let v2 = pb1 + (row_fb[pos + 2] as i64) * under;
+                            row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                            row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                            row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                        }
+                    } else {
+                        let fu = u - (iu as f64); let fv = v - (iv as f64);
+                        let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                        let a = (alpha[t0] as f64) * (ifu * ifv) + (alpha[t1] as f64) * (fu * ifv)
+                              + (alpha[b0] as f64) * (ifu * fv) + (alpha[b1] as f64) * (fu * fv);
+                        let cov = min(1.0, a / 255.0);
+                        if cov > 0.0 {
+                            let pos = x * 3;
+                            if uni_bg {
+                                row_fb[pos] = fast_trunc(bgr + dsr * cov + 0.5) as! u8;
+                                row_fb[pos + 1] = fast_trunc(bgg + dsg * cov + 0.5) as! u8;
+                                row_fb[pos + 2] = fast_trunc(bgb + dsb * cov + 0.5) as! u8;
+                            } else {
+                                let dr = row_fb[pos] as f64; let dg = row_fb[pos + 1] as f64; let db = row_fb[pos + 2] as f64;
+                                row_fb[pos] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
+                                row_fb[pos + 1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
+                                row_fb[pos + 2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                            }
+                        }
+                    }
+                }
+            }
+            x += 1;
+        }
+    }
+}
+
+// Project an RGBA layer onto the opaque canvas. Well inside a uniform region
+// we fill a whole run or skip empty pixels. On uniform-alpha bilinear cells
+// (typical for text over an opaque card) weights sum to one without dividing.
+fn project_rgba(fb: u8[:], src: const u8[:], tags: const u8[:],
+                alpha: const u8[256]&, p: const AffineProj&) {
+    let wf = p.w as f64; let hf = p.h as f64;
+    let wm1 = (p.w - 1) as f64; let hm1 = (p.h - 1) as f64;
+    let row_bytes = p.w * 4;
+    let unit_ps = p.ps == 1.0;
+    let unit_det = p.det == 1.0;
+    let inv_du = if p.du != 0.0 { 1.0 / p.du } else { 0.0 };
+    let inv_dv = if p.dv != 0.0 { 1.0 / p.dv } else { 0.0 };
+    let max_ca = max(abs_f(p.tc), abs_f(p.ta));
+    let uni_bg = p.uniform;
+    let uni_r = p.uni_r; let uni_g = p.uni_g; let uni_b = p.uni_b;
+    let bgr = p.bg_r as f64; let bgg = p.bg_g as f64; let bgb = p.bg_b as f64;
+    let full_a = alpha[255] as i64;
+    let full_ua = 255 - full_a;
+    let bg_ru = p.bg_r * full_ua + 128;
+    let bg_gu = p.bg_g * full_ua + 128;
+    let bg_bu = p.bg_b * full_ua + 128;
+    for y in p.oy0..p.oy1 {
+        let dy = if unit_ps { (y as f64) + 0.5 + p.pdy - p.tf } else { ((y as f64) + 0.5) / p.ps + p.pdy - p.tf };
+        let cdy = p.tc * dy; let ady = p.ta * dy;
+        let row = p.fb_at + y * p.pw * 3;
+        var start = p.ox0;
+        var stop = p.ox1;
+        var u0 = 0.0; var v0 = 0.0;
+        let row_spans = p.spans && max_ca * abs_f(dy / p.det * p.k) < 1.0e8;
+        if row_spans {
+            u0 = ((if unit_det { p.td * p.dx0 - cdy } else { (p.td * p.dx0 - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            v0 = ((if unit_det { ady - p.tb * p.dx0 } else { (ady - p.tb * p.dx0) / p.det }) - p.y0) * p.k - 0.5;
+            let l, r = outer_columns(u0 - (p.ink[0] as f64), p.du, inv_du, p.ink[2] - p.ink[0], p.ox0, p.ox1);
+            start, stop = outer_columns(v0 - (p.ink[1] as f64), p.dv, inv_dv, p.ink[3] - p.ink[1], l, r);
+        }
+        if stop <= start { continue; }
+        let row_fb = fb[row..row + stop * 3];
+        var x = start;
+        while x < stop {
+            if row_spans {
+                var ux = u0 + (x as f64) * p.du;
+                var vx = v0 + (x as f64) * p.dv;
+                if ux >= 0.0 && vx >= 0.0 && ux < wm1 && vx < hm1 {
+                    let iu = fast_trunc(ux);
+                    let iv = fast_trunc(vx);
+                    let tag = tags[iv * p.w + iu] as i64;
+                    if tag >= 128 {
+                        var r = tag - 128;
+                        if r > 0 || inside_cell(ux, vx, iu, iv) {
+                            let span_start = x;
+                            loop {
+                                x = min(stop, x + 1 + ((r * p.inv_step) >> 16));
+                                if x >= stop { break; }
+                                ux = u0 + (x as f64) * p.du;
+                                vx = v0 + (x as f64) * p.dv;
+                                if !(ux >= 0.0 && vx >= 0.0 && ux < wm1 && vx < hm1) { break; }
+                                let niu = fast_trunc(ux);
+                                let niv = fast_trunc(vx);
+                                let ntag = tags[niv * p.w + niu] as i64;
+                                if ntag < 128 { break; }
+                                r = ntag - 128;
+                                if r == 0 && !inside_cell(ux, vx, niu, niv) { break; }
+                            }
+                            if uni_bg {
+                                if p.weight > 0 {
+                                    let dst = row_fb[span_start * 3..x * 3];
+                                    let size = dst.len;
+                                    var off: i64 = 0;
+                                    while off + 12 <= size {
+                                        let d = dst[off..off + 12];
+                                        const for <J> in [0, 3, 6, 9] {
+                                            d[J] = uni_r; d[J + 1] = uni_g; d[J + 2] = uni_b;
+                                        }
+                                        off += 12;
+                                    }
+                                    while off < size {
+                                        dst[off] = uni_r; dst[off + 1] = uni_g; dst[off + 2] = uni_b;
+                                        off += 3;
+                                    }
+                                }
+                            } else {
+                                flush_primary_blend(row_fb, span_start, x, p);
+                            }
                             continue;
                         }
                     } else if tag >= 2 {
@@ -2216,83 +2653,179 @@ fn project_direct(fb: u8[:], src: const u8[:], tags: const u8[:], scan_row: cons
                             let at = (iv * p.w + iu) * 4;
                             let a = alpha[src[at + 3] as i64] as i64;
                             if a > 0 {
-                                let pos = row + x * 3;
+                                let pos = x * 3;
                                 let s = src[at..at + 3];
-                                let d = fb[pos..pos + 3];
-                                let ua = 255 - a;
-                                d[0] = (((s[0] as i64) * a + (d[0] as i64) * ua + 127) / 255) as! u8;
-                                d[1] = (((s[1] as i64) * a + (d[1] as i64) * ua + 127) / 255) as! u8;
-                                d[2] = (((s[2] as i64) * a + (d[2] as i64) * ua + 127) / 255) as! u8;
+                                if a == 255 {
+                                    row_fb[pos] = s[0]; row_fb[pos + 1] = s[1]; row_fb[pos + 2] = s[2];
+                                } else {
+                                    let ua = 255 - a;
+                                    let v0 = (s[0] as i64) * a + (row_fb[pos] as i64) * ua + 128;
+                                    let v1 = (s[1] as i64) * a + (row_fb[pos + 1] as i64) * ua + 128;
+                                    let v2 = (s[2] as i64) * a + (row_fb[pos + 2] as i64) * ua + 128;
+                                    row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                                }
                             }
                             x += 1;
                             continue;
                         }
+                    } else if inside_cell(ux, vx, iu, iv) {
+                        let at = (iv * p.w + iu) * 4;
+                        let below = at + row_bytes;
+                        let t = src[at..at + 8];
+                        let b = src[below..below + 8];
+                        let a0 = t[3];
+                        if a0 == t[7] && a0 == b[3] && a0 == b[7] {
+                            let a = if a0 == 255 { full_a } else { alpha[a0 as i64] as i64 };
+                            if a > 0 {
+                                let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
+                                let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+                                let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
+                                let fu = u - (iu as f64); let fv = v - (iv as f64);
+                                let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                                let w00 = ifu * ifv; let w10 = fu * ifv;
+                                let w01 = ifu * fv; let w11 = fu * fv;
+                                let sr = fast_trunc((t[0] as f64) * w00 + (t[4] as f64) * w10 + (b[0] as f64) * w01 + (b[4] as f64) * w11 + 0.5);
+                                let sg = fast_trunc((t[1] as f64) * w00 + (t[5] as f64) * w10 + (b[1] as f64) * w01 + (b[5] as f64) * w11 + 0.5);
+                                let sb = fast_trunc((t[2] as f64) * w00 + (t[6] as f64) * w10 + (b[2] as f64) * w01 + (b[6] as f64) * w11 + 0.5);
+                                let pos = x * 3;
+                                if a == 255 {
+                                    row_fb[pos] = sr as! u8; row_fb[pos + 1] = sg as! u8; row_fb[pos + 2] = sb as! u8;
+                                } else if uni_bg && a0 == 255 {
+                                    let v0 = sr * full_a + bg_ru;
+                                    let v1 = sg * full_a + bg_gu;
+                                    let v2 = sb * full_a + bg_bu;
+                                    row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                                } else {
+                                    let ua = 255 - a;
+                                    let v0 = sr * a + (row_fb[pos] as i64) * ua + 128;
+                                    let v1 = sg * a + (row_fb[pos + 1] as i64) * ua + 128;
+                                    let v2 = sb * a + (row_fb[pos + 2] as i64) * ua + 128;
+                                    row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                    row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                                }
+                            }
+                        } else {
+                            let a00 = alpha[a0 as i64] as i64;
+                            let a10 = alpha[t[7] as i64] as i64;
+                            let a01 = alpha[b[3] as i64] as i64;
+                            let a11 = alpha[b[7] as i64] as i64;
+                            if (a00 | a10 | a01 | a11) != 0 {
+                                let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
+                                let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+                                let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
+                                let fu = u - (iu as f64); let fv = v - (iv as f64);
+                                let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                                let wa = (a00 as f64) * (ifu * ifv);
+                                let wb = (a10 as f64) * (fu * ifv);
+                                let wc = (a01 as f64) * (ifu * fv);
+                                let wd = (a11 as f64) * (fu * fv);
+                                let sum = wa + wb + wc + wd;
+                                if sum > 0.0 {
+                                    let cov = min(1.0, sum / 255.0);
+                                    let pos = x * 3;
+                                    let vr = (t[0] as f64) * wa + (t[4] as f64) * wb + (b[0] as f64) * wc + (b[4] as f64) * wd;
+                                    let vg = (t[1] as f64) * wa + (t[5] as f64) * wb + (b[1] as f64) * wc + (b[5] as f64) * wd;
+                                    let vb = (t[2] as f64) * wa + (t[6] as f64) * wb + (b[2] as f64) * wc + (b[6] as f64) * wd;
+                                    let sr = fast_trunc(vr / sum + 0.5) as f64;
+                                    let sg = fast_trunc(vg / sum + 0.5) as f64;
+                                    let sb = fast_trunc(vb / sum + 0.5) as f64;
+                                    if uni_bg {
+                                        row_fb[pos] = fast_trunc(bgr + (sr - bgr) * cov + 0.5) as! u8;
+                                        row_fb[pos + 1] = fast_trunc(bgg + (sg - bgg) * cov + 0.5) as! u8;
+                                        row_fb[pos + 2] = fast_trunc(bgb + (sb - bgb) * cov + 0.5) as! u8;
+                                    } else {
+                                        let dr = row_fb[pos] as f64; let dg = row_fb[pos + 1] as f64; let db = row_fb[pos + 2] as f64;
+                                        row_fb[pos] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
+                                        row_fb[pos + 1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
+                                        row_fb[pos + 2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                                    }
+                                }
+                            }
+                        }
+                        x += 1;
+                        continue;
                     }
                 }
             }
             let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
-            let u = ((p.td * dx - cdy) / p.det - p.x0) * p.k - 0.5;
-            let v = ((ady - p.tb * dx) / p.det - p.y0) * p.k - 0.5;
+            let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
             if u >= -1.0 && v >= -1.0 && u < wf && v < hf {
                 let iu = if u < 0.0 { -1 } else { fast_trunc(u) };
                 let iv = if v < 0.0 { -1 } else { fast_trunc(v) };
                 let fu = u - (iu as f64); let fv = v - (iv as f64);
-                if solid >= 0 {
-                    let at = (iv + 1) * stride + iu + 1;
-                    let t0 = src[at] as i64; let t1 = src[at + 1] as i64;
-                    let b0 = src[at + stride] as i64; let b1 = src[at + stride + 1] as i64;
-                    if (t0 | t1 | b0 | b1) != 0 {
-                        if (t0 & t1 & b0 & b1) == 255 {
-                            let pos = row + x * 3;
-                            let d = fb[pos..pos + 3];
-                            d[0] = ((p.red + (d[0] as i64) * p.under) / 255) as! u8;
-                            d[1] = ((p.green + (d[1] as i64) * p.under) / 255) as! u8;
-                            d[2] = ((p.blue + (d[2] as i64) * p.under) / 255) as! u8;
-                        } else {
-                            let ifu = 1.0 - fu; let ifv = 1.0 - fv;
-                            let a = (alpha[t0] as f64) * (ifu * ifv) + (alpha[t1] as f64) * (fu * ifv)
-                                  + (alpha[b0] as f64) * (ifu * fv) + (alpha[b1] as f64) * (fu * fv);
-                            let cov = min(1.0, a / 255.0);
-                            if cov > 0.0 {
-                                let pos = row + x * 3;
-                                let d = fb[pos..pos + 3];
-                                let dr = d[0] as f64; let dg = d[1] as f64; let db = d[2] as f64;
-                                d[0] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
-                                d[1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
-                                d[2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
-                            }
-                        }
-                    }
-                } else if iu >= 0 && iv >= 0 && iu + 1 < p.w && iv + 1 < p.h {
+                if iu >= 0 && iv >= 0 && iu + 1 < p.w && iv + 1 < p.h {
                     let at = (iv * p.w + iu) * 4;
                     let below = at + row_bytes;
                     let t = src[at..at + 8];
                     let b = src[below..below + 8];
-                    let a00 = alpha[t[3] as i64] as i64;
-                    let a10 = alpha[t[7] as i64] as i64;
-                    let a01 = alpha[b[3] as i64] as i64;
-                    let a11 = alpha[b[7] as i64] as i64;
-                    if (a00 | a10 | a01 | a11) != 0 {
-                        let ifu = 1.0 - fu; let ifv = 1.0 - fv;
-                        let wa = (a00 as f64) * (ifu * ifv);
-                        let wb = (a10 as f64) * (fu * ifv);
-                        let wc = (a01 as f64) * (ifu * fv);
-                        let wd = (a11 as f64) * (fu * fv);
-                        let sum = wa + wb + wc + wd;
-                        if sum > 0.0 {
-                            let cov = min(1.0, sum / 255.0);
-                            let pos = row + x * 3;
-                            let d = fb[pos..pos + 3];
-                            let vr = (t[0] as f64) * wa + (t[4] as f64) * wb + (b[0] as f64) * wc + (b[4] as f64) * wd;
-                            let vg = (t[1] as f64) * wa + (t[5] as f64) * wb + (b[1] as f64) * wc + (b[5] as f64) * wd;
-                            let vb = (t[2] as f64) * wa + (t[6] as f64) * wb + (b[2] as f64) * wc + (b[6] as f64) * wd;
-                            let sr = fast_trunc(vr / sum + 0.5) as f64;
-                            let sg = fast_trunc(vg / sum + 0.5) as f64;
-                            let sb = fast_trunc(vb / sum + 0.5) as f64;
-                            let dr = d[0] as f64; let dg = d[1] as f64; let db = d[2] as f64;
-                            d[0] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
-                            d[1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
-                            d[2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                    let a0 = t[3];
+                    if a0 == t[7] && a0 == b[3] && a0 == b[7] {
+                        let a = if a0 == 255 { full_a } else { alpha[a0 as i64] as i64 };
+                        if a > 0 {
+                            let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                            let w00 = ifu * ifv; let w10 = fu * ifv;
+                            let w01 = ifu * fv; let w11 = fu * fv;
+                            let sr = fast_trunc((t[0] as f64) * w00 + (t[4] as f64) * w10 + (b[0] as f64) * w01 + (b[4] as f64) * w11 + 0.5);
+                            let sg = fast_trunc((t[1] as f64) * w00 + (t[5] as f64) * w10 + (b[1] as f64) * w01 + (b[5] as f64) * w11 + 0.5);
+                            let sb = fast_trunc((t[2] as f64) * w00 + (t[6] as f64) * w10 + (b[2] as f64) * w01 + (b[6] as f64) * w11 + 0.5);
+                            let pos = x * 3;
+                            if a == 255 {
+                                row_fb[pos] = sr as! u8; row_fb[pos + 1] = sg as! u8; row_fb[pos + 2] = sb as! u8;
+                            } else if uni_bg && a0 == 255 {
+                                let v0 = sr * full_a + bg_ru;
+                                let v1 = sg * full_a + bg_gu;
+                                let v2 = sb * full_a + bg_bu;
+                                row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                            } else {
+                                let ua = 255 - a;
+                                let v0 = sr * a + (row_fb[pos] as i64) * ua + 128;
+                                let v1 = sg * a + (row_fb[pos + 1] as i64) * ua + 128;
+                                let v2 = sb * a + (row_fb[pos + 2] as i64) * ua + 128;
+                                row_fb[pos] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                                row_fb[pos + 1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                                row_fb[pos + 2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+                            }
+                        }
+                    } else {
+                        let a00 = alpha[a0 as i64] as i64;
+                        let a10 = alpha[t[7] as i64] as i64;
+                        let a01 = alpha[b[3] as i64] as i64;
+                        let a11 = alpha[b[7] as i64] as i64;
+                        if (a00 | a10 | a01 | a11) != 0 {
+                            let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                            let wa = (a00 as f64) * (ifu * ifv);
+                            let wb = (a10 as f64) * (fu * ifv);
+                            let wc = (a01 as f64) * (ifu * fv);
+                            let wd = (a11 as f64) * (fu * fv);
+                            let sum = wa + wb + wc + wd;
+                            if sum > 0.0 {
+                                let cov = min(1.0, sum / 255.0);
+                                let pos = x * 3;
+                                let vr = (t[0] as f64) * wa + (t[4] as f64) * wb + (b[0] as f64) * wc + (b[4] as f64) * wd;
+                                let vg = (t[1] as f64) * wa + (t[5] as f64) * wb + (b[1] as f64) * wc + (b[5] as f64) * wd;
+                                let vb = (t[2] as f64) * wa + (t[6] as f64) * wb + (b[2] as f64) * wc + (b[6] as f64) * wd;
+                                let sr = fast_trunc(vr / sum + 0.5) as f64;
+                                let sg = fast_trunc(vg / sum + 0.5) as f64;
+                                let sb = fast_trunc(vb / sum + 0.5) as f64;
+                                if uni_bg {
+                                    row_fb[pos] = fast_trunc(bgr + (sr - bgr) * cov + 0.5) as! u8;
+                                    row_fb[pos + 1] = fast_trunc(bgg + (sg - bgg) * cov + 0.5) as! u8;
+                                    row_fb[pos + 2] = fast_trunc(bgb + (sb - bgb) * cov + 0.5) as! u8;
+                                } else {
+                                    let dr = row_fb[pos] as f64; let dg = row_fb[pos + 1] as f64; let db = row_fb[pos + 2] as f64;
+                                    row_fb[pos] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
+                                    row_fb[pos + 1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
+                                    row_fb[pos + 2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                                }
+                            }
                         }
                     }
                 } else {
@@ -2309,19 +2842,142 @@ fn project_direct(fb: u8[:], src: const u8[:], tags: const u8[:], scan_row: cons
                     }
                     if a > 0.0 {
                         let cov = min(1.0, a / 255.0);
-                        let pos = row + x * 3;
-                        let d = fb[pos..pos + 3];
+                        let pos = x * 3;
                         let sr = fast_trunc(r / a + 0.5) as f64;
                         let sg = fast_trunc(g / a + 0.5) as f64;
                         let sb = fast_trunc(bl / a + 0.5) as f64;
-                        let dr = d[0] as f64; let dg = d[1] as f64; let db = d[2] as f64;
-                        d[0] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
-                        d[1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
-                        d[2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                        if uni_bg {
+                            row_fb[pos] = fast_trunc(bgr + (sr - bgr) * cov + 0.5) as! u8;
+                            row_fb[pos + 1] = fast_trunc(bgg + (sg - bgg) * cov + 0.5) as! u8;
+                            row_fb[pos + 2] = fast_trunc(bgb + (sb - bgb) * cov + 0.5) as! u8;
+                        } else {
+                            let dr = row_fb[pos] as f64; let dg = row_fb[pos + 1] as f64; let db = row_fb[pos + 2] as f64;
+                            row_fb[pos] = fast_trunc(dr + (sr - dr) * cov + 0.5) as! u8;
+                            row_fb[pos + 1] = fast_trunc(dg + (sg - dg) * cov + 0.5) as! u8;
+                            row_fb[pos + 2] = fast_trunc(db + (sb - db) * cov + 0.5) as! u8;
+                        }
                     }
                 }
             }
             x += 1;
+        }
+    }
+}
+
+// Project a nested RGBA layer onto an enclosing offscreen layer.
+fn project_layer_flat(fb: u8[:], la: u8[:], src: const u8[:],
+                      alpha: const u8[256]&, la_at: i64, p: const AffineProj&) {
+    let wf = p.w as f64; let hf = p.h as f64;
+    let row_bytes = p.w * 4;
+    let unit_ps = p.ps == 1.0;
+    let unit_det = p.det == 1.0;
+    let inv_du = if p.du != 0.0 { 1.0 / p.du } else { 0.0 };
+    let inv_dv = if p.dv != 0.0 { 1.0 / p.dv } else { 0.0 };
+    let max_ca = max(abs_f(p.tc), abs_f(p.ta));
+    for y in p.oy0..p.oy1 {
+        let dy = if unit_ps { (y as f64) + 0.5 + p.pdy - p.tf } else { ((y as f64) + 0.5) / p.ps + p.pdy - p.tf };
+        let cdy = p.tc * dy; let ady = p.ta * dy;
+        let row_k = y * p.pw;
+        let row = p.fb_at + row_k * 3;
+        var start = p.ox0;
+        var stop = p.ox1;
+        if p.spans && max_ca * abs_f(dy / p.det * p.k) < 1.0e8 {
+            let u0 = ((if unit_det { p.td * p.dx0 - cdy } else { (p.td * p.dx0 - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            let v0 = ((if unit_det { ady - p.tb * p.dx0 } else { (ady - p.tb * p.dx0) / p.det }) - p.y0) * p.k - 0.5;
+            let l, r = outer_columns(u0 - (p.ink[0] as f64), p.du, inv_du, p.ink[2] - p.ink[0], p.ox0, p.ox1);
+            start, stop = outer_columns(v0 - (p.ink[1] as f64), p.dv, inv_dv, p.ink[3] - p.ink[1], l, r);
+        }
+        for x in start..stop {
+            let dx = if unit_ps { (x as f64) + 0.5 + p.pdx - p.te } else { ((x as f64) + 0.5) / p.ps + p.pdx - p.te };
+            let u = ((if unit_det { p.td * dx - cdy } else { (p.td * dx - cdy) / p.det }) - p.x0) * p.k - 0.5;
+            let v = ((if unit_det { ady - p.tb * dx } else { (ady - p.tb * dx) / p.det }) - p.y0) * p.k - 0.5;
+            if u < -1.0 || v < -1.0 || u > wf || v > hf { continue; }
+            let iu = if u < 0.0 { -1 } else { fast_trunc(u) };
+            let iv = if v < 0.0 { -1 } else { fast_trunc(v) };
+            let fu = u - (iu as f64); let fv = v - (iv as f64);
+            var sr_i: i64 = 0; var sg_i: i64 = 0; var sb_i: i64 = 0;
+            var a_int: i64 = -1;
+            var cov = 0.0;
+            if iu >= 0 && iv >= 0 && iu + 1 < p.w && iv + 1 < p.h {
+                let at = (iv * p.w + iu) * 4;
+                let below = at + row_bytes;
+                let t = src[at..at + 8];
+                let b = src[below..below + 8];
+                let a0 = t[3];
+                if a0 == t[7] && a0 == b[3] && a0 == b[7] {
+                    let a = alpha[a0 as i64] as i64;
+                    if a == 0 { continue; }
+                    let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                    let w00 = ifu * ifv; let w10 = fu * ifv;
+                    let w01 = ifu * fv; let w11 = fu * fv;
+                    sr_i = fast_trunc((t[0] as f64) * w00 + (t[4] as f64) * w10 + (b[0] as f64) * w01 + (b[4] as f64) * w11 + 0.5);
+                    sg_i = fast_trunc((t[1] as f64) * w00 + (t[5] as f64) * w10 + (b[1] as f64) * w01 + (b[5] as f64) * w11 + 0.5);
+                    sb_i = fast_trunc((t[2] as f64) * w00 + (t[6] as f64) * w10 + (b[2] as f64) * w01 + (b[6] as f64) * w11 + 0.5);
+                    a_int = a;
+                    cov = (a as f64) / 255.0;
+                } else {
+                    let a00 = alpha[a0 as i64] as i64;
+                    let a10 = alpha[t[7] as i64] as i64;
+                    let a01 = alpha[b[3] as i64] as i64;
+                    let a11 = alpha[b[7] as i64] as i64;
+                    if (a00 | a10 | a01 | a11) == 0 { continue; }
+                    let ifu = 1.0 - fu; let ifv = 1.0 - fv;
+                    let wa = (a00 as f64) * (ifu * ifv);
+                    let wb = (a10 as f64) * (fu * ifv);
+                    let wc = (a01 as f64) * (ifu * fv);
+                    let wd = (a11 as f64) * (fu * fv);
+                    let sum = wa + wb + wc + wd;
+                    if sum <= 0.0 { continue; }
+                    cov = min(1.0, sum / 255.0);
+                    let vr = (t[0] as f64) * wa + (t[4] as f64) * wb + (b[0] as f64) * wc + (b[4] as f64) * wd;
+                    let vg = (t[1] as f64) * wa + (t[5] as f64) * wb + (b[1] as f64) * wc + (b[5] as f64) * wd;
+                    let vb = (t[2] as f64) * wa + (t[6] as f64) * wb + (b[2] as f64) * wc + (b[6] as f64) * wd;
+                    sr_i = fast_trunc(vr / sum + 0.5);
+                    sg_i = fast_trunc(vg / sum + 0.5);
+                    sb_i = fast_trunc(vb / sum + 0.5);
+                }
+            } else {
+                var r = 0.0; var g = 0.0; var bl = 0.0; var a = 0.0;
+                for c in 4 {
+                    let cx = iu + (c & 1); let cy = iv + (c >> 1);
+                    if cx < 0 || cy < 0 || cx >= p.w || cy >= p.h { continue; }
+                    var m = fu;
+                    if (c & 1) == 0 { m = 1.0 - fu; }
+                    if (c >> 1) == 0 { m = m * (1.0 - fv); } else { m = m * fv; }
+                    let at = (cy * p.w + cx) * 4;
+                    let al = (alpha[src[at + 3] as i64] as f64) * m;
+                    r += (src[at] as f64) * al; g += (src[at + 1] as f64) * al; bl += (src[at + 2] as f64) * al; a += al;
+                }
+                if a <= 0.0 { continue; }
+                cov = min(1.0, a / 255.0);
+                sr_i = fast_trunc(r / a + 0.5);
+                sg_i = fast_trunc(g / a + 0.5);
+                sb_i = fast_trunc(bl / a + 0.5);
+            }
+            let lk = la_at + row_k + x;
+            let da = la[lk] as i64;
+            let pos = row + x * 3;
+            let d = fb[pos..pos + 3];
+            if cov >= 1.0 || da == 0 {
+                d[0] = sr_i as! u8; d[1] = sg_i as! u8; d[2] = sb_i as! u8;
+                la[lk] = if a_int >= 0 { a_int as! u8 } else { (min(cov, 1.0) * 255.0 + 0.5) as! u8 };
+            } else if da == 255 && a_int >= 0 {
+                let ua = 255 - a_int;
+                let v0 = sr_i * a_int + (d[0] as i64) * ua + 128;
+                let v1 = sg_i * a_int + (d[1] as i64) * ua + 128;
+                let v2 = sb_i * a_int + (d[2] as i64) * ua + 128;
+                d[0] = ((v0 + (v0 >> 8)) >> 8) as! u8;
+                d[1] = ((v1 + (v1 >> 8)) >> 8) as! u8;
+                d[2] = ((v2 + (v2 >> 8)) >> 8) as! u8;
+            } else {
+                let under = (da as f64) / 255.0;
+                let u1 = under * (1.0 - cov);
+                let o = cov + u1;
+                d[0] = (((sr_i as f64) * cov + (d[0] as f64) * u1) / o + 0.5) as! u8;
+                d[1] = (((sg_i as f64) * cov + (d[1] as f64) * u1) / o + 0.5) as! u8;
+                d[2] = (((sb_i as f64) * cov + (d[2] as f64) * u1) / o + 0.5) as! u8;
+                la[lk] = (o * 255.0 + 0.5) as! u8;
+            }
         }
     }
 }
@@ -2390,12 +3046,50 @@ fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
 // A URL can refer to an independently changing image or SVG subtree.
 fn local_mask(es: Es&, st: i64) -> bool {
     if s_kw(es, st, X_MASK_IMAGE) == W_NONE { return true; }
-    if sv(es, st, X_MASK_IMAGE).k != CV_STR { return false; }
+    let v = sv(es, st, X_MASK_IMAGE);
+    if v.k != CV_STR { return false; }
+    let q = es.strs[v.s];
+    let lo = q.start;
+    let hi = q.start + q.len;
+    var i = lo;
+    var complex = false;
+    var items: i64 = 0;
+    while i < hi {
+        while i < hi && is_css_space(es.units[i] as i64) { i += 1; }
+        if i >= hi { break; }
+        let start = i;
+        while i < hi {
+            let c = es.units[i] as i64;
+            if c == '\\' || c == '"' || c == '\'' || (c == '/' && i + 1 < hi && (es.units[i + 1] as i64) == '*') {
+                complex = true;
+                break;
+            }
+            if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { break; }
+            i += 1;
+        }
+        if complex { break; }
+        if i >= hi || (es.units[i] as i64) != '(' || !units_ends_ci(es, start, i, "-gradient") { return false; }
+        items += 1;
+        var depth: i64 = 0;
+        while i < hi {
+            let c = es.units[i] as i64;
+            if c == '\\' || c == '"' || c == '\'' || (c == '/' && i + 1 < hi && (es.units[i + 1] as i64) == '*') {
+                complex = true;
+                break;
+            }
+            if c == '(' { depth += 1; }
+            else if c == ')' { if depth > 0 { depth -= 1; } }
+            else if c == ',' && depth == 0 { i += 1; break; }
+            i += 1;
+        }
+        if complex { break; }
+    }
+    if !complex { return items > 0; }
     let count = list_len(es, st, X_MASK_IMAGE);
     for k in count {
-        let lo, hi = list_at(es, st, X_MASK_IMAGE, k);
+        let ilo, ihi = list_at(es, st, X_MASK_IMAGE, k);
         let mark = es.vt.len;
-        css_tokens(es, lo, hi);
+        css_tokens(es, ilo, ihi);
         let grad = es.vt.len > mark && es.vt[mark].t == VT_FUNC && is_gradient(es, es.vt[mark].s);
         es.vt.resize(mark);
         if !grad { return false; }
@@ -2403,22 +3097,40 @@ fn local_mask(es: Es&, st: i64) -> bool {
     return count > 0;
 }
 
+fn local_group_effects(es: Es&, st: i64) -> bool {
+    return s_kw(es, st, X_BACKDROP_FILTER) == W_NONE &&
+        s_kw(es, st, X_MIX_BLEND_MODE) == W_NORMAL &&
+        s_kw(es, st, X_CLIP_PATH) == W_NONE &&
+        !filter_spreads(es, st) &&
+        local_mask(es, st);
+}
+
 // Keep the local, unattenuated RGBA. Projection, opacity, parent clips
 // and overlap with other layers are evaluated afresh in display order.
 // Descendant animations, canvas writes and image replacements advance
 // the same revision. A translucent parent isolates its children's backdrop
 // from content outside the layer. Other backdrop filters need a fresh draw.
-fn raster_revision(es: Es&, b: i64, lo: i64, hi: i64) -> i64 {
+fn raster_revision(es: Es&, b: i64, lo: i64, hi: i64, allow_static: bool) -> i64 {
     let n = es.boxes[b].node;
     if n < 0 || es.nodes[n].box != b || es.print || es.any_blend { return -1; }
-    var revision = dict_or(es.raster_motion, n, -1);
-    if revision < 0 { return -1; }
+    let moving = es.raster_motion.contains(n);
+    var revision: i64 = 0;
+    if moving {
+        revision = dict_or(es.raster_motion, n, -1);
+        if revision < 0 { return -1; }
+    } else {
+        if !allow_static || es.css_over.contains(n) { return -1; }
+    }
     for i in lo..hi {
         let d = es.dl[i];
         let q = es.boxes[if d.k == 2 { es.frags[d.f].box } else { d.box }];
-        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) && !es.raster_motion.contains(q.node) { return -1; }
+        if q.node >= 0 && q.node != n && es.css_over.contains(q.node) {
+            if !moving || !es.raster_motion.contains(q.node) { return -1; }
+        }
         if d.k == 3 || d.k == 4 {
-            if d.box == b || q.st < 0 || (lb_m3(es, q) >= 0 && (es.form3[lb_m3(es, q)].up >= 0 || keeps_depth(es, d.box))) ||
+            if d.box == b {
+                if d.k != 4 || i != lo || q.st < 0 || !local_group_effects(es, q.st) { return -1; }
+            } else if q.st < 0 || (lb_m3(es, q) >= 0 && (es.form3[lb_m3(es, q)].up >= 0 || keeps_depth(es, d.box))) ||
                 (s_kw(es, q.st, X_BACKDROP_FILTER) != W_NONE &&
                     (s_num(es, es.boxes[b].st, X_OPACITY, 1.0) >= 1.0 || outside_filter(es, q.st, X_BACKDROP_FILTER))) ||
                 s_kw(es, q.st, X_MIX_BLEND_MODE) != W_NORMAL || !local_mask(es, q.st) ||
@@ -2544,13 +3256,22 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     let w = ceil_f((x1 - x0) * k) as! i64;
     let h = ceil_f((y1 - y0) * k) as! i64;
     // A transform already isolates the entire group. If opacity is its
-    // only effect we can use that same layer and scale alpha once.
+    // only effect, or all other effects are local, factor opacity out so
+    // the local RGBA can be cached independently of opacity animations.
     var start = lo;
     var opacity = 1.0;
-    if lo < hi && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == hi && !other_effects(es, es.boxes[b].st) {
-        opacity = s_num(es, es.boxes[b].st, X_OPACITY, 1.0);
-        if opacity <= 0.0 { return; }
-        start += 1;
+    var strip_effects_opacity = false;
+    if lo < hi && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == hi {
+        let st = es.boxes[b].st;
+        if !other_effects(es, st) {
+            opacity = s_num(es, st, X_OPACITY, 1.0);
+            if opacity <= 0.0 { return; }
+            start += 1;
+        } else if local_group_effects(es, st) {
+            opacity = min(1.0, s_num(es, st, X_OPACITY, 1.0));
+            if opacity <= 0.0 { return; }
+            strip_effects_opacity = true;
+        }
     }
     var solid: i64 = -1;
     if flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
@@ -2574,11 +3295,15 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     var retained: i64 = -1;
     var keep = false;
     var replace: i64 = -1;
+    var resize_slot: i64 = -1;
     var revision: i64 = -1;
     let node = es.boxes[b].node;
-    let bytes = w * h * 4;
-    if solid < 0 && flat && t.parent < 0 && !larger && bytes <= 524288 {
-        revision = raster_revision(es, b, start, hi);
+    let pixels = w * h;
+    let bytes = pixels * 4;
+    if solid < 0 && flat && !larger && bytes <= 524288 {
+        if t.parent < 0 || es.raster_motion.contains(node) || es.in_replace > 0 {
+            revision = raster_revision(es, b, start, hi, t.parent >= 0 && es.in_replace > 0);
+        }
     }
     if revision >= 0 {
         sync_raster_layers(es);
@@ -2588,17 +3313,24 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             if r.x == x0 && r.y == y0 && r.scale == k && r.w == w && r.h == h {
                 if r.revision == revision { retained = i; }
                 else { replace = i; }
-                break;
+            } else if pixels <= r.room {
+                replace = i;
+            } else {
+                resize_slot = i;
             }
+            break;
         }
-        keep = retained < 0 && es.raster_layers.len < 96 && es.raster_rgba.len + bytes <= 2097152;
+        keep = retained < 0 && replace < 0 && (resize_slot >= 0 || es.raster_layers.len < 96) && es.raster_rgba.len + bytes <= 2097152;
     }
     if solid < 0 && retained < 0 {
         let view = layer_open(es, 0, 0, w, h);
         let exact = es.p_exact;
         es.p_exact = larger;
         es.p_x = x0; es.p_y = y0; es.p_s = k;
-        paint_range(es, start, hi);
+        if replace >= 0 || resize_slot >= 0 { es.in_replace += 1; }
+        if strip_effects_opacity { paint_effects_opacity(es, b, start + 1, hi, 1.0); }
+        else { paint_range(es, start, hi); }
+        if replace >= 0 || resize_slot >= 0 { es.in_replace -= 1; }
         es.p_exact = exact;
         layer_close(es, view);
     }
@@ -2606,20 +3338,38 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     if replace >= 0 {
         let at = es.raster_layers[replace].at;
         let tag_at = at / 4;
-        let ink, primary = build_layer_tags(es.lay[..], w, h, es.raster_tags[tag_at..tag_at + w * h]);
+        let ink, primary = build_layer_tags(es.lay[..], w, h, es.raster_tags[tag_at..tag_at + pixels]);
         es.raster_rgba[at..at + bytes].copy_from(es.lay[..]);
+        es.raster_layers[replace].x = x0;
+        es.raster_layers[replace].y = y0;
+        es.raster_layers[replace].scale = k;
+        es.raster_layers[replace].w = w;
+        es.raster_layers[replace].h = h;
         es.raster_layers[replace].ink = ink;
         es.raster_layers[replace].primary = primary;
         es.raster_layers[replace].revision = revision;
         es.raster_layers[replace].ready = false;
         layer_idx = replace;
     } else if keep && w > 0 && h > 0 {
+        var alloc_px = pixels;
+        if resize_slot >= 0 {
+            alloc_px = min(131072, max(pixels, pixels * 3 / 2));
+            if es.raster_rgba.len + alloc_px * 4 > 2097152 { alloc_px = pixels; }
+        }
+        let at = es.raster_rgba.len;
         let tag_at = es.raster_tags.len;
-        es.raster_tags.resize(tag_at + w * h, 0);
-        let ink, primary = build_layer_tags(es.lay[..], w, h, es.raster_tags[tag_at..tag_at + w * h]);
-        es.raster_layers.push(RasterLayer { node: node, revision: revision, ink: ink, primary: primary, x: x0, y: y0, scale: k, w: w, h: h, at: es.raster_rgba.len });
-        es.raster_rgba.append(es.lay[..]);
-        layer_idx = es.raster_layers.len - 1;
+        es.raster_tags.resize(tag_at + alloc_px, 0);
+        es.raster_rgba.resize(at + alloc_px * 4, 0);
+        let ink, primary = build_layer_tags(es.lay[..], w, h, es.raster_tags[tag_at..tag_at + pixels]);
+        es.raster_rgba[at..at + bytes].copy_from(es.lay[..]);
+        let item = RasterLayer { node: node, revision: revision, ink: ink, primary: primary, x: x0, y: y0, scale: k, w: w, h: h, at: at, room: alloc_px };
+        if resize_slot >= 0 {
+            es.raster_layers[resize_slot] = item;
+            layer_idx = resize_slot;
+        } else {
+            es.raster_layers.push(item);
+            layer_idx = es.raster_layers.len - 1;
+        }
     }
     set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
@@ -2644,11 +3394,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         patch = write;
     }
     // Match the intermediate alpha rounding of a composited group.
-    var alpha: u8[256] = [0; 256];
+    if !alpha_ready { alpha_init(); }
+    var alpha: u8[256] = alpha_id;
     if opacity < 1.0 {
-        for i in 256 { alpha[i] = fast_trunc((i as f64) / 255.0 * opacity * 255.0 + 0.5) as! u8; }
-    } else {
-        for i in 256 { alpha[i] = i as! u8; }
+        for i in 256 { alpha[i] = fast_trunc(alpha_unit[i] * opacity * 255.0 + 0.5) as! u8; }
     }
     if direct && flat {
         let dx0 = 0.5 / ps + pdx - t.e;
@@ -2681,30 +3430,52 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             }
         }
         let under = 255 - weight;
-        let uniform = spans && prepare_row(es, weight > 0, red, green, blue, under, lo - 1, ox0, ox1);
-        var uni_r: u8 = 0; var uni_g: u8 = 0; var uni_b: u8 = 0;
-        if uniform { uni_r = es.scan_row[0]; uni_g = es.scan_row[1]; uni_b = es.scan_row[2]; }
+        var tight = InkRect { x: max(kx0, floor(dev_x(es, o.x)) as! i64), y: max(ky0, floor(dev_y(es, o.y)) as! i64),
+            end: min(kx1, ceil_f(dev_x(es, o.x + o.w)) as! i64), bottom: min(ky1, ceil_f(dev_y(es, o.y + o.h)) as! i64) };
+        var pox0 = ox0; var poy0 = oy0; var pox1 = ox1; var poy1 = oy1;
+        if spans {
+            let tx = x0 + ((ink[0] as f64) - 0.501) / k;
+            let ty = y0 + ((ink[1] as f64) - 0.501) / k;
+            let tw = (((ink[2] - ink[0]) as f64) + 1.002) / k;
+            let th = (((ink[3] - ink[1]) as f64) + 1.002) / k;
+            es.tforms[ti].parent = -1;
+            let tr = tf_bounds(es, ti, tx, ty, tw, th);
+            es.tforms[ti].parent = t.parent;
+            tight = InkRect {
+                x: max(kx0, floor(dev_x(es, tr.x)) as! i64),
+                y: max(ky0, floor(dev_y(es, tr.y)) as! i64),
+                end: min(kx1, ceil_f(dev_x(es, tr.x + tr.w)) as! i64),
+                bottom: min(ky1, ceil_f(dev_y(es, tr.y + tr.h)) as! i64),
+            };
+            pox0 = max(ox0, tight.x); poy0 = max(oy0, tight.y);
+            pox1 = min(ox1, tight.end); poy1 = min(oy1, tight.bottom);
+        }
+        let uniform, uni_r, uni_g, uni_b = prepare_row(es, spans && weight > 0, red, green, blue, under, lo - 1, tight);
+        let fbg = if uniform { es.frame_key[5] as! i64 } else { 0 };
         let proj = AffineProj {
             ta: t.a, tb: t.b, tc: t.c, td: t.d, te: t.e, tf: t.f, det: det,
             x0: x0, y0: y0, k: k, ps: ps, pdx: pdx, pdy: pdy,
             dx0: dx0, du: du, dv: dv, inv_step: inv_step,
             w: w, h: h, fb_at: es.fb_at, pw: es.pw,
-            ox0: ox0, oy0: oy0, ox1: ox1, oy1: oy1,
+            ox0: pox0, oy0: poy0, ox1: pox1, oy1: poy1,
             ink: ink, spans: spans, uniform: uniform,
             red: red, green: green, blue: blue, weight: weight, under: under,
             uni_r: uni_r, uni_g: uni_g, uni_b: uni_b,
+            bg_r: (fbg >> 24) & 255, bg_g: (fbg >> 16) & 255, bg_b: (fbg >> 8) & 255,
         };
-        if solid >= 0 {
-            let mask_len = (w + 2) * (h + 2);
-            project_direct(es.fb[..], es.fill_mask[es.fill_at..es.fill_at + mask_len],
-                es.fill_tags[es.fill_tag_at..es.fill_tag_at + w * h], es.scan_row[..], alpha[..], solid, proj);
-        } else if layer_idx >= 0 {
-            let at = es.raster_layers[layer_idx].at;
-            let tag_at = at / 4;
-            project_direct(es.fb[..], es.raster_rgba[at..at + bytes],
-                es.raster_tags[tag_at..tag_at + w * h], es.scan_row[..], alpha[..], -1, proj);
-        } else {
-            project_direct(es.fb[..], es.lay[..], es.lay[0..0], es.scan_row[..], alpha[..], -1, proj);
+        if pox1 > pox0 && poy1 > poy0 {
+            if solid >= 0 {
+                let mask_len = (w + 2) * (h + 2);
+                project_solid(es.fb[..], es.fill_mask[es.fill_at..es.fill_at + mask_len],
+                    es.fill_tags[es.fill_tag_at..es.fill_tag_at + w * h], alpha, solid, proj);
+            } else if layer_idx >= 0 {
+                let at = es.raster_layers[layer_idx].at;
+                let tag_at = at / 4;
+                project_rgba(es.fb[..], es.raster_rgba[at..at + bytes],
+                    es.raster_tags[tag_at..tag_at + w * h], alpha, proj);
+            } else {
+                project_rgba(es.fb[..], es.lay[..], es.lay[0..0], alpha, proj);
+            }
         }
     } else if solid >= 0 {
         let stride = w + 2;
@@ -2729,6 +3500,35 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                       + (alpha[b1] as f64) * (fu * fv);
                 blend(es, x, y, solid, min(1.0, a / 255.0));
             }
+        }
+    } else if es.in_layer && flat && !es.cm_on {
+        let use_stored = layer_idx >= 0;
+        var ink: i64[4] = [0, 0, w, h];
+        if use_stored {
+            ink = es.raster_layers[layer_idx].ink;
+            if ink[2] <= ink[0] { return; }
+        }
+        let dx0 = 0.5 / ps + pdx - t.e;
+        let du = t.d / ps / det * k; let dv = -t.b / ps / det * k;
+        let step_max = max(abs_f(du), abs_f(dv));
+        let spans = abs_f(x0 * k) < 1.0e8 && abs_f(y0 * k) < 1.0e8 &&
+            step_max * (abs_f(dx0 * ps) + (es.pw as f64)) < 1.0e8;
+        let proj = AffineProj {
+            ta: t.a, tb: t.b, tc: t.c, td: t.d, te: t.e, tf: t.f, det: det,
+            x0: x0, y0: y0, k: k, ps: ps, pdx: pdx, pdy: pdy,
+            dx0: dx0, du: du, dv: dv, inv_step: 0,
+            w: w, h: h, fb_at: es.fb_at, pw: es.pw,
+            ox0: ox0, oy0: oy0, ox1: ox1, oy1: oy1,
+            ink: ink, spans: spans, uniform: false,
+            red: 0, green: 0, blue: 0, weight: 0, under: 0,
+            uni_r: 0, uni_g: 0, uni_b: 0,
+            bg_r: 0, bg_g: 0, bg_b: 0,
+        };
+        if use_stored {
+            let at = es.raster_layers[layer_idx].at;
+            project_layer_flat(es.fb[..], es.la[..], es.raster_rgba[at..at + bytes], alpha, es.la_at, proj);
+        } else {
+            project_layer_flat(es.fb[..], es.la[..], es.lay[..], alpha, es.la_at, proj);
         }
     } else {
         let use_stored = layer_idx >= 0;
@@ -2798,6 +3598,7 @@ fn sync_raster_layers(es: Es&) {
 }
 fn release_raster(es: Es&) {
     es.scene_capture = -1;
+    es.frame_direct = false;
     es.frame_ready = false;
     es.frame_partial = false;
     es.frame_layers.clear(); es.frame_damage.clear();
@@ -2857,10 +3658,10 @@ fn rows_changed(es: Es&, start: i64, end: i64) -> bool {
 }
 fn capture_regions(es: Es&, bg: i64) -> bool {
     es.frame_partial = false;
-    if !es.frame_allow || es.dl.len < 2 || es.dl.len > 4096 || es.print || es.any_blend ||
+    if !es.frame_direct || es.dl.len < 2 || es.dl.len > 4096 || es.print || es.any_blend ||
         es.pw * es.ph > 1398101 || es.sel_lo.len > 0 { return false; }
     let key: f64[6] = [es.p_x, es.p_y, es.p_s, es.pw as f64, es.ph as f64, bg as f64];
-    var same = es.frame_ready && es.raster_ver == es.dom_ver && es.frame_key == key && es.fb.len == es.pw * es.ph * 3;
+    var same = es.frame_allow && es.frame_ready && es.raster_ver == es.dom_ver && es.frame_key == key && es.fb.len == es.pw * es.ph * 3;
     es.frame_key = key;
     es.frame_damage.clear();
     var i: i64 = 0;
@@ -2868,36 +3669,86 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
     while i < es.dl.len {
         let d = es.dl[i];
         if d.k == 1 && plain_canvas(es, d.box) { i += 1; continue; }
-        if d.k != 3 || count >= 128 { return false; }
+        if (d.k != 3 && d.k != 4) || count >= 128 { return false; }
         let b = d.box;
         let q = es.boxes[b];
-        if lb_tf(es, q) < 0 || q.st < 0 || other_effects(es, q.st) { return false; }
-        let t = es.tforms[lb_tf(es, q)];
-        if t.parent >= 0 || t.g != 0.0 || t.h != 0.0 || t.w != 1.0 || t.clip > 0 ||
-            (t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d) { return false; }
-        var lo = i + 1;
-        if lo < d.f && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == d.f { lo += 1; }
-        let revision = raster_revision(es, b, lo, d.f);
-        if revision < 0 { return false; }
-        let opacity = s_num(es, q.st, X_OPACITY, 1.0);
-        let x, y, x1, y1 = items_bounds(es, i + 1, d.f, lb_tf(es, q));
-        if x1 <= x || y1 <= y { return false; }
-        let sig: f64[15] = [t.a,t.b,t.c,t.d,t.e,t.f,opacity,q.ax,q.ay,q.w,q.h,x,y,x1,y1];
+        if q.st < 0 || other_effects(es, q.st) { return false; }
+        var sig: f64[15] = [0.0; 15];
+        var revision: i64 = -1;
+        var x = 0.0; var y = 0.0; var x1 = 0.0; var y1 = 0.0;
+        var ti: i64 = -1;
+        if d.k == 3 {
+            ti = lb_tf(es, q);
+            if ti < 0 { return false; }
+            let t = es.tforms[ti];
+            if t.parent >= 0 || t.g != 0.0 || t.h != 0.0 || t.w != 1.0 || t.clip > 0 ||
+                (t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d) { return false; }
+            var lo = i + 1;
+            if lo < d.f && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == d.f { lo += 1; }
+            revision = raster_revision(es, b, lo, d.f, false);
+            if revision < 0 { return false; }
+            let opacity = s_num(es, q.st, X_OPACITY, 1.0);
+            x, y, x1, y1 = items_bounds(es, i + 1, d.f, ti);
+            if x1 <= x || y1 <= y { return false; }
+            sig = [t.a,t.b,t.c,t.d,t.e,t.f,opacity,q.ax,q.ay,q.w,q.h,x,y,x1,y1];
+        } else {
+            if lb_tf(es, q) >= 0 || q.clip > 0 { return false; }
+            revision = raster_revision(es, b, i + 1, d.f, false);
+            if revision < 0 { return false; }
+            let opacity = s_num(es, q.st, X_OPACITY, 1.0);
+            x, y, x1, y1 = items_bounds(es, i + 1, d.f, -1);
+            if x1 <= x || y1 <= y { return false; }
+            sig = [1.0,0.0,0.0,1.0,0.0,0.0,opacity,q.ax,q.ay,q.w,q.h,x,y,x1,y1];
+        }
         if count == es.frame_layers.len {
             same = false;
             es.frame_layers.push(FrameLayer {});
         }
         let old = es.frame_layers[count];
-        if !same || old.node != q.node || old.key != sig || old.revision != revision {
-            let r = tf_bounds(es, lb_tf(es, q), floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
+        if !same || old.node != q.node || old.kind != d.k || old.key != sig || old.revision != revision {
+            var rx0 = x; var ry0 = y; var rx1 = x1; var ry1 = y1;
+            if ti >= 0 {
+                let r = tf_bounds(es, ti, floor(x), floor(y), ceil_f(x1) - floor(x), ceil_f(y1) - floor(y));
+                rx0 = r.x; ry0 = r.y; rx1 = r.x + r.w; ry1 = r.y + r.h;
+            }
             let ink = InkRect {
-                x: max(0, (floor(dev_x(es, r.x)) as! i64) - 1),
-                y: max(0, (floor(dev_y(es, r.y)) as! i64) - 1),
-                end: min(es.pw, (ceil_f(dev_x(es, r.x + r.w)) as! i64) + 1),
-                bottom: min(es.ph, (ceil_f(dev_y(es, r.y + r.h)) as! i64) + 1),
+                x: max(0, (floor(dev_x(es, rx0)) as! i64) - 1),
+                y: max(0, (floor(dev_y(es, ry0)) as! i64) - 1),
+                end: min(es.pw, (ceil_f(dev_x(es, rx1)) as! i64) + 1),
+                bottom: min(es.ph, (ceil_f(dev_y(es, ry1)) as! i64) + 1),
             };
-            if same { frame_invalidate(es, old.ink); frame_invalidate(es, ink); }
-            es.frame_layers[count] = FrameLayer { node: q.node, revision: revision, key: sig, ink: ink };
+            var tight = ink;
+            if ti >= 0 && same && ink.x > 0 && ink.y > 0 && ink.end < es.pw && ink.bottom < es.ph {
+                let t = es.tforms[ti];
+                let fx0 = floor(x); let fy0 = floor(y);
+                let fx1 = ceil_f(x1); let fy1 = ceil_f(y1);
+                let big = max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d));
+                var k = es.p_s * max(1.0, min(4.0, big));
+                let room = (fx1 - fx0) * (fy1 - fy0) * k * k;
+                if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
+                let gw = ceil_f((fx1 - fx0) * k) as! i64;
+                let gh = ceil_f((fy1 - fy0) * k) as! i64;
+                for ri in es.raster_layers.len {
+                    let rl = es.raster_layers[ri];
+                    if rl.node != q.node { continue; }
+                    if rl.revision == revision && rl.x == fx0 && rl.y == fy0 && rl.scale == k && rl.w == gw && rl.h == gh && rl.ink[2] > rl.ink[0] {
+                        let tx = fx0 + ((rl.ink[0] as f64) - 0.501) / k;
+                        let ty = fy0 + ((rl.ink[1] as f64) - 0.501) / k;
+                        let tw = (((rl.ink[2] - rl.ink[0]) as f64) + 1.002) / k;
+                        let th = (((rl.ink[3] - rl.ink[1]) as f64) + 1.002) / k;
+                        let tr = tf_bounds(es, ti, tx, ty, tw, th);
+                        tight = InkRect {
+                            x: max(0, floor(dev_x(es, tr.x)) as! i64),
+                            y: max(0, floor(dev_y(es, tr.y)) as! i64),
+                            end: min(es.pw, ceil_f(dev_x(es, tr.x + tr.w)) as! i64),
+                            bottom: min(es.ph, ceil_f(dev_y(es, tr.y + tr.h)) as! i64),
+                        };
+                    }
+                    break;
+                }
+            }
+            if same { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
+            es.frame_layers[count] = FrameLayer { node: q.node, revision: revision, key: sig, ink: ink, tight: tight, kind: d.k };
         }
         es.frame_layers[count].item = i;
         count += 1;
@@ -2913,7 +3764,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
         }
         es.frame_partial = area < es.ph * es.pw * 3 / 4;
     }
-    sync_raster_layers(es);
+    if es.frame_allow { sync_raster_layers(es); }
     return true;
 }
 
@@ -3179,10 +4030,9 @@ fn span_rgb_row(dst: u8[:], color: i64, width: i64) {
 }
 fn span_rgb(data: u8[>..]&, at: i64, color: i64, width: i64, stride: i64, rows: i64) {
     let size = width * 3;
-    span_rgb_row(data[at..at + size], color, width);
-    for i in 1..rows {
+    for i in rows {
         let row = at + i * stride;
-        data[row..row + size].copy_from(data[at..at + size]);
+        span_rgb_row(data[row..row + size], color, width);
     }
 }
 fn span_glyph_row(dst: u8[:], gcov: const u8[:], color: i64, w: i64) {
@@ -3236,9 +4086,10 @@ fn paint_regions(es: Es&, bg: i64) {
         es.frame_clip = rect;
         for k in es.frame_layers.len {
             let f = es.frame_layers[k];
-            if !ink_overlap(f.ink, rect) { continue; }
+            if !ink_overlap(f.tight, rect) { continue; }
             let d = es.dl[f.item];
-            paint_group(es, d.box, f.item + 1, d.f);
+            if d.k == 3 { paint_group(es, d.box, f.item + 1, d.f); }
+            else { paint_effects(es, d.box, f.item + 1, d.f); }
         }
     }
 }
@@ -3274,7 +4125,10 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let b = ((bg >> 8) & 255) as! u8;
     let reuse = es.frame_ready && es.span_ready && es.span_width == w && es.span_height == h &&
         es.span_bg == bg && es.png_bands.len > 0;
-    es.frame_ready = capture_regions(es, bg);
+    // A forced repaint may use the same PNG encoder, but must read every
+    // pixel afresh, without retaining any pixels, layers or bands.
+    es.frame_direct = capture_regions(es, bg);
+    es.frame_ready = es.frame_direct && es.frame_allow;
     es.cm_for = -1;
     es.span_ready = !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
@@ -3283,10 +4137,10 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.fb.clear();
     if g == r && b == r { es.fb.resize(w * h * 3, r); }
     else {
-        var stripe: u8[768] = [0; 768];
-        for i in 256 { stripe[i * 3] = r; stripe[i * 3 + 1] = g; stripe[i * 3 + 2] = b; }
-        for i in (w * h / 256) { es.fb.append(stripe[..]); }
-        es.fb.append(stripe[..(w * h % 256) * 3]);
+        var stripe: u8[3072] = [0; 3072];
+        for i in 1024 { stripe[i * 3] = r; stripe[i * 3 + 1] = g; stripe[i * 3 + 2] = b; }
+        for i in (w * h / 1024) { es.fb.append(stripe[..]); }
+        es.fb.append(stripe[..(w * h % 1024) * 3]);
     }
     es.cm_for = -1;
     if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
@@ -3315,7 +4169,417 @@ fn png_sum(sum: i64, local: i64, n: i64) -> i64 {
     let s2 = ((sum >> 16) + (local >> 16) + n * ((sum & 65535) + 65520)) % 65521;
     return (s2 << 16) | s1;
 }
-fn band_rows(stride: i64) -> i64 { return max(1, min(48, 196608 / (stride + 1))); }
+fn band_rows(stride: i64) -> i64 { return max(1, min(24, 196608 / (stride + 1))); }
+
+// Independent 32 KiB cross-row hash table for direct es.fb band encoding.
+// Packs (gen:8, dy:5, fb_pos:18) so matches read es.fb directly with zero
+// multiplies, zero es.zin copy, O(1) empty rows/margins, and one Adler-32 mod per band.
+var fb_zhash: i32[8192] = [0; 8192];
+var fb_zgen: i64 = 1;
+
+// Deflate a single active framebuffer span [b0..b1) into out/zout while
+// keeping the bit accumulator in local registers without stack spills.
+fn encode_fb_span(zout: u8[>..]&, out: u8[:], out_n_in: i64, acc_in: u64, nb_in: i64,
+        fb: const u8[:], b0: i64, b1: i64, row_base: i64, stride: i64, dy: i64,
+        prev_byte: i64, has_prev: bool, gen: i64,
+        r258_val: u64, r258_nb: i64, rd_val: u64, rd_nb: i64) -> i64, u64, i64 {
+    var out_n = out_n_in;
+    var acc = acc_in;
+    var nb = nb_in;
+    let tag_hi = (gen << 23) | (dy << 18);
+    var pos = b0;
+    var miss: i64 = 0;
+    let n4 = b1 - 4;
+    while pos <= n4 {
+        let sq = fb[pos..pos + 4];
+        let v = pixel_word(sq, 0);
+
+        if ((v ^ (v >> 24)) & 255) == 0 {
+            if ((v ^ (v >> 8)) & 0x00FFFFFF) == 0 {
+                let bv = (v & 255) as i64;
+                let pb = if pos > b0 { fb[pos - 1] as i64 } else { prev_byte };
+                if pb != bv {
+                    let lit = Z_LIT[bv] as u64;
+                    acc |= (lit & 4095) << (nb as! u64); nb += (lit >> 12) as! i64;
+                    drain_word(zout, out, out_n, acc, nb);
+                    pos += 1;
+                }
+                var run = rle1_len(fb, pos, b1, bv as u64);
+                pos += run;
+                miss = 0;
+                while run >= 258 {
+                    acc |= (0x00A3 as u64) << (nb as! u64); nb += 13;
+                    drain_word(zout, out, out_n, acc, nb);
+                    run -= 258;
+                }
+                if run >= 3 {
+                    let lp = Z_LEN[run] as u64; let lnb = (lp >> 16) as! i64;
+                    acc |= (lp & 65535) << (nb as! u64); nb += lnb + 5;
+                    drain_word(zout, out, out_n, acc, nb);
+                } else if run > 0 { pos -= run; }
+                continue;
+            }
+            if pos >= row_base + 3 {
+                let p3 = fb[pos - 3..pos + 1];
+                if v == pixel_word(p3, 0) {
+                    var run = rle3_len(fb, pos, b1, v);
+                    pos += run;
+                    miss = 0;
+                    while run >= 258 {
+                        acc |= (0x08A3 as u64) << (nb as! u64); nb += 13;
+                        drain_word(zout, out, out_n, acc, nb);
+                        run -= 258;
+                    }
+                    if run >= 3 {
+                        let lp = Z_LEN[run] as u64; let lnb = (lp >> 16) as! i64;
+                        acc |= ((lp & 65535) | ((0x08 as u64) << (lnb as! u64))) << (nb as! u64); nb += lnb + 5;
+                        drain_word(zout, out, out_n, acc, nb);
+                    } else if run > 0 { pos -= run; }
+                    continue;
+                }
+            }
+            if has_prev {
+                let pr = fb[pos - stride..pos - stride + 4];
+                if v == pixel_word(pr, 0) {
+                    var run = match_length(fb, fb, pos - stride, pos, b1 - pos, 4);
+                    pos += run;
+                    miss = 0;
+                    while run >= 258 {
+                        acc |= r258_val << (nb as! u64); nb += r258_nb;
+                        drain_word(zout, out, out_n, acc, nb);
+                        run -= 258;
+                    }
+                    if run >= 4 {
+                        let lp = Z_LEN[run] as u64; let lnb = (lp >> 16) as! i64;
+                        acc |= ((lp & 65535) | (rd_val << (lnb as! u64))) << (nb as! u64); nb += lnb + rd_nb;
+                        drain_word(zout, out, out_n, acc, nb);
+                    } else if run > 0 { pos -= run; }
+                    continue;
+                }
+            }
+            if pos + 6 <= b1 && (fb[pos + 4] as u32) == ((v >> 8) & 255) && (fb[pos + 5] as u32) == ((v >> 16) & 255) {
+                let l0 = Z_LIT[(v & 255) as i64] as u64;
+                let l1 = Z_LIT[((v >> 8) & 255) as i64] as u64;
+                let l2 = Z_LIT[((v >> 16) & 255) as i64] as u64;
+                acc |= (l0 & 4095) << (nb as! u64); nb += (l0 >> 12) as! i64;
+                acc |= (l1 & 4095) << (nb as! u64); nb += (l1 >> 12) as! i64;
+                acc |= (l2 & 4095) << (nb as! u64); nb += (l2 >> 12) as! i64;
+                drain_word(zout, out, out_n, acc, nb);
+                pos += 3;
+                var run: i64 = 3;
+                if pos + 4 <= b1 && (fb[pos + 3] as u32) == (v & 255) { run = rle3_len(fb, pos, b1, v); }
+                pos += run;
+                miss = 0;
+                while run >= 258 {
+                    acc |= (0x08A3 as u64) << (nb as! u64); nb += 13;
+                    drain_word(zout, out, out_n, acc, nb);
+                    run -= 258;
+                }
+                if run >= 3 {
+                    let lp = Z_LEN[run] as u64; let lnb = (lp >> 16) as! i64;
+                    acc |= ((lp & 65535) | ((0x08 as u64) << (lnb as! u64))) << (nb as! u64); nb += lnb + 5;
+                    drain_word(zout, out, out_n, acc, nb);
+                } else if run > 0 { pos -= run; }
+                continue;
+            }
+        }
+
+        if miss == 0 && has_prev {
+            let pr = fb[pos - stride..pos - stride + 4];
+            if v == pixel_word(pr, 0) {
+                var run = match_length(fb, fb, pos - stride, pos, b1 - pos, 4);
+                pos += run;
+                while run >= 258 {
+                    acc |= r258_val << (nb as! u64); nb += r258_nb;
+                    drain_word(zout, out, out_n, acc, nb);
+                    run -= 258;
+                }
+                if run >= 4 {
+                    let lp = Z_LEN[run] as u64; let lnb = (lp >> 16) as! i64;
+                    acc |= ((lp & 65535) | (rd_val << (lnb as! u64))) << (nb as! u64); nb += lnb + rd_nb;
+                    drain_word(zout, out, out_n, acc, nb);
+                } else if run > 0 { pos -= run; }
+                continue;
+            }
+        }
+
+        let h_idx = ((v * 2654435761) >> ZHASH_SHIFT) as i64;
+        let ent = fb_zhash[h_idx] as i64;
+        fb_zhash[h_idx] = (tag_hi | pos) as! i32;
+        if (ent >> 23) == gen {
+            let ref_pos = ent & 262143;
+            let pdy = (ent >> 18) & 31;
+            let dist = (pos - ref_pos) + (dy - pdy);
+            if dist > 0 && dist <= 32768 {
+                if pixel_word(fb[ref_pos..ref_pos + 4], 0) == v {
+                    let ref_end = (pdy + 1) * stride;
+                    let limit = min(258, min(b1 - pos, ref_end - ref_pos));
+                    var l: i64 = 4;
+                    if limit >= 8 {
+                        let d4 = pixel_word(fb[ref_pos + 4..ref_pos + 8], 0) ^ pixel_word(fb[pos + 4..pos + 8], 0);
+                        if d4 != 0 { l = 4 + (ctz(d4 as u64) >> 3); }
+                        else { l = match_length(fb, fb, ref_pos, pos, limit, 8); }
+                    } else {
+                        while l < limit && fb[ref_pos + l] == fb[pos + l] { l += 1; }
+                    }
+                    let lp = Z_LEN[l] as u64; let lnb = (lp >> 16) as! i64;
+                    let dv, dn = dist_pack(dist);
+                    acc |= ((lp & 65535) | (dv << (lnb as! u64))) << (nb as! u64); nb += lnb + dn;
+                    drain_word(zout, out, out_n, acc, nb);
+                    pos += l;
+                    miss = 0;
+                    continue;
+                }
+            }
+        }
+
+        miss += 1;
+        if miss < 4 {
+            let lit = Z_LIT[(v & 255) as i64] as u64;
+            acc |= (lit & 4095) << (nb as! u64); nb += (lit >> 12) as! i64;
+            drain_word(zout, out, out_n, acc, nb);
+            pos += 1;
+        } else if miss < 8 {
+            let l0 = Z_LIT[(v & 255) as i64] as u64;
+            let l1 = Z_LIT[((v >> 8) & 255) as i64] as u64;
+            let l2 = Z_LIT[((v >> 16) & 255) as i64] as u64;
+            acc |= (l0 & 4095) << (nb as! u64); nb += (l0 >> 12) as! i64;
+            acc |= (l1 & 4095) << (nb as! u64); nb += (l1 >> 12) as! i64;
+            acc |= (l2 & 4095) << (nb as! u64); nb += (l2 >> 12) as! i64;
+            drain_word(zout, out, out_n, acc, nb);
+            pos += 3;
+        } else {
+            let step = min(min(24, (miss >> 2) * 3), b1 - pos);
+            let chunk = fb[pos..pos + step];
+            var k: i64 = 0;
+            while k + 3 <= step {
+                let s3 = chunk[k..k + 3];
+                const for <J> in [0, 1, 2] {
+                    let lit = Z_LIT[s3[J] as i64] as u64;
+                    acc |= (lit & 4095) << (nb as! u64); nb += (lit >> 12) as! i64;
+                }
+                drain_word(zout, out, out_n, acc, nb);
+                k += 3;
+            }
+            while k < step {
+                let lit = Z_LIT[chunk[k] as i64] as u64;
+                acc |= (lit & 4095) << (nb as! u64); nb += (lit >> 12) as! i64;
+                drain_word(zout, out, out_n, acc, nb);
+                k += 1;
+            }
+            pos += step;
+        }
+    }
+    while pos < b1 {
+        let lit = Z_LIT[fb[pos] as i64] as u64;
+        acc |= (lit & 4095) << (nb as! u64); nb += (lit >> 12) as! i64;
+        drain_word(zout, out, out_n, acc, nb);
+        pos += 1;
+    }
+    return out_n, acc, nb;
+}
+
+fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
+        empty_row_adler: i64) -> i64 {
+    let h = end - start;
+    let w = es.pw;
+    let stride = w * 3;
+    if h <= 0 || h > 24 || h * stride > 262144 { return -1; }
+    let bg = es.frame_key[5] as! i64;
+    let bg_r = (bg >> 24) & 255;
+    let bg_g = (bg >> 16) & 255;
+    let bg_b = (bg >> 8) & 255;
+    let bg_t = bg_r + bg_g + bg_b;
+    let bg_w1 = 3 * bg_r + 2 * bg_g + bg_b;
+    let at_start = es.zout.len;
+    let total_n = h * row_stride;
+    let stored_budget = total_n + 5 * ((total_n + 65534) / 65535);
+
+    var row_lo: i32[24] = [0; 24];
+    var row_hi: i32[24] = [0; 24];
+    for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
+    for k in es.frame_layers.len {
+        let r = es.frame_layers[k].tight;
+        if r.x >= r.end || r.bottom <= start || r.y >= end { continue; }
+        let rx0 = max(0, r.x) as! i32;
+        let rx1 = min(w, r.end) as! i32;
+        if rx1 <= rx0 { continue; }
+        let d0 = max(0, r.y - start);
+        let d1 = min(h, r.bottom - start);
+        for dy in d0..d1 {
+            if rx0 < row_lo[dy] { row_lo[dy] = rx0; }
+            if rx1 > row_hi[dy] { row_hi[dy] = rx1; }
+        }
+    }
+
+    // Layer bounds may tighten after rasterization. Encode the same
+    // visible span for the same pixels even on the first frame or a full
+    // repaint. With reuse off, scan the whole row as an independent check.
+    var any_active = false;
+    for dy in h {
+        var lo = if es.frame_ready { row_lo[dy] as i64 } else { 0 };
+        var hi = if es.frame_ready { row_hi[dy] as i64 } else { w };
+        let row = (start + dy) * stride;
+        while lo < hi {
+            let at = row + lo * 3;
+            if es.fb[at] != bg_r || es.fb[at + 1] != bg_g || es.fb[at + 2] != bg_b { break; }
+            lo += 1;
+        }
+        while hi > lo {
+            let at = row + (hi - 1) * 3;
+            if es.fb[at] != bg_r || es.fb[at + 1] != bg_g || es.fb[at + 2] != bg_b { break; }
+            hi -= 1;
+        }
+        row_lo[dy] = lo as! i32;
+        row_hi[dy] = hi as! i32;
+        if hi > lo { any_active = true; }
+    }
+
+    var out: u8[4096] = [0; 4096];
+    var out_n: i64 = 0;
+    var acc: u64 = if is_last { 3 } else { 2 };
+    var nb: i64 = 3;
+
+    var r258_val: u64 = 0;
+    var r258_nb: i64 = 0;
+    var rd_val: u64 = 0;
+    var rd_nb: i64 = 0;
+    if row_stride > 0 && row_stride <= 32768 {
+        let dv, dn = dist_pack(row_stride);
+        rd_val = dv; rd_nb = dn;
+        r258_val = 0xA3 | (dv << 8);
+        r258_nb = 8 + dn;
+    }
+
+    if !any_active {
+        var local = empty_row_adler;
+        for _ in 1..h { local = png_sum(local, empty_row_adler, row_stride); }
+        let lit0 = Z_LIT[0] as u64;
+        acc |= (lit0 & 4095) << (nb as! u64); nb += (lit0 >> 12) as! i64;
+        drain_word(es.zout, out, out_n, acc, nb);
+        emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, w, 0);
+        if h > 1 {
+            if r258_nb > 0 {
+                emit_dist_run(es.zout, out[..], out_n, acc, nb, (h - 1) * row_stride, r258_val, r258_nb, rd_val, rd_nb);
+            } else {
+                for _ in 1..h {
+                    acc |= (lit0 & 4095) << (nb as! u64); nb += (lit0 >> 12) as! i64;
+                    drain_word(es.zout, out, out_n, acc, nb);
+                    emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, w, 0);
+                }
+            }
+        }
+        nb += 7;
+        if !is_last { nb += 3; }
+        while nb >= 8 { out[out_n] = (acc & 255) as! u8; out_n += 1; acc >>= 8; nb -= 8; }
+        if nb > 0 { out[out_n] = (acc & 255) as! u8; out_n += 1; }
+        if !is_last { out[out_n] = 0; out[out_n + 1] = 0; out[out_n + 2] = 255; out[out_n + 3] = 255; out_n += 4; }
+        if out_n > 0 { es.zout.append(out[0..out_n]); }
+        return local;
+    }
+
+    if fb_zgen >= 254 {
+        for zi in 8192 { fb_zhash[zi] = 0; }
+        fb_zgen = 1;
+    }
+    let gen = fb_zgen;
+    fb_zgen += 1;
+
+    let fb = es.fb[start * stride..end * stride];
+    let bg_row_s1 = w * bg_t;
+    let bg_row_s2 = 3 * ((w * (w - 1)) / 2) * bg_t + w * bg_w1;
+    var s1: i64 = 1;
+    var s2: i64 = 0;
+    let lit0 = Z_LIT[0] as u64;
+    let lit0_v = lit0 & 4095;
+    let lit0_n = (lit0 >> 12) as! i64;
+
+    var dy: i64 = 0;
+    while dy < h {
+        let sx0 = row_lo[dy] as i64;
+        let sx1 = row_hi[dy] as i64;
+        if sx1 <= sx0 {
+            var rep: i64 = 1;
+            while dy + rep < h && row_hi[dy + rep] <= row_lo[dy + rep] { rep += 1; }
+            for _ in rep {
+                s2 += s1;
+                s2 += 3 * w * s1 + bg_row_s2;
+                s1 += bg_row_s1;
+            }
+            acc |= lit0_v << (nb as! u64); nb += lit0_n;
+            drain_word(es.zout, out, out_n, acc, nb);
+            emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, w, 0);
+            if rep > 1 {
+                if r258_nb > 0 {
+                    emit_dist_run(es.zout, out[..], out_n, acc, nb, (rep - 1) * row_stride, r258_val, r258_nb, rd_val, rd_nb);
+                } else {
+                    for _ in 1..rep {
+                        acc |= lit0_v << (nb as! u64); nb += lit0_n;
+                        drain_word(es.zout, out, out_n, acc, nb);
+                        emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, w, 0);
+                    }
+                }
+            }
+            dy += rep;
+            continue;
+        }
+
+        // Filter byte 0.
+        s2 += s1;
+        acc |= lit0_v << (nb as! u64); nb += lit0_n;
+        drain_word(es.zout, out, out_n, acc, nb);
+
+        var prev_byte: i64 = 0;
+        if sx0 > 0 {
+            s2 += 3 * sx0 * s1 + 3 * ((sx0 * (sx0 - 1)) / 2) * bg_t + sx0 * bg_w1;
+            s1 += sx0 * bg_t;
+            emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, sx0, 0);
+            prev_byte = bg_b;
+        }
+
+        let row_base = dy * stride;
+        let b0 = row_base + sx0 * 3;
+        let b1 = row_base + sx1 * 3;
+        s1, s2 = adler_acc(fb[b0..b1], s1, s2);
+        let has_prev = dy > 0 && r258_nb > 0;
+        out_n, acc, nb = encode_fb_span(es.zout, out[..], out_n, acc, nb,
+            fb, b0, b1, row_base, stride, dy, prev_byte, has_prev, gen,
+            r258_val, r258_nb, rd_val, rd_nb);
+
+        if sx1 < w {
+            let gpx = w - sx1;
+            s2 += 3 * gpx * s1 + 3 * ((gpx * (gpx - 1)) / 2) * bg_t + gpx * bg_w1;
+            s1 += gpx * bg_t;
+            let last_b = fb[b1 - 1] as i64;
+            if (fb[b1 - 3] as i64) == bg_r && (fb[b1 - 2] as i64) == bg_g && last_b == bg_b {
+                if bg_r == bg_g && bg_g == bg_b {
+                    emit_dist_run(es.zout, out[..], out_n, acc, nb, gpx * 3, 0x00A3, 13, 0, 5);
+                } else {
+                    emit_dist_run(es.zout, out[..], out_n, acc, nb, gpx * 3, 0x08A3, 13, 0x08, 5);
+                }
+            } else {
+                emit_solid_rgb(es.zout, out[..], out_n, acc, nb, bg, gpx, last_b);
+            }
+        }
+        if (es.zout.len - at_start + out_n) >= stored_budget {
+            es.zout.resize(at_start);
+            return -1;
+        }
+        dy += 1;
+    }
+
+    nb += 7;
+    if !is_last { nb += 3; }
+    while nb >= 8 { out[out_n] = (acc & 255) as! u8; out_n += 1; acc >>= 8; nb -= 8; }
+    if nb > 0 { out[out_n] = (acc & 255) as! u8; out_n += 1; }
+    if !is_last { out[out_n] = 0; out[out_n + 1] = 0; out[out_n + 2] = 255; out[out_n + 3] = 255; out_n += 4; }
+    if out_n > 0 { es.zout.append(out[0..out_n]); }
+    if es.zout.len - at_start > stored_budget {
+        es.zout.resize(at_start);
+        return -1;
+    }
+    return ((s2 % 65521) << 16) | (s1 % 65521);
+}
 // Direct row-by-row encoder for span_ready bands. Tracks a per-row 2-segment
 // solid tail [active_w..mid_end) + [mid_end..w) so wide solid backgrounds and
 // untouched margins are handled in O(1) for both Adler-32 and Deflate without
@@ -3695,18 +4959,21 @@ fn png_bands(es: Es&) {
     let rows = band_rows(stride);
     let count = (es.ph + rows - 1) / rows;
     let keep = es.frame_ready;
-    // The span encoder only fills the portion of a row containing ink.
-    // Reuse a single background row and its checksum for the rest.
+    // The span and direct-fb encoders only scan the portion of a row containing ink.
+    // Reuse a single background row checksum for the rest.
     var empty_row_adler: i64 = 1;
-    var band_lo: i32[64] = [0; 64];
-    var band_hi: i32[64] = [0; 64];
+    var band_lo: i32[128] = [0; 128];
+    var band_hi: i32[128] = [0; 128];
     let prev = keep && es.frame_partial && es.png_bands.len == count;
-    let bucket_spans = es.span_ready && keep && !prev && count <= 64;
+    let bucket_spans = es.span_ready && keep && !prev && count <= 128;
+    if keep || es.frame_direct {
+        let bg = if es.span_ready { es.span_bg } else { es.frame_key[5] as! i64 };
+        empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
+    }
     if es.span_ready && keep {
         es.scan_row.resize(row_stride, 0);
         es.scan_row[0] = 0;
         span_rgb(es.scan_row, 1, es.span_bg, es.pw, row_stride, 1);
-        empty_row_adler = adler_rgb_repeat(65537, (es.span_bg >> 24) & 255, (es.span_bg >> 16) & 255, (es.span_bg >> 8) & 255, es.pw);
         if bucket_spans {
             let sn = es.spans.len as! i32;
             for b in count { band_lo[b] = sn; band_hi[b] = 0; }
@@ -3731,6 +4998,8 @@ fn png_bands(es: Es&) {
     es.zout.push(0x78);
     es.zout.push(0x01);
     band_dictionary(es, es.ph * (row_stride + 1) + count);
+    let idat_hdr: u8[6] = [73, 68, 65, 84, 0x78, 0x01];
+    var idat_crc = crc_of(idat_hdr[..]);
     var sum: i64 = 1;
     var reused = false;
     for i in count {
@@ -3739,17 +5008,23 @@ fn png_bands(es: Es&) {
         let n = (end - start) * row_stride;
         let at = es.zout.len;
         var local: i64 = 1;
+        var band_crc: i64 = 0;
         if prev && !rows_changed(es, start, end) {
             reused = true;
             let item = es.png_bands[i];
             local = item.sum;
+            band_crc = item.crc as i64;
             es.zout.append(es.png_saved[item.at..item.end]);
         } else {
             var direct: i64 = -1;
-            if es.span_ready && keep {
-                let slo = if bucket_spans { band_lo[i] as i64 } else { 0 };
-                let shi = if bucket_spans { band_hi[i] as i64 } else { es.spans.len };
-                direct = encode_span_band(es, start, end, row_stride, end == es.ph, empty_row_adler, slo, shi);
+            if keep || es.frame_direct {
+                if es.span_ready {
+                    let slo = if bucket_spans { band_lo[i] as i64 } else { 0 };
+                    let shi = if bucket_spans { band_hi[i] as i64 } else { es.spans.len };
+                    direct = encode_span_band(es, start, end, row_stride, end == es.ph, empty_row_adler, slo, shi);
+                } else {
+                    direct = encode_fb_band(es, start, end, row_stride, end == es.ph, empty_row_adler);
+                }
             }
             if direct >= 0 {
                 local = direct;
@@ -3767,15 +5042,19 @@ fn png_bands(es: Es&) {
                 encode_band_fast(es, band_src, es.zhash_base, row_stride, end == es.ph);
                 es.zhash_base += n + 1;
             }
+            band_crc = crc_of(es.zout[at..]);
         }
+        idat_crc = crc_combine(idat_crc, band_crc, es.zout.len - at);
         sum = png_sum(sum, local, n);
         if keep {
-            let item = PngBand { at: at, end: es.zout.len, sum: local };
+            let item = PngBand { at: at, end: es.zout.len, sum: local, crc: band_crc as! u32 };
             if prev { es.png_bands[i] = item; }
             else { es.png_bands.push(item); }
         }
     }
+    let tr_at = es.zout.len;
     put32(es, sum);
+    es.idat_crc = crc_combine(idat_crc, crc_of(es.zout[tr_at..]), 4);
     if es.span_ready && keep { es.frame_partial = reused; }
     if keep {
         es.png_saved.clear();
@@ -3787,6 +5066,7 @@ fn png_bands(es: Es&) {
 // enough lookahead for a maximum-length match between batches.
 fn png_deflate(es: Es&) {
     es.scene_capture = -1;
+    es.idat_crc = -1;
     if es.fa.len == 0 && png_band_size(es.pw, es.ph) {
         png_bands(es);
         return;
@@ -3885,16 +5165,21 @@ fn scene_band_range(es: Es&) -> i64, i64 {
     let bottom = min(es.ph, last * rows);
     if first == 0 && bottom == es.ph { return 0, es.ph; }
     es.zout.resize(2); // keep the zlib header
+    let idat_hdr: u8[6] = [73, 68, 65, 84, 0x78, 0x01];
+    var idat_crc = crc_of(idat_hdr[..]);
     var sum: i64 = 1;
     for i in first..last {
         let band = es.png_bands[i];
         es.zout.append(es.png_saved[band.at..band.end]);
+        idat_crc = crc_combine(idat_crc, band.crc as i64, band.end - band.at);
         sum = png_sum(sum, band.sum, min(rows, es.ph - i * rows) * (stride + 1));
     }
     // A band ending before the last image row has a sync flush. Finish
     // the cropped stream with a final, empty fixed-Huffman block.
+    let tail_at = es.zout.len;
     if bottom != es.ph { es.zout.push(3); es.zout.push(0); }
     put32(es, sum);
+    es.idat_crc = crc_combine(idat_crc, crc_of(es.zout[tail_at..]), es.zout.len - tail_at);
     return first * rows, bottom - first * rows;
 }
 fn png_bytes(es: Es&, out_: u8[>..]&) {
@@ -3921,33 +5206,38 @@ const B64_TAB: u8[64] = [
     48,49,50,51,52,53,54,55,56,57,43,47
 ];
 fn out_base64(es: Es&, b: const u8[:]) {
+    let n = b.len;
+    if n == 0 { return; }
+    var buf: u8[4096] = [0; 4096];
     var i: i64 = 0;
-    // Encode whole 48-byte groups into one cache line, then append once.
-    // The short tail below also handles both padding cases.
-    var stripe: u8[64] = [0; 64];
-    while i + 48 <= b.len {
-        let data = b[i..i + 48];
-        for k in 16 {
-            let at = k * 3;
-            let x = data[at] as i64;
-            let y = data[at + 1] as i64;
-            let z = data[at + 2] as i64;
-            stripe[k * 4] = B64_TAB[x >> 2];
-            stripe[k * 4 + 1] = B64_TAB[((x & 3) << 4) | (y >> 4)];
-            stripe[k * 4 + 2] = B64_TAB[((y & 15) << 2) | (z >> 6)];
-            stripe[k * 4 + 3] = B64_TAB[z & 63];
+    while i + 12 <= n {
+        var o: i64 = 0;
+        let stop = min(n - 11, i + 3072);
+        while i < stop {
+            let s = b[i..i + 12];
+            let d = buf[o..o + 16];
+            const for <K> in [0, 1, 2, 3] {
+                let x = s[K * 3] as i64;
+                let y = s[K * 3 + 1] as i64;
+                let z = s[K * 3 + 2] as i64;
+                d[K * 4] = B64_TAB[x >> 2];
+                d[K * 4 + 1] = B64_TAB[((x & 3) << 4) | (y >> 4)];
+                d[K * 4 + 2] = B64_TAB[((y & 15) << 2) | (z >> 6)];
+                d[K * 4 + 3] = B64_TAB[z & 63];
+            }
+            i += 12;
+            o += 16;
         }
-        es.out.append(stripe[..]);
-        i += 48;
+        es.out.append(buf[0..o]);
     }
-    while i < b.len {
+    while i < n {
         let x = b[i] as i64;
-        let y = if i + 1 < b.len { b[i + 1] as i64 } else { 0 };
-        let z = if i + 2 < b.len { b[i + 2] as i64 } else { 0 };
+        let y = if i + 1 < n { b[i + 1] as i64 } else { 0 };
+        let z = if i + 2 < n { b[i + 2] as i64 } else { 0 };
         es.out.push(B64_TAB[x >> 2]);
         es.out.push(B64_TAB[((x & 3) << 4) | (y >> 4)]);
-        es.out.push(if i + 1 < b.len { B64_TAB[((y & 15) << 2) | (z >> 6)] } else { 61 });
-        es.out.push(if i + 2 < b.len { B64_TAB[z & 63] } else { 61 });
+        es.out.push(if i + 1 < n { B64_TAB[((y & 15) << 2) | (z >> 6)] } else { 61 });
+        es.out.push(if i + 2 < n { B64_TAB[z & 63] } else { 61 });
         i += 3;
     }
 }
@@ -3970,7 +5260,7 @@ fn out_png_base64(es: Es&, height: i64) {
     if es.fa.len > 0 { head[25] = 6; }
     let ihdr_crc = crc_of(head[12..29]);
     for i in 4 { head[29 + i] = ((ihdr_crc >> (24 - i * 8)) & 255) as! u8; }
-    let idat_crc = (crc_update(crc_update(0xFFFFFFFF, "IDAT"), es.zout[..]) ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    let idat_crc = if es.idat_crc >= 0 { es.idat_crc } else { (crc_update(crc_update(0xFFFFFFFF, "IDAT"), es.zout[..]) ^ 0xFFFFFFFF) & 0xFFFFFFFF };
     var tail: u8[18] = [0; 18];
     // 41 = 39 + 2. Encode the first 39 bytes cleanly, bridge 2 bytes into zout.
     out_base64(es, head[0..39]);
@@ -4050,7 +5340,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
-    es.frame_allow = overlay.k != VK_OBJ && !param_true(es, p, "skipPartial") && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
+    es.frame_direct = overlay.k != VK_OBJ && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
+    es.frame_allow = es.frame_direct && !param_true(es, p, "skipPartial");
     es.under = 255;
     if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
@@ -4137,5 +5428,6 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         let _trimmed = trim_memory();
         es.capture_peak = es.fb.len;
     }
+    es.frame_direct = false;
     if !es.frame_ready { es.fb.clear(); }
 }
