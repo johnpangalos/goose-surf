@@ -129,6 +129,7 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, text=True, env={}) as page:
     exchange(page, t='commit', url='https://fixture.invalid/',
              html='<!doctype html><body>', metrics={'width': 640, 'height': 480})
+    start = time.monotonic()
     result = exchange(page, t='cdp', id=1, method='Runtime.evaluate', params={'expression':"""
       (() => {
         let count = 0;
@@ -141,10 +142,16 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         return count;
       })()
     """, 'returnByValue':True})
-    assert result['value'] == 72, result
+    script_end = time.monotonic()
+    follow = exchange(page, t='cdp', id=2, method='Runtime.evaluate',
+                      params={'expression':'document.body.children.length','returnByValue':True})
+    read_end = time.monotonic()
+    assert result['value'] == 72 and follow['value'] == 0, (result, follow)
     status = Path(f'/proc/{page.pid}/status').read_text()
     peak = int(status.split('VmHWM:')[1].split()[0])
-    print('72 child documents in one script, peak RSS (KiB)', peak)
+    print('72 child documents in one script, peak RSS (KiB)', peak,
+          'final RSS (KiB)', rss_kib(page), 'script (ms)', round((script_end-start)*1000, 3),
+          'through next read (ms)', round((read_end-start)*1000, 3))
     if len(sys.argv) == 1:
         assert peak < 96 * 1024, 'synchronous frame creation used too much memory'
     page.stdin.close()

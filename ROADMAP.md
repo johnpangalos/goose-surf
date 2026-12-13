@@ -20,16 +20,18 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 181 have handlers, 10 are acknowledged without the requested behavior and 6 are missing. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 27 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,088 of 12,862 files passed, including 9,629 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,100 of 12,862 files passed, including 9,625 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
 With the Node adapter and compiled script support, the Playwright
 `elementhandle`, `queryselector` and `page-screenshot` selection at `60ba571`
-passed all 195 tests, including all 120 upstream passes. The Puppeteer
-selection with multi-touch and scoped bindings had 384 passes, 12 failures and 26 skips,
-including 346 of 348 upstream passes. The two misses involve a circular
-object and a shadow root attached after the wait starts. Two other suites
+passed all 195 tests, including all 120 upstream passes. With debugger startup pauses at
+`74405cd`, the Puppeteer selection had 383 passes, 13 failures and 26 skips,
+including 345 of 348 upstream passes. The three misses involve a circular
+object, a shadow root attached after the wait starts and a client redirect.
+Puppeteer returned the redirect destination on both Goose and Chromium
+159 in three local comparisons. The suite expects the first URL. Two other suites
 requested a separate Chrome executable that was missing. All 36 non-skipped
 query-handler tests passed, including ARIA selectors by role and name.
 These are client subsets.
@@ -77,11 +79,12 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `37da821`, Goose passed 86.2% of Kitesurf’s 12,862 selected files
+At `510b37a`, Goose passed 86.3% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.3% of the expected passes. The
-[run record](docs/wpt-frames.json) lists both checkouts
-and the 66 remaining misses on Kitesurf’s expected passes. Each file
-counts once regardless of how many assertions it contains.
+[run record](docs/wpt-script-loops.json) includes the revisions, the
+seven files rerun and 66 remaining misses among Kitesurf’s expected
+passes after that rerun. Each file counts once regardless of how many
+assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -89,12 +92,16 @@ counts once regardless of how many assertions it contains.
 | Earlier run with 115 reruns | 11,041 | 1,626 | 153 | 41 | 1 | 9,611 |
 | [First attempt](docs/wpt-vertical.json) at `4d25977` | 11,071 | 1,620 | 129 | 41 | 1 | 9,625 |
 | With two results replaced by their rerun | 11,073 | 1,620 | 127 | 41 | 1 | 9,627 |
-| First attempt at `37da821` | 11,088 | 1,609 | 125 | 39 | 1 | 9,629 |
+| [First attempt](docs/wpt-frames.json) at `37da821` | 11,088 | 1,609 | 125 | 39 | 1 | 9,629 |
+| First attempt at `510b37a` | 11,100 | 1,605 | 118 | 38 | 1 | 9,625 |
+| With seven results replaced by their rerun | 11,106 | 1,602 | 115 | 38 | 1 | 9,629 |
 
-The latest run needed no retries to match all previously observed passes.
-It includes 1,459 passes on files marked fail, timeout, error or skip in Kitesurf’s
-expectations. A link element error-handler test still reports a crash.
-All runs used the Node adapter and the native page engine.
+The first run included 1,475 passes on files marked fail, timeout, error
+or skip by Kitesurf. Six previously passing files recovered with two
+workers and a 45-second timeout. One cross-frame messaging test still
+received the replies out of order. The runner reports a crash for a
+link error handler that navigates to `about:blank` because its evaluation
+context disappears. All runs used the Node adapter and native page engine.
 
 In the earlier run, 106 of the 109 recovered failures followed an encoding test
 that submitted forms into iframes. A late frame request from the previous
@@ -110,9 +117,9 @@ passes are missing. Check the count in each output before comparing.
 ```sh
 export ONCE=1 WORKERS=6 TIMEOUT=25000
 RESULTS=out/first.json node test/wpt-suite.mjs --groups
-# Optional repeat of the two files retried at 4d25977
-node -p "JSON.stringify(require('./docs/wpt-vertical.json').rerunTests)" >out/retry-list.json
-WORKERS=2 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
+# Optional repeat of the seven files retried at 510b37a
+node -p "JSON.stringify(require('./docs/wpt-script-loops.json').rerunTests)" >out/retry-list.json
+WORKERS=2 TIMEOUT=45000 TESTS=out/retry-list.json RESULTS=out/retry.json node test/wpt-suite.mjs --groups
 ```
 
 ## Animation checks
@@ -937,6 +944,25 @@ The change to template strings mainly helped the native host. With normal
 collection, host PSS grew by 4,859 KiB between removals 2,400 and 38,400
 at `3319cbb` and by 70 KiB at `7ba7512`. Total browser PSS at the end
 was 60.19 MiB and 55.33 MiB respectively. These are single Linux runs.
+
+### Creating 72 frames in one script
+
+The engine can collect retired documents at a safe point in a running
+loop. In [11 paired runs](docs/frame-lifetime.json) the page process
+used **76% less peak memory**. The first command took 9.19 ms longer.
+The next DOM read finished 17.94 ms sooner measured from the beginning
+of the script, including the intervening cleanup.
+
+| Revision | Script | Script and next read | Peak RSS | Final RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `bce4091` | 63.47 ms | 94.30 ms | 237.67 MiB | 29.09 MiB |
+| `510b37a` | 72.66 ms | 76.36 ms | 56.87 MiB | 23.56 MiB |
+
+These medians cover a single engine process on Linux, excluding the host.
+The [collector check](test-engine-gc.py) verifies the document count,
+the emptied page and a 96 MiB peak limit. The current safe points apply
+to top-level script loops with many retired frames. Other allocations can
+still grow until the next collection.
 
 ### Partial frame capture
 
