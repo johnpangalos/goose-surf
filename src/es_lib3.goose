@@ -717,6 +717,7 @@ recursive fn native_reflect(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             return v_bool(kept), r;
         },
         1112 => {
+            proto_touch(es, a0.r);
             if a1.k == VK_OBJ { es.objs[a0.r].proto = a1.r; }
             else if a1.k == VK_NULL { es.objs[a0.r].proto = -1; }
             else { throw_type(es, "Object prototype may only be an Object or null"); return v_undef(), false; }

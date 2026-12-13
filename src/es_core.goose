@@ -87,6 +87,8 @@ struct Obj {
 // An offset is only a hint. The live property key and flags decide each hit.
 struct FieldCache { object: i64 = -1, prop: i64 = -1, offset: i64 = -1 }
 const FIELD_SITES: i64 = 1024;
+struct ProtoCache { ver: i64 = -1, proto: i32 = -1, holder: i32 = -1, key: i64 = -1, prop: i32 = -1 }
+const PROTO_SITES: i64 = 512;
 
 // Property flags.
 const PF_ENUM: i64 = 1;
@@ -134,10 +136,10 @@ struct Reduction {
     term_op: i64, acc_op: i64, warmup: i64 = 8,
 }
 
-struct Operand { arg: i64 = -1, constant: i64 = -1, key: i64 = -1, site: i64 = 0 }
+struct Operand { arg: i32 = -1, constant: i32 = -1, key: i32 = -1, site: i32 = 0 }
 struct Leaf {
     a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
-    first: i64 = 0, second: i64 = 0, combine: i64 = 0, store: bool = false, choose: bool = false,
+    first: i32 = 0, second: i32 = 0, combine: i32 = 0, store: bool = false, choose: bool = false,
 }
 const HOT_CALLS: i64 = 16;
 
@@ -571,6 +573,13 @@ root struct Es {
     props: Prop[>..] = [],
     accessors: Accessor[>..] = [],
     field_ic: FieldCache[>..] = [],
+    proto_ver: i64 = 1,
+    array_proto_ver: i64 = -1,
+    proto_ic: ProtoCache[>..] = [],
+    proto_bits: u64[>..] = [],
+    scan_proto: i32 = -1,
+    scan_proto_ver: i64 = -1,
+    scan_proto_tier: i32 = 0,
     pmap: dictionary<u64, i64> = dictionary<u64, i64> {},
     els: Val[>..] = [],
     envs: Env[>..] = [],
@@ -1866,6 +1875,30 @@ fn digit_val(c: i64) -> i64 {
 fn f64_bits(x: f64) -> u64 { return binary::bits_of_f64(x); }
 fn f64_from(b: u64) -> f64 { return binary::f64_of_bits(b); }
 
+// Fast exact IEEE-754 float-to-integer extraction without libm floor/trunc/fmod.
+// Accepts +0.0 and -0.0 as 0, and exact integers in [1, 2^32 - 2]; returns -1 otherwise.
+fn f64_to_index(n: f64) -> i64 {
+    let bits = binary::bits_of_f64(n);
+    if (bits << 1) == 0 { return 0; }
+    let exp = bits >> 52;
+    if exp < 1023 || exp > 1054 { return -1; }
+    let e = exp - 1023;
+    if (bits << (12 + e)) != 0 { return -1; }
+    let idx = (((bits & 0x000FFFFFFFFFFFFF) | 0x0010000000000000) >> (52 - e)) as! i64;
+    if idx == 4294967295 { return -1; }
+    return idx;
+}
+// Exact non-negative integer in [0, 2^52) with positive sign bit (rejects -0.0); -1 otherwise.
+fn f64_to_pos_uint52(n: f64) -> i64 {
+    let bits = binary::bits_of_f64(n);
+    if bits == 0 { return 0; }
+    let exp = bits >> 52;
+    if exp < 1023 || exp > 1074 { return -1; }
+    let e = exp - 1023;
+    if (bits << (12 + e)) != 0 { return -1; }
+    return (((bits & 0x000FFFFFFFFFFFFF) | 0x0010000000000000) >> (52 - e)) as! i64;
+}
+
 // ToInt32 / ToUint32
 fn to_int32(n: f64) -> i64 {
     if n != n || n - n != 0.0 { return 0; }
@@ -2008,7 +2041,55 @@ fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
     if p >= 0 { es.field_ic[at] = FieldCache { object: o, prop: p, offset: p - first }; }
     return p;
 }
+fn mark_proto(es: Es&, o: i64) {
+    let w = o >> 6;
+    if w >= es.proto_bits.len { es.proto_bits.resize(w + 1, 0); }
+    es.proto_bits[w] = es.proto_bits[w] | ((1 as u64) << ((o & 63) as u64));
+}
+fn proto_touch(es: Es&, o: i64) {
+    if o >= 0 {
+        let w = o >> 6;
+        if w < es.proto_bits.len && ((es.proto_bits[w] >> ((o & 63) as u64)) & 1) != 0 {
+            es.proto_ver += 1;
+        }
+    }
+}
+// Cache prototype-chain property lookups keyed by (site, start_proto, key, proto_ver).
+// Only caches chains of ordinary objects (OC_PLAIN, or OC_ARRAY for non-index non-length keys).
+recursive fn cached_proto_walk(es: Es&, at: i64, start_proto: i64, key: i64) -> i64 {
+    var o = start_proto;
+    var depth = 0;
+    let non_index = key_is_sym(key) || (key != A_LENGTH && str_index(es, key) < 0);
+    while o >= 0 {
+        let cls = es.objs[o].cls;
+        if cls != OC_PLAIN && !(cls == OC_ARRAY && non_index) { return -2; }
+        mark_proto(es, o);
+        let p = own_prop(es, o, key);
+        if p >= 0 {
+            es.proto_ic[at] = ProtoCache { ver: es.proto_ver, proto: start_proto as i32, holder: o as i32, key: key, prop: p as i32 };
+            return p;
+        }
+        o = es.objs[o].proto;
+        depth += 1;
+        if depth > 64 { return -2; }
+    }
+    return -2;
+}
+fn cached_proto_prop(es: Es&, site: i64, start_proto: i64, key: i64) -> i64 {
+    if start_proto < 0 || es.proto_ic.len == 0 { return -2; }
+    let at = site & (PROTO_SITES - 1);
+    let ic = es.proto_ic[at];
+    if ic.ver == es.proto_ver && ic.proto == start_proto && ic.key == key {
+        let h: i64 = ic.holder;
+        let p: i64 = ic.prop;
+        if h >= 0 && es.objs[h].count > 0 && p >= es.objs[h].first && p <= es.objs[h].last {
+            return p;
+        }
+    }
+    return cached_proto_walk(es, at, start_proto, key);
+}
 fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
+    proto_touch(es, obj);
     let id = es.props.len as i32;
     let last = es.objs[obj].last;
     es.props.push(Prop { key: key, v: v, flags: flags as i32, prev: last });
@@ -2029,6 +2110,7 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     return id;
 }
 fn remove_prop(es: Es&, obj: i64, p: i64) {
+    proto_touch(es, obj);
     es.objs[obj].shape = -1;
     let pr = es.props[p];
     if pr.prev >= 0 { es.props[pr.prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
@@ -2041,6 +2123,7 @@ fn remove_prop(es: Es&, obj: i64, p: i64) {
 fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
     let p = own_prop(es, obj, key);
     if p >= 0 {
+        proto_touch(es, obj);
         es.props[p].v = v;
         es.props[p].flags = flags as i32;
         clear_access(es, p);
@@ -2062,6 +2145,7 @@ fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
     }
 }
 fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i64) {
+    proto_touch(es, obj);
     var p = own_prop(es, obj, key);
     if p < 0 { p = add_prop(es, obj, key, v_undef(), flags | PF_ACCESSOR); }
     let old = es.props[p];
@@ -2080,13 +2164,19 @@ fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
 }
 
 // Large arrays of holes or one repeated value store a shared entry.
-// When length exceeds capacity the arena holds the default, optionally
-// followed by a used count, page directory and changed values. A negative
-// offset names a single override, with its index within the page in n.
-// A second distinct write to the same page replaces it with a full copy.
-// Offsets are relative to el_start so collection can move the whole span.
-const EL_PAGE: i64 = 256;
+// When length exceeds capacity the arena holds the default at slot 0,
+// optionally followed by an override count at slot 1 and an open-addressed
+// hash table of (key_tag, value) pairs in slots 2..el_cap.
+// Key slots keep k = VK_UNDEF (ignored by GC and spread) and store
+// r = (index + 1) as i32 (0 = empty). Load factor stays <= 50%.
+// Everything stays relative to el_start so GC compaction can move the span.
 const EL_REPEAT_MIN: i64 = 4096;
+const EL_HASH_INIT: i64 = 16;
+fn el_hash(i: i64, mask: i64) -> i64 {
+    let u = i as! u64;
+    let h = (u * 2654435761) >> 16;
+    return ((h ^ u) as! i64) & mask;
+}
 fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
     if es.objs[obj].el_cap == 0 {
         es.objs[obj].el_start = es.els.len as i32;
@@ -2108,58 +2198,87 @@ fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
     if i < 0 || i >= o.el_len { return v_hole(); }
     if o.el_len <= o.el_cap { return es.els[o.el_start + i]; }
     if o.el_cap > 1 {
-        let page = es.els[o.el_start + 2 + i / EL_PAGE];
-        if page.r > 0 { return es.els[o.el_start + page.r + i % EL_PAGE]; }
-        if page.r < 0 && page.n == (i % EL_PAGE) as f64 { return es.els[o.el_start - page.r]; }
+        let start: i64 = o.el_start;
+        let mask = ((o.el_cap - 2) >> 1) - 1;
+        let tag = (i + 1) as! i32;
+        var slot = el_hash(i, mask);
+        loop {
+            let at = start + 2 + (slot << 1);
+            let k = es.els[at].r;
+            if k == 0 { return es.els[start]; }
+            if k == tag { return es.els[at + 1]; }
+            slot = (slot + 1) & mask;
+        }
     }
     return es.els[o.el_start];
 }
 // A growing run of writes eventually becomes cheaper as a dense array.
-// Limit the directory and pages together to an eighth of dense storage.
+// Keep compact override tables to at most a quarter of dense storage.
 fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     let o = es.objs[obj];
-    var start: i64 = o.el_start;
-    let entry = 2 + i / EL_PAGE;
-    let page = if o.el_cap > 1 { es.els[start + entry] } else { v_hole() };
-    let within = i % EL_PAGE;
-    if page.r > 0 {
-        es.els[start + page.r + within] = v;
-        return true;
-    }
-    if page.r < 0 && page.n == within as f64 {
-        es.els[start - page.r] = v;
-        return true;
-    }
-    let used = if o.el_cap > 1 { es.els[start + 1].r } else { 2 + (o.el_len + EL_PAGE - 1) / EL_PAGE };
-    let end = used + (if page.r == 0 { 1 } else { EL_PAGE });
-    if end > o.el_len / 8 { return false; }
-    let fill = es.els[start];
-    if end > o.el_cap {
-        var cap = end;
-        if start + o.el_cap == es.els.len {
-            es.els.resize(start + cap, v_hole());
-        } else {
-            cap = min(o.el_len / 8, max(cap, o.el_cap * 2));
-            start = es.els.len;
-            es.els.resize(start + cap, v_hole());
-            let count = min(used, o.el_cap);
-            es.els[start..start + count].copy_from(es.els[o.el_start..o.el_start + count]);
-            es.objs[obj].el_start = start as i32;
+    let start: i64 = o.el_start;
+    let tag = (i + 1) as! i32;
+    var count: i64 = 0;
+    var new_buckets = EL_HASH_INIT;
+    if o.el_cap > 1 {
+        let buckets = (o.el_cap - 2) >> 1;
+        let mask = buckets - 1;
+        count = es.els[start + 1].r;
+        var slot = el_hash(i, mask);
+        loop {
+            let at = start + 2 + (slot << 1);
+            let k = es.els[at].r;
+            if k == tag {
+                es.els[at + 1] = v;
+                return true;
+            }
+            if k == 0 {
+                if (count + 1) * 2 <= buckets {
+                    es.els[at] = Val { r: tag };
+                    es.els[at + 1] = v;
+                    es.els[start + 1].r = (count + 1) as i32;
+                    return true;
+                }
+                break;
+            }
+            slot = (slot + 1) & mask;
         }
-        es.objs[obj].el_cap = cap;
+        new_buckets = buckets * 2;
     }
-    // Directory entries are never JS references. An absent page has r=0.
-    es.els[start + 1] = Val { r: end as i32 };
-    if page.r == 0 {
-        es.els[start + entry] = Val { r: (-used) as i32, n: within as f64 };
-        es.els[start + used] = v;
-        return true;
+    let new_cap = 2 + (new_buckets << 1);
+    if new_cap >= o.el_len || new_cap > o.el_len / 4 { return false; }
+    let fill = es.els[start];
+    let nmask = new_buckets - 1;
+    var nstart = es.els.len;
+    if o.el_cap == 1 && start + 1 == es.els.len {
+        nstart = start;
+        es.els.resize(nstart + new_cap, Val {});
+    } else {
+        es.els.resize(nstart + new_cap, Val {});
+        es.els[nstart] = fill;
+        if o.el_cap > 1 {
+            let old_buckets = (o.el_cap - 2) >> 1;
+            for b in old_buckets {
+                let oat = start + 2 + (b << 1);
+                let ok = es.els[oat].r;
+                if ok == 0 { continue; }
+                let oidx = ((ok as! u32) as i64) - 1;
+                var slot = el_hash(oidx, nmask);
+                while es.els[nstart + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & nmask; }
+                let nat = nstart + 2 + (slot << 1);
+                es.els[nat] = Val { r: ok };
+                es.els[nat + 1] = es.els[oat + 1];
+            }
+        }
+        es.objs[obj].el_start = nstart as i32;
     }
-    es.els[start + entry] = Val { r: used as i32 };
-    for j in used..end { es.els[start + j] = fill; }
-    es.els[start + used + (page.n as! i64)] = es.els[start - page.r];
-    es.els[start - page.r] = v_hole();
-    es.els[start + used + within] = v;
+    var slot = el_hash(i, nmask);
+    while es.els[nstart + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & nmask; }
+    let nat = nstart + 2 + (slot << 1);
+    es.els[nat] = Val { r: tag };
+    es.els[nat + 1] = v;
+    es.els[nstart + 1] = Val { r: (count + 1) as i32 };
+    es.objs[obj].el_cap = new_cap;
     return true;
 }
 fn el_expand(es: Es&, obj: i64, n: i64) {
@@ -2169,18 +2288,14 @@ fn el_expand(es: Es&, obj: i64, n: i64) {
     es.els.resize(at + n, fill);
     if o.el_cap > 1 {
         let keep = min(o.el_len, n);
-        for i in (keep + EL_PAGE - 1) / EL_PAGE {
-            let page = es.els[o.el_start + 2 + i];
-            if page.r == 0 { continue; }
-            let to = at + i * EL_PAGE;
-            let len = min(keep - i * EL_PAGE, EL_PAGE);
-            if page.r < 0 {
-                let index = page.n as! i64;
-                if index < len { es.els[to + index] = es.els[o.el_start - page.r]; }
-                continue;
-            }
-            let from = o.el_start + page.r;
-            es.els[to..to + len].copy_from(es.els[from..from + len]);
+        let buckets = (o.el_cap - 2) >> 1;
+        let start: i64 = o.el_start;
+        for b in buckets {
+            let oat = start + 2 + (b << 1);
+            let k = es.els[oat].r;
+            if k == 0 { continue; }
+            let idx = ((k as! u32) as i64) - 1;
+            if idx < keep { es.els[at + idx] = es.els[oat + 1]; }
         }
     }
     es.objs[obj].el_start = at as i32;
@@ -2197,15 +2312,35 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
     while cap < n { cap *= 2; }
     // Extend in place if at the end of the arena.
     if o.el_start + o.el_cap == es.els.len && o.el_cap > 0 {
-        for i in cap - o.el_cap { es.els.push(v_hole()); }
+        es.els.resize(o.el_start + cap, v_hole());
         es.objs[obj].el_cap = cap;
         return;
     }
     let start = es.els.len;
-    for i in o.el_len { es.els.push(es.els[o.el_start + i]); }
-    for i in cap - o.el_len { es.els.push(v_hole()); }
+    es.els.resize(start + cap, v_hole());
+    if o.el_len > 0 { es.els[start..start + o.el_len].copy_from(es.els[o.el_start..o.el_start + o.el_len]); }
     es.objs[obj].el_start = start as i32;
     es.objs[obj].el_cap = cap;
+}
+// A gap in a sparse array needs no storage. A repeated non-hole value
+// can also grow by one when the caller supplies the new element.
+fn el_grow_sparse(es: Es&, obj: i64, n: i64) -> bool {
+    let o = es.objs[obj];
+    if o.el_len > o.el_cap {
+        if es.els[o.el_start].k != VK_HOLE { return false; }
+        es.objs[obj].el_len = n;
+        return true;
+    }
+    // Leave room for every old element and a new one, even after rounding
+    // the table up to a power of two and enforcing the dense cutoff.
+    if n < EL_REPEAT_MIN || n < (o.el_len + 1) * 32 + 8 { return false; }
+    es.objs[obj].el_cap = 0;
+    el_repeat(es, obj, n, v_hole());
+    for i in o.el_len {
+        let v = es.els[o.el_start + i];
+        if v.k != VK_HOLE { el_patch(es, obj, i, v); }
+    }
+    return true;
 }
 fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
     let o = es.objs[obj];
@@ -2214,6 +2349,10 @@ fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
         el_expand(es, obj, o.el_len);
     }
     if i >= o.el_len {
+        if (i == o.el_len && o.el_len > o.el_cap) || (i > o.el_len && el_grow_sparse(es, obj, i + 1)) {
+            es.objs[obj].el_len = i + 1;
+            if el_patch(es, obj, i, v) { return; }
+        }
         el_reserve(es, obj, i + 1);
         let s = es.objs[obj].el_start;
         for j in o.el_len..i { es.els[s + j] = v_hole(); }
@@ -2231,19 +2370,34 @@ fn el_truncate(es: Es&, obj: i64, n: i64) {
         if n == 0 { es.objs[obj].el_cap = 1; }
         else if n <= o.el_cap { el_expand(es, obj, n); }
         else {
-            // Release truncated references even if the remaining array
-            // stays compact. Later growth always creates new holes.
-            for i in n / EL_PAGE..(o.el_len + EL_PAGE - 1) / EL_PAGE {
-                let page = es.els[o.el_start + 2 + i];
-                if page.r == 0 { continue; }
-                let from = max(0, n - i * EL_PAGE);
-                if page.r < 0 {
-                    if page.n >= from as f64 { es.els[o.el_start - page.r] = v_hole(); }
-                    continue;
+            // Release truncated references and keep probe chains unbroken.
+            let start: i64 = o.el_start;
+            let buckets = (o.el_cap - 2) >> 1;
+            let mask = buckets - 1;
+            var kept_k: i32[>..] = [];
+            var kept_v: Val[>..] = [];
+            for b in buckets {
+                let at = start + 2 + (b << 1);
+                let k = es.els[at].r;
+                if k == 0 { continue; }
+                let idx = ((k as! u32) as i64) - 1;
+                if idx < n {
+                    kept_k.push(k);
+                    kept_v.push(es.els[at + 1]);
                 }
-                let to = min(EL_PAGE, o.el_len - i * EL_PAGE);
-                for j in from..to { es.els[o.el_start + page.r + j] = v_hole(); }
+                es.els[at] = Val {};
+                es.els[at + 1] = Val {};
             }
+            for j in kept_k.len {
+                let k = kept_k[j];
+                let idx = ((k as! u32) as i64) - 1;
+                var slot = el_hash(idx, mask);
+                while es.els[start + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & mask; }
+                let at = start + 2 + (slot << 1);
+                es.els[at] = Val { r: k };
+                es.els[at + 1] = kept_v[j];
+            }
+            es.els[start + 1] = Val { r: kept_k.len as i32 };
         }
     }
     es.objs[obj].el_len = n;
@@ -2262,7 +2416,7 @@ fn array_from_vals(es: Es&, vals: const Val[:]) -> i64 {
 fn env_new(es: Es&, parent: i64, n: i64) -> i64 {
     let id = es.envs.len;
     let start = es.env_vals.len;
-    for i in n { es.env_vals.push(v_undef()); }
+    es.env_vals.resize(start + n, v_undef());
     es.envs.push(Env { parent: parent, start: start, len: n });
     return id;
 }
@@ -2270,7 +2424,8 @@ fn env_copy(es: Es&, e: i64) -> i64 {
     let src = es.envs[e];
     let id = es.envs.len;
     let start = es.env_vals.len;
-    for i in src.len { es.env_vals.push(es.env_vals[src.start + i]); }
+    es.env_vals.resize(start + src.len, v_undef());
+    if src.len > 0 { es.env_vals[start..start + src.len].copy_from(es.env_vals[src.start..src.start + src.len]); }
     es.envs.push(Env { parent: src.parent, start: start, len: src.len });
     return id;
 }

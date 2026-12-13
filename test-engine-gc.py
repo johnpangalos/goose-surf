@@ -855,5 +855,22 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
       [patches[255].n, 256 in patches, patches[257] === patches[44011],
        patches[10003].n, 44012 in patches, 44015 in patches]
     """) == [2, False, True, 5, False, False]
+    # Extend a sparse array across multiple collections, then discard
+    # almost all of the overrides. Growing again must leave holes.
+    assert evaluate("""
+      window.sparse = new Array(1000000);
+      sparse[13] = {n:18};
+      for (let i=1; i<=200; ++i) sparse[4900*i] = {n:i};
+      sparse.push({n:3});
+      [sparse.length, sparse[980000].n, sparse[1000000].n]
+    """) == [1000001, 200, 3]
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate("""
+      sparse.length = 7200;
+      sparse.length = 1000000;
+      [Object.keys(sparse), sparse[13].n, sparse[4900].n, 980000 in sparse]
+    """) == [['13','4900'], 18, 1, False]
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate("sparse.push(8); [sparse[4900].n, sparse[1000000]]") == [1, 8]
     page.stdin.close()
     assert page.wait(timeout=10) == 0

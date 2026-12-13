@@ -7,6 +7,13 @@ fn local_slot(es: const Es&, env: i64, at: i64) -> i64 {
     for _ in code_operand(es, at) { e = es.envs[e].parent; }
     return es.envs[e].start + code_operand(es, at + 1);
 }
+fn var_slot(es: const Es&, env: i64, pc: i64) -> i64, i64 {
+    let op = es.code[pc];
+    if op == OP_GET_LOCAL || op == OP_SET_LOCAL {
+        return es.envs[env].start + code_operand(es, pc + 1), pc + 2;
+    }
+    return local_slot(es, env, pc + 1), pc + 3;
+}
 
 // An index term has no array. A bad array guard stops before the next
 // observable operation. The ordinary VM handles holes, proxies and coercion.
@@ -17,15 +24,18 @@ fn invariant_term(v: Val) -> Series {
 }
 fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
     if es.code[pc] == OP_CONST { return invariant_term(es.consts[code_operand(es, pc + 1)]); }
-    let slot = local_slot(es, env, pc + 1);
+    let slot, next = var_slot(es, env, pc);
     if slot == index { return Series {}; }
     let a = es.env_vals[slot];
-    if !(es.code[pc + 3] == OP_GET_VAR && es.code[pc + 6] == OP_GET_ELEM) {
+    let nop = es.code[next];
+    let nlen = if nop == OP_GET_LOCAL { 2 } else if nop == OP_GET_VAR { 3 } else { 0 };
+    if nlen == 0 || es.code[next + nlen] != OP_GET_ELEM {
         return invariant_term(a);
     }
     if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
     var key: i64 = -1;
-    if es.code[pc + 7] == OP_GET_PROP { key = code_operand(es, pc + 8); }
+    let after = next + nlen + 1;
+    if es.code[after] == OP_GET_PROP { key = code_operand(es, after + 1); }
     return Series { start: es.objs[a.r].el_start, len: es.objs[a.r].el_len, field: key, site: pc };
 }
 fn series_value(es: Es&, s: Series, i: i64) -> Val {
@@ -47,11 +57,13 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     let plan = es.reductions[id];
     let top = base + plan.top;
     if plan.warmup > 0 { es.reductions[id].warmup -= 1; return top; }
-    let index = local_slot(es, env, top + 1);
-    let acc = local_slot(es, env, base + plan.acc + 1);
+    let index, _ = var_slot(es, env, top);
+    let acc, _ = var_slot(es, env, base + plan.acc);
     let start = es.env_vals[index];
     let old = es.env_vals[acc];
-    if start.k != VK_NUM || old.k != VK_NUM || !(start.n >= 0.0 && start.n < 4294967295.0) || floor(start.n) != start.n { return top; }
+    if start.k != VK_NUM || old.k != VK_NUM { return top; }
+    let start_i = f64_to_index(start.n);
+    if start_i < 0 { return top; }
     let limit = base + plan.limit;
     var n: f64 = 0.0;
     if es.code[limit] == OP_CONST {
@@ -59,8 +71,9 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
         if v.k != VK_NUM { return top; }
         n = v.n;
     } else {
-        let v = es.env_vals[local_slot(es, env, limit + 1)];
-        if es.code[limit + 3] == OP_GET_PROP {
+        let lslot, lafter = var_slot(es, env, limit);
+        let v = es.env_vals[lslot];
+        if es.code[lafter] == OP_GET_PROP {
             if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARRAY { return top; }
             n = es.objs[v.r].el_len as f64;
         } else {
@@ -73,17 +86,21 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     var right = Series {};
     if plan.right >= 0 { right = series(es, env, base + plan.right, index); }
     var sum = old.n;
-    var i = start.n as! i64;
+    var i = start_i;
     if left.start == -1 && right.start == -1 && plan.acc_op == OP_ADD && plan.term_op == OP_MUL {
         while (i as f64) < n { sum += (i as f64) * (i as f64); i += 1; }
     } else if plan.right < 0 && plan.acc_op == OP_ADD && left.start >= 0 && left.field < 0 {
         // A dense sum has no per-element operator or field dispatch. A
         // hole or non-number returns to the VM at exactly that index.
-        while i < left.len && (i as f64) < n {
-            let item = es.els[left.start + i];
-            if item.k != VK_NUM { break; }
-            sum += item.n;
-            i += 1;
+        let lim_n = f64_to_pos_uint52(n);
+        let lim = min(left.len, if lim_n >= 0 { lim_n } else { ceil(n) as! i64 });
+        if lim > i {
+            let els = es.els[left.start + i..left.start + lim];
+            for item in els {
+                if item.k != VK_NUM { break; }
+                sum += item.n;
+                i += 1;
+            }
         }
     } else {
         while (i as f64) < n {
@@ -99,7 +116,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
             i += 1;
         }
     }
-    if i == (start.n as! i64) { es.reductions[id].warmup = 8; return top; }
+    if i == start_i { es.reductions[id].warmup = 8; return top; }
     es.env_vals[acc] = v_num(sum);
     es.env_vals[index] = v_int(i);
     if (i as f64) < n { return top; }
@@ -111,21 +128,25 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
 // An operand is a parameter, numeric literal or own field of a parameter
 // or receiver. Reject captured slots (including lexical 'this' in arrows).
 fn leaf_operand(es: const Es&, t: i64, start: i64, end: i64) -> Operand, i64 {
-    var x = Operand { site: start };
+    var x = Operand { site: start as i32 };
     var p = start;
     if p + 2 <= end && es.code[p] == OP_CONST {
-        x.constant = code_operand(es, p + 1);
+        x.constant = code_operand(es, p + 1) as i32;
         return x, p + 2;
     }
-    if p + 3 <= end && es.code[p] == OP_GET_VAR && code_operand(es, p + 1) == 0 {
-        x.arg = code_operand(es, p + 2) - es.tmpls[t].param_start;
+    if p + 2 <= end && es.code[p] == OP_GET_LOCAL {
+        x.arg = (code_operand(es, p + 1) - es.tmpls[t].param_start) as i32;
+        if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
+        p += 2;
+    } else if p + 3 <= end && es.code[p] == OP_GET_VAR && code_operand(es, p + 1) == 0 {
+        x.arg = (code_operand(es, p + 2) - es.tmpls[t].param_start) as i32;
         if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
         p += 3;
     } else if p + 4 <= end && es.code[p] == OP_GET_VAR_CHK && code_operand(es, p + 1) == 0 &&
         code_operand(es, p + 2) == es.tmpls[t].this_slot && code_operand(es, p + 3) == A_THIS_PSEUDO {
         p += 4;
     } else { return x, -1; }
-    if p + 2 <= end && es.code[p] == OP_GET_PROP { x.key = code_operand(es, p + 1); p += 2; }
+    if p + 2 <= end && es.code[p] == OP_GET_PROP { x.key = code_operand(es, p + 1) as i32; p += 2; }
     return x, p;
 }
 fn leaf_op(op: i64) -> bool { return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV; }
@@ -142,7 +163,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
     if p + 3 <= end && es.code[p] == OP_DUP && es.code[p + 1] == OP_GET_PROP &&
         a.key < 0 && a.constant < 0 {
         leaf.store = true;
-        leaf.a.key = code_operand(es, p + 2);
+        leaf.a.key = code_operand(es, p + 2) as i32;
         p += 3;
     }
     if p < end && es.code[p] != OP_RETURN {
@@ -150,7 +171,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
         if bp < 0 || bp >= end { return -1; }
         if !leaf_op(es.code[bp]) && (leaf.store || es.code[bp] < OP_LT || es.code[bp] > OP_GE) { return -1; }
         leaf.b = b;
-        leaf.first = es.code[bp];
+        leaf.first = es.code[bp] as i32;
         p = bp + 1;
     }
     if leaf.store {
@@ -186,11 +207,11 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
             let d, dp = leaf_operand(es, t, p, end);
             if dp < 0 || dp >= end || !leaf_op(es.code[dp]) { return -1; }
             leaf.d = d;
-            leaf.second = es.code[dp];
+            leaf.second = es.code[dp] as i32;
             p = dp + 1;
         }
         if p >= end || !leaf_op(es.code[p]) { return -1; }
-        leaf.combine = es.code[p];
+        leaf.combine = es.code[p] as i32;
         p += 1;
     }
     if p >= end || es.code[p] != OP_RETURN { return -1; }
@@ -235,21 +256,21 @@ fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
         es.tmpls[t].tier = tier;
         if tier < HOT_CALLS { return false; }
     }
-    let leaf = es.leaves[tier - HOT_CALLS];
-    let a, prop = leaf_value(es, leaf.a, base, argc);
+    let idx = tier - HOT_CALLS;
+    let first: i64 = es.leaves[idx].first;
+    let a, prop = leaf_value(es, es.leaves[idx].a, base, argc);
     if prop == -2 { return false; }
     var result = a;
-    if leaf.first != 0 {
-        let b, _bp = leaf_value(es, leaf.b, base, argc);
+    if first != 0 {
+        let b, _bp = leaf_value(es, es.leaves[idx].b, base, argc);
         if a.k != VK_NUM || b.k != VK_NUM { return false; }
-        if leaf.first >= OP_LT {
-            let yes = number_compare(leaf.first, a.n, b.n);
+        if first >= OP_LT {
+            let yes = number_compare(first, a.n, b.n);
             result = v_bool(yes);
-            if leaf.choose {
+            if es.leaves[idx].choose {
                 // A failed guard restarts in the VM. No getter, proxy or
                 // coercion has been invoked on either path yet.
-                var arm = leaf.d;
-                if yes { arm = leaf.c; }
+                let arm = if yes { es.leaves[idx].c } else { es.leaves[idx].d };
                 let v, slot = leaf_value(es, arm, base, argc);
                 if slot == -2 { return false; }
                 result = v;
@@ -258,20 +279,22 @@ fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
             es.sp = base - 1;
             return true;
         }
-        var n = leaf_math(leaf.first, a.n, b.n);
-        if leaf.combine != 0 {
-            let c, _cp = leaf_value(es, leaf.c, base, argc);
+        var n = leaf_math(first, a.n, b.n);
+        let combine: i64 = es.leaves[idx].combine;
+        if combine != 0 {
+            let c, _cp = leaf_value(es, es.leaves[idx].c, base, argc);
             if c.k != VK_NUM { return false; }
             var m = c.n;
-            if leaf.second != 0 {
-                let d, _dp = leaf_value(es, leaf.d, base, argc);
+            let second: i64 = es.leaves[idx].second;
+            if second != 0 {
+                let d, _dp = leaf_value(es, es.leaves[idx].d, base, argc);
                 if d.k != VK_NUM { return false; }
-                m = leaf_math(leaf.second, c.n, d.n);
+                m = leaf_math(second, c.n, d.n);
             }
-            n = leaf_math(leaf.combine, n, m);
+            n = leaf_math(combine, n, m);
         }
         result = v_num(n);
-        if leaf.store {
+        if es.leaves[idx].store {
             if prop < 0 || (es.props[prop].flags & PF_WRITE) == 0 { return false; }
             es.props[prop].v = result;
         }

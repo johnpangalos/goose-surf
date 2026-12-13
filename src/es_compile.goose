@@ -143,6 +143,8 @@ const OP_PROLOGUE_DONE: i64 = 128;
 const OP_SET_HOME: i64 = 129;     // obj fn -> obj fn (sets fn home object)
 const OP_DEL_VAR: i64 = 130;
 const OP_NEW_TARGET_CHECK: i64 = 131;
+const OP_GET_LOCAL: i64 = 132;    // slot (hops == 0)
+const OP_SET_LOCAL: i64 = 133;    // slot (hops == 0, keeps value)
 const OP_STEP: i64 = 157; // hops, slot, signed skip over generic update
 const OP_SCAN: i64 = 159; // loop test, comparison operand
 const OP_REDUCE: i64 = 158; // plan index, replaces the back edge
@@ -171,6 +173,8 @@ struct Scope {
     arrow: bool = false,
     script: bool = false,
     over: bool = false, // the object of a with statement, in slot 0
+    slot_host: i64 = -1, // materialized ancestor hosting flattened slots
+    flat_ok: bool = false, // subtree has no closures, classes, or with
 }
 struct Target {
     label: i64,       // atom or -1
@@ -243,10 +247,13 @@ fn code_push(es: Es&, v: i64) {
     es.code.push((CODE_WIDE + off) as! u16);
     es.wide_code.push(v as i32);
 }
+recursive fn code_wide(es: const Es&, pc: i64, v: i64) -> i64 {
+    return es.wide_code[es.wide_base[pc >> 8] + (v & 255)];
+}
 fn code_operand(es: const Es&, pc: i64) -> i64 {
     let v = es.code[pc] as i64;
     if v < CODE_WIDE { return v; }
-    return es.wide_code[es.wide_base[pc >> 8] + (v & 255)];
+    return code_wide(es, pc, v);
 }
 // A function's code, from mark on, is done: move it and its places to es.
 fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
@@ -322,13 +329,92 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
         if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO { c.binds[ex].kind = BK_FUNC; }
         return ex;
     }
-    let slot = c.scopes[s].nslots;
-    c.scopes[s].nslots += 1;
+    let host = if c.scopes[s].slot_host >= 0 { c.scopes[s].slot_host } else { s };
+    let slot = c.scopes[host].nslots;
+    c.scopes[host].nslots += 1;
     let id = c.binds.len;
     c.binds.push(Binding { name: name, slot: slot, kind: kind, scope: s });
     c.bind_map.insert(pkey(s, name), id);
     c.scopes[s].nbind += 1;
     return id;
+}
+// Nearest materialized enclosing scope that owns no closures and can host
+// flattened lexical bindings without extending their lifetime.
+fn flat_host(c: const Cs&) -> i64 {
+    var s = c.cur_scope;
+    while s >= 0 {
+        if c.scopes[s].materialized {
+            if c.scopes[s].flat_ok { return s; }
+            return -1;
+        }
+        s = c.scopes[s].parent;
+    }
+    return -1;
+}
+fn emit_get_var(c: Cs&, hops: i64, slot: i64) {
+    if hops == 0 { emit1(c, OP_GET_LOCAL, slot); }
+    else { emit2(c, OP_GET_VAR, hops, slot); }
+}
+fn emit_set_var(c: Cs&, hops: i64, slot: i64) {
+    if hops == 0 { emit1(c, OP_SET_LOCAL, slot); }
+    else { emit2(c, OP_SET_VAR, hops, slot); }
+}
+recursive fn node_captures(p: const Ps&, id: i64) -> bool {
+    if id < 0 { return false; }
+    let n = p.nodes[id];
+    match n.k {
+        N_NUM, N_STR, N_REGEX, N_IDENT, N_THIS, N_SUPER, N_NEW_TARGET, N_NULL, N_TRUE, N_FALSE,
+        N_UNDEF_LIT, N_IMPORT_META, N_EMPTY, N_DEBUGGER, N_BREAK, N_CONTINUE => { return false; },
+        N_FUNC, N_FUNC_DECL, N_CLASS, N_CLASS_DECL, N_WITH, N_AWAIT, N_YIELD => { return true; },
+        N_TEMPLATE => {
+            for i in n.d { if node_captures(p, p.lists[n.c + i]) { return true; } }
+            return false;
+        },
+        N_TAGGED, N_WHILE, N_DO, N_INDEX, N_ASSIGN_PAT, N_DECL => {
+            return node_captures(p, n.a) || node_captures(p, n.b);
+        },
+        N_ARRAY, N_ARRAY_PAT, N_SEQ, N_OBJECT, N_OBJ_PAT, N_BLOCK => {
+            for i in n.b { if node_captures(p, p.lists[n.a + i]) { return true; } }
+            return false;
+        },
+        N_PROP => {
+            return node_captures(p, n.a) || node_captures(p, n.b) ||
+                (n.c == PK_SHORTHAND_INIT && node_captures(p, n.d));
+        },
+        N_CALL, N_NEW => {
+            if node_captures(p, n.a) { return true; }
+            for i in n.c { if node_captures(p, p.lists[n.b + i]) { return true; } }
+            return false;
+        },
+        N_VAR => {
+            for i in n.c { if node_captures(p, p.lists[n.b + i]) { return true; } }
+            return false;
+        },
+        N_SWITCH, N_CASE => {
+            if node_captures(p, n.a) { return true; }
+            for i in n.c { if node_captures(p, p.lists[n.b + i]) { return true; } }
+            return false;
+        },
+        N_UNARY, N_UPDATE, N_LABELED => { return node_captures(p, n.b); },
+        N_BINARY, N_LOGICAL, N_ASSIGN => { return node_captures(p, n.b) || node_captures(p, n.c); },
+        N_DOT, N_CHAIN, N_PAREN, N_SPREAD, N_REST, N_RETURN, N_THROW, N_EXPR => {
+            return node_captures(p, n.a);
+        },
+        N_IF, N_COND, N_FOR_IN, N_FOR_OF => {
+            return node_captures(p, n.a) || node_captures(p, n.b) || node_captures(p, n.c);
+        },
+        N_FOR, N_TRY => {
+            return node_captures(p, n.a) || node_captures(p, n.b) || node_captures(p, n.c) || node_captures(p, n.d);
+        },
+        _ => { return true; },
+    }
+}
+fn fn_captures(p: const Ps&, fi: i64) -> bool {
+    let fr = p.funcs[fi];
+    for i in fr.nparams { if node_captures(p, p.lists[fr.params + i]) { return true; } }
+    if fr.expr >= 0 { return node_captures(p, fr.expr); }
+    for i in fr.nbody { if node_captures(p, p.lists[fr.body + i]) { return true; } }
+    return false;
 }
 // Nearest function scope (including arrows) from s.
 fn fn_scope(c: const Cs&, s: i64) -> i64 {
@@ -468,7 +554,7 @@ recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i
                     var hops = 0;
                     var x = s;
                     while x != fs { if c.scopes[x].materialized { hops += 1; } x = c.scopes[x].parent; }
-                    emit2(c, OP_SET_VAR, hops, c.binds[b].slot);
+                    emit_set_var(c, hops, c.binds[b].slot);
                 } else if c.scopes[fs].script {
                     emit2(c, OP_SET_GLOBAL, name, 0);
                 }
@@ -533,7 +619,7 @@ fn store_plain(c: Cs&, name: i64, init: bool) {
         emit1(c, OP_THROW_CONST, name);
         return;
     }
-    emit2(c, OP_SET_VAR, hops, slot);
+    emit_set_var(c, hops, slot);
 }
 fn emit_load_name(c: Cs&, es: Es&, name: i64) {
     if c.withs > 0 {
@@ -555,7 +641,7 @@ fn load_plain(c: Cs&, name: i64) {
         emit3(c, OP_GET_VAR_CHK, hops, slot, name);
         return;
     }
-    emit2(c, OP_GET_VAR, hops, slot);
+    emit_get_var(c, hops, slot);
     if k == BK_IMPORT && c.binds[b].imported >= 0 { emit1(c, OP_GET_PROP, c.binds[b].imported); }
 }
 
@@ -1413,6 +1499,13 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
         push_scope(c, false, false);
         return false;
     }
+    let host = flat_host(c);
+    if host >= 0 {
+        let s = push_scope(c, false, false);
+        c.scopes[s].slot_host = host;
+        collect_lexical(c, p, start, count, s, true);
+        return false;
+    }
     let s = push_scope(c, false, true);
     collect_lexical(c, p, start, count, s, true);
     emit1(c, OP_PUSH_ENV, 0);
@@ -1603,72 +1696,142 @@ recursive fn compile_do(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
 
 // Recognize a reduction only when the entire emitted test and body are
 // accounted for. The original code stays available for every side exit.
+fn is_get_var_op(op: i64) -> bool { return op == OP_GET_LOCAL || op == OP_GET_VAR; }
+fn is_set_var_op(op: i64) -> bool { return op == OP_SET_LOCAL || op == OP_SET_VAR; }
+fn var_op_len(op: i64) -> i64 {
+    if op == OP_GET_LOCAL || op == OP_SET_LOCAL { return 2; }
+    if op == OP_GET_VAR || op == OP_SET_VAR { return 3; }
+    return 0;
+}
+fn var_op_info(code: const i64[:], i: i64) -> i64, i64 {
+    if code[i] == OP_GET_LOCAL || code[i] == OP_SET_LOCAL { return 0, code[i + 1]; }
+    return code[i + 1], code[i + 2];
+}
 fn same_var(code: const i64[:], a: i64, b: i64) -> bool {
-    return code[a + 1] == code[b + 1] && code[a + 2] == code[b + 2];
+    let ha, sa = var_op_info(code, a);
+    let hb, sb = var_op_info(code, b);
+    return ha == hb && sa == sb;
 }
 // A term is a literal, a local or an array indexed by the loop variable, optionally
 // followed by an own-field read. Return the next opcode, or -1 on mismatch.
 fn reduction_term(code: const i64[:], i: i64, acc: i64) -> i64 {
     if i + 2 <= code.len && code[i] == OP_CONST { return i + 2; }
-    if i + 3 > code.len || code[i] != OP_GET_VAR { return -1; }
+    if i >= code.len || !is_get_var_op(code[i]) { return -1; }
+    let l1 = var_op_len(code[i]);
+    if i + l1 > code.len { return -1; }
     if same_var(code, i, acc) { return -1; }
-    if i + 7 > code.len || code[i + 3] != OP_GET_VAR || code[i + 6] != OP_GET_ELEM { return i + 3; }
-    if same_var(code, i, 0) || !same_var(code, i + 3, 0) { return -1; }
-    if i + 9 <= code.len && code[i + 7] == OP_GET_PROP { return i + 9; }
-    return i + 7;
+    let next = i + l1;
+    if next < code.len && is_get_var_op(code[next]) {
+        let l2 = var_op_len(code[next]);
+        if next + l2 < code.len && code[next + l2] == OP_GET_ELEM {
+            if same_var(code, i, 0) || !same_var(code, next, 0) { return -1; }
+            let after = next + l2 + 1;
+            if after + 2 <= code.len && code[after] == OP_GET_PROP { return after + 2; }
+            return after;
+        }
+    }
+    return next;
+}
+// Quick AST pre-check to avoid reserving an entry jump on ordinary loops.
+fn could_be_scan(p: const Ps&, n: Node) -> bool {
+    if n.b < 0 || n.c < 0 || n.d < 0 { return false; }
+    let cond = p.nodes[n.b];
+    if cond.k != N_BINARY || cond.a != P_LT || p.nodes[cond.c].k != N_DOT { return false; }
+    let upd = p.nodes[n.c];
+    if upd.k != N_UPDATE || upd.a != P_INC { return false; }
+    var st = n.d;
+    if p.nodes[st].k == N_BLOCK && p.nodes[st].b == 1 { st = p.lists[p.nodes[st].a]; }
+    let sn = p.nodes[st];
+    if sn.k != N_IF || sn.c >= 0 { return false; }
+    let test = p.nodes[sn.a];
+    return test.k == N_BINARY && test.a == P_SEQ;
 }
 // A failed strict comparison must go directly to the single increment.
 // The matching branch stays ordinary bytecode: it can run arbitrary JS,
 // including changing the list or index before the next iteration.
-fn scan_operand(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
+// Returns (needle_offset, body_offset), or (-1, -1) on mismatch.
+fn scan_operand(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i64, i64 {
     let code = c.code[fn_start(c) + top..];
-    if code.len < 23 || jf != fn_start(c) + top + 10 ||
-       code[0] != OP_GET_VAR || code[1] != hops || code[2] != slot ||
-       code[3] != OP_GET_VAR || same_var(code, 0, 3) ||
-       code[6] != OP_GET_PROP || code[7] != A_LENGTH || code[8] != OP_LT || code[9] != OP_JF { return -1; }
-    var a: i64 = 11;
-    var needle: i64 = 18;
-    if code[a] != OP_GET_VAR || !same_var(code, a, 3) || code[a + 3] != OP_GET_VAR || !same_var(code, a + 3, 0) {
-        needle = 11;
-        a = if code[needle] == OP_CONST { 13 } else { 14 };
+    if code.len < 16 || !is_get_var_op(code[0]) { return -1, -1; }
+    let h0, s0 = var_op_info(code, 0);
+    if h0 != hops || s0 != slot { return -1, -1; }
+    let arr = var_op_len(code[0]);
+    if arr >= code.len || !is_get_var_op(code[arr]) || same_var(code, 0, arr) { return -1, -1; }
+    let p = arr + var_op_len(code[arr]);
+    if p + 4 >= code.len || jf != fn_start(c) + top + p + 4 ||
+       code[p] != OP_GET_PROP || code[p + 1] != A_LENGTH || code[p + 2] != OP_LT || code[p + 3] != OP_JF { return -1, -1; }
+    let body_test = p + 5;
+    var a = body_test;
+    var needle: i64 = -1;
+    var matched_first = false;
+    if a < code.len && is_get_var_op(code[a]) && same_var(code, a, arr) {
+        let a2 = a + var_op_len(code[a]);
+        if a2 < code.len && is_get_var_op(code[a2]) && same_var(code, a2, 0) {
+            let elem = a2 + var_op_len(code[a2]);
+            if elem < code.len && code[elem] == OP_GET_ELEM {
+                matched_first = true;
+                needle = elem + 1;
+            }
+        }
     }
-    if code[a] != OP_GET_VAR || !same_var(code, a, 3) || code[a + 3] != OP_GET_VAR ||
-       !same_var(code, a + 3, 0) || code[a + 6] != OP_GET_ELEM { return -1; }
-    if code[needle] != OP_CONST && (code[needle] != OP_GET_VAR || same_var(code, needle, 0)) { return -1; }
-    let test: i64 = if code[needle] == OP_CONST { 20 } else { 21 };
-    if code.len < test + 3 || code[test] != OP_SEQ || code[test + 1] != OP_JF || code[test + 2] != here(c) { return -1; }
-    return top + needle;
+    var test: i64 = -1;
+    if matched_first {
+        if needle >= code.len { return -1, -1; }
+        if code[needle] == OP_CONST { test = needle + 2; }
+        else if is_get_var_op(code[needle]) && !same_var(code, needle, 0) { test = needle + var_op_len(code[needle]); }
+        else { return -1, -1; }
+    } else {
+        needle = body_test;
+        if needle >= code.len { return -1, -1; }
+        if code[needle] == OP_CONST { a = needle + 2; }
+        else if is_get_var_op(code[needle]) && !same_var(code, needle, 0) { a = needle + var_op_len(code[needle]); }
+        else { return -1, -1; }
+        if a >= code.len || !is_get_var_op(code[a]) || !same_var(code, a, arr) { return -1, -1; }
+        let a2 = a + var_op_len(code[a]);
+        if a2 >= code.len || !is_get_var_op(code[a2]) || !same_var(code, a2, 0) { return -1, -1; }
+        let elem = a2 + var_op_len(code[a2]);
+        if elem >= code.len || code[elem] != OP_GET_ELEM { return -1, -1; }
+        test = elem + 1;
+    }
+    if test + 3 > code.len || code[test] != OP_SEQ || code[test + 1] != OP_JF || code[test + 2] != here(c) { return -1, -1; }
+    return top + needle, top + test + 3;
 }
 fn lower_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i64) -> i64 {
     let code = c.code[fn_start(c) + top..];
-    if code.len < 19 || code[0] != OP_GET_VAR || code[1] != hops || code[2] != slot { return -1; }
-    var i: i64 = 3;
+    if code.len < 14 || !is_get_var_op(code[0]) { return -1; }
+    let h0, s0 = var_op_info(code, 0);
+    if h0 != hops || s0 != slot { return -1; }
+    let limit = var_op_len(code[0]);
+    var i = limit;
+    if i >= code.len { return -1; }
     if code[i] == OP_CONST { i += 2; }
-    else if code[i] == OP_GET_VAR {
+    else if is_get_var_op(code[i]) {
         if same_var(code, i, 0) { return -1; }
-        i += 3;
-        if code[i] == OP_GET_PROP && code[i + 1] == A_LENGTH { i += 2; }
+        i += var_op_len(code[i]);
+        if i + 2 <= code.len && code[i] == OP_GET_PROP && code[i + 1] == A_LENGTH { i += 2; }
     } else { return -1; }
-    if fn_start(c) + top + i + 2 != jf || code[i] != OP_LT || code[i + 1] != OP_JF { return -1; }
+    if i + 2 >= code.len || fn_start(c) + top + i + 2 != jf || code[i] != OP_LT || code[i + 1] != OP_JF { return -1; }
     let acc = i + 3;
-    if code[acc] != OP_GET_VAR || same_var(code, acc, 0) { return -1; }
-    let left = acc + 3;
+    if acc >= code.len || !is_get_var_op(code[acc]) || same_var(code, acc, 0) { return -1; }
+    let left = acc + var_op_len(code[acc]);
     var right: i64 = -1;
     var term_op: i64 = 0;
     i = reduction_term(code, left, acc);
     if i < 0 || i >= code.len { return -1; }
-    if code[i] == OP_GET_VAR || code[i] == OP_CONST {
+    if is_get_var_op(code[i]) || code[i] == OP_CONST {
         right = top + i;
         i = reduction_term(code, i, acc);
         if i < 0 || i >= code.len || code[i] < OP_ADD || code[i] > OP_DIV { return -1; }
         term_op = code[i];
         i += 1;
     }
-    if i + 5 != code.len || code[i] < OP_ADD || code[i] > OP_DIV || code[i + 1] != OP_SET_VAR ||
-        !same_var(code, i + 1, acc) || code[i + 4] != OP_POP { return -1; }
-    if code[3] == OP_GET_VAR && same_var(code, 3, acc) { return -1; }
+    if i + 2 >= code.len || code[i] < OP_ADD || code[i] > OP_DIV || !is_set_var_op(code[i + 1]) ||
+        !same_var(code, i + 1, acc) { return -1; }
+    let sl = var_op_len(code[i + 1]);
+    if i + 1 + sl + 1 != code.len || code[i + 1 + sl] != OP_POP { return -1; }
+    if is_get_var_op(code[limit]) && same_var(code, limit, acc) { return -1; }
     let plan = es.reductions.len;
-    es.reductions.push(Reduction { top: top, limit: top + 3, acc: top + acc,
+    es.reductions.push(Reduction { top: top, limit: top + limit, acc: top + acc,
         left: top + left, right: right, exit: top + acc - 1, term_op: term_op, acc_op: code[i] });
     return plan;
 }
@@ -1676,27 +1839,48 @@ fn lower_reduction(c: const Cs&, es: Es&, top: i64, jf: i64, hops: i64, slot: i6
 recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     let n = p.nodes[id];
     var pushed = false;
+    var scoped = false;
+    var env_at: i64 = -1;
+    var for_scope: i64 = -1;
     let init = n.a;
     var lexical = false;
     let fns = c.nfns;
     if init >= 0 && p.nodes[init].k == N_VAR && p.nodes[init].a != 0 {
         lexical = true;
-        let s = push_scope(c, false, true);
+        let host = flat_host(c);
         let in_ = p.nodes[init];
-        for i in in_.c {
-            var kind = BK_LET;
-            if in_.a == 2 { kind = BK_CONST; }
-            collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+        if host >= 0 {
+            let s = push_scope(c, false, false);
+            c.scopes[s].slot_host = host;
+            for i in in_.c {
+                var kind = BK_LET;
+                if in_.a == 2 { kind = BK_CONST; }
+                collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+            }
+            scoped = true;
+        } else {
+            let s = push_scope(c, false, true);
+            for_scope = s;
+            if !node_captures(p, id) { c.scopes[s].flat_ok = true; }
+            for i in in_.c {
+                var kind = BK_LET;
+                if in_.a == 2 { kind = BK_CONST; }
+                collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+            }
+            emit1(c, OP_PUSH_ENV, 0);
+            env_at = c.code.len - 1;
+            push_target(c, -1, 4, false);
+            pushed = true;
+            scoped = true;
         }
-        emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
-        push_target(c, -1, 4, false);
-        pushed = true;
     }
     if init >= 0 {
         if p.nodes[init].k == N_VAR { compile_var(c, p, es, init); }
         else { compile_expr(c, p, es, init); emit(c, OP_POP); }
     }
     let t = push_target(c, label, 0, true);
+    var enter_scan: i64 = -1;
+    if could_be_scan(p, n) && c.withs == 0 { enter_scan = emit_jump(c, OP_JMP); }
     let top = here(c);
     var jf: i64 = -1;
     if n.b >= 0 {
@@ -1710,6 +1894,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
     var step: i64 = -1;
     var plan: i64 = -1;
     var needle: i64 = -1;
+    var scan_body: i64 = -1;
     var down = false;
     let copy = c.code.len;
     if n.c >= 0 {
@@ -1722,7 +1907,11 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
                     down = update.a == P_DEC;
                     if !down && jf >= 0 {
                         plan = lower_reduction(c, es, top, jf, hops, slot);
-                        if plan < 0 { needle = scan_operand(c, top, jf, hops, slot); }
+                        if plan < 0 {
+                            let nd, bd = scan_operand(c, top, jf, hops, slot);
+                            needle = nd;
+                            scan_body = bd;
+                        }
                     }
                     step = c.code.len;
                     emit3(c, OP_STEP, hops, slot, 0);
@@ -1730,27 +1919,42 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             }
         }
         // An update expression can itself create a closure.
-        if lexical && step < 0 { emit(c, OP_COPY_ENV); }
+        if pushed && step < 0 { emit(c, OP_COPY_ENV); }
         compile_expr(c, p, es, n.c);
-        if lexical && step < 0 && fns == c.nfns { c.code[copy] = OP_NOP; }
+        if pushed && step < 0 && fns == c.nfns { c.code[copy] = OP_NOP; }
         emit(c, OP_POP);
         if step >= 0 {
             let skip = c.code.len - step - 4;
             c.code[step + 3] = if down { -skip } else { skip };
         }
     }
-    if n.c < 0 && lexical && fns != c.nfns { emit(c, OP_COPY_ENV); }
-    if plan >= 0 { emit1(c, OP_REDUCE, plan); }
-    else if needle >= 0 { emit2(c, OP_SCAN, top, needle); }
-    else { emit1(c, OP_JMP, top); }
+    if n.c < 0 && pushed && fns != c.nfns { emit(c, OP_COPY_ENV); }
+    var scan_exit_at: i64 = -1;
+    if plan >= 0 {
+        if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
+        emit1(c, OP_REDUCE, plan);
+    } else if needle >= 0 {
+        if enter_scan >= 0 { patch(c, enter_scan); }
+        c.code.push(OP_SCAN);
+        c.code.push(top);
+        c.code.push(needle);
+        c.code.push(scan_body);
+        c.code.push(-1);
+        scan_exit_at = c.code.len - 1;
+    } else {
+        if enter_scan >= 0 { c.code[enter_scan - 1] = OP_NOP; c.code[enter_scan] = OP_NOP; }
+        emit1(c, OP_JMP, top);
+    }
     if jf >= 0 { patch(c, jf); }
+    if scan_exit_at >= 0 { patch(c, scan_exit_at); }
     plist_patch(c, c.targets[t].brk, here(c));
     c.targets.pop();
     if pushed {
+        c.code[env_at] = c.scopes[for_scope].nslots;
         if fns == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.targets.pop();
-        pop_scope(c);
     }
+    if scoped { pop_scope(c); }
 }
 
 recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
@@ -1799,15 +2003,25 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     // stack: ... value
     let body_pc = here(c);
     var pushed = false;
+    var scoped = false;
     if lexical {
-        let s = push_scope(c, false, true);
+        let host = flat_host(c);
         let ln = p.nodes[left];
         var bk = BK_LET;
         if decl_kind == 2 { bk = BK_CONST; }
-        collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
-        emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
-        push_target(c, -1, 4, false);
-        pushed = true;
+        if host >= 0 {
+            let s = push_scope(c, false, false);
+            c.scopes[s].slot_host = host;
+            collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            scoped = true;
+        } else {
+            let s = push_scope(c, false, true);
+            collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
+            push_target(c, -1, 4, false);
+            pushed = true;
+            scoped = true;
+        }
     }
     if p.nodes[left].k == N_VAR {
         let ln = p.nodes[left];
@@ -1822,8 +2036,8 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     if pushed {
         emit(c, OP_POP_ENV);
         c.targets.pop();
-        pop_scope(c);
     }
+    if scoped { pop_scope(c); }
     let cont_pc = here(c);
     emit1(c, OP_JMP, top);
     plist_patch(c, c.targets[t].cont, cont_pc);
@@ -2137,6 +2351,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let arrow = (fr.flags & FN_ARROW) != 0;
     let s = push_scope(c, true, true);
     c.scopes[s].arrow = arrow;
+    if (fr.flags & (FN_ASYNC | FN_GEN)) == 0 && !fn_captures(p, fi) { c.scopes[s].flat_ok = true; }
     c.fctx[c.fctx.len - 1].scope = s;
     // pseudo bindings
     if !arrow {

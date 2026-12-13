@@ -410,6 +410,7 @@ recursive fn web_str(es: Es&, v: Val) -> i64 {
 // ------------------------------------------------------------------ realms
 // Takes every property off an object.
 fn wipe_object(es: Es&, o: i64) {
+    proto_touch(es, o);
     if es.objs[o].indexed {
         var p = es.objs[o].first;
         while p >= 0 {

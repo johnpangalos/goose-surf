@@ -818,6 +818,8 @@ fn gc_sweep(es: Es&) {
     // properties need a new index value, even on a partially moved list.
     es.field_ic.resize(0);
     es.field_ic.resize(FIELD_SITES, FieldCache {});
+    es.proto_ver += 1;
+    es.proto_bits.clear();
     for i in es.objs.len {
         if !es.gc_live[i] { continue; }
         let o = es.objs[i];

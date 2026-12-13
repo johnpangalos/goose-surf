@@ -48,6 +48,7 @@ fn wk_symbol(es: Es&, name: const u8[:]) -> i64 {
 fn es_init(es: Es&) {
     es.accessors.push(Accessor {});
     es.field_ic.resize(FIELD_SITES, FieldCache {});
+    es.proto_ic.resize(PROTO_SITES, ProtoCache {});
     A_EMPTY = atom(es, "");
     A_LENGTH = atom(es, "length");
     A_PROTOTYPE = atom(es, "prototype");
@@ -558,9 +559,8 @@ recursive fn from_property_descriptor(es: Es&, o: i64, key: i64) -> Val, bool {
     let cls = es.objs[o].cls;
     if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) {
         let idx = str_index(es, key);
-        if idx >= 0 {
+        if idx >= 0 && el_get(es, o, idx).k != VK_HOLE {
             let v = el_get(es, o, idx);
-            if v.k == VK_HOLE { return v_undef(), true; }
             let d = plain_obj(es);
             add_prop(es, d, A_VALUE, v, PF_DEFAULT);
             let frozen = es.objs[o].pv.k == 2;
@@ -572,7 +572,7 @@ recursive fn from_property_descriptor(es: Es&, o: i64, key: i64) -> Val, bool {
         if key == A_LENGTH && cls == OC_ARRAY {
             let d = plain_obj(es);
             add_prop(es, d, A_VALUE, v_int(es.objs[o].el_len), PF_DEFAULT);
-            add_prop(es, d, A_WRITABLE, v_bool(es.objs[o].pv.k != 2), PF_DEFAULT);
+            add_prop(es, d, A_WRITABLE, v_bool(es.objs[o].pv.k != VK_BOOL && es.objs[o].pv.r == 0), PF_DEFAULT);
             add_prop(es, d, A_ENUMERABLE, v_bool(false), PF_DEFAULT);
             add_prop(es, d, A_CONFIGURABLE, v_bool(false), PF_DEFAULT);
             return v_obj(d), true;
@@ -703,10 +703,34 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     // existing property flags
     var flags: i64 = 0;
     let cls = es.objs[o].cls;
+    // A read-only length prevents extensions but leaves existing elements writable.
+    if cls == OC_ARRAY && key == A_LENGTH {
+        if has_get || has_set || (has_c && truthy(es, d[1])) || (has_e && truthy(es, d[0])) { return false, true; }
+        if es.objs[o].pv.k == VK_BOOL || es.objs[o].pv.r != 0 {
+            if has_w && truthy(es, d[3]) { return false, true; }
+            if !has_value { return true, true; }
+            let n, ok = to_number(es, d[2]);
+            return ok && n == (es.objs[o].el_len as f64), ok;
+        }
+        var accepted = true;
+        if has_value {
+            es.set_failed = false;
+            if !set_length(es, o, d[2]) { return false, false; }
+            accepted = !es.set_failed;
+            es.set_failed = false;
+        }
+        if has_w && !truthy(es, d[3]) { es.objs[o].pv.r = 1; }
+        return accepted, true;
+    }
     var existing = -1;
-    var el_existing = false;
-    if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) && str_index(es, key) >= 0 {
-        if el_get(es, o, str_index(es, key)).k != VK_HOLE { el_existing = true; flags = PF_DEFAULT; }
+    let index = if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) { str_index(es, key) } else { -1 };
+    let el_existing = index >= 0 && el_get(es, o, index).k != VK_HOLE;
+    if el_existing {
+        if es.objs[o].pv.k == VK_BOOL {
+            return !(has_get || has_set || (has_w && truthy(es,d[3])) || (has_c && truthy(es,d[1])) ||
+                (has_e && !truthy(es,d[0])) || (has_value && !same_value(es,el_get(es,o,index),d[2]))), true;
+        }
+        flags = PF_DEFAULT;
     } else {
         existing = own(es, o, key);
         if existing >= 0 {
@@ -725,6 +749,10 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
                 }
             }
         } else if !es.objs[o].extensible { return false, true; }
+    }
+    if index >= 0 && index >= es.objs[o].el_len && cls == OC_ARRAY {
+        if es.objs[o].pv.r != 0 { return false, true; }
+        if !set_length(es, o, v_int(index + 1)) { return false, false; }
     }
     if has_e {
         if truthy(es, d[0]) { flags = flags | PF_ENUM; } else { flags = flags & ~PF_ENUM; }
@@ -746,6 +774,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             if !has_get { gf = es.accessors[old.access].getter; }
             if !has_set { sf = es.accessors[old.access].setter; }
         }
+        proto_touch(es, o);
         es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
         set_access(es, p, gf, sf);
         es.props[p].v = v_undef();
@@ -755,25 +784,22 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
     if has_w {
         if truthy(es, d[3]) { flags = flags | PF_WRITE; } else { flags = flags & ~PF_WRITE; }
     }
-    if (cls == OC_ARRAY || cls == OC_ARGUMENTS) && !key_is_sym(key) {
-        let idx = str_index(es, key);
-        if idx >= 0 {
-            if (flags & (PF_ENUM | PF_WRITE | PF_CONF)) == PF_DEFAULT || (el_existing && !has_e && !has_c && !has_w) {
-                if !has_value && el_existing { return true, true; }
-                el_set(es, o, idx, v);
-                return true, true;
+    if index >= 0 {
+        if !has_value && el_existing { v = el_get(es, o, index); }
+        if (flags & PF_DEFAULT) == PF_DEFAULT {
+            if !has_value && el_existing { return true, true; }
+            if existing >= 0 {
+                if !has_value { v = es.props[existing].v; }
+                remove_prop(es, o, existing);
             }
-            if !has_value && el_existing { v = el_get(es, o, idx); }
-            if idx < es.objs[o].el_len { el_set(es, o, idx, v_hole()); }
-        }
-        if key == A_LENGTH && cls == OC_ARRAY {
-            if has_value { if !set_length(es, o, v) { return false, false; } }
-            if has_w && (flags & PF_WRITE) == 0 { es.objs[o].pv = Val { k: 2, r: 0, n: 0.0 }; }
+            el_set(es, o, index, v);
             return true, true;
         }
+        if el_existing { el_set(es, o, index, v_hole()); }
     }
     let p = own(es, o, key);
     if p >= 0 {
+        proto_touch(es, o);
         if (es.props[p].flags & PF_ACCESSOR) != 0 && !has_value && !has_w {
             // a generic descriptor keeps the accessor, changing only its flags
             es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
@@ -793,6 +819,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
 
 // Make array-like elements frozen/sealed etc.
 fn freeze_obj(es: Es&, o: i64, freeze: bool) {
+    proto_touch(es, o);
     if es.objs[o].callable { materialize(es, o); }
     es.objs[o].extensible = false;
     var p = es.objs[o].first;
@@ -1016,6 +1043,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         111 => {
             let p = arg(es, ab, argc, 1);
             if a0.k != VK_OBJ { return a0, true; }
+            proto_touch(es, a0.r);
             if p.k == VK_OBJ { es.objs[a0.r].proto = p.r; }
             else if p.k == VK_NULL { es.objs[a0.r].proto = -1; }
             else { throw_type(es, "Object prototype may only be an Object or null"); return v_undef(), false; }
@@ -1142,6 +1170,7 @@ recursive fn native_object(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         },
         137 => {
             if this.k == VK_OBJ {
+                proto_touch(es, this.r);
                 if a0.k == VK_OBJ { es.objs[this.r].proto = a0.r; }
                 else if a0.k == VK_NULL { es.objs[this.r].proto = -1; }
             }
@@ -1555,7 +1584,9 @@ recursive fn native_array_impl(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
     // prototype methods
     if is_nullish(this) { throw_type(es, "Array.prototype method called on null or undefined"); return v_undef(), false; }
     let o = this;
-    let fast = o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY;
+    let fast = o.k == VK_OBJ && es.objs[o.r].cls == OC_ARRAY && es.objs[o.r].extensible &&
+        es.objs[o.r].pv.r == 0 && es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) &&
+        (es.objs[o.r].count == 0 || !indexed_properties(es, o.r));
     match id {
         310 => {
             if fast && es.objs[o.r].pv.k != 2 {
