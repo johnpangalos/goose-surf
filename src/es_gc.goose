@@ -86,12 +86,33 @@ fn gc_share_ranges(es: Es&, reverse: bool) {
         }
     }
 }
+// Unlink before the slot or its text range can be reused. Other names
+// with this hash may remain live, including an earlier colliding name.
+fn gc_unlink_atom(es: Es&, id: i64) {
+    let h = es.strs[id].hash;
+    let next = es.strs[id].chain;
+    let head = es.atoms.get(h);
+    if head {
+        var cur: i64 = head;
+        if cur == id {
+            if next < 0 { es.atoms.remove(h); }
+            else { es.atoms.update(h, next) { it = next; }; }
+        } else {
+            while cur >= 0 {
+                if es.strs[cur].chain == id { es.strs[cur].chain = next; break; }
+                cur = es.strs[cur].chain;
+            }
+        }
+    }
+}
 fn gc_text(es: Es&) {
     let share = !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
     if es.gc_candidates.len == 0 && !share { return; }
     for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
     for i in es.sources.len { gc_keep_text(es, es.sources[i].name); }
     for i in es.srcs.len { gc_keep_text(es, es.srcs[i].url); }
+    for id in es.script_literals { gc_keep_text(es, id); }
+    for id in es.sel_names { gc_keep_text(es, id); }
     for file in es.file_faces { gc_keep_text(es, file.name); }
     for i in es.nodes.len {
         let node = es.nodes[i];
@@ -99,6 +120,11 @@ fn gc_text(es: Es&) {
         if animated { gc_keep_text(es, animated); }
         if node.creation_trace >= 0 { gc_keep_text(es, node.creation_trace as i64); }
         gc_keep_text(es, node.data); gc_keep_text(es, node.value); gc_keep_text(es, node.csrc);
+        // Old spans remain in the class pool until it is cleared. Only a
+        // node with a cached class attribute can still read its own span.
+        if node.csrc >= 0 {
+            for k in node.cn { gc_keep_text(es, es.cls_pool[node.c0 + k]); }
+        }
     }
     for a in es.attrs { gc_keep_text(es, a.val); gc_keep_text(es, a.resolved); }
     if !es.gc_host && es.gc_candidates.len > 0 {
@@ -133,6 +159,7 @@ fn gc_text(es: Es&) {
                 let at = (s.hash & 8191) as! i64;
                 if es.recent_text[at] == id { es.recent_text[at] = -1; }
             }
+            if s.atom == id { gc_unlink_atom(es, id); }
             gc_range(es, s.start, s.start + s.len, true);
             es.strs[id] = Str { start: 0, len: 0 };
             es.gc_text_free.push(id);
@@ -212,7 +239,7 @@ fn gc_text(es: Es&) {
     for i in es.gc_candidates.len {
         let id = es.gc_candidates[i];
         let s = es.strs[id];
-        if s.managed && s.atom != id {
+        if s.managed {
             es.gc_candidates[keep] = id;
             keep += 1;
         }
@@ -231,6 +258,7 @@ fn gc_scope(es: Es&, env: i64) {
     while id >= 0 && es.gc_env[id] < 0 {
         es.gc_env[id] = 0;
         let e = es.envs[id];
+        if e.global_key >= 0 { gc_keep_text(es, e.global_key & 0xFFFFFFFFFF); }
         for i in e.len { gc_val(es, es.env_vals[e.start + i]); }
         id = e.parent;
     }
@@ -442,7 +470,7 @@ fn gc_trace(es: Es&) {
         es.gc_strings.resize(es.strs.len, false);
         for id in es.gc_candidates {
             let s = es.strs[id];
-            es.gc_strings[id] = s.managed && s.atom != id;
+            es.gc_strings[id] = s.managed;
         }
     }
     es.gc_nodes.clear();
@@ -957,6 +985,7 @@ fn gc_scripts(es: Es&) {
     }
     es.gc_templates.resize(keep);
     es.scripts.resize(n);
+    es.script_literals.resize(cut.literals);
     es.tmpls.resize(cut.tmpl);
     es.code.resize(cut.code);
     es.wide_code.resize(cut.wide);

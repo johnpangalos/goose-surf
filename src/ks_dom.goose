@@ -142,8 +142,9 @@ fn has_words(es: Es&, v: i64) -> bool {
         let at = i;
         while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
         if i == at { break; }
-        let a = atom_units(es, es.units[s.start + at..s.start + i]);
-        if es.has_feat.contains(a) { return true; }
+        let word = es.units[s.start + at..s.start + i];
+        let a = existing_atom(es, word, str_hash_units(word));
+        if a >= 0 && es.has_feat.contains(a) { return true; }
     }
     return false;
 }

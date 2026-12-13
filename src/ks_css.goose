@@ -1891,7 +1891,7 @@ recursive fn css_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent
         if b >= hi { break; }
         if es.units[b] as i64 == ';' { p = b + 1; continue; }
         let e = css_scan(es, b + 1, hi, '}', -1, -1);
-        let sel = css_text(es, p, b);
+        let sel = traced_atom(es, es.units[p..b]);
         es.sel_ns_open = false;
         css_style_rule(es, sel, b + 1, e, media, layer, parent);
         p = e + 1;
@@ -2115,7 +2115,7 @@ recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, la
         if b >= hi { break; }
         if es.units[b] as i64 == ';' { p = b + 1; continue; }
         let e = css_scan(es, b + 1, hi, '}', -1, -1);
-        let s = css_text(es, p, b);
+        let s = traced_atom(es, es.units[p..b]);
         css_style_rule(es, s, b + 1, e, media, layer, sel);
         p = e + 1;
     }
@@ -2777,6 +2777,7 @@ fn discard_author_sheets(es: Es&) {
     es.conts.resize(es.ua_conts);
     es.sel.resize(es.ua_selectors);
     es.sel_cache.clear();
+    es.sel_names.clear();
     es.sel_req.clear();
     // Declarations share storage with inline styles. The next collection
     // will keep spans still used by either kind of owner.
@@ -3270,7 +3271,7 @@ fn css_index(es: Es&) {
             let a = es.sel[at + 1];
             let sk = es.sel[at];
             if sk == SK_ID && !es.doc_quirks { kind = 3; what = intern(es, a); }
-            else if sk == SK_CLASS && !es.doc_quirks && kind < 2 { kind = 2; what = intern(es, a); }
+            else if sk == SK_CLASS && !es.doc_quirks && kind < 2 { kind = 2; what = a; }
             else if sk == SK_TAG && kind < 1 && es.sel[at + 2] == a { kind = 1; what = a; }
         }
         let key = css_rule_key(r.pe, kind, what);

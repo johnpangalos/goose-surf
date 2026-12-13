@@ -23,7 +23,8 @@ fn source_url(es: Es&, start: i64, end: i64) -> i64 {
     return es.src_url;
 }
 fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
-    var p = Ps {};
+    let literals = es.script_literals.len;
+    var p = Ps { collect_literals: es.gc_floor > 0 && !es.gc_host };
     p.base = start;
     p.s.append(es.src[start..end]);
     var flags: i64 = 0;
@@ -33,6 +34,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
     es.src_url = -1;
     es.src_line = 1;
     if p.err {
+        es.script_literals.resize(literals);
         es.thrown_pos = start + p.err_pos;
         var b: u8[>..] = [];
         b.append(p.err_msg[..]);
@@ -41,7 +43,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         return -1;
     }
     var c = Cs {};
-    es.scripts.push(ScriptMark { tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len, constants: es.consts.len,
+    es.scripts.push(ScriptMark { literals: literals, tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len, constants: es.consts.len,
         reductions: es.reductions.len, marks: es.mark_pc.len, src: start, files: es.srcs.len - 1 });
     let t = compile_script(c, p, es, fi, false);
     if c.err {

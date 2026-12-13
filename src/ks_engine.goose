@@ -126,7 +126,7 @@ recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { ret
 fn heap_slots(es: const Es&) -> i64 {
     return es.seed_objs.len * 96 + es.seed_props.len * 40 + es.seed_vals.len * 16 +
         es.seed_envs.len * 32 + es.seed_entries.len * 32 + es.seed_protos.len * 32 +
-        (es.seed_refs.len + es.seed_pins.len) * 8 +
+        (es.seed_refs.len + es.seed_pins.len + es.script_literals.len + es.sel_names.len) * 8 +
         es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 8 +
         (es.els.len + es.env_vals.len + es.consts.len) * 16 + es.envs.len * 32 +
         es.maptabs.len * 24 + es.mapents.len * 65 + es.strs.len * 46 +

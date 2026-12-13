@@ -85,6 +85,9 @@ fn sp_escape(es: const Es&, sp: SelP&, out: u16[>..]&) {
 }
 // Identifier as an atom, or -1.
 fn sp_ident(es: Es&, sp: SelP&, lower: bool) -> i64 {
+    return sp_name(es, sp, lower, false);
+}
+fn sp_name(es: Es&, sp: SelP&, lower: bool, class_name: bool) -> i64 {
     var b: u16[>..] = [];
     let c0 = sp_unit(es, sp, 0);
     if c0 == '-' {
@@ -92,6 +95,11 @@ fn sp_ident(es: Es&, sp: SelP&, lower: bool) -> i64 {
         if !is_css_ident_start(c1) && c1 != '-' { return -1; }
     } else if !is_css_ident_start(c0) { return -1; }
     sp_ident_rest(es, sp, b, lower);
+    if class_name {
+        let id = traced_atom(es, b[..]);
+        if es.strs[id].managed { es.sel_names.push(id); }
+        return id;
+    }
     return atom_units(es, b[..]);
 }
 fn sp_ident_rest(es: const Es&, sp: SelP&, b: u16[>..]&, lower: bool) {
@@ -137,7 +145,7 @@ fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
         var rank: i64 = 0;
         var key: i64 = -1;
         if kind == SK_ID { rank = 4; key = intern(es, a); }
-        else if kind == SK_CLASS { rank = 3; key = intern(es, a); }
+        else if kind == SK_CLASS { rank = 3; key = a; }
         else if kind == SK_ATTR { es.has_attr.insert(a, true); if d >= 256 { es.has_attr.insert(d / 256, true); } }
         else if kind == SK_TAG && a == b { rank = 1; key = a; }
         if rank > es.sx_key_rank { es.sx_key_rank = rank; es.sx_key = key; }
@@ -493,7 +501,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
             }
             else if u == '.' {
                 sp.pos += 1;
-                let id = sp_ident(es, sp, false);
+                let id = sp_name(es, sp, false, true);
                 if id < 0 { sp.err = true; return -1; }
                 sp_simple(es, SK_CLASS, id, 0, 0, 0);
                 spec += 1000;
@@ -754,8 +762,8 @@ fn sel_max_spec(es: const Es&, l: i64) -> i64 {
 
 // Compile the selector string; -1 when it is invalid.
 fn sel_compile(es: Es&, str: i64) -> i64 {
-    let key = intern(es, str);
     let plain = es.sel_ns.len == 0 && es.sel_ns_any < 0;
+    let key = if es.strs[str].atom >= 0 { es.strs[str].atom as i64 } else { traced_atom(es, str_units(es, str)) };
     if plain {
         let hit = es.sel_cache.get(key);
         if hit { return hit; }
@@ -766,7 +774,10 @@ fn sel_compile(es: Es&, str: i64) -> i64 {
     var l = sel_parse_list(es, sp, false, false, false);
     es.ktmp.resize(mark);
     if sp.err { l = -1; }
-    if plain { es.sel_cache.insert(key, l); }
+    if plain {
+        es.sel_cache.insert(key, l);
+        if es.strs[key].managed { es.sel_names.push(key); }
+    }
     return l;
 }
 
@@ -808,7 +819,7 @@ fn node_classes(es: Es&, n: i64) -> i64, i64 {
         let at = i;
         while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
         if i == at { break; }
-        let a = atom_units(es, es.units[s.start + at..s.start + i]);
+        let a = traced_atom(es, es.units[s.start + at..s.start + i]);
         var twice = false;
         for k in c0..es.cls_pool.len { if es.cls_pool[k] == a { twice = true; } }
         if !twice { es.cls_pool.push(a); }
@@ -880,7 +891,8 @@ fn sel_needs(es: Es&, c: i64) -> i64 {
                 let s = simples + k * 5;
                 var a: i64 = -1;
                 let kind = es.sel[s];
-                if kind == SK_CLASS || kind == SK_ID { a = intern(es, es.sel[s + 1]); }
+                if kind == SK_CLASS { a = es.sel[s + 1]; }
+                else if kind == SK_ID { a = intern(es, es.sel[s + 1]); }
                 else if kind == SK_TAG && es.sel[s + 1] == es.sel[s + 2] && es.sel[s + 1] >= 0 { a = es.sel[s + 1]; }
                 if a >= 0 && cnt < 5 { packed = packed | (bl_bit(a) << (cnt * 10)); cnt += 1; }
             }
@@ -1227,9 +1239,8 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         SK_ID => { let v = attr_get(es, n, A_ID); return v >= 0 && (v == a || str_eq(es, v, a) || (es.doc_quirks && es.strs[v].len == es.strs[a].len && units_at(es, v, 0, a, true))); },
         SK_CLASS => {
             if es.doc_quirks { let v = attr_get(es, n, A_CLASS); return v >= 0 && (v == a || has_word(es, v, a, true)); }
-            let want = intern(es, a);
             let c0, cn = node_classes(es, n);
-            for k in cn { if es.cls_pool[c0 + k] == want { return true; } }
+            for k in cn { if es.cls_pool[c0 + k] == a { return true; } }
             return false;
         },
         SK_NS => { return es.nodes[n].ns == a; },

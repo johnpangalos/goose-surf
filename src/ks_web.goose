@@ -830,6 +830,8 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1424, 1425, 1444 => { return; }, // source traced with the compiled selector
+        1414, 1482 => { return; }, // attribute lookups keep only the canonical name
         1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
         1441, 1473 => { return; }, // source copied into the compiler, URL traced by srcs
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller

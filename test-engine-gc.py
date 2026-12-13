@@ -489,6 +489,32 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     print('18,000 temporary functions beside live nested and suspended code, RSS (KiB)', samples)
     if len(sys.argv) == 1:
         assert max(samples[2:]) - min(samples[2:]) < 8 * 1024, 'generated code retained'
+    # Keep names alive through different owners after the installing code
+    # has been discarded. A later script must still resolve the global
+    # lexical binding, the property name and the escaped CSS class.
+    exchange(page, t='cdp', id=463, method='Runtime.evaluate', params={'expression':r"""
+      const privateLabel91 = 'kept literal 91';
+      window.savedNames = { 'first-key-91': 47, rôle91: 'retained' };
+      document.body.insertAdjacentHTML('beforeend',
+        '<style>.parent91:has(.child91) { width: 213px }</style>' +
+        '<div class="parent91"><i class="child91 extra91"></i></div>');
+      void document.querySelector('.parent91').offsetWidth;
+    """})
+    for i in range(10):
+        exchange(page, t='cdp', id=464+i*2, method='HeapProfiler.collectGarbage', params={})
+        # Reuse the reclaimed string slots for new identifiers and values.
+        source = ','.join(f"temporary{i}_{j}:'item {i}/{j}'" for j in range(180))
+        exchange(page, t='cdp', id=465+i*2, method='Runtime.evaluate',
+                 params={'expression':f"void ({{{source}}})"})
+    result = exchange(page, t='cdp', id=484, method='Runtime.evaluate', params={'expression':r"""
+      (() => {
+        const element = document.querySelector('.parent91');
+        const child = element.querySelector('.child\\39 1');
+        return [privateLabel91, savedNames['first-key-91'], savedNames.rôle91,
+          child.matches('.extra91'), getComputedStyle(element).width];
+      })()
+    """, 'returnByValue':True})
+    assert result['value'] == ['kept literal 91',47,'retained',True,'213px'], result
     # Keep both a resolver and a settled result across many collections.
     # Dropped chains must release their handlers and any captured values.
     exchange(page, t='cdp', id=550, method='Runtime.evaluate', params={'expression':"""

@@ -223,6 +223,7 @@ struct ImportRec { dep: i64, name: i64, local: i64 }
 struct ExportRec { name: i64, get: i64 = -1, dep: i64 = -1, imported: i64 = -1 }
 
 root struct Ps {
+    collect_literals: bool = false,
     module: bool = false,
     tla: bool = false,       // top-level await seen
     reqs: i64[>..] = [],     // requested specifier and type (string ids, type -1)
@@ -392,6 +393,12 @@ fn lex_utf8_char(p: Ps&, out: u16[>..]&) {
     p.pos += n;
 }
 
+// Both names and cooked string literals become bytecode operands.
+fn script_atom(es: Es&, text: const u16[:]) -> i64 {
+    let id = traced_atom(es, text);
+    if es.strs[id].managed { es.script_literals.push(id); }
+    return id;
+}
 fn lex_ident(p: Ps&, es: Es&) {
     let start = p.pos;
     var escaped = false;
@@ -424,7 +431,8 @@ fn lex_ident(p: Ps&, es: Es&) {
     }
     p.tok.t = T_IDENT;
     p.tok.escaped = escaped;
-    if escaped || p.ub.len != p.pos - start { p.tok.sv = atom_units(es, p.ub[..]); }
+    if p.collect_literals { p.tok.sv = script_atom(es, p.ub[..]); }
+    else if escaped || p.ub.len != p.pos - start { p.tok.sv = atom_units(es, p.ub[..]); }
     else { p.tok.sv = atom(es, p.s[start..p.pos]); }
 }
 
@@ -533,7 +541,8 @@ fn lex_string(p: Ps&, es: Es&, q: u8) {
         p.pos += 1;
     }
     p.tok.t = T_STR;
-    if simple { p.tok.sv = atom(es, p.s[start..p.pos]); }
+    if p.collect_literals { p.tok.sv = script_atom(es, p.ub[..]); }
+    else if simple { p.tok.sv = atom(es, p.s[start..p.pos]); }
     else { p.tok.sv = atom_units(es, p.ub[..]); }
     p.pos += 1;
 }

@@ -1783,7 +1783,7 @@ fn px_text(es: Es&, v: f64) -> i64 {
     let u0 = es.units.len;
     units_num(es, v);
     units_ascii(es, "px");
-    return str_from_tail(es, u0);
+    return js_tail(es, u0);
 }
 // Resolved value of a longhand: used lengths where the box knows them.
 fn resolved(es: Es&, n: i64, st: i64, p: i64, pseudo: bool) -> i64 {

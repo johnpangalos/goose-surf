@@ -1457,7 +1457,7 @@ fn h_tag(es: Es&) -> i64 {
         var dup = false;
         for i in es.hp_an.len { if es.hp_an[i] == an { dup = true; } }
         if dup { continue; }
-        let val = atom_units(es, es.hp_vb[..]);
+        let val = if an == A_CLASS { traced_atom(es, es.hp_vb[..]) } else { atom_units(es, es.hp_vb[..]) };
         es.hp_an.push(an);
         es.hp_av.push(val);
     }

@@ -115,7 +115,7 @@ struct Str {
     len: i64,
     hash: u64 = 0,
     hashed: bool = false,
-    managed: bool = false,
+    managed: bool = false, // can be collected, including traced atoms
     atom: i32 = -1,     // interned twin, -1 unknown
     index: i64 = -2,    // array index value, -1 none, -2 unknown
     chain: i32 = -1,    // next atom with the same hash bucket
@@ -189,7 +189,7 @@ struct Job { kind: i64, a: Val, b: Val, c: Val, d: i64 = 0 }
 // URL's text; l0 and ln: its lines' ends in Es.src_nl, once counted.
 // A script and its nested functions form one unit. Instructions and constants
 // can refer to each other within the unit by absolute indices.
-struct ScriptMark { tmpl: i64, code: i64, wide: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
+struct ScriptMark { literals: i64, tmpl: i64, code: i64, wide: i64, constants: i64, reductions: i64, marks: i64, src: i64, files: i64, entry: i64 = -1 }
 struct TemplateSite { pc: i64, obj: i64 }
 struct Src { start: i64, end: i64, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 struct Frame {
@@ -576,6 +576,7 @@ root struct Es {
     envs: Env[>..] = [],
     env_vals: Val[>..] = [],
     tmpls: Tmpl[>..] = [],
+    script_literals: i64[>..] = [], // managed name and value operands of scripts
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
     // Stable word offsets let the interpreter jump without decoding a stream.
     code: u16[>..] = [],
@@ -736,6 +737,7 @@ root struct Es {
     protos: dictionary<i64, i64> = dictionary<i64, i64> {},
     sel: i64[>..] = [],
     sel_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
+    sel_names: i64[>..] = [], // source and class tokens held by compiled selectors
     sel_out: i64[>..] = [],
     h: Hs = Hs {},
     hp_stack: i64[>..] = [],
@@ -1363,7 +1365,7 @@ fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
     // Use the canonical lookup even when a short-cache entry collided.
     if es.loading_prelude {
         let shared = existing_atom(es, text, hash);
-        if shared >= 0 { es.recent_text[slot] = shared; return shared; }
+        if shared >= 0 { es.recent_text[slot] = shared; return permanent_atom(es, shared); }
     }
     let id = es.strs.len;
     es.recent_text[slot] = id;
@@ -1551,9 +1553,15 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
 }
 
 // Interning: atoms are canonical string IDs used as property keys.
+// Plain native consumers can retain an untraced ID or cache a twin.
+// Promote on those paths so no alias ever points to a recycled atom.
+fn permanent_atom(es: Es&, id: i64) -> i64 {
+    if es.strs[id].managed { es.strs[id].managed = false; }
+    return id;
+}
 fn intern(es: Es&, id: i64) -> i64 {
     let a = es.strs[id].atom;
-    if a >= 0 { return a; }
+    if a >= 0 { return permanent_atom(es, a); }
     let h = str_hash(es, id);
     let found = es.atoms.get(h);
     var head: i64 = -1;
@@ -1562,10 +1570,11 @@ fn intern(es: Es&, id: i64) -> i64 {
     while cur >= 0 {
         if str_eq(es, cur, id) {
             es.strs[id].atom = cur as i32;
-            return cur;
+            return permanent_atom(es, cur);
         }
         cur = es.strs[cur].chain;
     }
+    es.strs[id].managed = false;
     es.strs[id].atom = id as i32;
     es.strs[id].chain = head as i32;
     if head >= 0 { es.atoms.update(h, id) { it = id; }; }
@@ -1586,7 +1595,7 @@ fn atom(es: Es&, b: const u8[:]) -> i64 {
         if found {
             var cur: i64 = found;
             while cur >= 0 {
-                if str_eq_ascii(es, cur, b) { return cur; }
+                if str_eq_ascii(es, cur, b) { return permanent_atom(es, cur); }
                 cur = es.strs[cur].chain;
             }
         }
@@ -1609,8 +1618,28 @@ fn existing_atom(es: const Es&, u: const u16[:], h: u64) -> i64 {
 }
 fn atom_units(es: Es&, u: const u16[:]) -> i64 {
     let id = existing_atom(es, u, str_hash_units(u));
-    if id >= 0 { return id; }
+    if id >= 0 { return permanent_atom(es, id); }
     return intern(es, str_new_units(es, u));
+}
+
+// Only traced owners (bytecode, class attributes, selectors and class
+// spans) use this lookup. Never turn a pre-existing native name weak.
+fn traced_atom(es: Es&, u: const u16[:]) -> i64 {
+    let hash = str_hash_units(u);
+    let known = existing_atom(es, u, hash);
+    let traced = es.gc_floor > 0 && !es.gc_host && !es.loading_prelude;
+    if known >= 0 {
+        if traced { return known; }
+        return permanent_atom(es, known);
+    }
+    let at = es.units.len;
+    es.units.append(u);
+    es.strs.push(Str { start: at, len: u.len, hash: hash, hashed: true });
+    if !traced { return intern(es, es.strs.len - 1); }
+    let slot = manage_result(es, es.strs.len - 1);
+    let id = intern(es, slot);
+    es.strs[id].managed = true;
+    return id;
 }
 
 // Canonical array index of a string, or -1.
