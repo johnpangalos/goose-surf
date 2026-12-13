@@ -1,5 +1,6 @@
 // Built-ins part 2: String, Number, Boolean, Symbol, Math, JSON, globals, Error, iterators, console.
 import es_vm;
+import es_normalize;
 
 fn unit_at(es: const Es&, s: i64, i: i64) -> i64 { return es.units[es.strs[s].start + i] as i64; }
 
@@ -462,7 +463,21 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if !ok2 { return v_undef(), false; }
             return v_int(locale_compare(es, s, t)), true;
         },
-        438 => { return v_str(s), true; },
+        438 => {
+            var compatible = false;
+            var compose = true;
+            if a0.k != VK_UNDEF {
+                let form, ok2 = to_string(es, a0);
+                if !ok2 { return v_undef(), false; }
+                compatible = str_eq_ascii(es, form, "NFKC") || str_eq_ascii(es, form, "NFKD");
+                compose = str_eq_ascii(es, form, "NFC") || str_eq_ascii(es, form, "NFKC");
+                if !compatible && !compose && !str_eq_ascii(es, form, "NFD") {
+                    throw_range(es, "Invalid normalization form");
+                    return v_undef(), false;
+                }
+            }
+            return v_str(normalized_string(es, s, compatible, compose)), true;
+        },
         445 => {
             var lone = false;
             let u0 = es.units.len;

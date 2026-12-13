@@ -101,5 +101,5 @@ for path in fonts:
         shutil.copyfile(path, target)
     else:
         target.with_name(path.name + ".lz4").write_bytes(pack(path.read_bytes()))
-for name in ["editing.js", "scene_host.wasm", "encoding-indexes.bin", "ENCODING-LICENSE"]:
+for name in ["editing.js", "scene_host.wasm", "encoding-indexes.bin", "ENCODING-LICENSE", "UNICODE-LICENSE"]:
     shutil.copyfile(src / name, dest / name)
