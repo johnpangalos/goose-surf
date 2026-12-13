@@ -11,15 +11,31 @@
 #include <unistd.h>
 #include <signal.h>
 #include <json-c/json.h>
-#ifdef KS_CRYPTO
-GBytes *ks_crypto(const char *data, gsize len);
-#endif
-#ifdef KS_FONTCONFIG
-#include <fontconfig/fontconfig.h>
-#endif
-#ifdef KS_ICU
-GBytes *ks_intl(const char *data, gsize len);
-#endif
+#include <dlfcn.h>
+
+/* The main loop is single-threaded. Resolve each optional service at
+   most once and keep it resident for the lifetime of the host. Module
+   names are constants and the directory belongs to this executable.
+   The working directory and --assets only supply data. */
+typedef struct { gboolean tried; void *entry; } Service;
+typedef GBytes *(*JsonService)(const char *, gsize);
+typedef GBytes *(*FontService)(int64_t, gboolean, gboolean);
+
+static void *load_service(Service *service, const char *file, const char *entry) {
+    if (service->tried) return service->entry;
+    service->tried = TRUE;
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return NULL;
+    g_autofree char *dir = g_path_get_dirname(exe);
+    g_autofree char *path = g_build_filename(dir, "ks-modules", file, NULL);
+    void *module = dlopen(path, RTLD_LOCAL | RTLD_NOW);
+    if (module) service->entry = dlsym(module, entry);
+    if (!service->entry) {
+        g_printerr("ks-serve: %s unavailable (%s)\n", file, dlerror());
+        if (module) dlclose(module);
+    }
+    return service->entry;
+}
 
 typedef struct { void *data; int64_t len; } Slice;
 typedef struct { int kind, id; GBytes *data; } Event;
@@ -493,48 +509,6 @@ static int open_socket(Slice data) {
     return c->id;
 }
 
-// A page asks for a code point and style, never a path. Keep the same
-// system font roots and face index convention as the Node adapter.
-#ifdef KS_FONTCONFIG
-static GBytes *font_for(int64_t cp, gboolean bold, gboolean emoji) {
-    if (cp < 0 || cp > 0x10ffff) return NULL;
-    FcPattern *p = FcPatternCreate();
-    FcCharSet *chars = FcCharSetCreate();
-    FcCharSetAddChar(chars, cp);
-    FcPatternAddCharSet(p, FC_CHARSET, chars);
-    FcCharSetDestroy(chars);
-    if (emoji) FcPatternAddString(p, FC_FAMILY, (const FcChar8 *)"emoji");
-    else FcPatternAddBool(p, FC_SCALABLE, FcTrue);
-    if (bold) FcPatternAddInteger(p, FC_WEIGHT, FC_WEIGHT_BOLD);
-    FcConfigSubstitute(NULL, p, FcMatchPattern);
-    FcDefaultSubstitute(p);
-    FcResult result;
-    FcFontSet *fonts = FcFontSort(NULL, p, FcFalse, NULL, &result);
-    FcPatternDestroy(p);
-    if (!fonts) return NULL;
-    GBytes *found = NULL;
-    for (int i = 0; i < fonts->nfont; i++) {
-        FcPattern *f = fonts->fonts[i];
-        FcChar8 *file;
-        FcCharSet *coverage;
-        int index = 0, weight = 0;
-        if (FcPatternGetCharSet(f, FC_CHARSET, 0, &coverage) != FcResultMatch ||
-            !FcCharSetHasChar(coverage, cp) ||
-            FcPatternGetString(f, FC_FILE, 0, &file) != FcResultMatch) continue;
-        const char *path = (const char *)file;
-        if (!g_str_has_prefix(path, "/usr/share/fonts/") &&
-            !g_str_has_prefix(path, "/usr/local/share/fonts/")) continue;
-        FcPatternGetInteger(f, FC_INDEX, 0, &index);
-        FcPatternGetInteger(f, FC_WEIGHT, 0, &weight);
-        char *answer = g_strdup_printf("%d|%d|%s", weight >= 180, index & 0xffff, path);
-        found = g_bytes_new_take(answer, strlen(answer));
-        break;
-    }
-    FcFontSetDestroy(fonts);
-    return found;
-}
-#endif
-
 int64_t transport(int64_t op, int64_t id, Slice data) {
     static char *option;
     g_clear_pointer(&current.data, g_bytes_unref);
@@ -621,8 +595,10 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     if (op == 8) return request(data);
     if (op == 26) {
 #ifdef KS_CRYPTO
-        if (!data.len) return 1;
-        current.data = ks_crypto(data.data, data.len);
+        static Service crypto;
+        JsonService run = load_service(&crypto, "crypto.so", "ks_crypto");
+        if (!data.len) return run != NULL;
+        if (run) current.data = run(data.data, data.len);
 #else
         if (!data.len) return 0;
 #endif
@@ -630,13 +606,17 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     }
     if (op == 25) {
 #ifdef KS_ICU
-        current.data = ks_intl(data.data, data.len);
+        static Service intl;
+        JsonService run = load_service(&intl, "intl.so", "ks_intl");
+        if (run) current.data = run(data.data, data.len);
 #endif
         return -2;
     }
     if (op == 23) {
 #ifdef KS_FONTCONFIG
-        current.data = font_for(id >> 2, id & 1, id & 2);
+        static Service font;
+        FontService run = load_service(&font, "font.so", "ks_font");
+        if (run) current.data = run(id >> 2, id & 1, id & 2);
 #endif
         return -2;
     }

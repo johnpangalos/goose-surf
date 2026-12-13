@@ -80,19 +80,29 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
       pkg-config --exists libsoup-3.0 json-c; then
     python3 tools/bundle-host.py > out/assets/host.js
     read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c)"
-    if pkg-config --exists fontconfig; then
-      read -r -a font_flags <<< "$(pkg-config --cflags --libs fontconfig)"
-      host_flags+=(-DKS_FONTCONFIG "${font_flags[@]}")
-    fi
-    if pkg-config --exists libcrypto; then
-      read -r -a crypto_flags <<< "$(pkg-config --cflags --libs libcrypto)"
-      host_flags+=(-DKS_CRYPTO src/native/crypto.c "${crypto_flags[@]}")
-    fi
-    if pkg-config --exists icu-i18n icu-uc; then
-      read -r -a icu_flags <<< "$(pkg-config --cflags --libs icu-i18n icu-uc)"
-      host_flags+=(-DKS_ICU src/native/intl.c "${icu_flags[@]}")
-    fi
-    build_native ks_host ks-serve src/native/host.c "${host_flags[@]}"
+    # Avoid loading locale, font and crypto libraries on jobs that never
+    # use them. The host resolves these modules beside its own executable.
+    mkdir -p out/ks-modules
+    build_service() {
+      local name=$1 flag=$2 opt=-O2
+      local module="out/ks-modules/$name.so"
+      local -a libs
+      shift 2
+      if ! pkg-config --exists "$@"; then
+        rm -f "$module"
+        return
+      fi
+      read -r -a libs <<< "$(pkg-config --cflags --libs glib-2.0 "$@")"
+      if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then opt=-Os; fi
+      "$cc" "$opt" -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+        "src/native/$name.c" -o "$module.new" "${libs[@]}" -lm
+      mv "$module.new" "$module"
+      host_flags+=("-D$flag")
+    }
+    build_service font KS_FONTCONFIG fontconfig
+    build_service crypto KS_CRYPTO libcrypto json-c
+    build_service intl KS_ICU icu-i18n icu-uc json-c
+    build_native ks_host ks-serve src/native/host.c "${host_flags[@]}" -ldl
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
     echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0 and json-c development files' >&2
     exit 1

@@ -316,3 +316,22 @@ For the recorded comparison, use the native build at `ed8965d` and
 also set `BASE_HOST`, `BASE_ENGINE` and `BASE_ASSETS` to the corresponding
 files and packed assets from `2e6a177`. Kitesurf uses an existing
 WebSocket endpoint and is omitted from this launch measurement.
+
+## Installed size and shared libraries
+
+Use the compact build and a fresh destination. Put the unpacked
+Chromium headless shell in its own directory so the count includes
+only that distribution.
+
+```sh
+KS_COMPACT_HOST=1 bash build.sh --browser
+python3 tools/pack-assets.py --runtime out packed
+python3 tools/footprint.py packed --chromium /path/to/chrome-headless-shell
+```
+
+The script counts bytes in ordinary files, including optional modules,
+then adds each distinct external library reported by `ldd` once. The first
+total covers libraries linked by the executables. The second includes
+libraries linked by the optional modules. Each module adds only the
+libraries still missing from the count, in alphabetical order. These
+are file sizes. The PSS measurements above cover resident memory.

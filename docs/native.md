@@ -19,13 +19,22 @@ bash build.sh --browser
 
 ## Running and packaging
 
-The native runtime consists of `out/ks-serve`, `out/ks-engine` and
-`out/assets/` plus the system shared libraries. It listens on 127.0.0.1.
+The native runtime consists of `out/ks-serve`, `out/ks-engine`,
+`out/assets/` and `out/ks-modules/` plus the system shared libraries.
+It listens on 127.0.0.1.
 Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
 the trusted control script `host.js` and a small `scene_host.wasm` for
 [client-side scene playback](../ROADMAP.md#scene-capture-and-streaming).
 The host loads the player only when a client requests it.
+
+The host loads each optional service on first use. System font fallback
+uses `font.so` with Fontconfig, locale formatting uses `intl.so` with ICU
+and additional Web Crypto operations use `crypto.so` with libcrypto.
+The build includes each module when its development packages are present.
+Keep `ks-modules/` beside the actual `ks-serve` executable, even when
+launching it through a symbolic link. Changing `--assets` has no effect
+on the module location.
 
 When the build machine can run `ks-engine` and has `liblz4.so.1`, the build
 records the initial window and its compiled browser scripts. It embeds this
@@ -34,15 +43,16 @@ scripts on startup. The Goose decoder runs without liblz4.
 
 The development directory retains `web.js`. The engine checks its contents
 on launch and compiles locally edited scripts from source. For a smaller
-distribution, pack the assets after the build with Python 3 and
+distribution, pack the runtime after the build with Python 3 and
 `liblz4.so.1`. Use a new output directory.
 
 ```sh
-python3 tools/pack-assets.py out/assets out/packed
-./out/ks-serve --assets out/packed --port 0
+python3 tools/pack-assets.py --runtime out packed
+./packed/ks-serve --engine packed/ks-engine --assets packed/assets --port 0
 ```
 
 Keep the packed assets and executable from the same build together.
+To pack just the data files, use `python3 tools/pack-assets.py out/assets out/packed`.
 If the scripts still match the embedded image, the packer replaces them
 with a 32-byte source digest in `web.seal`. An engine without a matching
 image rejects that directory. Otherwise the packer includes compressed

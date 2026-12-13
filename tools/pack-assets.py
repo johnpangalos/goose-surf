@@ -1,4 +1,4 @@
-"""Pack a built asset tree or embed the initial window. Requires liblz4 at build time."""
+"""Pack assets, a native runtime or the initial window. Requires liblz4 at build time."""
 import argparse
 import ctypes as c
 from hashlib import sha256
@@ -44,9 +44,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("src", type=Path)
 parser.add_argument("dest", type=Path)
 parser.add_argument("--all-fonts", action="store_true", help="also compress regular and bold Liberation Sans")
-parser.add_argument("--embed", action="store_true", help="write the engine image header from --record-prelude on stdin")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--embed", action="store_true", help="write the engine image header from --record-prelude on stdin")
+mode.add_argument("--runtime", action="store_true", help="pack binaries, optional services and assets from a build directory")
 args = parser.parse_args()
 src, dest = args.src, args.dest
+if args.runtime:
+    src, dest = src / "assets", dest / "assets"
 try:
     lz4 = c.CDLL("liblz4.so.1")
 except OSError:
@@ -66,6 +70,17 @@ if args.embed:
 fonts = sorted((src / "fonts").glob("*.ttf"))
 if len(fonts) != 12:
     parser.error("Expected the twelve built-in fonts")
+if args.runtime:
+    args.dest.mkdir()
+    for binary in ("ks-serve", "ks-engine"):
+        shutil.copy(args.src / binary, args.dest / binary)
+    if (args.src / "ks-modules").is_dir():
+        modules = args.dest / "ks-modules"
+        modules.mkdir()
+        for name in ("font.so", "crypto.so", "intl.so"):
+            service = args.src / "ks-modules" / name
+            if service.is_file():
+                shutil.copy(service, modules / name)
 dest.mkdir()
 (dest / "fonts").mkdir()
 if seal.exists() and seal.read_bytes() == digest:
