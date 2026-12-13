@@ -151,8 +151,8 @@ fn html_entity(es: Es&, p: i64, end: i64, in_attr: bool) -> i64 {
         es.hp_nb.clear();
         for j in n { es.hp_nb.push(es.units[s + j]); }
         let h = str_hash_units(es.hp_nb[..]);
-        if es.atoms.contains(h) {
-            let a = atom_units(es, es.hp_nb[..]);
+        let a = existing_atom(es, es.hp_nb[..], h);
+        if a >= 0 {
             let found = es.ents.get(a);
             if found {
                 let info = found;

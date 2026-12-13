@@ -37,6 +37,54 @@ fn v_tdz() -> Val { return Val { k: VK_TDZ, r: 0, n: 0.0 }; }
 fn is_obj(v: Val) -> bool { return v.k == VK_OBJ; }
 fn is_nullish(v: Val) -> bool { return v.k == VK_UNDEF || v.k == VK_NULL; }
 
+// Packed 8-byte NaN-boxed representation for VM storage arenas (Prop.v,
+// Obj.pv, es.els, es.env_vals, es.consts, MapEnt). Any finite double,
+// +/-0.0, +/-Inf, or canonical quiet NaN (0x7FF8000000000000) is < PV_TAG.
+// All non-number kinds pack into negative quiet NaNs:
+//   PV_TAG | ((k & 0xFFFF) << 32) | (r as u32).
+const PV_TAG: u64 = 0xFFF8000000000000;
+const PV_UNDEF: u64 = 0xFFF8000000000000;
+const PV_NULL: u64 = 0xFFF8000100000000;
+const PV_FALSE: u64 = 0xFFF8000200000000;
+const PV_TRUE: u64 = 0xFFF8000200000001;
+const PV_HOLE: u64 = 0xFFF8000700000000;
+const PV_TDZ: u64 = 0xFFF8000800000000;
+const PV_NAN: u64 = 0x7FF8000000000000;
+
+fn val_pack_num(n: f64) -> u64 {
+    if n != n { return PV_NAN; }
+    return binary::bits_of_f64(n);
+}
+fn pv_tag(k: i32, r: i32) -> u64 {
+    return PV_TAG | (((k as! u64) & 0xFFFF) << 32) | ((r as! u32) as u64);
+}
+fn val_pack(v: Val) -> u64 {
+    if v.k == VK_NUM { return val_pack_num(v.n); }
+    return pv_tag(v.k, v.r);
+}
+fn val_unpack(u: u64) -> Val {
+    if u < PV_TAG { return Val { k: VK_NUM, r: 0, n: binary::f64_of_bits(u) }; }
+    return Val { k: ((u >> 32) & 0xFFFF) as! i32, r: (u as! u32) as! i32, n: 0.0 };
+}
+fn pv_k(u: u64) -> i32 {
+    if u < PV_TAG { return VK_NUM; }
+    return ((u >> 32) & 0xFFFF) as! i32;
+}
+fn pv_r(u: u64) -> i32 { return (u as! u32) as! i32; }
+fn pv_num(u: u64) -> f64 {
+    if u < PV_TAG { return binary::f64_of_bits(u); }
+    return 0.0;
+}
+// OC_FUNC packs (world: bits 0..30, materialized: bit 31, pending_name: i32 in bits 32..63) in Obj.pv.
+fn fn_pv(world: i64, mat: bool, pending: i64) -> u64 {
+    let lo = ((world as! u64) & 0x7FFFFFFF) | (if mat { 0x80000000 } else { 0 });
+    let hi = ((pending as! i32) as! u32) as u64;
+    return lo | (hi << 32);
+}
+fn fn_world(pv: u64) -> i64 { return (pv & 0x7FFFFFFF) as! i64; }
+fn fn_mat(pv: u64) -> bool { return (pv & 0x80000000) != 0; }
+fn fn_pending(pv: u64) -> i64 { return (((pv >> 32) as! u32) as! i32) as i64; }
+
 // Object classes.
 const OC_PLAIN: i64 = 0;
 const OC_ARRAY: i64 = 1;
@@ -64,7 +112,7 @@ const OC_BUFFER: i64 = 22;   // a = start in es.bytes, b = length
 
 struct Obj {
     proto: i32 = -1,
-    cls: i32 = 0,
+    cls: i8 = 0,
     extensible: bool = true,
     callable: bool = false,
     ctor: bool = false,
@@ -72,23 +120,24 @@ struct Obj {
     first: i32 = -1,
     last: i32 = -1,
     count: i32 = 0,
-    el_start: i32 = 0,
+    el_start: u32 = 0,
     shape: i32 = -1, // shared index of a contiguous set of built-in properties
-    el_len: i64 = 0,
-    el_cap: i64 = 0,
+    el_len: u32 = 0,
+    el_cap: u32 = 0,
     a: i64 = -1,
     b: i64 = -1,
     c: i64 = -1,
     d: i64 = -1,
-    pv: Val = Val {},
+    pv: u64 = PV_UNDEF,
 }
 
 // A bytecode site can see the same object or many consecutive records.
 // An offset is only a hint. The live property key and flags decide each hit.
-struct FieldCache { object: i64 = -1, prop: i64 = -1, offset: i64 = -1 }
+struct FieldCache { object: i32 = -1, prop: i32 = -1, offset: i32 = -1 }
 const FIELD_SITES: i64 = 1024;
-struct ProtoCache { ver: i64 = -1, proto: i32 = -1, holder: i32 = -1, key: i64 = -1, prop: i32 = -1 }
+struct ProtoCache { ver: i32 = -1, proto: i32 = -1, holder: i32 = -1, key: i32 = -1, prop: i32 = -1 }
 const PROTO_SITES: i64 = 512;
+struct PMapSlot { key: u64 = 0, prop: i32 = -1 }
 
 // Property flags.
 const PF_ENUM: i64 = 1;
@@ -99,36 +148,38 @@ const PF_DELETED: i64 = 16;
 const PF_DEFAULT: i64 = 7;
 const PF_HIDDEN: i64 = 6; // writable + configurable, not enumerable
 
-// Keep the common data-property record to 40 bytes. Only accessors
+// Keep the common data-property record to 17 bytes. Only accessors
 // need a getter/setter pair, owned by a single property and reused on
-// redefinition. Slot zero is the empty pair.
+// redefinition. Accessor properties store their pair index in the packed
+// payload (with kind VK_UNDEF); slot zero is the empty pair.
 struct Accessor { getter: i32 = -1, setter: i32 = -1 }
 struct Prop {
-    key: i64,
-    v: Val,
-    access: i32 = 0,
-    flags: i32 = 7,
+    key: i32,
+    v: u64,
+    flags: u8 = 7,
     next: i32 = -1,
-    prev: i32 = -1,
+}
+fn prop_access(p: Prop) -> i64 {
+    if (p.flags & PF_ACCESSOR) != 0 { return pv_r(p.v); }
+    return 0;
 }
 
 struct Str {
     start: i64,
     len: i64,
-    hash: u64 = 0,
+    hash: u32 = 0,
+    atom: i32 = -1,     // interned twin, -1 unknown
+    chain: i32 = -1,    // next atom with the same hash bucket
     hashed: bool = false,
     managed: bool = false, // can be collected, including traced atoms
-    atom: i32 = -1,     // interned twin, -1 unknown
-    index: i64 = -2,    // array index value, -1 none, -2 unknown
-    chain: i32 = -1,    // next atom with the same hash bucket
-    room: i32 = -1,     // where it can grow, -1 nowhere
 }
 // Units from lo0 to hi0 that a string being added to grows into; lo..hi are taken.
-struct Room { lo0: i64, lo: i64, hi: i64, hi0: i64 }
+struct Room { lo0: i32, lo: i32, hi: i32, hi0: i32 }
 
 struct Sym { desc: i64 = -1, registered: bool = false }
 
-struct Env { parent: i64, start: i64, len: i64, global_key: i64 = -1 }
+// parent <= -2 encodes a global lexical binding index (-2 - parent) in es.env_gkeys.
+struct Env { parent: i32, start: i32, len: i32 }
 
 // Bytecode offsets relative to the function, never pointers into an arena.
 struct Reduction {
@@ -144,24 +195,24 @@ struct Leaf {
 const HOT_CALLS: i64 = 16;
 
 // Function templates: compiled code for one function.
+// Profiling tier state lives in Es.tmpl_tier so pre-fork templates stay read-only.
 struct Tmpl {
-    code_start: i64 = 0,
-    code_len: i64 = 0,
-    nparams: i32 = 0,     // declared length
-    param_start: i32 = -1, // consecutive argument slots bound at frame entry
+    code_start: i32 = 0,
+    code_len: i32 = 0,
     nslots: i32 = 0,      // env size
-    flags: i32 = 0,
     name: i32 = -1,       // atom
-    src_start: i64 = 0,
-    src_end: i64 = 0,
-    this_slot: i32 = -1,
+    src_start: i32 = 0,
+    src_end: i32 = 0,
+    world: i32 = 0,       // whose globals it sees, see Es.realms
+    nparams: i32 = 0,     // declared length
+    flags: u16 = 0,
+    param_start: i16 = -1, // consecutive argument slots bound at frame entry
+    this_slot: i16 = -1,
     args_slot: i32 = -1,
-    newtarget_slot: i32 = -1,
-    func_slot: i32 = -1,
-    self_slot: i32 = -1,   // self binding for named function expressions
-    home_slot: i32 = -1,
-    tier: i64 = 0, // calls until hot, then HOT_CALLS + plan index, -1 for generic, below -1 for host specializations
-    world: i64 = 0,       // whose globals it sees, see Es.realms
+    newtarget_slot: i16 = -1,
+    func_slot: i16 = -1,
+    self_slot: i16 = -1,   // self binding for named function expressions
+    home_slot: i16 = -1,
 }
 const TF_ARROW: i64 = 1;
 const TF_ASYNC: i64 = 2;
@@ -177,8 +228,8 @@ const TF_CLOSED: i64 = 512;   // makes no closures: nothing outlives its environ
 struct Source { start: i64, len: i64, name: i64 }
 
 // Map/Set storage.
-struct MapEnt { key: Val, v: Val, tab: i64 = -1, next: i64 = -1, prev: i64 = -1, chain: i64 = -1, live: bool = true }
-struct MapTab { first: i64 = -1, last: i64 = -1, size: i64 = 0 }
+struct MapEnt { key: u64, v: u64, tab: i32 = -1, next: i32 = -1, chain: i32 = -1, live: bool = true }
+struct MapTab { first: i32 = -1, last: i32 = -1, size: i32 = 0 }
 
 // Promise records.
 struct PromiseRec { state: i64 = 0, value: Val = Val {}, first: i64 = -1, last: i64 = -1, handled: bool = false }
@@ -549,15 +600,15 @@ struct HostTimer { id: i64, due: i64, fn_v: Val, interval: i64, live: bool, real
 
 root struct Es {
     units: u16[>..] = [],
-    recent_text: i64[>..] = [],
+    recent_text: i32[>..] = [],
     strs: Str[>..] = [], rooms: Room[>..] = [],
-    atoms: dictionary<u64, i64> = dictionary<u64, i64> {},
+    base_atoms: i32[>..] = [], atom_buckets: i32[>..] = [], atom_count: i64 = 0,
     syms: Sym[>..] = [],
     objs: Obj[>..] = [],
     gc_nodes: bool[>..] = [], gc_tree: i64[>..] = [], gc_pixel_next: i64 = 0,
     collections: i64 = 0, heap_peak: i64 = 0, heap_initial: i64 = 0,
     gc_retired: i64 = 0, gc_finish: bool = false,
-    gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
+    gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_base_objs: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
     gc_units_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
@@ -589,11 +640,15 @@ root struct Es {
     scan_proto: i32 = -1,
     scan_proto_ver: i64 = -1,
     scan_proto_tier: i32 = 0,
-    pmap: dictionary<u64, i64> = dictionary<u64, i64> {},
-    els: Val[>..] = [],
+    base_pmap: PMapSlot[>..] = [],
+    pmap_slots: PMapSlot[>..] = [],
+    pmap_count: i64 = 0,
+    els: u64[>..] = [],
     envs: Env[>..] = [],
-    env_vals: Val[>..] = [],
+    env_gkeys: i64[>..] = [],
+    env_vals: u64[>..] = [],
     tmpls: Tmpl[>..] = [],
+    tmpl_tier: i16[>..] = [],
     script_literals: i64[>..] = [], // managed name and value operands of scripts
     scripts: ScriptMark[>..] = [], gc_script_next: i64 = 0,
     script_refs: i32[>..] = [], // word offsets of absolute bytecode operands
@@ -604,7 +659,7 @@ root struct Es {
     wide_code: i32[>..] = [],
     reductions: Reduction[>..] = [],
     leaves: Leaf[>..] = [],
-    consts: Val[>..] = [],
+    consts: u64[>..] = [],
     sources: Source[>..] = [],
     src: u8[>..] = [],
     // Where code comes from: the scripts, in order, and the places in src of
@@ -621,7 +676,8 @@ root struct Es {
     // Map/Set
     maptabs: MapTab[>..] = [],
     mapents: MapEnt[>..] = [],
-    mapidx: dictionary<u64, i64> = dictionary<u64, i64> {},
+    map_buckets: i32[>..] = [],
+    map_live: i64 = 0,
     // Promises & jobs
     promises: PromiseRec[>..] = [],
     free_promise: i64 = -1, free_reaction: i64 = -1,
@@ -684,8 +740,8 @@ root struct Es {
     console: u8[>..] = [],
     depth: i64 = 0,
     // regex
-    re_code: i64[>..] = [],
-    re_progs: i64[>..] = [],
+    re_code: i32[>..] = [],
+    re_progs: i32[>..] = [],
     re_caps: i64[>..] = [],
     re_stack: i64[>..] = [],
     re_s_start: i64 = 0,
@@ -1291,13 +1347,14 @@ fn str_hash_units(u: const u16[:]) -> u64 {
     }
     return h;
 }
+fn str_hash32(h: u64) -> u32 { return (h ^ (h >> 32)) as! u32; }
 fn str_hash(es: Es&, id: i64) -> u64 {
-    if es.strs[id].hashed { return es.strs[id].hash; }
+    if es.strs[id].hashed { return es.strs[id].hash as u64; }
     let s = es.strs[id];
-    let h = str_hash_units(es.units[s.start..s.start + s.len]);
+    let h = str_hash32(str_hash_units(es.units[s.start..s.start + s.len]));
     es.strs[id].hash = h;
     es.strs[id].hashed = true;
-    return h;
+    return h as u64;
 }
 
 // Only opt in freshly allocated JS results. Native records can store raw
@@ -1323,7 +1380,7 @@ fn manage_result(es: Es&, id: i64) -> i64 {
         es.strs.pop();
         if es.strs[slot].len <= 128 && es.recent_text.len > 0 {
             let at = (es.strs[slot].hash & 8191) as! i64;
-            if es.recent_text[at] == id { es.recent_text[at] = slot; }
+            if es.recent_text[at] == id { es.recent_text[at] = slot as i32; }
         }
     }
     es.strs[slot].managed = true;
@@ -1358,7 +1415,7 @@ fn js_tail(es: Es&, start: i64) -> i64 {
 // Only discard units owned by this append. Concatenation can share a prefix.
 fn str_appended(es: Es&, start: i64, discard: i64, js: bool) -> i64 {
     let len = es.units.len - start;
-    if len <= 128 && es.gc_floor > 0 {
+    if len <= 128 && (es.gc_floor > 0 || es.tmpls.len > 0) {
         let id = es.strs.len;
         let result = short_text(es, start, len, js);
         if result != id { es.units.resize(discard); }
@@ -1372,9 +1429,10 @@ fn str_appended(es: Es&, start: i64, discard: i64, js: bool) -> i64 {
 fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
     if es.recent_text.len == 0 { es.recent_text.resize(8192, -1); }
     let text = es.units[start..start + len];
-    let hash = str_hash_units(text);
+    let hash64 = str_hash_units(text);
+    let hash = str_hash32(hash64);
     let slot = (hash & 8191) as! i64;
-    let old = es.recent_text[slot];
+    let old: i64 = es.recent_text[slot];
     if old >= 0 {
         let t = es.strs[old];
         if t.hash == hash && t.len == len && es.units[t.start..t.start+len] == text {
@@ -1383,14 +1441,14 @@ fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
             return old;
         }
     }
-    // The prelude builds identical names for every child document.
+    // The prelude builds identical names for every child document and during boot.
     // Use the canonical lookup even when a short-cache entry collided.
-    if es.loading_prelude {
-        let shared = existing_atom(es, text, hash);
-        if shared >= 0 { es.recent_text[slot] = shared; return permanent_atom(es, shared); }
+    if es.loading_prelude || es.gc_floor == 0 {
+        let shared = existing_atom(es, text, hash64);
+        if shared >= 0 { es.recent_text[slot] = shared as i32; return permanent_atom(es, shared); }
     }
     let id = es.strs.len;
-    es.recent_text[slot] = id;
+    es.recent_text[slot] = id as i32;
     es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
     if es.loading_prelude { return intern(es, id); }
     return id;
@@ -1404,11 +1462,12 @@ fn str_new_units(es: Es&, u: const u16[:]) -> i64 {
 fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     let s = es.strs[id];
     if lo == 0 && hi == s.len { return id; }
-    if hi - lo <= 128 && es.gc_floor > 0 && !es.loading_prelude && !es.gc_host {
+    if hi - lo <= 128 && !es.loading_prelude && !es.gc_host && (es.gc_floor > 0 || es.tmpls.len > 0) {
         let before = es.strs.len;
         let part = short_text(es, s.start + lo, hi - lo, true);
         if part < before { return part; }
-        return manage_result(es, part);
+        if es.gc_floor > 0 { return manage_result(es, part); }
+        return part;
     }
     let nid = es.strs.len;
     es.strs.push(Str { start: s.start + lo, len: hi - lo });
@@ -1524,6 +1583,23 @@ fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
     if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
     return v;
 }
+// Rooms occupy disjoint monotonic spans in es.units, so locate by binary search.
+fn room_for(es: const Es&, at: i64) -> i64 {
+    let n = es.rooms.len;
+    if n == 0 { return -1; }
+    let last = es.rooms[n - 1];
+    if at >= last.lo0 && at <= last.hi0 { return n - 1; }
+    var lo: i64 = 0;
+    var hi = n - 1;
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        let r = es.rooms[m];
+        if at < r.lo0 { hi = m; }
+        else if at > r.hi0 { lo = m + 1; }
+        else { return m; }
+    }
+    return -1;
+}
 fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     if es.strs[a].len == 0 { return b; }
     if es.strs[b].len == 0 { return a; }
@@ -1531,11 +1607,11 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     let sb = es.strs[b];
     // Extend in place when a ends the arena.
     if sa.start + sa.len == es.units.len {
-        let start = sa.start;
+        let start: i64 = sa.start;
         for i in sb.len { es.units.push(es.units[sb.start + i]); }
         return str_appended(es, start, start + sa.len, true);
     }
-    let n = sa.len + sb.len;
+    let n: i64 = sa.len + sb.len;
     if n < 64 {
         let start = es.units.len;
         for i in sa.len { es.units.push(es.units[sa.start + i]); }
@@ -1544,22 +1620,26 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     }
     // One that keeps being added to has room on that side for as much again,
     // and shares what it has with what it becomes.
-    if sa.room >= 0 {
-        let r = es.rooms[sa.room];
-        if r.hi == sa.start + sa.len && r.hi + sb.len <= r.hi0 {
-            for i in sb.len { es.units[r.hi + i] = es.units[sb.start + i]; }
-            es.rooms[sa.room].hi = r.hi + sb.len;
-            es.strs.push(Str { start: sa.start, len: n, room: sa.room });
-            return es.strs.len - 1;
+    if es.rooms.len > 0 {
+        let ra = room_for(es, sa.start + sa.len);
+        if ra >= 0 {
+            let r = es.rooms[ra];
+            if r.hi == sa.start + sa.len && sa.start >= r.lo && r.hi + sb.len <= r.hi0 {
+                for i in sb.len { es.units[r.hi + i] = es.units[sb.start + i]; }
+                es.rooms[ra].hi = (r.hi + sb.len) as i32;
+                es.strs.push(Str { start: sa.start, len: n });
+                return es.strs.len - 1;
+            }
         }
-    }
-    if sb.room >= 0 {
-        let r = es.rooms[sb.room];
-        if r.lo == sb.start && r.lo - sa.len >= r.lo0 {
-            for i in sa.len { es.units[r.lo - sa.len + i] = es.units[sa.start + i]; }
-            es.rooms[sb.room].lo = r.lo - sa.len;
-            es.strs.push(Str { start: r.lo - sa.len, len: n, room: sb.room });
-            return es.strs.len - 1;
+        let rb = room_for(es, sb.start);
+        if rb >= 0 {
+            let r = es.rooms[rb];
+            if r.lo == sb.start && sb.start + sb.len <= r.hi && r.lo - sa.len >= r.lo0 {
+                for i in sa.len { es.units[r.lo - sa.len + i] = es.units[sa.start + i]; }
+                es.rooms[rb].lo = (r.lo - sa.len) as i32;
+                es.strs.push(Str { start: r.lo - sa.len, len: n });
+                return es.strs.len - 1;
+            }
         }
     }
     let lo0 = es.units.len;
@@ -1569,8 +1649,8 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     es.units.resize(lo + n + after, 0);
     for i in sa.len { es.units[lo + i] = es.units[sa.start + i]; }
     for i in sb.len { es.units[lo + sa.len + i] = es.units[sb.start + i]; }
-    es.rooms.push(Room { lo0: lo0, lo: lo, hi: lo + n, hi0: lo + n + after });
-    es.strs.push(Str { start: lo, len: n, room: (es.rooms.len - 1) as i32 });
+    es.rooms.push(Room { lo0: lo0 as i32, lo: lo as i32, hi: (lo + n) as i32, hi0: (lo + n + after) as i32 });
+    es.strs.push(Str { start: lo, len: n });
     return es.strs.len - 1;
 }
 
@@ -1581,55 +1661,124 @@ fn permanent_atom(es: Es&, id: i64) -> i64 {
     if es.strs[id].managed { es.strs[id].managed = false; }
     return id;
 }
+fn atom_rehash(es: Es&, cap: i64) {
+    let old = es.atom_buckets.len;
+    var tmp: i32[>..] = [];
+    tmp.resize(cap, -1);
+    let mask = (cap - 1) as u32;
+    for i in old {
+        var cur: i64 = es.atom_buckets[i];
+        while cur >= 0 {
+            let next = es.strs[cur].chain;
+            let slot = (es.strs[cur].hash & mask) as! i64;
+            es.strs[cur].chain = tmp[slot];
+            tmp[slot] = cur as i32;
+            cur = next;
+        }
+    }
+    es.atom_buckets.clear();
+    es.atom_buckets.append(tmp[..]);
+}
+fn atom_insert_bucket(es: Es&, id: i64, h: u32) {
+    if es.atom_buckets.len == 0 { es.atom_buckets.resize(256, -1); }
+    else if es.atom_count >= es.atom_buckets.len { atom_rehash(es, es.atom_buckets.len * 2); }
+    let slot = (h & ((es.atom_buckets.len - 1) as u32)) as! i64;
+    es.strs[id].chain = es.atom_buckets[slot];
+    es.atom_buckets[slot] = id as i32;
+    es.atom_count += 1;
+}
+fn atom_base_slot(h: u32, n: i64) -> i64 {
+    return (((h as u64) * (n as u64)) >> 32) as! i64;
+}
+fn atom_freeze(es: Es&) {
+    if es.atom_buckets.len == 0 || es.base_atoms.len > 0 { return; }
+    let n = max(64, es.atom_count);
+    es.base_atoms.resize(n, -1);
+    for i in es.atom_buckets.len {
+        var cur: i64 = es.atom_buckets[i];
+        while cur >= 0 {
+            let next = es.strs[cur].chain;
+            let slot = atom_base_slot(es.strs[cur].hash, n);
+            es.strs[cur].chain = es.base_atoms[slot];
+            es.base_atoms[slot] = cur as i32;
+            cur = next;
+        }
+    }
+    es.atom_buckets.clear();
+    es.atom_count = 0;
+}
 fn intern(es: Es&, id: i64) -> i64 {
     let a = es.strs[id].atom;
     if a >= 0 { return permanent_atom(es, a); }
-    let h = str_hash(es, id);
-    let found = es.atoms.get(h);
-    var head: i64 = -1;
-    if found { head = found; }
-    var cur = head;
-    while cur >= 0 {
-        if str_eq(es, cur, id) {
-            es.strs[id].atom = cur as i32;
-            return permanent_atom(es, cur);
+    let h = str_hash(es, id) as! u32;
+    if es.base_atoms.len > 0 {
+        var cur: i64 = es.base_atoms[atom_base_slot(h, es.base_atoms.len)];
+        while cur >= 0 {
+            if es.strs[cur].hash == h && str_eq(es, cur, id) {
+                es.strs[id].atom = cur as i32;
+                return permanent_atom(es, cur);
+            }
+            cur = es.strs[cur].chain;
         }
-        cur = es.strs[cur].chain;
+    }
+    if es.atom_buckets.len > 0 {
+        var cur: i64 = es.atom_buckets[(h & ((es.atom_buckets.len - 1) as u32)) as! i64];
+        while cur >= 0 {
+            if es.strs[cur].hash == h && str_eq(es, cur, id) {
+                es.strs[id].atom = cur as i32;
+                return permanent_atom(es, cur);
+            }
+            cur = es.strs[cur].chain;
+        }
     }
     es.strs[id].managed = false;
     es.strs[id].atom = id as i32;
-    es.strs[id].chain = head as i32;
-    if head >= 0 { es.atoms.update(h, id) { it = id; }; }
-    else { es.atoms.insert(h, id); }
+    atom_insert_bucket(es, id, h);
     return id;
 }
 fn atom(es: Es&, b: const u8[:]) -> i64 {
     // Fast path: look up without allocating when ASCII.
-    var h: u64 = 14695981039346656037;
+    var h64: u64 = 14695981039346656037;
     var ascii = true;
     for c in b {
         if c >= 0x80 { ascii = false; }
-        h = h ^ (c as u64);
-        h = h * 1099511628211;
+        h64 = h64 ^ (c as u64);
+        h64 = h64 * 1099511628211;
     }
     if ascii {
-        let found = es.atoms.get(h);
-        if found {
-            var cur: i64 = found;
+        let h = str_hash32(h64);
+        if es.base_atoms.len > 0 {
+            var cur: i64 = es.base_atoms[atom_base_slot(h, es.base_atoms.len)];
             while cur >= 0 {
-                if str_eq_ascii(es, cur, b) { return permanent_atom(es, cur); }
+                if es.strs[cur].hash == h && str_eq_ascii(es, cur, b) { return permanent_atom(es, cur); }
+                cur = es.strs[cur].chain;
+            }
+        }
+        if es.atom_buckets.len > 0 {
+            var cur: i64 = es.atom_buckets[(h & ((es.atom_buckets.len - 1) as u32)) as! i64];
+            while cur >= 0 {
+                if es.strs[cur].hash == h && str_eq_ascii(es, cur, b) { return permanent_atom(es, cur); }
                 cur = es.strs[cur].chain;
             }
         }
     }
     return intern(es, str_new(es, b));
 }
-fn existing_atom(es: const Es&, u: const u16[:], h: u64) -> i64 {
-    let found = es.atoms.get(h);
-    if found {
-        var cur: i64 = found;
+fn existing_atom_h32(es: const Es&, u: const u16[:], h: u32) -> i64 {
+    if es.base_atoms.len > 0 {
+        var cur: i64 = es.base_atoms[atom_base_slot(h, es.base_atoms.len)];
         while cur >= 0 {
-            if es.strs[cur].len == u.len {
+            if es.strs[cur].hash == h && es.strs[cur].len == u.len {
+                let s = es.strs[cur];
+                if es.units[s.start..s.start + s.len] == u { return cur; }
+            }
+            cur = es.strs[cur].chain;
+        }
+    }
+    if es.atom_buckets.len > 0 {
+        var cur: i64 = es.atom_buckets[(h & ((es.atom_buckets.len - 1) as u32)) as! i64];
+        while cur >= 0 {
+            if es.strs[cur].hash == h && es.strs[cur].len == u.len {
                 let s = es.strs[cur];
                 if es.units[s.start..s.start + s.len] == u { return cur; }
             }
@@ -1637,6 +1786,9 @@ fn existing_atom(es: const Es&, u: const u16[:], h: u64) -> i64 {
         }
     }
     return -1;
+}
+fn existing_atom(es: const Es&, u: const u16[:], h: u64) -> i64 {
+    return existing_atom_h32(es, u, str_hash32(h));
 }
 fn atom_units(es: Es&, u: const u16[:]) -> i64 {
     let id = existing_atom(es, u, str_hash_units(u));
@@ -1656,7 +1808,7 @@ fn traced_atom(es: Es&, u: const u16[:]) -> i64 {
     }
     let at = es.units.len;
     es.units.append(u);
-    es.strs.push(Str { start: at, len: u.len, hash: hash, hashed: true });
+    es.strs.push(Str { start: at, len: u.len, hash: str_hash32(hash), hashed: true });
     if !traced { return intern(es, es.strs.len - 1); }
     let slot = manage_result(es, es.strs.len - 1);
     let id = intern(es, slot);
@@ -1664,24 +1816,23 @@ fn traced_atom(es: Es&, u: const u16[:]) -> i64 {
     return id;
 }
 
-// Canonical array index of a string, or -1.
-fn str_index(es: Es&, id: i64) -> i64 {
-    let cached = es.strs[id].index;
-    if cached != -2 { return cached; }
+// Canonical array index of a string, or -1. Never mutates es.strs so
+// pre-fork string pages stay copy-on-write shared across pages.
+fn str_index(es: const Es&, id: i64) -> i64 {
     let s = es.strs[id];
-    var r: i64 = -1;
-    if s.len > 0 && s.len <= 10 {
-        var v: i64 = 0;
-        var ok = true;
-        for i in s.len {
-            let c: i64 = es.units[s.start + i];
-            if c < 48 || c > 57 { ok = false; break; }
-            v = v * 10 + (c - 48);
-        }
-        if ok && (s.len == 1 || es.units[s.start] != 48) && v < 4294967295 { r = v; }
+    if s.len <= 0 || s.len > 10 { return -1; }
+    let c0: i64 = es.units[s.start];
+    if c0 < 48 || c0 > 57 { return -1; }
+    if s.len == 1 { return c0 - 48; }
+    if c0 == 48 { return -1; }
+    var v: i64 = c0 - 48;
+    for i in 1..s.len {
+        let c: i64 = es.units[s.start + i];
+        if c < 48 || c > 57 { return -1; }
+        v = v * 10 + (c - 48);
     }
-    es.strs[id].index = r;
-    return r;
+    if v < 4294967295 { return v; }
+    return -1;
 }
 
 fn sym_new(es: Es&, desc: i64) -> i64 {
@@ -1941,11 +2092,11 @@ fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
     if es.gc_free >= 0 {
         let id = es.gc_free;
         es.gc_free = es.objs[id].a;
-        es.objs[id] = Obj { proto: proto as i32, cls: cls as! i32 };
+        es.objs[id] = Obj { proto: proto as i32, cls: cls as! i8 };
         return id;
     }
     let id = es.objs.len;
-    es.objs.push(Obj { proto: proto as i32, cls: cls as! i32 });
+    es.objs.push(Obj { proto: proto as i32, cls: cls as! i8 });
     return id;
 }
 fn plain_obj(es: Es&) -> i64 { return obj_new(es, P_OBJECT, OC_PLAIN); }
@@ -2020,46 +2171,167 @@ fn realm_this(es: const Es&, world: i64) -> i64 {
 fn realm_global(es: const Es&, world: i64) -> i64 { return es.realms[world >> 1].global; }
 // Is the function part of the prelude?
 fn is_prelude(es: const Es&, t: i64) -> bool { return t < es.quiet_tmpls; }
+fn pmap_hash(k: u64) -> u64 {
+    var x = k ^ (k >> 30);
+    x = x * 0xBF58476D1CE4E5B9;
+    return x ^ (x >> 27);
+}
+fn pmap_get_base(es: const Es&, key: u64) -> i64 {
+    let n = es.base_pmap.len;
+    if n == 0 { return -1; }
+    var i = (((pmap_hash(key) >> 32) * (n as u64)) >> 32) as! i64;
+    loop {
+        let s = es.base_pmap[i];
+        if s.prop < 0 { return -1; }
+        if s.key == key { return s.prop; }
+        i += 1;
+        if i == n { i = 0; }
+    }
+}
+fn pmap_get(es: const Es&, key: u64) -> i64 {
+    let n = es.pmap_slots.len;
+    if n == 0 { return -1; }
+    let mask = n - 1;
+    var i = (pmap_hash(key) & (mask as u64)) as! i64;
+    loop {
+        let s = es.pmap_slots[i];
+        if s.prop < 0 { return -1; }
+        if s.key == key { return s.prop; }
+        i = (i + 1) & mask;
+    }
+}
+fn pmap_grow(es: Es&, cap: i64) {
+    let old = es.pmap_slots.len;
+    var tmp: PMapSlot[>..] = [];
+    tmp.resize(cap, PMapSlot {});
+    let mask = cap - 1;
+    for i in old {
+        let s = es.pmap_slots[i];
+        if s.prop < 0 { continue; }
+        var j = (pmap_hash(s.key) & (mask as u64)) as! i64;
+        while tmp[j].prop >= 0 { j = (j + 1) & mask; }
+        tmp[j] = s;
+    }
+    es.pmap_slots.clear();
+    es.pmap_slots.append(tmp[..]);
+}
+fn pmap_insert(es: Es&, key: u64, prop: i64) {
+    if es.pmap_slots.len == 0 { es.pmap_slots.resize(64, PMapSlot {}); }
+    else if (es.pmap_count + 1) * 3 > es.pmap_slots.len * 2 { pmap_grow(es, es.pmap_slots.len * 2); }
+    let mask = es.pmap_slots.len - 1;
+    var i = (pmap_hash(key) & (mask as u64)) as! i64;
+    loop {
+        let p = es.pmap_slots[i].prop;
+        if p < 0 {
+            es.pmap_slots[i] = PMapSlot { key: key, prop: prop as i32 };
+            es.pmap_count += 1;
+            return;
+        }
+        if es.pmap_slots[i].key == key {
+            es.pmap_slots[i].prop = prop as i32;
+            return;
+        }
+        i = (i + 1) & mask;
+    }
+}
+fn pmap_remove(es: Es&, key: u64) {
+    let n = es.pmap_slots.len;
+    if n == 0 { return; }
+    let mask = n - 1;
+    var i = (pmap_hash(key) & (mask as u64)) as! i64;
+    loop {
+        let p = es.pmap_slots[i].prop;
+        if p < 0 { return; }
+        if es.pmap_slots[i].key == key { break; }
+        i = (i + 1) & mask;
+    }
+    var j = i;
+    loop {
+        j = (j + 1) & mask;
+        if es.pmap_slots[j].prop < 0 { break; }
+        let h = (pmap_hash(es.pmap_slots[j].key) & (mask as u64)) as! i64;
+        if ((j - h) & mask) >= ((j - i) & mask) {
+            es.pmap_slots[i] = es.pmap_slots[j];
+            i = j;
+        }
+    }
+    es.pmap_slots[i] = PMapSlot {};
+    es.pmap_count -= 1;
+}
+fn pmap_detach(es: Es&, obj: i64) {
+    es.objs[obj].shape = -1;
+    es.objs[obj].indexed = true;
+    var p: i64 = es.objs[obj].first;
+    while p >= 0 {
+        pmap_insert(es, pkey(obj, es.props[p].key), p);
+        p = es.props[p].next;
+    }
+}
+fn pmap_freeze(es: Es&) {
+    if es.pmap_count == 0 || es.base_pmap.len > 0 { return; }
+    let n = max(8, (es.pmap_count * 3 + 1) / 2);
+    es.base_pmap.resize(n, PMapSlot {});
+    for i in es.pmap_slots.len {
+        let s = es.pmap_slots[i];
+        if s.prop < 0 { continue; }
+        var j = (((pmap_hash(s.key) >> 32) * (n as u64)) >> 32) as! i64;
+        while es.base_pmap[j].prop >= 0 {
+            j += 1;
+            if j == n { j = 0; }
+        }
+        es.base_pmap[j] = s;
+    }
+    for i in es.objs.len {
+        if es.objs[i].cls >= 0 && es.objs[i].indexed {
+            es.objs[i].indexed = false;
+            es.objs[i].shape = -2;
+        }
+    }
+    es.pmap_slots.clear();
+    es.pmap_count = 0;
+}
 // Small objects already have an ordered list. Avoid allocating a second
 // index for each short-lived descriptor, result or function. Once promoted,
 // keep the index even after deletions so repeated edits never rebuild it.
+// shape == -2 marks a pre-fork indexed object backed by read-only base_pmap.
 const SMALL_PROPS: i64 = 6;
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
     if !es.objs[obj].indexed {
+        let sh = es.objs[obj].shape;
+        if sh == -2 { return pmap_get_base(es, pkey(obj, key)); }
         // Fresh frame prototypes have identical key offsets. The first
         // change to the key set detaches the object from this index.
-        if es.objs[obj].shape >= 0 {
-            let at = es.seed_index.get(pkey(es.objs[obj].shape, key));
+        if sh >= 0 {
+            let at = es.seed_index.get(pkey(sh, key));
             if at { return es.objs[obj].first + at; }
             return -1;
         }
-        var p = es.objs[obj].last;
+        var p: i64 = es.objs[obj].first;
         while p >= 0 {
             if es.props[p].key == key { return p; }
-            p = es.props[p].prev;
+            p = es.props[p].next;
         }
         return -1;
     }
-    let found = es.pmap.get(pkey(obj, key));
-    if found { return found; }
-    return -1;
+    return pmap_get(es, pkey(obj, key));
 }
 // Only for ordinary objects. Props append in order, and removal leaves
 // a tombstone. An unbroken range therefore belongs entirely to this object.
 fn cached_field(es: Es&, site: i64, o: i64, key: i64) -> i64 {
+    if es.field_ic.len == 0 { es.field_ic.resize(FIELD_SITES, FieldCache {}); }
     let at = site & (FIELD_SITES - 1);
     let ic = es.field_ic[at];
     let first = es.objs[o].first;
     let last = es.objs[o].last;
     if first < 0 { return -1; }
-    var p = ic.prop;
+    var p: i64 = ic.prop;
     if ic.object != o {
         if ic.offset < 0 || last - first + 1 != es.objs[o].count { p = -1; }
         else { p = first + ic.offset; }
     }
     if p >= first && p <= last && es.props[p].key == key && (es.props[p].flags & PF_DELETED) == 0 { return p; }
     p = own_prop(es, o, key);
-    if p >= 0 { es.field_ic[at] = FieldCache { object: o, prop: p, offset: p - first }; }
+    if p >= 0 { es.field_ic[at] = FieldCache { object: o as i32, prop: p as i32, offset: (p - first) as i32 }; }
     return p;
 }
 fn mark_proto(es: Es&, o: i64) {
@@ -2087,7 +2359,7 @@ recursive fn cached_proto_walk(es: Es&, at: i64, start_proto: i64, key: i64) -> 
         mark_proto(es, o);
         let p = own_prop(es, o, key);
         if p >= 0 {
-            es.proto_ic[at] = ProtoCache { ver: es.proto_ver, proto: start_proto as i32, holder: o as i32, key: key, prop: p as i32 };
+            es.proto_ic[at] = ProtoCache { ver: es.proto_ver as! i32, proto: start_proto as i32, holder: o as i32, key: key as i32, prop: p as i32 };
             return p;
         }
         o = es.objs[o].proto;
@@ -2097,10 +2369,11 @@ recursive fn cached_proto_walk(es: Es&, at: i64, start_proto: i64, key: i64) -> 
     return -2;
 }
 fn cached_proto_prop(es: Es&, site: i64, start_proto: i64, key: i64) -> i64 {
-    if start_proto < 0 || es.proto_ic.len == 0 { return -2; }
+    if start_proto < 0 { return -2; }
+    if es.proto_ic.len == 0 { es.proto_ic.resize(PROTO_SITES, ProtoCache {}); }
     let at = site & (PROTO_SITES - 1);
     let ic = es.proto_ic[at];
-    if ic.ver == es.proto_ver && ic.proto == start_proto && ic.key == key {
+    if ic.ver == (es.proto_ver as! i32) && ic.proto == start_proto && ic.key == key {
         let h: i64 = ic.holder;
         let p: i64 = ic.prop;
         if h >= 0 && es.objs[h].count > 0 && p >= es.objs[h].first && p <= es.objs[h].last {
@@ -2113,55 +2386,63 @@ fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     proto_touch(es, obj);
     let id = es.props.len as i32;
     let last = es.objs[obj].last;
-    es.props.push(Prop { key: key, v: v, flags: flags as i32, prev: last });
+    es.props.push(Prop { key: key as i32, v: val_pack(v), flags: flags as u8 });
     if last >= 0 { es.props[last].next = id; } else { es.objs[obj].first = id; }
     es.objs[obj].last = id;
     es.objs[obj].count += 1;
     if es.objs[obj].indexed {
-        es.pmap.insert(pkey(obj, key), id);
-    } else if es.objs[obj].count > SMALL_PROPS || es.objs[obj].shape >= 0 {
-        es.objs[obj].shape = -1;
-        es.objs[obj].indexed = true;
-        var p = es.objs[obj].first;
-        while p >= 0 {
-            es.pmap.insert(pkey(obj, es.props[p].key), p);
-            p = es.props[p].next;
-        }
+        pmap_insert(es, pkey(obj, key), id);
+    } else if es.objs[obj].count > SMALL_PROPS || es.objs[obj].shape != -1 {
+        pmap_detach(es, obj);
     }
     return id;
 }
 fn remove_prop(es: Es&, obj: i64, p: i64) {
     proto_touch(es, obj);
-    es.objs[obj].shape = -1;
+    let was_base = es.objs[obj].shape == -2;
+    if !was_base { es.objs[obj].shape = -1; }
     let pr = es.props[p];
-    if pr.prev >= 0 { es.props[pr.prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
-    if pr.next >= 0 { es.props[pr.next].prev = pr.prev; } else { es.objs[obj].last = pr.prev; }
-    es.props[p].flags = PF_DELETED as i32;
+    let first: i64 = es.objs[obj].first;
+    var prev: i64 = -1;
+    if p != first {
+        if p > first && (es.props[p - 1].flags & PF_DELETED) == 0 && es.props[p - 1].next == p {
+            prev = p - 1;
+        } else {
+            var cur = first;
+            while cur >= 0 && es.props[cur].next != p { cur = es.props[cur].next; }
+            prev = cur;
+        }
+    }
+    if prev >= 0 { es.props[prev].next = pr.next; } else { es.objs[obj].first = pr.next; }
+    if pr.next < 0 { es.objs[obj].last = prev as i32; }
+    es.props[p].flags = PF_DELETED as u8;
+    es.props[p].next = -1;
     es.objs[obj].count -= 1;
-    if es.objs[obj].indexed { es.pmap.remove(pkey(obj, pr.key)); }
+    if was_base { pmap_detach(es, obj); }
+    else if es.objs[obj].indexed { pmap_remove(es, pkey(obj, pr.key)); }
 }
 // Define or overwrite a data property (no checks).
 fn put_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
     let p = own_prop(es, obj, key);
     if p >= 0 {
         proto_touch(es, obj);
-        es.props[p].v = v;
-        es.props[p].flags = flags as i32;
         clear_access(es, p);
+        es.props[p].v = val_pack(v);
+        es.props[p].flags = flags as u8;
         return;
     }
     add_prop(es, obj, key, v, flags);
 }
 fn clear_access(es: Es&, p: i64) {
-    let a = es.props[p].access;
+    let a = prop_access(es.props[p]);
     if a != 0 { es.accessors[a] = Accessor {}; }
 }
 fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
-    let a = es.props[p].access;
+    let a = prop_access(es.props[p]);
     let pair = Accessor { getter: getter as i32, setter: setter as i32 };
     if a != 0 { es.accessors[a] = pair; }
     else {
-        es.props[p].access = es.accessors.len as i32;
+        es.props[p].v = pv_tag(VK_UNDEF, es.accessors.len as i32);
         es.accessors.push(pair);
     }
 }
@@ -2173,12 +2454,12 @@ fn put_accessor(es: Es&, obj: i64, key: i64, getter: i64, setter: i64, flags: i6
     var g = getter;
     var s = setter;
     if (old.flags & PF_ACCESSOR) != 0 {
-        if g < 0 { g = es.accessors[old.access].getter; }
-        if s < 0 { s = es.accessors[old.access].setter; }
+        let old_a = prop_access(old);
+        if g < 0 { g = es.accessors[old_a].getter; }
+        if s < 0 { s = es.accessors[old_a].setter; }
     }
-    es.props[p].v = v_undef();
-    es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as i32;
     set_access(es, p, g, s);
+    es.props[p].flags = ((flags | PF_ACCESSOR) & ~PF_WRITE) as u8;
 }
 fn put_named(es: Es&, obj: i64, name: const u8[:], v: Val) {
     put_prop(es, obj, atom(es, name), v, PF_HIDDEN);
@@ -2199,14 +2480,15 @@ fn el_hash(i: i64, mask: i64) -> i64 {
     return ((h ^ u) as! i64) & mask;
 }
 fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
+    let pv = val_pack(v);
     if es.objs[obj].el_cap == 0 {
-        es.objs[obj].el_start = es.els.len as i32;
-        es.els.push(v);
+        es.objs[obj].el_start = es.els.len as u32;
+        es.els.push(pv);
     } else {
-        es.els[es.objs[obj].el_start] = v;
+        es.els[es.objs[obj].el_start] = pv;
     }
     es.objs[obj].el_cap = 1;
-    es.objs[obj].el_len = n;
+    es.objs[obj].el_len = n as u32;
 }
 fn el_compact(es: const Es&, obj: i64) -> bool {
     return es.objs[obj].el_len > es.objs[obj].el_cap;
@@ -2217,21 +2499,21 @@ fn el_uniform(es: const Es&, obj: i64) -> bool {
 fn el_get(es: const Es&, obj: i64, i: i64) -> Val {
     let o = es.objs[obj];
     if i < 0 || i >= o.el_len { return v_hole(); }
-    if o.el_len <= o.el_cap { return es.els[o.el_start + i]; }
+    if o.el_len <= o.el_cap { return val_unpack(es.els[o.el_start + i]); }
     if o.el_cap > 1 {
         let start: i64 = o.el_start;
-        let mask = ((o.el_cap - 2) >> 1) - 1;
+        let mask = (((o.el_cap as i64) - 2) >> 1) - 1;
         let tag = (i + 1) as! i32;
         var slot = el_hash(i, mask);
         loop {
             let at = start + 2 + (slot << 1);
-            let k = es.els[at].r;
-            if k == 0 { return es.els[start]; }
-            if k == tag { return es.els[at + 1]; }
+            let k = pv_r(es.els[at]);
+            if k == 0 { return val_unpack(es.els[start]); }
+            if k == tag { return val_unpack(es.els[at + 1]); }
             slot = (slot + 1) & mask;
         }
     }
-    return es.els[o.el_start];
+    return val_unpack(es.els[o.el_start]);
 }
 // A growing run of writes eventually becomes cheaper as a dense array.
 // Keep compact override tables to at most a quarter of dense storage.
@@ -2239,25 +2521,26 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     let o = es.objs[obj];
     let start: i64 = o.el_start;
     let tag = (i + 1) as! i32;
+    let pv = val_pack(v);
     var count: i64 = 0;
     var new_buckets = EL_HASH_INIT;
     if o.el_cap > 1 {
-        let buckets = (o.el_cap - 2) >> 1;
+        let buckets = ((o.el_cap as i64) - 2) >> 1;
         let mask = buckets - 1;
-        count = es.els[start + 1].r;
+        count = pv_r(es.els[start + 1]);
         var slot = el_hash(i, mask);
         loop {
             let at = start + 2 + (slot << 1);
-            let k = es.els[at].r;
+            let k = pv_r(es.els[at]);
             if k == tag {
-                es.els[at + 1] = v;
+                es.els[at + 1] = pv;
                 return true;
             }
             if k == 0 {
                 if (count + 1) * 2 <= buckets {
-                    es.els[at] = Val { r: tag };
-                    es.els[at + 1] = v;
-                    es.els[start + 1].r = (count + 1) as i32;
+                    es.els[at] = pv_tag(VK_UNDEF, tag);
+                    es.els[at + 1] = pv;
+                    es.els[start + 1] = pv_tag(VK_UNDEF, (count + 1) as i32);
                     return true;
                 }
                 break;
@@ -2267,39 +2550,39 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
         new_buckets = buckets * 2;
     }
     let new_cap = 2 + (new_buckets << 1);
-    if new_cap >= o.el_len || new_cap > o.el_len / 4 { return false; }
+    if new_cap >= o.el_len || new_cap > (o.el_len as i64) / 4 { return false; }
     let fill = es.els[start];
     let nmask = new_buckets - 1;
     var nstart = es.els.len;
     if o.el_cap == 1 && start + 1 == es.els.len {
         nstart = start;
-        es.els.resize(nstart + new_cap, Val {});
+        es.els.resize(nstart + new_cap, PV_UNDEF);
     } else {
-        es.els.resize(nstart + new_cap, Val {});
+        es.els.resize(nstart + new_cap, PV_UNDEF);
         es.els[nstart] = fill;
         if o.el_cap > 1 {
-            let old_buckets = (o.el_cap - 2) >> 1;
+            let old_buckets = ((o.el_cap as i64) - 2) >> 1;
             for b in old_buckets {
                 let oat = start + 2 + (b << 1);
-                let ok = es.els[oat].r;
+                let ok = pv_r(es.els[oat]);
                 if ok == 0 { continue; }
                 let oidx = ((ok as! u32) as i64) - 1;
                 var slot = el_hash(oidx, nmask);
-                while es.els[nstart + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & nmask; }
+                while pv_r(es.els[nstart + 2 + (slot << 1)]) != 0 { slot = (slot + 1) & nmask; }
                 let nat = nstart + 2 + (slot << 1);
-                es.els[nat] = Val { r: ok };
+                es.els[nat] = pv_tag(VK_UNDEF, ok);
                 es.els[nat + 1] = es.els[oat + 1];
             }
         }
-        es.objs[obj].el_start = nstart as i32;
+        es.objs[obj].el_start = nstart as u32;
     }
     var slot = el_hash(i, nmask);
-    while es.els[nstart + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & nmask; }
+    while pv_r(es.els[nstart + 2 + (slot << 1)]) != 0 { slot = (slot + 1) & nmask; }
     let nat = nstart + 2 + (slot << 1);
-    es.els[nat] = Val { r: tag };
-    es.els[nat + 1] = v;
-    es.els[nstart + 1] = Val { r: (count + 1) as i32 };
-    es.objs[obj].el_cap = new_cap;
+    es.els[nat] = pv_tag(VK_UNDEF, tag);
+    es.els[nat + 1] = pv;
+    es.els[nstart + 1] = pv_tag(VK_UNDEF, (count + 1) as i32);
+    es.objs[obj].el_cap = new_cap as u32;
     return true;
 }
 fn el_expand(es: Es&, obj: i64, n: i64) {
@@ -2308,58 +2591,58 @@ fn el_expand(es: Es&, obj: i64, n: i64) {
     let fill = es.els[o.el_start];
     es.els.resize(at + n, fill);
     if o.el_cap > 1 {
-        let keep = min(o.el_len, n);
-        let buckets = (o.el_cap - 2) >> 1;
+        let keep = min(o.el_len as i64, n);
+        let buckets = ((o.el_cap as i64) - 2) >> 1;
         let start: i64 = o.el_start;
         for b in buckets {
             let oat = start + 2 + (b << 1);
-            let k = es.els[oat].r;
+            let k = pv_r(es.els[oat]);
             if k == 0 { continue; }
             let idx = ((k as! u32) as i64) - 1;
             if idx < keep { es.els[at + idx] = es.els[oat + 1]; }
         }
     }
-    es.objs[obj].el_start = at as i32;
-    es.objs[obj].el_cap = n;
+    es.objs[obj].el_start = at as u32;
+    es.objs[obj].el_cap = n as u32;
 }
 fn el_reserve(es: Es&, obj: i64, n: i64) {
     let o = es.objs[obj];
     if o.el_len > o.el_cap {
-        el_expand(es, obj, max(o.el_len, n));
+        el_expand(es, obj, max(o.el_len as i64, n));
         return;
     }
     if n <= o.el_cap { return; }
-    var cap = max(o.el_cap * 2, 4);
+    var cap = max((o.el_cap as i64) * 2, 4);
     while cap < n { cap *= 2; }
     // Extend in place if at the end of the arena.
-    if o.el_start + o.el_cap == es.els.len && o.el_cap > 0 {
-        es.els.resize(o.el_start + cap, v_hole());
-        es.objs[obj].el_cap = cap;
+    if (o.el_start as i64) + (o.el_cap as i64) == es.els.len && o.el_cap > 0 {
+        es.els.resize((o.el_start as i64) + cap, PV_HOLE);
+        es.objs[obj].el_cap = cap as u32;
         return;
     }
     let start = es.els.len;
-    es.els.resize(start + cap, v_hole());
+    es.els.resize(start + cap, PV_HOLE);
     if o.el_len > 0 { es.els[start..start + o.el_len].copy_from(es.els[o.el_start..o.el_start + o.el_len]); }
-    es.objs[obj].el_start = start as i32;
-    es.objs[obj].el_cap = cap;
+    es.objs[obj].el_start = start as u32;
+    es.objs[obj].el_cap = cap as u32;
 }
 // A gap in a sparse array needs no storage. A repeated non-hole value
 // can also grow by one when the caller supplies the new element.
 fn el_grow_sparse(es: Es&, obj: i64, n: i64) -> bool {
     let o = es.objs[obj];
     if o.el_len > o.el_cap {
-        if es.els[o.el_start].k != VK_HOLE { return false; }
-        es.objs[obj].el_len = n;
+        if es.els[o.el_start] != PV_HOLE { return false; }
+        es.objs[obj].el_len = n as u32;
         return true;
     }
     // Leave room for every old element and a new one, even after rounding
     // the table up to a power of two and enforcing the dense cutoff.
-    if n < EL_REPEAT_MIN || n < (o.el_len + 1) * 32 + 8 { return false; }
+    if n < EL_REPEAT_MIN || n < ((o.el_len as i64) + 1) * 32 + 8 { return false; }
     es.objs[obj].el_cap = 0;
     el_repeat(es, obj, n, v_hole());
     for i in o.el_len {
-        let v = es.els[o.el_start + i];
-        if v.k != VK_HOLE { el_patch(es, obj, i, v); }
+        let u = es.els[o.el_start + i];
+        if u != PV_HOLE { el_patch(es, obj, i, val_unpack(u)); }
     }
     return true;
 }
@@ -2371,15 +2654,15 @@ fn el_set(es: Es&, obj: i64, i: i64, v: Val) {
     }
     if i >= o.el_len {
         if (i == o.el_len && o.el_len > o.el_cap) || (i > o.el_len && el_grow_sparse(es, obj, i + 1)) {
-            es.objs[obj].el_len = i + 1;
+            es.objs[obj].el_len = (i + 1) as u32;
             if el_patch(es, obj, i, v) { return; }
         }
         el_reserve(es, obj, i + 1);
-        let s = es.objs[obj].el_start;
-        for j in o.el_len..i { es.els[s + j] = v_hole(); }
-        es.objs[obj].el_len = i + 1;
+        let s: i64 = es.objs[obj].el_start;
+        for j in (o.el_len as i64)..i { es.els[s + j] = PV_HOLE; }
+        es.objs[obj].el_len = (i + 1) as u32;
     }
-    es.els[es.objs[obj].el_start + i] = v;
+    es.els[(es.objs[obj].el_start as i64) + i] = val_pack(v);
 }
 fn el_push(es: Es&, obj: i64, v: Val) {
     el_set(es, obj, es.objs[obj].el_len, v);
@@ -2393,61 +2676,65 @@ fn el_truncate(es: Es&, obj: i64, n: i64) {
         else {
             // Release truncated references and keep probe chains unbroken.
             let start: i64 = o.el_start;
-            let buckets = (o.el_cap - 2) >> 1;
+            let buckets = ((o.el_cap as i64) - 2) >> 1;
             let mask = buckets - 1;
             var kept_k: i32[>..] = [];
-            var kept_v: Val[>..] = [];
+            var kept_v: u64[>..] = [];
             for b in buckets {
                 let at = start + 2 + (b << 1);
-                let k = es.els[at].r;
+                let k = pv_r(es.els[at]);
                 if k == 0 { continue; }
                 let idx = ((k as! u32) as i64) - 1;
                 if idx < n {
                     kept_k.push(k);
                     kept_v.push(es.els[at + 1]);
                 }
-                es.els[at] = Val {};
-                es.els[at + 1] = Val {};
+                es.els[at] = PV_UNDEF;
+                es.els[at + 1] = PV_UNDEF;
             }
             for j in kept_k.len {
                 let k = kept_k[j];
                 let idx = ((k as! u32) as i64) - 1;
                 var slot = el_hash(idx, mask);
-                while es.els[start + 2 + (slot << 1)].r != 0 { slot = (slot + 1) & mask; }
+                while pv_r(es.els[start + 2 + (slot << 1)]) != 0 { slot = (slot + 1) & mask; }
                 let at = start + 2 + (slot << 1);
-                es.els[at] = Val { r: k };
+                es.els[at] = pv_tag(VK_UNDEF, k);
                 es.els[at + 1] = kept_v[j];
             }
-            es.els[start + 1] = Val { r: kept_k.len as i32 };
+            es.els[start + 1] = pv_tag(VK_UNDEF, kept_k.len as i32);
         }
     }
-    es.objs[obj].el_len = n;
+    es.objs[obj].el_len = n as u32;
 }
 fn array_new(es: Es&) -> i64 { return obj_new(es, P_ARRAY, OC_ARRAY); }
 fn array_from_vals(es: Es&, vals: const Val[:]) -> i64 {
     let a = array_new(es);
     el_reserve(es, a, vals.len);
-    let s = es.objs[a].el_start;
-    for v, i in vals { es.els[s + i] = v; }
-    es.objs[a].el_len = vals.len;
+    let s: i64 = es.objs[a].el_start;
+    for v, i in vals { es.els[s + i] = val_pack(v); }
+    es.objs[a].el_len = vals.len as u32;
     return a;
 }
 
 // Environments.
+fn env_gkey(es: const Es&, e: Env) -> i64 {
+    if e.parent <= -2 { return es.env_gkeys[-2 - e.parent]; }
+    return -1;
+}
 fn env_new(es: Es&, parent: i64, n: i64) -> i64 {
     let id = es.envs.len;
     let start = es.env_vals.len;
-    es.env_vals.resize(start + n, v_undef());
-    es.envs.push(Env { parent: parent, start: start, len: n });
+    es.env_vals.resize(start + n, PV_UNDEF);
+    es.envs.push(Env { parent: parent as i32, start: start as i32, len: n as i32 });
     return id;
 }
 fn env_copy(es: Es&, e: i64) -> i64 {
     let src = es.envs[e];
     let id = es.envs.len;
     let start = es.env_vals.len;
-    es.env_vals.resize(start + src.len, v_undef());
+    es.env_vals.resize(start + src.len, PV_UNDEF);
     if src.len > 0 { es.env_vals[start..start + src.len].copy_from(es.env_vals[src.start..src.start + src.len]); }
-    es.envs.push(Env { parent: src.parent, start: start, len: src.len });
+    es.envs.push(Env { parent: src.parent, start: start as i32, len: src.len });
     return id;
 }
 

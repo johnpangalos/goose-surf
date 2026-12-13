@@ -7,8 +7,8 @@ import es_lib3;
 fn seed_link(es: Es&, obj: i64, name: const u8[:]) -> i64 {
     if obj < 0 { return -1; }
     let p = own_prop(es, obj, atom(es, name));
-    if p < 0 || es.props[p].v.k != VK_OBJ { return -1; }
-    return es.props[p].v.r;
+    if p < 0 || pv_k(es.props[p].v) != VK_OBJ { return -1; }
+    return pv_r(es.props[p].v);
 }
 // Only these references lead back to the embedding document. Resolve
 // them for each instance, including children of frames and popups.
@@ -33,7 +33,7 @@ fn seed_id(es: Es&, id: i64) -> i64 {
     if id >= es.gc_floor {
         let o = es.objs[id];
         // Polyfills installed on shared builtins (e.g. Math.f16round).
-        if o.cls != OC_FUNC || o.pv.r != 0 || !is_prelude(es, o.a) {
+        if o.cls != OC_FUNC || fn_world(o.pv) != 0 || !is_prelude(es, o.a) {
             es.seed_valid = false;
         } else { es.seed_pins.push(id); }
     }
@@ -88,12 +88,12 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
     for i in env..es.envs.len {
         if es.gc_env[i] < 0 { continue; }
         var e = es.envs[i];
-        if e.global_key >= 0 || (e.parent >= 0 && e.parent < env) { seed_reject(es); return; }
-        if e.parent >= 0 { e.parent = es.gc_env[e.parent]; }
+        if e.parent <= -2 || (e.parent >= 0 && e.parent < env) { seed_reject(es); return; }
+        if e.parent >= 0 { e.parent = es.gc_env[e.parent] as i32; }
         es.gc_env[i] = es.seed_envs.len;
         let start = e.start;
-        e.start = es.seed_vals.len;
-        for j in e.len { es.seed_vals.push(seed_val(es, es.env_vals[start + j])); }
+        e.start = es.seed_vals.len as i32;
+        for j in e.len { es.seed_vals.push(seed_val(es, val_unpack(es.env_vals[start + j]))); }
         es.seed_envs.push(e);
     }
     for j in (base - 1)..es.objs.len {
@@ -103,7 +103,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         if o.el_len > o.el_cap { seed_reject(es); return; }
         o.proto = seed_id(es, o.proto) as i32;
         if o.cls == OC_FUNC {
-            if o.pv.r != r * 2 || !is_prelude(es, o.a) || (o.b >= 0 && o.b < env) { seed_reject(es); return; }
+            if fn_world(o.pv) != r * 2 || !is_prelude(es, o.a) || (o.b >= 0 && o.b < env) { seed_reject(es); return; }
             if o.b >= 0 { o.b = es.gc_env[o.b]; }
             o.c = seed_id(es, o.c); o.d = seed_id(es, o.d);
         } else if o.cls == OC_NATIVE {
@@ -119,19 +119,19 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
                 var k = es.maptabs[tab].first;
                 while k >= 0 {
                     let pair = es.mapents[k];
-                    if pair.live { es.seed_entries.push(SeedEntry { key: seed_val(es, pair.key), v: seed_val(es, pair.v) }); }
+                    if pair.live { es.seed_entries.push(SeedEntry { key: seed_val(es, val_unpack(pair.key)), v: seed_val(es, val_unpack(pair.v)) }); }
                     k = pair.next;
                 }
             }
             o.b = es.seed_entries.len;
         } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
-            o.pv = seed_val(es, o.pv);
+            o.pv = val_pack(seed_val(es, val_unpack(o.pv)));
             if o.a >= 0 || o.b >= 0 || o.c >= 0 || o.d >= 0 { seed_reject(es); return; }
         } else if o.cls != OC_REGEXP { seed_reject(es); return; }
         let start = o.el_start;
-        o.el_start = es.seed_vals.len as i32;
+        o.el_start = es.seed_vals.len as u32;
         o.el_cap = o.el_len;
-        for i in o.el_len { es.seed_vals.push(seed_val(es, es.els[start + i])); }
+        for i in o.el_len { es.seed_vals.push(seed_val(es, val_unpack(es.els[start + i]))); }
         var p = o.first;
         o.first = es.seed_props.len as i32;
         if o.indexed {
@@ -141,8 +141,9 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
         while p >= 0 {
             let item = es.props[p];
             if o.shape >= 0 { es.seed_index.insert(pkey(o.shape, item.key), (es.seed_props.len - o.first) as i32); }
-            let pair = es.accessors[item.access];
-            es.seed_props.push(SeedProp { key: item.key, v: seed_val(es, item.v), flags: item.flags,
+            let pair = es.accessors[prop_access(item)];
+            let sv = if (item.flags & PF_ACCESSOR) != 0 { v_undef() } else { seed_val(es, val_unpack(item.v)) };
+            es.seed_props.push(SeedProp { key: item.key, v: sv, flags: item.flags,
                 getter: seed_id(es, pair.getter) as i32, setter: seed_id(es, pair.setter) as i32 });
             p = item.next;
         }
@@ -174,10 +175,10 @@ fn seed_restore(es: Es&, r: i64) -> bool {
     let base = es.envs.len;
     for i in es.seed_envs.len {
         var e = es.seed_envs[i];
-        if e.parent >= 0 { e.parent += base; }
+        if e.parent >= 0 { e.parent = (e.parent + base) as i32; }
         let start = e.start;
-        e.start = es.env_vals.len;
-        for j in e.len { es.env_vals.push(seed_value(es, es.seed_vals[start + j])); }
+        e.start = es.env_vals.len as i32;
+        for j in e.len { es.env_vals.push(val_pack(seed_value(es, es.seed_vals[start + j]))); }
         es.envs.push(e);
     }
     for j in es.seed_objs.len {
@@ -187,9 +188,9 @@ fn seed_restore(es: Es&, r: i64) -> bool {
         if o.cls == OC_FUNC {
             if o.b >= 0 { o.b += base; }
             o.c = seed_resolve(es, o.c); o.d = seed_resolve(es, o.d);
-            o.pv.r = (r * 2) as i32;
+            o.pv = fn_pv(r * 2, fn_mat(o.pv), fn_pending(o.pv));
         } else if o.cls == OC_NATIVE {
-            o.pv.r = (r * 2) as i32;
+            o.pv = pv_tag(1, (r * 2) as i32);
         } else if o.cls == OC_NODE {
             o.a = realm.doc; es.nodes[realm.doc].wrap = id;
         } else if o.cls == OC_PROXY {
@@ -202,11 +203,11 @@ fn seed_restore(es: Es&, r: i64) -> bool {
             }
             o.a = tab; o.b = -1;
         } else if o.cls == OC_PLAIN || o.cls == OC_ARRAY {
-            o.pv = seed_value(es, o.pv);
+            o.pv = val_pack(seed_value(es, val_unpack(o.pv)));
         }
         let start = o.el_start;
-        o.el_start = es.els.len as i32;
-        for i in o.el_len { es.els.push(seed_value(es, es.seed_vals[start + i])); }
+        o.el_start = es.els.len as u32;
+        for i in o.el_len { es.els.push(val_pack(seed_value(es, es.seed_vals[start + i]))); }
         let first = o.first;
         o.first = -1; o.last = -1;
         if o.count > 0 {
@@ -215,14 +216,14 @@ fn seed_restore(es: Es&, r: i64) -> bool {
             for i in o.count {
                 let p = es.seed_props[first + i];
                 let pos = es.props.len as i32;
-                var access: i32 = 0;
+                var v = val_pack(seed_value(es, p.v));
                 if (p.flags & PF_ACCESSOR) != 0 {
-                    access = es.accessors.len as i32;
+                    let access = es.accessors.len as i32;
                     es.accessors.push(Accessor { getter: seed_resolve(es, p.getter) as i32, setter: seed_resolve(es, p.setter) as i32 });
+                    v = pv_tag(VK_UNDEF, access);
                 }
-                es.props.push(Prop { key: p.key, v: seed_value(es, p.v), access: access, flags: p.flags,
-                    next: if pos == o.last { -1 } else { pos + 1 },
-                    prev: if pos == o.first { -1 } else { pos - 1 } });
+                es.props.push(Prop { key: p.key as i32, v: v, flags: p.flags as u8,
+                    next: if pos == o.last { -1 } else { pos + 1 } });
             }
         }
         es.objs[id] = o;

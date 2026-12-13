@@ -124,19 +124,19 @@ recursive fn hook_start(es: Es&, url: Val, html: Val, o: Val) -> Val, bool { ret
 // es_core's native records. These exclude allocator slack, hash indexes,
 // rendering buffers and the process hosting CDP.
 fn heap_slots(es: const Es&) -> i64 {
-    return es.seed_objs.len * 96 + es.seed_props.len * 40 + es.seed_vals.len * 16 +
-        es.seed_envs.len * 32 + es.seed_entries.len * 32 + es.seed_protos.len * 32 +
+    return es.seed_objs.len * 77 + es.seed_props.len * 36 + es.seed_vals.len * 16 +
+        es.seed_envs.len * 12 + es.seed_entries.len * 32 + es.seed_protos.len * 25 +
         (es.seed_refs.len + es.seed_pins.len + es.script_literals.len + es.sel_names.len) * 8 +
-        es.objs.len * 96 + es.props.len * 40 + es.accessors.len * 8 +
-        (es.els.len + es.env_vals.len + es.consts.len) * 16 + es.envs.len * 32 +
-        es.maptabs.len * 24 + es.mapents.len * 65 + es.strs.len * 46 +
+        es.objs.len * 77 + es.props.len * 17 + es.accessors.len * 8 +
+        (es.els.len + es.env_vals.len + es.consts.len) * 8 + es.envs.len * 12 +
+        es.maptabs.len * 12 + es.mapents.len * 29 + es.strs.len * 30 +
         es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len + es.script_refs.len) * 4;
 }
 fn heap_used(es: const Es&) -> i64 {
     var free: i64 = 0;
     var o = es.gc_free;
     while o >= 0 { free += 1; o = es.objs[o].a; }
-    return heap_slots(es) - free * 96 - es.gc_text_free.len * 46;
+    return heap_slots(es) - free * 77 - es.gc_text_free.len * 30;
 }
 fn heap_report(es: Es&, id: i64, details: bool, reset: bool) {
     let used = heap_used(es);

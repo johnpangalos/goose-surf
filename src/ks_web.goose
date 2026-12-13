@@ -462,7 +462,7 @@ fn wipe_object(es: Es&, o: i64) {
         var p = es.objs[o].first;
         while p >= 0 {
             let pr = es.props[p];
-            es.pmap.remove(pkey(o, pr.key));
+            pmap_remove(es, pkey(o, pr.key));
             p = pr.next;
         }
         es.objs[o].indexed = false;
@@ -479,9 +479,10 @@ fn copy_props(es: Es&, from: i64, to: i64) {
     while p >= 0 {
         let pr = es.props[p];
         p = pr.next;
-        add_prop(es, to, pr.key, pr.v, pr.flags);
-        if (pr.flags & PF_ACCESSOR) != 0 {
-            let pair = es.accessors[pr.access];
+        let is_acc = (pr.flags & PF_ACCESSOR) != 0;
+        add_prop(es, to, pr.key, if is_acc { v_undef() } else { val_unpack(pr.v) }, pr.flags);
+        if is_acc {
+            let pair = es.accessors[prop_access(pr)];
             set_access(es, es.objs[to].last, pair.getter, pair.setter);
         }
     }
@@ -504,9 +505,10 @@ fn world_init(es: Es&, r: i64) {
     while p >= 0 {
         let pr = es.props[p];
         p = pr.next;
-        if (pr.flags & PF_ACCESSOR) != 0 || pr.v.k != VK_OBJ { continue; }
-        let cls = es.objs[pr.v.r].cls;
-        if pr.v.r == g {
+        if (pr.flags & PF_ACCESSOR) != 0 || pv_k(pr.v) != VK_OBJ { continue; }
+        let pr_obj: i64 = pv_r(pr.v);
+        let cls = es.objs[pr_obj].cls;
+        if pr_obj == g {
             if es.realms[r].slot == 0 || !(str_eq_ascii(es, pr.key, "parent") || str_eq_ascii(es, pr.key, "top")) {
                 add_prop(es, w, pr.key, v_obj(w), PF_DEFAULT);
             }
@@ -516,14 +518,14 @@ fn world_init(es: Es&, r: i64) {
         // the namespace reference would also replace the client's copy.
         if str_eq_ascii(es, pr.key, "JSON") || str_eq_ascii(es, pr.key, "Math") || str_eq_ascii(es, pr.key, "Reflect") {
             let ns = plain_obj(es);
-            copy_props(es, pr.v.r, ns);
+            copy_props(es, pr_obj, ns);
             add_prop(es, w, pr.key, v_obj(ns), PF_DEFAULT);
-        } else if cls == OC_NATIVE && es.objs[pr.v.r].a == 718 {
+        } else if cls == OC_NATIVE && es.objs[pr_obj].a == 718 {
             let eval_fn = make_native(es, 718, "eval", 1);
-            es.objs[eval_fn].pv.r = (r * 2 + 1) as i32;
+            es.objs[eval_fn].pv = pv_tag(1, (r * 2 + 1) as i32);
             add_prop(es, w, pr.key, v_obj(eval_fn), PF_DEFAULT);
-        } else if es.objs[pr.v.r].callable || cls == OC_PLAIN {
-            add_prop(es, w, pr.key, pr.v, PF_DEFAULT);
+        } else if es.objs[pr_obj].callable || cls == OC_PLAIN {
+            add_prop(es, w, pr.key, v_obj(pr_obj), PF_DEFAULT);
         }
     }
     es.realms[r].alone = w;
@@ -563,7 +565,7 @@ fn detach_bindings(es: Es&, r: i64) {
     if es.objs[saved].indexed {
         var p = es.objs[saved].first;
         while p >= 0 {
-            es.pmap.insert(pkey(saved, es.props[p].key), p);
+            pmap_insert(es, pkey(saved, es.props[p].key), p);
             p = es.props[p].next;
         }
     }
@@ -612,7 +614,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     }
     copy_props(es, es.basics, g);
     let eval_fn = make_native(es, 718, "eval", 1);
-    es.objs[eval_fn].pv.r = (r * 2) as i32;
+    es.objs[eval_fn].pv = pv_tag(1, (r * 2) as i32);
     put_prop(es, g, atom(es, "eval"), v_obj(eval_fn), PF_HIDDEN);
     put_prop(es, g, atom(es, "globalThis"), v_obj(g), PF_HIDDEN);
     install_web(es, g);
@@ -848,14 +850,14 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
     // A user-defined Map.size getter must still run in the slow path.
     let p = own_prop(es, P_MAP, A_SIZE);
     if p < 0 || (es.props[p].flags & (PF_DELETED | PF_ACCESSOR)) != PF_ACCESSOR { return false; }
-    let g = es.accessors[es.props[p].access].getter;
+    let g = es.accessors[prop_access(es.props[p])].getter;
     if g < 0 || es.objs[g].cls != OC_NATIVE || es.objs[g].a != 806 { return false; }
     let v = arg(es, base, argc, 0);
     var result = v_undef();
     if op == 0 {
         if parent != es.doc || v.k != VK_STR || arg(es, base, argc, 1).k != VK_UNDEF || !ordinary_tag(es, v.r) { return false; }
         let d = own_prop(es, es.global, es.dom_document);
-        if d < 0 || (es.props[d].flags & PF_ACCESSOR) != 0 || node_of(es, es.props[d].v) != parent { return false; }
+        if d < 0 || (es.props[d].flags & PF_ACCESSOR) != 0 || node_of(es, val_unpack(es.props[d].v)) != parent { return false; }
         text_escape(es, v);
         let name = intern(es, v.r);
         result = v_node(es, node_new(es, NK_ELEMENT, name));
@@ -959,7 +961,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             es.dom_document = atom(es, "document");
             for i in 9 {
                 let v = es.stack[ab + 1 + i];
-                if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpls[es.objs[v.r].a].tier = -2 - i; }
+                if v.k == VK_OBJ && es.objs[v.r].cls == OC_FUNC { es.tmpl_tier[es.objs[v.r].a] = (-2 - i) as i16; }
             }
         }
         return v_undef(), true;
@@ -982,7 +984,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             if (item.flags & (PF_CONF | PF_ENUM)) == PF_CONF && !key_is_sym(item.key) {
                 let key = str_units(es, item.key);
                 if (key.len == 0 || key[0] != 95) && !str_eq_ascii(es, item.key, "constructor") {
-                    es.props[p].flags = (item.flags | PF_ENUM) as i32;
+                    es.props[p].flags = (item.flags | PF_ENUM) as u8;
                 }
             }
             p = item.next;
@@ -998,7 +1000,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         while p >= 0 {
             let item = es.props[p];
             if (item.flags & PF_ACCESSOR) != 0 {
-                let pair = es.accessors[item.access];
+                let pair = es.accessors[prop_access(item)];
                 put_accessor(es, a0.r, item.key, pair.getter, pair.setter, item.flags);
             }
             p = item.next;
@@ -1011,8 +1013,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var p = es.objs[a0.r].first;
         while p >= 0 {
             let item = es.props[p];
-            if item.access > 0 && !key_is_sym(item.key) {
-                let pair = es.accessors[item.access];
+            let acc = prop_access(item);
+            if acc > 0 && !key_is_sym(item.key) {
+                let pair = es.accessors[acc];
                 if pair.getter >= 0 { set_accessor_name(es, pair.getter, item.key, 1); }
                 if pair.setter >= 0 { set_accessor_name(es, pair.setter, item.key, 2); }
             }
@@ -1032,7 +1035,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
            a2.k == VK_OBJ && es.objs[a2.r].cls == OC_PLAIN &&
            handler.k == VK_OBJ && es.objs[a0.r].a == a2.r && es.objs[a0.r].b == handler.r &&
            version.k == VK_NUM && version.n == es.dom_ver as f64 {
-            es.objs[a0.r].pv = a1;
+            es.objs[a0.r].pv = val_pack(a1);
             es.objs[a0.r].d = es.dom_ver;
         }
         return v_undef(), true;
@@ -1045,7 +1048,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var target: i64 = a0.r;
         while target >= 0 {
             let cls = es.objs[target].cls;
-            if cls == OC_FUNC { return hook_at(es, es.objs[target].pv.r >> 1, "report"), true; }
+            if cls == OC_FUNC { return hook_at(es, fn_world(es.objs[target].pv) >> 1, "report"), true; }
             if cls != OC_PROXY && cls != OC_BOUND { break; }
             target = es.objs[target].a;
         }
@@ -1439,7 +1442,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let k = es.objs[a0.r].el_len;
         el_reserve(es, o, k);
         let s = es.objs[o].el_start;
-        for i in k { es.els[s + i] = el_get(es, a0.r, i); }
+        for i in k { es.els[s + i] = val_pack(el_get(es, a0.r, i)); }
         es.objs[o].el_len = k;
         return v_obj(o), true;
     }

@@ -62,20 +62,20 @@ fn rp_unicode(rp: const RParse&) -> bool { return (rp.flags & (RE_UNICODE | RE_V
 
 fn re_node(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) -> i64 {
     let id = es.re_code.len;
-    es.re_code.push(kind);
-    es.re_code.push(a);
-    es.re_code.push(b);
-    es.re_code.push(c);
+    es.re_code.push(kind as i32);
+    es.re_code.push(a as i32);
+    es.re_code.push(b as i32);
+    es.re_code.push(c as i32);
     // What matches one place keeps the i, m and s flags it was read under.
     let leaf = kind == RN_CHAR || kind == RN_ANY || kind == RN_CLASS || kind == RN_BOL || kind == RN_EOL || kind == RN_BACKREF || kind == RN_NAMED_BACKREF;
-    if leaf { es.re_code.push(es.re_mods); } else { es.re_code.push(d); }
+    if leaf { es.re_code.push(es.re_mods as i32); } else { es.re_code.push(d as i32); }
     es.re_code.push(-1);
     es.re_code.push(-1);
     return id;
 }
 fn re_list(es: Es&, items: const i64[:]) -> i64 {
     let st = es.re_code.len;
-    for x in items { es.re_code.push(x); }
+    for x in items { es.re_code.push(x as i32); }
     return st;
 }
 
@@ -110,7 +110,7 @@ recursive fn rp_disjunction(es: Es&, rp: RParse&) -> i64 {
     let n = rp.lst.len - mark;
     if n == 1 { rp.lst.resize(mark); return first; }
     let l = es.re_code.len;
-    for i in n { es.re_code.push(rp.lst[mark + i]); }
+    for i in n { es.re_code.push(rp.lst[mark + i] as i32); }
     rp.lst.resize(mark);
     return re_node(es, RN_ALT, l, n, 0, 0);
 }
@@ -127,7 +127,7 @@ recursive fn rp_alternative(es: Es&, rp: RParse&) -> i64 {
     if n == 0 { return re_node(es, RN_EMPTY, 0, 0, 0, 0); }
     if n == 1 { let x = rp.lst[mark]; rp.lst.resize(mark); return x; }
     let l = es.re_code.len;
-    for i in n { es.re_code.push(rp.lst[mark + i]); }
+    for i in n { es.re_code.push(rp.lst[mark + i] as i32); }
     rp.lst.resize(mark);
     return re_node(es, RN_SEQ, l, n, 0, 0);
 }
@@ -284,8 +284,8 @@ recursive fn rp_term(es: Es&, rp: RParse&) -> i64 {
     var greedy: i64 = 1;
     if rp_peek(rp) == 63 { greedy = 0; rp.pos += 1; }
     let r = re_node(es, RN_REPEAT, min, max, greedy, atom);
-    es.re_code[r + 5] = cap_before;
-    es.re_code[r + 6] = rp.ncap;
+    es.re_code[r + 5] = cap_before as i32;
+    es.re_code[r + 6] = rp.ncap as i32;
     return r;
 }
 
@@ -786,12 +786,12 @@ fn re_compile(es: Es&, src: i64, flags: i64) -> i64 {
     let names_start = re_list(es, rp.names[..]);
     let first = re_first_char(es, root);
     let id = es.re_progs.len / RP_STRIDE;
-    es.re_progs.push(root);
-    es.re_progs.push(rp.ncap);
-    es.re_progs.push(flags);
-    es.re_progs.push(names_start);
-    es.re_progs.push(first);
-    var hn: i64 = 0;
+    es.re_progs.push(root as i32);
+    es.re_progs.push(rp.ncap as i32);
+    es.re_progs.push(flags as i32);
+    es.re_progs.push(names_start as i32);
+    es.re_progs.push(first as i32);
+    var hn: i32 = 0;
     if rp.has_names { hn = 1; }
     es.re_progs.push(hn);
     es.re_prog_cache.insert(key, id);
@@ -803,8 +803,8 @@ recursive fn re_fix_named(es: Es&, n: i64, names: const i64[:]) {
         let nm = es.re_code[n + 1];
         var idx: i64 = 0;
         for x, i in names { if x == nm { idx = i; } }
-        es.re_code[n] = RN_BACKREF;
-        es.re_code[n + 1] = idx;
+        es.re_code[n] = RN_BACKREF as i32;
+        es.re_code[n + 1] = idx as i32;
         return;
     }
     if k == RN_SEQ || k == RN_ALT {
@@ -1285,7 +1285,7 @@ fn init_regexp(es: Es&) {
 recursive fn re_get_last_index(es: Es&, re: i64) -> i64, bool {
     let p = own_prop(es, re, A_LAST_INDEX);
     var v = v_int(0);
-    if p >= 0 { v = es.props[p].v; }
+    if p >= 0 { v = val_unpack(es.props[p].v); }
     if v.k == VK_NUM { let x = to_integer_f(v.n); if x < 0.0 { return 0, true; } return x as! i64, true; }
     let n, ok = to_number(es, v);
     if !ok { return 0, false; }
@@ -1296,7 +1296,7 @@ recursive fn re_get_last_index(es: Es&, re: i64) -> i64, bool {
 }
 fn re_set_last_index(es: Es&, re: i64, v: i64) {
     let p = own_prop(es, re, A_LAST_INDEX);
-    if p >= 0 { es.props[p].v = v_int(v); } else { add_prop(es, re, A_LAST_INDEX, v_int(v), PF_WRITE); }
+    if p >= 0 { es.props[p].v = val_pack_num(v as f64); } else { add_prop(es, re, A_LAST_INDEX, v_int(v), PF_WRITE); }
 }
 
 // Build the match result array from es.re_caps.
@@ -1424,7 +1424,7 @@ recursive fn regexp_search(es: Es&, re: i64, s: i64) -> Val, bool {
     let r, ok = regexp_exec(es, re, s);
     if !ok { return v_undef(), false; }
     let p = own_prop(es, re, A_LAST_INDEX);
-    if p >= 0 { es.props[p].v = prev; }
+    if p >= 0 { es.props[p].v = val_pack(prev); }
     if r.k == VK_NULL { return v_int(-1), true; }
     return get(es, r, A_INDEX);
 }

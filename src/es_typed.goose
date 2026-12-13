@@ -204,7 +204,7 @@ fn node_hook(es: Es&, o: i64, name: const u8[:]) -> Val {
     if h < 0 { return v_undef(); }
     let p = own_prop(es, h, atom(es, name));
     if p < 0 { return v_undef(); }
-    return es.props[p].v;
+    return val_unpack(es.props[p].v);
 }
 fn node_could(es: Es&, o: i64, key: i64) -> bool {
     if key_is_sym(key) { return false; }

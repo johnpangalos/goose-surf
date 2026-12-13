@@ -216,7 +216,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         if construct {
             let o, ok = ordinary_create_from(es, nt, P_STRING, OC_STRING);
             if !ok { return v_undef(), false; }
-            es.objs[o].pv = v_str(s);
+            es.objs[o].pv = pv_tag(VK_STR, s as i32);
             return v_obj(o), true;
         }
         return v_str(s), true;
@@ -268,7 +268,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
     }
     if id == 440 || id == 441 {
         if this.k == VK_STR { return this, true; }
-        if this.k == VK_OBJ && es.objs[this.r].cls == OC_STRING { return es.objs[this.r].pv, true; }
+        if this.k == VK_OBJ && es.objs[this.r].cls == OC_STRING { return val_unpack(es.objs[this.r].pv), true; }
         throw_type(es, "String.prototype.toString requires that 'this' be a String");
         return v_undef(), false;
     }
@@ -524,7 +524,7 @@ fn locale_compare(es: const Es&, a: i64, b: i64) -> i64 {
 
 recursive fn this_number(es: Es&, this: Val) -> f64, bool {
     if this.k == VK_NUM { return this.n, true; }
-    if this.k == VK_OBJ && es.objs[this.r].cls == OC_NUMBER { return es.objs[this.r].pv.n, true; }
+    if this.k == VK_OBJ && es.objs[this.r].cls == OC_NUMBER { return pv_num(es.objs[this.r].pv), true; }
     throw_type(es, "Number.prototype.valueOf requires that 'this' be a Number");
     return 0.0, false;
 }
@@ -691,7 +691,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if construct {
                 let o, ok = ordinary_create_from(es, nt, P_NUMBER, OC_NUMBER);
                 if !ok { return v_undef(), false; }
-                es.objs[o].pv = v_num(n);
+                es.objs[o].pv = val_pack_num(n);
                 return v_obj(o), true;
             }
             return v_num(n), true;
@@ -790,7 +790,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if construct {
                 let o, ok = ordinary_create_from(es, nt, P_BOOLEAN, OC_BOOLEAN);
                 if !ok { return v_undef(), false; }
-                es.objs[o].pv = v_bool(b);
+                es.objs[o].pv = if b { PV_TRUE } else { PV_FALSE };
                 return v_obj(o), true;
             }
             return v_bool(b), true;
@@ -798,7 +798,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         521, 522 => {
             var b = false;
             if this.k == VK_BOOL { b = this.r != 0; }
-            else if this.k == VK_OBJ && es.objs[this.r].cls == OC_BOOLEAN { b = es.objs[this.r].pv.r != 0; }
+            else if this.k == VK_OBJ && es.objs[this.r].cls == OC_BOOLEAN { b = pv_r(es.objs[this.r].pv) != 0; }
             else { throw_type(es, "Boolean.prototype method requires that 'this' be a Boolean"); return v_undef(), false; }
             if id == 522 { return v_bool(b), true; }
             if b { return v_str(A_TRUE), true; }
@@ -829,7 +829,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         533, 534, 535 => {
             var sy: i64 = -1;
             if this.k == VK_SYM { sy = this.r; }
-            else if this.k == VK_OBJ && es.objs[this.r].cls == OC_SYMBOL { sy = es.objs[this.r].pv.r; }
+            else if this.k == VK_OBJ && es.objs[this.r].cls == OC_SYMBOL { sy = pv_r(es.objs[this.r].pv); }
             else { throw_type(es, "Symbol.prototype method requires a Symbol"); return v_undef(), false; }
             if id == 534 { return v_sym(sy), true; }
             let d = es.syms[sy].desc;
@@ -1225,10 +1225,10 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
     }
     if v.k == VK_OBJ {
         let cls = es.objs[v.r].cls;
-        if cls == OC_NUMBER && es.objs[v.r].pv.k == VK_BIG { v = es.objs[v.r].pv; }
+        if cls == OC_NUMBER && pv_k(es.objs[v.r].pv) == VK_BIG { v = val_unpack(es.objs[v.r].pv); }
         else if cls == OC_NUMBER { let n, ok = to_number(es, v); if !ok { return false, false; } v = v_num(n); }
         else if cls == OC_STRING { let s, ok = to_string(es, v); if !ok { return false, false; } v = v_str(s); }
-        else if cls == OC_BOOLEAN { v = es.objs[v.r].pv; }
+        else if cls == OC_BOOLEAN { v = val_unpack(es.objs[v.r].pv); }
     }
     if v.k == VK_NULL { push_ascii(es.jout, "null"); return true, true; }
     if v.k == VK_BOOL { if v.r != 0 { push_ascii(es.jout, "true"); } else { push_ascii(es.jout, "false"); } return true, true; }
@@ -1266,7 +1266,7 @@ recursive fn json_ser(es: Es&, replacer: Val, allow: i64, gap: i64, holder: Val,
         es.jout.push(123);
         let kmark = es.ktmp.len;
         if allow >= 0 {
-            for i in es.objs[allow].el_len { es.ktmp.push(es.els[es.objs[allow].el_start + i].r); }
+            for i in es.objs[allow].el_len { es.ktmp.push(pv_r(es.els[es.objs[allow].el_start + i])); }
         } else {
             own_keys(es, v.r, true, false, true);
         }
@@ -1314,7 +1314,7 @@ recursive fn json_stringify(es: Es&, v: Val, replacer_in: Val, space: Val) -> Va
                 }
                 if item >= 0 {
                     var dup = false;
-                    for j in es.objs[al].el_len { if es.els[es.objs[al].el_start + j].r == item { dup = true; } }
+                    for j in es.objs[al].el_len { if pv_r(es.els[es.objs[al].el_start + j]) == item { dup = true; } }
                     if !dup { el_push(es, al, v_str(item)); }
                 }
             }
@@ -1636,7 +1636,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             append_str_utf8_src(es, a0.r);
             // Indirect eval runs in the world that supplied the builtin,
             // even if the caller borrowed it from another window.
-            let script, world = compile_global_in(es, start, es.src.len, es.objs[f].pv.r);
+            let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
             if script < 0 { return v_undef(), false; }
             return call0(es, v_obj(script), v_obj(realm_this(es, world)));
         },
@@ -1863,11 +1863,11 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
         if ok2 { ib_str(es, s); }
         return;
     }
-    if cls == OC_STRING { es.ibuf.append("[String: "); inspect(es, es.objs[o].pv, depth, false); es.ibuf.append("]"); return; }
-    if cls == OC_NUMBER { es.ibuf.append("[Number: "); inspect(es, es.objs[o].pv, depth, false); es.ibuf.append("]"); return; }
-    if cls == OC_BOOLEAN { es.ibuf.append("[Boolean: "); inspect(es, es.objs[o].pv, depth, false); es.ibuf.append("]"); return; }
+    if cls == OC_STRING { es.ibuf.append("[String: "); inspect(es, val_unpack(es.objs[o].pv), depth, false); es.ibuf.append("]"); return; }
+    if cls == OC_NUMBER { es.ibuf.append("[Number: "); inspect(es, val_unpack(es.objs[o].pv), depth, false); es.ibuf.append("]"); return; }
+    if cls == OC_BOOLEAN { es.ibuf.append("[Boolean: "); inspect(es, val_unpack(es.objs[o].pv), depth, false); es.ibuf.append("]"); return; }
     if cls == OC_REGEXP { let s, ok = to_string(es, v); if ok { ib_str(es, s); } return; }
-    if cls == OC_DATE { let s, ok = date_iso(es, es.objs[o].pv.n); ib_str(es, s); return; }
+    if cls == OC_DATE { let s, ok = date_iso(es, pv_num(es.objs[o].pv)); ib_str(es, s); return; }
     if cls == OC_PROMISE {
         es.ibuf.append("Promise { ");
         let st = es.promises[es.objs[o].a].state;
@@ -1890,8 +1890,8 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
                 if !first { es.ibuf.append(","); }
                 es.ibuf.append(" ");
                 first = false;
-                inspect(es, es.mapents[e].key, depth + 1, false);
-                if cls == OC_MAP { es.ibuf.append(" => "); inspect(es, es.mapents[e].v, depth + 1, false); }
+                inspect(es, val_unpack(es.mapents[e].key), depth + 1, false);
+                if cls == OC_MAP { es.ibuf.append(" => "); inspect(es, val_unpack(es.mapents[e].v), depth + 1, false); }
             }
             e = es.mapents[e].next;
         }
@@ -1939,7 +1939,7 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
                 first = false;
                 ib_str(es, es.props[p].key);
                 es.ibuf.append(": ");
-                inspect(es, es.props[p].v, depth + 1, false);
+                inspect(es, val_unpack(es.props[p].v), depth + 1, false);
             }
             p = es.props[p].next;
         }
@@ -1971,8 +1971,9 @@ recursive fn inspect(es: Es&, v: Val, depth: i64, top: bool) {
         es.ibuf.append(": ");
         let p = own(es, o, k);
         if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
-            if es.accessors[es.props[p].access].getter >= 0 && es.accessors[es.props[p].access].setter >= 0 { es.ibuf.append("[Getter/Setter]"); }
-            else if es.accessors[es.props[p].access].getter >= 0 { es.ibuf.append("[Getter]"); }
+            let acc = prop_access(es.props[p]);
+            if es.accessors[acc].getter >= 0 && es.accessors[acc].setter >= 0 { es.ibuf.append("[Getter/Setter]"); }
+            else if es.accessors[acc].getter >= 0 { es.ibuf.append("[Getter]"); }
             else { es.ibuf.append("[Setter]"); }
             continue;
         }

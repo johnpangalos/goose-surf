@@ -13,22 +13,120 @@ fn gc_slots(es: const Es&) -> i64 {
 fn gc_budget(es: Es&) {
     es.gc_retired = 0;
     let used = gc_slots(es);
-    es.gc_next = used + max(16384, used / 4);
+    let slack = if es.gc_host { max(12288, used / 2) } else { max(16384, used / 4) };
+    es.gc_next = used + slack;
     es.gc_node_next = es.nodes.len + 4096;
     es.gc_script_next = es.scripts.len + 2048;
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
     es.gc_byte_next = es.bytes.len + max(2097152, es.bytes.len / 4);
+}
+// Pre-hash pre-fork strings, resolve twins, and deduplicate identical UTF-16
+// storage without changing any string ID. Keeps pre-fork Str pages read-only.
+fn gc_boot_text(es: Es&) {
+    if es.strs.len == 0 { return; }
+    for i in es.strs.len {
+        if !es.strs[i].hashed { let _h = str_hash(es, i); }
+    }
+    for i in es.strs.len {
+        let s = es.strs[i];
+        if s.atom < 0 {
+            let a = existing_atom_h32(es, es.units[s.start..s.start + s.len], s.hash);
+            if a >= 0 { es.strs[i].atom = a as i32; }
+        }
+    }
+    var cap: i64 = 64;
+    while cap < es.strs.len * 2 { cap *= 2; }
+    var seen: i32[>..] = [];
+    seen.resize(cap, -1);
+    let mask = (cap - 1) as u32;
+    for id in es.strs.len {
+        let s = es.strs[id];
+        if s.len == 0 { continue; }
+        var slot = (s.hash & mask) as! i64;
+        loop {
+            let prev: i64 = seen[slot];
+            if prev < 0 { seen[slot] = id as i32; break; }
+            let t = es.strs[prev];
+            if t.hash == s.hash && t.len == s.len && es.units[t.start..t.start + t.len] == es.units[s.start..s.start + s.len] {
+                es.strs[id].start = t.start;
+                break;
+            }
+            slot = (slot + 1) & (cap - 1);
+        }
+    }
+    es.gc_drop.clear();
+    es.gc_drop.resize((es.units.len + 63) / 64, ~(0 as u64));
+    for id in es.strs.len {
+        let s = es.strs[id];
+        if s.len > 0 { gc_range(es, s.start, s.start + s.len, false); }
+    }
+    var n: i64 = 0;
+    es.gc_index.clear();
+    es.gc_index.resize(es.gc_drop.len, 0);
+    for b in es.gc_drop.len {
+        let mask_b = es.gc_drop[b];
+        es.gc_index[b] = n;
+        let start = b * 64;
+        let len = min(64, es.units.len - start);
+        if mask_b == 0 && n == start { n += len; continue; }
+        if mask_b == ~(0 as u64) { continue; }
+        for i in len {
+            if (mask_b & ((1 as u64) << (i as u64))) != 0 { continue; }
+            es.units[n] = es.units[start + i];
+            n += 1;
+        }
+    }
+    if n < es.units.len {
+        for id in es.strs.len {
+            let s = es.strs[id];
+            var start: i64 = 0;
+            if s.len > 0 {
+                let b = s.start / 64;
+                let before = s.start % 64;
+                let gone = popcount(es.gc_drop[b] & gc_low_bits(before));
+                start = es.gc_index[b] + before - (gone as! i64);
+            }
+            if start != s.start { es.strs[id].start = start; }
+        }
+        es.rooms.resize(0);
+        es.units.resize(n);
+    }
+    es.gc_drop.clear();
+    es.gc_index.clear();
 }
 fn gc_init(es: Es&, roots: i64) {
     pin_scripts(es);
     es.gc_floor = roots;
     es.gc_candidates.clear();
     es.gc_text_size = 0;
+    if es.gc_host {
+        // Host scripts are compiled once with quiet_tmpls == 0 (no source
+        // marks) and do not inspect Function.prototype.toString.
+        es.quiet_tmpls = es.tmpls.len;
+        es.src.clear();
+        es.srcs.clear();
+        es.src_nl.clear();
+    }
     // The page installs its API with ordinary JavaScript. Keep the native
     // roots, then trace from the window and its hooks before forking. The
     // descriptor objects and scopes used during installation can go away.
-    if roots < es.objs.len && gc_reclaim(es) {
+    if (roots < es.objs.len || es.gc_host) && gc_reclaim(es) {
         gc_scratch(es);
+    }
+    gc_boot_text(es);
+    es.field_ic.clear();
+    es.proto_ic.clear();
+    es.recent_text.clear();
+    if es.sp == 0 && es.fp == 0 && es.hp == 0 {
+        es.stack.clear();
+        es.frames.clear();
+        es.handlers.clear();
+    }
+    if !es.gc_host {
+        atom_freeze(es);
+        pmap_freeze(es);
+        es.gc_base_objs = es.objs.len;
+        es.gc_free = -1;
     }
     gc_budget(es);
 }
@@ -75,7 +173,6 @@ fn gc_share_ranges(es: Es&, reverse: bool) {
             if at >= other.start && es.units[at..tail] == es.units[s.start..end] {
                 gc_range(es, s.start, end, true);
                 es.strs[id].start = at;
-                es.strs[id].room = -1;
                 continue;
             }
         }
@@ -88,21 +185,25 @@ fn gc_share_ranges(es: Es&, reverse: bool) {
 }
 // Unlink before the slot or its text range can be reused. Other names
 // with this hash may remain live, including an earlier colliding name.
+// Managed atoms are always allocated after gc_init and live in atom_buckets.
 fn gc_unlink_atom(es: Es&, id: i64) {
+    if es.atom_buckets.len == 0 { return; }
     let h = es.strs[id].hash;
     let next = es.strs[id].chain;
-    let head = es.atoms.get(h);
-    if head {
-        var cur: i64 = head;
-        if cur == id {
-            if next < 0 { es.atoms.remove(h); }
-            else { es.atoms.update(h, next) { it = next; }; }
-        } else {
-            while cur >= 0 {
-                if es.strs[cur].chain == id { es.strs[cur].chain = next; break; }
-                cur = es.strs[cur].chain;
-            }
+    let slot = (h & ((es.atom_buckets.len - 1) as u32)) as! i64;
+    var cur: i64 = es.atom_buckets[slot];
+    if cur == id {
+        es.atom_buckets[slot] = next;
+        es.atom_count -= 1;
+        return;
+    }
+    while cur >= 0 {
+        if es.strs[cur].chain == id {
+            es.strs[cur].chain = next;
+            es.atom_count -= 1;
+            return;
         }
+        cur = es.strs[cur].chain;
     }
 }
 fn gc_text(es: Es&) {
@@ -184,7 +285,6 @@ fn gc_text(es: Es&) {
                 if t.len == s.len && es.units[t.start..t.start+t.len] == es.units[s.start..s.start+s.len] {
                     gc_range(es, s.start, s.start + s.len, true);
                     es.strs[id].start = t.start;
-                    es.strs[id].room = -1;
                     continue;
                 }
             }
@@ -228,12 +328,11 @@ fn gc_text(es: Es&) {
                 start = es.gc_index[b] + before - (gone as! i64);
             }
             if start != s.start { es.strs[id].start = start; }
-            if s.room >= 0 { es.strs[id].room = -1; }
         }
         es.rooms.resize(0);
         es.units.resize(n);
     }
-    if share { es.gc_units_at = es.units.len; }
+    if share { es.rooms.resize(0); es.gc_units_at = es.units.len; }
     // Revisit JS results after the last descriptor or JS owner dies.
     var keep: i64 = 0;
     for i in es.gc_candidates.len {
@@ -251,6 +350,11 @@ fn gc_val(es: Es&, v: Val) {
     if v.k == VK_OBJ { gc_mark(es, v.r); }
     if v.k == VK_STR { gc_keep_text(es, v.r); }
 }
+fn gc_pv(es: Es&, u: u64) {
+    let tag = u >> 32;
+    if tag == 0xFFF80006 { gc_mark(es, pv_r(u)); }
+    else if tag == 0xFFF80004 { gc_keep_text(es, pv_r(u)); }
+}
 // Environments and closures form a graph. Visiting every lexical value as
 // a root would pin the entire graph even after the last closure dies.
 fn gc_scope(es: Es&, env: i64) {
@@ -258,8 +362,9 @@ fn gc_scope(es: Es&, env: i64) {
     while id >= 0 && es.gc_env[id] < 0 {
         es.gc_env[id] = 0;
         let e = es.envs[id];
-        if e.global_key >= 0 { gc_keep_text(es, e.global_key & 0xFFFFFFFFFF); }
-        for i in e.len { gc_val(es, es.env_vals[e.start + i]); }
+        let gk = env_gkey(es, e);
+        if gk >= 0 { gc_keep_text(es, gk & 0xFFFFFFFFFF); }
+        for i in e.len { gc_pv(es, es.env_vals[e.start + i]); }
         id = e.parent;
     }
 }
@@ -274,7 +379,7 @@ fn gc_realm(es: Es&, r: Realm) {
 // its realm. It cannot by itself keep a detached frame alive.
 fn gc_realm_roots(es: Es&) {
     for i in es.envs.len {
-        let key = es.envs[i].global_key;
+        let key = env_gkey(es, es.envs[i]);
         if key >= 0 && es.realms[key >> 40].marked { gc_scope(es, i); }
     }
     // An image can keep a decoded buffer or a parsed SVG alive, but
@@ -368,7 +473,7 @@ fn gc_roots(es: Es&) {
     gc_realm_roots(es);
     gc_mark(es, es.global); gc_mark(es, es.basics);
     gc_val(es, es.exc);
-    for i in es.consts.len { gc_val(es, es.consts[i]); }
+    for i in es.consts.len { gc_pv(es, es.consts[i]); }
     // CDP invalidates remote objects when their execution context
     // disappears. Playwright may never explicitly release these handles.
     for i in es.handles.len {
@@ -406,7 +511,7 @@ fn gc_collection(es: Es&, tab: i64) {
     var e = es.maptabs[tab].first;
     while e >= 0 {
         let item = es.mapents[e];
-        if item.live { gc_val(es, item.key); gc_val(es, item.v); }
+        if item.live { gc_pv(es, item.key); gc_pv(es, item.v); }
         e = item.next;
     }
 }
@@ -420,6 +525,12 @@ fn gc_collection_iterator(o: Obj) -> bool {
 // a deleted entry resumes after its closest surviving predecessor, or at
 // the beginning (-2) if every earlier entry in this table was deleted.
 fn gc_compact_maps(es: Es&) {
+    var dirty = false;
+    for i in es.gc_tables.len { if es.gc_tables[i] < 0 { dirty = true; break; } }
+    if !dirty {
+        for i in es.mapents.len { if !es.mapents[i].live { dirty = true; break; } }
+    }
+    if !dirty { return; }
     var count: i64 = 0;
     for i in es.gc_tables.len {
         if es.gc_tables[i] < 0 { continue; }
@@ -430,7 +541,7 @@ fn gc_compact_maps(es: Es&) {
     es.maptabs.resize(count);
     es.gc_index.clear();
     es.gc_index.resize(es.mapents.len, -2);
-    es.mapidx.clear();
+    es.map_buckets.clear();
     var n: i64 = 0;
     for i in es.mapents.len {
         let item = es.mapents[i];
@@ -441,18 +552,27 @@ fn gc_compact_maps(es: Es&) {
             if last >= 0 { es.gc_index[i] = last; }
             continue;
         }
-        let slot = map_slot(tab, map_key_hash(es, item.key));
-        var chain: i64 = -1;
-        let head = es.mapidx.get(slot);
-        if head { chain = head; es.mapidx.update(slot, n) { it = n; }; } else { es.mapidx.insert(slot, n); }
         es.gc_index[i] = n;
-        es.mapents[n] = MapEnt { key: item.key, v: item.v, tab: tab, prev: last, chain: chain };
-        if last >= 0 { es.mapents[last].next = n; } else { es.maptabs[tab].first = n; }
-        es.maptabs[tab].last = n;
+        es.mapents[n] = MapEnt { key: item.key, v: item.v, tab: tab as i32, chain: -1 };
+        if last >= 0 { es.mapents[last].next = n as i32; } else { es.maptabs[tab].first = n as i32; }
+        es.maptabs[tab].last = n as i32;
         es.maptabs[tab].size += 1;
         n += 1;
     }
     es.mapents.resize(n);
+    es.map_live = n;
+    if n > 0 {
+        var cap: i64 = 16;
+        while cap < n { cap *= 2; }
+        es.map_buckets.resize(cap, -1);
+        let mask = (cap - 1) as u64;
+        for i in n {
+            let item = es.mapents[i];
+            let slot = (map_slot(item.tab, map_key_hash_pv(es, item.key)) & mask) as! i64;
+            es.mapents[i].chain = es.map_buckets[slot];
+            es.map_buckets[slot] = i as i32;
+        }
+    }
     for i in es.objs.len {
         if !es.gc_live[i] { continue; }
         let o = es.objs[i];
@@ -613,18 +733,20 @@ fn gc_drain(es: Es&) {
                 }
             }
             gc_scope(es, o.b);
-            if o.pv.n != 0.0 {
-                let key = o.pv.n as! i64;
-                gc_keep_text(es, if key < 0 { -key - 1 } else { key - 1 });
+            let pending = fn_pending(o.pv);
+            if pending != 0 {
+                gc_keep_text(es, if pending < 0 { -pending - 1 } else { pending - 1 });
             }
-            if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
+            let world = fn_world(o.pv);
+            if world > 0 { gc_mark(es, es.realms[world >> 1].global); }
         }
         // Only these untagged fields hold string IDs. Other classes
         // use the same words for unrelated object or template indices.
         if o.cls == OC_REGEXP { gc_keep_text(es, o.a); }
         if o.cls == OC_ITER && o.a == ITK_STRING { gc_keep_text(es, o.b); }
         if o.cls == OC_ITER && o.a == ITK_REGEXP { gc_keep_text(es, o.c); }
-        gc_mark(es, o.proto); gc_val(es, o.pv);
+        gc_mark(es, o.proto);
+        if o.cls != OC_FUNC { gc_pv(es, o.pv); }
         // Native records also store untagged object references, including
         // home objects, promise capabilities and proxy targets.
         if o.cls == OC_PROMISE {
@@ -656,7 +778,8 @@ fn gc_drain(es: Es&) {
             }
         }
         else if o.cls == OC_NATIVE && o.a == 718 {
-            if o.pv.r > 0 { gc_mark(es, es.realms[o.pv.r >> 1].global); }
+            let w = pv_r(o.pv);
+            if w > 0 { gc_mark(es, es.realms[w >> 1].global); }
         }
         else if o.cls == OC_NODE { gc_node(es, o.a); }
         else if o.cls == OC_HOST { gc_mark(es, o.b); }
@@ -678,13 +801,14 @@ fn gc_drain(es: Es&) {
             if o.cls != OC_FUNC { gc_mark(es, o.a); gc_mark(es, o.b); }
             gc_mark(es, o.c); gc_mark(es, o.d);
         }
-        for i in min(o.el_len, o.el_cap) { gc_val(es, es.els[o.el_start + i]); }
+        for i in min(o.el_len as i64, o.el_cap as i64) { gc_pv(es, es.els[o.el_start + i]); }
         var p = o.first;
         while p >= 0 {
             let item = es.props[p];
-            gc_val(es, item.v); gc_keep_text(es, item.key);
-            if item.access > 0 {
-                let pair = es.accessors[item.access];
+            gc_pv(es, item.v); gc_keep_text(es, item.key);
+            let acc = prop_access(item);
+            if acc > 0 {
+                let pair = es.accessors[acc];
                 gc_mark(es, pair.getter); gc_mark(es, pair.setter);
             }
             p = item.next;
@@ -696,25 +820,33 @@ fn gc_drain(es: Es&) {
 fn gc_scopes(es: Es&) {
     var n: i64 = 0;
     var at: i64 = 0;
+    var ngk: i64 = 0;
     for i in es.envs.len {
+        let old = es.envs[i];
+        let gk = env_gkey(es, old);
         if es.gc_env[i] < 0 {
-            if es.envs[i].global_key >= 0 { es.global_lex.remove(es.envs[i].global_key); }
+            if gk >= 0 { es.global_lex.remove(gk); }
             continue;
         }
-        let old = es.envs[i];
         var e = old;
         es.gc_env[i] = n;
-        if e.parent >= 0 { e.parent = es.gc_env[e.parent]; }
+        if e.parent >= 0 { e.parent = es.gc_env[e.parent] as i32; }
+        else if gk >= 0 {
+            if ngk != (-2 - e.parent) { es.env_gkeys[ngk] = gk; }
+            e.parent = (-2 - ngk) as i32;
+            ngk += 1;
+        }
         if e.start != at {
             for j in e.len { es.env_vals[at+j] = es.env_vals[e.start+j]; }
-            if e.global_key >= 0 { es.global_lex.update(e.global_key, at) { it = at; }; }
-            e.start = at;
+            if gk >= 0 { es.global_lex.update(gk, at) { it = at; }; }
+            e.start = at as i32;
         }
         if n != i || old.start != e.start || old.parent != e.parent { es.envs[n] = e; }
         at += e.len;
         n += 1;
     }
     es.envs.resize(n);
+    es.env_gkeys.resize(ngk);
     es.env_vals.resize(at);
     for i in es.objs.len {
         let o = es.objs[i];
@@ -816,11 +948,12 @@ fn gc_sweep(es: Es&) {
             if es.objs[i].indexed {
                 var p = es.objs[i].first;
                 while p >= 0 {
-                    es.pmap.remove(pkey(i, es.props[p].key));
+                    pmap_remove(es, pkey(i, es.props[p].key));
                     p = es.props[p].next;
                 }
             }
             if i >= end { continue; }
+            if i < es.gc_base_objs && es.objs[i].cls == -1 { continue; }
             if es.objs[i].cls != -1 || es.objs[i].a != es.gc_free {
                 es.objs[i] = Obj { cls: -1, a: es.gc_free };
             }
@@ -844,8 +977,7 @@ fn gc_sweep(es: Es&) {
     // Keep shared pages read-only while their slots stay put. Dead
     // objects have already lost their index entries above. Only moved
     // properties need a new index value, even on a partially moved list.
-    es.field_ic.resize(0);
-    es.field_ic.resize(FIELD_SITES, FieldCache {});
+    es.field_ic.clear();
     es.proto_ver += 1;
     es.proto_bits.clear();
     for i in es.objs.len {
@@ -858,13 +990,14 @@ fn gc_sweep(es: Es&) {
         if o.last == last { continue; }
         es.objs[i].first = es.gc_index[o.first] as i32;
         es.objs[i].last = last as i32;
-        var old = o.first;
+        let was_base = o.shape == -2;
+        if was_base { es.objs[i].shape = -1; es.objs[i].indexed = true; }
+        var old: i64 = o.first;
         while old >= 0 {
             let p = es.gc_index[old];
             let item = es.props[p];
-            if item.prev >= 0 && es.gc_index[item.prev] != item.prev { es.props[p].prev = es.gc_index[item.prev] as i32; }
             if item.next >= 0 && es.gc_index[item.next] != item.next { es.props[p].next = es.gc_index[item.next] as i32; }
-            if o.indexed && p != old { es.pmap.update(pkey(i, item.key), p) { it = p; }; }
+            if was_base || (o.indexed && p != old) { pmap_insert(es, pkey(i, item.key), p); }
             old = item.next;
         }
     }
@@ -873,7 +1006,10 @@ fn gc_sweep(es: Es&) {
     if es.accessors.len > 1 {
         es.gc_index.clear();
         es.gc_index.resize(es.accessors.len, -1);
-        for p in es.props { if p.access > 0 { es.gc_index[p.access] = 0; } }
+        for p in es.props {
+            let a = prop_access(p);
+            if a > 0 { es.gc_index[a] = 0; }
+        }
         var keep: i64 = 1;
         for i in 1..es.accessors.len {
             if es.gc_index[i] < 0 { continue; }
@@ -883,8 +1019,10 @@ fn gc_sweep(es: Es&) {
         }
         es.accessors.resize(keep);
         for i in es.props.len {
-            let a = es.props[i].access;
-            if a > 0 && es.gc_index[a] != a { es.props[i].access = es.gc_index[a] as i32; }
+            let a = prop_access(es.props[i]);
+            if a > 0 && es.gc_index[a] != a {
+                es.props[i].v = pv_tag(VK_UNDEF, es.gc_index[a] as i32);
+            }
         }
     }
     // Array storage can include abandoned blocks after growth. Copy only
@@ -900,12 +1038,12 @@ fn gc_sweep(es: Es&) {
     for start in es.els.len {
         let id = es.gc_index[start];
         if id < 0 { continue; }
-        let len = min(es.objs[id].el_len, es.objs[id].el_cap);
+        let len = min(es.objs[id].el_len as i64, es.objs[id].el_cap as i64);
         if n != start {
-            es.objs[id].el_start = n as i32;
+            es.objs[id].el_start = n as u32;
             for i in len { es.els[n + i] = es.els[start + i]; }
         }
-        if es.objs[id].el_cap != len { es.objs[id].el_cap = len; }
+        if es.objs[id].el_cap != len { es.objs[id].el_cap = len as u32; }
         n += len;
     }
     es.els.resize(n);
@@ -1121,7 +1259,8 @@ fn gc_frames_due(es: const Es&) -> bool {
 }
 fn gc_idle(es: Es&) {
     let used = gc_slots(es);
-    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < 1048576 && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+    let text_limit = if es.gc_host { 524288 } else { 1048576 };
+    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if used < es.gc_next && within { return; }
@@ -1141,15 +1280,17 @@ fn gc_scratch(es: Es&) {
     es.gc_nodes.clear();
 }
 fn gc_weight(es: const Es&) -> i64 {
-    return es.objs.len * 96 + es.props.len * 40 + es.els.len * 16 + es.env_vals.len * 16 +
-        es.envs.len * 32 + es.units.len * 2 + es.bytes.len + es.ipix.len;
+    return es.objs.len * 77 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
+        es.envs.len * 12 + es.mapents.len * 29 + es.strs.len * 30 +
+        es.units.len * 2 + es.bytes.len + es.ipix.len;
 }
 fn gc_collect(es: Es&) -> bool {
     let before = gc_weight(es);
     if !gc_reclaim(es) { return false; }
     // Keep scratch resident for small allocations. Give whole pages back
-    // after a large document, script or group of frames has gone away.
-    if es.gc_finish || before - gc_weight(es) > 33554432 {
+    // after a large document, script, frame group or host burst has gone away.
+    let trim_at = if es.gc_host { 524288 } else { 4194304 };
+    if es.gc_finish || before - gc_weight(es) >= trim_at {
         es.gc_finish = false;
         gc_scratch(es);
         let _trimmed = trim_memory();

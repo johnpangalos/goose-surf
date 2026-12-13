@@ -100,7 +100,7 @@ fn hook_at(es: Es&, r: i64, name: const u8[:]) -> Val {
     if o < 0 { return v_undef(); }
     let p = own_prop(es, o, atom(es, name));
     if p < 0 { return v_undef(); }
-    return es.props[p].v;
+    return val_unpack(es.props[p].v);
 }
 recursive fn hook0(es: Es&, name: const u8[:]) -> Val, bool { return hook_call(es, hook_fn(es, name), v_undef(), v_undef()); }
 recursive fn hook1(es: Es&, name: const u8[:], a: Val) -> Val, bool { return hook_call(es, hook_fn(es, name), a, v_undef()); }
@@ -403,10 +403,10 @@ fn ctor_name(es: Es&, o: i64) -> i64 {
     var guard_n: i64 = 0;
     while p >= 0 && guard_n < 50 {
         let c = own_prop(es, p, A_CONSTRUCTOR);
-        if c >= 0 && es.props[c].v.k == VK_OBJ {
-            let f = es.props[c].v.r;
+        if c >= 0 && pv_k(es.props[c].v) == VK_OBJ {
+            let f: i64 = pv_r(es.props[c].v);
             let np = own(es, f, A_NAME);
-            if np >= 0 && es.props[np].v.k == VK_STR { return es.props[np].v.r; }
+            if np >= 0 && pv_k(es.props[np].v) == VK_STR { return pv_r(es.props[np].v); }
         }
         p = es.objs[p].proto;
         guard_n += 1;
@@ -418,7 +418,7 @@ recursive fn out_description(es: Es&, o: i64) {
     if es.objs[o].callable { let s = function_source(es, o); out_q(es, s); return; }
     if c == OC_ERROR {
         let p = own_prop(es, o, A_STACK);
-        if p >= 0 && es.props[p].v.k == VK_STR { out_q(es, es.props[p].v.r); return; }
+        if p >= 0 && pv_k(es.props[p].v) == VK_STR { out_q(es, pv_r(es.props[p].v)); return; }
         let s, ok = to_string(es, v_obj(o));
         if ok { out_q(es, s); } else { out(es, "\"Error\""); }
         return;
@@ -519,7 +519,12 @@ recursive fn out_remote_preview(es: Es&, v: Val, group: i64) {
         if cls == OC_ARRAY && idx >= 0 { x = el_get(es, v.r, idx); }
         else {
             let p = own_prop(es, v.r, key);
-            if p >= 0 { x = es.props[p].v; accessor = es.accessors[es.props[p].access].getter >= 0 || es.accessors[es.props[p].access].setter >= 0; }
+            if p >= 0 {
+                let pr = es.props[p];
+                let acc = prop_access(pr);
+                x = if (pr.flags & PF_ACCESSOR) != 0 { v_undef() } else { val_unpack(pr.v) };
+                accessor = es.accessors[acc].getter >= 0 || es.accessors[acc].setter >= 0;
+            }
         }
         out(es, ",\"type\":\"");
         if accessor { out(es, "accessor\"}"); continue; }
@@ -697,7 +702,7 @@ recursive fn param(es: Es&, o: Val, name: const u8[:]) -> Val {
     if o.k != VK_OBJ { return v_undef(); }
     let p = own_prop(es, o.r, atom(es, name));
     if p < 0 { return v_undef(); }
-    return es.props[p].v;
+    return val_unpack(es.props[p].v);
 }
 recursive fn param_num(es: Es&, o: Val, name: const u8[:], d: f64) -> f64 { let v = param(es, o, name); if v.k == VK_NUM { return v.n; } return d; }
 recursive fn param_true(es: Es&, o: Val, name: const u8[:]) -> bool { let v = param(es, o, name); return v.k == VK_BOOL && v.r != 0; }
@@ -878,7 +883,7 @@ recursive fn cdp_evaluate(es: Es&, id: i64, p: Val) {
     for i in keys.len {
         if keys[i] < 0 { continue; }
         let slot = own_prop(es, target, keys[i]);
-        if slot >= 0 && es.props[slot].flags == PF_HIDDEN && same_value(es, picks[i], es.props[slot].v) {
+        if slot >= 0 && es.props[slot].flags == PF_HIDDEN && same_value(es, picks[i], val_unpack(es.props[slot].v)) {
             remove_prop(es, target, slot);
         }
     }
@@ -946,8 +951,8 @@ recursive fn cdp_get_properties(es: Es&, id: i64, p: Val) {
         let vp = own_prop(es, d.r, A_VALUE);
         if vp >= 0 {
             out(es, ",\"value\":");
-            if preview { out_remote_preview(es, es.props[vp].v, group); }
-            else { out_remote(es, es.props[vp].v, group); }
+            if preview { out_remote_preview(es, val_unpack(es.props[vp].v), group); }
+            else { out_remote(es, val_unpack(es.props[vp].v), group); }
             out(es, ",\"writable\":"); out_bool(es, truthy(es, param(es, d, "writable")));
         }
         else {

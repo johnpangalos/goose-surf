@@ -23,10 +23,10 @@ fn invariant_term(v: Val) -> Series {
     return Series { start: 0 };
 }
 fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
-    if es.code[pc] == OP_CONST { return invariant_term(es.consts[code_operand(es, pc + 1)]); }
+    if es.code[pc] == OP_CONST { return invariant_term(val_unpack(es.consts[code_operand(es, pc + 1)])); }
     let slot, next = var_slot(es, env, pc);
     if slot == index { return Series {}; }
-    let a = es.env_vals[slot];
+    let a = val_unpack(es.env_vals[slot]);
     let nop = es.code[next];
     let nlen = if nop == OP_GET_LOCAL { 2 } else if nop == OP_GET_VAR { 3 } else { 0 };
     if nlen == 0 || es.code[next + nlen] != OP_GET_ELEM {
@@ -42,12 +42,12 @@ fn series_value(es: Es&, s: Series, i: i64) -> Val {
     if s.start == -2 { return v_num(s.scalar); }
     if s.start < 0 { return v_int(i); }
     if i >= s.len { return v_undef(); }
-    let v = es.els[s.start + i];
+    let v = val_unpack(es.els[s.start + i]);
     if s.field < 0 { return v; }
     if v.k != VK_OBJ || es.objs[v.r].cls != OC_PLAIN { return v_undef(); }
     let p = cached_field(es, s.site, v.r, s.field);
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 { return v_undef(); }
-    return es.props[p].v;
+    return val_unpack(es.props[p].v);
 }
 
 // Called at the back edge after the regular update. Commit only complete
@@ -59,20 +59,20 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
     if plan.warmup > 0 { es.reductions[id].warmup -= 1; return top; }
     let index, _ = var_slot(es, env, top);
     let acc, _ = var_slot(es, env, base + plan.acc);
-    let start = es.env_vals[index];
-    let old = es.env_vals[acc];
+    let start = val_unpack(es.env_vals[index]);
+    let old = val_unpack(es.env_vals[acc]);
     if start.k != VK_NUM || old.k != VK_NUM { return top; }
     let start_i = f64_to_index(start.n);
     if start_i < 0 { return top; }
     let limit = base + plan.limit;
     var n: f64 = 0.0;
     if es.code[limit] == OP_CONST {
-        let v = es.consts[code_operand(es, limit + 1)];
+        let v = val_unpack(es.consts[code_operand(es, limit + 1)]);
         if v.k != VK_NUM { return top; }
         n = v.n;
     } else {
         let lslot, lafter = var_slot(es, env, limit);
-        let v = es.env_vals[lslot];
+        let v = val_unpack(es.env_vals[lslot]);
         if es.code[lafter] == OP_GET_PROP {
             if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARRAY { return top; }
             n = es.objs[v.r].el_len as f64;
@@ -97,8 +97,8 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
         if lim > i {
             let els = es.els[left.start + i..left.start + lim];
             for item in els {
-                if item.k != VK_NUM { break; }
-                sum += item.n;
+                if item >= PV_TAG { break; }
+                sum += f64_from(item);
                 i += 1;
             }
         }
@@ -117,8 +117,8 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64) -> i64 {
         }
     }
     if i == start_i { es.reductions[id].warmup = 8; return top; }
-    es.env_vals[acc] = v_num(sum);
-    es.env_vals[index] = v_int(i);
+    es.env_vals[acc] = val_pack_num(sum);
+    es.env_vals[index] = val_pack_num(i as f64);
     if (i as f64) < n { return top; }
     return base + code_operand(es, base + plan.exit);
 }
@@ -220,7 +220,7 @@ fn lower_leaf(es: Es&, t: i64) -> i64 {
     return HOT_CALLS + id;
 }
 fn leaf_value(es: Es&, x: Operand, base: i64, argc: i64) -> Val, i64 {
-    if x.constant >= 0 { return es.consts[x.constant], -1; }
+    if x.constant >= 0 { return val_unpack(es.consts[x.constant]), -1; }
     if x.arg >= argc { return v_undef(), -2; }
     let v = es.stack[base + x.arg];
     if x.key < 0 {
@@ -230,7 +230,7 @@ fn leaf_value(es: Es&, x: Operand, base: i64, argc: i64) -> Val, i64 {
     if v.k != VK_OBJ || es.objs[v.r].cls != OC_PLAIN { return v_undef(), -2; }
     let p = cached_field(es, x.site, v.r, x.key);
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 { return v_undef(), -2; }
-    return es.props[p].v, p;
+    return val_unpack(es.props[p].v), p;
 }
 fn number_compare(op: i64, x: f64, y: f64) -> bool {
     if op == OP_LT { return x < y; }
@@ -246,14 +246,14 @@ fn leaf_math(op: i64, x: f64, y: f64) -> f64 {
 }
 // Only ordinary calls, with [callee, receiver, arguments...] on the stack.
 fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
-    var tier = es.tmpls[t].tier;
+    var tier: i64 = es.tmpl_tier[t];
     if tier == -1 || es.fp >= 2000 { return false; }
     // Only the host can register these precompiled implementations.
     if tier < -1 { return host_leaf(es, -tier - 2, base, argc); }
     if tier < HOT_CALLS {
         tier += 1;
         if tier == HOT_CALLS { tier = lower_leaf(es, t); }
-        es.tmpls[t].tier = tier;
+        es.tmpl_tier[t] = tier as i16;
         if tier < HOT_CALLS { return false; }
     }
     let idx = tier - HOT_CALLS;
@@ -296,7 +296,7 @@ fn try_leaf(es: Es&, t: i64, base: i64, argc: i64) -> bool {
         result = v_num(n);
         if es.leaves[idx].store {
             if prop < 0 || (es.props[prop].flags & PF_WRITE) == 0 { return false; }
-            es.props[prop].v = result;
+            es.props[prop].v = val_pack(result);
         }
     }
     es.stack[base - 2] = result;

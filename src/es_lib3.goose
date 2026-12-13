@@ -5,14 +5,18 @@ import es_typed;
 // ---------------------------------------------------------------------------
 // Hash tables for Map/Set
 
-fn map_key_hash(es: Es&, v: Val) -> u64 {
-    if v.k == VK_NUM {
-        if v.n != v.n { return 0x7FF8000000000001; }
-        if v.n == 0.0 { return 0x51; }
-        return f64_bits(v.n) * 0x9E3779B97F4A7C15;
+fn map_key_hash_pv(es: Es&, u: u64) -> u64 {
+    if u < PV_TAG {
+        if u == PV_NAN { return 0x7FF8000000000001; }
+        if (u << 1) == 0 { return 0x51; }
+        // The low mantissa bits of most integers are zero. Fold in the
+        // exponent and high mantissa before masking to a bucket index.
+        return pmap_hash(u);
     }
-    if v.k == VK_STR { return str_hash(es, v.r) ^ 0x5BD1E9955BD1E995; }
-    return ((v.k as u64) << 48) ^ ((v.r as u64) * 0x9E3779B97F4A7C15) ^ 0xABCDEF;
+    let k = ((u >> 32) & 0xFFFF) as! i64;
+    let r: i64 = pv_r(u);
+    if k == VK_STR { return str_hash(es, r) ^ 0x5BD1E9955BD1E995; }
+    return ((k as u64) << 48) ^ ((r as u64) * 0x9E3779B97F4A7C15) ^ 0xABCDEF;
 }
 fn map_slot(tab: i64, h: u64) -> u64 { return h ^ ((tab as u64) * 0xC2B2AE3D27D4EB4F); }
 
@@ -21,14 +25,26 @@ fn map_new_tab(es: Es&) -> i64 {
     es.maptabs.push(MapTab {});
     return t;
 }
+fn map_rehash(es: Es&, cap: i64) {
+    es.map_buckets.clear();
+    es.map_buckets.resize(cap, -1);
+    let mask = (cap - 1) as u64;
+    for i in es.mapents.len {
+        let ent = es.mapents[i];
+        if !ent.live { continue; }
+        let slot = (map_slot(ent.tab, map_key_hash_pv(es, ent.key)) & mask) as! i64;
+        es.mapents[i].chain = es.map_buckets[slot];
+        es.map_buckets[slot] = i as i32;
+    }
+}
 fn map_find(es: Es&, tab: i64, key: Val) -> i64 {
-    let slot = map_slot(tab, map_key_hash(es, key));
-    let head = es.mapidx.get(slot);
-    if !head { return -1; }
-    var e: i64 = head;
+    if es.map_buckets.len == 0 { return -1; }
+    let pk = val_pack(key);
+    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
+    var e: i64 = es.map_buckets[slot];
     while e >= 0 {
         let ent = es.mapents[e];
-        if ent.live && ent.tab == tab && same_value_zero(es, ent.key, key) { return e; }
+        if ent.live && ent.tab == tab && (ent.key == pk || same_value_zero(es, val_unpack(ent.key), key)) { return e; }
         e = ent.chain;
     }
     return -1;
@@ -36,33 +52,53 @@ fn map_find(es: Es&, tab: i64, key: Val) -> i64 {
 fn map_put(es: Es&, tab: i64, key: Val, v: Val) {
     var k = key;
     if k.k == VK_NUM && k.n == 0.0 { k = v_num(0.0); }
+    let pv = val_pack(v);
     let e = map_find(es, tab, k);
-    if e >= 0 { es.mapents[e].v = v; return; }
-    let slot = map_slot(tab, map_key_hash(es, k));
+    if e >= 0 { es.mapents[e].v = pv; return; }
+    if es.map_buckets.len == 0 { es.map_buckets.resize(64, -1); }
+    else if es.map_live >= es.map_buckets.len { map_rehash(es, es.map_buckets.len * 2); }
+    let pk = val_pack(k);
+    let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
     let id = es.mapents.len;
-    var chain: i64 = -1;
-    let head = es.mapidx.get(slot);
-    if head { chain = head; es.mapidx.update(slot, id) { it = id; }; } else { es.mapidx.insert(slot, id); }
-    es.mapents.push(MapEnt { key: k, v: v, tab: tab, chain: chain });
+    let chain = es.map_buckets[slot];
+    es.map_buckets[slot] = id as i32;
+    es.map_live += 1;
+    es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
     let last = es.maptabs[tab].last;
-    es.mapents[id].prev = last;
-    if last >= 0 { es.mapents[last].next = id; } else { es.maptabs[tab].first = id; }
-    es.maptabs[tab].last = id;
+    if last >= 0 { es.mapents[last].next = id as i32; }
+    if es.maptabs[tab].first < 0 { es.maptabs[tab].first = id as i32; }
+    es.maptabs[tab].last = id as i32;
     es.maptabs[tab].size += 1;
+}
+// Deletion must preserve the insertion-order link for suspended iterators.
+// The bucket chain, in contrast, must not keep accumulating dead matches.
+fn map_erase(es: Es&, tab: i64, e: i64) {
+    let slot = (map_slot(tab, map_key_hash_pv(es, es.mapents[e].key)) & ((es.map_buckets.len - 1) as u64)) as! i64;
+    var prev: i64 = es.map_buckets[slot];
+    if prev == e { es.map_buckets[slot] = es.mapents[e].chain; }
+    else {
+        while es.mapents[prev].chain != e { prev = es.mapents[prev].chain; }
+        es.mapents[prev].chain = es.mapents[e].chain;
+    }
+    es.mapents[e].live = false;
+    es.mapents[e].key = PV_UNDEF;
+    es.mapents[e].v = PV_UNDEF;
+    es.maptabs[tab].size -= 1;
+    if es.maptabs[tab].size == 0 { es.maptabs[tab].first = -1; }
+    es.map_live -= 1;
 }
 fn map_remove(es: Es&, tab: i64, key: Val) -> bool {
     let e = map_find(es, tab, key);
     if e < 0 { return false; }
-    es.mapents[e].live = false;
-    es.mapents[e].key = v_undef();
-    es.mapents[e].v = v_undef();
-    es.maptabs[tab].size -= 1;
+    map_erase(es, tab, e);
     return true;
 }
 fn map_clear(es: Es&, tab: i64) {
-    var e = es.maptabs[tab].first;
-    while e >= 0 { es.mapents[e].live = false; e = es.mapents[e].next; }
-    es.maptabs[tab].size = 0;
+    var e: i64 = es.maptabs[tab].first;
+    while e >= 0 {
+        if es.mapents[e].live { map_erase(es, tab, e); }
+        e = es.mapents[e].next;
+    }
 }
 
 fn init_collections(es: Es&) {
@@ -184,7 +220,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
         return v_obj(o), true;
     }
     match id {
-        801 => { let t, ok = this_coll(es, this, OC_MAP, "Map.prototype.get"); if !ok { return v_undef(), false; } let e = map_find(es, t, a0); if e < 0 { return v_undef(), true; } return es.mapents[e].v, true; },
+        801 => { let t, ok = this_coll(es, this, OC_MAP, "Map.prototype.get"); if !ok { return v_undef(), false; } let e = map_find(es, t, a0); if e < 0 { return v_undef(), true; } return val_unpack(es.mapents[e].v), true; },
         802 => { let t, ok = this_coll(es, this, OC_MAP, "Map.prototype.set"); if !ok { return v_undef(), false; } map_put(es, t, a0, a1); return this, true; },
         803 => { let t, ok = this_coll(es, this, OC_MAP, "Map.prototype.has"); if !ok { return v_undef(), false; } return v_bool(map_find(es, t, a0) >= 0), true; },
         804 => { let t, ok = this_coll(es, this, OC_MAP, "Map.prototype.delete"); if !ok { return v_undef(), false; } return v_bool(map_remove(es, t, a0)), true; },
@@ -205,7 +241,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             while e >= 0 {
                 if es.mapents[e].live {
                     let ent = es.mapents[e];
-                    let r, ok2 = call3(es, a0, a1, ent.v, ent.key, this);
+                    let r, ok2 = call3(es, a0, a1, val_unpack(ent.v), val_unpack(ent.key), this);
                     if !ok2 { return v_undef(), false; }
                 }
                 e = es.mapents[e].next;
@@ -229,7 +265,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             es.objs[it].c = -2;
             return v_obj(it), true;
         },
-        841 => { let t, ok = this_coll(es, this, OC_WEAKMAP, "WeakMap.prototype.get"); if !ok { return v_undef(), false; } let e = map_find(es, t, a0); if e < 0 { return v_undef(), true; } return es.mapents[e].v, true; },
+        841 => { let t, ok = this_coll(es, this, OC_WEAKMAP, "WeakMap.prototype.get"); if !ok { return v_undef(), false; } let e = map_find(es, t, a0); if e < 0 { return v_undef(), true; } return val_unpack(es.mapents[e].v), true; },
         842 => {
             let t, ok = this_coll(es, this, OC_WEAKMAP, "WeakMap.prototype.set");
             if !ok { return v_undef(), false; }
@@ -263,7 +299,7 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
                 if !ok3 { return v_undef(), false; }
                 var ent = map_find(es, t, k);
                 if ent < 0 { map_put(es, t, k, v_obj(array_new(es))); ent = map_find(es, t, k); }
-                el_push(es, es.mapents[ent].v.r, e);
+                el_push(es, pv_r(es.mapents[ent].v), e);
                 i += 1;
             }
             return v_obj(m), true;
@@ -272,10 +308,10 @@ recursive fn native_collection(es: Es&, id: i64, f: i64, this: Val, ab: i64, arg
             if a0.k != VK_OBJ { throw_type(es, "WeakRef: target must be an object"); return v_undef(), false; }
             let o, ok = ordinary_create_from(es, nt, P_OBJECT, OC_PLAIN);
             if !ok { return v_undef(), false; }
-            es.objs[o].pv = a0;
+            es.objs[o].pv = val_pack(a0);
             return v_obj(o), true;
         },
-        862 => { if this.k == VK_OBJ { return es.objs[this.r].pv, true; } return v_undef(), true; },
+        862 => { if this.k == VK_OBJ { return val_unpack(es.objs[this.r].pv), true; } return v_undef(), true; },
         863 => { let o, ok = ordinary_create_from(es, nt, P_OBJECT, OC_PLAIN); return v_obj(o), ok; },
         864 => { return v_undef(), true; },
         _ => { return v_undef(), true; },
@@ -418,7 +454,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
             let p, ok2 = promise_resolve_static(es, v_obj(C_PROMISE), r);
             if !ok2 { return v_undef(), false; }
             let thunk = make_native_anon(es, 923, 0);
-            es.objs[thunk].pv = a0;
+            es.objs[thunk].pv = val_pack(a0);
             es.objs[thunk].d = 0;
             if id == 924 { es.objs[thunk].d = 1; }
             let d = promise_new(es);
@@ -427,8 +463,8 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
         },
         923 => {
             // value thunk / thrower: pv holds value; d=1 rethrow
-            if es.objs[f].d == 1 { es.exc = es.objs[f].pv; return v_undef(), false; }
-            return es.objs[f].pv, true;
+            if es.objs[f].d == 1 { es.exc = val_unpack(es.objs[f].pv); return v_undef(), false; }
+            return val_unpack(es.objs[f].pv), true;
         },
         904 => {
             var cv = this;
@@ -476,8 +512,8 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
                     es.objs[ef].b = idx; es.objs[ef].c = rec; es.objs[ef].d = 0;
                     let rf = make_native_anon(es, 928, 1);
                     es.objs[rf].b = idx; es.objs[rf].c = rec; es.objs[rf].d = 0;
-                    es.objs[rf].pv = v_obj(ef);
-                    es.objs[ef].pv = v_obj(rf);
+                    es.objs[rf].pv = pv_tag(VK_OBJ, ef as i32);
+                    es.objs[ef].pv = pv_tag(VK_OBJ, rf as i32);
                     onf = v_obj(ef);
                     onr = v_obj(rf);
                 } else {
@@ -505,7 +541,7 @@ recursive fn native_promise(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: 
         926, 927, 928, 929 => {
             if es.objs[f].d != 0 { return v_undef(), true; }
             es.objs[f].d = 1;
-            if id == 927 || id == 928 { let other = es.objs[f].pv; if other.k == VK_OBJ { es.objs[other.r].d = 1; } }
+            if id == 927 || id == 928 { let other = es.objs[f].pv; if pv_k(other) == VK_OBJ { es.objs[pv_r(other)].d = 1; } }
             let rec = es.objs[f].c;
             let values = es.objs[rec].b;
             let idx = es.objs[f].b;
@@ -1132,7 +1168,7 @@ fn date_from_parts(es: const Es&, pb: i64) -> f64 {
 }
 
 recursive fn this_time(es: Es&, this: Val) -> f64, bool {
-    if this.k == VK_OBJ && es.objs[this.r].cls == OC_DATE { return es.objs[this.r].pv.n, true; }
+    if this.k == VK_OBJ && es.objs[this.r].cls == OC_DATE { return pv_num(es.objs[this.r].pv), true; }
     throw_type(es, "this is not a Date object.");
     return 0.0, false;
 }
@@ -1146,7 +1182,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if !ok { return v_undef(), false; }
         var t = now;
         if argc == 1 {
-            if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_DATE { t = es.objs[a0.r].pv.n; }
+            if a0.k == VK_OBJ && es.objs[a0.r].cls == OC_DATE { t = pv_num(es.objs[a0.r].pv); }
             else {
                 let pv, ok2 = to_primitive(es, a0, 0);
                 if !ok2 { return v_undef(), false; }
@@ -1162,7 +1198,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             t = date_from_parts(es, pb);
             es.sp = pb;
         }
-        es.objs[o].pv = v_num(t);
+        es.objs[o].pv = val_pack_num(t);
         return v_obj(o), true;
     }
     if id == 1001 { return v_num(host_now_ms(es)), true; }
@@ -1220,7 +1256,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let n, ok2 = to_number(es, a0);
             var nt2 = trunc_f(n);
             if abs(n) > 8.64e15 || n != n { nt2 = 0.0 / 0.0; }
-            es.objs[this.r].pv = v_num(nt2);
+            es.objs[this.r].pv = val_pack_num(nt2);
             return v_num(nt2), true;
         },
         1031, 1032, 1033, 1034, 1035, 1036, 1037 => {
@@ -1243,7 +1279,7 @@ recursive fn native_date(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             if id == 1036 { s = vals[0]; if nv > 1 { ms = vals[1]; } }
             if id == 1037 { ms = vals[0]; }
             let nt2 = make_time(y, mo, d, h, mi, s, ms);
-            es.objs[this.r].pv = v_num(nt2);
+            es.objs[this.r].pv = val_pack_num(nt2);
             return v_num(nt2), true;
         },
         _ => { return v_undef(), true; },

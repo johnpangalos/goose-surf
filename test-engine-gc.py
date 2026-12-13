@@ -902,6 +902,12 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
         assert evaluate(script) == [j, 65280+j, 65999+j, 12011]
         exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
         assert evaluate('[large(true), large(false)]') == [12011, 11]
+    # Function length and argument binding can span more than 16 bits.
+    params = ','.join(f'a{i}' for i in range(65538))
+    assert evaluate('window.wide = function(' + params + '){'
+                    'return [arguments.length,a0,typeof a65537]}; wide.length') == 65538
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate('[wide.length, wide(8)]') == [65538, [1,8,'undefined']]
     # Move the array between isolated writes, a second write nearby and
     # expansion. The array is the sole owner of each surviving object.
     assert evaluate("""

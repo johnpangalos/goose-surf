@@ -71,9 +71,10 @@ fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
     gc_move_code(es, src, end, dst);
     for t in src.tmpl..end.tmpl {
         var tm = es.tmpls[t];
-        tm.code_start -= dp;
-        if tm.src_end > 0 { tm.src_start -= ds; tm.src_end -= ds; }
+        tm.code_start = (tm.code_start - dp) as i32;
+        if tm.src_end > 0 { tm.src_start = (tm.src_start - ds) as i32; tm.src_end = (tm.src_end - ds) as i32; }
         es.tmpls[dst.tmpl] = tm;
+        es.tmpl_tier[dst.tmpl] = es.tmpl_tier[t];
         dst.tmpl += 1;
     }
     for i in src.marks..end.marks {
@@ -176,7 +177,7 @@ fn gc_pack_scripts(es: Es&) {
     es.thrown_pos = -1;
     es.leaves.clear();
     for i in es.tmpls.len {
-        if es.tmpls[i].tier >= HOT_CALLS { es.tmpls[i].tier = HOT_CALLS - 1; }
+        if es.tmpl_tier[i] >= HOT_CALLS { es.tmpl_tier[i] = (HOT_CALLS - 1) as i16; }
     }
 }
 
@@ -185,6 +186,7 @@ fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
     es.script_refs.resize(cut.refs);
     es.script_literals.resize(cut.literals);
     es.tmpls.resize(cut.tmpl);
+    es.tmpl_tier.resize(cut.tmpl);
     es.code.resize(cut.code);
     es.wide_code.resize(cut.wide);
     es.wide_base.resize((cut.code + 255) / 256);
