@@ -579,10 +579,10 @@ struct ColShare { c: Col, w: f64 }
 struct RasterLayer {
     revision: i64 = 0,
     node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64,
-    ink: i64[4] = [0; 4], field: i64[4] = [0; 4],
+    ink: i64[4] = [0; 4], primary: u32 = 0,
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
-struct FillMask { key: f64[31], at: i64, inner: i64[4] }
+struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 struct CssImg { used: bool = true, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: i64, box: i64, f: i64 = -1 }
 struct ZEnt { z: f64, box: i64, sc: bool }
@@ -1069,7 +1069,7 @@ root struct Es {
     la_at: i64 = 0,    // start of the active layer in the alpha stack
     scan_row: u8[>..] = [],
     fill_ink: i64[4] = [0; 4],
-    fill_inner: i64[4] = [0; 4],
+    fill_tag_at: i64 = -1,
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
@@ -1080,8 +1080,8 @@ root struct Es {
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     raster_ver: i64 = -1, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
-    raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_patches: u8[>..] = [],
-    fill_mask: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
+    raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_tags: u8[>..] = [], raster_patches: u8[>..] = [],
+    fill_mask: u8[>..] = [], fill_tags: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
     in_layer: bool = false,
     pw: i64 = 0, ph: i64 = 0,

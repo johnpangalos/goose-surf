@@ -420,3 +420,59 @@ for (const scale of [1.25,1.5]) {
   assert.deepEqual(nestedCards('out/ks-engine',false,scale,'saturate(1)'),plain);
 }
 console.log('32 fractional-scale frames keep their pixels under a neutral filter');
+
+// Compare bilinear sampling around one-pixel details, near-flat transforms
+// and reflected edges. The reference paints a fresh layer, including a
+// transparent child on the solid element, without animation caches.
+function projectedEdges(engine, reference, scale) {
+  const transforms = [
+    'rotate(0deg)', 'rotate(45deg)', 'rotate(90deg)', 'rotate(89.999deg)',
+    'scale(-1,1)', 'scale(.02,1.3)', 'scale(1.7,-.04)', 'scale(1.6,.65)',
+    'matrix(1,.125,.5,1,1,2)', 'matrix(1,-.5,-.4,1,-1,3)', 'scale(.35,.25)',
+    'translate(-11.25px,1.5px)', 'rotate(181deg)', 'rotate(270deg)',
+    'rotate(-.001deg)', 'rotate(0deg)'
+  ];
+  const cmds = [{t:'commit',url:'https://fixture.invalid/',
+    metrics:{width:260,height:175,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body{margin:0;background:#f0ecdd}
+      div{position:absolute;left:46.5px;top:31.5px;width:144px;height:85px;
+          opacity:.53;background:teal;border-radius:20%}
+      div+div{left:100px;top:55px;width:95px;height:68px;background:orange}
+      i{display:block;width:1px;height:42px;background:#584894;margin:3px 0 0 22px}
+      b{display:block;background:transparent;height:7px}
+    </style>
+    <div>${reference?'<b></b>':''}</div><div><i></i></div>
+    <script>
+      const nodes=Array.from(document.querySelectorAll('div'));
+      const maps=${JSON.stringify(transforms)};
+      function set(i){
+        for (const n of nodes) {
+          if (${reference}) n.style.transform=maps[i];
+          else {
+            if(n.a) n.a.cancel();
+            n.a=n.animate([{transform:maps[i]},{transform:maps[i]}],1000);
+            n.a.pause();
+            n.a.currentTime=125;
+          }
+        }
+      }
+    </script>`}];
+  for (let i=0;i<transforms.length;i++) {
+    cmds.push({t:'cdp',id:i*2+1,method:'Runtime.evaluate',params:{expression:'set('+i+')'}});
+    cmds.push({t:'cdp',id:i*2+2,method:'Page.captureScreenshot',
+      params:{format:'png',skipPartial:reference}});
+  }
+  const {images}=captureFrames(engine,cmds);
+  assert.equal(images.length,transforms.length);
+  assert.ok(new Set(images).size>=12);
+  assert.equal(images[0],images.at(-1));
+  return images;
+}
+for (const scale of [1,1.25,2]) {
+  const images=projectedEdges('out/ks-engine',false,scale);
+  assert.deepEqual(images,projectedEdges('out/ks-engine',true,scale));
+  if (process.env.BASE_ENGINE)
+    assert.deepEqual(images,projectedEdges(process.env.BASE_ENGINE,false,scale));
+}
+console.log('48 projections match static redraws with reflected, thin and rotated edges');
