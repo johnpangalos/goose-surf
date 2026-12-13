@@ -11,6 +11,7 @@ K.settled = () => {
   // The host settles every realm after draining its due timers. Release
   // the timeline here so sampling it never schedules another wake-up.
   try { settledFrames(); } finally { resetTimeline(); }
+  if (K.syncGL) K.syncGL();
   if ((!sizeWatchers.size && !sightWatchers.size) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.

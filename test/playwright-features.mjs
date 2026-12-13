@@ -702,6 +702,103 @@ T.webgl = async ({page}) => {
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
+// The WebGL 2 module is optional. Its checks require a software EGL driver.
+if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'webglLifetime')) {
+  T.webgl2 = async ({page}) => {
+    await page.setViewportSize({width:96,height:64});
+    await page.setContent('<style>body{margin:0}</style><canvas width=96 height=64></canvas>');
+    const actual = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true});
+      const program = gl.createProgram();
+      const attach = (type,source) => {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader,source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+        gl.attachShader(program,shader);
+      };
+      attach(gl.VERTEX_SHADER,`#version 300 es
+        layout(location=1) in vec2 pos;
+        uniform mat3 matrix;
+        void main(){ gl_Position = vec4((matrix * vec3(pos,1)).xy,0,1); }`);
+      attach(gl.FRAGMENT_SHADER,`#version 300 es
+        precision highp float;
+        uniform highp sampler2DArray colors;
+        out vec4 result;
+        void main(){ result = texelFetch(colors,ivec3(0,0,1),0); }`);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+      gl.useProgram(program);
+      gl.uniformMatrix3fv(gl.getUniformLocation(program,'matrix'),false,[1,0,0,0,1,0,0,0,1]);
+      gl.uniform1i(gl.getUniformLocation(program,'colors'),0);
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,texture);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA8,1,1,2);
+      const input = new Uint8Array([5,6,7,8,255,255,0,255,19,110,230,255,9]);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,1,1,2,gl.RGBA,gl.UNSIGNED_BYTE,input.subarray(4,12));
+      gl.bindVertexArray(gl.createVertexArray());
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([10,-1,-1,1,-1,1,1,-1,1,10]),gl.STATIC_DRAW,1,8);
+      gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+      gl.enableVertexAttribArray(1);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array([0,1,2,2,3,0]),gl.STATIC_DRAW);
+      gl.clearColor(1,0,0,1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0,32,96,32);
+      gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);
+      const pixels = new Uint8Array(10).fill(7);
+      gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels,1);
+      gl.readPixels(20,8,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(5,9));
+      const status = gl.getError();
+      const other = new OffscreenCanvas(2,2).getContext('webgl2');
+      other.bindBuffer(other.ARRAY_BUFFER,buffer);
+      const bad = other.getError();
+      return [gl instanceof WebGL2RenderingContext,gl===canvas.getContext('webgl2'),canvas.getContext('webgl')===null,
+        gl.getParameter(gl.ARRAY_BUFFER_BINDING)===buffer,gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS),
+        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels)];
+    });
+    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,[7,19,110,230,255,255,0,0,255,7]]);
+    const pixels = colors(await page.screenshot(),96,64);
+    assert.equal(pixels.readUIntBE(3*(20+96*10),3),0x136ee6);
+    assert.equal(pixels.readUIntBE(3*(20+96*40),3),0xff0000);
+    assert.deepEqual(await page.evaluate(() => {
+      const canvas = document.querySelector('canvas'), gl = canvas.getContext('webgl2');
+      canvas.width = 48;
+      const pixels = new Uint8Array(4).fill(15);
+      gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      return [gl.drawingBufferWidth, ...gl.getParameter(gl.VIEWPORT),...pixels];
+    }),[48,0,0,96,64,0,0,0,0]);
+  };
+  T.webglLifetime = async ({page,context}) => {
+    const c = await context.newCDPSession(page);
+    await page.setContent('<canvas width=4 height=4></canvas>');
+    await page.evaluate(() => {
+      const gl = document.querySelector('canvas').getContext('webgl2',{preserveDrawingBuffer:true});
+      gl.clearColor(0,1,1,1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    });
+    for (let i=0;i<5;i++) {
+      assert.equal(await page.evaluate(() => {
+        for (let j=0;j<5;j++) {
+          const gl = new OffscreenCanvas(48,48).getContext('webgl2',{antialias:false});
+          if (!gl) return false;
+          gl.clearColor(1,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        return true;
+      }),true);
+      await c.send('HeapProfiler.collectGarbage');
+    }
+    assert.deepEqual(await page.evaluate(() => {
+      const gl = document.querySelector('canvas').getContext('webgl2'), p = new Uint8Array(4);
+      gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);
+      return Array.from(p);
+    }),[0,255,255,255]);
+  };
+}
 T.canvasSize = async ({page}) => {
   await page.setContent('<!doctype html><canvas width=1000 height=640></canvas>');
   const sizes = await page.evaluate(() => {

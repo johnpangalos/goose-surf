@@ -95,7 +95,7 @@ Install the build dependencies on Ubuntu, or see the [full list](docs/native.md#
 
 ```sh
 sudo apt install git curl clang python3 pkg-config libsoup-3.0-dev libjson-c-dev \
-  libfontconfig1-dev libicu-dev libssl-dev
+  libfontconfig1-dev libicu-dev libssl-dev libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
 ```
 
 Build the browser and take your first screenshot.

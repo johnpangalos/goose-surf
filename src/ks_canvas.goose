@@ -768,11 +768,93 @@ fn cv_triangles(es: Es&, img: i64, data: Val) {
     }
 }
 
+// A page issues WebGL 2 commands on its dedicated renderer stream. The
+// native interface is private to the prelude. Handles never leave their
+// context and bulk transfers use the caller's existing backing stores.
+extern fn ks_graphics(ctx: i64, op: const u8[:], args: const f64[:], data: const u8[:], dst: u8[:], sync: i64) -> i64;
+fn graphics_release(es: Es&) {
+    for i in es.gl_release.len {
+        let _released = ks_graphics(es.gl_release[i], "release", es.cv_num[..0], es.bytes[..0], es.ipix[..0], 1);
+    }
+    es.gl_release.clear();
+}
+fn graphics_command(es: Es&, ab: i64, argc: i64) -> Val {
+    let ctx = arg(es, ab, argc, 0).n as! i64;
+    let op = arg(es, ab, argc, 1);
+    let params = arg(es, ab, argc, 2);
+    let input = arg(es, ab, argc, 3);
+    let target = arg(es, ab, argc, 4);
+    if op.k != VK_STR { return v_int(-1); }
+    es.cv_num.clear();
+    let _, count = cv_read(es, params);
+    if count > 16 { return v_int(-1); }
+    es.buf.clear();
+    str_utf8(es, op.r, es.buf);
+    let end = es.buf.len;
+    if input.k == VK_STR { str_utf8(es, input.r, es.buf); }
+    var off: i64 = 0;
+    var n: i64 = 0;
+    if input.k == VK_OBJ {
+        let o = es.objs[input.r];
+        if o.cls != OC_BUFFER { return v_int(-1); }
+        let start = arg(es, ab, argc, 5).n as! i64;
+        n = arg(es, ab, argc, 6).n as! i64;
+        if start < 0 || start > o.b || n < 0 || n > o.b - start { return v_int(-1); }
+        off = o.a + start;
+    }
+    if ctx == 0 {
+        let owner = arg(es, ab, argc, 9);
+        if owner.k != VK_OBJ || !str_eq_ascii(es, op.r, "create") { return v_int(0); }
+        if es.gl_release.len > 0 { graphics_release(es); }
+        let id = ks_graphics(0, es.buf[..end], es.cv_num[..], es.bytes[..0], es.ipix[..0], 1);
+        if id > 0 && id <= 16 {
+            if es.gl_owners.len <= id { es.gl_owners.resize(id + 1, -1); }
+            es.gl_owners[id] = owner.r;
+            return v_int(id);
+        }
+        return v_int(0);
+    }
+    let sync = if target.k == VK_UNDEF { 0 } else { 1 };
+    if target.k == VK_NUM {
+        let id = target.n as! i64;
+        if id < 0 || id >= es.imgs.len { return v_int(-1); }
+        let img = es.imgs[id];
+        let size = img.w * img.h * 4;
+        if img.at < 0 || size <= 0 || img.at + size > es.ipix.len { return v_int(-1); }
+        let done = ks_graphics(ctx, es.buf[..end], es.cv_num[..], es.bytes[off..off+n], es.ipix[img.at..img.at+size], 1);
+        if done >= 0 { bitmap_written(es, id, 0, img.h); }
+        return v_int(done);
+    }
+    if target.k == VK_STR {
+        var text: u8[>..] = [];
+        text.resize(65536, 0);
+        let got = ks_graphics(ctx, es.buf[..end], es.cv_num[..], es.buf[end..], text[..], 1);
+        if got < 0 || got > text.len { return v_null(); }
+        let s = str_new(es, text[..got]);
+        return v_str(s);
+    }
+    if target.k == VK_OBJ {
+        let outbuf = es.objs[target.r];
+        if outbuf.cls != OC_BUFFER { return v_int(-1); }
+        let start = arg(es, ab, argc, 7).n as! i64;
+        let size = arg(es, ab, argc, 8).n as! i64;
+        if start < 0 || start > outbuf.b || size < 0 || size > outbuf.b - start { return v_int(-1); }
+        let dst = outbuf.a + start;
+        return v_int(ks_graphics(ctx, es.buf[..end], es.cv_num[..], es.buf[end..], es.bytes[dst..dst+size], 1));
+    }
+    if input.k == VK_STR {
+        var discard: u8[>..] = [];
+        return v_int(ks_graphics(ctx, es.buf[..end], es.cv_num[..], es.buf[end..], discard[..], sync));
+    }
+    return v_int(ks_graphics(ctx, es.buf[..end], es.cv_num[..], es.bytes[off..off+n], es.ipix[..0], sync));
+}
+
 fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
     let a0 = arg(es, ab, argc, 0);
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     let a3 = arg(es, ab, argc, 3);
+    if id == 1610 { return graphics_command(es, ab, argc), true; }
     if id == 1589 {
         let img = a0.n as! i64;
         bitmap_written(es, img, 0, es.imgs[img].h);

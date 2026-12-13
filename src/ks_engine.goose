@@ -401,6 +401,7 @@ fn main() {
         settle(es);
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);
+        if es.gl_release.len > 0 { graphics_release(es); }
         if !next_line(es, line) { return; }
     }
 }

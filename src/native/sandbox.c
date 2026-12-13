@@ -1,12 +1,14 @@
 /* Runs before the engine, which executes whatever script a page brings: from
-   then on the process may read its assets, the system's fonts and its standard streams, use
-   memory, the clock and random numbers, and nothing else. Linux only; elsewhere
-   it does nothing. */
+   then on a page may read its assets and system fonts, use its inherited streams,
+   memory, the clock and random numbers. The optional graphics process has its
+   own narrower I/O policy. Linux only. */
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
 #include <stdint.h>
 #include <time.h>
+typedef struct { uint8_t *data; int64_t len; } Bytes;
+typedef struct { double *data; int64_t len; } Numbers;
 #include <unistd.h>
 
 /* Elapsed time in 100 microsecond ticks. Keep this independent of the
@@ -36,6 +38,9 @@ int64_t ks_clock_ticks(void) {
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <dlfcn.h>
+#include <limits.h>
+#include "graphics.h"
 
 #if defined(__x86_64__)
 #define ARCH AUDIT_ARCH_X86_64
@@ -131,11 +136,48 @@ static void confine(const char *assets) {
 static char *socket_path;
 static const char *assets_dir;
 static int listener = -1;
+static int graphics = -1;
+static char renderer[PATH_MAX];
+
+/* Coalesce consecutive state changes. A query or a displayed frame always
+   flushes the queue. Client reads are bounded by the supplied destination. */
+int64_t ks_graphics(int64_t id, Bytes op, Numbers args, Bytes input, Bytes out, int64_t sync) {
+  static uint8_t pending[16384];
+  static size_t used;
+  if (graphics < 0 || op.len <= 0 || op.len >= 40 || args.len < 0 || args.len > GL_ARGUMENTS ||
+    (uint64_t)input.len > GL_DATA_LIMIT || (uint64_t)out.len > GL_DATA_LIMIT) return -1;
+  struct graphics_message msg = { .context = id, .size = input.len, .capacity = out.len, .sync = !!sync };
+  memcpy(msg.op, op.data, op.len);
+  if (args.len) memcpy(msg.args, args.data, args.len * sizeof(double));
+  if (used + sizeof msg + input.len > sizeof pending) {
+    if (!transfer(graphics, pending, used, 1)) goto lost;
+    used = 0;
+  }
+  memcpy(pending + used, &msg, sizeof msg);
+  used += sizeof msg;
+  if (input.len && used + input.len <= sizeof pending) {
+    memcpy(pending + used, input.data, input.len);
+    used += input.len;
+    input.len = 0;
+  }
+  if (sync || input.len) {
+    if (!transfer(graphics, pending, used, 1) || !transfer(graphics, input.data, input.len, 1)) goto lost;
+    used = 0;
+  }
+  if (!sync) return 0;
+  struct graphics_reply r;
+  if (transfer(graphics, &r, sizeof r, 0) && r.size <= (uint64_t)out.len &&
+    transfer(graphics, out.data, r.size, 0)) return r.value;
+lost:
+  close(graphics);
+  graphics = -1;
+  return -1;
+}
 
 /* Engine children reserve large sparse arenas. Monitor resident pages
    from the factory, which runs independently of the page's event loop.
    Do not reap a PID until it has been removed from the watch list. */
-struct page_usage { pid_t pid; unsigned long resident; };
+struct page_usage { pid_t pid; unsigned long resident; int graphics; };
 static unsigned long ram_pages, group_pages, browser_pages, cpu_seconds, wall_seconds;
 static unsigned long limit_value(const char *key, unsigned long fallback) {
   const char *s = getenv(key);
@@ -178,6 +220,7 @@ static size_t check_pages(struct page_usage *children, size_t used, unsigned lon
     pid_t done;
     do { done = waitpid(page->pid, NULL, WNOHANG); } while (done < 0 && errno == EINTR);
     if (done == page->pid || (done < 0 && errno == ECHILD)) {
+      if (page->graphics >= 0) close(page->graphics);
       children[i] = children[--used];
       continue;
     }
@@ -207,14 +250,74 @@ static _Noreturn void stop_factory(int status) {
   _exit(status);
 }
 
+/* A renderer has no file or network access after driver startup. LLVM
+   publishes compiled shader pages with mprotect. Never allow a mapping
+   to be writable and executable at the same time. This policy applies
+   only to this helper. Page engines still cannot map executable memory. */
+static void confine_graphics(void) {
+#ifdef ARCH
+  struct sock_filter rules[] = {
+    LOAD(arch),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+    LOAD(nr),
+    ALLOW(read), ALLOW(write), ALLOW(writev), ALLOW(readv), ALLOW(close),
+    ALLOW(munmap), ALLOW(madvise), ALLOW(brk), ALLOW(futex),
+    ALLOW(clock_gettime), ALLOW(gettimeofday), ALLOW(getrandom), ALLOW(getpid), ALLOW(gettid), ALLOW(sched_getaffinity),
+    ALLOW(rt_sigaction), ALLOW(rt_sigprocmask), ALLOW(rt_sigreturn), ALLOW(sigaltstack),
+    ALLOW(exit), ALLOW(exit_group),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap, 1, 0),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mprotect, 0, 4),
+    LOAD(args[2]),
+    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, PROT_EXEC, 0, 1),
+    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, PROT_WRITE, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    REFUSE,
+  };
+  struct sock_fprog program = { sizeof rules / sizeof *rules, rules };
+  if (prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) || only_files_under(assets_dir) ||
+      syscall(__NR_seccomp,SECCOMP_SET_MODE_FILTER,SECCOMP_FILTER_FLAG_TSYNC,&program)) _exit(70);
+#else
+  _exit(70);
+#endif
+}
+
+/* Initialize only after a page first writes to its stream. No page bytes
+   are read until after confinement. Give the driver no inherited streams. */
+static _Noreturn void serve_graphics(int fd) {
+  int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
+  if (nullfd < 0 || dup2(nullfd, 0) < 0 || dup2(nullfd, 1) < 0 ||
+      dup2(nullfd, 2) < 0) _exit(70);
+  if (nullfd > 2) close(nullfd);
+  void *lib = dlopen(renderer, RTLD_NOW | RTLD_LOCAL);
+  if (!lib) _exit(70);
+  int (*prepare)(void) = dlsym(lib, "ks_graphics_prepare");
+  void (*run)(int) = dlsym(lib, "ks_graphics_run");
+  if (!prepare || !run || !prepare()) _exit(70);
+  if (dup2(fd, 0) < 0 || close_range(1, UINT_MAX, 0) < 0) _exit(70);
+  confine_graphics();
+  run(0);
+  _exit(0);
+}
+
 static void serve(void) {
   pid_t self = getpid();
   signal(SIGCHLD, SIG_DFL);
+  ssize_t n = readlink("/proc/self/exe", renderer, sizeof renderer - 1);
+  if (n > 0 && n < (ssize_t)sizeof renderer - 1) {
+    renderer[n] = 0;
+    char *end = strrchr(renderer, '/');
+    if (end && (size_t)(end - renderer) + sizeof "/ks-modules/graphics.so" <= sizeof renderer) {
+      strcpy(end, "/ks-modules/graphics.so");
+      if (access(renderer, R_OK)) renderer[0] = 0;
+    } else renderer[0] = 0;
+  } else renderer[0] = 0;
   struct page_usage *children = NULL;
   size_t used = 0, capacity = 0;
+  struct pollfd *ends = NULL;
+  size_t poll_count = 0;
   int64_t next_check = 0;
   for (;;) {
-    struct pollfd ends[2] = { { 0, POLLIN, 0 }, { listener, POLLIN, 0 } };
     int64_t now = monotonic_ms();
     if (now >= next_check) {
       unsigned long budget = group_pages;
@@ -236,32 +339,68 @@ static void serve(void) {
       used = check_pages(children, used, budget);
       next_check = now + 100;
     }
-    if (poll(ends, 2, (used || browser_pages) ? (int)(next_check - now) : -1) <= 0) continue;
+    if (used + 2 > poll_count) {
+      poll_count = used + 18;
+      struct pollfd *more = reallocarray(ends, poll_count, sizeof *ends);
+      if (!more) stop_factory(70);
+      ends = more;
+    }
+    ends[0] = (struct pollfd){ 0, POLLIN, 0 };
+    ends[1] = (struct pollfd){ listener, POLLIN, 0 };
+    for (size_t i = 0; i < used; i++)
+      ends[i+2] = (struct pollfd){ children[i].graphics, POLLIN, 0 };
+    if (poll(ends, used + 2, (used || browser_pages) ? (int)(next_check - now) : -1) <= 0) continue;
     if (ends[0].revents) stop_factory(0);
-    int to = accept(listener, 0, 0);
-    if (to < 0) continue;
+    int draw = -1, to = -1;
+    for (size_t i = 0; i < used; i++) {
+      if (!ends[i+2].revents) continue;
+      int fd = children[i].graphics;
+      children[i].graphics = -1;
+      if (ends[i+2].revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); continue; }
+      draw = fd;
+      break;
+    }
+    if (draw < 0) {
+      if (!(ends[1].revents & POLLIN)) continue;
+      to = accept(listener, 0, 0);
+      if (to < 0) continue;
+    }
     if (used == capacity) {
       size_t count = capacity ? capacity * 2 : 16;
       struct page_usage *more = reallocarray(children, count, sizeof *children);
-      if (!more) { close(to); continue; }
+      if (!more) { close(draw >= 0 ? draw : to); continue; }
       children = more;
       capacity = count;
     }
+    int pair[2] = {-1,-1};
+    if (to >= 0 && renderer[0] && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
+      pair[0] = pair[1] = -1;
     pid_t child = fork();
     if (!child) {
       prctl(PR_SET_PDEATHSIG, SIGKILL);
       if (getppid() != self) _exit(0);
       page_limits();
+      for (size_t i = 0; i < used; i++)
+        if (children[i].graphics >= 0) close(children[i].graphics);
+      close(listener);
+      if (draw >= 0) serve_graphics(draw);
+      if (pair[0] >= 0) {
+        close(pair[0]);
+        graphics = pair[1];
+        signal(SIGPIPE, SIG_IGN);
+      }
       if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
       close(to);
-      close(listener);
       dprintf(1, "{\"pid\":%d}\n", getpid());
       confine(assets_dir);
       return;
     }
-    if (child < 0) perror("ks-engine: fork");
-    else children[used++] = (struct page_usage){ .pid = child };
-    close(to);
+    if (child < 0) {
+      if (pair[0] >= 0) close(pair[0]);
+      perror("ks-engine: fork");
+    } else children[used++] = (struct page_usage){ .pid = child, .graphics = pair[0] };
+    if (pair[1] >= 0) close(pair[1]);
+    close(draw >= 0 ? draw : to);
   }
 }
 static ssize_t read_input(void *waiting, char *to, size_t n) {
@@ -291,5 +430,9 @@ __attribute__((constructor)) static void begin(int argc, char **argv) {
   assets_dir = argc > 1 ? argv[argc - 1] : ".";
   if (argc == 4 && !strcmp(argv[1], "--from")) listen_at(argv[2]);
   else confine(assets_dir);
+}
+#else
+int64_t ks_graphics(int64_t id, Bytes op, Numbers args, Bytes input, Bytes out, int64_t sync) {
+  return -1;
 }
 #endif

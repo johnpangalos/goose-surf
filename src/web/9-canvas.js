@@ -242,7 +242,8 @@ const sizedCanvas = (c, w, h) => {
   c.pixels = {};
   c.id = w > 0 && h > 0 && w <= 32767 && h <= 32767 && w * h <= ROOM ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined, c.pixels) : -1;
   if (c.el) $.showImage(c.el, c.id);
-  if (c.gl) K.resetGL(c);
+  if (c.gl2) K.resetGL2(c);
+  else if (c.gl) K.resetGL(c);
   else if (c.context) resetContext(c.context);
 };
 const canvasNumber = (el, k, d) => { const n = countIn($.attr(el, k)); return n === null || n < 0 ? d : n; };
@@ -252,8 +253,13 @@ for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.
 const contextOf = (owner, c, kind, options) => {
   kind = str(kind);
   const gl = kind === 'webgl' || kind === 'experimental-webgl';
-  if (!gl && kind !== '2d') return null;
-  if (c.context) return !!c.gl === gl ? c.context : null;
+  if (!gl && kind !== '2d' && kind !== 'webgl2') return null;
+  if (c.context) return c.gl2 ? (kind === 'webgl2' ? c.context : null) : !!c.gl === gl && kind !== 'webgl2' ? c.context : null;
+  if (kind === 'webgl2') {
+    c.context = K.createGL2(owner, c, options);
+    if (c.context) sizedCanvas(c, c.w, c.h);
+    return c.context;
+  }
   if (gl) {
     c.context = K.createGL(owner, c, options);
     sizedCanvas(c, c.w, c.h);
@@ -267,6 +273,7 @@ const contextOf = (owner, c, kind, options) => {
   return x;
 };
 const encoded = (c, type, quality, base64 = false) => {
+  if (c.gl2) K.syncGL(c.gl2);
   const kind = type === 'image/jpeg' ? 1 : type === 'image/webp' ? 2 : 0;
   let id = c.id;
   if (id < 0) id = $.bitmap(c.w, c.h, undefined, {});
@@ -303,7 +310,7 @@ class OffscreenCanvas extends EventTarget {
     const [t, d] = encoded(c, lc(o.type === undefined ? '' : o.type), o.quality);
     return Promise.resolve(makeBlob(d, t));
   }
-  transferToImageBitmap() { const c = this[CV]; if (!c.context) fail('InvalidStateError', 'Cannot transfer an ImageBitmap from an OffscreenCanvas with no context'); const b = newBitmap(c.id, c.w, c.h, c.pixels); c.id = -1; sizedCanvas(c, c.w, c.h); return b; }
+  transferToImageBitmap() { const c = this[CV]; if (!c.context) fail('InvalidStateError', 'Cannot transfer an ImageBitmap from an OffscreenCanvas with no context'); if (c.gl2) K.syncGL(c.gl2); const b = newBitmap(c.id, c.w, c.h, c.pixels); c.id = -1; sizedCanvas(c, c.w, c.h); return b; }
 }
 onHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
 tag(OffscreenCanvas, 'OffscreenCanvas');
@@ -323,6 +330,7 @@ const sourceOf = (image, what) => {
   if (image instanceof G.HTMLCanvasElement || image instanceof OffscreenCanvas) {
     const c = image instanceof OffscreenCanvas ? image[CV] : canvasOf(image);
     if (!c.w || !c.h) fail('InvalidStateError', `${what}: The image argument is a canvas element with a width or height of 0.`);
+    if (c.gl2) K.syncGL(c.gl2);
     if (c.id < 0) c.id = $.bitmap(c.w, c.h, undefined, c.pixels = {});
     return c;
   }

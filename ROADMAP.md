@@ -41,9 +41,36 @@ A command with a handler may still lack options or events.
 
 The Playwright page screenshot selection passed all 67 tests, up from 64.
 Blinking caret, box shadows and a WebGL triangle strip now pass. The
-[software WebGL subset](docs/native.md#software-webgl) has no textures
-or multisampling. Same-origin popup adoption preserves DOM handles and
-listeners in the shared VM.
+[software WebGL 2 module](docs/native.md#software-webgl) now draws
+textured 3D scenes using Mesa. Both WebGL paths are single-sampled.
+Same-origin popup adoption preserves DOM handles and listeners in the
+shared VM.
+
+### Local application checks
+
+In seven local applications at `e7852c5` in the fixture workspace,
+the packaged Linux browser improved from **3/7 to 7/7**. Chromium passed
+all seven. Both runs loaded the original scripts from loopback servers.
+The final Goose run also saved stable 1,366 × 840 screenshots before
+and after each interaction. The checks came from a separate local
+workspace. They are outside the bundled suites.
+
+| Application | Checked behavior | Before | After |
+| --- | --- | ---: | ---: |
+| Contact Sheet | Three panels reach ready, photo selection updates the flight log | Fail | Pass |
+| Photo archive | Select the second photograph | Pass | Pass |
+| Flight log | Open a section and close the previous one | Pass | Pass |
+| Field notebook | Save a note and restore it from IndexedDB after reload | Fail | Pass |
+| Run My Wasm | Reveal the validation error only on submission | Fail | Pass |
+| Share | Reach the passkey action by keyboard | Pass | Pass |
+| Rotary | Load the model, lift the receiver and dial 4 | Fail | Pass |
+
+On Rotary, the mean absolute RGB channel difference from Chromium was
+0.89 out of 255 at rest and 0.65 after dialing. The WebGL 2 change added
+75,544 bytes to the packed runtime on this machine, including the 55,056-byte
+graphics module. This excludes the system graphics libraries. The
+[renderer checks](test/playwright-features.mjs) also verify shader
+output, texture layers, buffer views, canvas resize and garbage collection.
 
 A separate comparison with Chromium checked 50 × 50 px rectangular shadows
 at nine blur radii from 2 to 48 px. The largest absolute difference in a

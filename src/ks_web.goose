@@ -281,6 +281,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "encodeImage", 1537);
     web_fn(es, o, "copyBitmap", 1538);
     web_fn(es, o, "triangles", 1589);
+    web_fn(es, o, "graphics", 1610);
     web_fn(es, o, "colorName", 1523);
     web_fn(es, o, "systemColor", 1539);
     web_fn(es, o, "svgInfo", 1512);
@@ -1442,7 +1443,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if n >= 0 { let w = arg(es, ab, argc, 3); let h = arg(es, ab, argc, 4); es.cssi[i].how = 2; es.cssi[i].node = n; es.cssi[i].w = w.n; es.cssi[i].h = h.n; }
         return v_undef(), true;
     }
-    if (id >= 1530 && id < 1565) || id == 1589 { return cv_native(es, id, ab, argc); }
+    if (id >= 1530 && id < 1565) || id == 1589 || id == 1610 { return cv_native(es, id, ab, argc); }
     if id >= 1507 && id < 1565 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);

@@ -10,7 +10,9 @@ tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
 development packages for libsoup 3 and json-c. Install the Fontconfig
 and ICU development packages for system font fallback and locale support.
 Install OpenSSL development files for AES and HMAC. The build
-detects these optional libraries through pkg-config. Run from the repository root.
+detects these optional libraries through pkg-config. To build the optional
+[WebGL 2 renderer](#software-webgl), install EGL and GLES development files
+and Mesa's software driver. Run from the repository root.
 
 ```sh
 bash build.sh --browser
@@ -31,6 +33,8 @@ The host loads the player only when a client requests it.
 The host loads each optional service on first use. System font fallback
 uses `font.so` with Fontconfig, locale formatting uses `intl.so` with ICU
 and additional Web Crypto operations use `crypto.so` with libcrypto.
+The engine looks for `ks-modules/graphics.so` beside `ks-engine` when
+a page requests a WebGL 2 context.
 The build includes each module when its development packages are present.
 Keep `ks-modules/` beside the actual `ks-serve` executable, even when
 launching it through a symbolic link. Changing `--assets` has no effect
@@ -246,10 +250,46 @@ bitmap used by screenshots, canvas export and pixel readback.
 
 The shader compiler accepts straight-line float and vector assignments,
 arithmetic, swizzles and uniforms. Fragment expressions must be affine in
-the varyings. Unsupported syntax fails compilation. Textures, depth
-testing, blending, multisampling, extensions and WebGL 2 are unavailable.
-The software context retains the drawing buffer and uses one sample per
-pixel, so antialiased edges can differ from Chromium.
+the varyings. Unsupported syntax fails compilation. This WebGL 1 path
+does not support textures, depth testing or blending.
+
+For WebGL 2, the Linux engine can start a separate process running Mesa's
+llvmpipe CPU renderer. Install `libegl-dev libgles-dev libegl-mesa0
+libgl1-mesa-dri` on Ubuntu. The build looks for `egl` and `glesv2` via
+pkg-config. Set `KS_WEBGL2=1` during the build to require development
+files or `KS_WEBGL2=0` to omit the module. The runtime needs Mesa's
+GLVND manifest at `/usr/share/glvnd/egl_vendor.d/50_mesa.json`,
+a single-threaded llvmpipe context, robust buffer access and texture
+clearing. `canvas.getContext('webgl2')` returns `null` if setup fails.
+A hardware GPU is unnecessary.
+
+The [JavaScript interface](../src/web/9-webgl2.js) exposes a subset of
+WebGL 2 including GLSL ES programs, uniforms, indexed and instanced
+geometry, textures and arrays of textures, depth and stencil tests,
+blending and offscreen framebuffers. The [renderer](../src/native/graphics.c)
+copies changed drawing buffers back to Goose for canvas export, drawing
+and screenshots. Both WebGL paths retain the drawing buffer and use
+one sample per pixel. Antialiased edges can differ from Chromium.
+Pixel buffer objects, arbitrary row skips, compressed texture uploads,
+sync objects and the full WebGL validation rules are outside this subset.
+A page process has up to 16 live contexts. One transfer may occupy up to
+64 MiB. The maximum drawing buffer side is 8,192 pixels and the total
+size must fit the transfer limit.
+
+A page that never requests WebGL 2 loads no graphics libraries. The factory
+creates the renderer on demand, counts it toward process budgets and closes
+it with the page. The driver starts before the helper receives page data.
+Once initialized, the helper can use the private stream and memory but
+cannot open files or sockets. Its separate syscall filter permits LLVM
+to publish read-only executable shader code. Writable executable mappings
+are forbidden. Page JavaScript remains in the Goose VM and its process
+cannot create executable mappings. Use only [trusted local fixtures](loading-policy.md).
+
+To exercise both WebGL paths and context collection after building, run
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webgl2 webglLifetime
+```
 
 ## Screenshots and animation
 

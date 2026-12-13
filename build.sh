@@ -49,7 +49,7 @@ compile_native ks_engine ks-engine -O2
 "$cc" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 link_engine() {
   "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now out/ks-engine.o out/ks-sandbox.o \
-    src/native/prelude.c "$@" -o out/ks-engine.new -lm
+    src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm
 }
 link_engine
 mv out/ks-engine.new out/ks-engine
@@ -77,6 +77,22 @@ fi
 embed_program ks-engine web --record-prelude --embed link_engine
 rm out/ks-sandbox.o
 cp src/editing/commands.js out/assets/editing.js
+
+# Both hosts use the same page engine. Neither links a graphics library.
+# Install the optional software renderer next to the executable that loads it.
+if [[ "${KS_WEBGL2:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists egl glesv2; then
+  mkdir -p out/ks-modules
+  read -r -a gl_flags <<< "$(pkg-config --cflags --libs egl glesv2)"
+  "$cc" -Os -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+    src/native/graphics.c -o out/ks-modules/graphics.so.new "${gl_flags[@]}" -lm
+  mv out/ks-modules/graphics.so.new out/ks-modules/graphics.so
+else
+  rm -f out/ks-modules/graphics.so
+  if [[ "${KS_WEBGL2:-auto}" == 1 ]]; then
+    echo 'KS_WEBGL2 requires EGL and GLES development files' >&2
+    exit 1
+  fi
+fi
 
 # Use the system HTTP/WebSocket implementation on supported Linux builds.
 # KS_NATIVE_HOST=1 requires this target, 0 builds only the original targets.

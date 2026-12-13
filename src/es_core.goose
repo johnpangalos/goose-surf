@@ -1135,6 +1135,8 @@ root struct Es {
     gl_x: f64[>..] = [],
     gl_y: f64[>..] = [],
     acc: f64[>..] = [],
+    // WebGL ownership is weak. Only the page engine drains the release queue.
+    gl_owners: i64[>..] = [], gl_release: i64[>..] = [],
     cv_num: f64[>..] = [], cv_cov: f64[>..] = [], cv_run: f64[>..] = [], cv_pts: f64[>..] = [], // canvas
     gcache: dictionary<i64, i64> = dictionary<i64, i64> {},
     gimgs: GImg[>..] = [],

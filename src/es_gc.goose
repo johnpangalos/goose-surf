@@ -1203,6 +1203,13 @@ fn gc_bytes(es: Es&) {
 // Canvas snapshots can outlive their source. A JS owner follows the pixels
 // through transfers. Decoded images use their JS descriptor as the owner.
 fn gc_images(es: Es&) {
+    for i in es.gl_owners.len {
+        let o = es.gl_owners[i];
+        if o >= 0 && !es.gc_live[o] {
+            es.gl_release.push(i);
+            es.gl_owners[i] = -1;
+        }
+    }
     var n: i64 = 0;
     // Visit allocations in increasing pixel offset. Recycled descriptor
     // IDs may point past older still-live images, so ID order is unsafe.
