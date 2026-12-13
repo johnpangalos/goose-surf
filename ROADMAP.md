@@ -81,7 +81,7 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 At `5521a75`, Goose passed 87.1% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.4% of the expected passes. The
-[run record](docs/wpt-frames.json) includes the revisions, runner
+[run record](docs/wpt-alignment.json) includes the revisions, runner
 settings and 57 remaining misses among Kitesurf’s expected passes.
 Each file counts once regardless of how many assertions it contains.
 
@@ -98,7 +98,7 @@ Each file counts once regardless of how many assertions it contains.
 | With seven results replaced by their rerun | 11,122 | 1,582 | 118 | 39 | 1 | 9,635 |
 | [First attempt](docs/wpt-snapshot.json) at `c98db18` | 11,148 | 1,563 | 111 | 39 | 1 | 9,634 |
 | With two results replaced by their rerun | 11,150 | 1,562 | 110 | 39 | 1 | 9,636 |
-| [First attempt](docs/wpt-frames.json) at `5521a75` | 11,200 | 1,516 | 107 | 38 | 1 | 9,638 |
+| [First attempt](docs/wpt-alignment.json) at `5521a75` | 11,200 | 1,516 | 107 | 38 | 1 | 9,638 |
 
 The latest run passed 1,562 files marked fail, timeout, error or skip
 by Kitesurf. All previous passes held, including the two focus tests
