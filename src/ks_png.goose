@@ -1,5 +1,15 @@
 // PNG checksums and chunks shared by native capture and Wasm playback.
-import binary;
+
+// These two loads run on every group of pixels in the checksum and match
+// loops. Keep them independent of whole-program inlining of the binary
+// reader. The compiler folds each checked group into a single word load.
+inline fn pixel_word(data: const u8[:], at: i64) -> u32 {
+    return (data[at] as u32) | (data[at + 1] as u32 << 8)
+        | (data[at + 2] as u32 << 16) | (data[at + 3] as u32 << 24);
+}
+inline fn pixel_pair(data: const u8[:], at: i64) -> u64 {
+    return (pixel_word(data, at) as u64) | (pixel_word(data, at + 4) as u64 << 32);
+}
 
 fn adler32(data: const u8[:]) -> i64 {
     return adler_update(data, 1);
@@ -20,7 +30,7 @@ fn adler_update(data: const u8[:], state: i64) -> i64 {
             var odd: u64 = 0;
             var prefix: u64 = 0;
             for j in 8 {
-                let v = binary::u64le(group, j * 8);
+                let v = pixel_pair(group, j * 8);
                 prefix += even + odd;
                 even += v & 0x00FF00FF00FF00FF;
                 odd += (v >> 8) & 0x00FF00FF00FF00FF;
@@ -79,7 +89,7 @@ fn crc_of(b: const u8[:]) -> i64 {
             t3[i] = table[t2[i] & 255] ^ (t2[i] >> 8);
         }
         while at + 4 <= b.len {
-            let v = c ^ (binary::u32le(b[at..at + 4], 0) as i64);
+            let v = c ^ (pixel_word(b[at..at + 4], 0) as i64);
             c = t3[v & 255] ^ t2[(v >> 8) & 255] ^ t1[(v >> 16) & 255] ^ table[(v >> 24) & 255];
             at += 4;
         }

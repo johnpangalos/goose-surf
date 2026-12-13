@@ -2115,7 +2115,7 @@ fn texture_bounds(es: Es&, w: i64, h: i64) -> i64[4], i64[4] {
     var field: i64[4] = [0;4];
     var area: i64 = 0;
     let centre = (h / 2 * w + w / 2) * 4;
-    let sample = binary::u32le(es.lay[centre..centre+4], 0);
+    let sample = pixel_word(es.lay[centre..centre+4], 0);
     var left: i64 = 0;
     var right = w;
     var top = h;
@@ -2136,12 +2136,12 @@ fn texture_bounds(es: Es&, w: i64, h: i64) -> i64[4], i64[4] {
         var end = x;
         while x > left {
             let at = row + x * 4;
-            if binary::u32le(es.lay[at-4..at], 0) != sample { break; }
+            if pixel_word(es.lay[at-4..at], 0) != sample { break; }
             x -= 1;
         }
         while end < right {
             let at = row + end * 4;
-            if binary::u32le(es.lay[at..at+4], 0) != sample { break; }
+            if pixel_word(es.lay[at..at+4], 0) != sample { break; }
             end += 1;
         }
         left = x; right = end;
@@ -2511,8 +2511,8 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             if direct && iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h {
                 let at = (iv * w + iu) * 4;
                 let below = at + w * 4;
-                let top = binary::u64le(es.lay[at..at + 8], 0);
-                if top == binary::u64le(es.lay[below..below + 8], 0) && top >> 32 == (top & 4294967295) {
+                let top = pixel_pair(es.lay[at..at + 8], 0);
+                if top == pixel_pair(es.lay[below..below + 8], 0) && top >> 32 == (top & 4294967295) {
                     let alpha = es.lay[at + 3] as i64;
                     if alpha == 0 { continue; }
                     let pos = es.fb_at + (y * es.pw + x) * 3;
@@ -3021,14 +3021,14 @@ fn match_length(data: const u8[:], at: i64, pos: i64, limit: i64) -> i64 {
         let x = data[at + l..at + l + 32];
         let y = data[pos + l..pos + l + 32];
         for i in 4 {
-            let diff = binary::u64le(x, 8 * i) ^ binary::u64le(y, 8 * i);
+            let diff = pixel_pair(x, 8 * i) ^ pixel_pair(y, 8 * i);
             if diff != 0 { return l + 8 * i + ctz(diff) / 8; }
         }
         l += 32;
     }
     while l + 8 <= limit {
-        let x = binary::u64le(data[at + l..at + l + 8], 0);
-        let y = binary::u64le(data[pos + l..pos + l + 8], 0);
+        let x = pixel_pair(data[at + l..at + l + 8], 0);
+        let y = pixel_pair(data[pos + l..pos + l + 8], 0);
         if x != y { return l + ctz(x ^ y) / 8; }
         l += 8;
     }

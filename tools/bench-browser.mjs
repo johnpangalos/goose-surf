@@ -1,5 +1,5 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
-// node tools/bench-browser.mjs goose [static|script|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|lifetime|churn|resources|frames|live|http|scene]
+// node tools/bench-browser.mjs goose [static|script|startup|array|collections|resize|motion|paint|canvas|mixed|cards|sparse|separated|layers|lifetime|churn|resources|frames|live|http|scene]
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -7,6 +7,8 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { colors } from './reference-png.mjs';
@@ -20,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'array', 'collections', 'resize', 'motion', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -30,7 +32,7 @@ const style = `<!doctype html><style>
   .row span{display:inline-block;width:var(--v179)}
   .row b{color:#145} .row.selected{height:32px}
 </style>`;
-const html = workload === 'script' || workload === 'scene' ? style + `<main></main><script>
+const html = ['script', 'startup', 'scene'].includes(workload) ? style + `<main></main><script>
   const list = document.querySelector('main');
   for (let i = 0; i < ${rows}; i++) {
     const row = document.createElement('div');
@@ -80,14 +82,41 @@ function treeSample(pid, cpu, seen = new Set()) {
   return sum;
 }
 
+async function browserEndpoint(host, stream) {
+  let output = '';
+  let timer;
+  try {
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Endpoint timeout ' + output)), 15000);
+      host.once('error', reject);
+      host.once('exit', () => reject(new Error('Browser exited ' + output)));
+      stream.on('data', function read(data) {
+        output += data;
+        const match = /ws:\/\/\S+(?=\s)/.exec(output);
+        if (!match) return;
+        stream.off('data', read);
+        resolve(match[0]);
+      });
+    });
+  } finally { clearTimeout(timer); }
+}
+
 const close = [];
 async function launch(kind) {
-  let host, server, browser, pid;
+  let host, server, browser, pid, profile, spawned;
   close.push(async () => {
     try { await browser?.close(); }
-    finally { host?.kill(); await server?.close(); }
+    finally {
+      if (host?.pid && host.exitCode === null && host.signalCode === null) {
+        const exited = once(host, 'exit');
+        host.kill();
+        await exited;
+      }
+      if (profile) await rm(profile, {recursive:true, force:true, maxRetries:3});
+      await server?.close();
+    }
   });
-  if (kind === 'chromium') {
+  if (kind === 'chromium' && workload !== 'startup') {
     server = await chromium.launch({executablePath: env.CHROMIUM, args: ['--remote-debugging-port=0', '--enable-automation']});
     const session = await server.newBrowserCDPSession();
     const info = await session.send('SystemInfo.getProcessInfo');
@@ -109,21 +138,33 @@ async function launch(kind) {
   } else {
     let endpoint = env.KITESURF_WS;
     pid = Number(env.KITESURF_PID);
-    if (kind === 'goose' || kind === 'baseline') {
+    let program, args;
+    if (kind === 'chromium') {
+      // Start both browsers directly. Polling DevToolsActivePort in the
+      // warm benchmark would charge Chromium an arbitrary polling delay.
+      profile = await mkdtemp(join(tmpdir(), 'ks-startup-'));
+      program = env.CHROMIUM || chromium.executablePath();
+      args = ['--headless', '--no-first-run', '--disable-background-networking',
+              '--user-data-dir=' + profile, '--remote-debugging-port=0', 'about:blank'];
+    } else if (kind === 'goose' || kind === 'baseline') {
       const engine = kind === 'goose' ? env.KS_ENGINE ?? 'out/ks-engine' : env.BASE_ENGINE;
       const assets = kind === 'goose' ? env.KS_ASSETS ?? 'out/assets' : env.BASE_ASSETS;
       assert(engine && assets, 'A baseline requires BASE_ENGINE and BASE_ASSETS');
       const native = kind === 'goose' ? env.KS_HOST : env.BASE_HOST;
-      host = spawn(native || process.execPath, [...(native ? [] : ['host/ks-serve.mjs']), '--port', '0', '--engine', engine, '--assets', assets],
-                   {stdio: ['ignore', 'pipe', 'inherit']});
-      pid = host.pid;
-      const [line] = await once(host.stdout, 'data');
-      endpoint = /ws:\S+/.exec(String(line))[0];
+      program = native || process.execPath;
+      args = [...(native ? [] : ['host/ks-serve.mjs']), '--port', '0', '--engine', engine, '--assets', assets];
     } else assert.equal(kind, 'kitesurf');
+    if (program) {
+      const chrome = kind === 'chromium';
+      spawned = performance.now();
+      host = spawn(program, args, {stdio:['ignore', 'pipe', chrome ? 'pipe' : 'inherit']});
+      pid = host.pid;
+      endpoint = await browserEndpoint(host, chrome ? host.stderr : host.stdout);
+    }
     browser = await chromium.connectOverCDP(endpoint);
   }
   const context = browser.contexts()[0] ?? await browser.newContext();
-  return { kind, context, pid, data: [], peak: 0 };
+  return { kind, context, pid, spawned, data: [], peak: 0 };
 }
 
 // Measure callback cadence under synchronous layout reads. A timestamp
@@ -264,7 +305,7 @@ async function measurePaint(page) {
           medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots)};
 }
 
-async function measureRows(page, i) {
+async function measureRows(page, i, spawned) {
   const start = performance.now();
   await page.setContent(html);
   const height = await page.evaluate(() => document.querySelector('main').offsetHeight);
@@ -302,7 +343,8 @@ async function measureRows(page, i) {
     assert.equal(pixel(900, 5), 0xffffff);
     assert.equal(await page.evaluate(() => document.querySelector('main').lastElementChild.textContent), 'Item 499Details');
   }
-  return {load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-start};
+  const startup = spawned === undefined ? {} : {startup:start-spawned};
+  return {...startup, load: loaded-start, updates: updated-loaded, screenshot: painted-updated, total: painted-(spawned ?? start)};
 }
 
 // Keep the array reachable until the process tree has been sampled. Check
@@ -397,9 +439,11 @@ async function measure(lane, i) {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const run = {scene:measureScene, motion:measureMotion, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, static:measureRows, script:measureRows, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
-    const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
+    const cpu = workload !== 'startup' && env.CPU_TIME === '1' && pid ? new Map() : null;
     if (cpu) treeSample(pid, cpu);
-    const times = await run(page, i, session, targets);
+    const times = workload === 'startup'
+      ? await measureRows(page, i, lane.spawned)
+      : await run(page, i, session, targets);
     if (cpu) times.cpuMs = treeSample(pid, cpu);
     assert.deepEqual(errors, []);
     const pss = sample();
@@ -832,6 +876,31 @@ try {
     assert(target==='compare','recordScene requires Goose or Kitesurf');
     kinds.splice(kinds.indexOf('chromium'),1);
   }
+  if (workload === 'startup') {
+    // The upstream endpoint is already running. A comparable fresh launch
+    // requires control over the process and its lifetime.
+    assert(target !== 'kitesurf', 'The upstream Kitesurf host is already running');
+    const fresh = kinds.filter(kind => kind !== 'kitesurf').map(kind => ({kind, data:[], peak:0}));
+    for (let i = 0; i <= runs; i++) {
+      for (let j = 0; j < fresh.length; j++) {
+        const group = fresh[(i + j) % fresh.length];
+        try {
+          const lane = await launch(group.kind);
+          await measure(lane, i);
+          if (i) {
+            group.data.push(lane.data[0]);
+            group.peak = Math.max(group.peak, lane.peak);
+          }
+        } finally { await close.pop()(); }
+      }
+    }
+    for (const group of fresh) report(group);
+  } else await runWarm(kinds);
+} finally {
+  await Promise.all(close.map(stop => stop()));
+}
+
+async function runWarm(kinds) {
   const lanes = [];
   for (const kind of kinds) lanes.push(await launch(kind));
   if (workload === 'http') {
@@ -851,6 +920,4 @@ try {
     }
     for (const lane of lanes) report(lane);
   }
-} finally {
-  await Promise.all(close.map(stop => stop()));
 }
