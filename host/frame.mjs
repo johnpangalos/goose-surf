@@ -375,9 +375,13 @@ export class Frame {
   async navigate(url, { method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
-    const start = performance.now();
     const n = ++this.#navigation;
     const loaderId = newId();
+    if (this.main && page.startup) {
+      await page.startup;
+      if (n !== this.#navigation || this.#closed) return {loaderId,errorText:'net::ERR_ABORTED'};
+    }
+    const start = performance.now();
     page.network.cancel(this);
     page.emit('Page', 'Page.frameStartedNavigating', { frameId: this.id, url, loaderId, navigationType: history ? 'historyDifferentDocument' : 'differentDocument' });
     page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });

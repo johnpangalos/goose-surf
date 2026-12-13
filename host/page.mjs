@@ -18,7 +18,10 @@ const HANDLE_STEP = 2 ** 24;
 export class Page {
   sessions = new Map(); // sessionId -> Set of enabled domains
   parents = new Map(); // sessionId -> session that asked for it
-  autoAttach = new Set(); // sessions that attach to the page's workers
+  autoAttach = new Map(); // page session -> pause new workers
+  #waiting = new Set();
+  #resume;
+  startup = null;
   opener = null; // id of the page that opened this one
   openerReachable = false;
   metrics = {};
@@ -72,6 +75,18 @@ export class Page {
     this.network = new PageNetwork(this);
     this.main = this.focused = new Frame(this);
     this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId, keep: !!this.popup });
+  }
+
+  // Auto-attached clients install bindings and init scripts before a
+  // new target's first navigation. Each client owns its own pause.
+  pauseStart(sessionId) {
+    this.#waiting.add(sessionId);
+    if (!this.startup) this.startup = new Promise(resolve => { this.#resume = resolve; });
+  }
+  #resumeStart(sessionId) {
+    if (!this.#waiting.delete(sessionId) || this.#waiting.size) return;
+    this.#resume();
+    this.#resume = this.startup = null;
   }
 
   get id() { return this.main.id; }
@@ -582,7 +597,7 @@ export class Page {
     net.cacheDisabled = [...this.#cacheOverrides].some(id => this.sessions.get(id)?.has('Network'));
     if (net.cacheDisabled !== before) await this.clearImageCache();
   }
-  detached(sessionId) { this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
+  detached(sessionId) { this.#resumeStart(sessionId); this.#stopDom(sessionId).catch(()=>{}); this.#inspected.delete(sessionId); this.#stopStyles(sessionId); this.#styleUpdates.delete(sessionId); this.#stopDebugger(sessionId); this.cacheOverride(sessionId, false); this.#ignoreInput.delete(sessionId); this.#bindings.delete(sessionId); this.#dropTools(sessionId); this.network.disableBodies(sessionId); this.#compiled.delete(sessionId); this.#formatters.delete(sessionId); this.#stopCast(sessionId); }
   resetScene() { this.#scenes?.navigation(); }
   detachScene(owner) { this.#scenes?.stop(owner); }
   sceneCommand(method,p,owner) {
@@ -784,7 +799,7 @@ export class Page {
       case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
       case 'Runtime.getHeapUsage': case 'HeapProfiler.collectGarbage':
         return this.main.call(method, p);
-      case 'Runtime.runIfWaitingForDebugger': return {};
+      case 'Runtime.runIfWaitingForDebugger': this.#resumeStart(sessionId); return {};
       case 'CSS.getMatchedStylesForNode': {
         if (!this.#styleClients.has(sessionId)) throw new Error('CSS agent is not enabled');
         const frame = this.#frameOf(p);

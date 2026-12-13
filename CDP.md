@@ -10,16 +10,15 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 180 commands with a specific implementation or event subscription. Support can be partial.
-- **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
+- **Handler** covers 181 commands with a specific implementation or event subscription. Support can be partial.
+- **Acknowledged** covers 10 commands that accept a request without the requested behavior, including domain switches without matching events.
 - **Missing** covers 6 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
 and only clears local storage in `Storage.clearDataForOrigin`.
-`Runtime.runIfWaitingForDebugger` has an effect on worker sessions.
-The table describes page sessions for that method. Browser dispatch handles
-`Target.setAutoAttach` before the page fallback.
+The browser dispatches `Target.setAutoAttach` for both browser and page
+sessions.
 
 | Domain | Handler | Acknowledged | Missing |
 | --- | --- | --- | --- |
@@ -36,10 +35,26 @@ The table describes page sessions for that method. Browser dispatch handles
 | Log | clear, disable, enable | startViolationsReport | stopViolationsReport |
 | Network | clearBrowserCache, clearBrowserCookies, deleteCookies, disable, emulateNetworkConditionsByRule, enable, getAllCookies, getCookies, getResponseBody, setCacheDisabled, setCookie, setCookies, setExtraHTTPHeaders, setUserAgentOverride | setBypassServiceWorker | — |
 | Page | addScriptToEvaluateOnNewDocument, captureScreenshot, createIsolatedWorld, disable, enable, getFrameTree, getLayoutMetrics, getNavigationHistory, getResourceTree, handleJavaScriptDialog, navigate, navigateToHistoryEntry, printToPDF, reload, removeScriptToEvaluateOnNewDocument, screencastFrameAck, setBypassCSP, setDocumentContent, setInterceptFileChooserDialog, setLifecycleEventsEnabled, startScreencast, stopLoading, stopScreencast | bringToFront | — |
-| Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runScript, setCustomObjectFormatterEnabled | runIfWaitingForDebugger, setAsyncCallStackDepth | — |
+| Runtime | addBinding, callFunctionOn, compileScript, disable, discardConsoleEntries, enable, evaluate, getHeapUsage, getProperties, releaseObject, releaseObjectGroup, removeBinding, runIfWaitingForDebugger, runScript, setCustomObjectFormatterEnabled | setAsyncCallStackDepth | — |
 | Storage | clearCookies, clearDataForOrigin, clearDataForStorageKey, getCookies, setCookies | — | — |
 | Target | attachToBrowserTarget, attachToTarget, closeTarget, createBrowserContext, createTarget, detachFromTarget, disposeBrowserContext, getBrowserContexts, getTargetInfo, getTargets, setAutoAttach, setDiscoverTargets | activateTarget, setRemoteLocations | — |
 | WebMCP | cancelInvocation, disable, enable, invokeTool | — | — |
+
+## Debugger startup
+
+With `Target.setAutoAttach` and `waitForDebuggerOnStart`, the browser
+holds a new page’s first navigation or a dedicated worker’s first script
+until each waiting client sends `Runtime.runIfWaitingForDebugger` or
+detaches. An existing target keeps running. The initial empty document
+is available during setup. Clients can install bindings and scripts
+before the requested document loads.
+
+The [startup check](test/target-start.mjs) exercises two browser sessions
+and workers with and without a pause. Run `node test/target-start.mjs`
+for the native host, add `--node` for the Node adapter or use
+`CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium` for
+a reference run. Message ordering during the initial blank load and
+target filters remain partial.
 
 ## Accessibility snapshots
 

@@ -32,7 +32,7 @@ export class Worker {
       url, html: '', ctx: CONTEXT, opts: { worker: { name }, userAgent: page.userAgent, origin: frame.origin },
       metrics: {}, media: {}, bindings: [], scripts: [], worldScripts: [],
     });
-    for (const session of page.autoAttach) this.#waiting.add(page.browser.attach(this, true, session));
+    for (const [session,wait] of page.autoAttach) page.browser.attach(this,wait,session,true);
     this.#load(text, module);
   }
   get engine() { return this.#engine; }
@@ -94,6 +94,7 @@ export class Worker {
     this.#sockets.drop();
     for (const id of [...this.sessions.keys()]) this.#frame.page.browser.detach(id);
   }
+  pauseStart(sessionId) { this.#waiting.add(sessionId); }
   detached(sessionId) {
     if (this.#waiting.delete(sessionId)) this.#run();
   }

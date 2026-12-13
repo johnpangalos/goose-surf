@@ -52,7 +52,8 @@ export class Browser {
   #default = new Context(newId());
   #sceneHost;
   #sessions = new Map(); // sessionId -> page, or null for the browser itself
-  #autoAttach = false;
+  #autoAttach = new Map(); // browser session -> pause new page targets
+  #automatic = new Map(); // child session -> auto-attach owner
   #discover = false;
 
   constructor({ program, assets, send }) {
@@ -79,21 +80,30 @@ export class Browser {
     return p;
   }
   // Starts a session with a page, or with a worker under a session of its page.
-  attach(target, waiting = false, parent = null) {
+  attach(target, waiting = false, parent = null, automatic = false) {
     const sessionId = newId();
     target.sessions.set(sessionId, new Set());
     if (parent) target.parents.set(sessionId, parent);
     this.#sessions.set(sessionId, target);
+    if (automatic) this.#automatic.set(sessionId,parent);
+    if (waiting) target.pauseStart(sessionId);
     this.send({ method: 'Target.attachedToTarget', params: { sessionId, targetInfo: target.info, waitingForDebugger: waiting }, ...(parent ? { sessionId: parent } : {}) });
     return sessionId;
+  }
+  #detachAutomatic(owner) {
+    for (const [id,parent] of [...this.#automatic]) if (parent === owner) this.detach(id);
   }
   detach(sessionId) {
     const target = this.#sessions.get(sessionId);
     if (!this.#sessions.delete(sessionId)) return;
+    this.#automatic.delete(sessionId);
+    this.#autoAttach.delete(sessionId);
+    this.#detachAutomatic(sessionId);
     for (const q of this.#pages.values()) q.detachScene(sessionId);
     if (!target) return;
     const parent = target.parents?.get(sessionId);
     target.sessions.delete(sessionId);
+    target.parents?.delete(sessionId);
     target.autoAttach?.delete(sessionId);
     target.detached?.(sessionId);
     this.send({ method: 'Target.detachedFromTarget', params: { sessionId, targetId: target.id }, ...(parent ? { sessionId: parent } : {}) });
@@ -102,7 +112,7 @@ export class Browser {
     const page = new Page(this, context, opening);
     this.#pages.set(page.id, page);
     this.emit('Target.targetCreated', { targetInfo: page.info });
-    if (this.#autoAttach) this.attach(page);
+    for (const [parent,wait] of this.#autoAttach) this.attach(page,wait,parent,true);
     if (url && url !== 'about:blank') page.main.navigate(url).catch(() => {});
     return page;
   }
@@ -441,11 +451,28 @@ export class Browser {
         this.#discover = p.discover;
         if (p.discover) for (const q of this.#pages.values()) this.emit('Target.targetCreated', { targetInfo: q.info });
         return {};
-      case 'Target.setAutoAttach':
-        if (page) { if (p.autoAttach) page.autoAttach?.add(sessionId); else page.autoAttach?.delete(sessionId); return {}; }
-        this.#autoAttach = p.autoAttach;
-        if (p.autoAttach) for (const q of this.#pages.values()) if (!q.sessions.size) this.attach(q);
+      case 'Target.setAutoAttach': {
+        const owner = sessionId ?? null;
+        const subscriptions = page ? page.autoAttach : this.#autoAttach;
+        if (!subscriptions) return {}; // workers have no child targets
+        if (!p.autoAttach) {
+          subscriptions.delete(owner);
+          this.#detachAutomatic(owner);
+          return {};
+        }
+        const fresh = !subscriptions.has(owner);
+        subscriptions.set(owner,!!p.waitForDebuggerOnStart);
+        // Existing targets have already started. Do not pause them again.
+        if (fresh) {
+          if (page) {
+            for (const frame of page.main.tree()) for (const worker of frame.workers.values())
+              this.attach(worker,false,owner,true);
+          } else {
+            for (const q of this.#pages.values()) this.attach(q,false,owner,true);
+          }
+        }
         return {};
+      }
       case 'Target.getTargets': return { targetInfos: [...this.#pages.values()].map(q => q.info) };
       case 'Target.getTargetInfo':
         if (p.targetId) return { targetInfo: this.#page(p.targetId).info };
