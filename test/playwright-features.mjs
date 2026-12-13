@@ -2260,6 +2260,22 @@ T.scrollGutters = async ({page}) => {
     return [document.querySelector('section').clientWidth, article.offsetWidth, article.offsetHeight,
       getComputedStyle(span).display, span.offsetWidth, span.offsetHeight];
   }), [185, 100, 100, 'inline-block', 30, 60]);
+  await page.setContent(`<!doctype html><style>
+    section { width:200px; height:180px; padding:3px; border:1px solid; overflow:hidden;
+      container-type:size; scrollbar-gutter:stable both-edges }
+    main { width:100cqw; height:100cqh }
+    @container (width: 170px) { main { color: green } }
+    @container (height: 160px) { main { color: blue } }
+  </style><section><main></main></section>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const box = document.querySelector('section'), content = document.querySelector('main');
+    const sample = () => [content.offsetWidth, content.offsetHeight, getComputedStyle(content).color];
+    const horizontal = sample();
+    box.style.cssText = 'writing-mode:vertical-rl; direction:rtl; scrollbar-width:thin';
+    const vertical = sample();
+    box.style.scrollbarWidth = 'none';
+    return [horizontal, vertical, sample()];
+  }), [[170, 180, 'rgb(0, 128, 0)'], [200, 160, 'rgb(0, 0, 255)'], [200, 180, 'rgb(0, 0, 0)']]);
 };
 
 T.verticalFlow = async ({page}) => {

@@ -68,9 +68,12 @@ fn cq_measure(es: Es&) -> bool {
         let b = es.nodes[n].box;
         if st < 0 || b < 0 || cq_type(es, st) == 0 { continue; }
         if sizeless(es, b) == 0 { continue; }
+        // Measure the content box used by percentage-sized children. The
+        // physical gutter edges already account for the writing mode.
+        let g = box_gutters(es, es.boxes[b]);
         now.push(n as f64);
-        now.push(max(0.0, es.boxes[b].w - hedge(es, b)));
-        now.push(max(0.0, es.boxes[b].h - vedge(es, b)));
+        now.push(max(0.0, es.boxes[b].w - hedge(es, b) - (g.l as f64) - (g.r as f64)));
+        now.push(max(0.0, es.boxes[b].h - vedge(es, b) - (g.t as f64) - (g.b as f64)));
     }
     var same = now.len == es.cq_list.len;
     if same { for x, i in now { if abs_f(x - es.cq_list[i]) > 0.001 { same = false; break; } } }
