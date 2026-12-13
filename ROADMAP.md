@@ -20,7 +20,7 @@ the verified boundary.
 | Resource limits | One native engine slot can be reused after both an oversized reply and an oversized request. The host rejects a second concurrent page at that limit. | [Native limit checks](test/native-limits.mjs) |
 | CDP coverage | Of 197 pinned commands, 196 have handlers and 1 is acknowledged without the requested behavior. The inventory includes upstream stubs. | [Command inventory and limitations](CDP.md) |
 | Layout and painting | All 28 `test-engine-*.mjs` suites passed, covering text, tables, grid, scrolling, focus, images, layers, filters and SVG. Each suite defines its own checks. | [Native engine checks](#new-engine-offline-checkpoint) |
-| Web platform | On the first attempt 11,288 of 12,862 files passed, including 9,644 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
+| Web platform | On the first attempt 11,305 of 12,862 files passed, including 9,648 of 9,695 expected by Kitesurf. | [Full suite and retries](#web-platform-baseline) |
 | Animation accuracy | 122 of 124 selected WPT files pass, including all 116 recorded as passing by upstream. The same 62 individual checks fail in the two remaining files on Goose and Chromium 159.0.8154.6. | [Animation checks](#animation-checks) |
 | Original renderer | The offline renderer and pipe fixtures remain available alongside the native browser. | [Renderer history](#original-renderer-and-protocol-history) |
 
@@ -144,10 +144,10 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `aa9fdbe`, Goose passed 87.8% of Kitesurf’s 12,862 selected files
+At `c82905c`, Goose passed 87.9% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.5% of the expected passes. The
-[run record](docs/wpt-position-glyphs.json) includes the revisions, runner
-settings and 48 remaining misses among Kitesurf’s expected passes after retries.
+[run record](docs/wpt-frame-callbacks.json) includes the revisions, runner
+settings and 46 remaining misses among Kitesurf’s expected passes after retries.
 Each file counts once regardless of how many assertions it contains.
 
 | Run | Pass | Fail | Timeout | Error | Crash | Shared with Kitesurf’s 9,695 expected passes |
@@ -176,6 +176,15 @@ Each file counts once regardless of how many assertions it contains.
 | With five results replaced by their rerun | 11,276 | 1,441 | 107 | 37 | 1 | 9,643 |
 | [First attempt](docs/wpt-position-glyphs.json) at `aa9fdbe` | 11,288 | 1,412 | 126 | 35 | 1 | 9,644 |
 | With ten results replaced by their rerun | 11,292 | 1,412 | 122 | 35 | 1 | 9,647 |
+| [First attempt](docs/wpt-frame-callbacks.json) at `c82905c` | 11,305 | 1,409 | 112 | 35 | 1 | 9,648 |
+| With two results replaced by their rerun | 11,307 | 1,409 | 110 | 35 | 1 | 9,649 |
+
+At `c82905c`, the first run used four workers and 59 seconds per file.
+A background image interpolation and a WebAssembly SIMD test passed on
+retry with two workers and 87 seconds. Comparing both runs after retries,
+Goose kept every previous pass and gained 15. Ten involve the placement
+of absolutely positioned inline elements. Four cover cross-frame
+callbacks, streams and constructors. A SIMD file also recovered.
 
 At `aa9fdbe`, four of ten previously passing files recovered with two
 workers and an 87-second limit. The remaining six cover cross-realm
@@ -469,6 +478,21 @@ These are single runs on one fixture. The samples exclude the HTTP server.
 A separate [collector check](test-engine-gc.py)
 dropped 48,000 promise chains while retaining a resolver and a result.
 RSS grew by 3.0 MiB between samples, down from 13.4 MiB.
+
+### Weak collections and live DOM ranges
+
+At `7eb8ca3`, nine batches of 4,096 weak keys left **4.75 MB** of live
+JavaScript heap, down from **25.25 MB** at `c82905c`. A retained key
+kept its value alive. The other 8,190 references in the last batch
+cleared even though each value pointed back to its key. The heap stayed
+within 170 bytes of its first sample across the remaining eight batches.
+These are the engine’s heap estimates after explicit collection. Process
+memory includes the host, native arenas and other allocations.
+
+Run `python3 test-engine-gc.py` after building the browser to exercise
+this workload. The [browser checks](test/playwright-features.mjs) also
+verify that creating 700 temporary ranges and iterators leaves an earlier
+live pair tracking DOM edits.
 
 ### Repeated WebAssembly validation
 
