@@ -3838,6 +3838,26 @@ T.frameGlobals = async ({page}) => {
   });
   assert.deepEqual(result,[['sample',0,'createElement'],['Updated',true,true,'Home'],['A',true,true,'Home'],'Home']);
 };
+T.selectionTasks = async ({page}) => {
+  await page.setContent('<input value="alpha"><textarea>bravo</textarea>');
+  const counts = await page.evaluate(async () => {
+    const fields = document.querySelectorAll('input, textarea');
+    const seen = [0, 0];
+    fields.forEach((field, i) => field.addEventListener('selectionchange', () => ++seen[i]));
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    await tick();
+    // Both changes are made from a timer's promise continuation. Each
+    // field gets its own coalesced event before the next timer runs.
+    for (const field of fields) {
+      field.setSelectionRange(0, 1);
+      field.setSelectionRange(1, 3);
+    }
+    const immediate = seen.slice();
+    await tick();
+    return [immediate, seen];
+  });
+  assert.deepEqual(counts, [[0, 0], [1, 1]]);
+};
 T.postedMessages = async ({page}) => {
   await page.goto(base + '/');
   const log = await page.evaluate(async () => {
