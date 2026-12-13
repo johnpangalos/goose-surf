@@ -1,7 +1,7 @@
 // A page target: its frames, and the CDP methods of its sessions.
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { DomInspector } from './dom-inspector.mjs';
+import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
 import { Frame } from './frame.mjs';
 import { PageNetwork } from './network.mjs';
@@ -41,6 +41,7 @@ export class Page {
   #inspected = new Map(); // CDP session -> last five selected nodes, newest first
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
+  #highlights = new Map();
   #styleUpdates = new Map();
   #styleClients = new Set();
   #sheets = new Map();
@@ -185,6 +186,7 @@ export class Page {
     return this.#domInspectors.get(sessionId);
   }
   #stopDom(sessionId) {
+    this.#highlights.delete(sessionId);
     this.#domInspectors.get(sessionId)?.forget();
     this.#domInspectors.delete(sessionId);
     return this.#stopTracing(sessionId);
@@ -257,7 +259,7 @@ export class Page {
     this.emit('Debugger','Debugger.scriptParsed',params);
   }
   announceContexts(frame) {
-    if (frame.main) this.#domInspectors.clear();
+    if (frame.main) { this.#domInspectors.clear(); this.#highlights.clear(); }
     if (frame.main) for (const state of this.#styleUpdates.values()) state.forget(frame);
     if (frame.main) { this.#diagnostics = []; this.#diagnosticUnits = 0; }
     if (frame.main) { this.#sheets.clear(); this.#sources.clear(); this.#sourceUnits = 0; }
@@ -265,6 +267,7 @@ export class Page {
     for (let i = 0; i <= this.#worlds.length; i++) this.emit('Runtime', 'Runtime.executionContextCreated', this.#contextEvent(frame, i));
   }
   dropContexts(frame) {
+    for (const [id,h] of this.#highlights) if (h.frame === frame) this.#highlights.delete(id);
     for (const agent of this.#domInspectors.values()) agent.forget(frame);
     for (const state of this.#styleUpdates.values()) state.forget(frame);
     this.#forgetDiagnostics(e => e.params.executionContextId === frame.base);
@@ -429,15 +432,27 @@ export class Page {
     }));
   }
 
-  async #capture(options) {
+  async #overlay(sessionId) {
+    const h = this.#highlights.get(sessionId);
+    if (!h || h.frame.base !== h.base) return;
+    try {
+      const result = await this.#call(h.frame,'DOM.getBoxModel',{nodeId:h.nodeId});
+      const {model} = await this.#offset(h.frame,result);
+      const rects = highlightRects(model,h.config);
+      if (rects.length) return rects;
+    } catch { /* an element without a box has no highlight */ }
+  }
+
+  async #capture(options, sessionId) {
     await this.#drawFrames(this.main);
     await this.main.imagesLoaded();
     if (!options.clip && this.#visual) {
       const {cssVisualViewport:v} = await this.#metrics();
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
     }
+    const marks = options.includeOverlay ? await this.#overlay(sessionId) : undefined;
     const result = await this.main.call('Page.captureScreenshot',
-      {...options, reportRaster:true, skipPartial:!this.browser.renderer.partialRaster});
+      {...options, highlightRects:marks, reportRaster:true, skipPartial:!this.browser.renderer.partialRaster});
     this.browser.rendered(result.raster?.partial, result.raster?.size);
     return result;
   }
@@ -538,7 +553,7 @@ export class Page {
         const scale = Math.min(v.scale, maxWidth > 0 ? maxWidth / (width * dpr) : 1,
           maxHeight > 0 ? maxHeight / (height * dpr) : 1);
         const start = Date.now();
-        const { data } = await this.#capture({ format, quality, clip: { x, y, width, height, scale } });
+        const { data } = await this.#capture({ format, quality, includeOverlay:cast.options.includeOverlay, clip: { x, y, width, height, scale } },cast.owner);
         if (cast !== this.#cast) return;
         const viewport = [x, y, width, height, dpr, v.scale].join(',');
         if (data === cast.data && viewport === cast.viewport) {
@@ -578,6 +593,7 @@ export class Page {
       if (p.touchPoints) p = {...p,touchPoints:p.touchPoints.map(toLayout)};
     }
     if (name === 'enable' && domain !== 'Fetch') {
+      if (domain === 'Overlay' && !domains.has('DOM')) throw Error('DOM should be enabled first');
       const fresh = !domains.has(domain);
       if (domain === 'Network') this.network.enableBodies(sessionId, p);
       const watched = domain === 'WebMCP' && this.#watchingTools();
@@ -624,6 +640,7 @@ export class Page {
         this.#styleUpdates.get(sessionId)?.stop(true);
         this.#styleUpdates.delete(sessionId);
       }
+      if (domain === 'Overlay') this.#highlights.delete(sessionId);
       if (domain === 'CSS') this.#stopStyles(sessionId);
       if (domain === 'Debugger') this.#stopDebugger(sessionId);
       if (domain === 'Runtime') this.#compiled.delete(sessionId);
@@ -859,6 +876,21 @@ export class Page {
         for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
         return this.#call(this.#frameOf(p), method, { ...p, data });
       }
+      case 'DOM.highlightNode': case 'Overlay.highlightNode': {
+        if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');
+        const frame = this.#frameOf(p);
+        const {node} = await this.#call(frame,'DOM.describeNode',{...p,depth:0});
+        this.#highlights.set(sessionId,{frame,base:frame.base,nodeId:node.nodeId,config:p.highlightConfig ?? {}});
+        return {};
+      }
+      case 'DOM.hideHighlight': case 'Overlay.hideHighlight':
+        this.#highlights.delete(sessionId);
+        return {};
+      case 'Overlay.getHighlightObjectForTest': {
+        const frame = this.#frameOf(p);
+        const {model} = await this.#offset(frame,await this.#call(frame,'DOM.getBoxModel',p));
+        return {highlight:{paths:highlightPaths(model)}};
+      }
       case 'DOM.performSearch': return this.#dom(sessionId).search(this.main.tree(),p.query);
       case 'DOM.getSearchResults': return this.#dom(sessionId).results(p,this.#updates(sessionId));
       case 'DOM.discardSearchResults': return this.#dom(sessionId).discard(p.searchId);
@@ -1033,7 +1065,7 @@ export class Page {
         return {};
       }
       case 'Input.dispatchMouseEvent': { const r = await this.#mouse(p); this.main.refreshTitle(); return r; }
-      case 'Page.captureScreenshot': return this.#capture(p);
+      case 'Page.captureScreenshot': return this.#capture(p,sessionId);
       case 'Page.startScreencast': {
         this.#stopCast();
         const options = { ...p, format: p.format === 'png' ? 'png' : 'jpeg' };
@@ -1070,6 +1102,6 @@ const STUBS = new Set([
   'Network.setBypassServiceWorker', 'Network.overrideNetworkState', 'Network.setAttachDebugStack', 'Security.setIgnoreCertificateErrors', 'Log.startViolationsReport',
   'Emulation.setFocusEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Emulation.setGeolocationOverride', 'Emulation.clearGeolocationOverride',
   'Emulation.setCPUThrottlingRate', 'Emulation.setIdleOverride', 'Emulation.clearIdleOverride', 'Emulation.setVisibleSize', 'Emulation.setEmulatedVisionDeficiency', 'Emulation.setScrollbarsHidden',
-  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize', 'Overlay.hideHighlight',
+  'Target.setAutoAttach', 'Target.activateTarget', 'Runtime.setAsyncCallStackDepth', 'Runtime.setMaxCallStackSizeToCapture', 'Debugger.setAsyncCallStackDepth', 'Debugger.setSkipAllPauses', 'DOMDebugger.setInstrumentationBreakpoint', 'Overlay.setShowViewportSizeOnResize',
   'Input.setInterceptDrags', 'Performance.setTimeDomain', 'ServiceWorker.setForceUpdateOnPageLoad', 'Storage.setInterestGroupTracking', 'Autofill.setAddresses', 'WebAuthn.setUserVerified',
 ]);

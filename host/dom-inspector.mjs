@@ -139,3 +139,41 @@ export class DomInspector {
     this.mark();
   }
 }
+
+// DOM.getBoxModel reports viewport quads for content, padding, border and
+// margin. Use the same geometry for the path description and the capture.
+const parts = ['content','padding','border','margin'];
+function rgba(c) {
+  if (!c) return 0;
+  const byte = x => Math.max(0,Math.min(255,Math.round(Number(x)||0)));
+  return byte(c.r)*16777216 + byte(c.g)*65536 + byte(c.b)*256 + byte((c.a ?? 1)*255);
+}
+export const highlightPaths = model => {
+  return parts.map((name,i) => {
+    const [x,y,a,b,c,d,e,f] = model[name];
+    const colors = ['255, 0, 0','0, 255, 0','0, 0, 255','255, 255, 255'];
+    return {name,path:['M',x,y,'L',a,b,'L',c,d,'L',e,f,'Z'],fillColor:'rgba('+colors[i]+', 0)'};
+  });
+};
+export const highlightRects = (model,config) => {
+  const rects = [];
+  let inside;
+  for (const name of parts) {
+    const [x,y,,,right,bottom] = model[name];
+    const color = rgba(config[name+'Color']);
+    const rect = (l,t,r,b) => {
+      if (color && r>l && b>t) rects.push(l,t,r,b,color);
+    };
+    if (inside) {
+      // Draw a ring, so translucent layers do not change the color
+      // already painted in the interior.
+      const [l,t,r,b] = inside;
+      rect(x,y,right,Math.min(t,bottom));
+      rect(x,Math.max(b,y),right,bottom);
+      rect(x,Math.max(t,y),Math.min(l,right),Math.min(b,bottom));
+      rect(Math.max(r,x),Math.max(t,y),right,Math.min(b,bottom));
+    } else rect(x,y,right,bottom);
+    inside = [x,y,right,bottom];
+  }
+  return rects;
+};

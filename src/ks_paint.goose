@@ -3194,6 +3194,22 @@ fn paint_caret(es: Es&, caret: Val) {
     set_clip(es, es.boxes[es.nodes[n].box].clip);
     fill_rect(es, x, y, x + max(1.0, es.p_s), y + h, color, 1.0);
 }
+// Inspector paint is separate from document layout. The host resolves
+// each rectangle in viewport CSS pixels, including any frame offsets.
+fn paint_overlay(es: Es&, rects: Val) {
+    if rects.k != VK_OBJ || es.clips.len == 0 { return; }
+    set_clip(es, 0);
+    var i: i64 = 0;
+    while i + 4 < es.objs[rects.r].el_len {
+        let x = dev_x(es, el_get(es, rects.r, i).n + es.doc_sx);
+        let y = dev_y(es, el_get(es, rects.r, i+1).n + es.doc_sy);
+        let right = dev_x(es, el_get(es, rects.r, i+2).n + es.doc_sx);
+        let bottom = dev_y(es, el_get(es, rects.r, i+3).n + es.doc_sy);
+        let color = el_get(es, rects.r, i+4).n as! i64;
+        fill_rect(es, x, y, right, bottom, color, 1.0);
+        i += 5;
+    }
+}
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     damage_resolve(es);
     let fmt = param_str(es, p, "format");
@@ -3216,16 +3232,17 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let ph = r0(h * s);
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
     es.fa.clear();
-    es.frame_allow = !param_true(es, p, "skipPartial") && !es.clear_back && !jpeg && !webp && caret.k != VK_OBJ;
+    let overlay = param(es, p, "highlightRects");
+    es.frame_allow = overlay.k != VK_OBJ && !param_true(es, p, "skipPartial") && !es.clear_back && !jpeg && !webp && caret.k != VK_OBJ;
     es.under = 255;
     if es.clear_back && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
         es.itmp.clear();
         es.itmp.append(es.fb[..]);
         es.under = 255;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret);
+        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay);
         for i in es.pw * es.ph {
             let a = max(0, min(255, 255 - (es.fb[i * 3 + 1] as i64) + (es.itmp[i * 3 + 1] as i64)));
             es.fa.push(a as! u8);
@@ -3236,7 +3253,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             }
         }
         es.itmp.clear();
-    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); }
+    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); }
     var bytes: u8[>..] = [];
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); bytes.append(es.zout[..]); }
     else if webp {

@@ -10,9 +10,9 @@ The columns describe how the Goose host routes browser and page commands.
 They come from a source review of the [browser](host/browser.mjs),
 [page](host/page.mjs) and [engine](src/ks_page.goose) dispatchers.
 
-- **Handler** covers 167 commands with a specific implementation or event subscription. Support can be partial.
+- **Handler** covers 169 commands with a specific implementation or event subscription. Support can be partial.
 - **Acknowledged** covers 11 commands that accept a request without the requested behavior, including domain switches without matching events.
-- **Missing** covers 19 commands without an identified implementation. Clients should avoid relying on these methods.
+- **Missing** covers 17 commands without an identified implementation. Clients should avoid relying on these methods.
 
 For observed behavior see the [acceptance record](ROADMAP.md#acceptance-record).
 For example, the host handles the offline flag in `Network.emulateNetworkConditionsByRule`
@@ -26,7 +26,7 @@ The table describes page sessions for that method. Browser dispatch handles
 | Accessibility | getAXNodeAndAncestors, getChildAXNodes, getFullAXTree, getPartialAXTree, getRootAXNode, queryAXTree | disable, enable | — |
 | Browser | close, getVersion | — | — |
 | CSS | disable, enable, getComputedStyleForNode, getEnvironmentVariables, getInlineStylesForNode, getMatchedStylesForNode, getPlatformFontsForNode, getStyleSheetText, takeComputedStyleUpdates, trackComputedStyleUpdates, trackComputedStyleUpdatesForNode | — | — |
-| DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | hideHighlight, highlightNode |
+| DOM | describeNode, disable, discardSearchResults, enable, focus, getAttributes, getBoxModel, getContentQuads, getDocument, getFlattenedDocument, getFrameOwner, getNodeForLocation, getOuterHTML, hideHighlight, highlightNode, markUndoableState, pushNodeByPathToFrontend, pushNodesByBackendIdsToFrontend, querySelector, querySelectorAll, redo, requestChildNodes, requestNode, resolveNode, scrollIntoViewIfNeeded, setInspectedNode, setNodeStackTracesEnabled, undo | — | — |
 | DOMStorage | clear, disable, enable, getDOMStorageItems, removeDOMStorageItem, setDOMStorageItem | — | — |
 | Debugger | disable, enable, getScriptSource | setAsyncCallStackDepth, setSkipAllPauses | setBlackboxPatterns, setBlackboxedRanges, setBreakpointsActive, setPauseOnExceptions |
 | Emulation | setDeviceMetricsOverride, setEmulatedMedia, setScriptExecutionDisabled, setUserAgentOverride | — | — |
@@ -94,6 +94,20 @@ data, removals and moves within a document. Undo restores the original
 node and its listeners. A new edit drops the redo history. The history
 does not include changes made by page scripts. The [browser checks](test/playwright-features.mjs)
 exercise search ranges, frames, grouped edits and collection.
+
+## Highlighting elements
+
+Enable `DOM`, then `Overlay`. `DOM.highlightNode` and
+`Overlay.highlightNode` accept a node handle and a `highlightConfig`
+with content, padding, border and margin colors. The highlight tracks
+the current box. Use `hideHighlight` in either domain to remove it.
+`Overlay.getHighlightObjectForTest` reports the rectangular paths.
+
+Ordinary screenshots and screencasts omit inspector paint. Pass
+`includeOverlay: true` to `Page.captureScreenshot` or
+`Page.startScreencast` on the same session to include it in Goose Surf.
+Highlights follow viewport scrolling, zoom and frame offsets. They
+use axis-aligned box bounds and omit tooltips and rulers.
 
 ## Node creation traces
 

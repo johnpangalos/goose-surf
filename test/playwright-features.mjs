@@ -670,6 +670,48 @@ T.flowGeometry = async ({ page }) => {
   assert.deepEqual(result, [[74,94,74,94,74,94,74,94], true, 70, [79,31.5],
                             100, 47, 10, 32, 64]);
 };
+T.domHighlight = async ({page,context}) => {
+  const c = await context.newCDPSession(page);
+  await page.setViewportSize({width:320,height:240});
+  await page.setContent('<style>body{margin:0}div{width:80px;height:60px;margin:8px;border:10px solid #444;padding:6px;background:#ffeedd}</style><div></div>');
+  await c.send('DOM.enable');
+  const {root} = await c.send('DOM.getDocument',{depth:-1});
+  const {nodeId} = await c.send('DOM.querySelector',{nodeId:root.nodeId,selector:'div'});
+  const highlightConfig = {
+    contentColor:{r:255,g:0,b:0,a:.5},paddingColor:{r:0,g:200,b:10,a:.6},
+    borderColor:{r:0,g:128,b:255,a:.7},marginColor:{r:255,g:200,b:100,a:.4}
+  };
+  const capture = async (client,mark) => {
+    const {data} = await client.send('Page.captureScreenshot',{format:'png',includeOverlay:mark});
+    return colors(Buffer.from(data,'base64'),320,240);
+  };
+  const original = await capture(c,false);
+  await assert.rejects(c.send('DOM.highlightNode',{nodeId,highlightConfig}));
+  await c.send('Overlay.enable');
+  await c.send('DOM.highlightNode',{nodeId,highlightConfig});
+  const {highlight} = await c.send('Overlay.getHighlightObjectForTest',{nodeId});
+  assert.deepEqual(highlight.paths.map(({name,path})=>[name,path[1],path[2],path[7],path[8]]),
+    [['content',24,24,104,84],['padding',18,18,110,90],['border',8,8,120,100],['margin',0,0,128,108]]);
+  assert.ok(original.equals(await capture(c,false)));
+  if (!real) {
+    const other = await context.newCDPSession(page);
+    assert.ok(original.equals(await capture(other,true)));
+    await other.detach();
+    const marked = await capture(c,true);
+    const pixel = (x,y) => marked.readUIntBE(3*(y*320+x),3);
+    assert.deepEqual([pixel(4,5),pixel(12,12),pixel(21,21),pixel(60,50)],[0xffe9c1,0x146ec7,0x66d75e,0xff776e]);
+  }
+  await c.send('DOM.hideHighlight');
+  assert.ok(original.equals(await capture(c,true)));
+  if (!real) {
+    await c.send('Overlay.highlightNode',{nodeId,highlightConfig});
+    await page.evaluate(()=>document.querySelector('div').style.marginLeft='100px');
+    const changed = await capture(c,true);
+    assert.equal(changed.readUIntBE(3*(50*320+145),3),0xff776e);
+    await c.send('Overlay.disable');
+    assert.ok((await capture(c,true)).equals(await capture(c,false)));
+  }
+};
 T.domSearch = async ({page,context}) => {
   const c = await context.newCDPSession(page), other = await context.newCDPSession(page);
   await page.setContent('<main><p title="Pear" class="fruit">Lime</p><p class="fruit">Pear</p></main>');
@@ -2788,7 +2830,11 @@ T.pinch = async ({page,context}) => {
   assert.deepEqual(await metrics(),[640,480,640,480,0,100,1]);
   await page.evaluate(() => {
     window.counts = [];
-    for (const t of ['touchstart','touchend']) document.addEventListener(t,e=>counts.push(e.touches.length));
+    document.body.style.touchAction = 'none';
+    for (const t of ['touchstart','touchend'])
+      document.addEventListener(t,e=>counts.push(e.touches.length),{passive:false});
+    // Let the compositor receive the listener and touch-action update.
+    return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
   });
   await c.send('Input.synthesizePinchGesture',{x:320,y:240,scaleFactor:2,gestureSourceType:'touch'});
   assert.deepEqual(await page.evaluate(()=>counts),[1,2,1,0]);
