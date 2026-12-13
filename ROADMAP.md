@@ -79,6 +79,26 @@ still use a distance approximation. Both the viewport and element PNGs
 for a fractional offset matched Chromium after rounding each box length
 toward zero to a multiple of 1/64 CSS px.
 
+### Recorded site checks
+
+The Linux package at `7e1b6d8` also passed all seven local app checks.
+Two additional checks replayed signed-out Chromium recordings inside a
+container with external networking disabled. Both ran the sites’ own
+scripts, counted items, changed the viewport and counted again.
+
+| Page | Chromium | Goose before | Goose at `7e1b6d8` |
+| --- | ---: | --- | ---: |
+| YouTube search | 20 results | Timed out | 20 before and 20 after resize |
+| Twitch directory | 90 categories | Script error | 90 before and 90 after resize |
+
+Bounded groups of network completions let YouTube finish loading while
+timers and animation callbacks continued to run. The two replays took
+36.05 and 33.66 seconds including 14 seconds of fixed waits. Both finished
+without script errors. Twitch exercised array construction on a borrowed
+method. Its recording lacked a video worker script in both browsers.
+These checks cover the recorded pages and exclude playback, sign-in
+and live browsing.
+
 ## First upstream browser acceptance test
 
 The reference is [Cloudflare Kitesurf 7c050cb](https://github.com/cloudflare/kitesurf/tree/7c050cb21480ae52cc9a811806bcdf9bc76f69be/docker/examples).
@@ -106,9 +126,9 @@ PDF in `puppeteer/output/`. The extra CDP case writes `after.pdf` from
 
 ## Web platform baseline
 
-At `07076bc`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
+At `26b317a`, Goose passed 87.6% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.4% of the expected passes. The
-[run record](docs/wpt-navigation.json) includes the revisions, runner
+[run record](docs/wpt-array-species.json) includes the revisions, runner
 settings and 52 remaining misses among Kitesurf’s expected passes after retries.
 Each file counts once regardless of how many assertions it contains.
 
@@ -132,6 +152,13 @@ Each file counts once regardless of how many assertions it contains.
 | With nine results replaced by their rerun | 11,270 | 1,435 | 118 | 38 | 1 | 9,641 |
 | [First attempt](docs/wpt-navigation.json) at `07076bc` | 11,273 | 1,440 | 109 | 39 | 1 | 9,640 |
 | With three results replaced by their rerun | 11,276 | 1,439 | 108 | 38 | 1 | 9,643 |
+| [First attempt](docs/wpt-array-species.json) at `26b317a` | 11,273 | 1,434 | 116 | 38 | 1 | 9,639 |
+| With four results replaced by their rerun | 11,277 | 1,433 | 113 | 38 | 1 | 9,643 |
+
+At `26b317a`, four files that passed in the previous run missed on
+the first attempt. Two WebAssembly SIMD files, a redirect cookie check
+and a cascade layer test all passed on retry. The first run used four
+workers and a 59-second limit. The retry used two workers and 87 seconds.
 
 At `07076bc`, the lazy iframe navigation test passed. The timer test
 and both WebAssembly tests mentioned below also passed on the first
