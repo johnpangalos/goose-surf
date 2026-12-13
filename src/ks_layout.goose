@@ -939,7 +939,9 @@ fn ratio_width(es: Es&, b: i64, cbh: f64) -> f64 {
     if h0 < 0.0 { return -1.0; }
     let r = aspect_of(es, b);
     if r <= 0.0 { return -1.0; }
-    let h = clamp_h(es, b, h0, cbh);
+    return transfer_width(es, b, clamp_h(es, b, h0, cbh), r);
+}
+fn transfer_width(es: const Es&, b: i64, h: f64, r: f64) -> f64 {
     if border_sized(es, b) && es.boxes[b].kind != BX_REPL { return max(h * r, hedge(es, b)); }
     return max(0.0, h - vedge(es, b)) * r + hedge(es, b);
 }
@@ -1199,7 +1201,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         var a = 0.0;
         var z = 0.0;
         if sizeless(es, b) & 1 == 0 {
-            let a1, z1 = intrinsic_content(es, b);
+            let a1, z1 = intrinsic_content_in(es, b, ih);
             a = a1;
             z = z1;
             // text takes whole 64ths of a pixel
@@ -1227,20 +1229,25 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     return lo, max(lo, hi);
 }
 recursive fn intrinsic_content(es: Es&, b: i64) -> f64, f64 {
+    return intrinsic_content_in(es, b, -1.0);
+}
+// Percentage block constraints on a grid can affect how many columns fit.
+// Pass its containing height separately from the height its children see.
+recursive fn intrinsic_content_in(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let legend = legend_of(es, b);
     if legend >= 0 {
         let a, z = intrinsic(es, legend);
         let m = es.boxes[legend].ml + es.boxes[legend].mr;
         let at = box_unlink(es, b, legend);
-        let lo, hi = intrinsic_inner(es, b);
+        let lo, hi = intrinsic_inner(es, b, cbh);
         box_relink(es, b, legend, at);
         return max(lo, a + m), max(hi, z + m);
     }
-    let lo, hi = intrinsic_inner(es, b);
+    let lo, hi = intrinsic_inner(es, b, cbh);
     if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
     return lo, hi;
 }
-recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
+recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let k = es.boxes[b].kind;
     var lo = 0.0;
     var hi = 0.0;
@@ -1285,7 +1292,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64) -> f64, f64 {
     }
     let row_flex = k == BX_FLEX && flex_is_row(es, b);
     let gap = s_len(es, es.boxes[b].st, X_COLUMN_GAP, 0.0);
-    if k == BX_GRID { return grid_intrinsic(es, b); }
+    if k == BX_GRID { return grid_intrinsic(es, b, cbh); }
     let wrap = k == BX_FLEX && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) != W_NOWRAP;
     // as many columns as it takes
     let cols = wrap && !row_flex && es.ih >= 0.0;
@@ -1730,6 +1737,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
     let w = x.w + x.ml + x.mr;
     let h = x.h + x.mt + x.mb;
     var y = y0;
+    // The top margin edge cannot rise above an earlier float in this
+    // formatting context, even when only the earlier float had clearance.
+    if es.floats.len > es.fl_mark { y = max(y, es.floats[es.floats.len - 1].y0 - es.bfc_y); }
     let cl = s_kw(es, x.st, X_CLEAR);
     if cl != W_NONE { y = max(y, floats_bottom(es, cl)); }
     var guard_n: i64 = 0;

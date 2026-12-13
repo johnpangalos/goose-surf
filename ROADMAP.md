@@ -1606,12 +1606,14 @@ byte-for-byte. The fixture is a single opaque same-origin frame at device
 scale 1; it does not exercise the network host or nested/cross-origin frames.
 
 `node test-engine-grid.mjs <playwright-package> <chrome-headless-shell>`
-checks CSS Grid geometry on ten trusted local fixtures. It covers fixed,
-fractional, and percentage tracks, gaps, spanning and named lines, areas,
-implicit rows, auto-fit versus auto-fill, and item alignment. Nine fixtures
-match exact rectangles; one fractional case matches each edge within
-1/64 CSS pixel because the engines round fractional boundaries differently.
-This is not full Grid conformance and does not start the network host.
+checks 15 trusted local layouts. The fixtures cover track sizing and
+repetition, gaps, spanning and named lines, areas, implicit rows,
+alignment, aspect ratios and float clearance. Fourteen match exact
+rectangles. The fractional case matches each edge within 1/64 CSS pixel.
+A separate rerun of 888 grid WPT files after the baseline went from 714
+to 722 passes, including 673 of the 680 upstream passes. None of the
+other 1,352 files selected for float, sizing, alignment, flex, column and
+CSS2 checks changed pass status.
 
 `node test-engine-svg.mjs <playwright-package> <chrome-headless-shell>`
 compares SVG viewport rectangles and every RGB screenshot pixel on nine

@@ -70,21 +70,28 @@ recursive fn track_list(es: Es&, lo: i64, hi: i64, fs: f64, avail: f64, autos: i
         }
         if t.t == VT_IDENT && (str_eq_ascii(es, t.s, "subgrid") || str_eq_ascii(es, t.s, "masonry")) { es.gn_sub = 0; continue; }
         if t.t == VT_FUNC && str_eq_ascii(es, t.s, "repeat") {
-            var p = t.lo;
-            while p < t.hi && es.units[p] as i64 != ',' { p += 1; }
             let m2 = es.vt.len;
-            css_tokens(es, t.lo, p);
+            css_tokens(es, t.lo, t.hi);
+            // Tokenize before looking for the separator. The count can
+            // itself contain commas, as in repeat(max(1, 2), 1fr).
+            var p = m2;
+            while p < es.vt.len && !(es.vt[p].t == VT_CHAR && es.vt[p].s == ',') { p += 1; }
+            let start = if p < es.vt.len { es.vt[p].hi } else { t.hi };
             var n: i64 = 1;
             var fit = false;
             if es.vt.len > m2 {
                 let c = es.vt[m2];
-                if c.t == VT_NUM { n = c.a as! i64; }
+                if c.t == VT_NUM { n = min(1000.0, max(0.0, c.a)) as! i64; }
+                else if c.t == VT_FUNC && css_is_math(es, c.s) {
+                    let count = css_calc_tok(es, c, fs, 0.0);
+                    if count == count { n = floor(min(1000.0, max(1.0, count)) + 0.5) as! i64; }
+                }
                 else if c.t == VT_IDENT { n = autos; fit = str_eq_ascii(es, c.s, "auto-fit"); }
             }
             es.vt.resize(m2);
             n = min(max(n, 0), 1000);
             let g0 = es.gt.len;
-            for r in n { if es.gt.len - g0 < 3000 { track_list(es, p + 1, t.hi, fs, avail, 0); } }
+            for r in n { if es.gt.len - g0 < 3000 { track_list(es, start, t.hi, fs, avail, 0); } }
             if fit { for j in g0..es.gt.len { es.gt[j].afit = true; } }
             continue;
         }
@@ -157,7 +164,7 @@ fn track_prop(es: Es&, st: i64, p: i64, avail: f64, autos: i64) -> i64 {
     return es.gt.len - g0;
 }
 // The repetitions of grid b's template along an axis, `size` long or -1.
-fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64) -> i64 {
+fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64, cbh: f64) -> i64 {
     let st = es.boxes[b].st;
     var p = X_GRID_TEMPLATE_COLUMNS;
     if rows { p = X_GRID_TEMPLATE_ROWS; }
@@ -173,8 +180,26 @@ fn grid_autos(es: Es&, b: i64, rows: bool, size: f64, gap: f64) -> i64 {
         var mx = -1.0;
         var mn = -1.0;
         var e = 0.0;
-        if rows { let of = es.boxes[b].lc; mx = height_prop(es, b, X_MAX_HEIGHT, of); mn = height_prop(es, b, X_MIN_HEIGHT, of); e = vedge(es, b); }
+        if rows { let of = cbh; mx = height_prop(es, b, X_MAX_HEIGHT, of); mn = height_prop(es, b, X_MIN_HEIGHT, of); e = vedge(es, b); }
         else { let of = if es.grid_of == b { es.grid_in } else { -1.0 }; mx = width_prop(es, b, X_MAX_WIDTH, of); mn = width_prop(es, b, X_MIN_WIDTH, of); e = hedge(es, b); }
+        // The transferred minimum is a floor. A definite maximum in this
+        // axis still limits it, and an explicit minimum takes precedence.
+        if !rows {
+            let r = aspect_of(es, b);
+            if r > 0.0 {
+                let hi = height_prop(es, b, X_MAX_HEIGHT, cbh);
+                let lo = height_prop(es, b, X_MIN_HEIGHT, cbh);
+                if lo >= 0.0 {
+                    var floor = transfer_width(es, b, lo, r);
+                    if mx >= 0.0 { floor = min(floor, mx); }
+                    mn = max(mn, floor);
+                }
+                if hi >= 0.0 {
+                    let ceiling = transfer_width(es, b, max(hi, lo), r);
+                    if mx < 0.0 || ceiling < mx { mx = ceiling; }
+                }
+            }
+        }
         if mx >= 0.0 { room = max(0.0, max(mx, mn) - e); }
         else if mn >= 0.0 { room = max(0.0, mn - e); fill = true; }
     }
@@ -342,14 +367,14 @@ fn grid_free(es: const Es&, gm: i64, c: i64, r: i64, cs: i64, rs: i64) -> bool {
 // names in es.gn: how many columns and rows, how many of them come before the
 // explicit ones and how many those are, and the repetitions in the template.
 struct GridS { t0: i64, gm: i64, nm: i64, nc: i64 = 1, nr: i64 = 0, oc: i64 = 0, orw: i64 = 0, ec: i64 = 0, er: i64 = 0, ac: i64 = 1, ar: i64 = 1, sub: SubGrid = SubGrid {} }
-fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64) -> GridS {
+fn grid_setup(es: Es&, b: i64, cw: f64, ch: f64, cgap: f64, rgap: f64, cbh: f64) -> GridS {
     let st = es.boxes[b].st;
     var s = GridS { t0: es.gt.len, gm: es.gi.len, nm: es.gn.len };
     let gm = s.gm;
     var sg = SubGrid {};
     if es.boxes[b].sub >= 0 { sg = es.subs[es.boxes[b].sub]; }
-    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap) };
-    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap) };
+    s.ac = if sg.cs > 0 { sg.cs + 1 } else { grid_autos(es, b, false, cw, cgap, cbh) };
+    s.ar = if sg.rs > 0 { sg.rs + 1 } else { grid_autos(es, b, true, ch, rgap, cbh) };
     s.sub = sg;
     // the parent's lines have the names it gives them here too
     for i in sg.n0..min(sg.n1, es.gn.len) {
@@ -502,7 +527,7 @@ recursive fn grid_ghosts(es: Es&, s: GridS, gm: i64, ge: i64, nm1: i64, cgap: f6
         let cg = sub_gap(es, b, false, cgap);
         let rg = sub_gap(es, b, true, rgap);
         let m = es.gi.len;
-        let q = grid_setup(es, b, -1.0, -1.0, cgap, rgap);
+        let q = grid_setup(es, b, -1.0, -1.0, cgap, rgap, -1.0);
         es.gt.resize(q.t0);
         let e = es.gi.len;
         for j in m..e {
@@ -678,9 +703,7 @@ fn grid_ratio_width(es: Es&, c: i64, known: f64) -> f64 {
     var h = height_prop(es, c, X_HEIGHT, known);
     if h < 0.0 && known >= 0.0 && x.parent >= 0 && self_align(es, x.parent, c, X_ALIGN_SELF, X_ALIGN_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) { h = max(0.0, known - x.mt - x.mb); }
     if h < 0.0 { return -1.0; }
-    h = clamp_h(es, c, h, known);
-    if border_sized(es, c) && x.kind != BX_REPL { return max(h * r, hedge(es, c)); }
-    return max(0.0, h - vedge(es, c)) * r + hedge(es, c);
+    return transfer_width(es, c, clamp_h(es, c, h, known), r);
 }
 // Is this a track whose size (its base in steps 1 to 3, its limit in 4 and 5)
 // this step of fitting items over several tracks may raise?
@@ -928,15 +951,45 @@ fn track_positions(es: Es&, t0: i64, n: i64, avail: f64, how0: i64, safe: bool) 
     return sum;
 }
 fn grid_stretches(k: i64) -> bool { return k == W_NORMAL || k == W_STRETCH || k < 0; }
-recursive fn grid_intrinsic(es: Es&, b: i64) -> f64, f64 {
+fn grid_width_depends_on_rows(es: const Es&, b: i64, s: GridS, ge: i64, gap: f64) -> bool {
+    for i in s.gm..ge {
+        let g = es.gi[i];
+        let x = es.boxes[g.box];
+        if !x.anon && (s_pct(es, x.st, X_HEIGHT) || x.pct && grid_tall(es, b, g.box)) && grid_known(es, s, g, gap) < 0.0 { return true; }
+    }
+    return false;
+}
+fn grid_fix_rows(es: Es&, s: GridS) {
+    let rt = s.t0 + s.nc;
+    for k in rt..rt + s.nr {
+        let h = es.gt[k].base;
+        es.gt[k].mink = GK_PX; es.gt[k].maxk = GK_PX;
+        es.gt[k].minv = h; es.gt[k].maxv = h;
+    }
+}
+recursive fn grid_intrinsic(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let st = es.boxes[b].st;
     let gap = s_len(es, st, X_COLUMN_GAP, 0.0);
-    let s = grid_setup(es, b, -1.0, -1.0, gap, 0.0);
+    let ch = es.ih;
+    let rgap = s_len(es, st, X_ROW_GAP, max(0.0, ch));
+    let s = grid_setup(es, b, -1.0, ch, gap, rgap, cbh);
     for i in s.gm..es.gi.len { box_edges(es, es.gi[i].box, 0.0); }
     let ge = es.gi.len;
     let nm = es.gn.len;
-    grid_ghosts(es, s, s.gm, ge, nm, gap, s_len(es, st, X_ROW_GAP, 0.0));
-    grid_measure(es, s, false, gap, s_len(es, st, X_ROW_GAP, 0.0));
+    grid_ghosts(es, s, s.gm, ge, nm, gap, rgap);
+    grid_measure(es, s, false, gap, rgap);
+    // In a definite-height grid the first estimate can miss percentage
+    // heights in auto rows. Size those rows using the unconstrained columns
+    // and repeat the column measurement once with the row sizes resolved.
+    if ch >= 0.0 && s.sub.rs == 0 && grid_width_depends_on_rows(es, b, s, ge, rgap) {
+        track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 2);
+        let _w = track_positions(es, s.t0, s.nc, -1.0, W_NORMAL, false);
+        grid_natural_heights(es, b, s, ge, gap, rgap);
+        grid_measure(es, s, true, rgap, 0.0);
+        track_size(es, s.t0 + s.nc, s.nr, s.gm, true, ch, rgap, grid_stretches(s_kw(es, st, X_ALIGN_CONTENT)), 0);
+        grid_fix_rows(es, s);
+        grid_measure(es, s, false, gap, rgap);
+    }
     track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 1);
     let lo = track_positions(es, s.t0, s.nc, -1.0, W_NORMAL, false);
     track_size(es, s.t0, s.nc, s.gm, false, -1.0, gap, false, 2);
@@ -1027,7 +1080,9 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64) -> f64 {
     let js = self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS);
     let autos = margin_auto(es, c, X_MARGIN_LEFT) || margin_auto(es, c, X_MARGIN_RIGHT);
     let avail = aw - x.ml - x.mr;
-    let fills = js == W_STRETCH || js == W_NORMAL && !grid_keeps(es, c);
+    // A non-replaced item with an unresolved block size stretches in
+    // the inline axis first. Its aspect ratio can then grow an auto row.
+    let fills = js == W_STRETCH || js == W_NORMAL && (!grid_keeps(es, c) || x.kind != BX_REPL && height_prop(es, c, X_HEIGHT, es.ih) < 0.0);
     if fills && !autos && (x.anon || s_kw(es, x.st, X_WIDTH) == W_AUTO || width_prop(es, c, X_WIDTH, aw) < 0.0 && width_keyword(es, c, avail) < 0.0) { return clamp_w(es, c, avail, aw); }
     return fit_width(es, c, aw, avail);
 }
@@ -1035,13 +1090,34 @@ recursive fn grid_item_width(es: Es&, b: i64, c: i64, aw: f64) -> f64 {
 fn grid_fills(es: Es&, b: i64, c: i64) -> bool {
     return self_align(es, b, c, X_JUSTIFY_SELF, X_JUSTIFY_ITEMS) == W_STRETCH && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT);
 }
+recursive fn grid_natural_heights(es: Es&, b: i64, s: GridS, ge: i64, cgap: f64, rgap: f64) {
+    let gm = s.gm;
+    let t0 = s.t0;
+    let rt = t0 + s.nc;
+    // widths, then natural heights
+    for i in gm..ge {
+        let g = es.gi[i];
+        let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
+        box_edges(es, g.box, aw);
+        // rows of a known size are there for percentages
+        let known = grid_known(es, s, g, rgap);
+        let ih = es.ih;
+        es.ih = known;
+        var w = grid_item_width(es, b, g.box, aw);
+        es.ih = ih;
+        if g.hull & 1 != 0 { w = max(0.0, aw - es.boxes[g.box].ml - es.boxes[g.box].mr); sub_sizes(es, g, t0, false, cgap); }
+        if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
+        lay(es, g.box, w, -1.0, known);
+    }
+    grid_shims(es, b, gm, rt);
+}
 recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let st = es.boxes[b].st;
     let px = es.boxes[b].bl + es.boxes[b].pl;
     let py = es.boxes[b].bt + es.boxes[b].pt;
     let cgap = s_len(es, st, X_COLUMN_GAP, cw);
     var rgap = s_len(es, st, X_ROW_GAP, max(ch, 0.0));
-    let s = grid_setup(es, b, cw, ch, cgap, rgap);
+    let s = grid_setup(es, b, cw, ch, cgap, rgap, es.boxes[b].lc);
     let t0 = s.t0;
     let rt = t0 + s.nc;
     let gm = s.gm;
@@ -1063,22 +1139,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
         let _w = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
     }
     if sr { let _e = sub_tracks(es, rt, s.nr, s.sub.rt); }
-    // widths, then natural heights
-    for i in gm..ge {
-        let g = es.gi[i];
-        let aw = es.gt[t0 + g.c + g.cs - 1].pos + es.gt[t0 + g.c + g.cs - 1].base - es.gt[t0 + g.c].pos;
-        box_edges(es, g.box, aw);
-        // rows of a known size are there for percentages
-        let known = grid_known(es, s, g, rgap);
-        let ih = es.ih;
-        es.ih = known;
-        var w = grid_item_width(es, b, g.box, aw);
-        es.ih = ih;
-        if g.hull & 1 != 0 { w = max(0.0, aw - es.boxes[g.box].ml - es.boxes[g.box].mr); sub_sizes(es, g, t0, false, cgap); }
-        if !grid_fills(es, b, g.box) { let by = grid_ratio_width(es, g.box, known); if by >= 0.0 { w = clamp_w(es, g.box, by, aw); } }
-        lay(es, g.box, w, -1.0, known);
-    }
-    grid_shims(es, b, gm, rt);
+    grid_natural_heights(es, b, s, ge, cgap, rgap);
     if !sr {
         grid_measure(es, s, true, rgap, 0.0);
         track_size(es, rt, s.nr, gm, true, ch, rgap, grid_stretches(ac), 0);
@@ -1109,11 +1170,8 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     }
     else { es.gt_total = track_positions(es, rt, s.nr, room, ac, s_safe(es, st, X_ALIGN_CONTENT)); }
     let total = es.gt_total;
-    var hangs = false;
-    for i in gm..ge { let g = es.gi[i]; if !es.boxes[g.box].anon && (s_pct(es, es.boxes[g.box].st, X_HEIGHT) || es.boxes[g.box].pct && grid_tall(es, b, g.box)) && grid_known(es, s, g, rgap) < 0.0 { hangs = true; } }
-    if hangs && !sc {
-        // the rows are known now, and with them how wide those items are
-        for k in rt..rt + s.nr { let h = es.gt[k].base; es.gt[k].mink = GK_PX; es.gt[k].maxk = GK_PX; es.gt[k].minv = h; es.gt[k].maxv = h; }
+    if !sc && grid_width_depends_on_rows(es, b, s, ge, rgap) {
+        grid_fix_rows(es, s);
         grid_measure(es, s, false, cgap, rgap);
         track_size(es, t0, s.nc, gm, false, cw, cgap, grid_stretches(jc), 0);
         let _w2 = track_positions(es, t0, s.nc, cw, jc, s_safe(es, st, X_JUSTIFY_CONTENT));
@@ -1155,6 +1213,13 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             }
             if abs_f(want - x.h) > 0.001 || abs_f(w - x.w) > 0.001 || x.pct { lay(es, g.box, w, want, ah); }
             es.boxes[g.box].known = 1;
+        } else if auto_h && al == W_NORMAL && js != W_STRETCH && js != W_NORMAL && keeps && x.kind != BX_REPL && !ta && !ba && s_auto(es, x.st, X_WIDTH) {
+            // With both sizes automatic, a non-stretching inline alignment
+            // can take its preferred width from the completed row instead.
+            let want = clamp_h(es, g.box, ah - x.mt - x.mb, ah);
+            let by = transfer_width(es, g.box, want, aspect_of(es, g.box));
+            let w = clamp_w(es, g.box, max(by, x.w), aw);
+            if abs_f(w - x.w) > 0.001 { lay(es, g.box, w, -1.0, ah); }
         } else if !x.anon && (s_pct(es, x.st, X_HEIGHT) || s_pct(es, x.st, X_MIN_HEIGHT) || s_pct(es, x.st, X_MAX_HEIGHT)) {
             var w = x.w;
             if x.kind == BX_REPL && s_auto(es, x.st, X_HEIGHT) && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {

@@ -24,6 +24,19 @@ const cases = [
     '<i style="grid-area:head"></i><i style="grid-area:aside"></i>')],
   ['center and end item alignment', build('grid-template-columns:100px 120px;grid-template-rows:60px;justify-items:center;align-items:end',
     '<i></i><i></i>','i{width:32px;height:20px}')],
+  ['automatic rows use the aspect ratio before resolving percentages',
+    build('width:24px;height:32px','<i></i>','i{height:50%;aspect-ratio:1/2}')],
+  ['minimum height determines how many columns fit',
+    build('display:inline-grid;width:auto;aspect-ratio:1;min-height:60%;grid-template-columns:repeat(auto-fill,50px)',
+      '', 'body{height:100px}')],
+  ['a replaced item takes its width from the completed row',
+    build('display:inline-grid;width:auto;height:100%',
+      '<canvas width=60 height=60 style="height:100%;min-width:0"></canvas>', 'body{height:100px}')],
+  ['a calculated repetition count can include commas',
+    build('grid-template-columns:repeat(max(2, 1 + 2), 60px);grid-auto-rows:20px')],
+  ['a float after a cleared item starts in the same row',
+    build('display:block;width:160px','<i></i><i></i><i></i><i></i>',
+      'i{float:left;width:40px;height:18px}i:nth-child(3){clear:left}')],
 ];
 const expression = `[document.getElementById('grid'), ...document.querySelectorAll('i')].map(e=>{
   const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height];
