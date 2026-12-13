@@ -1346,7 +1346,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1408 => { return v_node(es, es.nodes[n].next), true; },
         1409 => { return v_node(es, es.nodes[n].prev), true; },
         1410 => { if es.nodes[n].kind == NK_DOCTYPE { return v_null(), true; } return v_str_or_null(es.nodes[n].data), true; },
-        1411 => { let ds = web_str(es, a1); es.nodes[n].data = ds; touch_text(es, n); return v_undef(), true; },
+        1411 => { let ds = web_str(es, a1); change_text(es, n, ds); return v_undef(), true; },
         1412 => {
             let c = node_of(es, a1);
             if c < 0 { return v_undef(), true; }

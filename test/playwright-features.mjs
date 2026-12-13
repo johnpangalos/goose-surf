@@ -891,6 +891,28 @@ T.domConstruction = async ({ page }) => {
   });
   assert.deepEqual(result, [['<h2>A</h2><span>B</span>', true, true, true, true],
     ['h2', 'span', 'i', 'b'], true, true, 'changedB!', 1, 2]);
+  // A zero-length Text node still exists but no longer prevents :empty.
+  await page.setContent(`<!doctype html><style>
+    b,i,main { display:block; width:10px }
+    b:empty { width:20px } b:empty + i { width:30px }
+  </style><main><b>A</b><i></i></main>`);
+  const widths = await page.evaluate(() => {
+    const main = document.querySelector('main'), b = main.firstChild, i = b.nextSibling;
+    const sizes = () => [main.offsetWidth, b.offsetWidth, i.offsetWidth];
+    const rows = [sizes()];
+    b.firstChild.data = '';
+    rows.push(sizes());
+    b.firstChild.data = 'B';
+    rows.push(sizes());
+    document.querySelector('style').append('main:has(b:empty) { width:40px }');
+    rows.push(sizes());
+    b.textContent = '';
+    rows.push(sizes());
+    b.textContent = 'C';
+    rows.push(sizes());
+    return rows;
+  });
+  assert.deepEqual(widths, [[10,10,10], [10,20,30], [10,10,10], [10,10,10], [40,20,30], [10,10,10]]);
 };
 T.compression = async ({ page }) => {
   const raw = Buffer.from(Array.from({length: 4096}, (_, i) => (i * 13 + (i >> 5)) & 255));

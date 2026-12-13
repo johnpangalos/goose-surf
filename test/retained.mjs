@@ -116,10 +116,10 @@ assert.deepEqual(sparse,cards('out/ks-engine',true,true));
 if(process.env.BASE_ENGINE) assert.deepEqual(sparse,cards(process.env.BASE_ENGINE,false,true));
 console.log(sparse.length,'partially moving frames match through changing overlaps');
 
-// Compare live resizes with a fresh cascade and box tree after each edit.
+// Compare live edits with a fresh cascade and box tree after each edit.
 // Separate documents keep attribute selectors and explicit inheritance
 // out of the ordinary case. Both can make a parent resize affect children.
-function resize(engine, fresh, extra) {
+function layoutChanges(engine, fresh, extra, edits) {
   const commands = [{t:'commit', url:'https://fixture.invalid/', metrics:{width:420,height:410,deviceScaleFactor:1},
     html:`<!doctype html><style>
       body{margin:0;font:14px/18px Arial} main{width:300px}
@@ -132,11 +132,10 @@ function resize(engine, fresh, extra) {
       ${['plain','relative','indent','center','pad','auto','rtl','stretch','long'].map(c=>
         '<div class="'+c+'"><span>Name</span><b>'+(c==='long'?'longdescription':'details')+'</b> text</div>').join('')}
       </main>`}];
-  const widths = [300,340,380,212,168,112,74,164,258,340];
-  for (const [i,width] of widths.entries()) {
+  for (const [i,edit] of edits.entries()) {
     commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{returnByValue:true, expression:`(()=>{
       const main=document.querySelector('main');
-      main.style.width='${width}px';
+      ${edit};
       ${fresh ? "document.documentElement.toggleAttribute('data-force')" : ''};
       const h=main.offsetHeight;
       return [h,...Array.from(main.querySelectorAll('*'), el=>{
@@ -154,16 +153,34 @@ function resize(engine, fresh, extra) {
     if(line.result?.result) results.push(line.result.result.value);
     if(line.result?.data) results.push(createHash('sha256').update(line.result.data).digest('hex'));
   }
-  assert.equal(results.length,widths.length*2);
-  assert.ok(results[12][0]>results[0][0]);
+  assert.equal(results.length,edits.length*2);
   return results;
 }
+const widths = [300,340,380,212,168,112,74,164,258,340].map(w => `main.style.width='${w}px'`);
 for(const css of ['', 'main[style*="380"] b{font-size:24px;color:blue}', '.plain{width:inherit}']) {
-  const result=resize('out/ks-engine',false,css);
-  assert.deepEqual(result,resize('out/ks-engine',true,css));
-  if(process.env.BASE_ENGINE) assert.deepEqual(result,resize(process.env.BASE_ENGINE,false,css));
+  const result=layoutChanges('out/ks-engine',false,css,widths);
+  assert.ok(result[12][0]>result[0][0]);
+  assert.deepEqual(result,layoutChanges('out/ks-engine',true,css,widths));
+  if(process.env.BASE_ENGINE) assert.deepEqual(result,layoutChanges(process.env.BASE_ENGINE,false,css,widths));
 }
 console.log('30 resized frames and element rectangles match fresh layout');
+
+const textEdits = [
+  '',
+  "main.querySelector('b').textContent='Wrap these words across two or more lines'",
+  "main.querySelector('.auto span').firstChild.data='A wider name than the original'",
+  "main.querySelector('.center b').textContent='a much longer centered label'",
+  "main.querySelector('.rtl b').firstChild.data='مرحبا بالعالم'",
+  "main.querySelector('b').firstChild.data='x'",
+  "main.querySelector('.auto span').textContent=' '",
+  "main.querySelector('.relative b').textContent=''",
+  "main.querySelector('.relative b').textContent='restored'",
+  "main.querySelector('.long b').textContent='X'.repeat(75)",
+];
+const edited=layoutChanges('out/ks-engine',false,'',textEdits);
+assert.ok(edited[2][0]>edited[0][0]);
+assert.deepEqual(edited,layoutChanges('out/ks-engine',true,'',textEdits));
+console.log('10 text edits and element rectangles match fresh layout');
 
 function captureFrames(engine, commands) {
   const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',

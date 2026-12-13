@@ -126,7 +126,7 @@ fn sp_string(es: Es&, sp: SelP&) -> i64 {
 fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
     if kind == SK_NTH { es.sx_struct += 1; if d >= 0 { es.sx_nth_of = true; } }
     else if kind == SK_HAS { es.sx_has += 1; }
-    else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; }
+    else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; es.sx_empty = true; }
     else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }
     if es.sx_in_has > 0 {
         // the compound's one an element must have, the rarest kind
@@ -1177,6 +1177,7 @@ fn dir_apart(es: Es&, n: i64) -> bool {
 }
 // By what is in n: does it read from right to left?
 recursive fn auto_rtl(es: Es&, n: i64) -> bool {
+    es.sx_auto_dir = true;
     if is_el(es, n, A_TEXTAREA) || is_el(es, n, A_INPUT_TAG) {
         if is_el(es, n, A_INPUT_TAG) && !is_text_control(es, n) && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button") { return false; }
         let v = es.strs[control_value(es, n)];

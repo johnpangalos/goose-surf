@@ -173,20 +173,54 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
     if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || (p >= 0 && es.nodes[p].shadow >= 0) || (es.nodes[n].ns == 0 && (str_eq_ascii(es, k, "meta") || str_eq_ascii(es, k, "base"))) { es.sd_full = true; return; }
     style_mark(es, n);
+    if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
         es.flow_ver = es.dom_ver;
         es.flow_node = n;
         es.flow_inline = name == A_STYLE;
+        es.flow_edit = 0;
+        es.flow_base = es.layout_ver;
     }
+    style_siblings(es, n);
+}
+fn style_siblings(es: Es&, n: i64) {
     if es.sx_sib || es.sx_nth_of {
         var s = es.nodes[n].next;
         while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
         if es.sx_nth_of { s = es.nodes[n].prev; while s >= 0 { style_mark(es, s); s = es.nodes[s].prev; } }
     }
 }
+// A parent gaining or losing text can change :empty, including in
+// :has(), adjacent sibling selectors and :nth-child(... of :empty).
+fn touch_empty(es: Es&, parent: i64) {
+    if !es.sx_empty { return; }
+    if es.has_struct { es.sd_full = true; return; }
+    style_mark(es, parent);
+    style_siblings(es, parent);
+}
+// A change to the first strong character can affect inherited direction
+// and :dir() on either side of a sibling combinator. Stop at isolation.
+fn touch_direction(es: Es&, parent: i64) {
+    var n = parent;
+    while n >= 0 && es.nodes[n].kind == NK_ELEMENT {
+        if es.nodes[n].shadow >= 0 { es.sd_full = true; return; }
+        if dir_apart(es, n) {
+            let d = attr_get(es, n, atom(es, "dir"));
+            if is_el(es, n, atom(es, "bdi")) || (d >= 0 && str_is_fold(es, d, "auto")) {
+                if es.sx_has > 0 { es.sd_full = true; return; }
+                style_mark(es, n);
+                style_siblings(es, n);
+            }
+            return;
+        }
+        n = es.nodes[n].parent;
+    }
+}
 // Node n comes into or (gone) goes out of parent's children.
 fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
+    let clean = es.layout_ver >= es.render_tree && es.layout_ver >= es.render_all;
     if !touch_node(es, parent) { return; }
+    if es.sx_auto_dir { touch_direction(es, parent); }
     if es.sx_has > 0 && es.nodes[n].kind == NK_ELEMENT {
         var seen = es.has_any || has_sees_under(es, n);
         if !seen && es.has_struct { var s = es.nodes[parent].first; while s >= 0 && !seen { seen = has_sees(es, s); s = es.nodes[s].next; } }
@@ -195,22 +229,48 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
     if es.nodes[parent].kind != NK_ELEMENT || es.nodes[parent].shadow >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
     if !gone { style_mark(es, n); }
     if es.nodes[n].kind != NK_ELEMENT {
-        if es.sx_struct > 0 { style_mark(es, parent); }
+        if is_text(es.nodes[n].kind) && es.strs[es.nodes[n].data].len > 0 { touch_empty(es, parent); }
+        if es.nodes[n].kind == NK_TEXT && es.nodes[n].next < 0 && es.nodes[n].prev < 0 {
+            // replaceAll removes the old text and inserts its successor.
+            // Keep the DOM operations separate, including their notifications.
+            if gone && clean {
+                es.flow_base = es.layout_ver;
+                es.flow_ver = es.dom_ver;
+                es.flow_node = parent;
+                es.flow_edit = -1;
+            } else if !gone && es.flow_ver == es.dom_ver - 1 && es.flow_edit == -1 && es.flow_node == parent {
+                es.flow_ver = es.dom_ver;
+                es.flow_edit = 1;
+                es.flow_inline = false;
+            }
+        }
         return;
     }
     if es.sx_struct > 0 {
         // where each is among them, and whether it's empty
         style_mark(es, parent);
+        if es.sx_empty { style_siblings(es, parent); }
     } else if es.sx_sib {
         var s = es.nodes[n].next;
         while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
     }
 }
 // The data of text node n changed.
-fn touch_text(es: Es&, n: i64) {
+fn change_text(es: Es&, n: i64, data: i64) {
+    let old = es.nodes[n].data;
+    es.nodes[n].data = data;
     let p = es.nodes[n].parent;
     if !touch_node(es, n) || p < 0 { return; }
-    if es.sx_has > 0 && (es.has_struct || es.has_any) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; }
+    if es.sx_auto_dir { touch_direction(es, p); }
+    if es.sx_has > 0 && (es.has_struct || es.has_any) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; return; }
+    if is_text(es.nodes[n].kind) && (es.strs[old].len == 0) != (es.strs[data].len == 0) { touch_empty(es, p); }
+    if es.layout_ver == es.dom_ver - 1 && es.nodes[n].kind == NK_TEXT && es.nodes[n].prev < 0 && es.nodes[n].next < 0 {
+        es.flow_ver = es.dom_ver;
+        es.flow_node = p;
+        es.flow_base = es.layout_ver;
+        es.flow_edit = 1;
+        es.flow_inline = false;
+    }
 }
 
 fn node_detach(es: Es&, n: i64) {

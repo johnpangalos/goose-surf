@@ -695,6 +695,8 @@ root struct Es {
     sd_inc: bool = false,
     sd_styles: i64 = 0,            // how many styles the last whole pass made          // a pass of only those is under way
     sx_struct: i64 = 0,            // what selectors so far look at: where elements are among their siblings
+    sx_empty: bool = false,        // a text edit can affect :empty
+    sx_auto_dir: bool = false,     // a descendant can set an ancestor's direction
     sx_struct_up: bool = false,    // and that above the one they're of
     sx_sib: bool = false,          // siblings before
     sx_has: i64 = 0,               // what is under (:has()), and in what is said of it
@@ -892,6 +894,8 @@ root struct Es {
     flow_inline: bool = false,
     box_inherited: bool = false,
     flow_ver: i64 = -1, flow_node: i64 = -1, // candidate for retaining the box tree
+    flow_base: i64 = -1, // layout version before the edit
+    flow_edit: i64 = 0, // -1 after a removal, 1 for a text edit or replacement
     flow_reuse: bool = false, flow_checked: bool = false,
     placement_pending: bool = false,
     flow_frags: i64 = 0, flow_text: i64 = 0,

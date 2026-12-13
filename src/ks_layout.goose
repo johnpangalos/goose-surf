@@ -88,7 +88,7 @@ fn flow_compatible(es: Es&, n: i64, old: i64) -> bool {
     }
     if a.values == b.values { return true; }
     for p in NX {
-        if n == es.flow_node && p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { continue; }
+        if es.flow_edit == 0 && n == es.flow_node && p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { continue; }
         let x = es.cvals[a.values + p];
         let y = es.cvals[b.values + p];
         if x.k != y.k || x.a != y.a || x.b != y.b || x.s != y.s { return false; }
@@ -109,13 +109,43 @@ fn flow_plain(es: const Es&) -> bool {
     }
     return true;
 }
+// Exchange a sole text child in place in the box tree. The line builder
+// will shape and wrap the complete run again, including its inline siblings.
+fn flow_replace(es: Es&, n: i64, b: i64) -> bool {
+    if b < 0 || es.boxes[b].node != n || es.boxes[b].first < 0 || es.boxes[b].first != es.boxes[b].last { return false; }
+    let t = es.boxes[b].first;
+    let x = es.boxes[t];
+    let child = es.nodes[n].first;
+    if child < 0 || x.node < 0 || x.kind != BX_TEXT || x.t0 != 0 || x.t1 >= 0 || x.part >= 0 ||
+        es.nodes[x.node].box != t || es.strs[es.nodes[child].data].len == 0 || caps_of(es, x.st) != 0 { return false; }
+    var line = b;
+    while line >= 0 && es.boxes[line].kind == BX_INLINE { line = es.boxes[line].parent; }
+    if line < 0 || !es.boxes[line].ifc || (!es.flow_checked && !flow_plain(es)) { return false; }
+    es.flow_checked = true;
+    es.nodes[x.node].box = -1;
+    es.nodes[child].box = t;
+    es.boxes[t].node = child;
+    es.boxes[t].txt = es.nodes[child].data;
+    // A changed intrinsic width can size an enclosing inline-block.
+    var a = t;
+    while a >= 0 {
+        es.boxes[a].lw = -1.0;
+        es.boxes[a].line_fit = -1.0;
+        es.boxes[a].imin = -1.0;
+        es.boxes[a].imax = -1.0;
+        es.boxes[a].imh = -1.0;
+        a = es.boxes[a].parent;
+    }
+    return true;
+}
 fn flow_prepare(es: Es&) -> bool {
-    if es.flow_ver != es.dom_ver || es.layout_ver != es.dom_ver - 1 || es.layout_ver < 0 ||
+    if es.flow_ver != es.dom_ver || es.flow_edit < 0 || es.flow_base != es.layout_ver || es.layout_ver < 0 ||
         es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.quirks || es.any_letter { return false; }
     // Fragments in changed branches are appended. Rebuild to reclaim old runs.
     if es.frags.len > es.flow_frags * 2 + 256 || es.ltext.len > es.flow_text * 2 + 4096 { return false; }
     let n = es.flow_node;
     let b = es.nodes[n].box;
+    if es.flow_edit > 0 { return flow_replace(es, n, b); }
     if b < 0 || es.boxes[b].kind != BX_BLOCK || es.boxes[b].inl { return false; }
     if !es.flow_checked && !flow_plain(es) { return false; }
     var a = b;

@@ -3065,9 +3065,13 @@ fn style_partial(es: Es&) {
     let m0 = es.css_moving.len;
     let e0 = es.css_easing.len;
     es.sd_inc = true;
-    if es.sd_nodes.len != 1 || es.sd_nodes[0] != es.flow_node { es.flow_ver = -1; }
-    if es.flow_ver == es.dom_ver { style_branch(es, es.flow_node, true); }
-    else { style_walk(es, es.doc, false); }
+    // A sole text edit can leave every computed style intact.
+    let same = es.flow_ver == es.dom_ver && es.flow_edit > 0 && es.sd_nodes.len == 0;
+    if !same {
+        if es.flow_edit < 0 || es.sd_nodes.len != 1 || es.sd_nodes[0] != es.flow_node { es.flow_ver = -1; }
+        if es.flow_ver == es.dom_ver { style_branch(es, es.flow_node, true); }
+        else { style_walk(es, es.doc, false); }
+    }
     // what was moving and has been styled again says so again
     var w: i64 = 0;
     for i in es.css_moving.len { let x = es.css_moving[i]; if i >= m0 || es.nodes[x].sdirty != 2 { es.css_moving[w] = x; w += 1; } }

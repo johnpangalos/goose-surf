@@ -311,8 +311,7 @@ fn h_text(es: Es&, lo: i64, hi: i64) {
         units_add(es, es.nodes[prev].data);
         for i in lo..hi { es.units.push(es.hp_vb[i]); }
         let joined = str_from_tail(es, start);
-        es.nodes[prev].data = joined;
-        touch_text(es, prev);
+        change_text(es, prev, joined);
         return;
     }
     for i in lo..hi { es.units.push(es.hp_vb[i]); }
