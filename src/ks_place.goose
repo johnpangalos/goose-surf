@@ -2416,6 +2416,49 @@ fn kept_moved(es: Es&, n: i64) -> i64 {
 }
 
 // ------------------------------------------------------------------ natives
+// Read all ResizeObserver sizes from the same layout. CSS dimensions
+// exclude effective zoom. Device pixels span the two snapped content
+// edges relative to the box origin, before applying transforms.
+fn resize_sizes(es: Es&, n: i64) -> Val {
+    if n < 0 || !node_connected(es, n) || es.realms[es.shown].layout_off { return v_null(); }
+    let b = es.nodes[n].box;
+    let st = es.nodes[n].style;
+    if st < 0 { return v_null(); }
+    var z = st_zoom(es, st);
+    var pl = 0.0; var pt = 0.0;
+    var x = 0.0; var y = 0.0;
+    var w = 0.0; var h = 0.0;
+    var bw = 0.0; var bh = 0.0;
+    if b < 0 && es.nodes[n].ns == 1 {
+        var parent = es.nodes[n].parent;
+        while parent >= 0 && es.nodes[parent].ns == 1 && es.nodes[parent].box < 0 { parent = es.nodes[parent].parent; }
+        if parent < 0 || es.nodes[parent].ns != 1 || es.nodes[parent].box < 0 { return v_null(); }
+        z = st_zoom(es, es.boxes[es.nodes[parent].box].st);
+        let r = svg_resize_rect(es, n);
+        w = r.w * z; h = r.h * z; bw = w; bh = h;
+    } else {
+        if b < 0 || es.boxes[b].kind == BX_INLINE { return v_null(); }
+        let q = es.boxes[b];
+        let g = box_gutters(es, q);
+        pl = lb_pl(es, q);
+        pt = lb_pt(es, q);
+        x = q.ax;
+        y = q.ay;
+        bw = q.w; bh = q.h;
+        w = max(0.0, bw - hedge(es, b) - ((g.l + g.r) as f64));
+        h = max(0.0, bh - vedge(es, b) + lb_leg(es, q) - ((g.t + g.b) as f64));
+    }
+    let dw = floor((x + w) * es.dpr + 0.5) - floor(x * es.dpr + 0.5);
+    let dh = floor((y + h) * es.dpr + 0.5) - floor(y * es.dpr + 0.5);
+    let o = array_new(es);
+    el_push(es, o, v_num(pl / z)); el_push(es, o, v_num(pt / z));
+    el_push(es, o, v_num(w / z)); el_push(es, o, v_num(h / z));
+    el_push(es, o, v_num(bw / z)); el_push(es, o, v_num(bh / z));
+    el_push(es, o, v_num(dw)); el_push(es, o, v_num(dh));
+    el_push(es, o, v_bool(writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0));
+    return v_obj(o);
+}
+
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1457 { let q = web_str(es, a0); return v_bool(css_media(es, q)), true; }
     if id == 1459 {
@@ -2601,6 +2644,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1453 {
         if a1.k == VK_NUM {
             layout_update(es);
+            if a1.n == 1.0 { return resize_sizes(es, n), true; }
             if es.realms[es.shown].layout_off || n < 0 { return v_null(), true; }
             let w, h, z, hidden = frame_metrics(es, n);
             let o = array_new(es);

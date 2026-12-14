@@ -817,7 +817,7 @@ recursive fn svg_bbox_with_stroke(es: Es&, n: i64, depth: i64, stroke: bool) -> 
 recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) {
     if es.nodes[n].kind != NK_ELEMENT || depth > 40 || es.nodes[n].style < 0 { return; }
     let st = es.nodes[n].style;
-    if s_kw(es, st, X_DISPLAY) == W_NONE || !(svg_drawn(es, n) || svg_is_text(es, n)) { return; }
+    if s_kw(es, st, X_DISPLAY) == W_NONE || !(svg_drawn(es, n) || svg_is_text(es, n) || svg_is(es, n, "foreignObject")) { return; }
     let m = es.pm;
     if !top { svg_transform(es, n, st); }
     if svg_is_text(es, n) { svg_cells(es, n); }
@@ -840,7 +840,7 @@ recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) 
             } else { es.cv_num.resize(at); }
         }
     }
-    else if svg_is(es, n, "image") { path_rect(es, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0), svg_len(es, n, "width", es.svg_w, 0.0), svg_len(es, n, "height", es.svg_h, 0.0)); }
+    else if svg_is(es, n, "image") || svg_is(es, n, "foreignObject") { path_rect(es, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0), svg_len(es, n, "width", es.svg_w, 0.0), svg_len(es, n, "height", es.svg_h, 0.0)); }
     else if svg_is(es, n, "use") {
         let t = svg_href(es, n);
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0));
@@ -1073,9 +1073,7 @@ fn segs_along(es: const Es&, d0: f64) -> f64, f64 {
     }
     return x, y;
 }
-fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
-    if n < 0 { return v_null(); }
-    layout_update(es);
+fn svg_info_space(es: Es&, n: i64) {
     es.svg_w = 300.0; es.svg_h = 150.0;
     var p = es.nodes[n].parent;
     while p >= 0 {
@@ -1088,6 +1086,26 @@ fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
         p = es.nodes[p].parent;
     }
     es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+}
+
+// SVG descendants usually expose their bounding box. An SVG viewport
+// inside foreignObject participates in its parent’s CSS coordinate space.
+fn svg_resize_rect(es: Es&, n: i64) -> Rect {
+    let p = es.nodes[n].parent;
+    if p >= 0 && svg_is(es, n, "svg") && svg_is(es, p, "foreignObject") {
+        svg_info_space(es, p);
+        let parent = svg_bbox(es, p, 0);
+        let w = svg_len(es, n, "width", parent.w, parent.w);
+        let h = svg_len(es, n, "height", parent.h, parent.h);
+        return Rect { x: 0.0, y: 0.0, w: max(0.0, w), h: max(0.0, h) };
+    }
+    svg_info_space(es, n);
+    return svg_bbox(es, n, 0);
+}
+fn svg_info(es: Es&, n: i64, what: i64, a: f64, b: f64) -> Val {
+    if n < 0 { return v_null(); }
+    layout_update(es);
+    svg_info_space(es, n);
     if what == 0 {
         let r = svg_bbox(es, n, 0);
         let o = array_new(es);

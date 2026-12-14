@@ -4,7 +4,11 @@
 const WATCH = $.symbol('watch');
 const sizeWatchers = new Set(), sightWatchers = new Set();
 let frameSeen = -1, frameTimer = false;
-K.frameSoon = () => { if (!frameTimer) { frameTimer = true; setTimeout(() => { frameTimer = false; K.frame(); }, 0); } };
+K.frameSoon = () => {
+  if (frameTimer || K.rafOn) return;
+  frameTimer = true;
+  setTimeout(() => { frameTimer = false; if (!K.rafOn) K.frame(); }, 0);
+};
 // A command can change layout after wake, with no further host input.
 const settledFrames = K.settled;
 K.settled = () => {
@@ -32,23 +36,12 @@ class ResizeObserverEntry {
 }
 tag(ResizeObserverEntry, 'ResizeObserverEntry');
 const pxOf = (n, p) => parseFloat($.style(n, p)) || 0;
-const boxSizes = n => {
-  const none = { x: 0, y: 0, w: 0, h: 0, bw: 0, bh: 0 };
-  if ($.ns(n) === 1 && !('viewportElement' in n && n.viewportElement === null)) {
-    if (!n.getBBox || !$.connected(n)) return none;
-    try { const b = n.getBBox(); return { x: 0, y: 0, w: b.width, h: b.height, bw: b.width, bh: b.height }; } catch { return none; }
-  }
-  if (!$.connected(n) || !$.rects(n).length) return none;
-  const d = $.style(n, 'display');
-  if (d === 'inline' && !/^(?:img|iframe|video|canvas|input|textarea|select|embed|object|svg)$/.test($.name(n))) return none;
-  const side = k => [pxOf(n, 'padding-' + k), pxOf(n, `border-${k}-width`)];
-  const [pl, bl] = side('left'), [pr, br] = side('right'), [pt, bt] = side('top'), [pb, bb] = side('bottom');
-  let w = pxOf(n, 'width'), h = pxOf(n, 'height');
-  if ($.style(n, 'box-sizing') === 'border-box') { w = Math.max(0, w - pl - pr - bl - br); h = Math.max(0, h - pt - pb - bt - bb); }
-  return { x: pl, y: pt, w, h, bw: w + pl + pr + bl + br, bh: h + pt + pb + bt + bb };
+const emptyBox = [0,0,0,0,0,0,0,0,false];
+const sizeTold = (s, i) => {
+  const size = Object.create(ResizeObserverSize.prototype);
+  hide(size, WATCH, s[8] ? [s[i+1], s[i]] : [s[i], s[i+1]]);
+  return Object.freeze([size]);
 };
-const sizeTold = (n, w, h) => { const s = Object.create(ResizeObserverSize.prototype), across = /^(?:vertical|sideways)/.test($.style(n, 'writing-mode')); hide(s, WATCH, across ? [h, w] : [w, h]); return s; };
-const sizeIn = (box, s) => (box === 'border-box' ? [s.bw, s.bh] : box === 'content-box' ? [s.w, s.h] : [Math.round(s.w * G.devicePixelRatio), Math.round(s.h * G.devicePixelRatio)]);
 class ResizeObserver {
   constructor(callback) { need(1, arguments, "'ResizeObserver'"); hide(this, WATCH, { call: callFunction(callback, 'ResizeObserver'), on: new Map() }); }
   observe(target, options = {}) {
@@ -56,8 +49,10 @@ class ResizeObserver {
     elementArg(target, "'observe' on 'ResizeObserver'");
     const box = options && options.box !== undefined ? str(options.box) : 'content-box';
     if (!['content-box', 'border-box', 'device-pixel-content-box'].includes(box)) throw new TypeError(`Failed to execute 'observe' on 'ResizeObserver': Failed to read the 'box' property from 'ResizeObserverOptions': The provided value '${box}' is not a valid enum value of type ResizeObserverBoxOptions.`);
+    if (this[WATCH].on.get(target)?.box === box) return;
     this[WATCH].on.delete(target);
-    this[WATCH].on.set(target, { box, size: [0, 0] });
+    this[WATCH].on.set(target, { box, offset: box === 'content-box' ? 2 : box === 'border-box' ? 4 : 6,
+      inline: -1, block: -1 });
     sizeWatchers.add(this);
     K.frameSoon();
   }
@@ -74,14 +69,17 @@ const tellSizes = () => {
     for (const o of sizeWatchers) {
       const w = o[WATCH], list = [];
       for (const [n, at] of w.on) {
-        const s = boxSizes(n), size = sizeIn(at.box, s);
-        if (size[0] === at.size[0] && size[1] === at.size[1]) continue;
+        const s = $.metrics(n, 1) || emptyBox;
+        const inline = s[at.offset + (s[8] ? 1 : 0)], block = s[at.offset + (s[8] ? 0 : 1)];
+        if (inline === at.inline && block === at.block) continue;
         const d = depthIn(n);
         if (d <= depth) { held = true; continue; }
         next = Math.min(next, d);
-        at.size = size;
+        at.inline = inline;
+        at.block = block;
         const e = Object.create(ResizeObserverEntry.prototype);
-        hide(e, WATCH, { target: n, contentRect: new DOMRectReadOnly(s.x, s.y, s.w, s.h), border: Object.freeze([sizeTold(n, s.bw, s.bh)]), content: Object.freeze([sizeTold(n, s.w, s.h)]), device: Object.freeze([sizeTold(n, ...sizeIn('', s))]) });
+        hide(e, WATCH, { target: n, contentRect: new DOMRectReadOnly(s[0], s[1], s[2], s[3]),
+          border: sizeTold(s, 4), content: sizeTold(s, 2), device: sizeTold(s, 6) });
         list.push(e);
       }
       if (list.length) turns.push([o, list]);
@@ -92,12 +90,12 @@ const tellSizes = () => {
         // was thrown by the callback. Retry the skipped observations.
         fire(G, new ErrorEvent('error', {cancelable:true, filename:K.url, error:null,
           message:'ResizeObserver loop completed with undelivered notifications.'}));
-        setTimeout(() => K.frameSoon(), 16);
+        scheduleFrame();
       }
       return;
     }
     depth = next;
-    for (const [o, list] of turns) { try { o[WATCH].call.call(o, list, o); } catch (e) { report(e); } $.checkpoint(); }
+    for (const [o, list] of turns) { try { o[WATCH].call.call(o, list, o); } catch (e) { (K.realms && $.callbackHook(o[WATCH].call) || report)(e); } $.checkpoint(); }
   }
 };
 
@@ -290,6 +288,9 @@ const lookAtSight = () => {
 let sightTimer = false;
 K.frame = () => {
   if (!G.document) return;
-  if (sizeWatchers.size) tellSizes();
+  // Resize observations come after outstanding animation callbacks. A
+  // skipped target waits for the next frame, even if an error handler
+  // changes layout again.
+  if (sizeWatchers.size && (inFrame || !K.rafOn)) tellSizes();
   if (sightWatchers.size) lookAtSight();
 };

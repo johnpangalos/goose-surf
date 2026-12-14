@@ -1816,6 +1816,45 @@ T.resizeLoop = async ({page}) => {
   assert.deepEqual(errors,['resize callback failed']);
 };
 
+T.resizeBoxes = async ({page}) => {
+  const values = await page.evaluate(async () => {
+    document.body.innerHTML = '<span>inline</span><div style="width:60px;height:40px"></div>' +
+      '<section style="position:absolute;left:0;top:0;width:100px;display:flex">' +
+      '<div style="flex:1"></div>'.repeat(3) + '</section>' +
+      '<svg viewBox="0 0 100 100"><foreignObject width="20" height="10">' +
+      '<svg width="100%" height="100%"><circle r="2"/></svg></foreignObject></svg>';
+    const [span, box, section, svg] = document.body.children;
+    const foreign = svg.firstElementChild, inner = foreign.firstElementChild;
+    const log = [];
+    const ro = new ResizeObserver(entries => {
+      log.push(entries.map(e => {
+        const c = e.contentBoxSize[0], d = e.devicePixelContentBoxSize[0];
+        return [c.inlineSize, c.blockSize, d.inlineSize];
+      }));
+    });
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    ro.observe(span);
+    ro.observe(box);
+    ro.observe(section.children[1], {box:'device-pixel-content-box'});
+    ro.observe(inner);
+    await frame();
+    await frame();
+    ro.observe(box);
+    await frame();
+    box.style.writingMode = 'vertical-rl';
+    foreign.setAttribute('width', '30');
+    await frame();
+    await frame();
+    ro.disconnect();
+    return log;
+  });
+  assert.equal(values.length, 2);
+  assert.deepEqual(values[0].slice(0, 2), [[0,0,0],[60,40,60]]);
+  assert.equal(values[0][2][2], 34);
+  assert.deepEqual(values[0][3], [20,10,20]);
+  assert.deepEqual(values[1], [[40,60,40],[30,10,30]]);
+};
+
 T.observerRealms = async ({page}) => {
   const events = await page.evaluate(async () => {
     const frame = document.body.appendChild(document.createElement('iframe'));

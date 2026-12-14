@@ -137,13 +137,16 @@ const showFrame = () => {
     presented++;
   } finally { inFrame = false; }
 };
-expose('requestAnimationFrame', cb => {
-  const id = ++rafSeq;
-  raf.set(id, cb);
+const scheduleFrame = () => {
   if (!K.rafOn) {
     K.rafOn = true;
     setTimeout(showFrame, inFrame ? Math.max(1, 16 - (K.now() - motionNow())) : 16);
   }
+};
+expose('requestAnimationFrame', cb => {
+  const id = ++rafSeq;
+  raf.set(id, cb);
+  scheduleFrame();
   return id;
 });
 expose('cancelAnimationFrame', id => { raf.delete(id); rafOff.add(id); });
