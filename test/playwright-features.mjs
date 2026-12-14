@@ -1792,6 +1792,30 @@ T.adoptedScript = async ({page}) => {
     assert.deepEqual(result, [[['late',true,true]], true, 0]);
   } finally { server.close(); server.closeAllConnections(); }
 };
+T.resizeLoop = async ({page}) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const result = await page.evaluate(async () => {
+    const target = document.body.appendChild(document.createElement('div'));
+    target.style.cssText = 'height:10px;width:50px';
+    const events = [];
+    addEventListener('error', e => events.push([e.message, e.error, e.filename === location.href,
+      e.isTrusted, e.cancelable]), {once:true});
+    const observer = new ResizeObserver(([entry]) => {
+      events.push(entry.contentRect.width);
+      if (entry.contentRect.width === 50) target.style.width = '60px';
+      else throw new Error('resize callback failed');
+    });
+    observer.observe(target);
+    for (let i=0; i<5; ++i) await new Promise(resolve => requestAnimationFrame(resolve));
+    observer.disconnect();
+    target.remove();
+    return events;
+  });
+  assert.deepEqual(result, [50,['ResizeObserver loop completed with undelivered notifications.',null,true,true,true],60]);
+  assert.deepEqual(errors,['resize callback failed']);
+};
+
 T.observerRealms = async ({page}) => {
   const events = await page.evaluate(async () => {
     const frame = document.body.appendChild(document.createElement('iframe'));

@@ -87,7 +87,13 @@ const tellSizes = () => {
       if (list.length) turns.push([o, list]);
     }
     if (!turns.length) {
-      if (held) { report(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' })); setTimeout(() => K.frameSoon(), 16); }
+      if (held) {
+        // A loop delivers an error event to the window. No exception
+        // was thrown by the callback. Retry the skipped observations.
+        fire(G, new ErrorEvent('error', {cancelable:true, filename:K.url, error:null,
+          message:'ResizeObserver loop completed with undelivered notifications.'}));
+        setTimeout(() => K.frameSoon(), 16);
+      }
       return;
     }
     depth = next;
