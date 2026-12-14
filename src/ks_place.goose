@@ -479,7 +479,15 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var turned = false;
-    if transformed(es, b) { transform_matrix(es, b); turned = !only_moves(es, b); }
+    // The root and out-of-flow boxes contribute their layout extent to
+    // pagination. Their transforms still apply to paint and screen overflow.
+    let before_transform = es.paginating && (es.boxes[b].parent < 0 || es.boxes[b].out >= 3);
+    var shift = 0.0;
+    if transformed(es, b) {
+        transform_matrix(es, b);
+        turned = !only_moves(es, b);
+        if before_transform && !turned { shift = es.tm[5]; }
+    }
     bx_set_m3(es, b, -1);
     let was = es.cur_tf;
     var base = was;
@@ -495,7 +503,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
         bx_set_m3(es, b, es.form3.len);
         es.form3.push(Form3 { up: up, base: base, clip: bclip, box: b, m: mat_one() });
     }
-    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d; }
+    if !turned { let r, d = place_in(es, b, ox, oy, clip, aclip, cb, alpha); return r, d - shift; }
     let i = es.tforms.len;
     es.tforms.push(TForm { parent: base, clip: bclip });
     es.form3[bx_m3(es, b)].tf = i;
@@ -504,7 +512,7 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb:
     let open = es.clips.len - 1;
     let r, d = place_in(es, b, ox, oy, open, open, cb, alpha);
     es.cur_tf = was;
-    if up >= 0 { return r, d; }
+    if up >= 0 || before_transform { return r, d; }
     let x = es.boxes[b];
     es.tforms[i].parent = -1;
     let o = tf_bounds(es, i, x.ax, x.ay, r - x.ax, d - x.ay);
@@ -1133,8 +1141,8 @@ fn inline_bounds(es: Es&, b: i64) -> Rect {
 fn has_effects(es: const Es&, st: i64) -> bool {
     return (style_flags(es, st) & SF_EFFECTS) != 0;
 }
-fn other_effects(es: const Es&, st: i64) -> bool {
-    if s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL { return true; }
+fn inner_effects(es: const Es&, st: i64) -> bool {
+    if s_kw(es, st, X_ISOLATION) != W_AUTO { return true; }
     return s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE;
 }
 fn is_layered(es: const Es&, b: i64) -> bool {

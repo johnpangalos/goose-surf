@@ -3816,7 +3816,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         if !ok { ux0 = -1.0e9; uy0 = -1.0e9; ux1 = 1.0e9; uy1 = 1.0e9; continue; }
         ux0 = min(ux0, ux); uy0 = min(uy0, uy); ux1 = max(ux1, ux); uy1 = max(uy1, uy);
     }
-    x0 = floor(max(x0, ux0 - 2.0)); y0 = floor(max(y0, uy0 - 2.0)); x1 = ceil_f(min(x1, ux1 + 2.0)); y1 = ceil_f(min(y1, uy1 + 2.0));
+    // Keep the sampling margin and its rounding in raster pixels. A CSS
+    // pixel can span thousands of pixels inside a magnified parent layer.
+    let uniform_zoom = flat && t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d;
+    let grid = max(1.0, if uniform_zoom { es.p_s * t.a } else { es.p_s });
+    x0 = max(floor(x0), (floor(ux0 * grid) - 2.0) / grid);
+    y0 = max(floor(y0), (floor(uy0 * grid) - 2.0) / grid);
+    x1 = min(ceil_f(x1), (ceil_f(ux1 * grid) + 2.0) / grid);
+    y1 = min(ceil_f(y1), (ceil_f(uy1 * grid) + 2.0) / grid);
     if x1 <= x0 || y1 <= y0 { return; }
     let ps = es.p_s; let pdx = es.p_x; let pdy = es.p_y;
     var big = max(sqrt(t.a * t.a + t.b * t.b), sqrt(t.c * t.c + t.d * t.d));
@@ -3831,7 +3838,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     }
     var k = ps * max(1.0, min(4.0, big));
     // only made larger: pixel for pixel
-    let larger = flat && t.b == 0.0 && t.c == 0.0 && t.a > 1.0 && t.a == t.d && (x1 - x0) * (y1 - y0) * ps * ps * t.a * t.a < 40000000.0;
+    let larger = uniform_zoom && (x1 - x0) * (y1 - y0) * ps * ps * t.a * t.a < 40000000.0;
     if larger {
         k = ps * t.a;
         x0 = (floor((x0 * t.a + t.e - pdx) * ps) / ps + pdx - t.e) / t.a;
@@ -3846,10 +3853,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     // the local RGBA can be cached independently of opacity animations.
     var start = lo;
     var opacity = 1.0;
+    var mode: i64 = 0;
     var strip_effects_opacity = false;
     if lo < hi && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == hi {
         let st = es.boxes[b].st;
-        if !other_effects(es, st) {
+        // Blend against the destination after projection. The local
+        // transform surface is transparent and has no backdrop of its own.
+        mode = blend_mode(es, s_kw(es, st, X_MIX_BLEND_MODE));
+        if !inner_effects(es, st) {
             opacity = s_num(es, st, X_OPACITY, 1.0);
             if opacity <= 0.0 { return; }
             start += 1;
@@ -3860,7 +3871,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         }
     }
     var solid: i64 = -1;
-    if flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
+    if mode == 0 && flat && start + 1 == hi && es.dl[start].k == 1 && es.dl[start].box == b && (w + 2) * (h + 2) <= 262144 {
         let was_in = es.in_layer;
         let saved_pw = es.pw; let saved_ph = es.ph;
         let saved_exact = es.p_exact;
@@ -4031,7 +4042,15 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             }
         }
     }
-    let direct = !es.in_layer && cm_opaque;
+    if mode != 0 && larger && k == ps * t.a {
+        // The enlarged surface is already aligned to destination pixels.
+        let dx = floor((x0 * t.a + t.e - pdx) * ps + 0.5) as! i64;
+        let dy = floor((y0 * t.d + t.f - pdy) * ps + 0.5) as! i64;
+        es.cx0 = ox0; es.cy0 = oy0; es.cx1 = ox1; es.cy1 = oy1;
+        layer_onto(es, dx, dy, w, h, opacity, mode);
+        return;
+    }
+    let direct = !es.in_layer && cm_opaque && mode == 0;
     var patch: i64 = -1;
     if retained >= 0 && direct && !es.frame_partial {
         let hit, write = reuse_projection(es, retained, t, opacity, ox0, oy0, ox1 - ox0, oy1 - oy0);
@@ -4174,7 +4193,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 blend(es, x, y, solid, min(1.0, a / 255.0));
             }
         }
-    } else if es.in_layer && flat && !es.cm_on {
+    } else if mode == 0 && es.in_layer && flat && !es.cm_on {
         let use_stored = layer_idx >= 0;
         var ink: i64[4] = [0, 0, w, h];
         var weight: i64 = 0; var pr_u: u8 = 0; var pg_u: u8 = 0; var pb_u: u8 = 0;
@@ -4287,7 +4306,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 let sr = fast_trunc(r / a + 0.5);
                 let sg = fast_trunc(g / a + 0.5);
                 let sb = fast_trunc(bl / a + 0.5);
-                if !es.in_layer {
+                if mode != 0 {
+                    let col = (sr << 24) | (sg << 16) | (sb << 8) | 255;
+                    blend(es, x, y, blended(es, x, y, col, mode), min(1.0, a / 255.0));
+                } else if !es.in_layer {
                     var cov = min(1.0, a / 255.0);
                     if cm_on && cm_m < 255 { cov = cov * (cm_m as f64) / 255.0; }
                     let pos = es.fb_at + (y * pw + x) * 3;
@@ -4508,7 +4530,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 if !local_group_effects(es, q.st) { return false; }
                 var lo = i + 1;
                 if lo < next_i && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == d.f {
-                    if !other_effects(es, q.st) { lo += 1; }
+                    if !inner_effects(es, q.st) { lo += 1; }
                 }
                 revision, img_id = raster_revision_info(es, b, lo, d.f, true);
                 if revision < 0 { return false; }

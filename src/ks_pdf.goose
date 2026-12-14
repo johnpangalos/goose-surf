@@ -151,7 +151,9 @@ recursive fn cdp_pdf(es: Es&, id: i64, p: Val) {
     let vw = es.vw; let vh = es.vh; let sx = es.doc_sx; let sy = es.doc_sy; let pr = es.print;
     es.vw = w; es.vh = h; es.doc_sx = 0.0; es.doc_sy = 0.0; es.print = true;
     dom_touch(es);
+    es.paginating = true;
     display_list(es);
+    es.paginating = false;
     let pages = max(1, min(500, ceil_f((es.doc_h - 0.5) / h) as! i64));
     var o: u8[>..] = [];
     var at: i64[>..] = [];

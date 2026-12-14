@@ -6689,6 +6689,43 @@ T.screens = async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark', media: 'print' });
   assert.deepEqual(await page.evaluate(() => [matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('print').matches]), [true, true]);
 };
+T.printLayers = async ({ page }) => {
+  const width = 800, height = 600;
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ media: 'print' });
+  const pixels = async () => colors(await page.screenshot(), width, height);
+  const sheets = async () => {
+    const pdf = await page.pdf({ width: '800px', height: '600px' });
+    return Number(pdf.toString('latin1').match(/\/Count\s+(\d+)/)?.[1]);
+  };
+  // Nested magnification must not multiply the size of the sampling margin.
+  await page.setContent(`<style>* { position:absolute; border:3px solid black;
+    border-right:none; transform:scale(50); mix-blend-mode:screen }</style>
+    <div><div><div><div><div></div></div></div></div></div>`);
+  assert((await pixels()).every(v => v === 255));
+  assert.equal(await sheets(), 1);
+  await page.setContent('<div style="position:absolute;top:1250px;transform:translateY(1200px)">end</div>');
+  assert.equal(await sheets(), 3);
+
+  // Both screenshots are blank, but the viewport-height frameset overflows
+  // the first sheet. Check the actual printed output as well as geometry.
+  await page.setContent('<body></body>');
+  assert.equal(await sheets(), 1);
+  await page.setContent('<style>*{overflow-y:auto}</style><table><th><span></span></th></table>');
+  assert.deepEqual(await page.evaluate(() => {
+    const f = document.querySelector('span').appendChild(document.createElement('frameset'));
+    return [f.offsetWidth, f.offsetHeight];
+  }), [width, height]);
+  assert((await pixels()).every(v => v === 255));
+  assert.equal(await sheets(), 2);
+
+  await page.emulateMedia({ media: 'screen' });
+  await page.setContent(`<body style="background:blue"><div style="width:40px;height:40px;
+    background:red;transform:scale(2);mix-blend-mode:screen"></div></body>`);
+  const rgb = await pixels();
+  assert.equal(rgb.readUIntBE(3 * (20 * width + 20), 3), 0xff00ff);
+  assert.equal(rgb.readUIntBE(3 * (100 * width + 100), 3), 0x0000ff);
+};
 T.pdf = async ({ page }) => {
   await page.goto(base + '/app');
   assert.equal((await page.pdf()).subarray(0, 5).toString(), '%PDF-');

@@ -421,7 +421,11 @@ fn layout_pass(es: Es&, size_only: bool) {
     }
     if axis != 0 { lay_vertical_root(es, r, axis < 0); return; }
     box_edges(es, r, es.icb.w);
-    let bw = block_width(es, r, es.icb.w);
+    // An absolutely positioned root with auto insets shrinks to its contents.
+    let rst = es.boxes[r].st;
+    let bw = if es.boxes[r].out >= 3 && s_auto(es, rst, X_LEFT) && s_auto(es, rst, X_RIGHT) {
+        fit_width(es, r, es.icb.w, es.icb.w - bx_ml(es, r) - bx_mr(es, r))
+    } else { block_width(es, r, es.icb.w) };
     lay(es, r, bw, -1.0, es.icb.h);
     let was_reuse = es.flow_reuse;
     if !was_reuse { es.flow_frags = es.frags.len; es.flow_text = es.ltext.len; }
@@ -1381,6 +1385,9 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
         if endless_table(es, b) { return max(lo, cbw); }
         return min(hi, max(lo, cbw));
     }
+    // A frameset takes the viewport width at layout time, without forcing
+    // its ancestors (in particular, table columns) to that intrinsic width.
+    if kind == BX_BLOCK && node_code(es, es.boxes[b].node) == HT_FRAMESET { return es.vw; }
     let ml = bx_ml(es, b);
     let mr = bx_mr(es, b);
     if kind == BX_BLOCK && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) != 0 { return max(cbw - ml - mr, hedge(es, b)); }

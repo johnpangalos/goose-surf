@@ -1019,6 +1019,7 @@ root struct Es {
     dpr: f64 = 1.0,
     mobile: bool = false,
     print: bool = false,
+    paginating: bool = false,
     dark: bool = false,
     reduced: bool = false,
     doc_sx: f64 = 0.0,

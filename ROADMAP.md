@@ -201,6 +201,15 @@ ONCE=1 WORKERS=1 node test/wpt-suite.mjs --verbose \
   link-error-handler-triggers-abort-crash.html link-href-attribute-crash.html
 ```
 
+The [print capture check](https://github.com/mewhhaha/goose-surf/issues/4)
+now completes under the default 1 GiB page limit. At 800 × 600, the
+large-transform fixture produces one sheet and the frameset produces two,
+as in Chromium 159. The pinned WPT runner compares only the first viewport.
+It still reports a mismatch failure for the frameset because both first
+viewports are white. To check pagination and capture on the same page, run
+`KS_HOST=out/ks-serve node test/playwright-features.mjs printLayers pdf`
+with the [client dependencies](#first-upstream-browser-acceptance-test) installed.
+
 At `c82905c`, Goose passed 87.9% of Kitesurf’s 12,862 selected files
 on the first attempt, including 99.5% of the expected passes. The
 [run record](docs/wpt-frame-callbacks.json) includes the revisions, runner
