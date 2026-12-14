@@ -868,6 +868,27 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i
                     space -= d;
                 }
             }
+            // CSS Grid 2 §12.5.1: distribute remaining space up to limits on non-affected tracks.
+            if space > 0.0001 {
+                for round in sp + 1 {
+                    var open: i64 = 0;
+                    for k in at..at + sp {
+                        let t = es.gt[k];
+                        let lim = if t.fit >= 0.0 && t.limit >= GT_INF { t.fit } else { t.limit };
+                        if !t.on && t.base + t.inc < lim - 0.0001 { open += 1; }
+                    }
+                    if open == 0 || space <= 0.0001 { break; }
+                    let each = space / (open as f64);
+                    for k in at..at + sp {
+                        let t = es.gt[k];
+                        let lim = if t.fit >= 0.0 && t.limit >= GT_INF { t.fit } else { t.limit };
+                        if t.on || t.base + t.inc >= lim - 0.0001 { continue; }
+                        let d = min(each, lim - t.base - t.inc);
+                        es.gt[k].inc += d;
+                        space -= d;
+                    }
+                }
+            }
             if space > 0.0001 {
                 var over: i64 = 0;
                 for k in at..at + sp { let t = es.gt[k]; if t.on && track_beyond(t, step) { over += 1; } }
@@ -896,7 +917,7 @@ fn track_spread(es: Es&, t0: i64, n: i64, gm: i64, rows: bool, gap: f64, span: i
                 if over > 0 { for k in at..at + sp { let t = es.gt[k]; if t.on && t.fit < 0.0 { es.gt[k].inc += space / (over as f64); } } }
             }
         }
-        for k in at..at + sp { let t = es.gt[k]; if t.on { es.gt[k].plan = max(t.plan, t.inc); } }
+        for k in at..at + sp { let t = es.gt[k]; if t.on || t.inc > 0.0 { es.gt[k].plan = max(t.plan, t.inc); } }
     }
     for k in t0..t0 + n {
         let t = es.gt[k];
@@ -1482,8 +1503,8 @@ fn grid_baseline(es: Es&, b: i64, s: GridS) {
             if r < q { best = i; continue; }
             var kw = W_BASELINE;
             if side == 1 { kw = W_LAST_BASELINE; }
-            let a = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw;
-            let z = self_align(es, b, o.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw;
+            let a = self_align(es, b, g.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw && !margin_auto(es, g.box, X_MARGIN_TOP) && !margin_auto(es, g.box, X_MARGIN_BOTTOM);
+            let z = self_align(es, b, o.box, X_ALIGN_SELF, X_ALIGN_ITEMS) == kw && !margin_auto(es, o.box, X_MARGIN_TOP) && !margin_auto(es, o.box, X_MARGIN_BOTTOM);
             if a && !z { best = i; }
             else if a == z && (side == 0 && g.c < o.c || side == 1 && g.c > o.c) { best = i; }
         }

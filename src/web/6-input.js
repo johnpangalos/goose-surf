@@ -137,7 +137,7 @@ K.reveal = (n, o, area) => {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
     if (!isRoot && !(area && p === n && isEditable(p)) && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
-    const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, null, true);
+    const m = $.metrics(p, 'scrollport'), r = area ? area() : $.rect(n), stuck = $.offset(n, isRoot ? null : p, true);
     if (!r) return;
     r[0] -= stuck[0]; r[1] -= stuck[1];
     if (o.focus && !area && n.isContentEditable) {
@@ -154,8 +154,13 @@ K.reveal = (n, o, area) => {
       if (o.container === 'nearest') break;
       continue;
     }
-    const css = o.ifNeeded ? null : getComputedStyle(p);
-    const pad = (side, size) => css ? usedScrollPadding(css, side, size) : 0;
+    const css = o.ifNeeded && !area ? null : getComputedStyle(p);
+    const pad = (side, size) => {
+      if (!css) return 0;
+      if ((side === 'top' || side === 'bottom') && stuck[3] !== 0) return 0;
+      if ((side === 'left' || side === 'right') && stuck[2] !== 0) return 0;
+      return usedScrollPadding(css, side, size);
+    };
     const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
     const center = o.focus && (r[1] >= vy+h || r[1]+r[3] <= vy);
     let dy = alignTo(center ? 'center' : block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));

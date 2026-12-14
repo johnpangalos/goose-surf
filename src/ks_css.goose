@@ -540,7 +540,8 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
     }
     let sizing = t.t == VT_FUNC && ty == 'l' && str_eq_ascii(es, t.s, "calc-size");
-    if t.t == VT_FUNC && (sizing || css_is_math(es, t.s)) && ty != 'k' {
+    let anchoring = t.t == VT_FUNC && ty == 'l' && str_eq_ascii(es, t.s, "anchor");
+    if t.t == VT_FUNC && (sizing || anchoring || css_is_math(es, t.s)) && ty != 'k' {
         var basis: i64 = 0;
         if sizing {
             basis = css_size_basis(es, t, 0);
@@ -554,6 +555,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         for i in t.lo..t.hi { es.units.push(es.units[i]); }
         es.units.push(')');
         if sizing { return CVal { k: CV_SIZE, b: basis as f64, s: str_from_tail(es, u0) as i32 }; }
+        if anchoring { return CVal { k: CV_ANCHOR, s: str_from_tail(es, u0) as i32 }; }
         return CVal { k: CV_CALC, s: str_from_tail(es, u0) as i32 };
     }
     if ty == 'k' {
@@ -2287,6 +2289,15 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         let key = atom_units(es, es.units[lo..hi2]);
         let body = css_text(es, b + 1, e);
         es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, counter: true });
+    } else if str_eq_ascii(es, name, "position-try") {
+        var lo = css_skip(es, sp.pos, b);
+        var hi2 = b;
+        while hi2 > lo && is_css_space(es.units[hi2 - 1] as i64) { hi2 -= 1; }
+        if hi2 - lo > 2 && es.units[lo] as i64 == '-' && es.units[lo + 1] as i64 == '-' {
+            let key = atom_units(es, es.units[lo..hi2]);
+            let body = css_text(es, b + 1, e);
+            es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, try_rule: true });
+        }
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "starting-style") && css_skip(es, sp.pos, b) == b {
             // Name-defining rules inside the block are active normally.
@@ -3431,6 +3442,7 @@ fn style_update(es: Es&) {
         if f.counter { es.cstyles.remove(f.name); }
     }
     es.named_use.clear();
+    es.named_roots.clear();
     // A CSS-connected face is unavailable until its sheet and media match.
     for w, i in es.web_fonts {
         if w.live && w.owner >= 0 && w.realm == es.shown { es.web_fonts[i].layer = -2; }
@@ -3536,6 +3548,7 @@ fn style_update(es: Es&) {
     es.rule_cand.clear();
     es.mlist.clear();
     es.mkeys.clear();
+    es.mroots.clear();
     es.ilist.clear();
     es.ikeys.clear();
     es.hints.clear();
@@ -3648,10 +3661,20 @@ fn css_named_rules(es: Es&) {
         es.anim_base.clear();
     }
     es.keyframes.clear();
+    es.try_rules.clear();
     es.named_at.clear();
     for i in es.named_use.len {
         let f = es.named_rules[es.named_use[i]];
         let l = css_layer_at(es, f.layer);
+        if f.try_rule {
+            let troot = if i < es.named_roots.len { es.named_roots[i] } else { -1 };
+            let tkey = (troot + 1) * 0x100000000 + f.name;
+            let nkey = -0x10000000000 - tkey;
+            if l < dict_or(es.named_at, nkey, 0) { continue; }
+            es.named_at.insert(nkey, l);
+            es.try_rules.insert(tkey, f.body);
+            continue;
+        }
         // Counter styles and keyframes have independent name spaces.
         let key = if f.counter { -1 - f.name } else { f.name };
         if l < dict_or(es.named_at, key, 0) { continue; }
@@ -3680,7 +3703,7 @@ fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
     }
     for i in sh.nnamed {
         let m = es.named_rules[sh.named + i].media;
-        if css_media(es, m) { es.named_use.push(sh.named + i); }
+        if css_media(es, m) { es.named_use.push(sh.named + i); es.named_roots.push(root); }
     }
     for i in sh.n {
         if css_media(es, es.rules[sh.first + i].media) { es.act.push(ActRule { rule: (sh.first + i) as i32, origin: origin as i32, root: root as i32 }); }
@@ -4390,7 +4413,12 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
     css_match_finish(es);
 }
 fn css_match_finish(es: Es&) {
-    for i in es.mlist.len { es.mlist[i] = es.act[es.mlist[i]].rule; }
+    es.mroots.clear();
+    for i in es.mlist.len {
+        let ar = es.act[es.mlist[i]];
+        es.mroots.push(ar.root);
+        es.mlist[i] = ar.rule;
+    }
 }
 fn css_match_collect(es: Es&, n: i64, pe: i64) {
     if es.rule_stale { css_index(es); }
@@ -4566,6 +4594,7 @@ fn shared_key(es: const Es&, n: i64, parent: i64, inl: i64) -> i64 {
     if es.motion_values.len > 0 && motion_destination(es, parent) >= 0 { return -1; }
     if parent < 0 || es.hints.len > 0 || es.nodes[n].ns != 0 ||
         es.tops.len > 0 || (es.css_over.count > 0 && es.css_over.contains(n)) || es.mlist.len > 64 { return -1; }
+    for r in es.mroots { if r >= 0 && r != es.doc { return -1; } }
     var key: i64 = (((es.styles[parent].values as i64) + 1) * 31 + (es.nodes[n].name as i64)) & 0x7FFFFFFF;
     if inl != 0 { key = (key * 131 + (inl >> 16) * 17 + (inl & 65535)) & 0x7FFFFFFF; }
     for r in es.mlist { key = (key * 257 + r) & 0x7FFFFFFF; }
@@ -4637,15 +4666,18 @@ fn motion_start(es: Es&, n: i64, parent: i64, inl: i64) -> i64 {
         if es.starting_rules.contains(es.mlist[i]) { continue; }
         es.mlist[w] = es.mlist[i];
         es.mkeys[w] = es.mkeys[i];
+        if i < es.mroots.len { es.mroots[w] = es.mroots[i]; }
         w += 1;
     }
     es.mlist.resize(w);
     es.mkeys.resize(w);
+    if es.mroots.len > w { es.mroots.resize(w); }
     return es.styles[st].values;
 }
 fn style_under(es: Es&, n: i64, parent: i64) {
     es.mlist.clear();
     es.mkeys.clear();
+    es.mroots.clear();
     motion_match(es, n, -1, n);
     es.hints.clear();
     style_hints(es, n);
@@ -4714,6 +4746,7 @@ fn style_bare(es: Es&, st: i64, pe: i64) -> i64 {
 fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     es.mlist.clear();
     es.mkeys.clear();
+    es.mroots.clear();
     let marker = str_eq_ascii(es, pe, "marker");
     let part = if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
     var starting: i64 = -1;
@@ -4806,6 +4839,7 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
         if n < 0 || es.nodes[n].kind != NK_ELEMENT { continue; }
         es.mlist.clear();
         es.mkeys.clear();
+        es.mroots.clear();
         css_match_collect(es, n, any);
         if pe != any { css_match_collect(es, n, pe); }
         css_match_finish(es);
@@ -4949,7 +4983,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             for p in NX {
                 let a = es.css_base[slot * NX + p];
                 let b = es.cvals[es.styles[st].values + p];
-                if a.k == b.k && a.a == b.a && a.b == b.b && (a.s == b.s || (a.k == CV_STR || a.k == CV_SIZE) && str_eq(es, a.s, b.s)) { continue; }
+                if a.k == b.k && a.a == b.a && a.b == b.b && (a.s == b.s || (a.k == CV_STR || a.k == CV_SIZE || a.k == CV_ANCHOR) && str_eq(es, a.s, b.s)) { continue; }
                 // the old value's text, read through this style
                 es.cvals[es.styles[st].values + p] = a;
                 let was = css_value_text(es, st, p);
@@ -5070,6 +5104,7 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
     // what "revert" takes it back to
     es.mlist.clear();
     es.mkeys.clear();
+    es.mroots.clear();
     es.hints.clear();
     let pe = motion_name(es, part);
     css_match_rules(es, n, pe);
@@ -5426,29 +5461,34 @@ fn style_apply(es: Es&, st: i64, inl: i64) {
         }
         var hinted = es.hints.len == 0;
         for i in es.mlist.len {
-            if !hinted && es.mkeys[i] >= 0x400000000000000 { style_hinted(es, st, pass); hinted = true; }
+            if !hinted && es.mkeys[i] >= 0x400000000000000 { es.cur_root = -1; style_hinted(es, st, pass); hinted = true; }
             es.cur_at = i;
             es.cur_key = es.mkeys[i];
+            es.cur_root = if i < es.mroots.len { es.mroots[i] } else { -1 };
             let r = es.rules[es.mlist[i]];
             style_decls(es, st, r.d0, r.dn, pass, false);
         }
+        es.cur_root = -1;
         if !hinted { style_hinted(es, st, pass); }
         if inl > 0 { style_inline(es, st, inl, pass, false); }
         if imps {
             var own = false;
             for j in es.ilist.len {
                 let i = es.ilist[j];
-                if !own && es.mkeys[i] < 2 * 0x400000000000000 { if inl > 0 { style_inline(es, st, inl, pass, true); } own = true; }
+                if !own && es.mkeys[i] < 2 * 0x400000000000000 { es.cur_root = -1; if inl > 0 { style_inline(es, st, inl, pass, true); } own = true; }
                 es.cur_at = i;
                 es.cur_key = es.mkeys[i];
+                es.cur_root = if i < es.mroots.len { es.mroots[i] } else { -1 };
                 let r = es.rules[es.mlist[i]];
                 es.cur_imp = true;
                 style_decls(es, st, r.d0, r.dn, pass, true);
                 es.cur_imp = false;
             }
+            es.cur_root = -1;
             if !own && inl > 0 { style_inline(es, st, inl, pass, true); }
         }
         else if inl > 0 { style_inline(es, st, inl, pass, true); }
+        es.cur_root = -1;
         if es.over_dn > 0 { style_outside(es); style_decls(es, st, es.over_d0, es.over_dn, pass, false); }
     }
     if inherited >= 0 {
@@ -5719,7 +5759,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
 fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
-    es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key });
+    es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key, scope: es.cur_root });
     es.styles[st].vars = (es.cvars.len - 1) as i32;
     let hit = es.keep_bits.get(name);
     if hit {
@@ -6872,11 +6912,11 @@ fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
     }
     else if v.k == CV_LEN {
         if v.b == 0.0 && v.s == 1 && v.a == 0.0 { units_ascii(es, "0%"); }
-        else if v.b == 0.0 && (v.s != 1 || p != X_VERTICAL_ALIGN) { units_num(es, css_finite(v.a)); units_ascii(es, "px"); }
+        else if v.b == 0.0 && (v.s != 1 || p != X_VERTICAL_ALIGN && p != X_FLEX_BASIS) { units_num(es, css_finite(v.a)); units_ascii(es, "px"); }
         else if v.a == 0.0 { units_num(es, (v.b as f32) as f64); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); if v.a < 0.0 { units_ascii(es, "% - "); units_num(es, 0.0 - v.a); } else { units_ascii(es, "% + "); units_num(es, v.a); } units_ascii(es, "px)"); }
     }
-    else if v.k == CV_CALC || v.k == CV_SIZE {
+    else if v.k == CV_CALC || v.k == CV_SIZE || v.k == CV_ANCHOR {
         if indent == 0 { return v.s; }
         units_add(es, v.s);
     }

@@ -467,6 +467,7 @@ const CV_STR: u8 = 6;     // s = text
 const CV_CALC: u8 = 7;    // s = text of a math function; a = font size it resolves against
 const CV_VAR: u8 = 8;     // s = text holding var()
 const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
+const CV_ANCHOR: u8 = 10; // s = anchor(...) function text
 
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal, up: bool }
@@ -486,13 +487,13 @@ struct ActRule { rule: i32, origin: i32, root: i32 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
-struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, unit_deps: u8 = 0, image_taint: bool = false, lev: i64 = 0 }
+struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false, unit_deps: u8 = 0, image_taint: bool = false, lev: i64 = 0, scope: i32 = -1 }
 // A cascade layer inside another (or -1), where it is named, and its place in
 // the order once sheets are collected.
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
-struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false }
+struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false }
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
@@ -1002,6 +1003,7 @@ root struct Es {
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
+    try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
@@ -1091,7 +1093,8 @@ root struct Es {
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
-    named_use: i64[>..] = [],      // active keyframes and counter styles
+    named_use: i64[>..] = [],      // active keyframes, counter styles and position-try rules
+    named_roots: i64[>..] = [],    // tree root of each active named rule
     css_seq: i64 = 0,
     named_at: dictionary<i64, i64> = dictionary<i64, i64> {},    // strength of each active named rule
     hints: CssHint[>..] = [],      // presentational hints of the element being styled
@@ -1099,7 +1102,7 @@ root struct Es {
     sel_anchor: i64 = -1, sel_ns_any: i64 = -1, sel_ns_open: bool = false,
     imp_props: i64[>..] = [],      // properties an !important declaration sets on it
     cur_imp: bool = false,
-    cur_at: i64 = 0, cur_key: i64 = 0,   // the place in mlist of the rule being applied, and its key
+    cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1,   // the place in mlist of the rule being applied, its key and tree root
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
     ua_sheet: i64 = -1,
     ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0,
@@ -1108,6 +1111,7 @@ root struct Es {
     act: ActRule[>..] = [],
     mlist: i64[>..] = [],       // matched rules of the element being styled
     mkeys: i64[>..] = [],
+    mroots: i32[>..] = [],
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     motion_values: MotionValue[>..] = [],

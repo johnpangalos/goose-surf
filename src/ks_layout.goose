@@ -1692,9 +1692,11 @@ fn replaced_least(es: Es&, b: i64, cbh: f64) -> f64 {
     let w, _h = natural_size(es, b);
     return w + hedge(es, b);
 }
-fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64) -> f64 {
-    let h = height_prop(es, b, X_HEIGHT, cbh);
-    if h >= 0.0 { return h; }
+fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) -> f64 {
+    if !measure {
+        let h = height_prop(es, b, X_HEIGHT, cbh);
+        if h >= 0.0 { return h; }
+    }
     let r = aspect_of(es, b);
     let nw, nh = natural_size(es, b);
     if r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
@@ -1984,17 +1986,13 @@ fn quirk_margin(es: Es&, b: i64, m: f64) -> bool {
 // The top margin of b once its first children's margins collapse into it.
 recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
     var m = bx_mt(es, b);
-    if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
     if es.boxes[b].ifc || !top_collapses(es, b) { return m; }
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
     if clears(es, c) { return m; }
     box_edges(es, c, cbw);
-    let was = es.quirk_top;
-    if es.quirks && quirk_body(es, b) { es.quirk_top = true; }
     let under = collapsed_top(es, c, cbw);
-    es.quirk_top = was;
     return margin_join(m, under);
 }
 fn clears(es: const Es&, b: i64) -> bool {
@@ -2128,7 +2126,10 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     var cw = max(0.0, bw - hedge(es, b));
     if kind == BX_REPL {
         var h = bh;
-        if h < 0.0 { h = clamp_h(es, b, replaced_height(es, b, bw, cbh), cbh); }
+        if h < 0.0 {
+            h = replaced_height(es, b, bw, cbh, bh == MEASURE_CONTENT);
+            if bh != MEASURE_CONTENT { h = clamp_h(es, b, h, cbh); }
+        }
         es.boxes[b].h = h;
         replaced_baseline(es, b);
         return;
@@ -2160,7 +2161,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     var ch = -1.0;
     es.boxes[b].quirk_h = false;
-    if h >= 0.0 { ch = max(0.0, h - ve); }
+    if h >= 0.0 && es.boxes[b].known != 2 { ch = max(0.0, h - ve); }
     else if kind == BX_BLOCK && (anon || s_kw(es, st, X_DISPLAY) == W_INLINE) { ch = cbh; }
     else if es.quirks && kind == BX_BLOCK && out_ == 0 && !inl {
         // percentage heights look past auto-height blocks, up to the viewport
@@ -3656,7 +3657,11 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     for k in mark..end {
         let f = es.fx[k];
         if row { lay(es, f.box, f.main, -1.0, ch); es.fx[k].cross = es.boxes[f.box].h; }
-        else { lay(es, f.box, f.cross, f.main, ch); }
+        else {
+            let kn: u8 = if ch >= 0.0 { 1 } else if height_prop(es, f.box, X_HEIGHT, ch) < 0.0 && (es.boxes[f.box].anon || height_prop(es, f.box, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
+            es.boxes[f.box].known = kn;
+            lay(es, f.box, f.cross, f.main, ch);
+        }
     }
     var cross_avail = ch;
     if !row { cross_avail = cw; }
@@ -3803,7 +3808,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         } else if mn >= 0.0 { f.lo = mn; }
         else if visible { f.lo = min(natural, base); if basis_auto || spec < 0.0 { f.lo = natural; if spec >= 0.0 { f.lo = min(natural, spec); } } }
         let mx = height_prop(es, c, X_MAX_HEIGHT, ch);
-        if mx >= 0.0 { f.hi = mx; }
+        if mx >= 0.0 { f.hi = mx; if mn < 0.0 { f.lo = min(f.lo, mx); } }
     }
     es.fx.push(f);
 }
@@ -3900,8 +3905,17 @@ fn flex_line_cross(es: const Es&, b: i64, mark: i64, end: i64, l: i64, row: bool
         let x = es.boxes[f.box];
         if row {
             let al = item_align(es, b, f.box);
-            if al == W_BASELINE && lb_b0(es, x) >= 0.0 { up = max(up, lb_mt(es, x) + lb_b0(es, x)); dn = max(dn, x.h - lb_b0(es, x) + lb_mb(es, x)); }
-            else if al == W_LAST_BASELINE && lb_b1(es, x) >= 0.0 { up1 = max(up1, lb_mt(es, x) + lb_b1(es, x)); dn1 = max(dn1, x.h - lb_b1(es, x) + lb_mb(es, x)); }
+            let ca = margin_auto(es, f.box, X_MARGIN_TOP) || margin_auto(es, f.box, X_MARGIN_BOTTOM);
+            if !ca && al == W_BASELINE {
+                let b0 = if lb_b0(es, x) >= 0.0 { lb_b0(es, x) } else { x.h + lb_mb(es, x) };
+                up = max(up, lb_mt(es, x) + b0);
+                dn = max(dn, max(0.0, x.h - b0 + lb_mb(es, x)));
+            }
+            else if !ca && al == W_LAST_BASELINE {
+                let b1 = if lb_b1(es, x) >= 0.0 { lb_b1(es, x) } else { x.h + lb_mb(es, x) };
+                up1 = max(up1, lb_mt(es, x) + b1);
+                dn1 = max(dn1, max(0.0, x.h - b1 + lb_mb(es, x)));
+            }
             else { m = max(m, f.cross + lb_mt(es, x) + lb_mb(es, x)); }
         } else { m = max(m, f.cross + lb_ml(es, x) + lb_mr(es, x)); }
     }
@@ -3927,8 +3941,16 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             if margin_auto(es, f.box, X_MARGIN_LEFT) { autos += 1; }
             if margin_auto(es, f.box, X_MARGIN_RIGHT) { autos += 1; }
             let al = item_align(es, b, f.box);
-            if al == W_BASELINE && lb_b0(es, x) >= 0.0 { up = max(up, lb_mt(es, x) + lb_b0(es, x)); dn = max(dn, x.h - lb_b0(es, x) + lb_mb(es, x)); }
-            if al == W_LAST_BASELINE && lb_b1(es, x) >= 0.0 { end_dn = max(end_dn, x.h - lb_b1(es, x) + lb_mb(es, x)); }
+            let ca = margin_auto(es, f.box, X_MARGIN_TOP) || margin_auto(es, f.box, X_MARGIN_BOTTOM);
+            if !ca && al == W_BASELINE {
+                let b0 = if lb_b0(es, x) >= 0.0 { lb_b0(es, x) } else { x.h + lb_mb(es, x) };
+                up = max(up, lb_mt(es, x) + b0);
+                dn = max(dn, max(0.0, x.h - b0 + lb_mb(es, x)));
+            }
+            if !ca && al == W_LAST_BASELINE {
+                let b1 = if lb_b1(es, x) >= 0.0 { lb_b1(es, x) } else { x.h + lb_mb(es, x) };
+                end_dn = max(end_dn, max(0.0, x.h - b1 + lb_mb(es, x)));
+            }
         }
         else { if margin_auto(es, f.box, X_MARGIN_TOP) { autos += 1; } if margin_auto(es, f.box, X_MARGIN_BOTTOM) { autos += 1; } }
     }
@@ -3953,6 +3975,8 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
     }
     let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
+    var first_b0 = -1.0;
+    var base_b0 = -1.0;
     for k in mark..end {
         let f = es.fx[k];
         if f.line != l { continue; }
@@ -3983,11 +4007,14 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
             if abs_f(want - x.h) > 0.001 || x.pct { lay(es, c, f.main, want, ch); x = es.boxes[c]; }
             es.boxes[c].known = 1;
         }
+        if !row {
+            let kn: u8 = if ch >= 0.0 { 1 } else if height_prop(es, c, X_HEIGHT, ch) < 0.0 && (x.anon || height_prop(es, c, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
+            es.boxes[c].known = kn;
+        }
         if !row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_kw(es, x.st, X_WIDTH) == W_AUTO) && x.kind != BX_REPL {
             let want = clamp_w(es, c, lc - lb_ml(es, x) - lb_mr(es, x), way.cw);
             if abs_f(want - x.w) > 0.001 { lay(es, c, want, f.main, ch); x = es.boxes[c]; }
         }
-        if !row { if ch >= 0.0 { es.boxes[c].known = 1; } else if height_prop(es, c, X_HEIGHT, ch) < 0.0 { es.boxes[c].known = 2; } }
         var c0 = lb_mt(es, x);
         var c1 = lb_mb(es, x);
         var size = es.boxes[c].h;
@@ -4003,18 +4030,31 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         else if ca1 { cp += 0.0; }
         else if al == W_CENTER { cp += room / 2.0; }
         else if al == W_FLEX_END || al == W_END || al == W_SELF_END { cp += room; }
-        else if row && al == W_BASELINE && lb_b0(es, x) >= 0.0 { if way.flip { cp += dn - (size - lb_b0(es, x) + lb_mb(es, x)); } else { cp += up - lb_mt(es, x) - lb_b0(es, x); } }
-        else if row && al == W_LAST_BASELINE { if lb_b1(es, x) >= 0.0 { if way.flip { cp = cpos + end_dn - size + lb_b1(es, x); } else { cp = cpos + lc - end_dn - lb_b1(es, x); } } else { cp += room; } }
+        else if row && al == W_BASELINE {
+            let b0 = if lb_b0(es, x) >= 0.0 { lb_b0(es, x) } else { size + lb_mb(es, x) };
+            if way.flip { cp += dn - max(0.0, size - b0 + lb_mb(es, x)); } else { cp += up - lb_mt(es, x) - b0; }
+        }
+        else if row && al == W_LAST_BASELINE {
+            let b1 = if lb_b1(es, x) >= 0.0 { lb_b1(es, x) } else { size + lb_mb(es, x) };
+            if way.flip { cp = cpos + end_dn - size + b1; } else { cp = cpos + lc - end_dn - b1; }
+        }
         if way.flip { cp = way.cross - cp - size; }
         if row { es.boxes[c].x = px + mp; es.boxes[c].y = py + cp; }
         else { es.boxes[c].x = px + cp; es.boxes[c].y = py + mp; }
-        if bx_b0(es, b) < 0.0 {
-            // the first item's baseline, or its bottom edge when it has none
+        if l == 0 && bx_b0(es, b) < 0.0 {
             var line = bx_b0(es, c);
-            if line < 0.0 { line = es.boxes[c].h; }
-            bx_set_b0(es, b, es.boxes[c].y + line);
-            bx_set_b1(es, b, bx_b0(es, b));
+            if line < 0.0 { line = es.boxes[c].h + lb_mb(es, es.boxes[c]); }
+            let bl = es.boxes[c].y + line;
+            if first_b0 < 0.0 { first_b0 = bl; }
+            if base_b0 < 0.0 && row && al == W_BASELINE && !ca0 && !ca1 { base_b0 = bl; }
         }
         pos += gap + step;
+    }
+    if l == 0 && bx_b0(es, b) < 0.0 {
+        let bl = if base_b0 >= 0.0 { base_b0 } else { first_b0 };
+        if bl >= 0.0 {
+            bx_set_b0(es, b, bl);
+            bx_set_b1(es, b, bl);
+        }
     }
 }

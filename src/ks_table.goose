@@ -245,7 +245,7 @@ recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
                 if s_pct(es, st, X_WIDTH) { pct = max(0.0, sv(es, st, X_WIDTH).b); }
                 else {
                     let w = width_prop(es, g.box, X_WIDTH, -1.0);
-                    if w >= 0.0 { hi = w; fixed = true; if es.quirks && attr_has(es, es.boxes[g.box].node, atom(es, "nowrap")) { lo = max(lo, w); } }
+                    if w >= 0.0 { hi = r0(w); fixed = true; if es.quirks && attr_has(es, es.boxes[g.box].node, atom(es, "nowrap")) { lo = max(lo, hi); } }
                 }
                 let least = width_prop(es, g.box, X_MIN_WIDTH, -1.0);
                 let most = width_prop(es, g.box, X_MAX_WIDTH, -1.0);

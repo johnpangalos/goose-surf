@@ -947,6 +947,183 @@ fn fits_height(es: Es&, st: i64) -> bool {
     let k = s_kw(es, st, X_HEIGHT);
     return k == W_MIN_CONTENT || k == W_MAX_CONTENT || k == W_FIT_CONTENT;
 }
+// Whether an anchor defined in anchor_root is tree-scoped visible from query_root.
+fn anchor_scope_visible(es: const Es&, anchor_root: i64, query_root: i64) -> bool {
+    var r = query_root;
+    while r >= 0 {
+        if r == anchor_root { return true; }
+        let host = nd_host(es, r);
+        if host < 0 { break; }
+        r = node_root(es, host);
+    }
+    return anchor_root < 0;
+}
+fn anchor_has_name(es: Es&, text: i64, target_name: i64) -> bool {
+    if text < 0 || target_name < 0 { return false; }
+    let s = es.strs[text];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var found = false;
+    for i in mark..es.vt.len {
+        let tok = es.vt[i];
+        if tok.t == VT_IDENT && str_eq(es, tok.s, target_name) { found = true; break; }
+    }
+    es.vt.resize(mark);
+    return found;
+}
+fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64) -> i64 {
+    if name < 0 { return -1; }
+    let aname = atom(es, "anchor-name");
+    var best: i64 = -1;
+    // Walk laid-out boxes preceding c; last matching box in tree order wins.
+    for i in 0..c {
+        let bx = es.boxes[i];
+        if bx.anon || bx.st < 0 || bx.node < 0 { continue; }
+        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], bx.st, [aname], false, false);
+        if vi < 0 || es.cvars[vi].val < 0 { continue; }
+        let aroot = if es.cvars[vi].scope >= 0 { es.cvars[vi].scope as i64 } else { node_root(es, bx.node) };
+        if !anchor_scope_visible(es, aroot, query_root) { continue; }
+        if anchor_has_name(es, es.cvars[vi].val, name) { best = i; }
+    }
+    return best;
+}
+fn anchor_resolve_cval(es: Es&, st: i64, v: CVal, base: f64) -> f64, bool {
+    if v.k == CV_LEN { return v.a + v.b * base / 100.0, false; }
+    if v.k == CV_DIM {
+        if v.s == U_PCT { return v.a * base / 100.0, false; }
+        es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node;
+        return css_abs_px(es, v.a, v.s, s_fs(es, st)) * st_zoom(es, st), false;
+    }
+    if v.k == CV_CALC {
+        es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node;
+        return css_calc(es, v.s, s_fs(es, st), base), false;
+    }
+    return 0.0, true;
+}
+// Resolve an inset property that may contain anchor([--name] <side> [, <fallback>]).
+fn place_inset(es: Es&, c: i64, st: i64, prop: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool) -> f64, bool {
+    let base = if prop == X_LEFT || prop == X_RIGHT { cw } else { ch };
+    let v = sv(es, st, prop);
+    if v.k != CV_ANCHOR { return s_len(es, st, prop, base), s_auto(es, st, prop); }
+    let s = es.strs[v.s];
+    // Strip "anchor(" ... ")"
+    var lo = s.start;
+    let hi = s.start + s.len;
+    while lo < hi && es.units[lo] as i64 != '(' { lo += 1; }
+    if lo < hi { lo += 1; }
+    var end = hi;
+    if end > lo && es.units[end - 1] as i64 == ')' { end -= 1; }
+    let mark = es.vt.len;
+    css_tokens(es, lo, end);
+    let tend = es.vt.len;
+    var comma: i64 = -1;
+    for i in mark..tend {
+        if es.vt[i].t == VT_CHAR && es.vt[i].s == ',' { comma = i; break; }
+    }
+    let arg_end = if comma >= 0 { comma } else { tend };
+    var aname: i64 = -1;
+    var side: i64 = -1;
+    var pct = -1.0;
+    for i in mark..arg_end {
+        let tok = es.vt[i];
+        if tok.t == VT_IDENT && str_starts_ascii(es, tok.s, "--") { aname = tok.s; }
+        else if tok.t == VT_IDENT { side = tok.s; }
+        else if tok.t == VT_DIM && tok.s == U_PCT { pct = tok.a / 100.0; }
+    }
+    var fb_val = 0.0;
+    var fb_auto = true;
+    if comma >= 0 && comma + 1 < tend {
+        let fb = css_value(es, es.vt[comma + 1], 'l');
+        let fv, fa = anchor_resolve_cval(es, st, fb, base);
+        fb_val = fv; fb_auto = fa;
+    }
+    es.vt.resize(mark);
+    let qroot = if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
+    let ab = anchor_find_box(es, c, aname, qroot);
+    if ab < 0 { return fb_val, fb_auto; }
+    let ax = es.boxes[ab];
+    let horiz = prop == X_LEFT || prop == X_RIGHT;
+    var frac = pct;
+    if frac < 0.0 && side >= 0 {
+        if horiz {
+            if str_eq_ascii(es, side, "left") { frac = 0.0; }
+            else if str_eq_ascii(es, side, "right") { frac = 1.0; }
+            else if str_eq_ascii(es, side, "center") { frac = 0.5; }
+            else if str_eq_ascii(es, side, "start") || str_eq_ascii(es, side, "self-start") { frac = if rtl { 1.0 } else { 0.0 }; }
+            else if str_eq_ascii(es, side, "end") || str_eq_ascii(es, side, "self-end") { frac = if rtl { 0.0 } else { 1.0 }; }
+            else if str_eq_ascii(es, side, "inside") { frac = if prop == X_LEFT { 0.0 } else { 1.0 }; }
+            else if str_eq_ascii(es, side, "outside") { frac = if prop == X_LEFT { 1.0 } else { 0.0 }; }
+        } else {
+            if str_eq_ascii(es, side, "top") || str_eq_ascii(es, side, "start") || str_eq_ascii(es, side, "self-start") { frac = 0.0; }
+            else if str_eq_ascii(es, side, "bottom") || str_eq_ascii(es, side, "end") || str_eq_ascii(es, side, "self-end") { frac = 1.0; }
+            else if str_eq_ascii(es, side, "center") { frac = 0.5; }
+            else if str_eq_ascii(es, side, "inside") { frac = if prop == X_TOP { 0.0 } else { 1.0 }; }
+            else if str_eq_ascii(es, side, "outside") { frac = if prop == X_TOP { 1.0 } else { 0.0 }; }
+        }
+    }
+    if frac < 0.0 { return fb_val, fb_auto; }
+    if horiz {
+        let edge = ax.ax + ax.w * frac;
+        return if prop == X_LEFT { edge - x0 } else { x0 + cw - edge }, false;
+    }
+    let edge = ax.ay + ax.h * frac;
+    return if prop == X_TOP { edge - y0 } else { y0 + ch - edge }, false;
+}
+fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64 {
+    var r = start_root;
+    while r >= 0 {
+        let body = dict_or(es.try_rules, (r + 1) * 0x100000000 + name, -1);
+        if body >= 0 { return body; }
+        let host = nd_host(es, r);
+        if host < 0 { break; }
+        r = node_root(es, host);
+    }
+    return dict_or(es.try_rules, name, -1);
+}
+// Position one out-of-flow box (called at end of place_abs when trying fallbacks too).
+fn abs_coords(es: Es&, c: i64, st: i64, x0: f64, y0: f64, cw: f64, ch: f64, ox: f64, oy: f64, w: f64, h: f64, l: f64, r: f64, t: f64, d: f64, la: bool, ra: bool, ta: bool, ba: bool, acol: bool, arow: bool, rtl: bool, own_rtl: bool, js: i64, al: i64, j_fills: bool, a_fills: bool) -> f64, f64 {
+    let x = es.boxes[c];
+    let m = lb_ml(es, x) + lb_mr(es, x);
+    var nx = 0.0;
+    var ny = 0.0;
+    let mla = margin_auto(es, c, X_MARGIN_LEFT);
+    let mra = margin_auto(es, c, X_MARGIN_RIGHT);
+    let mta = margin_auto(es, c, X_MARGIN_TOP);
+    let mba = margin_auto(es, c, X_MARGIN_BOTTOM);
+    if !la && !ra {
+        let room = cw - l - r - w - m;
+        if mla && mra { nx = x0 + l; if room >= 0.0 { nx += room / 2.0; } else if rtl { nx += room; } }
+        else if mla { nx = x0 + cw - r - lb_mr(es, x) - w; }
+        else if mra { nx = x0 + l + lb_ml(es, x); }
+        else if j_fills { nx = x0 + l + lb_ml(es, x); if rtl { nx += room; } }
+        else { var how = js; if room < 0.0 && s_safe(es, st, X_JUSTIFY_SELF) { how = W_START; } nx = x0 + l + lb_ml(es, x) + room * align_share(how, rtl, own_rtl); }
+    }
+    else if !la { nx = x0 + l + lb_ml(es, x); }
+    else if !ra { nx = x0 + cw - r - lb_mr(es, x) - w; }
+    else {
+        let sx, sw, share = static_side(es, c, true);
+        if acol { nx = x0 + lb_ml(es, x) + (cw - w - m) * share; }
+        else { nx = ox + sx + lb_ml(es, x) + (sw - w - m) * share; }
+    }
+    if !ta && !ba {
+        let room = ch - t - d - h - lb_mt(es, x) - lb_mb(es, x);
+        ny = y0 + t + lb_mt(es, x);
+        if mta && mba { ny += max(0.0, room / 2.0); }
+        else if mta { ny += room; }
+        else if !mba && !a_fills && !(room < 0.0 && s_safe(es, st, X_ALIGN_SELF)) { ny += room * align_share(al, false, false); }
+    }
+    else if !ta { ny = y0 + t + lb_mt(es, x); }
+    else if !ba { ny = y0 + ch - d - lb_mb(es, x) - h; }
+    else {
+        let sy, sh, share = static_side(es, c, false);
+        if arow { ny = y0 + lb_mt(es, x) + (ch - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
+        else { ny = oy + sy + lb_mt(es, x) + (sh - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
+    }
+    return nx, ny;
+}
+fn place_abs_check_fit(nx: f64, ny: f64, w: f64, h: f64, x0: f64, y0: f64, cw: f64, ch: f64) -> bool {
+    return nx >= x0 - 0.01 && nx + w <= x0 + cw + 0.01 && ny >= y0 - 0.01 && ny + h <= y0 + ch + 0.01;
+}
 recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64, clip: i64, alpha: f64) -> f64, f64 {
     es.placed_absolute = true;
     var x0 = es.icb.x;
@@ -1004,22 +1181,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         if a.d > -0.5e9 { ch = max(0.0, a.d - a.t); } else { ch = max(0.0, ch - a.t); }
     }
     box_edges(es, c, cw);
-    let la = s_auto(es, st, X_LEFT);
-    let ra = s_auto(es, st, X_RIGHT);
-    let ta = s_auto(es, st, X_TOP);
-    let ba = s_auto(es, st, X_BOTTOM);
-    let l = s_len(es, st, X_LEFT, cw);
-    let r = s_len(es, st, X_RIGHT, cw);
-    let t = s_len(es, st, X_TOP, ch);
-    let d = s_len(es, st, X_BOTTOM, ch);
+    var rtl = false;
+    if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
+    var l, la = place_inset(es, c, st, X_LEFT, x0, y0, cw, ch, rtl);
+    var r, ra = place_inset(es, c, st, X_RIGHT, x0, y0, cw, ch, rtl);
+    var t, ta = place_inset(es, c, st, X_TOP, x0, y0, cw, ch, rtl);
+    var d, ba = place_inset(es, c, st, X_BOTTOM, x0, y0, cw, ch, rtl);
     var x = es.boxes[c];
     let m = lb_ml(es, x) + lb_mr(es, x);
     let js = s_kw(es, st, X_JUSTIFY_SELF);
     let al = s_kw(es, st, X_ALIGN_SELF);
     let j_fills = js == W_AUTO || js == W_NORMAL || js == W_STRETCH;
     let a_fills = al == W_AUTO || al == W_NORMAL || al == W_STRETCH;
-    var rtl = false;
-    if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
     let own_rtl = is_rtl(es, c);
     // an image keeps to its own size; what a form is made of doesn't
     let whole = x.kind == BX_REPL && (x.ctl == CT_IMG || x.ctl == CT_OTHER || x.ctl == CT_CHECK || x.ctl == CT_RADIO);
@@ -1057,40 +1230,51 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     h = es.boxes[c].h;
     box_edges(es, c, cw);
     x = es.boxes[c];
-    var nx = 0.0;
-    var ny = 0.0;
-    let mla = margin_auto(es, c, X_MARGIN_LEFT);
-    let mra = margin_auto(es, c, X_MARGIN_RIGHT);
-    let mta = margin_auto(es, c, X_MARGIN_TOP);
-    let mba = margin_auto(es, c, X_MARGIN_BOTTOM);
-    if !la && !ra {
-        let room = cw - l - r - w - m;
-        if mla && mra { nx = x0 + l; if room >= 0.0 { nx += room / 2.0; } else if rtl { nx += room; } }
-        else if mla { nx = x0 + cw - r - lb_mr(es, x) - w; }
-        else if mra { nx = x0 + l + lb_ml(es, x); }
-        else if j_fills { nx = x0 + l + lb_ml(es, x); if rtl { nx += room; } }
-        else { var how = js; if room < 0.0 && s_safe(es, st, X_JUSTIFY_SELF) { how = W_START; } nx = x0 + l + lb_ml(es, x) + room * align_share(how, rtl, own_rtl); }
-    }
-    else if !la { nx = x0 + l + lb_ml(es, x); }
-    else if !ra { nx = x0 + cw - r - lb_mr(es, x) - w; }
-    else {
-        let sx, sw, share = static_side(es, c, true);
-        if acol { nx = x0 + lb_ml(es, x) + (cw - w - m) * share; }
-        else { nx = ox + sx + lb_ml(es, x) + (sw - w - m) * share; }
-    }
-    if !ta && !ba {
-        let room = ch - t - d - h - lb_mt(es, x) - lb_mb(es, x);
-        ny = y0 + t + lb_mt(es, x);
-        if mta && mba { ny += max(0.0, room / 2.0); }
-        else if mta { ny += room; }
-        else if !mba && !a_fills && !(room < 0.0 && s_safe(es, st, X_ALIGN_SELF)) { ny += room * align_share(al, false, false); }
-    }
-    else if !ta { ny = y0 + t + lb_mt(es, x); }
-    else if !ba { ny = y0 + ch - d - lb_mb(es, x) - h; }
-    else {
-        let sy, sh, share = static_side(es, c, false);
-        if arow { ny = y0 + lb_mt(es, x) + (ch - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
-        else { ny = oy + sy + lb_mt(es, x) + (sh - h - lb_mt(es, x) - lb_mb(es, x)) * share; }
+    var nx, ny = abs_coords(es, c, st, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, rtl, own_rtl, js, al, j_fills, a_fills);
+    if !place_abs_check_fit(nx, ny, w, h, x0, y0, cw, ch) && es.try_rules.count > 0 && !es.boxes[c].anon && st >= 0 {
+        let ptf = atom(es, "position-try-fallbacks");
+        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [ptf], false, false);
+        if vi >= 0 && es.cvars[vi].val >= 0 {
+            let scope = if es.cvars[vi].scope >= 0 { es.cvars[vi].scope as i64 } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
+            let fv = es.strs[es.cvars[vi].val];
+            let tmark = es.vt.len;
+            css_tokens(es, fv.start, fv.start + fv.len);
+            let tend = es.vt.len;
+            var cand_names: i64[>..] = [];
+            for i in tmark..tend {
+                if es.vt[i].t == VT_IDENT && str_starts_ascii(es, es.vt[i].s, "--") { cand_names.push(es.vt[i].s); }
+            }
+            es.vt.resize(tmark);
+            for cname in cand_names {
+                let body = find_position_try(es, cname, scope);
+                if body < 0 { continue; }
+                let dmark = es.decls.len;
+                let bs = es.strs[body];
+                css_decl_list(es, bs.start, bs.start + bs.len);
+                var l2 = l; var r2 = r; var t2 = t; var d2 = d;
+                var la2 = la; var ra2 = ra; var ta2 = ta; var ba2 = ba;
+                var w2 = w; var h2 = h; var resized = false;
+                for j in dmark..es.decls.len {
+                    let dl = es.decls[j];
+                    let dp = decl_prop(es, st, dl);
+                    if dp == X_LEFT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { l2 = 0.0; la2 = true; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); l2 = vv; la2 = va; } }
+                    else if dp == X_RIGHT { if dl.v.k == CV_KW && dl.v.s == W_AUTO { r2 = 0.0; ra2 = true; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); r2 = vv; ra2 = va; } }
+                    else if dp == X_TOP { if dl.v.k == CV_KW && dl.v.s == W_AUTO { t2 = 0.0; ta2 = true; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); t2 = vv; ta2 = va; } }
+                    else if dp == X_BOTTOM { if dl.v.k == CV_KW && dl.v.s == W_AUTO { d2 = 0.0; ba2 = true; } else { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); d2 = vv; ba2 = va; } }
+                    else if dp == X_WIDTH { let vv, va = anchor_resolve_cval(es, st, dl.v, cw); if !va { w2 = vv; resized = true; } }
+                    else if dp == X_HEIGHT { let vv, va = anchor_resolve_cval(es, st, dl.v, ch); if !va { h2 = vv; resized = true; } }
+                }
+                es.decls.resize(dmark);
+                let nx2, ny2 = abs_coords(es, c, st, x0, y0, cw, ch, ox, oy, w2, h2, l2, r2, t2, d2, la2, ra2, ta2, ba2, acol, arow, rtl, own_rtl, js, al, j_fills, a_fills);
+                if place_abs_check_fit(nx2, ny2, w2, h2, x0, y0, cw, ch) {
+                    if resized { lay(es, c, w2, h2, ch); h2 = es.boxes[c].h; }
+                    l = l2; r = r2; t = t2; d = d2; la = la2; ra = ra2; ta = ta2; ba = ba2;
+                    w = w2; h = h2; nx = nx2; ny = ny2;
+                    x = es.boxes[c];
+                    break;
+                }
+            }
+        }
     }
     // A non-auto inset keeps its resolved length even on an
     // overconstrained axis. Auto measures to the placed margin edge.
@@ -3255,13 +3439,26 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1529 {
         if truthy(es, a2) {
-            // how far it has stuck
+            // how far n itself and its strict ancestors inside optional container a1 have stuck
             layout_update(es);
-            var dx = 0.0;
-            var dy = 0.0;
+            let cn = node_of(es, a1);
+            let tb = if cn >= 0 { es.nodes[cn].box } else { -1 };
+            var own_dx = 0.0;
+            var own_dy = 0.0;
+            var anc_dx = 0.0;
+            var anc_dy = 0.0;
             var b: i64 = es.nodes[n].box;
-            while b >= 0 { dx += bx_sdx(es, b); dy += bx_sdy(es, b); b = es.boxes[b].parent; }
-            return rect_array(es, dx, dy, 0.0, 0.0), true;
+            if b >= 0 && b != tb {
+                own_dx = bx_sdx(es, b);
+                own_dy = bx_sdy(es, b);
+                b = es.boxes[b].parent;
+                while b >= 0 && b != tb {
+                    anc_dx += bx_sdx(es, b);
+                    anc_dy += bx_sdy(es, b);
+                    b = es.boxes[b].parent;
+                }
+            }
+            return rect_array(es, own_dx, own_dy, anc_dx, anc_dy), true;
         }
         let x, y = node_offset(es, n, node_of(es, a1));
         return rect_array(es, x, y, 0.0, 0.0), true;

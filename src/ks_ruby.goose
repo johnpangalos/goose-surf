@@ -190,19 +190,22 @@ fn item_edge(es: const Es&, it: LItem, last: bool) -> i64 {
 fn join_items(es: Es&, b: i64, mark: i64) {
     if es.items.len - mark <= 1 { return; }
     var was: i64 = -1;
+    var prev_attached = false;
     for j in mark..es.items.len {
         let it = es.items[j];
         if it.k == IT_OPEN || it.k == IT_CLOSE { continue; }
-        if it.k != IT_WORD && it.k != IT_ATOM { was = -1; continue; }
+        if it.k != IT_WORD && it.k != IT_ATOM { was = -1; prev_attached = false; continue; }
         let a = was;
+        let had_prev = prev_attached;
         was = j;
+        prev_attached = a >= 0;
         if a < 0 { continue; }
         let pr = es.items[a];
         if pr.box == it.box { continue; }
         let p = item_edge(es, pr, true);
         let q = item_edge(es, it, false);
         if p == 0 || q == 0 { continue; }
-        var may = p == '-' && pr.brk;
+        var may = pr.brk || (p == '-' || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
         if is_cjk(p) || is_cjk(q) { may = may_break(es, b, es.boxes[b].st, p, q); }
         if pr.k == IT_WORD { es.items[a].brk = may; } else if !may { es.items[a].stuck |= 2; }
         if it.k == IT_ATOM && !may { es.items[j].stuck |= 1; }
