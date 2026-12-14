@@ -991,15 +991,15 @@ const loadImage = (url, cb, mode = 'no-cors') => {
     else {
       const image = r.image || $.decodeImage(r.body || '', -1);
       r = load.result = { status: r.status, mime:r.mime, width: r.width, height: r.height, image, body: image ? '' : r.body };
-      if (current && K.cacheDisabled) imageLoads.delete(url);
+      if (current && K.cacheDisabled) imageLoads.delete(key);
       if (current && !K.cacheDisabled) {
         const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
         const cache = url.startsWith('data:') ? inlineCache : imageCache;
-        cache.queue.push({ url, bytes });
+        cache.queue.push({ key, bytes });
         cache.bytes += bytes;
         while (cache.queue.length > 64 || cache.bytes > cache.limit) {
           const old = cache.queue.shift();
-          imageLoads.delete(old.url);
+          imageLoads.delete(old.key);
           cache.bytes -= old.bytes;
         }
       }
