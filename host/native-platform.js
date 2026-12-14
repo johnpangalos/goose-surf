@@ -111,7 +111,9 @@ class Buffer {
   static concat(parts) { return new Buffer(parts.map(b => b.bytes).join('')); }
   toString(encoding, start, end) {
     const bytes = this.bytes.slice(start, end);
-    return encoding === 'base64' ? btoa(bytes) : encoding === 'latin1' ? bytes : $.unutf8(bytes);
+    // CDP previews arbitrary request bytes as text. Use replacement
+    // characters for malformed UTF-8, leaving the upload bytes intact.
+    return encoding === 'base64' ? btoa(bytes) : encoding === 'latin1' ? bytes : bridge(28, 0, 'UTF-8', bytes);
   }
   some(fn) { for (let i = 0; i < this.length; i++) if (fn(this.bytes.charCodeAt(i))) return true; return false; }
   readUInt32BE(i) { return this[i]*16777216 + this[i+1]*65536 + this[i+2]*256 + this[i+3]; }
@@ -181,6 +183,13 @@ const join = (dir, file) => ({dir, file});
 const mkdir = async () => {};
 async function writeFile({dir, file}, bytes) {
   if (bridge(13, 0, JSON.stringify({dir, file, body:bytes.toString('base64')}))) throw Error('Download failed');
+}
+async function readdir(path) {
+  const entries = bridge(30, 0, path);
+  if (typeof entries !== 'string') throw Error('Cannot read input directory');
+  return JSON.parse(entries).map(([name, dir]) => ({
+    name, isDirectory: () => dir, isFile: () => !dir,
+  }));
 }
 async function readFile(path) {
   const bytes = bridge(11, 0, path);

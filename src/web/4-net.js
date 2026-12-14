@@ -233,7 +233,7 @@ class File extends Blob {
   get webkitRelativePath() { return this[FILE_META].path || ''; }
 }
 tag(File, 'File');
-const makeFile = (d, name, type = '', modified = Date.now()) => { const f = Object.create(File.prototype); hide(f, BLOB_BYTES, d); hide(f, '_type', type); hide(f, FILE_META, { name, modified }); return f; };
+const makeFile = (d, name, type = '', modified = Date.now(), path = '') => { const f = Object.create(File.prototype); hide(f, BLOB_BYTES, d); hide(f, '_type', type); hide(f, FILE_META, { name, modified, path }); return f; };
 const FR = $.symbol('reader');
 class FileReader extends EventTarget {
   constructor() { super(); hide(this, FR, { state: 0, result: null, error: null, job: null }); }

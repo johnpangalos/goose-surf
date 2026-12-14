@@ -203,6 +203,37 @@ The native transport checks redirect destinations and worker requests.
 It matches WebSocket connections against the corresponding HTTP or
 HTTPS origin. The Node adapter does not enforce this setting.
 
+### File inputs over CDP
+
+Use `DOM.setFileInputFiles` with paths visible to the **host**. A container
+needs the test directory mounted at those paths. This command lets a trusted
+automation client select files for an input. The [file URL restriction](loading-policy.md#local-html-files)
+still applies to navigation.
+
+For a file input, pass one path, several paths for a multiple selection, or
+an empty list to clear it. For `webkitdirectory`, pass one directory. The host
+visits regular files recursively and skips symlink entries. Each
+`webkitRelativePath` starts with the selected directory name. MIME types come
+from the filename extension. Unknown extensions give an empty `File.type`.
+The broker reads the selection into memory, so allow space for the files,
+their encoded copies and the page. A changed document cancels delivery.
+
+In the pinned Playwright suite, the remote client rejects file paths
+totaling **50 MiB or more** before it sends the selection to the browser.
+The three large-file cases in [#14](https://github.com/mewhhaha/goose-surf/issues/14)
+still report that client error. Direct CDP paths use the host filesystem
+and remain subject to the process and message limits above. There is no
+streaming upload API for those paths.
+
+Run the [Playwright checks](../test/playwright-features.mjs) with the
+[test dependencies](../ROADMAP.md#animation-checks) installed. They cover
+direct CDP selection, names, relative paths, types, binary content, clearing
+a selection and a successful small transfer after a rejection at 50 MiB.
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs fileInputPaths files
+```
+
 ## Networking and platform APIs
 
 The native adapter delivers headers before reading the body and

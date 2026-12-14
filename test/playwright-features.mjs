@@ -11,7 +11,7 @@ import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6470,6 +6470,46 @@ T.popups = async ({ page }) => {
   })]);
   assert.equal(await blank.title(), 'First');
   await blank.close();
+};
+T.fileInputPaths = async ({page,context}) => {
+  const dir = await mkdtemp(join(temp, 'files-'));
+  const child = join(dir, 'nested');
+  await mkdir(child);
+  const a = join(dir, 'empty.txt'), b = join(child, 'image.PNG');
+  await writeFile(a, '');
+  await writeFile(b, Buffer.from([137,80,78,71,0,255]));
+  await page.setContent('<input type=file multiple><input type=file webkitdirectory>');
+  const c = await context.newCDPSession(page);
+  try {
+    const {root} = await c.send('DOM.getDocument');
+    const select = async (selector,files) => {
+      const {nodeId} = await c.send('DOM.querySelector', {nodeId:root.nodeId,selector});
+      await c.send('DOM.setFileInputFiles', {nodeId,files});
+      await page.waitForFunction(s => document.querySelector(s).files.length === 2, selector, {timeout:3000});
+      return page.locator(selector).evaluate(el => Array.from(el.files, f =>
+        [f.name, f.webkitRelativePath, f.type, f.size]).sort());
+    };
+    const plain = [['empty.txt','','text/plain',0],['image.PNG','','image/png',6]];
+    assert.deepEqual(await select('input[multiple]', [a,b]), plain);
+    const input = page.locator('input[multiple]');
+    await input.setInputFiles([]);
+    assert.equal(await input.evaluate(el => el.files.length), 0);
+    const folder = dir.split('/').pop();
+    assert.deepEqual(await select('input[webkitdirectory]', [dir]), [
+      ['empty.txt',folder + '/empty.txt','text/plain',0],
+      ['image.PNG',folder + '/nested/image.PNG','image/png',6],
+    ]);
+    if (!real) {
+      // The pinned Playwright client rejects remote paths at the limit,
+      // before DOM.setFileInputFiles. A failed transfer must be recoverable.
+      const large = join(temp, 'limit.bin');
+      await writeFile(large, '');
+      await truncate(large, 50 * 1024 * 1024);
+      await assert.rejects(input.setInputFiles(large), /Cannot transfer files larger than 50Mb/);
+      await input.setInputFiles(b);
+      assert.deepEqual(await input.evaluate(async el => [...new Uint8Array(await el.files[0].arrayBuffer())]), [137,80,78,71,0,255]);
+    }
+  } finally { await c.detach(); }
 };
 T.files = async ({ page }) => {
   await page.setContent('<input type=file id=f multiple><pre id=o></pre><script>f.onchange=async()=>{o.textContent=(await Promise.all([...f.files].map(async x=>x.name+":"+await x.text()))).join()}</script>');

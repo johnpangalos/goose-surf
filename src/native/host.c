@@ -3,6 +3,7 @@
 #include <libsoup/soup.h>
 #include <glib-unix.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/syscall.h>
 #include <errno.h>
@@ -682,6 +683,29 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
             g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
         }
         return 0;
+    }
+    if (op == 30) {
+        // One directory at a time for a CDP directory selection. Ignore
+        // symlinks, devices and other non-file entries during traversal.
+        g_autofree char *path = g_strndup(data.data, data.len);
+        g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
+        if (!dir) return -1;
+        json_object *list = json_object_new_array();
+        const char *name;
+        while ((name = g_dir_read_name(dir))) {
+            if (!g_utf8_validate(name, -1, NULL)) continue;
+            g_autofree char *child = g_build_filename(path, name, NULL);
+            struct stat st;
+            if (lstat(child, &st) || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) continue;
+            json_object *entry = json_object_new_array();
+            json_object_array_add(entry, json_object_new_string(name));
+            json_object_array_add(entry, json_object_new_boolean(S_ISDIR(st.st_mode)));
+            json_object_array_add(list, entry);
+        }
+        const char *json = json_object_to_json_string_ext(list, JSON_C_TO_STRING_PLAIN);
+        current.data = g_bytes_new(json, strlen(json));
+        json_object_put(list);
+        return -2;
     }
     if (op == 10 || op == 11 || op == 27) {
         g_autofree char *path = op == 11 ? g_strndup(data.data, data.len) :

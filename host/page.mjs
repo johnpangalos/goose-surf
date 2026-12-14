@@ -1,5 +1,5 @@
 // A page target: its frames, and the CDP methods of its sessions.
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { DomInspector, highlightPaths, highlightRects } from './dom-inspector.mjs';
 import { StyleUpdates } from './style-updates.mjs';
@@ -12,6 +12,29 @@ import { newId } from './common.mjs';
 
 export const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.pdf': 'application/pdf', '.csv': 'text/csv', '.svg': 'image/svg+xml' };
+async function inputFiles(paths, directory) {
+  const files = [];
+  const add = async (path, relative) => {
+    files.push({name:basename(path), type:MIME[extname(path).toLowerCase()] ?? '',
+      path:relative, bytes:await readFile(path, 'latin1')});
+  };
+  if (directory && paths.length) {
+    if (paths.length !== 1) throw Error('Expected one input directory');
+    const visit = async (path, relative) => {
+      const entries = await readdir(path, {withFileTypes:true});
+      for (const entry of entries) {
+        const child = path + '/' + entry.name, name = relative + '/' + entry.name;
+        if (entry.isDirectory()) await visit(child, name);
+        else if (entry.isFile()) await add(child, name);
+      }
+    };
+    const root = paths[0].replace(/\/+$/, '');
+    await visit(root, basename(root));
+  } else {
+    for (const path of paths) await add(path, '');
+  }
+  return files;
+}
 // A node's id in CDP holds the number of its frame above this many bits' worth.
 const NODE_STEP = 2 ** 32;
 const HANDLE_STEP = 2 ** 24;
@@ -695,7 +718,14 @@ export class Page {
     const { frame, x, y } = target;
     if (p.type === 'mousePressed') { this.#grab = frame; this.focusFrame(frame); }
     if (p.type === 'mouseReleased') this.#grab = null;
-    return frame.call('Input.dispatchMouseEvent', frame.main ? p : { ...p, x, y });
+    try {
+      return await frame.call('Input.dispatchMouseEvent', frame.main ? p : { ...p, x, y });
+    } catch (error) {
+      // The click listener may have removed its own iframe during release.
+      if (p.type === 'mouseReleased' && !frame.main && frame.closed &&
+          error.message === 'Cannot find context with specified id') return {};
+      throw error;
+    }
   }
   async #offset(frame, result) {
     if (frame.main) return result;
@@ -1254,9 +1284,17 @@ export class Page {
       case 'Fetch.fulfillRequest': return this.network.fulfillRequest(sessionId,p);
       case 'Fetch.failRequest': return this.network.failRequest(sessionId,p);
       case 'DOM.setFileInputFiles': {
-        const data = [];
-        for (const path of p.files) data.push({ name: basename(path), type: MIME[extname(path).toLowerCase()] ?? '', bytes: await readFile(path, 'latin1') });
-        return this.#call(this.#frameOf(p), method, { ...p, data });
+        const frame = this.#frameOf(p), context = frame.base;
+        const {node} = await this.#call(frame, 'DOM.describeNode', {...p, depth:0});
+        const attrs = new Map();
+        for (let i = 0; i < (node.attributes?.length ?? 0); i += 2)
+          attrs.set(node.attributes[i],node.attributes[i+1]);
+        if (node.localName !== 'input' || attrs.get('type')?.toLowerCase() !== 'file')
+          throw Error('Node is not a file input');
+        const directory = attrs.has('webkitdirectory');
+        const data = await inputFiles(p.files, directory);
+        if (frame.closed || frame.base !== context) throw Error('Cannot find context with specified id');
+        return this.#call(frame, method, { ...p, data });
       }
       case 'DOM.highlightNode': case 'Overlay.highlightNode': {
         if (!domains.has('Overlay')) throw Error('Overlay must be enabled before a tool can be shown');

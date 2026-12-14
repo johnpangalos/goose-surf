@@ -1224,7 +1224,7 @@ K.touch = p => {
     if (!g.points.size) finishPan(g);
   }
 };
-K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || ''))); toggleInput(n); };
+K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || '', Date.now(), f.path))); toggleInput(n); };
 // A desktop pinch is cancellable at the anchor. Deliver one wheel
 // update and finish the gesture synchronously, without a momentum phase.
 K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
