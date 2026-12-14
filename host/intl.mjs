@@ -112,6 +112,14 @@ const run = ({ cls, method, locales, options, args }) => {
       return { y, m, d, h, mi, sec, milli };
     };
     const makeNodeTemporal = ({ y, m, d, h, mi, sec, milli }) => {
+      // Older Node hosts have Intl but no Temporal. The page has already
+      // selected the fields and UTC for plain values. Preserve years 0–99.
+      if (typeof Temporal === 'undefined') {
+        const date = new Date(0);
+        date.setUTCFullYear(y, m - 1, d);
+        date.setUTCHours(h, mi, sec, milli);
+        return date.getTime();
+      }
       const cal = f.resolvedOptions().calendar;
       if (temporalKind === 'PlainDate') return new Temporal.PlainDate(y, m, d, cal);
       if (temporalKind === 'PlainDateTime') return new Temporal.PlainDateTime(y, m, d, h, mi, sec, milli, 0, 0, cal);

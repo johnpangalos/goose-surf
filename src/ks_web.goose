@@ -994,6 +994,9 @@ fn initial_text(es: Es&, parent: i64, text: Val) -> bool {
     }
     if f == l && es.nodes[f].kind == NK_TEXT {
         if tlen > 0 {
+            // textContent replaces the Text node. Reuse its storage only
+            // while script has no wrapper through which to observe identity.
+            if es.nodes[f].wrap >= 0 { return false; }
             change_text(es, f, text.r);
         } else {
             node_detach(es, f);
