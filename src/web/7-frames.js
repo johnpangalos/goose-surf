@@ -57,7 +57,7 @@ K.frameRealm = (place, hooks) => {
 let focusOwner = K.focusOwner = { current: K };
 K.focusedFrame = () => {
   for (let child = focusOwner.current || focusOwner.entering; child && child !== K; child = child.frameParent) {
-    if (child.frameParent === K) return K.elementAt(child.framePlace);
+    if (child.frameParent === K) return child.remoteKey ? K.frameElement(child.remoteKey) : K.elementAt(child.framePlace);
   }
   return null;
 };
@@ -367,6 +367,7 @@ K.frameChanged = n => {
 const discardFrame = f => {
   const key = K.frameKey(f.el);
   if (!key) return;
+  if (focusOwner.current?.frameParent === K && focusOwner.current.remoteKey === key) focusOwner.current = K;
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
   if (f.inner) f.inner.leave();
@@ -531,6 +532,24 @@ const forHost = {
   images() { K.cssImages(true); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },
   frameBox({ key }) { const n = K.frameElement(key); return n && frameBox(n); },
+  frameBlur() {
+    const old = focusOwner.current;
+    focusOwner.current = null;
+    old?.blurWindow(null);
+  },
+  frameFocus({ key }) {
+    const f = frames.get(key);
+    if (!f || f.inner || K.left) return;
+    const old = focusOwner.current;
+    if (old?.frameParent === K && old.remoteKey === key) return;
+    // Keep activeElement on the embedding frame without applying :focus
+    // to it. A local focus change will replace this owner as usual.
+    const remote = {frameParent: K, remoteKey: key, blurWindow() {}};
+    K.realms = true;
+    focusOwner.current = null;
+    old?.blurWindow(remote);
+    if (!focusOwner.current && frames.get(key) === f) focusOwner.current = remote;
+  },
   frameAt({ x, y }) { const n = K.hitTest(x, y), key = K.frameKey(n); return key ? { key, ...frameBox(n) } : null; },
   frameReveal({ key }) { const n = K.frameElement(key); if (n) K.reveal(n, { ifNeeded: true, block: 'center', inline: 'center' }); },
   frameScroll({ key, dx, dy }) { const n = K.frameElement(key); if (n) scrollFrom(n, dx, dy); },
@@ -567,6 +586,10 @@ K.enterFrame = f => {
     focusOwner = K.focusOwner = embedder.focusOwner;
     K.frameParent = embedder;
     K.framePlace = $.embedder()[1];
+  } else {
+    // A remote frame becomes focused only when focus enters its process.
+    focusOwner.current = null;
+    K.realms = true;
   }
   G.name = f.name;
   // A replaced document can still refer to the current outer window.

@@ -13,25 +13,42 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
     }
     return $.kids(n, false);
   };
+  const generated = (n, pseudo) => {
+    const content = $.style(n, 'content', pseudo);
+    if (!content || $.style(n, 'display', pseudo) === 'none') return '';
+    const literal = /^(["'])(.*)\1$/.exec(content);
+    return literal ? literal[2].replace(/\\(["'\\])/g, '$1') : '';
+  };
   const text = (n, referenced = false) => {
     if ($.kind(n) === 3) return $.data(n);
     if ($.kind(n) !== 1 || (!referenced && hidden(n))) return '';
-    return attr(n, 'aria-label') || attr(n, 'alt') || children(n).map(c => text(c, referenced)).join(' ');
+    return attr(n, 'aria-label') || attr(n, 'alt') ||
+      generated(n, 'before') + children(n).map(c => text(c, referenced)).join(' ') + generated(n, 'after');
   };
   const refs = (n, key) => {
-    const ids = clean(attr(n, key));
-    if (!ids) return '';
-    const root = n.getRootNode();
-    return clean(ids.split(' ').map(id => root.getElementById(id)).filter(Boolean).map(e => text(e, true)).join(' '));
+    const targets = ariaTargets(n, key);
+    return targets ? clean(targets.map(e => text(e, true)).join(' ')) : '';
   };
   const tags = {html:'none', body:'none', main:'main', nav:'navigation', aside:'complementary',
     header:'banner', footer:'contentinfo', article:'article', button:'button', textarea:'textbox',
     ul:'list', ol:'list', li:'listitem', img:'image', label:'LabelText', p:'paragraph', iframe:'Iframe',
     table:'table', tr:'row', td:'cell', th:'columnheader', option:'option', progress:'progressbar',
-    dialog:'dialog', summary:'button', fieldset:'group', hr:'separator', br:'LineBreak'};
+    dialog:'dialog', summary:'button', fieldset:'group', hr:'separator', br:'LineBreak', search:'search'};
+  const svgTitle = n => children(n).find(e => $.kind(e) === 1 && $.name(e) === 'title');
   const roleOf = (n, tag) => {
     const explicit = clean(attr(n, 'role')).split(' ')[0];
     if (explicit) return explicit === 'presentation' ? 'none' : explicit;
+    if (tag === 'td') {
+      for (let p = n.parentElement; p; p = p.parentElement) {
+        const role = attr(p, 'role');
+        if (role === 'grid' || role === 'treegrid') return 'gridcell';
+        if ($.name(p) === 'table' || role === 'table') break;
+      }
+    }
+    if ((tag === 'section' || tag === 'form') &&
+        (clean(attr(n, 'aria-label')) || refs(n, 'aria-labelledby') || clean(attr(n, 'title'))))
+      return tag === 'section' ? 'region' : 'form';
+    if (tag === 'g' && svgTitle(n)) return 'group';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'a' && attr(n, 'href') !== null) return 'link';
     if (tag === 'select') return n.multiple || n.size > 1 ? 'listbox' : 'combobox';
@@ -50,11 +67,15 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const nameOf = (n, tag, role) => {
     const label = refs(n, 'aria-labelledby') || clean(attr(n, 'aria-label'));
     if (label) return label;
+    if (tag === 'g' || tag === 'svg') {
+      const title = svgTitle(n);
+      if (title) return clean(text(title, true));
+    }
     const labels = labelsOf(n);
     if (labels?.length) return clean([...labels].map(e => text(e)).join(' '));
     if (tag === 'img' || tag === 'input' && n.type === 'image') return attr(n, 'alt') || '';
     if (tag === 'input' && role === 'button') return n.value;
-    if (/^(button|link|heading|checkbox|radio|option|tab|menuitem|switch|cell|columnheader|rowheader)$/.test(role)) {
+    if (/^(button|link|heading|checkbox|radio|option|tab|menuitem|switch|cell|gridcell|columnheader|rowheader)$/.test(role)) {
       const content = clean(text(n));
       if (content) return content;
     }
@@ -110,6 +131,11 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   if (method === 'updates') return index;
   if (method === 'getRootAXNode') return {node:root};
   const first = target ? index.get(target) : root;
+  // A DOM handle can still resolve after its node leaves the accessible tree.
+  if (!first && method === 'getPartialAXTree' && target) {
+    return {nodes:[{nodeId:target, backendDOMNodeId:Number(target.split('.')[1]),
+      ignored:true, role:value('role','none'), childIds:[], properties:[]}]};
+  }
   if (!first) return {nodes:[]};
   const nodes = [];
   if (method === 'getAXNodeAndAncestors' || method === 'getPartialAXTree') {

@@ -1,0 +1,58 @@
+--- a/wpt-testdriver.mjs
++++ b/wpt-testdriver.mjs
+@@ -221,6 +221,6 @@
+   // module-init scope — wpt-exec's poll drains the same queue.
+-  const request = (action, args) => {
++  const request = (action, args, element) => {
+     const id = ++td.seq;
+     return new Promise((resolve, reject) => {
+-      td.pending[id] = { resolve, reject };
++      td.pending[id] = { resolve, reject, element };
+       td.queue.push({ id, action, args });
+@@ -293,2 +293,4 @@
+     if (!v || typeof v !== "object") return;
++    v.get_computed_label = element => request("label", {}, element);
++    v.get_computed_role = element => request("role", {}, element);
+     v.click = function (element, coords) {
+@@ -567,2 +569,21 @@
+     switch (item.action) {
++      case "label":
++      case "role": {
++        if (!Number.isSafeInteger(item.id)) throw new Error("invalid request id");
++        const { result } = await session.send("Runtime.evaluate", {
++          expression: `globalThis.__ks_td.pending[${item.id}].element`,
++        });
++        if (!result?.objectId) throw new Error("element unavailable");
++        const { objectId } = result;
++        try {
++          const { nodes } = await session.send("Accessibility.getPartialAXTree", {
++            objectId, fetchRelatives: false,
++          });
++          if (!nodes.length) throw new Error("no accessibility node");
++          const field = item.action === "label" ? "name" : "role";
++          return nodes[0][field]?.value ?? "";
++        } finally {
++          await session.send("Runtime.releaseObject", { objectId });
++        }
++      }
+       case "click":
+@@ -584,4 +605,4 @@
+
+-  function settleSource(id, error) {
+-    const tail = error ? `p.reject(new Error(${JSON.stringify(error)}))` : "p.resolve()";
++  function settleSource(id, error, result) {
++    const tail = error ? `p.reject(new Error(${JSON.stringify(error)}))` : `p.resolve(${JSON.stringify(result)})`;
+     return `(() => {
+@@ -617,5 +638,5 @@
+         for (const item of items) {
+-          let error = null;
++          let error = null, result;
+           try {
+-            await perform(item);
++            result = await perform(item);
+           } catch (err) {
+@@ -627,3 +648,3 @@
+           try {
+-            await page.evaluate(settleSource(item.id, error));
++            await page.evaluate(settleSource(item.id, error, result));
+           } catch {}

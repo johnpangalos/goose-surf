@@ -775,9 +775,9 @@ fn attr_int(es: Es&, n: i64, a: i64, d: i64) -> i64 {
     if x >= 1.0 && x < 1000.0 { return x as! i64; }
     return d;
 }
-// Match the canvas IDL attributes. Zero is a valid dimension, and the
+// For canvas sizes and frameset borders, zero is a valid dimension. The
 // limit used for table spans does not apply to a bitmap's intrinsic size.
-fn canvas_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
+fn html_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
     let value = attr_get(es, n, attr);
     if value < 0 { return fallback as f64; }
     let s = es.strs[value];
@@ -813,7 +813,7 @@ fn control_kind(es: Es&, n: i64) -> i64 {
     }
     if d.name == A_TEXTAREA { return CT_AREA; }
     if d.name == A_SELECT { if list_rows(es, n) > 0 { return 0; } return CT_SELECT; }
-    if d.name == A_CANVAS || d.name == A_VIDEO || d.name == A_IFRAME { return CT_OTHER; }
+    if d.name == A_CANVAS || d.name == A_VIDEO || d.name == A_IFRAME || d.name == A_FRAME { return CT_OTHER; }
     if d.name == A_PROGRESS || d.name == A_METER { return CT_PROGRESS; }
     if d.name == A_EMBED { return CT_OTHER; }
     // An object with an active document or image is replaced content.
@@ -1520,7 +1520,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
     if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
-        return canvas_dimension(es, n, A_WIDTH, 300), canvas_dimension(es, n, A_HEIGHT, 150);
+        return html_dimension(es, n, A_WIDTH, 300), html_dimension(es, n, A_HEIGHT, 150);
     }
     return 300.0, 150.0;
 }
@@ -2025,6 +2025,68 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
 }
+// A frameset partitions its allocated rectangle, including nested sets.
+// Resolve pixels, then percentages of the space between separators, then
+// divide the remainder among star tracks. Round cumulative edges to keep
+// the last track flush with the containing rectangle.
+fn frame_tracks(es: const Es&, value: i64, size: f64, gap: f64, tracks: f64[>..]&) {
+    if value < 0 || es.strs[value].len == 0 { tracks.push(size); return; }
+    let text = str_units(es, value);
+    var kinds: i64[>..] = [];
+    var sums: f64[3] = [0.0, 0.0, 0.0];
+    var start: i64 = 0;
+    for i in text.len + 1 {
+        if i < text.len && text[i] != 44 { continue; }
+        if i == text.len && i == start { break; }
+        var end = i;
+        while end > start && is_css_space(text[end - 1]) { end -= 1; }
+        var k: i64 = 0;
+        if end > start && text[end - 1] == 37 { k = 1; end -= 1; }
+        else if end > start && text[end - 1] == 42 { k = 2; end -= 1; }
+        var weight = units_to_num(text[start..end]);
+        if !(weight > 0.0 && weight < 1.0e12) { weight = if k == 2 { 1.0 } else { 0.0 }; }
+        kinds.push(k); tracks.push(weight); sums[k] += weight;
+        start = i + 1;
+    }
+    let span = max(0.0, size - gap * ((tracks.len - 1) as f64));
+    let px = min(sums[0], span);
+    let pct = min(sums[1] * span / 100.0, span - px);
+    var shares: f64[3] = [px, pct, span - px - pct];
+    if sums[2] == 0.0 { shares[if sums[1] > 0.0 { 1 } else { 0 }] += shares[2]; }
+    var edge = 0.0;
+    for i in tracks.len {
+        let k = kinds[i];
+        let prev = floor(edge);
+        if sums[k] > 0.0 { edge += tracks[i] * shares[k] / sums[k]; }
+        tracks[i] = if i + 1 == tracks.len { span - prev } else { floor(edge) - prev };
+    }
+}
+fn size_frameset(es: Es&, b: i64, w: f64, h: f64) {
+    let n = es.boxes[b].node;
+    let border = attr_get(es, n, atom(es, "frameborder"));
+    let off = border >= 0 && (str_eq_ascii(es, border, "0") || str_is_nocase(es, border, "no"));
+    let gap = if off { 0.0 } else { html_dimension(es, n, atom(es, "border"), 6) };
+    var rows: f64[>..] = []; var cols: f64[>..] = [];
+    frame_tracks(es, attr_get(es, n, atom(es, "rows")), h, gap, rows);
+    frame_tracks(es, attr_get(es, n, atom(es, "cols")), w, gap, cols);
+    var x = 0.0; var y = 0.0; var row: i64 = 0; var col: i64 = 0;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let tag = node_code(es, es.boxes[c].node);
+        if tag == HT_FRAME || tag == HT_FRAMESET {
+            box_edges(es, c, w);
+            es.boxes[c].x = x; es.boxes[c].y = y;
+            if row < rows.len {
+                es.boxes[c].w = cols[col]; es.boxes[c].h = rows[row];
+                x += cols[col] + gap;
+                col += 1;
+                if col == cols.len { col = 0; x = 0.0; y += rows[row] + gap; row += 1; }
+            } else { es.boxes[c].w = 0.0; es.boxes[c].h = 0.0; }
+        }
+        c = es.boxes[c].next;
+    }
+}
+
 recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     let kind = es.boxes[b].kind;
     let st = es.boxes[b].st;
@@ -2116,6 +2178,18 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     if kind == BX_BLOCK && !anon && (fl & LF_NO_LINE_CLAMP) == 0 { lines = line_clamp(es, st); }
     if lines > 0 { es.clamp = lines; es.clamp_box = -1; es.clamp_over = false; }
     if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
+    else if kind == BX_BLOCK && !anon && node_code(es, node) == HT_FRAMESET {
+        content = max(0.0, ch);
+        size_frameset(es, b, cw, content);
+        var child = es.boxes[b].first;
+        while child >= 0 {
+            let code = node_code(es, es.boxes[child].node);
+            if code == HT_FRAME || code == HT_FRAMESET {
+                lay(es, child, es.boxes[child].w, es.boxes[child].h, content);
+            }
+            child = es.boxes[child].next;
+        }
+    }
     else if kind == BX_FLEX { content = lay_flex(es, b, cw, ch, cbh); }
     else if kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
     else if kind == BX_TABLE { content = lay_table(es, b, cw, ch); }

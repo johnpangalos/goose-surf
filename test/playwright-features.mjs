@@ -7736,6 +7736,54 @@ T.detachedFrames = async ({page,context}) => {
     return result;
   }),['node','node','closure','window','closure',true,42,42,'DataError','kept','label',true,true,'TypeError']);
 };
+T.remoteFrameFocus = async ({page}) => {
+  await page.setContent('<input id="outer"><iframe id="embed" src="data:text/html,<input id=inner>"></iframe>');
+  const child = page.frames()[1];
+  const active = frame => frame.evaluate(() => [document.activeElement.id, document.hasFocus()]);
+  for (let i = 0; i < 2; ++i) {
+    await page.locator('input').focus();
+    assert.deepEqual(await active(page), ['outer', true]);
+    assert.deepEqual(await active(child), ['', false]);
+    await child.locator('input').focus();
+    assert.deepEqual(await active(page), ['embed', true]);
+    assert.deepEqual(await active(child), ['inner', true]);
+  }
+  await page.locator('iframe').evaluate(el => el.remove());
+  assert.equal(await page.evaluate(() => document.activeElement.localName), 'body');
+};
+
+T.framesetLayout = async ({page}) => {
+  await page.setViewportSize({width:800, height:600});
+  const html = `<!doctype html><frameset rows="50%,50%"><frameset cols="50%,50%">
+    <frame src="data:text/html,One"><frame src="data:text/html,Two">
+    </frameset><frame src="data:text/html,Three"></frameset>`;
+  await page.goto('data:text/html,' + encodeURIComponent(html));
+  assert.deepEqual(await page.locator('frame').evaluateAll(elements => elements.map(el => {
+    const {x,y,width,height} = el.getBoundingClientRect();
+    return [x,y,width,height];
+  })), [[0,0,397,297], [403,0,397,297], [0,303,800,297]]);
+  assert.deepEqual(await Promise.all(page.frames().slice(1).map(f => f.evaluate(() => [innerWidth, innerHeight]))),
+    [[397,297], [397,297], [800,297]]);
+};
+
+T.accessibleRelationships = async ({page, context}) => {
+  await page.setContent(`<style>button::before{content:"Save "}button::after{content:"!"}</style>
+    <div style="display:flex"><button style="order:2">report</button><button>copy</button></div>
+    <span hidden>First</span><span hidden>Second</span><input>`);
+  const client = await context.newCDPSession(page);
+  const names = async role => (await client.send('Accessibility.getFullAXTree')).nodes
+    .filter(n => n.role.value === role).map(n => n.name.value);
+  assert.deepEqual(await names('button'), ['Save report!', 'Save copy!']);
+  await page.evaluate(() => {
+    const [a,b] = document.querySelectorAll('span');
+    document.querySelector('input').ariaLabelledByElements = [b,a];
+  });
+  assert.deepEqual(await names('textbox'), ['Second First']);
+  await page.locator('span').first().evaluate(el => el.remove());
+  assert.deepEqual(await names('textbox'), ['Second']);
+  await client.detach();
+};
+
 T.accessibilityTree = async ({page, context}) => {
   await page.setContent(`<title>Cart</title><main>
     <h1>Checkout</h1><label for="q">Quantity</label><input id="q" value="4">

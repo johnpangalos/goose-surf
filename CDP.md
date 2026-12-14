@@ -117,8 +117,14 @@ snapshot alone leaves descendants unwatched. Disable the domain to
 release the subscription. Clients receive batches after page commands,
 so intermediate states within a command can be skipped.
 
-Accessible names and roles cover a subset of ARIA. Complex relationships,
-generated text boxes and layout-based reading order are incomplete.
+Labels and descriptions follow both ID references and explicit element
+references, including hidden labels. A detached target returns an ignored
+node for a partial tree query. Button names include literal text from
+`::before` and `::after`. The tree follows DOM order even when flex items
+have a different visual order.
+
+Complex relationships, generated text boxes and layout-based reading
+order remain incomplete. The browser does not implement `ariaNotify`.
 These snapshots cannot establish accessibility conformance.
 
 ## Console and network history

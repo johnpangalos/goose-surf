@@ -958,6 +958,7 @@ mixin(Element, Siblings);
 tag(Element, 'Element');
 unscopable(Element, ...CHILD, ...PARENT, 'slot');
 const attrChanged = (el, n, old, v, ns) => {
+  if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
   if (observers.length) record('attributes', el, { name: n, ns, old });
   const t = $.name(el);
   if (!ns) {
@@ -1343,6 +1344,54 @@ reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMo
 for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
   const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
   Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+}
+
+// ID references follow the current tree. Explicit element references survive
+// removal, but only targets in the same or an enclosing tree are visible.
+const ARIA_REFS = $.symbol('aria references');
+const ariaTargets = (el, attr, single = false) => {
+  const value = $.attr(el, attr);
+  if (value === null) return null;
+  const refs = el[ARIA_REFS] || hide(el, ARIA_REFS, {});
+  const entry = refs[attr] || (refs[attr] = {});
+  let list;
+  if (entry.explicit) {
+    list = entry.explicit.filter(target => hostIncludes($.root(target), el));
+  } else {
+    const root = $.root(el);
+    const ids = single ? [value] : value.split(/[\t\n\f\r ]+/);
+    list = [];
+    for (const id of ids) {
+      if (!id) continue;
+      const target = $.kind(root) === 1 && $.attr(root, 'id') === id ? root :
+        $.query(root, '#' + CSS.escape(id), false);
+      if (target) list.push(target);
+    }
+  }
+  if (single) return list[0] || null;
+  const last = entry.last;
+  if (last && last.length === list.length && list.every((el, i) => el === last[i])) return last;
+  return entry.last = Object.freeze(list);
+};
+for (const name of ['ActiveDescendant', 'Actions', 'Controls', 'DescribedBy', 'Details',
+                    'ErrorMessage', 'FlowTo', 'LabelledBy', 'Owns']) {
+  const attr = 'aria-' + lc(name), single = name === 'ActiveDescendant';
+  const prop = 'aria' + name + (single ? 'Element' : 'Elements');
+  Object.defineProperty(Element.prototype, prop, {
+    configurable: true, enumerable: true,
+    get() { return ariaTargets(this, attr, single); },
+    set(value) {
+      if (value == null) { this.removeAttribute(attr); return; }
+      if (!single && typeof value !== 'object' && typeof value !== 'function') throw new TypeError('Expected an iterable of Elements');
+      const list = single ? [value] : [...value];
+      for (const el of list) {
+        if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError('Expected an Element');
+      }
+      setStringAttribute(this, attr, '');
+      const refs = this[ARIA_REFS] || hide(this, ARIA_REFS, {});
+      refs[attr] = {explicit:list};
+    }
+  });
 }
 
 class SVGElement extends Element {

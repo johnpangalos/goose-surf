@@ -667,6 +667,24 @@ export class Page {
     return r;
   }
 
+  focusFrame(frame) {
+    if (frame === this.focused) return;
+    const previous = this.focused;
+    this.focused = frame;
+    // Local documents already share focus state. Notify only the process
+    // boundaries leaving or entering the chain of focused frames.
+    const active = new Set();
+    for (let f = frame; f; f = f.parent) active.add(f.engine?.owner);
+    for (let f = previous; f?.parent && !active.has(f.engine?.owner); f = f.parent) {
+      if (f.engine && f.engine.owner !== f.parent.engine?.owner)
+        f.hook('frameBlur').catch(() => {});
+    }
+    for (let f = frame; f.parent; f = f.parent) {
+      if (f.engine?.owner !== f.parent.engine?.owner)
+        f.parent.hook('frameFocus', {key:f.key}).catch(() => {});
+    }
+  }
+
   async #mouse(p) {
     const grabbed = this.#grab?.engine && p.type !== 'mousePressed' ? this.#grab : null;
     let target;
@@ -675,7 +693,7 @@ export class Page {
       target = { frame: grabbed, x: p.x - o.x, y: p.y - o.y };
     } else target = await this.main.hit(p.x, p.y);
     const { frame, x, y } = target;
-    if (p.type === 'mousePressed') this.focused = this.#grab = frame;
+    if (p.type === 'mousePressed') { this.#grab = frame; this.focusFrame(frame); }
     if (p.type === 'mouseReleased') this.#grab = null;
     return frame.call('Input.dispatchMouseEvent', frame.main ? p : { ...p, x, y });
   }

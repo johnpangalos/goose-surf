@@ -26,14 +26,15 @@ const tests = json(process.env.TESTS ?? join(upstream, 'tests/wpt-tests.json'))
 // The order spreads slow neighbours over the lanes and is the same every time.
 const spread = tests.map((t, i) => [(i * 7919) % 10007, t]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
 const out = mkdtempSync(join(tmpdir(), 'ks-wpt-'));
-// Apply our navigation fix to a private copy of the pinned runner. Keep
+// Apply navigation and accessibility support to a private runner copy. Keep
 // the checkout untouched and fail loudly if the patch no longer applies.
 const runner = join(out, 'wpt-exec.mjs');
 copyFileSync(join(upstream, 'scripts/wpt-exec.mjs'), runner);
-for (const name of ['wpt-shared.mjs', 'wpt-testdriver.mjs', 'wpt-ref-cache.mjs'])
+copyFileSync(join(upstream, 'scripts/wpt-testdriver.mjs'), join(out, 'wpt-testdriver.mjs'));
+for (const name of ['wpt-shared.mjs', 'wpt-ref-cache.mjs'])
   symlinkSync(join(upstream, 'scripts', name), join(out, name));
 symlinkSync(join(upstream, 'node_modules'), join(out, 'node_modules'));
-execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch')], { cwd: out });
+execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch'), here('wpt-testdriver.patch')], { cwd: out });
 // Every result is measured, so what upstream fails must not shorten a test.
 writeFileSync(join(out, 'expectations.json'), '{}');
 

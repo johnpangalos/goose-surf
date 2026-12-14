@@ -281,7 +281,7 @@ export class Frame {
         if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
         break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
-      case 'focus': page.focused = this; break;
+      case 'focus': page.focusFrame(this); break;
       case 'scrollOn': this.parent?.hook('frameScroll', { key: this.key, ...data }).catch(() => {}); break;
       case 'blobURL': page.context.blobURL(this.engine,this.origin,data); break;
       case 'port': page.context.ports.post(data, this.engine); break;
