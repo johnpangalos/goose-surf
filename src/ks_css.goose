@@ -860,7 +860,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             css_longhand(es, id, mark, n, lo, hi, imp);
             // layout takes less than all of these
             let t = es.vt[mark];
-            if id == X_TEXT_TRANSFORM || id == X_TEXT_INDENT || id == X_TEXT_OVERFLOW || (id == X_MIN_WIDTH || id == X_MAX_WIDTH || id == X_MIN_HEIGHT || id == X_MAX_HEIGHT) && t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") {
+            if id == X_TEXT_TRANSFORM || id == X_TEXT_OVERFLOW || (id == X_MIN_WIDTH || id == X_MAX_WIDTH || id == X_MIN_HEIGHT || id == X_MAX_HEIGHT) && t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") {
                 es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
             }
         }
@@ -974,7 +974,76 @@ fn css_space_word(es: const Es&, t: VTok) -> i64 {
     if str_eq_ascii(es, t.s, "collapse") || str_eq_ascii(es, t.s, "preserve") || str_eq_ascii(es, t.s, "preserve-breaks") || str_eq_ascii(es, t.s, "preserve-spaces") || t.s == W_BREAK_SPACES { return 2; }
     return 0;
 }
+// Reject malformed transform functions before the cascade. Skipping one
+// during placement would already have displaced an earlier valid value.
+fn css_transform_args(es: Es&, name: i64, mark: i64) -> bool {
+    let n = es.vt.len - mark;
+    if n == 0 || n % 2 == 0 { return false; }
+    let count = (n + 1) / 2;
+    let scale = name_is(es, name, "scale") || name_is(es, name, "scale3d") || name_is(es, name, "scalex") ||
+        name_is(es, name, "scaley") || name_is(es, name, "scalez");
+    let depth = name_is(es, name, "perspective");
+    let z = name_is(es, name, "translatez");
+    let translate = z || name_is(es, name, "translate") || name_is(es, name, "translatex") ||
+        name_is(es, name, "translatey") || name_is(es, name, "translate3d");
+    let axis = name_is(es, name, "rotate3d");
+    let matrix = name_is(es, name, "matrix") || name_is(es, name, "matrix3d");
+    if name_is(es, name, "scale") || name_is(es, name, "translate") || name_is(es, name, "skew") {
+        if count > 2 { return false; }
+    } else if name_is(es, name, "scale3d") || name_is(es, name, "translate3d") {
+        if count != 3 { return false; }
+    } else if axis {
+        if count != 4 { return false; }
+    } else if matrix {
+        if count != (if name_is(es, name, "matrix") { 6 } else { 16 }) { return false; }
+    } else if count != 1 || !(scale || translate || depth || name_is(es, name, "rotate") ||
+        name_is(es, name, "rotatex") || name_is(es, name, "rotatey") || name_is(es, name, "rotatez") ||
+        name_is(es, name, "skewx") || name_is(es, name, "skewy")) { return false; }
+    for i in count {
+        if i > 0 {
+            let comma = es.vt[mark + 2 * i - 1];
+            if comma.t != VT_CHAR || comma.s != ',' { return false; }
+        }
+        let v = es.vt[mark + 2 * i];
+        if v.t == VT_FUNC && css_is_math(es, v.s) { continue; }
+        if matrix || axis && i < 3 {
+            if v.t != VT_NUM { return false; }
+        } else if scale {
+            if v.t != VT_NUM && !(v.t == VT_DIM && v.s == U_PCT) { return false; }
+        } else if translate || depth {
+            if depth && v.t == VT_IDENT && v.s == W_NONE { continue; }
+            if v.t == VT_NUM && v.a == 0.0 { continue; }
+            if v.t != VT_DIM || (depth || z || i == 2) && v.s == U_PCT || depth && v.a < 0.0 ||
+                css_value(es, v, 'l').k != CV_DIM { return false; }
+        } else if !(v.t == VT_DIM && css_angle(v.s) || v.t == VT_NUM && v.a == 0.0) { return false; }
+    }
+    return true;
+}
+fn css_transform_ok(es: Es&, m: i64, n: i64) -> bool {
+    if n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s == W_NONE { return true; }
+    let mark = es.vt.len;
+    for i in m..(m + n) {
+        let t = es.vt[i];
+        if t.t != VT_FUNC { return false; }
+        css_tokens(es, t.lo, t.hi);
+        let ok = css_transform_args(es, t.s, mark);
+        es.vt.resize(mark);
+        if !ok { return false; }
+    }
+    return true;
+}
 fn css_wide(es: const Es&, t: VTok) -> bool { return t.t == VT_IDENT && (t.s == W_INHERIT || t.s == W_INITIAL || t.s == W_UNSET || css_reverts(t.s)); }
+// Do not widen every style slot for two text-indent modifiers. The
+// specified dimension and calc() both have a spare b. Once resolved,
+// the flags follow the percent bit in CV_LEN.s or the basis bit in
+// CV_CALC.b. Inheritance and style snapshots copy the value as a unit.
+const INDENT_HANGING: i32 = 2;
+const INDENT_EACH_LINE: i32 = 4;
+fn indent_flags(v: CVal) -> i32 {
+    if v.k == CV_LEN && v.s > 1 { return v.s & 6; }
+    if v.k == CV_CALC { return (v.b as! i32) & 6; }
+    return 0;
+}
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
     if id == X_WRITING_MODE && n == 1 && t.t == VT_IDENT {
@@ -1036,12 +1105,16 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
                 if length.k == CV_NONE { return; }
             }
         }
-        css_push(es,id,length,imp);
+        if length.k != CV_DIM && length.k != CV_CALC { return; }
+        if hanging { length.b = INDENT_HANGING as f64; }
+        if each_line { length.b += INDENT_EACH_LINE as f64; }
+        css_push(es, id, length, imp);
         return;
     }
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
     if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
     if ty == 's' {
+        if id == X_TRANSFORM && !css_transform_ok(es, m, n) { return; }
         if id == X_BACKGROUND_POSITION {
             var convert = false;
             for i in m..(m+n) {
@@ -3051,7 +3124,7 @@ fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     }
     return r;
 }
-fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1)) || (v.k == CV_CALC && v.b != 0.0) || (v.k == CV_SIZE && v.b == SIZE_PERCENT as f64); }
+fn s_pct(es: const Es&, st: i64, p: i64) -> bool { let v = es.cvals[es.styles[st].values + p]; return (v.k == CV_LEN && (v.b != 0.0 || v.s == 1 || p == X_TEXT_INDENT && v.s > 1 && (v.s & 1) != 0)) || (v.k == CV_CALC && v.b != 0.0) || (v.k == CV_SIZE && v.b == SIZE_PERCENT as f64); }
 // The font size of a style whose lengths are about to be told.
 fn fs_for(es: Es&, st: i64) -> f64 { es.cx_zoom = st_zoom(es, st); return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
 fn s_fs(es: const Es&, st: i64) -> f64 { return es.cvals[es.styles[st].values + X_FONT_SIZE].a; }
@@ -5980,6 +6053,12 @@ recursive fn style_set(es: Es&, st: i64, p: i64, v: CVal) {
         es.motion_inherits[p] = v.k == CV_KW && (v.s == W_INHERIT || v.s == W_UNSET && es.css_inh[p]);
     }
     style_put(es, st, p, v);
+    if p == X_TEXT_INDENT && v.b >= 2.0 && (v.k == CV_DIM || v.k == CV_CALC) {
+        let i = es.styles[st].values + p;
+        let x = es.cvals[i];
+        if x.k == CV_LEN { es.cvals[i].s = (if x.s == 1 { 1 } else { 0 }) + (v.b as! i32); }
+        else if x.k == CV_CALC { es.cvals[i].b = 1.0 + v.b; }
+    }
     if v.k != CV_CALC && p != X_OPACITY && p != X_FONT_WEIGHT { return; }
     let at = es.styles[st].values + p;
     var x = es.cvals[at];
@@ -6393,6 +6472,8 @@ fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
     if v.k == CV_STR { return v.s; }
     let z = st_zoom(es, st);
     if v.k == CV_LEN { if p == X_FONT_SIZE { v.a = min(10000.0, v.a); } v.a = v.a / z; }
+    let indent = if p == X_TEXT_INDENT { indent_flags(v) } else { 0 };
+    if indent != 0 && v.k == CV_LEN { v.s = v.s & 1; }
     if p == X_BORDER_SPACING {
         var y = sv(es, st, X_BORDER_SPACING_Y);
         y.a = y.a / z;
@@ -6437,6 +6518,11 @@ fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
         else if v.a == 0.0 { units_num(es, (v.b as f32) as f64); units_ascii(es, "%"); }
         else { units_ascii(es, "calc("); units_num(es, v.b); if v.a < 0.0 { units_ascii(es, "% - "); units_num(es, 0.0 - v.a); } else { units_ascii(es, "% + "); units_num(es, v.a); } units_ascii(es, "px)"); }
     }
-    else if v.k == CV_CALC || v.k == CV_SIZE { return v.s; }
+    else if v.k == CV_CALC || v.k == CV_SIZE {
+        if indent == 0 { return v.s; }
+        units_add(es, v.s);
+    }
+    if (indent & INDENT_HANGING) != 0 { units_ascii(es, " hanging"); }
+    if (indent & INDENT_EACH_LINE) != 0 { units_ascii(es, " each-line"); }
     return str_from_tail(es, u0);
 }

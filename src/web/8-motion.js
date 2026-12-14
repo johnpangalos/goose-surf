@@ -257,7 +257,7 @@ const transformOps = text => {
   const ops = [];
   let s = text.trim();
   while (s) {
-    const m = /^([a-z0-9]+)\(([^()]*)\)\s*/i.exec(s);
+    const m = /^([a-z0-9]+)\(((?:[^()]|\([^()]*\))*)\)\s*/i.exec(s);
     if (!m) return null;
     const name = lc(m[1]), args = m[2].split(',').map(a => a.trim());
     s = s.slice(m[0].length);
@@ -271,8 +271,24 @@ const transformOps = text => {
   }
   return ops;
 };
+// Promote related 2D and 3D functions before deciding where the
+// lists diverge. A 2D scale leaves Z unchanged, translation adds zero.
+const commonOps = (a, b) => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x.kind === y.kind) continue;
+    const k = x.kind.startsWith('scale') ? 'scale' : x.kind.startsWith('translate') ? 'translate' : '';
+    if (!k || !y.kind.startsWith(k)) continue;
+    const identity = k === 'scale' ? '1' : '0px';
+    for (const op of [x, y]) {
+      if (op.kind === k + 'z') op.args.unshift(identity, identity);
+      if (op.kind === k) op.args.push(identity);
+      op.kind = k + '3d';
+    }
+  }
+};
 const transformValue = (kind, text) => {
-  if (text === undefined) return [kind === 'scale' || kind === 'scale3d' ? 1 : 0, ''];
+  if (text === undefined) return [kind.startsWith('scale') ? 1 : 0, ''];
   const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i.exec(text);
   if (!m) return null;
   const n = +m[1], unit = lc(m[2]);
@@ -282,7 +298,9 @@ const transformValue = (kind, text) => {
 };
 const argumentPlan = (kind, a, b) => {
   const x = transformValue(kind, a), y = transformValue(kind, b);
-  if (!x || !y) return null;
+  if (!x || !y) {
+    return kind.startsWith('translate') ? coordinatePlan(a || '0px', b || '0px', false, false) : null;
+  }
   const u = x[0], v = y[0];
   if (x[1] === y[1] || !u || !v) {
     const unit = u ? x[1] : y[1] || x[1];
@@ -402,27 +420,41 @@ const axisAngle = op => {
   if (!length) return [0,0,1,0];
   return [...axis.map(x => x / length), v[0]];
 };
-const rotationPlan = (left, right) => {
-  const a = axisAngle(left), b = axisAngle(right);
+const quaternion = v => {
+  const half = v[3] * Math.PI / 360;
+  return [...v.slice(0, 3).map(x => x * Math.sin(half)), Math.cos(half)];
+};
+const combineTurns = ([x,y,z,w], [u,v,r,t]) =>
+  [w*u+x*t+y*r-z*v, w*v+y*t+z*u-x*r, w*r+z*t+x*v-y*u, w*t-x*u-y*v-z*r];
+// Individual rotate and rotation functions use the same axis/angle
+// interpolation. Keep whole turns about a shared axis. For different
+// axes, rotate along the shorter arc, or multiply for composition.
+const turnPlan = (a, b, add, format) => {
   if (!a || !b) return null;
   const dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
   if (!a[3] || !b[3] || dot > 1 - 1e-12) {
-    const axis = (a[3] ? a : b).slice(0, 3).join(', ');
-    return p => `rotate3d(${axis}, ${lerp(a[3], b[3], p)}deg)`;
+    const [x, y, z] = a[3] ? a : b;
+    return t => format(x, y, z, add ? a[3] + b[3] : lerp(a[3], b[3], t));
   }
-  // Spherical interpolation along the shorter arc between orientations.
-  const quaternion = v => {
-    const half = v[3] * Math.PI / 360;
-    return [...v.slice(0, 3).map(x => x * Math.sin(half)), Math.cos(half)];
-  };
-  const turn = quaternionPlan(quaternion(a), quaternion(b));
-  return p => {
-    const [i,j,k,w] = turn(p);
-    const length = Math.hypot(i, j, k);
-    if (length < 1e-12) return 'rotate(0deg)';
-    return `rotate3d(${i/length}, ${j/length}, ${k/length}, ${2 * Math.atan2(length, w)}rad)`;
+  // With different axes, a complete revolution is the identity.
+  if (!(a[3] % 360) && !(b[3] % 360)) return () => format();
+  if (!(a[3] % 360)) return t => !add && t === 0 ? format() : format(b[0], b[1], b[2], add ? b[3] : t * b[3]);
+  if (!(b[3] % 360)) return t => !add && t === 1 ? format() : format(a[0], a[1], a[2], add ? a[3] : (1 - t) * a[3]);
+  const p = quaternion(a), q = quaternion(b);
+  const turn = add ? () => combineTurns(p, q) : quaternionPlan(p, q);
+  return t => {
+    const [x, y, z, w] = turn(t);
+    const length = Math.hypot(x, y, z);
+    if (length < 1e-12) return format();
+    return format(x/length, y/length, z/length, 2 * Math.atan2(length, w) * 180 / Math.PI);
   };
 };
+const rotationFunction = (x, y, z, angle) => angle === undefined ? 'rotate(0deg)' :
+  `rotate3d(${x}, ${y}, ${z}, ${angle}deg)`;
+const rotateProperty = (x, y, z, angle) => angle === undefined ? '0deg' :
+  [x,y,z,angle].map(n => round(n, 9)).join(' ') + 'deg';
+const rotationPlan = (left, right, add = false) =>
+  turnPlan(axisAngle(left), axisAngle(right), add, rotationFunction);
 const quaternionPlan = (x, y) => {
   const cos = x.reduce((sum, n, i) => sum + n * y[i], 0);
   const arc = Math.acos(Math.min(1, Math.abs(cos))), sin = Math.sin(arc);
@@ -435,6 +467,7 @@ const quaternionPlan = (x, y) => {
 const transformPlan = (from, to, target) => {
   const a = transformOps(from), b = transformOps(to);
   if (!a || !b) return null;
+  commonOps(a, b);
   // Combine punctuation, units and constant arguments once per keyframe
   // pair. Only changing numeric slots or more complex plans run per frame.
   const slots = [];
@@ -466,7 +499,15 @@ const transformPlan = (from, to, target) => {
       slot(turn);
       continue;
     }
-    if (kind === 'matrix' || kind === 'matrix3d' || mismatch) {
+    // A pair of matrices is a single matching transform function.
+    // Folding later operations into this pair would lose whole turns.
+    if (kind.startsWith('matrix') && (!mismatch || right.kind.startsWith('matrix'))) {
+      const pair = matrixPlan(left ? [left] : [], right ? [right] : [], target);
+      if (!pair) return null;
+      slot(pair);
+      continue;
+    }
+    if (mismatch) {
       const suffix = matrixPlan(a.slice(i), b.slice(i), target);
       if (!suffix) return null;
       slot(suffix);
@@ -715,6 +756,40 @@ const insetPlan = (target, pe, from, to, add = false) => {
     return l === r ? l : l + ' ' + r;
   });
 };
+// The three individual transform properties use their own identity
+// values. Expand missing axes before combining effects or sampling.
+const originProperty = k => k === 'transform-origin' || k === 'perspective-origin';
+const individual = k => k === 'translate' || k === 'scale' || k === 'rotate' || originProperty(k);
+const rotateAxis = args => {
+  if (args.length === 0) return axisAngle(null);
+  const kind = args.length === 4 ? 'rotate3d' : args.length === 2 ? 'rotate' + args[0] : 'rotate';
+  return axisAngle({kind, args});
+};
+const individualPlan = (k, from, to, add = false) => {
+  if (from === 'none' && to === 'none') return () => 'none';
+  const a = from === 'none' ? [] : CSSP.splitTop(from);
+  const b = to === 'none' ? [] : CSSP.splitTop(to);
+  if (k === 'rotate') return turnPlan(rotateAxis(a), rotateAxis(b), add, rotateProperty);
+  if (k === 'scale') {
+    const vector = ([x = '1', y = x, z = '1']) => [+x, +y, +z];
+    const x = vector(a), y = vector(b);
+    if (!x.every(Number.isFinite) || !y.every(Number.isFinite)) return null;
+    const combine = add ? (a,b) => a * b : lerp;
+    return at => {
+      const i = round(combine(x[0], y[0], at), 7);
+      const j = round(combine(x[1], y[1], at), 7);
+      const z = round(combine(x[2], y[2], at), 7);
+      return z !== 1 ? i + ' ' + j + ' ' + z : i === j ? str(i) : i + ' ' + j;
+    };
+  }
+  const axes = [0,1,2].map(n => coordinatePlan(a[n] || '0px', b[n] || '0px', false, add));
+  if (!axes.every(Boolean)) return null;
+  return at => {
+    const x = axes[0](at), y = axes[1](at), z = axes[2](at);
+    if (z !== '0px') return x + ' ' + y + ' ' + z;
+    return y !== '0px' || originProperty(k) ? x + ' ' + y : x;
+  };
+};
 const basicPlan = (prop, from, to, add = false) => {
   const a = basicParts(prop, from), b = basicParts(prop, to);
   if (!a || !b || a.type !== b.type || a.box !== b.box || a.fill !== b.fill || a.values.length !== b.values.length) return null;
@@ -871,6 +946,8 @@ const geometryPlan = (prop, a, b) => {
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
 const computedPaint = (el, pe, prop, text) => {
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
+  if (originProperty(prop) || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
   if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
       /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
@@ -1296,14 +1373,69 @@ const accumulateMatrix = (base, extra, target) => {
     b = decompose3D(parseTransform(extra, target).m);
   } catch { return extra; }
   if (!a || !b) return extra;
-  const [x,y,z,w] = a.q, [u,v,r,t] = b.q;
-  const q = [w*u+x*t+y*r-z*v, w*v+y*t+z*u-x*r, w*r+z*t+x*v-y*u, w*t-x*u-y*v-z*r];
+  const q = combineTurns(a.q, b.q);
   const add = name => a[name].map((n, i) => n + b[name][i]);
   const depth = add('perspective');
   depth[3] -= 1;
   return compose3D(q, add('shear'), depth, add('offset'), add('scale').map(n => n - 1));
 };
+// Accumulation adds each compatible transform's delta from identity.
+// Preserve a shared prefix, pad the shorter list with identity, and
+// decompose just the suffix from the first incompatible pair.
+const accumulatedOp = (a, b, target) => {
+  const k = a.kind;
+  if (k.startsWith('rotate') && b.kind.startsWith('rotate')) {
+    const turn = rotationPlan(a, b, true);
+    return turn ? turn(1) : null;
+  }
+  if (k.startsWith('matrix') && b.kind.startsWith('matrix')) return accumulateMatrix(a.text, b.text, target);
+  if (k !== b.kind) return null;
+  if (k === 'perspective') {
+    const x = inverseDepth(a), y = inverseDepth(b);
+    if (x === null || y === null) return null;
+    return x + y ? 'perspective(' + (1 / (x + y)) + 'px)' : 'perspective(none)';
+  }
+  const scale = k.startsWith('scale'), skew = k.startsWith('skew');
+  if (!scale && !skew && !k.startsWith('translate')) return null;
+  const args = [];
+  for (let i = 0; i < Math.max(a.args.length, b.args.length); i++) {
+    const x = transformValue(k, a.args[i]), y = transformValue(k, b.args[i]);
+    if (!x || !y) return null;
+    if (scale) args.push(str(x[0] + y[0] - 1));
+    else if (skew) args.push((x[0] + y[0]) + 'deg');
+    else {
+      const px = v => v[0] + (v[1] || 'px');
+      const plan = coordinatePlan(px(x), px(y), false, true);
+      if (!plan) return null;
+      args.push(plan(1));
+    }
+  }
+  return k + '(' + args.join(', ') + ')';
+};
+const accumulateTransforms = (base, extra, target) => {
+  const a = transformOps(base), b = transformOps(extra);
+  if (!a || !b) return accumulateMatrix(base, extra, target);
+  commonOps(a, b);
+  const out = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (!a[i] || !b[i]) out.push((a[i] || b[i]).text.trim());
+    else {
+      const pair = accumulatedOp(a[i], b[i], target);
+      if (pair === null) {
+        const suffix = steps => steps.slice(i).map(s => s.text).join(' ');
+        out.push(accumulateMatrix(suffix(a),suffix(b),target));
+        break;
+      }
+      out.push(pair);
+    }
+  }
+  return out.join(' ') || 'none';
+};
 const compositeValue = (k, base, extra, op, target, pe = '') => {
+  if (individual(k)) {
+    const plan = individualPlan(k, base, extra, true);
+    return plan ? plan(1) : extra;
+  }
   if (k === 'text-decoration-inset') {
     const plan = insetPlan(target, pe, base, extra, true);
     return plan ? plan(1) : extra;
@@ -1316,9 +1448,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
   if (k === 'filter' || k === 'backdrop-filter' || k === 'transform') {
     if (base === 'none') return extra;
     if (extra === 'none') return base;
-    if (op === 'accumulate' && k === 'transform' && (/matrix(?:3d)?\(/i.test(base) || /matrix(?:3d)?\(/i.test(extra))) {
-      return accumulateMatrix(base, extra, target);
-    }
+    if (op === 'accumulate' && k === 'transform') return accumulateTransforms(base,extra,target);
     if (op === 'accumulate' && k !== 'transform' && !base.includes('drop-shadow(') && !extra.includes('drop-shadow(')) {
       return mixFilter(base, extra, 1, true) || extra;
     }
@@ -1544,6 +1674,7 @@ const sampleInto = (a, out, sample) => {
     const p = y.at === x.at ? 1 : (progress - x.at) / (y.at - x.at);
     if (x.plan === undefined) {
       if (k === 'transform') x.plan = transformPlan(x.value, y.value, s.target);
+      else if (individual(k)) x.plan = individualPlan(k, x.value, y.value);
       else if (shadowProperty(k)) x.plan = shadowPlan(k, x.value, y.value) || (p => p < .5 ? x.value : y.value);
       else if (modernColors.test(x.value) || modernColors.test(y.value)) x.plan = oklabPlan(x.value,y.value);
       else if (k === 'text-decoration-inset') x.plan = insetPlan(s.target, s.pseudo || '', x.value, y.value);
@@ -2287,6 +2418,9 @@ const startTransition = (box, prop, was, now, cachedProps, changed) => {
     if (geo !== undefined) {
       interpolable = geo !== null;
       plan = geo === null ? (p => p < 0.5 ? from : now) : geo;
+    } else if (individual(prop)) {
+      plan = individualPlan(prop, from, now);
+      interpolable = !!plan;
     } else if (prop === 'text-decoration-inset') {
       plan = insetPlan(n, pseudo || '', from, now);
       interpolable = !!plan;

@@ -4951,6 +4951,72 @@ T.paintInterpolation = async ({page}) => {
     'rgba(0, 128, 0, 0.5) 5px 5px 5px 1px','5.5px','calc(12.5% + 5px)','6px']);
 };
 
+T.animatedTransforms = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin:0 }
+    main { width:160px; height:80px; font-size:20px; transform-origin:0 0 }
+    p { transform:translateX(19px); transform:30px; transform:rotate(1px); transform:matrix(1,2) }
+  </style><main></main><p></p>`);
+  const result = await page.evaluate(() => {
+    const n = document.querySelector('main');
+    const sample = (key, from, to, base) => {
+      if (base) n.style[key] = base;
+      const a = n.animate({[key]:[from,to]}, {duration:1000, composite:base ? 'accumulate' : 'replace'});
+      a.pause();
+      a.currentTime = 500;
+      const r = n.getBoundingClientRect();
+      const value = key.endsWith('Origin') ? getComputedStyle(n)[key]
+        : [r.x, r.y, r.width, r.height].map(v => Math.round(v * 100) / 100 || 0);
+      a.cancel();
+      n.style[key] = '';
+      return value;
+    };
+    return [
+      document.querySelector('p').getBoundingClientRect().x,
+      sample('translate','5px 25%','50% 2em'),
+      sample('scale','100% 150%','300% 250% 2'),
+      sample('rotate','x 90deg','y 90deg'),
+      sample('transformOrigin','left 10px','right 50% 10px'),
+      sample('perspectiveOrigin','left 10px','right 50%'),
+      sample('transform','translateZ(0px) rotate(0deg)','translateX(80px) rotate(360deg)'),
+      sample('transform','matrix(1,0,0,1,0,0) rotate(0deg)','matrix(2,0,0,2,0,0) rotate(360deg)'),
+      sample('transform','translateX(2em)','translateX(50%)','translateX(10px)'),
+      sample('transform','skewX(20deg)','skewX(60deg)','skewX(10deg)'),
+    ];
+  });
+  assert.deepEqual(result, [19, [42.5,30,160,80], [0,0,320,160], [0,0,133.33,106.67],
+    '80px 25px 5px', '80px 25px', [-120,-80,160,80], [-240,-120,240,120],
+    [70,0,160,80], [0,0,255.34,80]]);
+};
+
+T.lineIndentation = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin:0 }
+    section { width:80px; font:10px/10px monospace }
+    i { display:inline-block; width:36px; height:10px }
+    aside { position:relative; width:80px; height:10px; text-indent:20px }
+    b { position:absolute; width:10px; height:10px }
+  </style><section><main><i></i><i></i><i></i><br><i></i><i></i><i></i></main></section>
+  <aside><b></b></aside><aside><b style="display:block"></b>text</aside>`);
+  const result = await page.evaluate(() => {
+    const parent = document.querySelector('section'), n = parent.firstChild;
+    const offsets = (value, dir = 'ltr') => {
+      parent.dir = dir;
+      parent.style.textIndent = value;
+      return [getComputedStyle(n).textIndent, ...Array.from(n.querySelectorAll('i'), i => i.offsetLeft)];
+    };
+    return [offsets('20px each-line'), offsets('hanging 20px'), offsets('each-line hanging 2em'),
+      offsets('calc(2em + 10%) hanging','rtl'), Array.from(document.querySelectorAll('b'), b => b.offsetLeft)];
+  });
+  assert.deepEqual(result, [
+    ['20px each-line',20,0,36,20,0,36],
+    ['20px hanging',0,36,20,20,20,20],
+    ['20px hanging each-line',0,36,20,0,36,20],
+    ['calc(10% + 20px) hanging',44,8,16,16,16,16],
+    [20,0],
+  ]);
+};
+
 T.composedTransform = async ({page}) => {
   await page.setContent('<!doctype html><main style="transform:matrix(0,1,-1,0,100,0)"></main>');
   const samples = await page.evaluate(() => {

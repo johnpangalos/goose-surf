@@ -835,7 +835,7 @@ const finish = (el, p, v, pe, keyframe = false) => {
 };
 // Names of the custom properties an element has.
 // What a property's value is like where layout keeps less than all of it.
-const WHOLE = { 'text-transform': / |full-/, 'text-indent': /hanging|each-line/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
+const WHOLE = { 'text-transform': / |full-/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
 const CLAMPED_NATIVE = new Set(['fill-opacity', 'stroke-opacity', 'stop-opacity', 'flood-opacity', 'stroke-miterlimit', 'r', 'rx', 'ry']);
 const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(el, n, '') !== ''); };
 const get = (el, name, pe, plain) => {

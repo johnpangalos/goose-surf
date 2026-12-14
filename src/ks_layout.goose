@@ -1800,20 +1800,25 @@ recursive fn intrinsic_content_in(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
     return lo, hi;
 }
-// Only the first inline run in a block owns the indent. A flex or
-// grid item starts a new formatting context, even when anonymous.
-fn first_indent(es: Es&, b: i64, width: f64) -> f64 {
+// Distinguish the first line of the block, a forced break and a soft
+// wrap. Anonymous runs can resume an existing block after a block child.
+fn line_indents(es: Es&, b: i64, width: f64) -> f64, f64, f64 {
     let x = es.boxes[b];
     let indent = s_len(es, x.st, X_TEXT_INDENT, width);
-    if indent == 0.0 || !x.anon || x.parent < 0 { return indent; }
-    let p = es.boxes[x.parent];
-    if p.kind != BX_BLOCK { return indent; }
-    var c = p.first;
-    while c >= 0 && c != b {
-        if es.boxes[c].out == 0 { return 0.0; }
-        c = es.boxes[c].next;
+    if indent == 0.0 { return 0.0, 0.0, 0.0; }
+    let flags = indent_flags(sv(es, x.st, X_TEXT_INDENT));
+    let hanging = (flags & INDENT_HANGING) != 0;
+    let each = (flags & INDENT_EACH_LINE) != 0;
+    let soft = if hanging { indent } else { 0.0 };
+    let hard = if each != hanging { indent } else { 0.0 };
+    if x.anon && x.parent >= 0 && es.boxes[x.parent].kind == BX_BLOCK {
+        var c = es.boxes[x.parent].first;
+        while c >= 0 && c != b {
+            if es.boxes[c].out == 0 { return hard, hard, soft; }
+            c = es.boxes[c].next;
+        }
     }
-    return indent;
+    return (if hanging { 0.0 } else { indent }), hard, soft;
 }
 recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     let k = es.boxes[b].kind;
@@ -1827,10 +1832,14 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         join_items(es, b, mark);
         kern_items(es, mark);
         // A percentage depends on the eventual containing width. Use
-        // only the fixed part for intrinsic sizing, on the first line.
+        // only the fixed part for intrinsic sizing. Max-content has no
+        // soft wraps, min-content takes every available break.
         var line = 0.0;
+        var hard = 0.0;
+        var soft = 0.0;
         if es.items.len > mark && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) == 0 {
-            line = first_indent(es, b, 0.0);
+            let start, forced, wrapped = line_indents(es, b, 0.0);
+            line = start; hard = forced; soft = wrapped;
         }
         var seg = line;
         var at_start = true;
@@ -1838,27 +1847,27 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         var tail = 0.0;
         for i in mark..es.items.len {
             let it = es.items[i];
-            if it.k == IT_BR { lo = max(lo, seg - tail); hi = max(hi, line - hang); seg = 0.0; line = 0.0; hang = 0.0; tail = 0.0; continue; }
+            if it.k == IT_BR { lo = max(lo, seg - tail); hi = max(hi, line - hang); seg = hard; line = hard; at_start = true; hang = 0.0; tail = 0.0; continue; }
             if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line - hang); line = 0.0; hang = 0.0; } line += it.w; continue; }
             if it.k == IT_ABS { continue; }
             if it.k == IT_SPACE {
                 line += it.w;
                 hang += it.w;
-                if it.wrap { lo = max(lo, seg - tail); seg = 0.0; tail = 0.0; } else { seg += it.w; tail += it.w; }
+                if it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; } else { seg += it.w; tail += it.w; }
                 continue;
             }
             if it.k == IT_WORD || it.k == IT_ATOM { hang = 0.0; }
             if it.k == IT_ATOM {
-                if !at_start && it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg - tail); seg = 0.0; }
+                if !at_start && it.wrap && it.stuck & 1 == 0 { lo = max(lo, seg - tail); seg = soft; }
                 at_start = false;
                 tail = 0.0;
                 seg += it.m;
-                if it.wrap && it.stuck & 2 == 0 { lo = max(lo, seg); seg = 0.0; }
+                if it.wrap && it.stuck & 2 == 0 { lo = max(lo, seg); seg = soft; }
                 line += it.w; continue; }
             if it.k == IT_WORD { tail = 0.0; at_start = false; }
             seg += it.w;
             line += it.w;
-            if it.brk && it.wrap { lo = max(lo, seg); seg = 0.0; }
+            if it.brk && it.wrap { lo = max(lo, seg); seg = soft; }
         }
         lo = max(lo, seg - tail);
         hi = max(lo, max(hi, line - hang));
@@ -2838,6 +2847,13 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var y = 0.0;
     var p = mark;
     var first = true;
+    var indent = 0.0;
+    var hard_indent = 0.0;
+    var soft_indent = 0.0;
+    if p < end && (bfl & LF_FIXED_BLOCK_OK) == 0 {
+        let start, hard, soft = line_indents(es, b, cw);
+        indent = start; hard_indent = hard; soft_indent = soft;
+    }
     var lined = false;   // has there been a line, and how far down does what's in it reach, from where the next starts
     var ruled = 0.0;
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
@@ -2853,8 +2869,6 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var l = 0.0;
         var r = cw;
         if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
-        var indent = 0.0;
-        if first && (bfl & LF_FIXED_BLOCK_OK) == 0 { indent = first_indent(es, b, cw); }
         var x = indent;
         var bp: i64 = -1;
         var i = p;
@@ -2886,7 +2900,20 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 i += 1;
                 continue;
             }
-            if it.k == IT_ABS { has_abs = true; var at = x0 + l + x; if is_rtl(es, b) { at = x0 + r - x; } bx_set_sux(es, it.box, at); bx_set_suy(es, it.box, y0 + y); i += 1; continue; }
+            if it.k == IT_ABS {
+                has_abs = true;
+                // Only an inline placeholder participates in the indent.
+                // A block starts at the containing block's inline edge,
+                // even when a float pushes later text to the next line.
+                var at = if rtl { x0 + cw } else { x0 };
+                if es.styles[es.boxes[it.box].st].was_inline {
+                    at = if rtl { x0 + r - x } else { x0 + l + x };
+                }
+                bx_set_sux(es, it.box, at);
+                bx_set_suy(es, it.box, y0 + y);
+                i += 1;
+                continue;
+            }
             if it.k == IT_BR { i += 1; forced = true; while i < end && es.items[i].k == IT_CLOSE { has_open = true; i += 1; } break; }
             if it.k == IT_OPEN || it.k == IT_CLOSE { has_open = true; }
             if it.k == IT_ATOM { has_atom = true; }
@@ -3036,7 +3063,10 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         lined = !blank;
         // -- position
         var lx = l;
-        let room = r - l - lw;
+        // An empty line does not spend the indent on line alignment.
+        // Its hypothetical inline position is offset after alignment.
+        let empty_indent = if blank && has_abs && !has_open { indent } else { 0.0 };
+        let room = r - l - lw + empty_indent;
         if room > 0.0 { if align == W_CENTER { lx = l + room / 2.0; } else if align == W_RIGHT || align == W_JUSTIFY && rtl { lx = l + room; } }
         else if rtl { lx = l + room; }
         let base = y + a;
@@ -3045,7 +3075,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         let allow_merge = !es.feats_used && align != W_JUSTIFY && !es.boxes[b].vertical_stack && !es.axis_lr;
         var cx = lx + indent;
         if bidi {
-            if rtl { cx = lx; }
+            if rtl { cx = lx - empty_indent; }
             es.opens.resize(om);
             bidi_line(es, p, e, cx, ln);
             restore_opens(es, om, mark, e);
@@ -3172,6 +3202,7 @@ fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if es.clamp == 0 { es.clamp_box = b; es.clamp_f0 = lf; es.clamp_f1 = es.frags.len; es.clamp_x = x0 + r; es.clamp_y = y0 + y; }
         }
         first = false;
+        if !blank { indent = if forced { hard_indent } else { soft_indent }; }
         p = e;
     }
     es.opens.resize(om);
