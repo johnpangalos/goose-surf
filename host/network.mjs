@@ -41,7 +41,8 @@ subscribe('undici:request:headers', ({ request, response }) => {
 subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => { const c = counters.get(request); if (c) { c.bytes += chunk.length; c.framing += chunk.length.toString(16).length + 4; } });
 
 // Ports no page may reach.
-const BAD_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+const BAD_PORTS = new Set([0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+const isBadPort = url => { const p = new URL(url).port; return p !== '' && BAD_PORTS.has(Number(p)); };
 const MAX_REDIRECTS = 20;
 const MAX_BODY = 64 * 1024 * 1024;
 const KEEP_BODIES = 200;
@@ -346,7 +347,7 @@ export class PageNetwork {
 
   constructor(page) { this.#page = page; }
   // Whether the emulated conditions keep requests from a URL.
-  unreachable(url) { return this.offline || BAD_PORTS.has(Number(new URL(url).port)) || this.blocked.some(p => globToRegExp('*' + p + '*').test(url)); }
+  unreachable(url) { return this.offline || isBadPort(url) || this.blocked.some(p => globToRegExp('*' + p + '*').test(url)); }
 
   // Does the frame's document have requests under way?
   busy(frame) { return [...this.#inflight.values()].some(r => r.frame === frame && !r.quiet); }
@@ -387,7 +388,7 @@ export class PageNetwork {
     let sent = origin; // the Origin header's value
     let pass = null; // the preflight that let this request through
     const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
-    if (script && BAD_PORTS.has(Number(new URL(url).port))) return fail('net::ERR_UNSAFE_PORT');
+    if (script && isBadPort(url)) return fail('net::ERR_UNSAFE_PORT');
     try {
       const cased = (k, overrides) => {
         const low = k.toLowerCase();
@@ -401,6 +402,7 @@ export class PageNetwork {
       let fetchSite = kind === 'document' && (!firstFrom || !/^https?:/.test(firstFrom)) ? 'none' : 'same-origin';
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
+        if (script && isBadPort(hop)) return fail('net::ERR_UNSAFE_PORT');
         const from = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;

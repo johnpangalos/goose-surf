@@ -21,9 +21,7 @@ const inEncoding = (s, encoding) => $.encodeText(encoding, s);
 const outEncoding = () => { const c = K.charset || 'UTF-8'; return c.startsWith('UTF-16') || c === 'replacement' ? 'UTF-8' : c; };
 
 const toASCII = domain => {
-  // The URL parser preserves ASCII labels, including literal xn-- text.
-  // Non-ASCII names still require the host's Unicode conversion.
-  if (!/[^\0-\x7f]/.test(domain)) return domain.toLowerCase();
+  if (!/[^\0-\x7f]|(?:^|\.)xn--/i.test(domain)) return domain.toLowerCase();
   return K.ask('domain', { text: domain }) || null;
 };
 const parseV4 = s => {
@@ -389,8 +387,10 @@ let ownedURLs;
 const blobs = K.blobs = embedder ? embedder.blobs : new Map();
 
 const decodeForm = s => unutf8(unpct(s.replace(/\+/g, ' ')));
+const decodeFormBytes = s => unutf8(s.replace(/\+/g, ' ').replace(/%[\da-f]{2}/gi, h => String.fromCharCode(parseInt(h.slice(1), 16))));
 const encodeForm = s => pct(s, /[^*\-.0-9A-Z_a-z]/gu).replace(/%20/g, '+');
 const parseQS = s => s.split('&').filter(Boolean).map(p => { const i = p.indexOf('='); return i < 0 ? [decodeForm(p), ''] : [decodeForm(p.slice(0, i)), decodeForm(p.slice(i + 1))]; });
+const parseQSBytes = s => s.split('&').filter(Boolean).map(p => { const i = p.indexOf('='); return i < 0 ? [decodeFormBytes(p), ''] : [decodeFormBytes(p.slice(0, i)), decodeFormBytes(p.slice(i + 1))]; });
 // An iterator over a list that may change while it runs.
 const listIterator = (name, list) => {
   const proto = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), {

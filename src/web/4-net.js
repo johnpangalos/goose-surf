@@ -634,7 +634,7 @@ const bodyMembers = {
   formData: (d, h) => {
     const m = mimeOf(h), f = new FormData();
     if (m && m.essence === 'multipart/form-data') f._l = parseMultipart(d, m.params.get('boundary'));
-    else if (m && m.essence === 'application/x-www-form-urlencoded') f._l = parseQS(d);
+    else if (m && m.essence === 'application/x-www-form-urlencoded') f._l = parseQSBytes(d);
     else throw new TypeError('Could not parse content as FormData.');
     return f;
   },
@@ -1158,8 +1158,10 @@ class EventSource extends EventTarget {
   close() { const s = this._s; if (s.state === 2) return; s.state = 2; clearTimeout(s.timer); inflight.delete(s.id); $.post('cancel', JSON.stringify({ id: s.id })); }
 }
 onHandlers(EventSource.prototype, ['open', 'message', 'error']);
-for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSED', 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }
+for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSED', 2]]) for (const o of [EventSource, EventSource.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 tag(EventSource, 'EventSource');
+const WS_STATE = $.symbol('ws');
+const wsOf = o => { const s = o && o[WS_STATE]; if (!s) throw new TypeError('Illegal invocation'); return s; };
 class WebSocket extends EventTarget {
   constructor(url, protocols = []) {
     const what = "Failed to construct 'WebSocket': ";
@@ -1178,7 +1180,7 @@ class WebSocket extends EventTarget {
       if (list.findIndex(x => lc(x) === lc(p)) < i) fail('SyntaxError', `${what}The subprotocol '${p}' is duplicated.`);
     });
     const s = { id: ++fetchSeq, url: u.href, state: 0, buffered: 0, protocol: '', extensions: '', binary: 'blob' };
-    hide(this, '_s', s);
+    hide(this, WS_STATE, s);
     const says = data => fire(this, new MessageEvent('message', { data, origin: u.origin }));
     inflight.set(s.id, r => {
       if (r.opened) { if (s.state === 0) { s.state = 1; s.protocol = r.opened.protocol; s.extensions = r.opened.extensions; fireSimple(this, 'open'); } }
@@ -1190,23 +1192,23 @@ class WebSocket extends EventTarget {
     });
     $.post('socket', JSON.stringify({ id: s.id, url: s.url, protocols: list }));
   }
-  get url() { return this._s.url; }
-  get readyState() { return this._s.state; }
-  get bufferedAmount() { return this._s.buffered; }
-  get extensions() { return this._s.extensions; }
-  get protocol() { return this._s.protocol; }
-  get binaryType() { return this._s.binary; }
-  set binaryType(v) { v = str(v); if (v === 'blob' || v === 'arraybuffer') this._s.binary = v; }
+  get url() { return wsOf(this).url; }
+  get readyState() { return wsOf(this).state; }
+  get bufferedAmount() { return wsOf(this).buffered; }
+  get extensions() { return wsOf(this).extensions; }
+  get protocol() { return wsOf(this).protocol; }
+  get binaryType() { return wsOf(this).binary; }
+  set binaryType(v) { const s = wsOf(this); v = str(v); if (v === 'blob' || v === 'arraybuffer') s.binary = v; }
   send(data) {
+    const s = wsOf(this);
     if (!arguments.length) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
-    const s = this._s;
     if (s.state === 0) fail('InvalidStateError', "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
     const bytes = bytesOf(data), text = bytes === null ? usv(data) : undefined;
     s.buffered += bytes === null ? utf8(text).length : bytes.length;
     if (s.state === 1) $.post('socketSend', JSON.stringify(bytes === null ? { id: s.id, text } : { id: s.id, bytes }));
   }
   close(code = undefined, reason = undefined) {
-    const s = this._s, what = "Failed to execute 'close' on 'WebSocket': ";
+    const s = wsOf(this), what = "Failed to execute 'close' on 'WebSocket': ";
     if (code !== undefined) {
       code = +code;
       code = Number.isNaN(code) ? 0 : Math.max(0, Math.min(65535, Math.round(code)));
@@ -1223,5 +1225,5 @@ class WebSocket extends EventTarget {
   }
 }
 onHandlers(WebSocket.prototype, ['open', 'message', 'error', 'close']);
-for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
+for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) for (const o of [WebSocket, WebSocket.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 tag(WebSocket, 'WebSocket');
