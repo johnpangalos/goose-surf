@@ -153,6 +153,29 @@ Set `RUNS` to change the five measured iterations. Memory figures are
 proportional set size in KiB across the browser process tree. The peak is
 sampled after each capture and every 10 ms in a separate untimed iteration.
 
+## Live animation capture
+
+Run a 640 × 360 screencast with 48 moving cards and a changing progress
+bar. The client acknowledges each image as it arrives. After stopping,
+it decodes the PNGs, reads a ten-bit counter and verifies the bar width.
+Only images with advancing counters count toward delivery. The report
+separates the page’s callback rate from the client’s image rate. Gaps are
+measured between successive distinct images at the client.
+
+```sh
+KS_HOST=out/ks-serve CPU_TIME=1 RUNS=5 CAST_FRAMES=180 \
+  node tools/bench-browser.mjs goose stream
+```
+
+For all three browsers, set `CHROMIUM`, `KITESURF_WS` and `KITESURF_PID`
+as above and replace `goose` with `compare`. To include a previous build,
+also set `BASE_HOST`, `BASE_ENGINE` and `BASE_ASSETS` to that build’s
+`ks-serve`, `ks-engine` and `assets` paths. The benchmark rotates which
+browser goes first. Use a frame count between 32 and 1,023. CPU time
+covers browser work through stopping the stream. Divide each run’s
+`cpuMs` by `distinct` before taking the median. [Reference results](live-capture.json)
+include both quantities.
+
 ## Searching a changing list
 
 Run `RUNS=12 CPU_TIME=1 node tools/bench-browser.mjs compare collections`

@@ -1,0 +1,345 @@
+{
+  "workload": "stream",
+  "date": "2026-12-14",
+  "reference": "a47c5e6",
+  "revision": "5e8830e",
+  "chromium": "159.0.8154.6",
+  "kitesurfImage": "sha256:52b09d0ae277ca53d4705d1616b6450507f27afdaf00c0c03e538c0c37aa00cf",
+  "platform": "Linux x86_64, Ryzen 7 7800X3D, Node v24.19.0",
+  "loadBeforeAndAfter": [
+    [
+      51.32,
+      55.42,
+      64.46
+    ],
+    [
+      47.34,
+      52.51,
+      61.48
+    ]
+  ],
+  "command": "CPU_TIME=1 CAST_FRAMES=180 RUNS=5 node tools/bench-browser.mjs compare stream",
+  "measurement": "Repeated 640 by 360 PNG screencasts over CDP. Workloads rotate through four browsers. Frame IDs and bar geometry checked after stopping. Process-tree CPU in milliseconds. End-of-run proportional set size (pss) and peak sample in KiB. Machine under sustained competing CPU load.",
+  "browsers": [
+    {
+      "kind": "baseline",
+      "workload": "stream",
+      "runs": 5,
+      "median": {
+        "callbacks": 180,
+        "repeatedTime": 0,
+        "distinct": 113,
+        "deliveredFps": 39.46447304201693,
+        "callbackFps": 62.224076198421805,
+        "p50GapMs": 22.456551999988733,
+        "p95GapMs": 50.43476400000509,
+        "cpuMs": 1463.755033,
+        "pss": 25174,
+        "cpuPerImageMs": 12.749800115702481
+      },
+      "peakSampleKiB": 25985,
+      "data": [
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 113,
+          "deliveredFps": 37.07085620052969,
+          "callbackFps": 58.13198233307353,
+          "p50GapMs": 24.0719950000057,
+          "p95GapMs": 50.43476400000509,
+          "cpuMs": 1431.8081390000002,
+          "pss": 25105,
+          "cpuPerImageMs": 12.670868486725666
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 127,
+          "deliveredFps": 42.84125373558137,
+          "callbackFps": 60.44438441277775,
+          "p50GapMs": 20.64751100000285,
+          "p95GapMs": 45.19993499999691,
+          "cpuMs": 1585.9390290000001,
+          "pss": 25174,
+          "cpuPerImageMs": 12.48770888976378
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 107,
+          "deliveredFps": 37.161617529378965,
+          "callbackFps": 62.338928745559656,
+          "p50GapMs": 24.699044000008143,
+          "p95GapMs": 52.16918899999291,
+          "cpuMs": 1457.705482,
+          "pss": 25148,
+          "cpuPerImageMs": 13.623415719626168
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 111,
+          "deliveredFps": 39.46447304201693,
+          "callbackFps": 62.824652534044645,
+          "p50GapMs": 22.456551999988733,
+          "p95GapMs": 55.488679000001866,
+          "cpuMs": 1463.755033,
+          "pss": 25642,
+          "cpuPerImageMs": 13.18698227927928
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 121,
+          "deliveredFps": 42.50240388991995,
+          "callbackFps": 62.224076198421805,
+          "p50GapMs": 21.375381999998353,
+          "p95GapMs": 40.8551870000083,
+          "cpuMs": 1542.7258140000001,
+          "pss": 25265,
+          "cpuPerImageMs": 12.749800115702481
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "workload": "stream",
+      "runs": 5,
+      "median": {
+        "callbacks": 180,
+        "repeatedTime": 0,
+        "distinct": 178,
+        "deliveredFps": 55.799967621688175,
+        "callbackFps": 56.193884598480565,
+        "p50GapMs": 17.133230999985244,
+        "p95GapMs": 32.66083200002322,
+        "cpuMs": 1403.3436060000001,
+        "pss": 25251,
+        "cpuPerImageMs": 7.886836300000001
+      },
+      "peakSampleKiB": 25932,
+      "data": [
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 174,
+          "deliveredFps": 50.48918548642548,
+          "callbackFps": 51.54787616990641,
+          "p50GapMs": 18.008197000002838,
+          "p95GapMs": 39.422709999998915,
+          "cpuMs": 1403.3436060000001,
+          "pss": 25522,
+          "cpuPerImageMs": 8.065193137931034
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 178,
+          "deliveredFps": 56.17441490876422,
+          "callbackFps": 56.765927758221544,
+          "p50GapMs": 17.002198000001954,
+          "p95GapMs": 32.596105999997235,
+          "cpuMs": 1343.628519,
+          "pss": 25251,
+          "cpuPerImageMs": 7.548474825842697
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 57.353895566590765,
+          "callbackFps": 56.94652117201667,
+          "p50GapMs": 16.868181000012555,
+          "p95GapMs": 30.005336999995052,
+          "cpuMs": 1419.6305340000001,
+          "pss": 25277,
+          "cpuPerImageMs": 7.886836300000001
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 54.82251856090399,
+          "callbackFps": 54.61479786422578,
+          "p50GapMs": 17.275457999989158,
+          "p95GapMs": 35.92509800000698,
+          "cpuMs": 1424.9326019999999,
+          "pss": 25226,
+          "cpuPerImageMs": 7.960517329608938
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 177,
+          "deliveredFps": 55.799967621688175,
+          "callbackFps": 56.193884598480565,
+          "p50GapMs": 17.133230999985244,
+          "p95GapMs": 32.66083200002322,
+          "cpuMs": 1390.250386,
+          "pss": 25051,
+          "cpuPerImageMs": 7.85452195480226
+        }
+      ]
+    },
+    {
+      "kind": "chromium",
+      "workload": "stream",
+      "runs": 5,
+      "median": {
+        "callbacks": 180,
+        "repeatedTime": 0,
+        "distinct": 179,
+        "deliveredFps": 60.07262552960507,
+        "callbackFps": 60.00268168409762,
+        "p50GapMs": 16.451333999983035,
+        "p95GapMs": 27.680736999995133,
+        "cpuMs": 1018.4052880000002,
+        "pss": 187405,
+        "cpuPerImageMs": 5.689415016759777
+      },
+      "peakSampleKiB": 195144,
+      "data": [
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 60.331227154602125,
+          "callbackFps": 60.00067039855193,
+          "p50GapMs": 16.511319000004733,
+          "p95GapMs": 27.680736999995133,
+          "cpuMs": 1007.3385299999999,
+          "pss": 191026,
+          "cpuPerImageMs": 5.627589553072625
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 60.104888162395454,
+          "callbackFps": 60.00268168409762,
+          "p50GapMs": 16.39356100000441,
+          "p95GapMs": 28.389495000010356,
+          "cpuMs": 1018.4052880000002,
+          "pss": 187405,
+          "cpuPerImageMs": 5.689415016759777
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 59.88998940411846,
+          "callbackFps": 60.00400920642519,
+          "p50GapMs": 16.547492999990936,
+          "p95GapMs": 29.426521999994293,
+          "cpuMs": 1041.3974520000002,
+          "pss": 134123,
+          "cpuPerImageMs": 5.817862860335197
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 60.00842465016168,
+          "callbackFps": 60.00268168409762,
+          "p50GapMs": 16.451333999983035,
+          "p95GapMs": 26.14447700002347,
+          "cpuMs": 1011.9397289999999,
+          "pss": 187398,
+          "cpuPerImageMs": 5.653294575418994
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 179,
+          "deliveredFps": 60.07262552960507,
+          "callbackFps": 60.00067039855193,
+          "p50GapMs": 16.338847000006353,
+          "p95GapMs": 26.662203999992926,
+          "cpuMs": 1040.334558,
+          "pss": 187564,
+          "cpuPerImageMs": 5.811924905027933
+        }
+      ]
+    },
+    {
+      "kind": "kitesurf",
+      "workload": "stream",
+      "runs": 5,
+      "median": {
+        "callbacks": 180,
+        "repeatedTime": 0,
+        "distinct": 180,
+        "deliveredFps": 62.44836579851872,
+        "callbackFps": 62.478184991274,
+        "p50GapMs": 15.977943999998388,
+        "p95GapMs": 24.3249820000201,
+        "cpuMs": 1346.6659809999992,
+        "pss": 583032,
+        "cpuPerImageMs": 7.481477672222217
+      },
+      "peakSampleKiB": 588500,
+      "data": [
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 62.420730576031715,
+          "callbackFps": 62.521830247991616,
+          "p50GapMs": 15.987864000002446,
+          "p95GapMs": 24.456061999997473,
+          "cpuMs": 1640.354523,
+          "pss": 574256,
+          "cpuPerImageMs": 9.113080683333333
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 62.44836579851872,
+          "callbackFps": 62.478184991274,
+          "p50GapMs": 15.977943999998388,
+          "p95GapMs": 26.139420999999857,
+          "cpuMs": 1373.133049,
+          "pss": 577608,
+          "cpuPerImageMs": 7.628516938888889
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 62.4931343087556,
+          "callbackFps": 62.56553652569032,
+          "p50GapMs": 16.058015000002342,
+          "p95GapMs": 24.29038700000092,
+          "cpuMs": 1346.6659809999992,
+          "pss": 583032,
+          "cpuPerImageMs": 7.481477672222217
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 62.49684500040351,
+          "callbackFps": 62.478184991274,
+          "p50GapMs": 15.793119999987539,
+          "p95GapMs": 23.77750399999786,
+          "cpuMs": 1296.9242670000003,
+          "pss": 587304,
+          "cpuPerImageMs": 7.205134816666669
+        },
+        {
+          "callbacks": 180,
+          "repeatedTime": 0,
+          "distinct": 180,
+          "deliveredFps": 62.35107547943664,
+          "callbackFps": 62.478184991274,
+          "p50GapMs": 15.84985100000631,
+          "p95GapMs": 24.3249820000201,
+          "cpuMs": 1270.3025090000006,
+          "pss": 588500,
+          "cpuPerImageMs": 7.057236161111114
+        }
+      ]
+    }
+  ]
+}

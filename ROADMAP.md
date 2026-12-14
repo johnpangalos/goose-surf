@@ -412,6 +412,29 @@ then resampled the result. In an instrumented Goose run, painting took
 69 ms and PNG encoding took 8 ms per screenshot. The comparison localizes
 the gap to painting, but does not isolate a particular Vello optimization.
 
+### Live capture during animation
+
+Goose Surf delivered 178 distinct images over 180 animation callbacks,
+up from 113. After a client acknowledges a frame, the browser can sample
+the next completed animation frame. A 40 ms deadline lets static pages
+and paused animations keep sending updates.
+
+| Five-run median | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose Surf `a47c5e6` | 113 | 39.5 | 50.4 ms | 12.75 ms | 24.6 MiB |
+| Goose Surf `5e8830e` | 178 | 55.8 | 32.7 ms | 7.89 ms | 24.7 MiB |
+| Chromium 159 | 179 | 60.1 | 27.7 ms | 5.69 ms | 183.0 MiB |
+| Kitesurf | 180 | 62.5 | 24.3 ms | 7.48 ms | 569.4 MiB |
+
+Each callback changed the page, forced layout and advanced 48 animations.
+The client decoded the 640 × 360 PNGs and checked the frame number and bar
+width. This measures delivery to an acknowledging client. The host was
+busy, with a one-minute load average between 47 and 52 at the endpoints.
+The [five samples per browser](docs/live-capture.json) show the variation.
+Goose Surf cut CPU per image by 38%. Chromium and Kitesurf still delivered
+images at shorter intervals and lower CPU cost per image.
+[Run this comparison](docs/benchmarks.md#live-animation-capture).
+
 ### Distribution size
 
 The two Linux x86-64 executables and packed assets at `6e18bab` occupy
@@ -1732,9 +1755,9 @@ require a fresh draw.
    covers scrolling, clips, shape edges and separate changes in opposite
    corners. [Moving labels and effects](#moving-labels-and-effects)
    can reuse local pixels. Group effects that read outside the group
-   and multiply blended layers remain expensive. Capture times describe
-   a client seeking a paused animation. They do not measure display
-   cadence under sustained script and layout work.
+   and multiply blended layers remain expensive. The [live capture test](#live-capture-during-animation)
+   checks delivery under sustained script and layout work. Closing the
+   gaps in CPU per image and the longest client waits remains open.
 4. **Broader compatibility.** The [CDP inventory](CDP.md) records 196
    handlers and one acknowledgment. Every pinned
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
