@@ -170,7 +170,29 @@ K.reveal = (n, o, area) => {
 };
 
 // ------------------------------------------------------------------ focus
-K.naturallyFocusable = n => { const t = $.name(n); if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden'; if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null; return ['button', 'select', 'textarea', 'iframe', 'summary'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false'); };
+const isFirstSummary = n => {
+  if ($.ns(n) !== 0 || $.name(n) !== 'summary') return false;
+  const p = $.parent(n);
+  if (!p || $.kind(p) !== 1 || $.ns(p) !== 0 || $.name(p) !== 'details') return false;
+  for (let c = $.first(p); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && $.name(c) === 'summary') return c === n;
+  return false;
+};
+K.defaultTabIndex = n => {
+  const ns = $.ns(n), t = $.name(n);
+  if (ns === 1) return t === 'a' ? 0 : -1;
+  if (ns !== 0) return -1;
+  if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea'].includes(t) || isFirstSummary(n)) return 0;
+  return -1;
+};
+K.naturallyFocusable = n => {
+  const ns = $.ns(n), t = $.name(n);
+  if (ns === 1) return t === 'a' && ($.attr(n, 'href') !== null || $.attr(n, 'xlink:href') !== null);
+  if (ns !== 0) return false;
+  if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden';
+  if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
+  if (t === 'summary') return isFirstSummary(n);
+  return ['button', 'select', 'textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
+};
 // Does it have a box, or, if its display is contents, does what it's in?
 const focusShown = n => {
   // Image map areas use the box of their associated rendered image.
@@ -264,6 +286,8 @@ K.focus = (n, o) => {
   fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
+hide(Document.prototype, K.FOCUS_IN, (n, o) => K.focus(n, o));
+hide(Document.prototype, K.BLUR_IN, n => { if ($.focus() === n) K.focus(null); });
 const isTabStop = n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
 const orderedTabStops = stops => {
   const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };
@@ -804,6 +828,41 @@ const defaultKey = p => {
 let spaced = null;
 // Whether the page kept the last key that went down from being typed.
 let keyHeld = false;
+const findAccessKey = (root, want) => {
+  const walk = n => {
+    for (let c = $.first(n); c; c = $.next(c)) {
+      if ($.kind(c) === 1) {
+        const ak = $.attr(c, 'accesskey');
+        if (ak !== null && !$.disabled(c) && !blocked(c)) {
+          for (const tok of ak.trim().split(/\s+/)) {
+            if ([...tok].length === 1 && lc(tok) === want) return c;
+          }
+        }
+        const sr = $.shadow(c, false);
+        if (sr) { const hit = walk(sr); if (hit) return hit; }
+        const hit = walk(c);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(root);
+};
+const activateAccessKey = p => {
+  const m = p.modifiers || 0;
+  if (!(m & 1) || (m & 4) || !((m & 8) || (m & 2))) return false;
+  let ak = p.key && [...p.key].length === 1 ? p.key : '';
+  if (!ak && p.code) {
+    const km = /^Key([A-Z])$/.exec(p.code) || /^Digit(\d)$/.exec(p.code);
+    if (km) ak = km[1];
+  }
+  if (!ak) return false;
+  const el = findAccessKey(document, lc(ak));
+  if (!el) return false;
+  if (focusable(el)) K.focus(el);
+  K.click(el, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), true);
+  return true;
+};
 K.key = p => {
   if (dragging && p.key === 'Escape' && (p.type === 'keyDown' || p.type === 'rawKeyDown')) {
     K.externalDrag({type:'dragCancel'});
@@ -832,6 +891,7 @@ K.key = p => {
   keyHeld = !fire(keyTarget(), new KeyboardEvent('keydown', init));
   if (keyHeld) return;
   if (p.key === ' ' && $.focus() === on) spaced = on;
+  if (activateAccessKey(p)) { keyHeld = true; return; }
   if (p.text && !(p.modifiers & 2 && p.text !== '\r')) charKey(p, p.text);
   else defaultKey(p);
   for (const c of p.commands || []) if (lc(c).replace(':', '') === 'selectall') selectAll($.focus());

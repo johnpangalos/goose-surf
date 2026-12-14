@@ -8188,6 +8188,68 @@ T.dragAcrossFrames = async ({page}) => {
   assert.deepEqual(await child.evaluate(()=>log),[]);
   assert.deepEqual(await page.evaluate(()=>log.at(-1)),['end','none']);
 };
+T.focusAndAccessKey = async ({ page }) => {
+  await page.setContent(`
+    <button id=b1 accesskey="g">one</button>
+    <button id=bdis disabled>dis</button>
+    <input id=i1>
+    <button id=b2 tabindex="1">first</button>
+    <div id=host></div>
+    <iframe id=fr srcdoc="<button id=inner>in</button>"></iframe>
+  `);
+  await page.evaluate(() => {
+    window.log = [];
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = '<button id=sb accesskey="s">shadow</button>';
+    const sb = sr.querySelector('#sb');
+    for (const el of [b1, i1, b2, sb]) {
+      for (const t of ['focus', 'blur', 'mousedown', 'pointerdown', 'click']) {
+        el.addEventListener(t, e => {
+          if (t === 'click') log.push([t, el.id, e.offsetX, e.offsetY]);
+          else log.push([t, el.id]);
+        });
+      }
+    }
+  });
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b2');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b1');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'i1');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b1');
+  await page.evaluate(() => { window.log = []; });
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, key: 'g', code: 'KeyG', text: 'g', unmodifiedText: 'g', windowsVirtualKeyCode: 71 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, key: 'g', code: 'KeyG', windowsVirtualKeyCode: 71 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, key: 's', code: 'KeyS', text: 's', unmodifiedText: 's', windowsVirtualKeyCode: 83 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, key: 's', code: 'KeyS', windowsVirtualKeyCode: 83 });
+  } finally { await cdp.detach(); }
+  assert.deepEqual(await page.evaluate(() => log), [['click', 'b1', 0, 0], ['blur', 'b1'], ['focus', 'sb'], ['click', 'sb', 0, 0]]);
+  // tabIndex defaults across HTML and SVG elements
+  assert.deepEqual(await page.evaluate(() => {
+    const h = document.createElement('input'); h.type = 'hidden';
+    const a = document.createElement('a');
+    const sa = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+    const obj = document.createElement('object');
+    const det = document.createElement('details');
+    det.innerHTML = '<summary>1</summary><summary>2</summary>';
+    const ed = document.createElement('div'); ed.contentEditable = 'true';
+    return [h.tabIndex, a.tabIndex, sa.tabIndex, obj.tabIndex, det.children[0].tabIndex, det.children[1].tabIndex, ed.tabIndex];
+  }), [0, 0, 0, 0, 0, -1, -1]);
+  // Cross-realm adopted element focus/blur
+  assert.deepEqual(await page.evaluate(() => {
+    const inp = document.createElement('input');
+    inp.id = 'adopted';
+    fr.contentDocument.body.append(inp);
+    inp.focus();
+    const afterFocus = [document.activeElement.id, fr.contentDocument.activeElement.id];
+    inp.blur();
+    return [afterFocus, fr.contentDocument.activeElement.tagName];
+  }), [['fr', 'adopted'], 'BODY']);
+};
 T.mediaEmulation = async ({ page, context }) => {
   await page.goto(base + '/');
   await page.setContent(`<style>

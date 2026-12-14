@@ -1290,6 +1290,10 @@ K.draggable = el => {
   if (state === 'true' || state === 'false') return state === 'true';
   return $.name(el) === 'img' || ($.name(el) === 'a' && $.attr(el, 'href') !== null);
 };
+const FOCUS_IN = $.symbol('focus in'), BLUR_IN = $.symbol('blur in');
+K.FOCUS_IN = FOCUS_IN; K.BLUR_IN = BLUR_IN;
+const focusNode = (el, opts) => { const d = docOf(el); (d && d[FOCUS_IN] ? d[FOCUS_IN] : K.focus)(el, opts); };
+const blurNode = el => { const d = docOf(el); if (d && d[BLUR_IN]) d[BLUR_IN](el); else if ($.focus() === el) K.focus(null); };
 class HTMLElement extends Element {
   constructor() {
     const t = new.target;
@@ -1318,8 +1322,8 @@ class HTMLElement extends Element {
   }
   get hidden() { return this.hasAttribute('hidden'); }
   set hidden(v) { this.toggleAttribute('hidden', !!v); }
-  get tabIndex() { const v = parseInt($.attr(this, 'tabindex')); return Number.isNaN(v) ? (K.naturallyFocusable(this) ? 0 : -1) : v; }
-  set tabIndex(v) { this.setAttribute('tabindex', v); }
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
   set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
   get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
@@ -1331,8 +1335,8 @@ class HTMLElement extends Element {
   get offsetTop() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[1] / $.zoom(this)); }
   get offsetLeft() { K.motionCheck(); const p = this.offsetParent; return Math.round($.offset(this, K.offsetBase(p))[0] / $.zoom(this)); }
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
-  focus(opts) { K.focus(this, opts); }
-  blur() { if ($.focus() === this) K.focus(null); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
   attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }
 }
 tag(HTMLElement, 'HTMLElement');
@@ -1412,7 +1416,10 @@ class SVGElement extends Element {
   get dataset() { return datasetOf(this); }
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  focus() { K.focus(this); } blur() {}
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
 }
 tag(SVGElement, 'SVGElement');
 class MathMLElement extends Element {
@@ -1420,11 +1427,13 @@ class MathMLElement extends Element {
   get style() { return cached(this, 'style', () => inlineStyle(this)); }
   set style(v) { this.style.cssText = v; }
   get attributeStyleMap() { return cached(this, 'stylemap', () => declaredMap(...inlineBlock(this))); }
-  focus(opts) { K.focus(this, opts); } blur() { if ($.focus() === this) K.focus(null); }
+  get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
+  set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
+  focus(opts) { focusNode(this, opts); }
+  blur() { blurNode(this); }
 }
 tag(MathMLElement, 'MathMLElement');
 for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
-reflect(MathMLElement, 'tabIndex:n:tabindex');
 
 class DOMRectList { constructor() { illegal(); } get length() { return $.count(this); } item(i) { return this[toULong(i)] || null; } }
 hide(DOMRectList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
