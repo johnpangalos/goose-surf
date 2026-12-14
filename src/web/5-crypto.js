@@ -34,7 +34,10 @@ tag(CryptoKey, 'CryptoKey');
 const plainBytes = v => { if (v === null || typeof v !== 'object') return v; if (typeof v.b === 'string') return new G.Uint8Array(bufferFrom(v.b)); const o = {}; for (const k in v) o[k] = plainBytes(v[k]); return o; };
 const bufferFrom = s => { const b = new G.ArrayBuffer(s.length); $.unlatin1(s, b); return b; };
 const newKey = k => { const key = Object.create(CryptoKey.prototype); hide(key, KEY, { id: k.k, type: k.type, extractable: k.extractable, algorithm: plainBytes(k.algorithm), usages: k.usages, wire: k }); return key; };
-CLONES.CryptoKey = [v => v[KEY].wire, k => newKey(k)];
+CLONES.CryptoKey = [v => v[KEY].wire, k => {
+  if (!cryptoKeyExposed) fail('DataCloneError', 'CryptoKey is unavailable in this context.');
+  return newKey(k);
+}];
 const ALGORITHM_PARTS = ['hash', 'length', 'iv', 'counter', 'tagLength', 'additionalData', 'associatedData', 'label', 'public', 'salt', 'saltLength', 'info', 'iterations', 'namedCurve', 'modulusLength', 'publicExponent', 'context', 'outputLength', 'functionName', 'customization', 'domainSeparation', 'nonce', 'parallelism', 'memory', 'passes', 'version', 'secretValue'];
 const algorithmFor = a => {
   if (a === null || (typeof a !== 'object' && typeof a !== 'function')) return a === undefined ? fail('NotSupportedError', 'Algorithm: Unrecognized name') : str(a);
@@ -316,4 +319,5 @@ Object.defineProperty(G, 'crypto', Object.getOwnPropertyDescriptor({
   get crypto() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return theCrypto; }
 }, 'crypto'));
 // Only documents from a safe origin have all of it.
-K.insecure = () => { for (const k of ['CryptoKey', 'SubtleCrypto']) delete G[k]; for (const k of ['subtle', 'randomUUID']) delete Crypto.prototype[k]; };
+let cryptoKeyExposed = true;
+K.insecure = () => { cryptoKeyExposed = false; for (const k of ['CryptoKey', 'SubtleCrypto']) delete G[k]; for (const k of ['subtle', 'randomUUID']) delete Crypto.prototype[k]; };

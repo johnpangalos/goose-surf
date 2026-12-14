@@ -7516,6 +7516,37 @@ T.selectionTasks = async ({page}) => {
   });
   assert.deepEqual(counts, [[0, 0], [1, 1]]);
 };
+T.transferredPortRealms = async ({page}) => {
+  await page.goto(base + '/');
+  const log = await page.evaluate(async () => {
+    const receiver = document.body.appendChild(document.createElement('iframe')).contentWindow;
+    const { port1, port2 } = new MessageChannel();
+    const seen = [];
+    const result = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Transferred channel stalled')), 3000);
+      receiver.onmessage = ({ ports: [port] }) => {
+        port.onmessage = event => {
+          seen.push([event.data.n, event instanceof receiver.MessageEvent,
+            event.data instanceof receiver.Object, event.target === port]);
+          port.postMessage({ n: event.data.n });
+        };
+        port1.postMessage({ n: 2 });
+      };
+      port1.onmessage = event => {
+        if (event.data.n === 2) {
+          clearTimeout(timer);
+          port1.close();
+          resolve(seen);
+        }
+      };
+    });
+    port1.postMessage({ n: 1 });
+    receiver.postMessage('port', '*', [port2]);
+    port2.postMessage({ n: 0 });
+    return result;
+  });
+  assert.deepEqual(log, [[1, true, true, true], [2, true, true, true]]);
+};
 T.postedMessages = async ({page}) => {
   await page.goto(base + '/');
   const log = await page.evaluate(async () => {

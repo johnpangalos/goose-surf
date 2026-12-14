@@ -233,10 +233,15 @@ K.consumeActivation = () => {
   a.at = 0;
   return true;
 };
+const activationLive = a => !!a.ever && !!a.at && Date.now() - a.at < 5000;
+const activationSnapshot = () => {
+  const a = activationState();
+  return { hasBeenActive: !!a.ever, isActive: activationLive(a) };
+};
 class UserActivation {
   constructor() { illegal(); }
-  get hasBeenActive() { navOwn(this, UserActivation); return !!activationState().ever; }
-  get isActive() { navOwn(this, UserActivation); const a = activationState(); return !!a.ever && !!a.at && Date.now() - a.at < 5000; }
+  get hasBeenActive() { return navOwn(this, UserActivation).hasBeenActive ?? !!activationState().ever; }
+  get isActive() { return navOwn(this, UserActivation).isActive ?? activationLive(activationState()); }
 }
 tag(UserActivation, 'UserActivation');
 

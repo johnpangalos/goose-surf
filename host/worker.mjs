@@ -215,8 +215,8 @@ export class SharedWorkers {
     for (const {source} of this.#entries.values()) if (source.controller === controller) return true;
     return false;
   }
-  broadcast(originKey,from,broadcast) {
-    for (const {worker} of this.#entries.values()) if (worker.originKey === originKey && worker.engine !== from)
+  broadcast(originKey,from,broadcast,matches) {
+    for (const {worker} of this.#entries.values()) if (worker.originKey === originKey && worker.engine !== from && matches(worker.page))
       worker.engine.fetched(-1,{broadcast});
   }
   leave(frame) {

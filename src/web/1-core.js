@@ -373,7 +373,7 @@ subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoEle
 subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '', animation: null });
 const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: undefined });
 const PromiseRejectionEvent = subEvent('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
-const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]) }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
+const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]), userActivation: null }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });
 const ProgressEvent = subEvent('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
 const PopStateEvent = subEvent('PopStateEvent', Event, { state: null, hasUAVisualTransition: false });
 const HashChangeEvent = subEvent('HashChangeEvent', Event, { oldURL: '', newURL: '' });

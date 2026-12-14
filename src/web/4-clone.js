@@ -201,15 +201,28 @@ const transferList = l => {
   return out;
 };
 // The second argument of postMessage: a list, or a dictionary with one.
-const transferOf = o => {
+const transferOf = (o, metadata) => {
   if (o === undefined || o === null) return [];
   if (typeof o !== 'object' && typeof o !== 'function') throw new TypeError("The provided value is not of type 'StructuredSerializeOptions'.");
   const it = o[Symbol.iterator];
-  return transferList(it !== undefined && it !== null ? o : o.transfer);
+  if (it !== undefined && it !== null) return transferList(o);
+  if (metadata && o.includeUserActivation) metadata.activation = activationSnapshot();
+  return transferList(o.transfer);
+};
+const workerRecord = (message, options) => {
+  const metadata = {};
+  const record = serialize(message, transferOf(options, metadata), "'postMessage' on 'Worker'");
+  record.activation = metadata.activation;
+  return wire(record);
 };
 
 // A record as text for another process, and back.
-const wire = ({ root, list, ports }) => JSON.stringify([root, list.map(e => {
+const wire = ({ root, list, ports, activation }) => {
+  const payload = [root, list.map(wireEntry), ports];
+  if (activation) payload.push(activation);
+  return JSON.stringify(payload);
+};
+const wireEntry = e => {
   switch (e[0]) {
     case 'Y': return ['Y', btoa(pack(e[1])), $.bufferInfo(e[1], 2)];
     case 'H': return fail('DataCloneError', 'A SharedArrayBuffer could not be cloned.');
@@ -220,10 +233,10 @@ const wire = ({ root, list, ports }) => JSON.stringify([root, list.map(e => {
     case 'D': return ['D', Number.isNaN(e[1]) ? null : e[1]];
     default: return e;
   }
-}), ports]);
+};
 const unwire = text => {
-  const [root, list, ports] = JSON.parse(text);
-  return { root, ports, list: list.map(e => {
+  const [root, list, ports, activation] = JSON.parse(text);
+  return { root, ports, activation, list: list.map(e => {
     switch (e[0]) {
       case 'Y': { const s = atob(e[1]), b = $.buffer(s.length, ArrayBuffer.prototype); $.unlatin1(s, b); if (e[2] >= 0) $.bufferMark(b, e[2], 0); return ['Y', b]; }
       case 'X': return /^(Blob|File)$/.test(e[1]) ? ['X', e[1], [atob(e[2][0]), ...e[2].slice(1)]] : e[1] === 'ImageBitmap' || e[1] === 'ImageData' ? ['X', e[1], [e[2][0], e[2][1], atob(e[2][2])]] : e;
@@ -236,6 +249,7 @@ const unwire = text => {
 };
 // A message's event, at `target`; `messageerror` when its data cannot be read.
 const deliver = (target, record, init = {}) => {
+  if (record.activation) init = { ...init, userActivation: navMade(UserActivation, record.activation) };
   let m;
   try { m = deserialize(record); } catch { fire(target, new MessageEvent('messageerror', init)); return; }
   const ev = new MessageEvent('message', { ...init, ports: m.ports });
@@ -248,12 +262,16 @@ const PORT = $.symbol('port');
 // A port's state outlives its object, which stays behind when the port moves:
 // {id, other, queue, on, obj}. Ports in other processes are known by their id;
 // the host carries messages to them.
-const portsHere = new Map();
+// Sibling frames can each receive one end without involving the host.
+// Share routing within this engine, but create events in the receiving realm.
+const sharedPorts = () => treeState.ports ??= new Map();
 const newId = () => { let s = ''; while (s.length < 32) s += Math.floor(Math.random() * 0x100000000).toString(16); return s.slice(0, 32); };
 const dock = state => {
   const p = Object.create(MessagePort.prototype);
   hide(p, PORT, state);
   state.obj = p;
+  state.pump = pumpPort;
+  state.notifyClosed = otherClosed;
   return p;
 };
 const undock = p => {
@@ -264,54 +282,54 @@ const undock = p => {
   return state;
 };
 const ship = state => {
-  // A transfer can run in another frame's realm. Its local port map
-  // cannot locate the peer, so route the handoff through the owner.
-  if (state.ship && state.ship !== ship) return state.ship(state);
-  portsHere.delete(state.id);
-  if (state.id) $.post('port', JSON.stringify({ out: state.id, other: state.other && portsHere.has(state.other) ? state.other : null, queue: state.queue.map(wire) }));
+  const ports = sharedPorts();
+  ports.delete(state.id);
+  if (state.id) $.post('port', JSON.stringify({ out: state.id, other: state.other && ports.has(state.other) ? state.other : null, queue: state.queue.map(wire) }));
   return { id: state.id, other: state.other };
 };
 const land = ({ id, other }) => {
   const state = { id, other, queue: [], on: false, obj: null, inner: null };
-  if (id) { state.ship = ship; portsHere.set(id, state); $.post('port', JSON.stringify({ in: id })); }
+  if (id) { sharedPorts().set(id, state); $.post('port', JSON.stringify({ in: id })); }
   return state;
 };
 const newPorts = () => {
   const a = newId(), b = newId();
   const one = { id: a, other: b, queue: [], on: false, obj: null, inner: null }, two = { id: b, other: a, queue: [], on: false, obj: null, inner: null };
-  one.ship = two.ship = ship;
-  portsHere.set(a, one);
-  portsHere.set(b, two);
+  const ports = sharedPorts();
+  ports.set(a, one);
+  ports.set(b, two);
   return [dock(one), dock(two)];
 };
-const pumpPort = state => queueTask(() => {
-  if (!state.on || !state.obj || !state.queue.length) return;
+const pumpPort = (state, recipient = state.obj) => queueTask(() => {
+  if (!state.on || state.obj !== recipient || !state.queue.length) return;
   const record = state.queue.shift();
   if (state.inner) state.inner(record);
   else deliver(state.obj, record);
 });
-const toPort = (state, record) => { state.queue.push(record); if (state.on) pumpPort(state); };
-const startPort = state => { if (state.on) return; state.on = true; state.queue.forEach(() => pumpPort(state)); };
-const sendTo = (port, message, transfer) => {
+const toPort = (state, record) => { state.queue.push(record); if (state.on) state.pump(state); };
+const startPort = state => { if (state.on) return; state.on = true; state.queue.forEach(() => state.pump(state)); };
+const sendTo = (port, message, transfer, activation) => {
   const state = port[PORT];
   if (transfer.includes(port)) fail('DataCloneError', "Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.");
-  const target = state.other ? portsHere.get(state.other) : null;
+  const target = state.other ? sharedPorts().get(state.other) : null;
   // a port sent through itself is lost, and its channel with it
   const doomed = target && transfer.some(t => t[PORT] === target);
   const record = serialize(message, transfer, "'postMessage' on 'MessagePort'");
   if (doomed || !state.other) return;
+  if (activation) record.activation = activation;
   if (target) toPort(target, record);
   else $.post('port', JSON.stringify({ to: state.other, data: wire(record) }));
 };
 const closePort = state => {
   const { id, other } = state;
   if (!id) return;
-  portsHere.delete(id);
+  const ports = sharedPorts();
+  ports.delete(id);
   state.id = state.other = null;
   state.closed = true;
   if (!other) return;
-  const target = portsHere.get(other);
-  if (target) otherClosed(target); else $.post('port', JSON.stringify({ closed: other }));
+  const target = ports.get(other);
+  if (target) (target.notifyClosed || otherClosed)(target); else $.post('port', JSON.stringify({ closed: other }));
 };
 const otherClosed = state => queueTask(() => {
   state.other = null;
@@ -319,9 +337,9 @@ const otherClosed = state => queueTask(() => {
 });
 // The host brought something for a port.
 K.portEvent = ({ id, data, closed }) => {
-  const state = portsHere.get(id);
+  const state = sharedPorts().get(id);
   if (!state) return;
-  if (closed) otherClosed(state); else toPort(state, unwire(data));
+  if (closed) (state.notifyClosed || otherClosed)(state); else toPort(state, unwire(data));
 };
 const portOf = p => { if (!p || !p[PORT]) throw new TypeError('Illegal invocation'); return p[PORT]; };
 class MessagePort extends EventTarget {
@@ -329,7 +347,8 @@ class MessagePort extends EventTarget {
   postMessage(message, options) {
     portOf(this);
     need(1, arguments, "'postMessage' on 'MessagePort'");
-    sendTo(this, message, transferOf(options));
+    const metadata = {};
+    sendTo(this, message, transferOf(options, metadata), metadata.activation);
   }
   start() { startPort(portOf(this)); }
   close() { closePort(portOf(this)); }
@@ -358,11 +377,12 @@ class BroadcastChannel extends EventTarget {
     hide(this, '_name', usv(str(name)));
     hide(this, '_owner', K);
     hide(this, '_deliver', (record, origin) => { if (!K.left) deliver(this, record, { origin }); });
-    sharedCasts().push(this);
+    if (!K.left) sharedCasts().push(this);
   }
   get name() { return this._name; }
   postMessage(message) {
     need(1, arguments, "'postMessage' on 'BroadcastChannel'");
+    if (this._owner?.left || this._owner?.workerClosing) return;
     const list = sharedCasts();
     if (!list.includes(this)) fail('InvalidStateError', "Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed");
     const record = serialize(message, [], "'postMessage' on 'BroadcastChannel'");

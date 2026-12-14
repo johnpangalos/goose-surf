@@ -664,7 +664,7 @@ class Worker extends EventTarget {
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
     $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module' }));
   }
-  postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
+  postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = workerRecord(message, options); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
 }
 onHandlers(Worker.prototype, ['message', 'messageerror', 'error']);
@@ -788,7 +788,7 @@ K.enterWorker = o => {
   } else if (o.worker.service) K.serviceGlobal(o.worker.service,WorkerGlobalScope);
   else {
     expose('name', name);
-    expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: wire(serialize(message, transferOf(options), "'postMessage' on 'Worker'")) })); });
+    expose('postMessage', function postMessage(message, options) { need(1, arguments, "'postMessage' on 'DedicatedWorkerGlobalScope'"); $.post('workerSays', JSON.stringify({ data: workerRecord(message, options) })); });
     expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
   }
   expose('importScripts', (...list) => {

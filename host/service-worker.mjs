@@ -308,8 +308,8 @@ export class ServiceWorkers {
     if (ok && v.state !== 'redundant') this.#send(v,{type:'message',client,data});
     this.#idle(v);
   }
-  broadcast(origin,from,broadcast) {
-    for (const v of this.#versions.values()) if (v.reg.origin === origin && v.worker?.engine !== from)
+  broadcast(origin,from,broadcast,matches) {
+    for (const v of this.#versions.values()) if (v.reg.origin === origin && v.worker && v.worker.engine !== from && matches(v.worker.page))
       v.worker?.engine.fetched(-1,{broadcast});
   }
   async intercept(frame,request,kind,signal,loaderId) {
