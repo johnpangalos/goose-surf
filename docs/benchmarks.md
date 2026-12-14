@@ -304,25 +304,87 @@ and empty during the run.
 
 ## Chart data
 
-[The seven-run series](current-measurements.json) includes a separate comparison
-for the rotating boxes at `715000b` with Chromium headless shell 159.0.8154.6 and the
-pinned Kitesurf container. The benchmark rotates which browser goes first
-and measures page work after startup. CPU load varied during the run.
-[Earlier measurements](measurements.json) include the `6e18bab` builds
-and a baseline at `2eb1d4c` with its matching assets.
+On an AMD Ryzen 7 7800X3D running Linux x86-64, Goose Surf `754d475`
+finished ahead of both reference browsers on **18 of 24 timed tasks**.
+It used less proportional memory on every task. Chromium finished first
+on the other 6. The selection includes several related capture scenes,
+so the count depends on the mix of tests.
 
-The README shows medians across the samples in
-[capture-bands.json](capture-bands.json). Page time uses `script` and
-`totalMs`, memory uses the same workload’s `pssKiB` divided by 1,024,
-and the chart update uses `canvas` and `medianCaptureMs`. The rotating
-boxes chart uses the per-run `medianCaptureMs` for `paint` from
-[current-measurements.json](current-measurements.json). Each chart starts
-at zero and scales the bars to the largest value in that chart.
+The [raw samples](local-workloads.json) include one-minute machine load
+before each workload, timing components and browser memory. Each cell below
+shows **milliseconds / MiB of PSS** across the browser’s processes. The
+fastest median time is bold. Each browser completed one warmup followed
+by 12 measured runs, rotating the order. The browser stays open between
+runs. Each run uses a fresh page.
 
+### Page and script work
+
+| Task | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Build 500 rows in JavaScript, update, capture (`script`) | **11.27** / 19.2 | 51.60 / 187.1 | 204.57 / 575.2 |
+| Parse 500 HTML rows, update, capture (`static`) | **15.55** / 19.9 | 83.91 / 188.0 | 171.82 / 567.2 |
+| Resize the list 20 times, including load and PNG (`resize`) | **14.82** / 20.0 | 75.43 / 214.1 | 215.40 / 562.9 |
+| Replace 500 DOM rows five times (`dom`) | 11.59 / 20.8 | **9.64** / 165.8 | 250.13 / 538.5 |
+| Filter and sort records, update DOM rows (`app`) | 14.60 / 23.0 | **6.95** / 164.5 | 153.74 / 481.1 |
+| Prime sieve and record scoring (`compute`) | 7.33 / 16.5 | **6.38** / 172.0 | 100.18 / 479.7 |
+| Sort 400 labels with German phonebook collation (`collation`) | **6.05** / 20.0 | 9.24 / 163.1 | 98.93 / 477.9 |
+| Write scattered indices in a ten-million-item array (`array`) | **2.35** / 16.1 | 8.28 / 203.3 | 105.01 / 515.9 |
+| Update and query keyed collections (`collections`) | **2.78** / 16.4 | 29.21 / 169.6 | 58.40 / 479.1 |
+| Map, filter and reduce 65,536 samples (`typedArrays`) | 15.17 / 16.8 | **5.10** / 168.9 | 94.68 / 478.9 |
+| Build five 16-bit views from a numeric array (`typedInputs`) | 17.54 / 20.6 | **4.71** / 167.7 | 94.24 / 478.8 |
+| Validate 96 inputs, compile and call (`wasmValidation`) | **2.84** / 20.2 | 3.72 / 174.6 | 3.40 / 480.5 |
+| Set up and decode 262,144 signed deltas (`wasmDecode`) | 8.01 / 19.3 | **4.02** / 169.1 | 95.07 / 482.3 |
+
+The first three rows include a PNG. Other rows time the individual tasks
+with their own result checks. The validation workload uses repeated
+functions and changing metadata. The separate decoding workload times
+setup and execution. It verifies the output hash after the timer stops.
+
+### Animation and capture
+
+| Task | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| 48 animated boxes (`paint`) | **4.35** / 27.9 | 33.32 / 185.1 | 8.95 / 501.1 |
+| 48 animated boxes with different sizes and radii (`mixed`) | **4.98** / 29.4 | 33.54 / 185.2 | 9.02 / 509.1 |
+| Two moving cards with nested layers (`layers`) | **3.34** / 33.0 | 49.98 / 195.7 | 18.81 / 556.9 |
+| Blended cards, drop shadows and backdrop filters (`effects`) | **28.97** / 33.1 | 66.37 / 201.0 | 78.08 / 556.9 |
+| 48 moving cards with labels (`cards`) | **8.36** / 34.0 | 49.35 / 186.6 | 16.73 / 512.4 |
+| Two neighboring labeled cards (`sparse`) | **2.47** / 29.7 | 34.57 / 184.8 | 15.73 / 511.5 |
+| Two labeled cards in opposite corners (`separated`) | **2.76** / 29.6 | 44.17 / 187.2 | 14.38 / 515.8 |
+| Animated cards with masks (`masks`) | **3.50** / 32.1 | 49.93 / 195.6 | 21.08 / 540.0 |
+| Moving cards with changing children (`children`) | **3.57** / 33.0 | 50.20 / 193.9 | 20.17 / 536.1 |
+| Moving cards with a backdrop filter (`backdrop`) | **3.50** / 33.2 | 50.27 / 198.0 | 25.11 / 536.2 |
+| Move one bar on a canvas (`canvas`) | **1.65** / 22.2 | 28.56 / 192.8 | 11.12 / 738.0 |
+
+Each trial measures 12 PNGs after two warmup frames. The table uses the
+median of the 12 trial medians. Each frame includes the update or seek
+and screenshot transfer. [Live capture](#live-animation-capture) and
+[process startup](#starting-a-fresh-browser) have separate timings.
+
+To repeat these comparisons, set the three browser paths and the
+Kitesurf endpoint as in [the local benchmark](#benchmark-a-local-page),
+then run the following from the project root.
+
+```sh
+export RUNS=12 CPU_TIME=1
+for workload in script static resize dom app compute collation array collections \
+  typedArrays typedInputs wasmValidation wasmDecode paint mixed layers effects \
+  cards sparse separated masks children backdrop canvas
+do
+  node tools/bench-browser.mjs compare "$workload"
+done
+```
+
+The README uses `script.total`, `script.pss` divided by 1,024,
+`canvas.medianCaptureMs` and `paint.medianCaptureMs` from the per-browser
+median records. Each chart starts at zero and scales the bars to the
+largest value in that chart. [Earlier comparisons](current-measurements.json)
+and [paired implementation trials](engine-comparisons.json) use separate
+builds and machine loads.
 
 ## Starting a fresh browser
 
-The [startup samples](first-png.json) use a fresh process for every page.
+The [startup samples](local-workloads.json) use a fresh process for every page.
 The timer covers the CDP connection, new page, `script` workload and
 PNG transfer. Each Chromium launch has a fresh profile. Both browsers
 can use files already cached in memory. The benchmark discards the first
@@ -331,14 +393,14 @@ starting the next one.
 
 ```sh
 python3 tools/pack-assets.py out/assets out/packed
-RUNS=21 KS_HOST=out/ks-serve KS_ENGINE=out/ks-engine KS_ASSETS=out/packed \
+RUNS=12 KS_HOST=out/ks-serve KS_ENGINE=out/ks-engine KS_ASSETS=out/packed \
   CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs compare startup
 ```
 
-For the recorded comparison, use the native build at `ed8965d` and
-also set `BASE_HOST`, `BASE_ENGINE` and `BASE_ASSETS` to the corresponding
-files and packed assets from `2e6a177`. Kitesurf uses an existing
-WebSocket endpoint and is omitted from this launch measurement.
+Use `754d475` for the latest comparison and leave `BASE_HOST`,
+`BASE_ENGINE` and `BASE_ASSETS` unset. The [earlier startup comparison](first-png.json)
+included a second Goose build. Kitesurf uses an existing WebSocket
+endpoint and is omitted from the fresh launch measurement.
 
 ## Installed size and shared libraries
 
@@ -349,7 +411,8 @@ only that distribution.
 ```sh
 KS_COMPACT_HOST=1 bash build.sh --browser
 python3 tools/pack-assets.py --runtime out packed
-python3 tools/footprint.py packed --chromium /path/to/chrome-headless-shell
+python3 tools/footprint.py packed --chromium /path/to/chrome-headless-shell \
+  --kitesurf-image ghcr.io/cloudflare/kitesurf:latest
 ```
 
 The script counts bytes in ordinary files, including optional modules,
@@ -358,3 +421,10 @@ total covers libraries linked by the executables. The second includes
 libraries linked by the optional modules. Each module adds only the
 libraries still missing from the count, in alphabetical order. These
 are file sizes. The PSS measurements above cover resident memory.
+
+The optional `--kitesurf-image` uses an existing local Podman image. It
+runs a read-only container with networking disabled, measures
+`/opt/kitesurf` and `/usr/local/bin/workerd`, and resolves the executable's
+linked libraries inside that image. To reproduce the [recorded sizes](runtime-size.json),
+use the local image ID recorded there in place of the tag. The totals
+exclude the container base, external fonts and drivers loaded on demand.

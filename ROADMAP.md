@@ -48,6 +48,10 @@ shared VM.
 
 ### Local application checks
 
+The packaged browser at `754d475` passed **all seven interactions**.
+Each of the 14 screenshots was stable, and the harness reported no
+script or action errors.
+
 In seven local applications at `e7852c5` in the fixture workspace,
 the packaged Linux browser improved from **3/7 to 7/7**. Chromium passed
 all seven. Both runs loaded the original scripts from loopback servers.
@@ -81,25 +85,43 @@ toward zero to a multiple of 1/64 CSS px.
 
 ### Recorded site checks
 
-The Linux package at `7e1b6d8` also passed all seven local app checks.
-Two additional checks replayed signed-out Chromium recordings inside a
+Two checks replayed signed-out Chromium recordings inside a Linux
 container with external networking disabled. Both ran the sites’ own
-scripts, counted items, changed the viewport and counted again.
+scripts. The original harness adjusts the viewport before either count,
+waits six seconds, counts items, then counts again two seconds later.
 
-| Page | Chromium | Goose before | Goose at `7e1b6d8` |
-| --- | ---: | --- | ---: |
-| YouTube search | 20 results | Timed out | 20 before and 20 after resize |
-| Twitch directory | 90 categories | Script error | 90 before and 90 after resize |
+| Recorded page | Chromium | Goose before | Goose `754d475` | Total replay time |
+| --- | ---: | --- | ---: | ---: |
+| YouTube search | 20 results | Timed out | 20 and 20 | 25.35 s |
+| Twitch directory | 90 categories | Script error | 90 and 90 | 10.30 s |
 
-Bounded groups of network completions let YouTube finish loading while
-timers and animation callbacks continued to run. The two replays took
-36.05 and 33.66 seconds including 14 seconds of fixed waits. Both finished
-without script errors. Twitch exercised array construction on a borrowed
-method. Its recording lacked a video worker script in both browsers.
-These checks cover the recorded pages and exclude playback, sign-in
-and live browsing.
+Replay times include container startup and the eight seconds of waits.
+Bounded network completion batches let YouTube finish loading while timers
+and animation callbacks continued to run. Twitch exercised array construction
+on a borrowed method. YouTube reported no script errors. The Twitch recording
+lacked a playback worker script in both browsers.
+
+A separate run at `9610324` checked actual viewport changes. At
+1366 × 840, 1024 × 768 and 1366 × 840 again, the pages stayed complete
+and retained all 20 results and 90 categories. These checks cover
+recorded pages. Playback, sign-in and live browsing remain unverified.
+
+### Resize notifications
+
+The [resize tests](test/playwright-features.mjs) check zero-sized boxes,
+switching writing modes, fractional widths, nested SVG viewports and the
+difference between a window error event and an exception in a callback.
+At `9610324`, 37 of 39 resize observer files passed, up from 24. Chromium
+159 also missed the fragmented-element and scrollbar cases on this host.
+Across 313 resize, intersection, animation-frame and CSSOM View files,
+13 gained a pass and all earlier passes held.
 
 ### JavaScript compatibility
+
+The browser passed 2,993 of 2,993 selected synchronous Test262 array and
+descriptor tests at `7a61d61`. At `71b26e4` it passed 1,093 of 1,353
+internationalization tests, up from 933 on the same selection. These
+selections cover only part of Test262.
 
 At `f978952`, a fresh browser package passed the seven live app checks
 and both recorded site checks above. The standalone interpreter matched
@@ -355,11 +377,14 @@ the Goose host ignores stale acknowledgements and stops sending frames.
 
 ## Measured performance
 
-The [current README measurements](docs/current-measurements.json) at
-`715000b` put the scripted page at 23.3 ms and 44.0 MiB of browser-tree
-PSS. Seeking and capturing a PNG took 10.8 ms on the 48-box scene.
-That build occupied 9.57 MiB with packed assets, or 78.69 MiB
-including the distinct shared libraries reported by `ldd`.
+At `754d475` the scripted 500-row page took **11.27 ms** and
+**19.25 MiB** of browser-tree PSS. Goose Surf was fastest on 18 of
+24 timed tasks. Chromium led the remaining 6, including typed array
+processing and WebAssembly decoding. Goose Surf used less PSS than both
+other browsers on all 24 tasks. See the [complete table](docs/benchmarks.md#chart-data)
+and [individual samples](docs/local-workloads.json).
+
+#### Earlier page timings
 
 The table below gives local medians from seven measured runs at `6e18bab`.
 [Raw measurements](docs/measurements.json) include the starting build as a fourth series.
@@ -385,6 +410,13 @@ the final PNG capture at 10.1 ms and 38.6 ms respectively. The total
 time ratio is specific to the workload, which includes this capture.
 
 ### What an animated screenshot measures
+
+For a scene with moving cards, shadows, blending and backdrop filters,
+browser CPU across 14 captures fell from 1,877 to 661 ms between
+`5e8830e` and `7811a11`. The renderer reuses unchanged work when source
+pixels and effect bounds permit it. The [seven paired trials](docs/engine-comparisons.json)
+ran on a busy machine. The [current capture results](docs/benchmarks.md#animation-and-capture)
+measure elapsed time per frame in a separate run.
 
 The test pauses 48 Web Animations, sets their times, then asks Playwright
 for one PNG. The boxes translate, rotate and change opacity. After two
@@ -414,6 +446,24 @@ the gap to painting, but does not isolate a particular Vello optimization.
 
 ### Live capture during animation
 
+At `754d475`, the [five-run comparison](docs/local-workloads.json) used
+180 animation callbacks per trial. Each changed the page while 48 cards
+moved. The client acknowledged each PNG and checked the frame counter
+and progress bar. These are medians, with CPU per distinct image computed
+within each trial before taking the median.
+
+| Browser | Distinct images | Images/s | 95th percentile gap | CPU per image | PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Goose Surf | 179 | 63.41 | 18.49 ms | 4.15 ms | 25.66 MiB |
+| Chromium 159 | 179 | 60.06 | 18.00 ms | 3.89 ms | 184.35 MiB |
+| Kitesurf | 180 | 62.53 | 17.84 ms | 4.81 ms | 571.00 MiB |
+
+Goose Surf delivered the highest image rate on this fixture. Chromium
+used the least browser CPU per image and Kitesurf delivered the most
+distinct images. [Run this comparison](docs/benchmarks.md#live-animation-capture).
+
+#### Earlier scheduling comparison
+
 Goose Surf delivered 178 distinct images over 180 animation callbacks,
 up from 113. After a client acknowledges a frame, the browser can sample
 the next completed animation frame. A 40 ms deadline lets static pages
@@ -437,14 +487,23 @@ images at shorter intervals and lower CPU cost per image.
 
 ### Distribution size
 
-The two Linux x86-64 executables and packed assets at `6e18bab` occupy
-9.39 MiB, compared with 280.23 MiB for the Chromium headless shell
-directory. Adding the distinct external library files listed by `ldd`
-on this machine gives 78.50 MiB and 298.49 MiB respectively. This count
-excludes runtime-loaded modules, external fonts and system data. Shared
-libraries may already be installed. The pinned Kitesurf container image
-is 362.76 MiB including its OS files, so it cannot establish a like-for-like
-runtime size ratio.
+The [runtime measurements](docs/runtime-size.json) count the files needed
+for each browser on Linux x86-64. Goose Surf at `754d475` includes the
+engine, native host, packed assets and optional service modules. The
+Kitesurf count includes 123.81 MiB in `/opt/kitesurf` and 148.69 MiB for
+`workerd`. Chromium includes the full unpacked headless shell directory.
+
+| Installed files in MiB | Goose Surf | Chromium 159 | Kitesurf |
+| --- | ---: | ---: | ---: |
+| Browser runtime | 11.40 | 280.23 | 272.49 |
+| With libraries linked to the executables | 29.55 | 298.49 | 275.45 |
+| With service libraries too | 81.08 | 298.49 | 275.45 |
+
+These are apparent file sizes. The counts exclude the container base,
+external fonts, system data and additional libraries loaded at runtime,
+such as graphics drivers. Each shared library counts once. ICU adds
+40.90 MiB to the Goose Surf total when counting the optional internationalization
+service. [Measure the runtimes](docs/benchmarks.md#installed-size-and-shared-libraries).
 
 ### Memory over a tab’s lifetime
 
@@ -517,7 +576,38 @@ this workload. The [browser checks](test/playwright-features.mjs) also
 verify that creating 700 temporary ranges and iterators leaves an earlier
 live pair tracking DOM edits.
 
+### Locale-aware sorting
+
+Sorting 400 labels with numeric German phonebook collation took 5.75 ms
+of browser CPU at `caedac9`, down from 263.85 ms at `0850e80`. The engine
+can send a batch of primitive strings to the host and reuse a collator
+for a stable sort. The [12 paired trials](docs/engine-comparisons.json)
+checked the order against Node. Chromium used 12.40 ms and Kitesurf
+226.31 ms of browser CPU per trial.
+
 ### Repeated WebAssembly validation
+
+Goose Surf at `754d475` checks whether the bytes through the entire code
+section match a previously validated prefix. It still validates later
+sections, including the data count. Within a module, adjacent functions
+with identical types and bodies can share compiled instructions while
+retaining separate function references.
+
+| 96 validations, compilation and one call | Elapsed | Browser CPU |
+| --- | ---: | ---: |
+| Goose Surf `9610324` | 18.19 ms | 21.00 ms |
+| Goose Surf `754d475` | 2.75 ms | 6.28 ms |
+| Chromium 159 | 3.66 ms | 29.43 ms |
+| Kitesurf | 3.21 ms | 146.58 ms |
+
+The [21 trials per browser](docs/engine-comparisons.json) use a generated
+module with repeated functions and changing metadata. This specifically
+measures code reuse. CPU includes input preparation, while elapsed time
+starts once the input is ready. Both Goose builds passed 188,392 of
+188,396 checks in 259 WebAssembly core files. Four assertions in the
+64-bit memory and table growth tests failed in both runs.
+
+#### Earlier validation measurements
 
 A page that probes WebAssembly support can validate many modules without
 instantiating any of them. The parser now releases the temporary code,
@@ -1268,6 +1358,26 @@ was 60.19 MiB and 55.33 MiB respectively. These are single Linux runs.
 
 ### Keeping eight frames live
 
+With four frames kept in place and four navigating on every batch,
+Goose Surf completed 2,400 replacements in **4.21 s** of timed page work
+and Chromium took **5.33 s**. All eight frames had to keep the correct
+text, layout and event state. The benchmark also checked pixels every
+50 batches and at the end.
+
+| Four trials per browser | Timed steps | Browser CPU | Median PSS | Peak sampled PSS |
+| --- | ---: | ---: | ---: | ---: |
+| Goose Surf `3105505` | 4.21 s | 4.86 s | 32.03 MiB | 32.67 MiB |
+| Chromium 159 | 5.33 s | 15.34 s | 319.17 MiB | 399.70 MiB |
+
+These are medians of [four trials](docs/engine-comparisons.json) per
+browser. Timed steps include initial creation and exclude screenshot
+checks and memory sampling. CPU includes the checks. The host's
+one-minute load average ranged from 4.24 to 4.63 at the trial boundaries.
+The [live frame benchmark](tools/bench-browser.mjs) uses a local HTTP server.
+Run it with `BATCHES=600 CPU_TIME=1` and the `live` workload.
+
+#### Earlier allocation measurements
+
 Each new frame now creates built-in objects and closure environments when
 its scripts first use them. Across 2,400 replacements the median browser
 memory sample fell **43%** and browser CPU time fell **33%**. Each frame
@@ -1749,9 +1859,10 @@ require a fresh draw.
    The native host added 70 KiB of PSS across 36,000 more removals in a
    separate run. [Eight live frames](#keeping-eight-frames-live) kept
    their event and layout state through 9,600 replacements. Creating
-   built-ins on demand reduced median PSS to 28.13 MiB. The updated
-   browser still needs an elapsed-time comparison under stable load.
-3. **Rendering and timing.** The [570-frame comparison](test/retained.mjs)
+   built-ins on demand reduced median PSS to 28.13 MiB. A later
+   four-trial comparison completed 2,400 replacements in 4.21 s
+   against 5.33 s in Chromium. Longer soaks remain useful.
+3. **Rendering and timing.** The [618-frame comparison](test/retained.mjs)
    covers scrolling, clips, shape edges and separate changes in opposite
    corners. [Moving labels and effects](#moving-labels-and-effects)
    can reuse local pixels. Group effects that read outside the group
@@ -1763,10 +1874,10 @@ require a fresh draw.
    Kitesurf extension now has a handler. The page reports heap usage, authored styles,
    console history and network errors. [Debugger clients](CDP.md#pausing-javascript)
    can pause on exceptions and debugger statements and resume the page. Crypto, Intl and browser automation
-   remain partial. The 500-row task achieved tenfold gains over Kitesurf
-   in time and PSS. Chromium took 2.7 times as long and used 6.6 times as
-   much memory. With shared libraries included, the size ratio is 3.8.
-   The broader target across both reference browsers remains open.
+   remain partial. Keep working pages and client behavior as the
+   first release criterion. Track elapsed time, memory and installed
+   size against both browsers. Report slower workloads alongside wins
+   in the [benchmark results](docs/benchmarks.md#chart-data).
 
 ## Original renderer and protocol history
 
