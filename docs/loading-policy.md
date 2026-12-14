@@ -20,6 +20,37 @@ targets and worker loads must also qualify. Omitting the list permits
 other loopback ports. Do not rely on the Node adapter for enforcement.
 Keep other local services separate from the fixtures.
 
+## Local HTML files
+
+Serve the fixture directory over loopback HTTP. For example, run
+`python3 -m http.server 8080 --bind 127.0.0.1 --directory ./fixtures`
+and navigate to an HTML file under `http://127.0.0.1:8080/`. Relative
+iframe URLs resolve against the HTTP document. Include every fixture
+origin in `KS_FIXTURE_ORIGINS` if you use that setting.
+
+A top-level `file:` navigation rejects with `net::ERR_UNKNOWN_URL_SCHEME`.
+Playwright receives a failed request and no response. The current document
+and history length stay unchanged. A child targeting a file URL gets an
+error document and the embedding page can finish loading.
+
+The four [upstream Playwright cases](https://github.com/mewhhaha/goose-surf/issues/13)
+remain recorded as failures. The separate `localDocumentNavigation` check
+covers the supported path.
+
+| Original operation | Upstream file URL | Loopback HTTP |
+| --- | --- | --- |
+| Open an HTML page | Rejected | One frame at the requested URL |
+| Load two child documents | Rejected | Three frames with resolved URLs |
+| Follow a link and go back | Initial load rejected | Original document runs again and accepts evaluation |
+| Read the navigation response | Rejected | HTTP 200 and the expected body |
+
+After building the browser and installing the [test dependencies](../ROADMAP.md#animation-checks),
+run from the project root
+
+```sh
+KS_HOST=out/ks-serve node test/playwright-features.mjs localDocumentNavigation
+```
+
 ## Public loading
 
 Public network destinations are outside the supported release boundary.

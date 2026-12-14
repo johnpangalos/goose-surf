@@ -24,6 +24,8 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/fixture.html': `<!doctype html><title>Fixture</title><script>console.log(location.href)</script>`,
+  '/fixture-frames.html': `<!doctype html><iframe src="fixture.html"></iframe><iframe src="two"></iframe>`,
   '/': `<!doctype html><title>Home</title><h1>Home</h1><a href=/two id=two>Second page</a> <a href=/two target=_blank id=blank>New tab</a> <a href=#frag id=frag>Fragment</a><p id=frag>Target</p>`,
   '/parsed': `<!doctype html><script>
     window.changes = [];
@@ -3469,6 +3471,48 @@ T.historyLimit = async ({ page, context }) => {
   await page.goBack();
   await page.evaluate(() => history.pushState(99, '', '#branch'));
   await check(49, doc(52) + '#3', doc(52) + '#branch');
+};
+// The release deliberately has no file: loader. Exercise the same
+// Playwright operations over fixture HTTP and check refusals separately.
+T.localDocumentNavigation = async ({page}) => {
+  const first = base + '/fixture.html';
+  const frames = base + '/fixture-frames.html';
+  await page.goto(first);
+  assert.equal(page.url(), first);
+  assert.equal(page.frames().length, 1);
+  const response = await page.goto(frames);
+  assert.equal(response.url(), frames);
+  assert.equal(response.status(), 200);
+  assert.equal(response.ok(), true);
+  assert.equal(await response.text(), PAGES['/fixture-frames.html']);
+  assert.deepEqual(page.frames().map(f => f.url()).sort(), [frames, first, base + '/two'].sort());
+
+  const other = createServer((req, res) => {
+    res.writeHead(200, {'Content-Type':'text/html'});
+    res.end(PAGES['/fixture.html']);
+  }).listen(0, '127.0.0.1');
+  await new Promise(resolve => other.once('listening', resolve));
+  try {
+    const second = 'http://127.0.0.1:' + other.address().port + '/fixture.html';
+    const arrival = url => page.waitForEvent('console', m => m.text() === url);
+    await Promise.all([arrival(first), page.goto(first)]);
+    await page.setContent(`<a href="${second}">Next</a>`);
+    await Promise.all([arrival(second), page.click('a')]);
+    assert.equal(page.url(), second);
+    await Promise.all([arrival(first), page.goBack()]);
+    assert.equal(await page.evaluate(() => location.href), first);
+  } finally { other.close(); other.closeAllConnections(); }
+
+  if (real) return;
+  const before = await page.evaluate(() => history.length);
+  const file = 'file:///goose-surf-fixture/fixture.html';
+  const failed = page.waitForEvent('requestfailed', req => req.url() === file);
+  await assert.rejects(page.goto(file), /net::ERR_UNKNOWN_URL_SCHEME/);
+  assert.equal((await failed).failure().errorText, 'net::ERR_UNKNOWN_URL_SCHEME');
+  assert.deepEqual(await page.evaluate(() => [location.href, history.length]), [first, before]);
+  await page.setContent(`<iframe src="${file}"></iframe>`);
+  assert.equal(page.mainFrame().childFrames()[0].url(), 'chrome-error://chromewebdata/');
+  assert.equal((await page.goto(first)).status(), 200);
 };
 T.badNavigation = async ({ page }) => {
   await assert.rejects(page.goto('http://127.0.0.1:1/'), /ERR_(CONNECTION_REFUSED|UNSAFE_PORT|FAILED)/);
