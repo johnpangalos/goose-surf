@@ -925,6 +925,7 @@ T.zoomedMatrices = async ({page}) => {
       'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,10,20,30,1)',
       'translate3d(calc(25% + 13.6px),calc(12% - 3em),2.2em)',
       'rotate(calc(min(30deg) + max(60deg)))',
+      'rotate(calc(100grad)', // Open functions close at the end of the CSSOM input.
       'rotate(45deg) rotate(-45deg)'
     ].map(t => {
       box.style.transform = t;
@@ -936,6 +937,7 @@ T.zoomedMatrices = async ({page}) => {
   assert.deepEqual(result, [
     ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1)', 2000, 4000],
     ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 51.725, -46.41, 42.075, 1)', 10345, -9282],
+    ['matrix(0, 1, -1, 0, 0, 0)', -12275, 2000],
     ['matrix(0, 1, -1, 0, 0, 0)', -12275, 2000],
     ['matrix(1, 0, 0, 1, 0, 0)', 0, 0]
   ]);

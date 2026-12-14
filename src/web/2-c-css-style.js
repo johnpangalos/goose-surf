@@ -169,7 +169,9 @@ const declare = (map, name, text, imp, append, source) => {
     if (l === p && (p === 'transition-timing-function' || p === 'animation-timing-function') &&
         text.length >= 13 && (text[0] === 'c' || text[0] === 'C') && /^cubic-bezier\([-+.0-9eE,\s]+\)$/i.test(text)) e.exact = text;
     if (l === p && e.v !== text) {
-      if (p === 'perspective-origin' || p === 'transform') e.exact = text;
+      // CSS closes open functions at EOF. Finish them before the
+      // declaration separator is added, retaining full numeric precision.
+      if (p === 'perspective-origin' || p === 'transform') e.exact = CSSP.customText(text);
       else {
         const c0 = text.charCodeAt(0);
         if (((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) && dimensional.test(text)) e.exact = text;
