@@ -856,6 +856,9 @@ fn proxy_compatible(es: Es&, current: Val, d: Val[6], ext: bool) -> bool {
 }
 
 recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, bool {
+    if isolated_node_key(es, o, key) {
+        return apply_descriptor(es, node_properties(es, o, true), key, d);
+    }
     if es.objs[o].cls == OC_PROXY {
         let target = es.objs[o].a;
         let handler = es.objs[o].b;

@@ -540,7 +540,42 @@ recursive fn materialize(es: Es&, o: i64) {
     }
 }
 
+// DOM state and event listeners belong to the node. Named properties
+// added by scripts belong to their wrapper in each isolated world. Keep
+// these dictionaries lazy and linked through GC-traced object values.
+fn isolated_node_key(es: const Es&, o: i64, key: i64) -> bool {
+    return es.objs[o].cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 &&
+        !key_is_sym(key) && !(es.objs[o].b == NODE_DOC && str_eq_ascii(es, key, "location"));
+}
+// An adopted node retains its page wrapper, but access from an isolated
+// world uses the interface of the containing document.
+fn lookup_proto(es: Es&, o: i64, key: i64) -> i64 {
+    if isolated_node_key(es, o, key) {
+        return node_interface(es, es.objs[o].a, es.frames[es.fp - 1].world >> 1);
+    }
+    return es.objs[o].proto;
+}
+fn node_properties(es: Es&, o: i64, create: bool) -> i64 {
+    let realm = es.frames[es.fp - 1].world >> 1;
+    var link = es.objs[o].pv;
+    while pv_k(link) == VK_OBJ {
+        let id = pv_r(link);
+        if es.objs[id].owner_realm == realm { return id; }
+        link = es.objs[id].pv;
+    }
+    if !create { return -1; }
+    let id = obj_new(es, -1, OC_PLAIN);
+    es.objs[id].owner_realm = realm as i32;
+    es.objs[id].pv = es.objs[o].pv;
+    es.objs[o].pv = val_pack(v_obj(id));
+    return id;
+}
+
 fn own(es: Es&, o: i64, key: i64) -> i64 {
+    if isolated_node_key(es, o, key) {
+        let props = node_properties(es, o, false);
+        return if props < 0 { -1 } else { own_prop(es, props, key) };
+    }
     if es.objs[o].cls == OC_FUNC && !fn_mat(es.objs[o].pv) { materialize(es, o); }
     return own_prop(es, o, key);
 }
@@ -588,15 +623,6 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
             let hv, handled, ok = node_named(es, o, key);
             if handled { return hv, ok; }
         }
-        // An adopted node retains its page wrapper, but code in the
-        // isolated world reads the interface of the containing document.
-        // Document.location is unforgeable. Its own native getter is
-        // installed directly on every Document, never on its prototype.
-        if cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0 && !key_is_sym(key) &&
-            !(es.objs[o].b == NODE_DOC && str_eq_ascii(es, key, "location")) {
-            o = node_interface(es, es.objs[o].a, es.frames[es.fp - 1].world >> 1);
-            continue;
-        }
         let p = own(es, o, key);
         if p >= 0 {
             let pr = es.props[p];
@@ -607,7 +633,7 @@ recursive fn get_from(es: Es&, obj: i64, key: i64, receiver: Val) -> Val, bool {
             }
             return val_unpack(pr.v), true;
         }
-        o = es.objs[o].proto;
+        o = lookup_proto(es, o, key);
         depth += 1;
         if depth > 10000 { break; }
     }
@@ -888,12 +914,12 @@ recursive fn set_on(es: Es&, obj: i64, key: i64, v: Val, receiver: Val) -> bool 
                 break;
             }
         }
-        o = es.objs[o].proto;
+        o = lookup_proto(es, o, key);
         depth += 1;
         if depth > 10000 { break; }
     }
     if receiver.k != VK_OBJ { es.set_failed = true; return true; }
-    let r = receiver.r;
+    let r = if isolated_node_key(es, receiver.r, key) { node_properties(es, receiver.r, true) } else { receiver.r };
     if es.objs[r].cls == OC_PROXY { return proxy_receive(es, r, key, v); }
     if es.objs[r].cls == OC_HOST {
         let i = view_index(es, key);
@@ -994,7 +1020,7 @@ recursive fn has_property(es: Es&, obj: i64, key: i64) -> bool, bool {
         }
         if has_own(es, o, key) { return true, true; }
         if es.objs[o].cls == OC_PROXY { return proxy_has(es, o, key); }
-        o = es.objs[o].proto;
+        o = lookup_proto(es, o, key);
     }
     return false, true;
 }
@@ -1049,7 +1075,8 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
     let p = own(es, obj, key);
     if p < 0 { return true; }
     if (es.props[p].flags & PF_CONF) == 0 { return false; }
-    remove_prop(es, obj, p);
+    let storage = if isolated_node_key(es, obj, key) { node_properties(es, obj, false) } else { obj };
+    remove_prop(es, storage, p);
     return true;
 }
 
@@ -1062,7 +1089,8 @@ recursive fn define_own(es: Es&, obj: i64, key: i64, v: Val, flags: i64) {
         if key == A_LENGTH && es.objs[obj].cls == OC_ARRAY { set_length(es, obj, v); return; }
     }
     if es.objs[obj].callable { materialize(es, obj); }
-    put_prop(es, obj, key, v, flags);
+    let storage = if isolated_node_key(es, obj, key) { node_properties(es, obj, true) } else { obj };
+    put_prop(es, storage, key, v, flags);
 }
 
 // Own enumerable/all keys in spec order. include: 1 strings, 2 symbols; enum_only.
@@ -1138,9 +1166,12 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
         } else if cls == OC_NODE && es.objs[obj].b > 0 {
             node_names(es, obj, enum_only);
         }
+        let isolated = cls == OC_NODE && es.fp > 0 && (es.frames[es.fp - 1].world & 1) != 0;
+        let storage = if isolated { node_properties(es, obj, false) } else { obj };
+        let head = if storage < 0 { -1 } else { es.objs[storage].first as i64 };
         // integer-like named keys first (ascending), then others
         let ist = es.ktmp.len;
-        var p = es.objs[obj].first;
+        var p = head;
         while p >= 0 {
             let pr = es.props[p];
             if !key_is_sym(pr.key) && (!enum_only || (pr.flags & PF_ENUM) != 0) {
@@ -1161,7 +1192,13 @@ recursive fn own_keys_prefix(es: Es&, obj: i64, strings: bool, symbols: bool, en
             i += 1;
         }
         if !enum_only && (cls == OC_ARRAY || cls == OC_STRING) { es.ktmp.push(A_LENGTH); }
-        p = es.objs[obj].first;
+        // The unforgeable location getter is installed on the document itself.
+        if isolated && es.objs[obj].b == NODE_DOC {
+            let location = atom(es, "location");
+            let loc = own_prop(es, obj, location);
+            if loc >= 0 && (!enum_only || (es.props[loc].flags & PF_ENUM) != 0) { es.ktmp.push(location); }
+        }
+        p = head;
         while p >= 0 {
             let pr = es.props[p];
             if !key_is_sym(pr.key) && (!enum_only || (pr.flags & PF_ENUM) != 0) && str_index(es, pr.key) < 0 {
@@ -3606,7 +3643,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             let sp = es.sp;
                             if sp < es.stack.len { es.stack[sp] = lv; es.sp = sp + 1; } else { push_grow(es, lv); }
                             continue;
-                        } else if cls == OC_NODE {
+                        } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
                             let nb = es.objs[o].b;
                             if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                                 let cnt = es.objs[o].count;
@@ -3684,7 +3721,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     } else if ((cls == OC_ARRAY && key != A_LENGTH) || cls == OC_MAP || cls == OC_SET) && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; hit = true; }
-                    } else if cls == OC_NODE {
+                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
                         let nb = es.objs[o].b;
                         if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(key))) {
                             let cnt = es.objs[o].count;
@@ -4005,7 +4042,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                                     let pp = cached_proto_prop(es, site, es.objs[o].proto, kw);
                                     if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) == 0 { pu = es.props[pp].v; mhit = true; }
                                 }
-                            } else if cls == OC_NODE {
+                            } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 {
                                 let nb = es.objs[o].b;
                                 if nb <= 0 || (nb == NODE_DOC && (es.names_used.count == 0 || !es.names_used.contains(kw))) {
                                     let cnt = es.objs[o].count;
@@ -4194,7 +4231,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             es.props[p].v = val_pack(v);
                             done = true;
                         }
-                    } else if cls == OC_NODE && es.objs[o].b <= 0 && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
+                    } else if cls == OC_NODE && (es.frames[fi].world & 1) == 0 && es.objs[o].b <= 0 && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
                         let pp = cached_proto_prop(es, pc, es.objs[o].proto, key);
                         if pp >= 0 && (es.props[pp].flags & PF_ACCESSOR) != 0 {
                             let setter: i64 = es.accessors[pv_r(es.props[pp].v)].setter;

@@ -3497,6 +3497,44 @@ T.locators = async ({ page }) => {
   await page.getByText('More').click();
   assert.ok(await page.locator('#more').isVisible());
 };
+T.isolatedNodeProperties = async ({ page, context }) => {
+  await page.setContent('<button>Run</button>');
+  await page.evaluate(() => {
+    document.pageOnly = 1;
+    document.querySelector('button').label = 'page';
+  });
+  const c = await context.newCDPSession(page);
+  const {frameTree} = await c.send('Page.getFrameTree');
+  const {executionContextId: contextId} = await c.send('Page.createIsolatedWorld', {
+    frameId: frameTree.frame.id, worldName: 'node-properties'
+  });
+  const run = async expression => {
+    const {result, exceptionDetails} = await c.send('Runtime.evaluate', {contextId, expression, returnByValue:true});
+    assert.equal(exceptionDetails, undefined, exceptionDetails?.exception?.description);
+    return result.value;
+  };
+  assert.deepEqual(await run(`(() => {
+    const b = document.querySelector('button');
+    b.id = 'shared';
+    Object.defineProperty(b, 'label', {get() { return this.id; }, configurable:true});
+    document.close = () => 'isolated';
+    return ['pageOnly' in document, Object.keys(document).includes('pageOnly'), b.label,
+            Object.hasOwn(document, 'close'), Object.keys(document).includes('close')];
+  })()`), [false, false, 'shared', true, true]);
+  assert.deepEqual(await page.evaluate(() => [
+    document.pageOnly, document.getElementById('shared').label, Object.hasOwn(document, 'close')
+  ]), [1, 'page', false]);
+  await c.send('HeapProfiler.collectGarbage');
+  assert.deepEqual(await run(`(() => {
+    const b = document.getElementById('shared');
+    const closed = document.close();
+    delete b.label;
+    delete document.close;
+    return [closed, 'label' in b, document.close === Document.prototype.close];
+  })()`), ['isolated', false, true]);
+  assert.equal(await page.evaluate(() => document.getElementById('shared').label), 'page');
+  await c.detach();
+};
 T.trialActions = async ({ page }) => {
   // Keep the first window listener in the client's isolated world. A page
   // listener on window used to mask a lost capture listener in that world.
