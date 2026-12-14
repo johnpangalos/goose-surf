@@ -33,6 +33,7 @@ const run = ({ cls, method, locales, options, args }) => {
   if (cls === 'Locale') return locale(locales[0], options);
   if (cls === 'Intl') {
     if (method === 'getCanonicalLocales') return Intl.getCanonicalLocales(locales);
+    if (method === 'validateTimeZone') return new Intl.DateTimeFormat('en', {timeZone:args[0]}).resolvedOptions().timeZone;
     if (method === 'supportedValuesOf') return Intl.supportedValuesOf(args[0]);
   }
   if (cls === 'Date' && DATES.has(method)) return new Date(args[0])[method](locales, options);

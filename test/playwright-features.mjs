@@ -3644,6 +3644,42 @@ T.intlRanges = async ({page}) => {
   const normalize = v => JSON.stringify(v).replace(/\u2009/g, ' ');
   assert.deepEqual(JSON.parse(normalize(await page.evaluate(values))), JSON.parse(normalize(values())));
 };
+T.dateFormats = async ({page}) => {
+  const values = () => {
+    const t = Date.UTC(2024, 0, 1, 2, 35, 6, 789);
+    const old = Date.UTC(1388, 1, 29, 22);
+    const output = (locale, options, start, end) => {
+      const dt = new Intl.DateTimeFormat(locale, options);
+      return [dt.resolvedOptions(), dt.format(start), dt.formatToParts(start),
+        dt.formatRange(start, end), dt.formatRangeToParts(start, end)];
+    };
+    const seen = [];
+    const settings = Object.create({timeZone:'UTC', year:'numeric'});
+    Object.defineProperties(settings, {
+      fractionalSecondDigits:{get(){ seen.push('fraction'); return 3; }},
+      second:{get(){ seen.push('second'); return 'numeric'; }},
+      dayPeriod:{get(){ seen.push('period'); }},
+      month:{get(){ seen.push('month'); return 'long'; }}
+    });
+    const error = fn => { try { fn(); } catch (e) { return e.name; } };
+    const order = [];
+    const when = {get year(){order.push('year');}, get timeZone(){order.push('zone'); return 'Invalid/Area';}};
+    return [error(() => new Intl.DateTimeFormat('bad_locale', when)),
+      error(() => new Intl.DateTimeFormat('en', when)), order,
+      output('en-US', settings, t, t + 2000), seen,
+      output('en-GB', {timeZone:'+0530', hour:'numeric',minute:'2-digit',
+        second:'2-digit',fractionalSecondDigits:2,timeZoneName:'longOffset'}, t, t + 40000),
+      output('en-US', {timeZone:'UTC',dateStyle:'full'}, old, old + 54321000),
+      output('ja', {timeZone:'UTC',weekday:'long',year:'numeric',month:'long',day:'numeric'}, t, t + 5400000),
+      output('de-DE', {timeZone:'America/New_York',timeStyle:'short',hourCycle:'h24'}, t, t + 9000000),
+      error(() => new Intl.DateTimeFormat('en', {dateStyle:'full',day:'2-digit'})),
+      error(() => new Intl.DateTimeFormat('en', {timeZone:'+25:00'})),
+      error(() => new Intl.DateTimeFormat('en').format(8640000000000001)),
+      error(() => new Date(t).toLocaleDateString('en', {timeStyle:'medium'}))];
+  };
+  const normalize = data => JSON.parse(JSON.stringify(data).replace(/[\u2009\u202f]/g, ' '));
+  assert.deepEqual(normalize(await page.evaluate(values)), normalize(values()));
+};
 T.intlParts = async ({page}) => {
   const values = await page.evaluate(() => {
     const parts = list => list.map(p => [p.type, p.value]);

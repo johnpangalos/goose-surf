@@ -272,6 +272,118 @@ function numericLocale(tag, plural, call) {
   }
   return numberLocales.get(key);
 }
+let zoneNames;
+function namedZone(tz, call) {
+  if (/^[+-]\d\d:\d\d$/.test(tz)) return tz;
+  if (/^utc$/i.test(tz)) return 'UTC';
+  if (!zoneNames) zoneNames = new Map(call('zoneNames','und').map(id => [id.toLowerCase(), id]));
+  const name = zoneNames.get(tz.toLowerCase());
+  if (!name) throw new RangeError('Invalid time zone');
+  return name;
+}
+
+// Unicode date fields are order-independent in a skeleton. The resolved
+// widths are the ones actually chosen for the locale, including stand-alone
+// month forms and a possible two-digit hour or minute.
+const dateWidths = {numeric:1,'2-digit':2,short:3,long:4,narrow:5};
+const dateZones = {short:'z',long:'zzzz',shortOffset:'O',longOffset:'OOOO',shortGeneric:'v',longGeneric:'vvvv'};
+const hourCodes = {h11:'K', h12:'h', h23:'H', h24:'k'};
+const datePatterns = new Map();
+function datePlan(tag, options, call) {
+  const key = JSON.stringify([tag, options]);
+  if (datePatterns.has(key)) return datePatterns.get(key);
+  const base = numericLocale(tag, false, call) || 'en-US';
+  const ask = nativeLocale(tag, null, {}, call);
+  const localeKeys = [], formatKeys = [], styleKeys = [];
+  const option = (k, name, test) => {
+    const given = ask[name];
+    const value = test(options[name]) ? options[name] : test(given) ? given : undefined;
+    if (value) {
+      formatKeys.push(k, value);
+      if (k !== 'hc') styleKeys.push(k, value);
+      if (value === given) localeKeys.push(k, value);
+    }
+    return value;
+  };
+  if (options.calendar === 'islamicc') options = {...options, calendar:'islamic-civil'};
+  if (options.calendar === 'ethiopic-amete-alem') options = {...options, calendar:'ethioaa'};
+  const calendar = option('ca','calendar', k => k && availableValues('calendar', call).includes(k));
+  const cycles = Object.keys(hourCodes);
+  let cycle = option('hc','hourCycle', k => options.hour12 === undefined && cycles.includes(k));
+  if (options.hour12 !== undefined || !cycle && (options.hour || options.timeStyle)) {
+    const preferred = call('getHourCycles', base)[0];
+    const alt = options.hour12 ? (ask.language === 'ja' ? 'h11' : 'h12') : 'h23';
+    cycle = options.hour12 === undefined || options.hour12 === preferred.startsWith('h1') ? preferred : alt;
+    if (options.hour12 !== undefined) formatKeys.push('hc', cycle);
+  }
+  const system = option('nu','numberingSystem', k => k && availableValues('numberingSystem', call).includes(k));
+  const extend = list => base + (list.length ? '-u-' + list.join('-') : '');
+  const locale = extend(formatKeys);
+  const resolved = {
+    locale:extend(localeKeys), calendar:calendar || call('calendar', locale),
+    numberingSystem:system || call('digits', locale), timeZone:namedZone(options.timeZone || 'UTC', call)
+  };
+  const timeZone = /^[+-]/.test(resolved.timeZone) ? 'GMT' + resolved.timeZone : resolved.timeZone;
+  const {dateStyle, timeStyle} = options;
+  const fields = {weekday:'E', era:'G', year:'y', month:'M', day:'d', dayPeriod:'B',
+    hour:hourCodes[cycle] || 'j', minute:'m', second:'s'};
+  let skeleton = '';
+  for (const [k,ch] of Object.entries(fields))
+    if (options[k] !== undefined) skeleton += ch.repeat(dateWidths[options[k]]);
+  if (options.fractionalSecondDigits) skeleton += 'S'.repeat(options.fractionalSecondDigits);
+  if (options.timeZoneName) skeleton += dateZones[options.timeZoneName];
+  const chosen = call('datePattern', locale, {skeleton,dateStyle,timeStyle});
+  let pattern = chosen.pattern;
+  skeleton = chosen.skeleton;
+  if (timeStyle && formatKeys.includes('hc')) {
+    // When only the cycle changes within a 12/24 hour family, keep
+    // localized punctuation and field widths from the original style.
+    const original = call('datePattern', extend(styleKeys), {dateStyle, timeStyle});
+    const oldHour = original.skeleton.match(/[hHkK]+/)?.[0];
+    if (oldHour) {
+      if (hourCodes[cycle] === oldHour[0]) {
+        pattern = original.pattern;
+        skeleton = original.skeleton;
+      } else if (/[hK]/.test(oldHour) === cycle.startsWith('h1')) pattern = original.pattern;
+      else {
+        const requested = original.skeleton.replace(/[aBb]+/g, '').replace(/[hHkK]/g, hourCodes[cycle]);
+        pattern = call('datePattern', locale, {skeleton:requested}).pattern;
+      }
+    }
+  }
+  const hour = skeleton.match(/[hHkK]/);
+  if (hour) {
+    cycle ||= cycles.find(k => hourCodes[k] === hour[0]);
+    resolved.hourCycle = cycle;
+    resolved.hour12 = cycle.startsWith('h1');
+    // ICU sometimes normalizes the cycle within the 12/24 hour family.
+    const ch = hourCodes[cycle];
+    pattern = pattern.replace(/'[^']*'|[hHkK]/g, m => m[0] === "'" ? m : ch);
+    skeleton = skeleton.replace(/[hHkK]/g, ch);
+  }
+  if (dateStyle || timeStyle) {
+    if (dateStyle) resolved.dateStyle = dateStyle;
+    if (timeStyle) resolved.timeStyle = timeStyle;
+  } else {
+    const numericWidth = n => n === 2 ? '2-digit' : 'numeric';
+    const nameWidth = n => n >= 5 ? 'narrow' : n === 4 ? 'long' : 'short';
+    const map = {weekday:/[Eec]+/,era:/G+/,year:/y+/,month:/[ML]+/,day:/d+/,
+      dayPeriod:/[Bb]+/,hour:/[hHkK]+/,minute:/m+/,second:/s+/};
+    for (const [k,re] of Object.entries(map)) {
+      const n = skeleton.match(re)?.[0].length;
+      if (!n || k === 'era' && n < 3 && !options.era) continue;
+      resolved[k] = k === 'month' && n >= 3 || ['weekday','era','dayPeriod'].includes(k)
+        ? nameWidth(n) : numericWidth(n);
+    }
+    if (options.fractionalSecondDigits) resolved.fractionalSecondDigits = options.fractionalSecondDigits;
+    if (options.timeZoneName) resolved.timeZoneName = options.timeZoneName;
+  }
+  const plan = {resolved,locale,timeZone,pattern,skeleton};
+  if (datePatterns.size >= 128) datePatterns.clear();
+  datePatterns.set(key,plan);
+  return plan;
+}
+
 let lastNumberPlan;
 function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
   const call = (method, locale, options, a, b) => {
@@ -284,6 +396,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
     const tags = [...new Set(locales.map(l => canonicalLocale(l, call)))];
     if (method === 'supportedValuesOf') return {value:availableValues(args[0],call)};
     if (method === 'getCanonicalLocales') return {value:tags};
+    if (method === 'validateTimeZone') return {value:namedZone(args[0],call)};
     if (cls === 'Locale') return {value:nativeLocale(tags[0], method, options, call)};
     const numeric = cls === 'NumberFormat' || cls === 'PluralRules';
     const accepts = tag => numeric ? !!numericLocale(tag, cls === 'PluralRules', call)
@@ -307,9 +420,9 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
       const digits = valid(options.numberingSystem) ? options.numberingSystem : preferred;
       o.locale = base + (preferred && preferred === digits ? '-u-nu-' + preferred : '');
       locale = base + (digits ? '-u-nu-' + digits : '');
-    } else if (dateFormat || cls === 'RelativeTimeFormat') {
+    } else if (cls === 'RelativeTimeFormat') {
       const ext = {};
-      for (const key of dateFormat ? ['calendar','numberingSystem'] : ['numberingSystem']) {
+      for (const key of ['numberingSystem']) {
         if (options[key] === undefined) continue;
         const text = String(options[key]);
         if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) throw new RangeError('Invalid option ' + key);
@@ -399,23 +512,21 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
         }
       }
       return {value:result};
-    } else if (cls === 'DateTimeFormat' || cls === 'Date') {
-      o.timeZone = options.timeZone ?? 'UTC';
-      if (resolved) {
-        o.calendar = call('calendar', locale);
-        o.numberingSystem = call('digits', locale);
-      }
-      const fields = {weekday:'E',year:'y',month:'M',day:'d',hour:options.hour12 === false ? 'H' : options.hour12 ? 'h' : 'j',minute:'m',second:'s'};
-      for (const k of Object.keys(fields)) if (options[k] !== undefined) o[k] = options[k];
-      if (!Object.keys(fields).some(k => k in o)) {
-        if (method !== 'toLocaleTimeString') o.year = o.month = o.day = 'numeric';
-        if (cls === 'Date' && method !== 'toLocaleDateString') o.hour = o.minute = o.second = 'numeric';
-      }
-      if (!resolved) {
-        const widths = {'numeric':1,'2-digit':2,short:3,long:4,narrow:5};
-        o.skeleton = Object.keys(fields).map(k => !(k in o) ? '' : fields[k].repeat(widths[o[k]] ?? 1)).join('');
-        if (range) return interval('dateRange');
-        if (method === 'format' || o.parts || cls === 'Date') return run('date');
+    } else if (dateFormat) {
+      const plan = datePlan(locale, options, call);
+      if (resolved) return {value:plan.resolved};
+      locale = plan.locale;
+      o.timeZone = plan.timeZone;
+      o.skeleton = plan.skeleton;
+      o.pattern = plan.pattern;
+      if (range || method === 'format' || o.parts || cls === 'Date') {
+        const r = range ? interval('dateRange') : run('date');
+        // Normalize CLDR's thin spaces around range separators and
+        // narrow no-break spaces before day periods, also in literals.
+        const spaces = s => s.replace(/[\u2009\u202f]/g, ' ');
+        if (!o.parts) r.value = spaces(r.value);
+        else for (const part of r.value) part.value = spaces(part.value);
+        return r;
       }
     } else if (cls === 'ListFormat') {
       o.style = choice('style', ['long','short','narrow'], 'long');

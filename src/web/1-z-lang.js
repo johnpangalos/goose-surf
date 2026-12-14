@@ -347,9 +347,21 @@ adds(G.Math, {
     if (!r || r.error !== undefined) throw new (r && r.name === 'RangeError' ? RangeError : TypeError)(r ? r.error : 'Intl is not available');
     return r.value;
   };
+  // Invalid language tags must throw before we read the next locale
+  // or touch the options bag. Cache only the resulting strings.
+  const languageTags = new Map(), zones = new Set(['UTC']);
+  const languageTag = tag => {
+    let name = languageTags.get(tag);
+    if (!name) {
+      name = ask({ cls: 'Intl', method: 'getCanonicalLocales', locales: [tag] })[0];
+      if (languageTags.size >= 128) languageTags.clear();
+      languageTags.set(tag, name);
+    }
+    return name;
+  };
   const locales = l => {
     if (l === undefined) return [];
-    if (typeof l === 'string') return [l];
+    if (typeof l === 'string') return [languageTag(l)];
     if (l === null) throw new TypeError('Cannot convert undefined or null to object');
     if (l[STATE] && l[STATE].cls === 'Locale') return [l[STATE].tag];
     const list = [], source = Object(l);
@@ -358,7 +370,8 @@ adds(G.Math, {
       if (!(i in source)) continue;
       const x = source[i];
       if (typeof x !== 'string' && typeof x !== 'function' && (x === null || typeof x !== 'object')) throw new TypeError('Incorrect locale information provided');
-      list[list.length] = x[STATE]?.cls === 'Locale' ? x[STATE].tag : str(x);
+      const name = x[STATE]?.cls === 'Locale' ? x[STATE].tag : languageTag(str(x));
+      if (!list.includes(name)) list[list.length] = name;
     }
     return list;
   };
@@ -493,14 +506,90 @@ adds(G.Math, {
     }
     return out;
   };
+  // Read the specified option names once, in observable order. Dates
+  // also use this path for the three Date.prototype locale methods.
+  const dateOptions = (options, method) => {
+    if (options === null) throw new TypeError('Invalid date options');
+    const o = options === undefined ? Object.create(null) : Object(options);
+    const out = Object.create(null);
+    const invalid = k => { throw new RangeError('Invalid option ' + k); };
+    const choice = (k, allowed) => {
+      const value = o[k];
+      if (value === undefined) return;
+      const text = str(value);
+      if (!allowed.includes(text)) invalid(k);
+      out[k] = text;
+    };
+    choice('localeMatcher', ['lookup','best fit']);
+    for (const k of ['calendar', 'numberingSystem']) {
+      const value = o[k];
+      if (value === undefined) continue;
+      const text = str(value);
+      if (!/^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/i.test(text)) invalid(k);
+      out[k] = text.toLowerCase();
+    }
+    const half = o.hour12;
+    if (half !== undefined) out.hour12 = !!half;
+    choice('hourCycle', ['h11','h12','h23','h24']);
+    const zone = o.timeZone;
+    const tz = zone === undefined ? 'UTC' : str(zone);
+    if (/^[+-]/.test(tz)) {
+      const m = /^([+-])([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(tz);
+      if (!m) invalid('timeZone');
+      const sign = m[2] === '00' && !(+m[3]) ? '+' : m[1];
+      out.timeZone = sign + m[2] + ':' + (m[3] || '00');
+    } else {
+      if (!/^[a-zA-Z0-9._+\/-]+$/.test(tz)) invalid('timeZone');
+      if (!zones.has(tz)) {
+        ask({cls:'Intl', method:'validateTimeZone',args:[tz]});
+        if (zones.size >= 128) zones.clear();
+        zones.add(tz);
+      }
+      out.timeZone = tz;
+    }
+    const names = ['narrow','short','long'], digits = ['numeric','2-digit'];
+    choice('weekday', names);
+    choice('era', names);
+    choice('year', digits);
+    choice('month', [...digits,...names]);
+    choice('day', digits);
+    choice('dayPeriod', names);
+    choice('hour', digits);
+    choice('minute', digits);
+    choice('second', digits);
+    const fraction = o.fractionalSecondDigits;
+    if (fraction !== undefined) {
+      const n = +fraction;
+      if (!(n >= 1 && n <= 3)) invalid('fractionalSecondDigits');
+      out.fractionalSecondDigits = Math.floor(n);
+    }
+    choice('timeZoneName', ['short','long','shortOffset','longOffset','shortGeneric','longGeneric']);
+    choice('formatMatcher', ['basic','best fit']);
+    const styles = ['full','long','medium','short'];
+    choice('dateStyle', styles);
+    choice('timeStyle', styles);
+    const fields = list => list.some(k => out[k] !== undefined);
+    const date = fields(['weekday','year','month','day']);
+    const time = fields(['hour','minute','second','dayPeriod','fractionalSecondDigits']);
+    const justTime = method === 'toLocaleTimeString', justDate = method === 'toLocaleDateString';
+    if (out.dateStyle || out.timeStyle) {
+      if (date || time || out.era || out.timeZoneName || justTime && out.dateStyle || justDate && out.timeStyle)
+        throw new TypeError('Cannot combine date or time style with these options');
+    } else if (!(date && !justTime || time && !justDate)) {
+      if (!justTime) out.year = out.month = out.day = 'numeric';
+      if (method && !justDate) out.hour = out.minute = out.second = 'numeric';
+    }
+    return out;
+  };
   // Formats alike share what they worked out.
   const shared = new Map();
   const setUp = (self, cls, l, o) => {
     const list = locales(l);
+    if (cls === 'DisplayNames' && o === undefined) throw new TypeError('Cannot convert undefined or null to object');
     const options = cls === 'Collator' ? collatorOptions(o)
       : cls === 'NumberFormat' || cls === 'PluralRules' ? numberOptions(o, cls === 'PluralRules')
+      : cls === 'DateTimeFormat' ? dateOptions(o)
       : plain(o) || {};
-    if (cls === 'DateTimeFormat' && options.timeZone === undefined) options.timeZone = 'UTC';
     const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
     let m = shared.get(key);
@@ -542,7 +631,6 @@ adds(G.Math, {
         }
         return instance;
       }
-      if (cls === 'DisplayNames' && o === undefined) throw new TypeError('Cannot convert undefined or null to object');
       setUp(this, cls, l, o);
       if (cls === 'NumberFormat' || cls === 'DateTimeFormat') formats.set(this, true);
     } }[cls];
@@ -600,7 +688,11 @@ adds(G.Math, {
     $.numberMap(format, items => ask({ ...head(s), method:'formatMany', args:[items] }));
     return format;
   }), 'format'));
-  const date = v => { const t = v === undefined ? Date.now() : Number(v); if (t !== t || Math.abs(t) > 8.64e15) throw new RangeError('Invalid time value'); return t; };
+  const date = v => {
+    const t = v === undefined ? Date.now() : +v;
+    if (!(Math.abs(t) <= 8.64e15)) throw new RangeError('Invalid time value');
+    return Math.trunc(t);
+  };
   const DateTimeFormat = define('DateTimeFormat', true, withGetter(parts('DateTimeFormat', date), bound('DateTimeFormat', 'format', s => v => run(s, 'format', [date(v)])), 'format'));
   const Collator = define('Collator', true, withGetter({}, bound('Collator', 'compare', s => {
     const compare = (a, b) => run(s, 'compare', [str(a), str(b)]);
@@ -696,7 +788,7 @@ adds(G.Math, {
   named(Locale.prototype, 'Intl.Locale');
   hide(Intl, 'Locale', Locale);
   adds(Intl, {
-    getCanonicalLocales(l) { const list = locales(l); return list.length ? ask({ cls: 'Intl', method: 'getCanonicalLocales', locales: list }) : []; },
+    getCanonicalLocales(l) { return locales(l); },
     supportedValuesOf(key) { return ask({ cls: 'Intl', method: 'supportedValuesOf', args: [str(key)] }); },
   });
   named(Intl, 'Intl');
@@ -720,17 +812,16 @@ adds(G.Math, {
   const times = new Map();
   const local = (t, method, l, o) => {
     if (t !== t) return 'Invalid Date';
-    const list = locales(l), options = plain(o) || {};
-    if (options.timeZone === undefined) options.timeZone = 'UTC';
+    const list = locales(l), options = dateOptions(o, method);
     const q = { cls: 'Date', method, locales: list.length ? list : [speak()], options, args: [t] }, key = JSON.stringify(q);
     let r = times.get(key);
     if (r === undefined) { r = ask(q); if (times.size > 2000) times.clear(); times.set(key, r); }
     return r;
   };
   replace(Date.prototype, {
-    toLocaleString(l, o) { return local(timeOf.call(this), 'toLocaleString', l, o); },
-    toLocaleDateString(l, o) { return local(timeOf.call(this), 'toLocaleDateString', l, o); },
-    toLocaleTimeString(l, o) { return local(timeOf.call(this), 'toLocaleTimeString', l, o); },
+    toLocaleString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleString', l, o); },
+    toLocaleDateString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleDateString', l, o); },
+    toLocaleTimeString(l = undefined, o = undefined) { return local(timeOf.call(this), 'toLocaleTimeString', l, o); },
   });
   const simple = String.prototype.localeCompare, PLAIN = /^[A-Za-z0-9 ]*$/;
   replace(String.prototype, { localeCompare(that, l = undefined, o = undefined) {

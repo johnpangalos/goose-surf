@@ -45,7 +45,9 @@ static void append_part(json_object *out, const char *type, const UChar *s, int3
 static const char *date_part(int32_t id) {
     switch (id) {
         case UDAT_ERA_FIELD: return "era";
-        case UDAT_YEAR_FIELD: return "year";
+        case UDAT_YEAR_FIELD: case UDAT_EXTENDED_YEAR_FIELD: return "year";
+        case UDAT_YEAR_NAME_FIELD: return "yearName";
+        case UDAT_RELATED_YEAR_FIELD: return "relatedYear";
         case UDAT_MONTH_FIELD: case UDAT_STANDALONE_MONTH_FIELD: return "month";
         case UDAT_DATE_FIELD: return "day";
         case UDAT_DAY_OF_WEEK_FIELD: case UDAT_STANDALONE_DAY_FIELD: return "weekday";
@@ -53,8 +55,13 @@ static const char *date_part(int32_t id) {
         case UDAT_HOUR0_FIELD: case UDAT_HOUR1_FIELD: return "hour";
         case UDAT_MINUTE_FIELD: return "minute";
         case UDAT_SECOND_FIELD: return "second";
-        case UDAT_AM_PM_FIELD: return "dayPeriod";
-        case UDAT_TIMEZONE_FIELD: case UDAT_TIMEZONE_GENERIC_FIELD: return "timeZoneName";
+        case UDAT_FRACTIONAL_SECOND_FIELD: return "fractionalSecond";
+        case UDAT_AM_PM_FIELD: case UDAT_AM_PM_MIDNIGHT_NOON_FIELD:
+        case UDAT_FLEXIBLE_DAY_PERIOD_FIELD: return "dayPeriod";
+        case UDAT_TIMEZONE_FIELD: case UDAT_TIMEZONE_GENERIC_FIELD:
+        case UDAT_TIMEZONE_LOCALIZED_GMT_OFFSET_FIELD: case UDAT_TIMEZONE_RFC_FIELD:
+        case UDAT_TIMEZONE_SPECIAL_FIELD: case UDAT_TIMEZONE_ISO_FIELD:
+        case UDAT_TIMEZONE_ISO_LOCAL_FIELD: return "timeZoneName";
         default: return "literal";
     }
 }
@@ -188,21 +195,71 @@ static json_object *number(const char *loc, json_object *o, const char *input) {
 
 #endif
 
-static json_object *date(const char *loc, json_object *o, const char *input) {
+static UDateFormatStyle date_style(const char *style) {
+    if (!strcmp(style, "short")) return UDAT_SHORT;
+    if (!strcmp(style, "medium")) return UDAT_MEDIUM;
+    if (!strcmp(style, "long")) return UDAT_LONG;
+    if (!strcmp(style, "full")) return UDAT_FULL;
+    return UDAT_NONE;
+}
+
+// Use the pattern chosen by ICU for both JS resolvedOptions and formatting.
+// Intervals use its skeleton so they select the same fields as single dates.
+static json_object *date_pattern(const char *loc, json_object *o) {
+    UDateFormatStyle day = date_style(field(o, "dateStyle"));
+    UDateFormatStyle time = date_style(field(o, "timeStyle"));
     UErrorCode status = U_ZERO_ERROR;
-    g_autofree UChar *tz = g_utf8_to_utf16(field(o, "timeZone"), -1, NULL, NULL, NULL);
-    g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+    UChar pattern[512], skel[256];
+    int32_t n;
     UDateTimePatternGenerator *gen = udatpg_open(loc, &status);
     if (!gen) return NULL;
-    UChar pattern[256], buf[512];
-    int32_t length = udatpg_getBestPattern(gen, skeleton, -1, pattern, G_N_ELEMENTS(pattern), &status);
+    if (day != UDAT_NONE || time != UDAT_NONE) {
+        UDateFormat *fmt = udat_open(time, day, loc, NULL, 0, NULL, 0, &status);
+        if (!fmt) { udatpg_close(gen); return NULL; }
+        n = udat_toPattern(fmt, FALSE, pattern, G_N_ELEMENTS(pattern), &status);
+        udat_close(fmt);
+    } else {
+        g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
+        if (!skeleton) { udatpg_close(gen); return NULL; }
+        n = udatpg_getBestPatternWithOptions(gen, skeleton, -1, UDATPG_MATCH_HOUR_FIELD_LENGTH,
+                                             pattern, G_N_ELEMENTS(pattern), &status);
+    }
+    int32_t k = udatpg_getSkeleton(gen, pattern, n, skel, G_N_ELEMENTS(skel), &status);
     udatpg_close(gen);
-    if (U_FAILURE(status)) return NULL;
-    UDateFormat *fmt = udat_open(UDAT_PATTERN, UDAT_PATTERN, loc, tz, -1, pattern, length, &status);
+    if (U_FAILURE(status) || n <= 0 || k <= 0) return NULL;
+    json_object *out = json_object_new_object();
+    json_object_object_add(out, "pattern", formatted(pattern, n, status));
+    json_object_object_add(out, "skeleton", formatted(skel, k, status));
+    return out;
+}
+
+// ECMAScript dates use Gregorian rules before the 1582 cutover too.
+static void date_calendar(UCalendar *cal, UErrorCode *status) {
+    const char *type = ucal_getType(cal, status);
+    if (type && !strcmp(type, "gregorian")) ucal_setGregorianChange(cal, -8640000000000000.0, status);
+}
+
+static json_object *date(const char *loc, json_object *o, double input) {
+    UErrorCode status = U_ZERO_ERROR;
+    g_autofree UChar *tz = g_utf8_to_utf16(field(o, "timeZone"), -1, NULL, NULL, NULL);
+    g_autofree UChar *pattern = g_utf8_to_utf16(field(o, "pattern"), -1, NULL, NULL, NULL);
+    if (!tz || !pattern || !*pattern) return NULL;
+    UChar buf[512];
+    UDateFormat *fmt = udat_open(UDAT_PATTERN, UDAT_PATTERN, loc, tz, -1, pattern, -1, &status);
     if (!fmt) return NULL;
+    const UCalendar *calendar = udat_getCalendar(fmt);
+    const char *type = calendar ? ucal_getType(calendar, &status) : NULL;
+    if (type && !strcmp(type, "gregorian")) {
+        UCalendar *cal = ucal_clone(calendar, &status);
+        if (cal) {
+            date_calendar(cal, &status);
+            if (U_SUCCESS(status)) udat_setCalendar(fmt, cal);
+            ucal_close(cal);
+        }
+    }
     gboolean split = json_object_get_boolean(json_object_object_get(o, "parts"));
     UFieldPositionIterator *it = split ? ufieldpositer_open(&status) : NULL;
-    int32_t n = udat_formatForFields(fmt, g_ascii_strtod(input, NULL), buf, G_N_ELEMENTS(buf), it, &status);
+    int32_t n = udat_formatForFields(fmt, input, buf, G_N_ELEMENTS(buf), it, &status);
     json_object *result = split ? parts(it, buf, n, status, TRUE) : formatted(buf, n, status);
     if (it) ufieldpositer_close(it);
     udat_close(fmt);
@@ -319,9 +376,34 @@ static json_object *date_range(const char *loc, json_object *o, double a, double
     UFormattedDateInterval *res = udtitvfmt_openResult(&status);
     json_object *out = NULL;
     if (res) {
-        udtitvfmt_formatToResult(fmt, a, b, res, &status);
+        UCalendar *from = ucal_open(tz, -1, loc, UCAL_DEFAULT, &status);
+        if (from) {
+            date_calendar(from, &status);
+            UCalendar *to = ucal_clone(from, &status);
+            if (to) {
+                ucal_setMillis(from, a, &status);
+                ucal_setMillis(to, b, &status);
+                udtitvfmt_formatCalendarToResult(fmt, from, to, res, &status);
+                ucal_close(to);
+            }
+            ucal_close(from);
+        }
         const UFormattedValue *v = udtitvfmt_resultAsValue(res, &status);
-        out = value_parts(v, o, TRUE, NULL, status);
+        // When the requested fields agree, ICU's interval pattern may
+        // still spell dates differently. Reuse the single-date pattern.
+        UConstrainedFieldPosition *pos = ucfpos_open(&status);
+        if (v && pos) {
+            ucfpos_constrainCategory(pos, UFIELD_CATEGORY_DATE_INTERVAL_SPAN, &status);
+            if (ufmtval_nextPosition(v, pos, &status))
+                out = value_parts(v, o, TRUE, NULL, status);
+            else if (U_SUCCESS(status)) {
+                out = date(loc, o, a);
+                if (out && json_object_is_type(out, json_type_array))
+                    for (size_t i = 0; i < json_object_array_length(out); i++)
+                        json_object_object_add(json_object_array_get_idx(out, i), "source", json_object_new_string("shared"));
+            }
+        }
+        if (pos) ucfpos_close(pos);
         udtitvfmt_closeResult(res);
     }
     udtitvfmt_close(fmt);
@@ -923,6 +1005,27 @@ static json_object *operate(json_object *req) {
     uloc_forLanguageTag(tag, loc, sizeof loc, &used, &status);
     if (status != U_ZERO_ERROR || used == 0 || (size_t)used != strlen(tag)) return NULL;
     if (!strcmp(method, "supportedValues")) return available_values(field(req, "a"));
+    if (!strcmp(method, "zoneNames")) {
+        // Named-zone lookup also accepts IANA links. The public list of
+        // supported values is intentionally limited to primary identifiers.
+        UEnumeration *list = ucal_openTimeZones(&status);
+        if (!list) return NULL;
+        json_object *zones = json_object_new_array();
+        const char *name;
+        while ((name = uenum_next(list, NULL, &status))) {
+            if (!g_str_has_prefix(name, "SystemV/") && strcmp(name, "Etc/Unknown") &&
+                (strchr(name, '/') || strlen(name) > 3 || !strcmp(name, "GMT") ||
+                 !strcmp(name, "UTC") || !strcmp(name, "CET") || !strcmp(name, "EET") ||
+                 !strcmp(name, "MET") || !strcmp(name, "WET") || !strcmp(name, "EST") ||
+                 !strcmp(name, "MST") || !strcmp(name, "HST") || !strcmp(name, "UCT") ||
+                 !strcmp(name, "PRC") || !strcmp(name, "ROC") || !strcmp(name, "ROK") ||
+                 !strcmp(name, "GB") || !strcmp(name, "NZ")))
+                json_object_array_add(zones, json_object_new_string(name));
+        }
+        uenum_close(list);
+        if (U_FAILURE(status)) { json_object_put(zones); return NULL; }
+        return zones;
+    }
     if (!strcmp(method, "calendar")) {
         UCalendar *cal = ucal_open(NULL, 0, loc, UCAL_DEFAULT, &status);
         if (!cal) return NULL;
@@ -1003,6 +1106,7 @@ static json_object *operate(json_object *req) {
         uplrules_close(rules);
         return out;
     }
+    if (!strcmp(method, "datePattern")) return date_pattern(loc, o);
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);
@@ -1024,7 +1128,7 @@ static json_object *operate(json_object *req) {
 #if U_ICU_VERSION_MAJOR_NUM < 71
     if (!strcmp(method, "number")) return number(loc, o, input);
 #endif
-    if (!strcmp(method, "date")) return date(loc, o, input);
+    if (!strcmp(method, "date")) return date(loc, o, g_ascii_strtod(input, NULL));
     if (!strcmp(method, "segment")) return segments(loc, field(o, "granularity"), a);
     if (!strcmp(method, "select")) {
         UPluralType type = !strcmp(field(o, "type"), "ordinal") ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
