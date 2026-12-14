@@ -838,6 +838,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     let nm = es.strs[name];
     es.css_flow = css_flows(es, name);
+    if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
     if custom {
         if !css_value_sound(es, lo, hi0) { return; }
@@ -853,7 +854,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             let code = dict_or(es.css_short, name, 0);
             if code == SH_TRANSITION || code == SH_ANIMATION || code == SH_ALL { es.css_motion = true; }
         }
-        es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp });
+        es.decls.push(CssDecl { prop: -3, name: name as i32, v: CVal { k: CV_VAR, s: css_text(es, lo, hi) as i32 }, imp: imp, base: es.cur_sheet_base as i32 });
         return;
     }
     let mark = es.vt.len;
@@ -1150,6 +1151,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
             }
         }
         if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW) && !css_shadow_ok(es, id == X_BOX_SHADOW, m, n) { return; }
+        if (id == X_BOX_SHADOW || id == X_TEXT_SHADOW || id == X_FILL || id == X_STROKE) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { es.col_any = true; }
         if (id == X_ANIMATION_NAME || id == X_CONTAINER_NAME) && !(n == 1 && t.t == VT_IDENT && t.s == W_NONE) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); return; }
         if (id == X_BACKGROUND_IMAGE || id == X_MASK_IMAGE || id == X_LIST_STYLE_IMAGE || id == X_BORDER_IMAGE_SOURCE) && !css_images_ok(es, m, n) { return; }
         if n == 1 && t.t == VT_IDENT {
@@ -2111,11 +2113,19 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     // instead occupy the position of its owning sheet in document order.
     let key = css_text_key(es, text);
     let local = ((owner + 1) << 32) | key;
-    let hit = es.sheet_by_str.get(key);
-    if hit {
-        if hit >= 0 { return hit; }
+    let base_opt = es.sheet_base.get(owner);
+    let has_base = !!base_opt;
+    let base_id = if base_opt { base_opt } else { -1 };
+    if has_base {
         let own = es.sheet_by_str.get(local);
         if own { return own; }
+    } else {
+        let hit = es.sheet_by_str.get(key);
+        if hit {
+            if hit >= 0 { return hit; }
+            let own = es.sheet_by_str.get(local);
+            if own { return own; }
+        }
     }
     let layer_start = es.layers.len;
     let st = es.strs[text];
@@ -2128,13 +2138,20 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     es.sel_ns_any = -1;
     es.sel_ns_open = true;
     let regs0 = es.css_regs.len;
+    let prev_base = es.cur_sheet_base;
+    es.cur_sheet_base = base_id;
     css_rules(es, st.start, st.start + st.len, -1, -1, -1);
+    es.cur_sheet_base = prev_base;
     es.sel_ns.clear();
     es.sel_ns_any = -1;
     // Web font loading uses UTF-16 positions relative to this sheet.
     for i in fonts..es.css_fonts.len { es.css_fonts[i].offset -= st.start; }
     es.sheets.push(CssSheet { fonts: fonts, nfonts: es.css_fonts.len - fonts, first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0 });
     let id = es.sheets.len - 1;
+    if has_base {
+        es.sheet_by_str.insert(local, id);
+        return id;
+    }
     for i in layer_start..es.layers.len {
         if es.layers[i].name < 0 {
             es.sheet_by_str.insert(key, -1);
@@ -3033,9 +3050,9 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
         U_PT => { return v * 4.0 / 3.0; },
         U_PC => { return v * 16.0; },
         U_IN => { return v * 96.0; },
-        U_CM => { return v * 96.0 / 2.54; },
-        U_MM => { return v * 96.0 / 25.4; },
-        U_Q => { return v * 96.0 / 101.6; },
+        U_CM => { return v * (96.0 / 2.54); },
+        U_MM => { return v * (96.0 / 25.4); },
+        U_Q => { return v * (96.0 / 101.6); },
         U_LH => { return v * unit_lh(es, es.cx_lh, fs); },
         U_RLH => { return v * unit_lh(es, es.root_st, es.root_fs); },
         U_CAP => { return v * unit_tall(es, es.cx_st, fs, true); },
@@ -3168,7 +3185,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
         15 => { if r != r { return r; } return m_pow(r, by); },
         16 => { return sqrt(r); },
         17 => { return sqrt(r); },
-        18 => { if n > 1 { if by == 1.0 { return 0.0 / (by - 1.0); } return m_log(r) / m_log(by); } return m_log(r); },
+        18 => { if n > 1 { if by <= 0.0 || by == 1.0 || r != r || by != by { return 0.0 / 0.0; } if r == 1.0 { return 0.0; } return m_log(r) / m_log(by); } return m_log(r); },
         19 => { return m_exp(r); },
         20 => { return abs_f(r); },
         24 => {
@@ -3180,7 +3197,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
             if open { return q; }
             return max(0.0, min(1.0, q));
         },
-        21 => { if r > 0.0 { return 1.0; } if r < 0.0 { return -1.0; } return 0.0; },
+        21 => { if r > 0.0 { return 1.0; } if r < 0.0 { return -1.0; } return r; },
         _ => {},
     }
     return r;
@@ -5549,6 +5566,94 @@ fn style_font_base(es: Es&, st: i64) {
     es.fs_base = fs;
     es.cvals[es.styles[st].values + X_FONT_SIZE] = cv_px(fs);
 }
+fn css_has_url_fn(es: const Es&, s: i64) -> bool {
+    let q = es.strs[s];
+    let lo = q.start;
+    let hi = q.start + q.len;
+    for i in lo..hi {
+        if es.units[i] as i64 != '(' { continue; }
+        var j = i;
+        while j > lo && (is_css_ident(es.units[j - 1] as i64) || es.units[j - 1] as i64 == '-') { j -= 1; }
+        let n = i - j;
+        if n == 3 {
+            let a = ascii_lower(es.units[j] as i64); let b = ascii_lower(es.units[j + 1] as i64); let c = ascii_lower(es.units[j + 2] as i64);
+            if (a == 'u' && b == 'r' && c == 'l') || (a == 's' && b == 'r' && c == 'c') { return true; }
+        } else if n == 5 {
+            if ascii_lower(es.units[j] as i64) == 'i' && ascii_lower(es.units[j + 1] as i64) == 'm' && ascii_lower(es.units[j + 2] as i64) == 'a' && ascii_lower(es.units[j + 3] as i64) == 'g' && ascii_lower(es.units[j + 4] as i64) == 'e' { return true; }
+        } else if n == 9 || n == 17 {
+            if ascii_lower(es.units[i - 3] as i64) == 's' && ascii_lower(es.units[i - 2] as i64) == 'e' && ascii_lower(es.units[i - 1] as i64) == 't' { return true; }
+        }
+    }
+    return false;
+}
+fn css_url_has_scheme(es: const Es&, lo: i64, hi: i64) -> bool {
+    if lo >= hi { return false; }
+    let c0 = ascii_lower(es.units[lo] as i64);
+    if c0 < 'a' || c0 > 'z' { return false; }
+    for i in (lo + 1)..hi {
+        let c = ascii_lower(es.units[i] as i64);
+        if c == ':' { return true; }
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') { return false; }
+    }
+    return false;
+}
+fn css_resolve_urls(es: Es&, text: i64, base: i64) -> i64 {
+    if base < 0 || !css_has_url_fn(es, text) { return text; }
+    let q = es.strs[text];
+    let lo = q.start; let hi = q.start + q.len;
+    let bs = es.strs[base];
+    let blo = bs.start; let bhi = bs.start + bs.len;
+    // Find base origin end (after host) and directory end (last '/' before '?' or '#').
+    var bpath_end = bhi;
+    for i in blo..bhi { let c = es.units[i] as i64; if c == '?' || c == '#' { bpath_end = i; break; } }
+    var bscheme_end = blo;
+    for i in blo..bpath_end { if es.units[i] as i64 == ':' { bscheme_end = i + 1; break; } }
+    var borigin_end = bpath_end;
+    if bscheme_end + 2 <= bpath_end && es.units[bscheme_end] as i64 == '/' && es.units[bscheme_end + 1] as i64 == '/' {
+        for i in (bscheme_end + 2)..bpath_end { if es.units[i] as i64 == '/' { borigin_end = i; break; } }
+    }
+    var bdir_end = borigin_end;
+    for i in borigin_end..bpath_end { if es.units[i] as i64 == '/' { bdir_end = i + 1; } }
+    var changed = false;
+    var out_lo: i64 = -1;
+    var last = lo;
+    var i = lo;
+    while i + 4 <= hi {
+        if ascii_lower(es.units[i] as i64) == 'u' && ascii_lower(es.units[i + 1] as i64) == 'r' && ascii_lower(es.units[i + 2] as i64) == 'l' && es.units[i + 3] as i64 == '(' && (i == lo || !is_css_ident(es.units[i - 1] as i64)) {
+            let close = css_scan(es, i + 4, hi, ')', -1, -1);
+            if close < hi {
+                var u0 = i + 4; var u1 = close;
+                while u0 < u1 && is_css_space(es.units[u0] as i64) { u0 += 1; }
+                while u1 > u0 && is_css_space(es.units[u1 - 1] as i64) { u1 -= 1; }
+                if u1 - u0 >= 2 && ((es.units[u0] as i64 == '"' && es.units[u1 - 1] as i64 == '"') || (es.units[u0] as i64 == '\'' && es.units[u1 - 1] as i64 == '\'')) { u0 += 1; u1 -= 1; }
+                if u0 < u1 && es.units[u0] as i64 != '#' && !css_url_has_scheme(es, u0, u1) {
+                    if !changed { changed = true; out_lo = es.units.len; }
+                    for k in last..i { es.units.push(es.units[k]); }
+                    units_ascii(es, "url(\"");
+                    if u0 + 1 < u1 && es.units[u0] as i64 == '/' && es.units[u0 + 1] as i64 == '/' {
+                        for k in blo..bscheme_end { es.units.push(es.units[k]); }
+                        for k in u0..u1 { es.units.push(es.units[k]); }
+                    } else if es.units[u0] as i64 == '/' {
+                        for k in blo..borigin_end { es.units.push(es.units[k]); }
+                        for k in u0..u1 { es.units.push(es.units[k]); }
+                    } else {
+                        for k in blo..bdir_end { es.units.push(es.units[k]); }
+                        if bdir_end == borigin_end { es.units.push('/' as u16); }
+                        for k in u0..u1 { es.units.push(es.units[k]); }
+                    }
+                    units_ascii(es, "\")");
+                    last = close + 1;
+                    i = close + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if !changed { return text; }
+    for k in last..hi { es.units.push(es.units[k]); }
+    return str_from_tail(es, out_lo);
+}
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     for k in dn {
         let d = es.decls[d0 + k];
@@ -5556,7 +5661,17 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if d.prop == -2 {
             if pass == 0 {
                 if imp && es.css_motion { es.imp_props.push(-1 - d.name); }
-                es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars, lev: es.cur_key });
+                var taint = false;
+                var img_taint = false;
+                if d0 == es.over_d0 && es.over_dn > 0 {
+                    let old = css_var_at(es, es.styles[st].plain_vars, d.name);
+                    if old >= 0 {
+                        if es.cvars[old].how < 3 { css_var_resolve(es, old, es.styles[st].plain_vars); }
+                        taint = es.cvars[old].taint;
+                        img_taint = es.cvars[old].image_taint;
+                    }
+                }
+                es.cvars.push(CssVar { name: d.name, val: d.v.s, next: es.styles[st].vars, taint: taint, image_taint: img_taint, lev: es.cur_key });
                 es.styles[st].vars = (es.cvars.len - 1) as i32;
             }
             continue;
@@ -5576,7 +5691,8 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             // substitute var() and parse now
             es.sub_node = es.styles[st].node;
-            let text = css_subst_decl(es, d, es.styles[st].vars);
+            var text = css_subst_decl(es, d, es.styles[st].vars);
+            if text >= 0 && d.base >= 0 { text = css_resolve_urls(es, text, d.base); }
             let m = es.decls.len;
             if text >= 0 {
                 let ts = es.strs[text];
@@ -6040,7 +6156,7 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
             // A condition as well as a selected branch may read attr().
             let tainted = es.sub_taint;
             es.sub_taint = previous || tainted;
-            if inside && tainted {
+            if tainted && (inside || (val >= 0 && css_has_url_fn(es, val))) {
                 if known { return -1; }
                 es.sub_image = true;
             }
@@ -6069,7 +6185,9 @@ recursive fn css_subst(es: Es&, text: i64, vars: i64, known: bool) -> i64 {
             sp.pos = end;
         }
         else if name >= 0 && (sp.pos >= close || es.units[sp.pos] as i64 == ',') {
-            let v = css_var_at(es, vars, name);
+            let ns = es.strs[name];
+            let valid_cp = ns.len > 2 && es.units[ns.start] as i64 == '-' && es.units[ns.start + 1] as i64 == '-';
+            let v = if valid_cp { css_var_at(es, vars, name) } else { -1 };
             if v >= 0 {
                 if !known && es.cvars[v].how < 3 { css_var_resolve(es, v, vars); }
                 css_unit_deps(es, v);
@@ -6311,7 +6429,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if v.k == CV_CALC {
         let ty = es.css_types[p];
-        if ty == 'n' || (ty == 'h' && !css_calc_units(es, v.s)) { var x = css_calc(es, v.s, fs, 1.0); if p == X_FLEX_GROW || p == X_FLEX_SHRINK { x = max(0.0, x); } es.cvals[at] = CVal { k: CV_NUM, a: x }; return; }
+        if ty == 'n' || (ty == 'h' && !css_calc_has_len(es, v.s)) { var x = css_calc(es, v.s, fs, if p == X_LINE_HEIGHT { fs } else { 1.0 }); if p == X_FLEX_GROW || p == X_FLEX_SHRINK { x = max(0.0, x); } es.cvals[at] = CVal { k: CV_NUM, a: x }; return; }
         // px + percent when linear; otherwise keep the expression
         if p == X_FONT_SIZE || p == X_LINE_HEIGHT { let x = css_calc(es, v.s, fs, fs); es.cvals[at] = cv_px(max(0.0, x)); return; }
         if css_calc_bends(es, v.s) { es.cvals[at] = CVal { k: CV_CALC, a: fs, b: 1.0, s: v.s }; return; }
@@ -6329,6 +6447,66 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     if v.k == CV_LEN { es.cvals[at].a = v.a * st_zoom(es, st); }
     if v.k == CV_STR && (p == X_BACKGROUND_IMAGE || p == X_MASK_IMAGE || p == X_BORDER_IMAGE_SOURCE || p == X_LIST_STYLE_IMAGE) { css_want(es, v.s); }
     if v.k == CV_STR && (p == X_FILTER || p == X_BACKDROP_FILTER) { filter_want(es, v.s); }
+}
+// Compute net length/percentage dimension power of a calc token tree.
+recursive fn css_calc_dim_tok(es: Es&, t: VTok) -> i64 {
+    if t.t == VT_DIM {
+        if css_angle(t.s) || t.s == U_DPI || t.s == U_DPCM || t.s == U_DPPX { return 0; }
+        return 1;
+    }
+    if t.t != VT_FUNC { return 0; }
+    let f = css_math_at(es, t.s);
+    if f >= 8 && f <= 15 || f == 18 || f == 19 || f == 21 || f == 22 || f == 23 || f == 24 { return 0; }
+    let mark = es.vt.len;
+    css_tokens(es, t.lo, t.hi);
+    let end = es.vt.len;
+    var i = mark;
+    if f == 5 && i < end && es.vt[i].t == VT_IDENT && !chan_has(es, es.vt[i].s) { i += 2; }
+    var d: i64 = 0;
+    if i < end {
+        let dd, _k = css_calc_dim_sum(es, i, end);
+        d = dd;
+        if f == 16 { d = d / 2; }
+    }
+    es.vt.resize(mark);
+    return d;
+}
+recursive fn css_calc_dim_prod(es: Es&, lo: i64, hi: i64) -> i64, i64 {
+    var i = lo;
+    if i >= hi { return 0, i; }
+    if es.vt[i].t == VT_CHAR && (es.vt[i].s == '+' || es.vt[i].s == '-') { i += 1; }
+    var d = if i < hi { css_calc_dim_tok(es, es.vt[i]) } else { 0 };
+    if i < hi { i += 1; }
+    while i < hi {
+        if es.vt[i].t != VT_CHAR || (es.vt[i].s != '*' && es.vt[i].s != '/') { break; }
+        let op = es.vt[i].s;
+        i += 1;
+        if i < hi && es.vt[i].t == VT_CHAR && (es.vt[i].s == '+' || es.vt[i].s == '-') { i += 1; }
+        if i >= hi { break; }
+        let r = css_calc_dim_tok(es, es.vt[i]);
+        i += 1;
+        if op == '*' { d += r; } else { d -= r; }
+    }
+    return d, i;
+}
+recursive fn css_calc_dim_sum(es: Es&, lo: i64, hi: i64) -> i64, i64 {
+    var d, i = css_calc_dim_prod(es, lo, hi);
+    while i < hi {
+        if es.vt[i].t != VT_CHAR || (es.vt[i].s != '+' && es.vt[i].s != '-') { break; }
+        i += 1;
+        let _r, k = css_calc_dim_prod(es, i, hi);
+        i = k;
+    }
+    return d, i;
+}
+fn css_calc_has_len(es: Es&, s: i64) -> bool {
+    let x = es.strs[s];
+    let mark = es.vt.len;
+    css_tokens(es, x.start, x.start + x.len);
+    var d: i64 = 0;
+    if es.vt.len > mark { d = css_calc_dim_tok(es, es.vt[mark]); }
+    es.vt.resize(mark);
+    return d != 0;
 }
 // Does the text of a calculation have numbers with units?
 fn css_calc_units(es: const Es&, s: i64) -> bool {

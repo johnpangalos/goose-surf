@@ -10,8 +10,9 @@ const low = s => $.asciiLower(typeof s === 'string' ? s : str(s));
 // u url · n number (n, int) · p percentage · d dimension (n, u) · h hash
 // c any other character (v) · @ at-keyword · ( [ { block (a) · ! an error
 const RE_NUM = /[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?/iy;
-const RE_ID = /(?:--|-?(?:[a-z_\x80-￿]|\\[^\n\r\f]))(?:[-\w\x80-￿]|\\[^\n\r\f])*/iy;
-const RE_HASH = /(?:[-\w\x80-￿]|\\[^\n\r\f])+/iy;
+const RE_ID = /(?:--|-?(?:[a-z_\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f]))(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])*/iyu;
+const RE_HASH = /(?:[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]|\\[^\n\r\f])+/iyu;
+const RE_ID_CH = /[-\w\u00b7\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u037d\u037f-\u1fff\u200c\u200d\u203f\u2040\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{10ffff}]/yu;
 const at = (re, text, p) => { re.lastIndex = p; const m = re.exec(text); return m ? m[0] : ''; };
 const escChar = h => { const n = parseInt(h, 16); return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '�' : String.fromCodePoint(n); };
 // An identifier may hold escapes: its extent, and what it says.
@@ -25,7 +26,7 @@ const ident = (text, p, re) => {
       const x = /^\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^]))/i.exec(text.slice(q, q + 10));
       if (!x || /[\n\r\f]/.test(x[2] || '')) break;
       q += x[0].length; o += x[1] ? escChar(x[1]) : x[2];
-    } else if (/[-\w\x80-￿]/.test(c)) { o += c; q++; } else break;
+    } else { const ch = at(RE_ID_CH, text, q); if (ch) { o += ch; q += ch.length; } else break; }
   }
   return [o, q];
 };
@@ -329,14 +330,18 @@ const simplify = x => {
       }
       if (!had) return out.length === 1 ? out[0] : { k: '*', a: out };
       if (out.length === 1 && out[0].k === '+' && out[0].a.every(isN)) return { k: '+', a: out[0].a.map(c => N(c.v * k, c.u)) };
-      if (k === 1 && out.length === 1 && out[0].k !== '+') return out[0];
+      if (k === 1 && out.length === 1 && out[0].k !== '+' && out[0].k !== 'f') return out[0];
       const j = out.findIndex(isN);
       if (j >= 0 && out.filter(isN).length === 1) { out[j] = N(out[j].v * k, out[j].u); return { k: '*', a: out }; }
       return { k: '*', a: [N(k), ...out] };
     }
   }
-  const a = x.a.map(simplify), y = { k: 'f', name: x.name, a, how: x.how };
-  return solve(y) || y;
+  const savedPct = pctBase;
+  if (x.name === 'progress' && !pctBase) pctBase = 'percent';
+  try {
+    const a = x.a.map(simplify), y = { k: 'f', name: x.name, a, how: x.how };
+    return solve(y) || y;
+  } finally { pctBase = savedPct; }
 };
 const solve = ({ name, a, how }) => {
   if (name === 'clamp') {
@@ -362,7 +367,7 @@ const solve = ({ name, a, how }) => {
     case 'pow': return N(v[0] !== v[0] ? NaN : v[0] ** v[1]);
     case 'sqrt': return N(Math.sqrt(v[0]));
     case 'hypot': return N(v.some(z => z !== z) ? NaN : v.length === 1 ? Math.abs(v[0]) : Math.hypot(...v), u);
-    case 'log': return N(v.length > 1 ? (v[1] === 1 ? NaN : Math.log(v[0]) / Math.log(v[1])) : Math.log(v[0]));
+    case 'log': if (v.length > 1) { if (v[1] <= 0 || v[1] === 1 || v[0] !== v[0] || v[1] !== v[1]) return N(NaN); if (v[0] === 1) return N(0); return N(Math.log(v[0]) / Math.log(v[1])); } return N(Math.log(v[0]));
     case 'exp': return N(Math.exp(v[0]));
     case 'abs': return N(Math.abs(v[0]), u);
     case 'sign': return N(Math.sign(v[0]));
@@ -404,9 +409,9 @@ const bare = c => (c.k === '+' ? '(' + mathTextOf(c) + ')' : isN(c) && !Number.i
 const wrap = c => (c.k === '+' || c.k === '*' || c.k === '-' || c.k === '/' || (isN(c) && c.u && !Number.isFinite(c.v)) ? '(' + mathTextOf(c) + ')' : mathTextOf(c));
 // The parsed and simplified calculation of a math function, or null when it
 // doesn't make a `want` ('length', 'length-percentage', 'number' …).
-const calculation = (t, want) => {
+const calculation = (t, want, pctHint = null) => {
   const old = pctBase, base = want.replace('-percentage', '').replace('integer', 'number');
-  pctBase = want === 'percentage' ? 'percent' : want.endsWith('-percentage') ? base : null;
+  pctBase = want === 'percentage' ? 'percent' : want.endsWith('-percentage') ? base : pctHint;
   try {
     const x = mathFn(t);
     const ty = x && typeOf(x);
@@ -423,14 +428,17 @@ const sizeMath = (a, allowSize) => {
   } finally { sizeScope = old; }
 };
 const clampTo = (v, lo, hi) => { if (v !== v) v = 0; if (lo !== undefined && v < lo) v = lo; if (hi !== undefined && v > hi) v = hi; return v; };
-const mathText = (t, want, lo, hi) => {
-  const x = calculation(t, want);
+const mathText = (t, want, lo, hi, pctHint = null) => {
+  const x = calculation(t, want, pctHint);
   if (!x) return null;
   if (isN(x)) {
     if (C) {
       let v = clampTo(x.v, lo, hi);
       if (want === 'integer') v = Math.floor(v + 0.5);
-      if (!Number.isFinite(v)) v = v > 0 ? 33554400 : -33554400;
+      if (!Number.isFinite(v)) {
+        const lim = x.u === 'px' || want === 'length' || (want === 'length-percentage' && x.u !== '%') ? 33554400 : 3.4028234663852886e38;
+        v = v > 0 ? lim : -lim;
+      }
       return numText(v) + x.u;
     }
     return 'calc(' + numUnit(x) + ')';
@@ -445,8 +453,8 @@ const anchors = t => {
 // -------------------------------------------------- one-token values
 const WIDE = new Set(['initial', 'inherit', 'unset', 'revert', 'revert-layer', 'revert-rule']);
 const inRange = (v, lo, hi) => !(v < lo) && !(v > hi);
-const numeric = (t, want, lo, hi) => {
-  if (t.t === 'f') return MATH.has(t.l) || ((t.l === 'anchor' || t.l === 'anchor-size') && false) ? mathText(t, want, lo, hi) : null;
+const numeric = (t, want, lo, hi, pctHint = null) => {
+  if (t.t === 'f') return MATH.has(t.l) || ((t.l === 'anchor' || t.l === 'anchor-size') && false) ? mathText(t, want, lo, hi, pctHint) : null;
   const base = want.replace('-percentage', '');
   if (t.t === 'p') return (base !== want || want === 'percentage') && inRange(t.n, lo, hi) ? numText(t.n) + '%' : null;
   if (t.t === 'n') {
@@ -478,7 +486,8 @@ const LEAF = {
   'dashed-ident': t => (t.t === 'i' && t.v.startsWith('--') ? idText(t.v) : null),
   zero: t => (t.t === 'n' && t.n === 0 ? '0' : null),
   color: t => colorText(t),
-  alpha: t => { if (t.t === 'p') return numText(t.n / 100); const r = numeric(t, 'number') || numeric(t, 'percentage'); return r && r.endsWith('%') && !r.includes('(') ? numText(parseFloat(r) / 100) : r; },
+  alpha: t => { if (t.t === 'p') return numText(t.n / 100); const r = numeric(t, 'number', undefined, undefined, 'percent') || numeric(t, 'percentage'); return r && r.endsWith('%') && !r.includes('(') ? numText(parseFloat(r) / 100) : r; },
+  'lh-number': (t, lo, hi) => numeric(t, 'number', lo, hi, 'length'),
   'font-family-name': t => (t.t === 's' ? strText(t.v) : null),
 };
 for (const k of ['length', 'percentage', 'length-percentage', 'number', 'integer', 'angle', 'angle-percentage', 'time', 'resolution', 'flex', 'frequency']) LEAF[k] = (t, lo, hi) => numeric(t, k, lo, hi);
@@ -558,7 +567,7 @@ const PCT = { rgb: [255, 255, 255], hsl: [0, 100, 100], hwb: [0, 100, 100], lab:
 // One component: a number, null for none, undefined when wrong, or text that
 // can't be known yet.
 const bareMath = x => (x.k === 'f' || x.k === 'x' ? mathTextOf(x) : 'calc(' + mathTextOf(x) + ')');
-const component = (t, scale, hue) => {
+const component = (t, scale, hue, keepCalc = false) => {
   if (t.t === 'i' && t.l === 'none') return null;
   if (t.t === 'i' && channels && channels.has(t.l)) { const v = channels.get(t.l); return typeof v === 'number' || v === null ? v : t.l; }
   if (t.t === 'n') return t.n;
@@ -568,13 +577,16 @@ const component = (t, scale, hue) => {
     for (const want of hue ? ['number', 'angle'] : ['number', 'percentage']) {
       const x = calculation(t, want);
       if (!x) continue;
-      if (isN(x)) return want === 'percentage' ? (x.v * scale) / 100 : x.v;
+      if (isN(x)) {
+        if (keepCalc) return 'calc(' + numUnit(x) + ')';
+        return want === 'percentage' ? (x.v * scale) / 100 : x.v;
+      }
       return bareMath(x);
     }
   }
   return undefined;
 };
-const alphaOf = t => { const v = component(t, 1, false); return typeof v === 'number' ? clampTo(v, 0, 1) : v; };
+const alphaOf = (t, keepCalc = false) => { const v = component(t, 1, false, keepCalc); return typeof v === 'number' ? clampTo(v, 0, 1) : v; };
 // Reads a colour: {text} when it can only be repeated, or a colour in hand.
 const readColor = t => {
   if (t.t === 'h') {
@@ -674,8 +686,9 @@ const colorFn = (name, T) => {
       }
     }
     const pct = PCT[name] || [1, 1, 1];
-    const c = A.map((t, j) => component(t, pct[j], names[j] === 'h'));
-    let a = alpha ? alphaOf(alpha) : origin ? (C && !origin.text ? origin.a : undefined) : 1;
+    const keepCalc = !C && (name === 'color' || name === 'lab' || name === 'lch' || name === 'oklab' || name === 'oklch');
+    const c = A.map((t, j) => component(t, pct[j], names[j] === 'h', keepCalc));
+    let a = alpha ? alphaOf(alpha, keepCalc) : origin ? (C && !origin.text ? origin.a : undefined) : 1;
     if (c.includes(undefined) || (alpha && a === undefined)) return null;
     if (origin && !(C && !origin.text)) return { text: relativeText(name, sp, origin, A, c, names, alpha, a) };
     if (name === 'hsl' && typeof c[1] === 'number') c[1] = Math.max(0, c[1]);

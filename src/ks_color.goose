@@ -512,6 +512,8 @@ fn col_text(es: Es&, s: i64, cur: i64, st: i64) -> i64 {
     if night { key = key | 1; }
     let hit = es.col_memo.get(key);
     if hit { return hit; }
+    let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
+    es.cx_node = es.styles[st].node; es.cx_st = st; es.cx_lh = st;
     es.col_cur = cur;
     es.col_night = night;
     let q = es.strs[s];
@@ -520,6 +522,7 @@ fn col_text(es: Es&, s: i64, cur: i64, st: i64) -> i64 {
     var r: i64 = 0;
     if es.vt.len > m { let t = es.vt[m]; let c = col_token(es, t); if c.ok { r = col_bytes(c); } }
     es.vt.resize(m);
+    es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
     es.col_memo.insert(key, r);
     return r;
 }
@@ -544,17 +547,64 @@ fn col_settles(es: Es&, s: i64, own: bool) -> bool {
     es.vt.resize(m);
     return t.t == VT_IDENT || has_word(es, s, "light-dark") || has_word(es, s, "LIGHT-DARK") || (own && (has_word(es, s, "urrent") || has_word(es, s, "URRENT")));
 }
+fn col_resolve_str(es: Es&, st: i64, s: i64, cur: i64, single: bool) -> i64 {
+    let q = es.strs[s];
+    let m = es.vt.len;
+    css_tokens(es, q.start, q.start + q.len);
+    let end = es.vt.len;
+    var changed = false;
+    var out_lo: i64 = -1;
+    var last = q.start;
+    es.col_cur = cur;
+    es.col_night = s_night(es, st);
+    for i in m..end {
+        let t = es.vt[i];
+        var check = false;
+        if t.t == VT_IDENT && t.s != W_NONE && t.s != W_INSET && t.s != W_CURRENTCOLOR && t.s != W_TRANSPARENT && !str_eq_ascii(es, t.s, "context-fill") && !str_eq_ascii(es, t.s, "context-stroke") && css_color(es, t) < 0 { check = true; }
+        else if t.t == VT_FUNC && str_eq_ascii(es, t.s, "light-dark") { check = true; }
+        if !check { continue; }
+        let c = col_token(es, t);
+        if !c.ok { continue; }
+        let bytes = col_bytes(c);
+        if single {
+            es.vt.resize(m);
+            let u0 = es.units.len;
+            css_units_color(es, bytes);
+            return str_from_tail(es, u0);
+        }
+        if !changed { changed = true; out_lo = es.units.len; }
+        let tok_lo = if t.t == VT_FUNC { t.lo - es.strs[t.s].len - 1 } else { t.lo };
+        let tok_hi = if t.t == VT_FUNC { t.hi + 1 } else { t.hi };
+        for k in last..tok_lo { es.units.push(es.units[k]); }
+        css_units_color(es, bytes);
+        last = tok_hi;
+    }
+    es.vt.resize(m);
+    if !changed { return -1; }
+    for k in last..(q.start + q.len) { es.units.push(es.units[k]); }
+    return str_from_tail(es, out_lo);
+}
 // What colours with light-dark() and the like are on this element; what
 // inherits them gets that.
 fn style_colors(es: Es&, st: i64) {
     for p in NX {
-        if es.css_types[p] != 'c' { continue; }
-        let v = es.cvals[es.styles[st].values + p];
-        if v.k != CV_STR || !col_settles(es, v.s, p == X_COLOR) { continue; }
-        var cur: i64 = 255;
-        let parent = es.styles[st].parent;
-        if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }
-        let c = col_text(es, v.s, cur, st);
-        es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR as u8, s: c as! i32 };
+        if es.css_types[p] == 'c' {
+            let v = es.cvals[es.styles[st].values + p];
+            if v.k != CV_STR || !col_settles(es, v.s, p == X_COLOR) { continue; }
+            var cur: i64 = 255;
+            let parent = es.styles[st].parent;
+            if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }
+            let c = col_text(es, v.s, cur, st);
+            es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR as u8, s: c as! i32 };
+            continue;
+        }
+        if p == X_FILL || p == X_STROKE || p == X_BOX_SHADOW || p == X_TEXT_SHADOW {
+            let v = es.cvals[es.styles[st].values + p];
+            if v.k != CV_STR && v.k != CV_KW { continue; }
+            if v.k == CV_KW && (v.s == W_NONE || v.s == W_CURRENTCOLOR || v.s == W_TRANSPARENT) { continue; }
+            let cur = s_color_own(es, st);
+            let res = col_resolve_str(es, st, v.s, cur, p == X_FILL || p == X_STROKE);
+            if res >= 0 { es.cvals[es.styles[st].values + p] = CVal { k: CV_STR as u8, s: res as i32 }; }
+        }
     }
 }

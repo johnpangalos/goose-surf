@@ -199,7 +199,7 @@ border-image-repeat ~ [ stretch | repeat | round | space ]{1,2} ~ stretch
 border-image-slice ~ [ <number [0,∞]> | <percentage [0,∞]> ]{1,4} && fill? ~ 100%
 border-image-source ~ none | <image> ~ none
 border-image-width ~ [ <number [0,∞]> | <lp0> | auto ]{1,4} ~ 1
-border-shape ~ none ~ none
+border-shape ~ none | [ <basic-shape> <geometry-box>? ]{1,2} ~ none
 border-spacing ~ <length [0,∞]>{1,2} ~ 0px ~ i
 bottom ~ auto | <inset-value> ~ auto
 box-decoration-break ~ slice | clone ~ slice
@@ -332,7 +332,7 @@ left ~ auto | <inset-value> ~ auto
 letter-spacing ~ normal | <lp> ~ normal ~ i
 lighting-color ~ <color> ~ white
 line-break ~ auto | loose | normal | strict | anywhere ~ auto ~ i
-line-height ~ normal | <number [0,∞]> | <lp0> ~ normal ~ i
+line-height ~ normal | <lh-number [0,∞]> | <lp0> ~ normal ~ i
 list-style-image ~ none | <image> ~ none ~ i
 list-style-position ~ inside | outside ~ outside ~ i
 list-style-type ~ none | <string> | <counter-style> ~ disc ~ i

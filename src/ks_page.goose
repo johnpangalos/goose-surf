@@ -320,7 +320,11 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 let width = web_str(es, a2);
                 let height = web_str(es, arg(es, ab, argc, 3));
                 let font = web_str(es, arg(es, ab, argc, 4));
+                let frag = if argc >= 6 { web_str(es, arg(es, ab, argc, 5)) } else { -1 };
+                let prev_view = es.svg_view_node;
+                es.svg_view_node = if frag >= 0 { svg_view_el(es, root, frag) } else { -1 };
                 size = svg_intrinsic_image(es, root, width, height, font);
+                es.svg_view_node = prev_view;
                 if n < 0 {
                     let dims = array_new(es);
                     el_push(es, dims, v_num(size.w)); el_push(es, dims, v_num(size.h));
@@ -1711,6 +1715,9 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
                 reply_open(es, id); out(es, "{\"pendingImages\":true}"); reply_close(es);
                 return;
             }
+        }
+        if viewport.k != VK_OBJ {
+            let _, _ = hook0(es, "captureFlush");
         }
         var caret = v_undef();
         if es.focus >= 0 {

@@ -1581,13 +1581,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         el_push(es, l, v_int(img)); el_push(es, l, v_int(es.imgs[img].w)); el_push(es, l, v_int(es.imgs[img].h));
         return v_obj(l), true;
     }
-    if id == 1475 { // showImage(element, image)
+    if id == 1475 { // showImage(element, image, frag?)
         es.raster_ver = -1;
         let n = node_of(es, a0);
         let g = node_of(es, a1);
-        if n >= 0 && g >= 0 { es.node_img.remove(n); es.node_svg.insert(n, g); }
-        else if n >= 0 && a1.n < 0.0 { let _a = es.node_img.remove(n); let _b = es.node_svg.remove(n); es.layout_ver = -1; touch_shown(es); }
-        else if n >= 0 { es.node_svg.remove(n); es.node_img.insert(n, a1.n as! i64); }
+        if n >= 0 && g >= 0 {
+            es.node_img.remove(n); es.node_svg.insert(n, g);
+            if argc >= 3 && a2.k == VK_STR && es.strs[a2.r].len > 0 { es.node_svg_frag.insert(n, a2.r); }
+            else { let _f = es.node_svg_frag.remove(n); }
+        }
+        else if n >= 0 && a1.n < 0.0 { let _a = es.node_img.remove(n); let _b = es.node_svg.remove(n); let _f = es.node_svg_frag.remove(n); es.layout_ver = -1; touch_shown(es); }
+        else if n >= 0 { es.node_svg.remove(n); let _f = es.node_svg_frag.remove(n); es.node_img.insert(n, a1.n as! i64); }
         return v_undef(), true;
     }
     if id == 1473 {
@@ -2013,6 +2017,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1431 => { return v_str_or_null(nd_value(es, n)), true; },
         1432 => {
             if is_nullish(a1) { nd_set_value(es, n, -1); } else { let vs = web_str(es, a1); nd_set_value(es, n, vs); }
+            if argc >= 3 && a2.k == VK_STR && es.strs[a2.r].len > 0 { es.sheet_base.insert(n, a2.r); }
             touch_document(es, n);
             return v_undef(), true;
         },

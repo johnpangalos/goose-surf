@@ -683,7 +683,7 @@ const lowered = text => {
   }
   return out + text.slice(at);
 };
-const giveText = (n, text, written = text) => { const l = lowered(text); $.setValue(n, l); hide(n, WRITTEN, [l, written]); };
+const giveText = (n, text, written = text, base = undefined) => { const l = lowered(text); $.setValue(n, l, base); hide(n, WRITTEN, [l, written]); };
 const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media}
 class StyleSheet {
   constructor() { illegal(); }

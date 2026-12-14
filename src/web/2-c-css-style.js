@@ -106,6 +106,7 @@ const legacyUnits = (p, value) => {
   if (p === 'clip') return value.replace(/^rect\(([^()]*)\)$/i, (_,v) => 'rect(' + v.replace(legacyNumber,'$1$2px') + ')');
   return value.includes('(') ? value : value.replace(legacyNumber,'$1$2px');
 };
+let fromSeq = 0;
 const declare = (map, name, text, imp, append, source) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
   if (!custom && source && /[0-9](?:$|[\s,)])/.test(text) && legacyLength.test(p) &&
@@ -140,24 +141,24 @@ const declare = (map, name, text, imp, append, source) => {
       if (text.includes('e') || text.length > (px ? 9 : 7)) {
         const value = CSSV.numText(parseFloat(text)) + (px ? 'px' : '');
         if (value !== text) {
-          map.set(p, {v:value, exact:text, imp, from:null});
+          map.set(p, {v:value, exact:text, imp, from:null, seq:++fromSeq});
           return true;
         }
       }
     }
     const prev = map.get(p);
-    if (prev && !prev.from && prev.absolute === undefined && prev.exact === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; }
-    else map.set(p, { v: text, imp, from: null });
+    if (prev && !prev.from && prev.absolute === undefined && prev.exact === undefined && prev.typed === undefined) { prev.v = text; prev.imp = imp; prev.seq = ++fromSeq; }
+    else map.set(p, { v: text, imp, from: null, seq: ++fromSeq });
     return true;
   }
   const r = CSSP.parse(name, text);
   if (!r) return false;
   invalidateLines(map);
-  const put = (l, e) => { if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
+  const put = (l, e) => { e.seq = ++fromSeq; if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
   if (r.raw !== undefined) {
     const sh = SHORTS.get(p);
     if (!sh) { put(p, { v: r.raw, imp, from: null }); return true; }
-    const from = { p, text: r.raw };
+    const from = { p, text: r.raw, seq: ++fromSeq };
     for (const l of sh.longs) put(l, { v: '', imp, from });
     return true;
   }
@@ -171,7 +172,7 @@ const declare = (map, name, text, imp, append, source) => {
     if (l === p && e.v !== text) {
       // CSS closes open functions at EOF. Finish them before the
       // declaration separator is added, retaining full numeric precision.
-      if (p === 'perspective-origin' || p === 'transform') e.exact = CSSP.customText(text);
+      if (p === 'perspective-origin' || p === 'transform' || /(?:^|[^\d.])(?:-0(?:\.0*)?[a-z%])/i.test(text)) e.exact = CSSP.customText(text);
       else {
         const c0 = text.charCodeAt(0);
         if (((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) && dimensional.test(text)) e.exact = text;
@@ -286,6 +287,28 @@ const lines = (map, cascade) => {
       for (const l of resettable) if (!map.has(l)) expanded.set(l,all);
       for (const [k,v] of map) if (k !== 'all') expanded.set(k,v);
       const out = lines(expanded,cascade);
+      map._size = size;
+      return map[cacheKey] = out;
+    }
+  }
+  if (cascade) {
+    let hasPartialFrom = false;
+    for (const [, e] of map) if (e.from) { hasPartialFrom = true; break; }
+    if (hasPartialFrom) {
+      const seenFrom = new Set(), items = [];
+      for (const [l, e] of map) {
+        if (all && resettable.has(l)) continue;
+        if (e.from) {
+          if (!seenFrom.has(e.from)) {
+            seenFrom.add(e.from);
+            items.push([e.from.seq || 0, `${e.from.p}: ${e.from.text}${e.imp ? ' !important' : ''};`]);
+          }
+          continue;
+        }
+        items.push([e.seq || 0, `${declaredName(l)}: ${e.exact || e.v}${e.imp ? ' !important' : ''};`]);
+      }
+      items.sort((a, b) => a[0] - b[0]);
+      const out = items.map(x => x[1]);
       map._size = size;
       return map[cacheKey] = out;
     }
@@ -784,8 +807,8 @@ const finish = (el, p, v, pe, keyframe = false) => {
       const [a, b] = w.map(x => x.replace(/(?:block|inline)-/, ''));
       return a === b ? a : `${a} ${b}`;
     }
-    case 'clip-path': case 'shape-outside': case 'offset-path': return insetsOf(v);
-    case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': return v.includes('image-set(') ? imageSets(v) : v;
+    case 'clip-path': case 'shape-outside': case 'offset-path': case 'border-shape': return insetsOf(v);
+    case 'background-image': case 'list-style-image': case 'border-image-source': case 'mask-image': case 'content': return v.includes('image-set(') ? imageSets(v) : v;
     case 'box-shadow': case 'text-shadow': return v === 'none' || !v ? v : CSSP.splitList(v).map(t => {
       const l = CSSP.splitTop(t.trim()), inset = l.includes('inset'), n = l.filter(x => /^[-+.\d]/.test(x)), c = l.find(x => x !== 'inset' && !n.includes(x));
       while (n.length < (p === 'box-shadow' ? 4 : 3)) n.push('0px');

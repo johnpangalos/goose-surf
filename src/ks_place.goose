@@ -1578,7 +1578,7 @@ fn placed_rects(es: Es&, n: i64) {
         var base = -1.0e9;
         for i in r.f0..r.f0 + r.fn_ {
             let f = es.frags[i];
-            if f.box != b { continue; }
+            if f.box != b || (f.k == 3 && x.kind == BX_TEXT) { continue; }
             let fx = x.ax + f.x - es.doc_sx;
             let fy = x.ay + f.y - es.doc_sy;
             if f.k == 1 && es.rect_out.len > mark && abs_f(base - f.base) < 0.001 {
@@ -2065,9 +2065,25 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
     let sp = s_len(es, x.st, X_LETTER_SPACING, 0.0);
     let mark = es.rect_out.len;
     var base = -1.0e9;
+    var after_br: i64 = -1;
     for i in r.f0..r.f0 + r.fn_ {
         let f = es.frags[i];
-        if f.box != b || f.k != 1 || f.d0 + f.dn < lo || f.d0 > hi { continue; }
+        if f.box != b { continue; }
+        if f.k == 3 {
+            if lo == hi {
+                if f.d0 == lo && es.rect_out.len == mark {
+                    es.rect_out.push(x.ax + f.x - es.doc_sx);
+                    es.rect_out.push(x.ay + f.y - es.doc_sy);
+                    es.rect_out.push(0.0);
+                    es.rect_out.push(f.h);
+                    base = f.base;
+                } else if f.d0 + f.dn == lo {
+                    after_br = i;
+                }
+            }
+            continue;
+        }
+        if f.k != 1 || f.d0 + f.dn < lo || f.d0 > hi { continue; }
         if (f.d0 + f.dn == lo || f.d0 == hi) && lo != hi { continue; }
         let a = max(0, min(f.n as i64, lo - (f.d0 as i64)));
         let z = max(a, min(f.n as i64, hi - (f.d0 as i64)));
@@ -2100,6 +2116,27 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
             else { es.rect_out.push(fx + xa); es.rect_out.push(fy); es.rect_out.push(w); es.rect_out.push(f.h); }
         }
         base = f.base;
+    }
+    if lo == hi && es.rect_out.len == mark && after_br >= 0 {
+        let f = es.frags[after_br];
+        var found = false;
+        if after_br + 1 < r.f0 + r.fn_ {
+            let f2 = es.frags[after_br + 1];
+            if f2.y > f.y || abs_f(f2.base - f.base) >= 0.001 {
+                let b2 = es.boxes[f2.box];
+                es.rect_out.push(b2.ax + f2.x - es.doc_sx);
+                es.rect_out.push(b2.ay + f2.y - es.doc_sy);
+                es.rect_out.push(0.0);
+                es.rect_out.push(f2.h);
+                found = true;
+            }
+        }
+        if !found {
+            es.rect_out.push(r.ax + lb_bl(es, r) + lb_pl(es, r) - es.doc_sx);
+            es.rect_out.push(x.ay + f.y + f.h - es.doc_sy);
+            es.rect_out.push(0.0);
+            es.rect_out.push(f.h);
+        }
     }
     rects_out(es, b, mark);
 }

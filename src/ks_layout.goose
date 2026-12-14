@@ -1524,8 +1524,7 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     return 300.0, 150.0;
 }
-// Width over height of an svg element's viewBox, or 0.
-fn svg_ratio(es: Es&, n: i64) -> f64 {
+fn svg_ratio_of(es: Es&, n: i64) -> f64 {
     let a = attr_get(es, n, atom(es, "viewBox"));
     if a < 0 { return 0.0; }
     let s = es.strs[a];
@@ -1537,6 +1536,14 @@ fn svg_ratio(es: Es&, n: i64) -> f64 {
     es.vt.resize(mark);
     if k < 4 || v[2] <= 0.0 || v[3] <= 0.0 { return 0.0; }
     return v[2] / v[3];
+}
+// Width over height of an svg element's viewBox, or 0.
+fn svg_ratio(es: Es&, n: i64) -> f64 {
+    if es.svg_view_node >= 0 {
+        let vr = svg_ratio_of(es, es.svg_view_node);
+        if vr > 0.0 { return vr; }
+    }
+    return svg_ratio_of(es, n);
 }
 fn button_label(es: Es&, n: i64) -> i64 {
     let v = attr_get(es, n, A_VALUE_ATTR);
@@ -3327,8 +3334,8 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
     }
-    else if it.k == IT_BR && es.boxes[it.box].kind == BX_BR {
-        es.frags.push(Frag { k: 3, box: it.box as i32, x: x0 + cx, y: y0 + ln.base - ln.asc, w: 0.0, h: ln.asc + ln.desc, base: y0 + ln.base });
+    else if it.k == IT_BR && (es.boxes[it.box].kind == BX_BR || es.boxes[it.box].kind == BX_TEXT) {
+        es.frags.push(Frag { k: 3, box: it.box as i32, x: x0 + cx, y: y0 + ln.base - ln.asc, w: 0.0, h: ln.asc + ln.desc, base: y0 + ln.base, d0: it.d0 as i32, dn: it.dn as i32 });
     }
 }
 // The string that text-overflow puts where a line is cut: 0 an ellipsis, -1 nothing.

@@ -2230,6 +2230,9 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let q = es.boxes[b];
     let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
     if cw <= 0.0 || ch <= 0.0 { return; }
+    let prev_view = es.svg_view_node;
+    let frag = es.node_svg_frag.get(q.node);
+    es.svg_view_node = if frag { svg_view_el(es, n, frag) } else { -1 };
     let iw, ih, r = svg_size(es, n);
     var w = iw; var h = ih;
     if w <= 0.0 { w = 300.0; if r > 0.0 && h > 0.0 { w = h * r; } }
@@ -2244,7 +2247,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
         tw = w * k; th = h * k;
     }
     let pw = max(1, r0(tw * es.p_s) as! i64); let ph = max(1, r0(th * es.p_s) as! i64);
-    if pw > 4000 || ph > 4000 { return; }
+    if pw > 4000 || ph > 4000 { es.svg_view_node = prev_view; return; }
     set_clip(es, q.iclip);
     let dx, dy = object_offset(es, q.st, cw - tw, ch - th);
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q); let y = q.ay + lb_bt(es, q) + lb_pt(es, q);
@@ -2253,6 +2256,7 @@ fn draw_drawing(es: Es&, b: i64, n: i64) {
     let x1 = min(es.cx1, r0(dev_x(es, x + cw)) as! i64);
     let y1 = min(es.cy1, r0(dev_y(es, y + ch)) as! i64);
     svg_tile(es, n, pw, ph, tw * es.p_s, th * es.p_s);
+    es.svg_view_node = prev_view;
     es.cx0 = x0; es.cy0 = y0; es.cx1 = x1; es.cy1 = y1;
     layer_onto(es, r0(dev_x(es, x + dx)) as! i64, r0(dev_y(es, y + dy)) as! i64, pw, ph, 1.0, 0);
     set_clip(es, q.clip);

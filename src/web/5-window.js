@@ -149,6 +149,7 @@ const scheduleFrame = () => {
     setTimeout(showFrame, inFrame ? Math.max(1, 16 - (K.now() - motionNow())) : 16);
   }
 };
+K.captureFlush = () => { for (let i = 0; i < 2 && K.rafOn; i++) showFrame(); };
 expose('requestAnimationFrame', cb => {
   const id = ++rafSeq;
   raf.set(id, cb);
@@ -888,7 +889,7 @@ K.link = (n, parsed) => {
       if (n[LINKED] !== h) { end(); return; }
       if (!ok) { giveText(n, ''); end(); return; }
       const kept = hide(n, IMPORTS, new Map());
-      withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
+      withImports(r.body || '', r.url || url, [url], t => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
     };
     const key = 'stylesheet\0' + url;
     const hit = preloaded.get(key);
@@ -1044,7 +1045,10 @@ K.image = n => {
   let url;
   try { url = new URL(s, K.baseURL()).href; } catch { hide(n, imageInfo, { done: true, ok: false, w: 0, h: 0, src: s }); setTimeout(() => fireSimple(n, 'error'), 0); return; }
   const info = hide(n, imageInfo, { done: false, ok: false, w: 0, h: 0, url, src: s });
-  const here = imageLoads.get(url)?.result;
+  const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors';
+  const here = imageLoads.get(mode + '\0' + url)?.result;
+  let frag = '';
+  try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch {}
   const show = r => {
     if (n[imageInfo] !== info) return;
     info.done = true;
@@ -1055,14 +1059,14 @@ K.image = n => {
       const svg = image ? null : drawingOf(r);
       if (svg) {
         const style = svg.style;
-        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize);
+        [info.w, info.h] = $.natural(n, svg, style.width, style.height, style.fontSize, frag);
       } else {
         [info.w, info.h] = image ? image.slice(1) : [r.width || 0, r.height || 0];
         $.natural(n, info.w, info.h);
       }
       info.pixels = image;
       info.image = image ? image[0] : -1;
-      if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg);
+      if (image) $.showImage(n, image[0]); else if (svg) $.showImage(n, svg, frag);
       if (!info.w && !image && !svg) info.ok = false;
     }
   };

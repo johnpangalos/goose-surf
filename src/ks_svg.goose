@@ -238,6 +238,20 @@ fn svg_ref(es: Es&, n: i64, lo0: i64, hi0: i64) -> i64 {
     }
     return -1;
 }
+fn svg_view_el(es: Es&, root: i64, frag: i64) -> i64 {
+    if root < 0 || frag < 0 || es.strs[frag].len == 0 { return -1; }
+    let aid = atom(es, "id");
+    let aview = atom(es, "view");
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == aview {
+            let v = attr_get(es, c, aid);
+            if v >= 0 && str_eq(es, v, frag) { return c; }
+        }
+        c = node_next(es, c, root);
+    }
+    return -1;
+}
 fn svg_href(es: Es&, n: i64) -> i64 {
     var a = attr_get(es, n, atom(es, "href"));
     if a < 0 { a = attr_get(es, n, atom(es, "xlink:href")); }
@@ -736,7 +750,8 @@ fn svg_image(es: Es&, n: i64) {
 fn svg_fit(es: Es&, n: i64, w: f64, h: f64, bw: f64, bh: f64) -> f64, f64, f64, f64 {
     var sx = bw / w; var sy = bh / h;
     var fx = 0.5; var fy = 0.5;
-    let a = attr_get(es, n, atom(es, "preserveAspectRatio"));
+    var a = if es.svg_view_node >= 0 { attr_get(es, es.svg_view_node, atom(es, "preserveAspectRatio")) } else { -1 };
+    if a < 0 { a = attr_get(es, n, atom(es, "preserveAspectRatio")); }
     var slice = false;
     if a >= 0 {
         if has_word(es, a, "none") { return sx, sy, 0.0, 0.0; }
@@ -752,7 +767,12 @@ fn svg_fit(es: Es&, n: i64, w: f64, h: f64, bw: f64, bh: f64) -> f64, f64, f64, 
 // Is there any of it?
 fn svg_view_in(es: Es&, n: i64, w: f64, h: f64) -> bool {
     var v: f64[4] = [0.0; 4];
-    let k = svg_four(es, n, "viewBox", v[..]);
+    var k: i64 = 0;
+    if es.svg_view_node >= 0 {
+        k = svg_four(es, es.svg_view_node, "viewBox", v[..]);
+        if k != 4 || v[2] < 0.0 || v[3] < 0.0 { k = 0; }
+    }
+    if k != 4 { k = svg_four(es, n, "viewBox", v[..]); }
     es.svg_w = w; es.svg_h = h;
     if k != 4 {
         // it is zoomed as a whole

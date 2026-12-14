@@ -473,7 +473,7 @@ struct AxisStyles { at: i64, mode: CVal, up: bool }
 struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1 }
 struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part: i64 = -1 }
 // flow: it names a side by the direction text flows in.
-struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false }
+struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false, base: i32 = -1 }
 struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, need: i64 = 0 }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
@@ -1289,6 +1289,10 @@ root struct Es {
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_lent: i64[>..] = [], line_blank: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, schars: SChar[>..] = [], slist: f64[>..] = [], sspans: i64[>..] = [], svg_sp: bool = false, svg_names: i64[>..] = [],
     node_svg: dictionary<i64, i64> = dictionary<i64, i64> {}, // the SVG an <img> shows
+    node_svg_frag: dictionary<i64, i64> = dictionary<i64, i64> {},
+    svg_view_node: i64 = -1,
+    sheet_base: dictionary<i64, i64> = dictionary<i64, i64> {},
+    cur_sheet_base: i64 = -1,
     pm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], // path points through this
     // images
     imgs: Img[>..] = [], paint_serial: i64 = 0,
