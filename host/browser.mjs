@@ -7,6 +7,7 @@ import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
 import { IndexedDatabases } from './indexeddb.mjs';
 import { CookieJar } from './cookies.mjs';
+import { HttpCache } from './network.mjs';
 import { Page, USER_AGENT } from './page.mjs';
 import { newId } from './common.mjs';
 
@@ -73,6 +74,7 @@ class Context {
   ports = new Ports();
   cookies = new CookieJar();
   indexedDB = new IndexedDatabases();
+  httpCache = new HttpCache();
   localStorage = new Map(); // origin -> items
   // Keep the bytes in the creating document or worker. Only reads from a
   // different engine need a trip through the host.
@@ -483,9 +485,12 @@ export class Browser {
   // A browser-level method; undefined when it is not one.
   #handle(method, p, page, sessionId) {
     switch (method) {
-      case 'Network.clearBrowserCache':
+      case 'Network.clearBrowserCache': {
+        const contexts = page ? [page.context] : [...this.#contexts.values()];
+        for (const c of contexts) c.httpCache.clear();
         return Promise.all([...this.#pages.values()].filter(q => !page || q.context === page.context)
           .map(q => q.clearImageCache())).then(() => ({}));
+      }
       case 'Kitesurf.setOutboundFilters':
         try {
           this.blockRequest = requestFilter(p);
@@ -618,6 +623,7 @@ export class Browser {
         if (types.includes('all') || types.includes('local_storage')) this.changeStorage(context,null,origin,{});
         if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
+        if (types.includes('all') || types.includes('cache_storage')) context.httpCache.clearOrigin(origin);
         return {};
       }
       case 'Security.setIgnoreCertificateErrors': return {};

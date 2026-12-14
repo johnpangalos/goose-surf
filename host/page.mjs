@@ -1335,7 +1335,7 @@ export class Page {
         const result = await frame.navigate(p.url, { browserInitiated: true, referer: p.referrer || undefined, committed: loaderId => reply({ frameId: frame.id, loaderId }) });
         return { frameId: frame.id, ...result };
       }
-      case 'Page.reload': this.main.reload(); return {};
+      case 'Page.reload': this.main.reload(!!p.ignoreCache); return {};
       case 'Page.stopLoading': await this.main.stopLoading(); return {};
       case 'Page.getNavigationHistory': return this.tabHistory.describe();
       case 'Page.navigateToHistoryEntry': {

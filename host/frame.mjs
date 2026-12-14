@@ -503,7 +503,7 @@ export class Frame {
   }
   // Loads a URL into the frame. Resolves once it commits (or turns out not
   // to) with {loaderId} and perhaps {errorText}; `committed` runs just before.
-  async navigate(url, { browserInitiated = false, object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, committed = () => {} } = {}) {
+  async navigate(url, { browserInitiated = false, object = false, method = 'GET', body = null, contentType, replace = false, source = null, referer, history = null, cache = 'default', committed = () => {} } = {}) {
     if (!URL.canParse(url)) throw Object.assign(new Error('Cannot navigate to invalid URL'), { code: -32000 });
     const { page } = this;
     const n = ++this.#navigation;
@@ -601,7 +601,7 @@ export class Frame {
       };
       this.#pendingNavigation = {id:n, browserInitiated};
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
-        referer, loaderId, requestId:loaderId, progress:object ? undefined : progress });
+        referer, loaderId, requestId:loaderId, cache, progress:object ? undefined : progress });
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
       this.#pendingNavigation = null;
@@ -770,7 +770,7 @@ export class Frame {
     this.page.emit('Page', 'Page.navigatedWithinDocument', { frameId: this.id, url, navigationType: how === 2 ? 'other' : 'historyApi' });
     if (this.main) this.page.infoChanged();
   }
-  reload() { return this.navigate(this.url, { history: this.at }).catch(() => {}); }
+  reload(ignoreCache = false) { return this.navigate(this.url, { history: this.at, cache: ignoreCache ? 'reload' : 'no-cache' }).catch(() => {}); }
   async traverse(at, request, position) {
     const entry = this.history[at];
     if (!entry || this.closed) return false;
