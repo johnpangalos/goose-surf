@@ -661,6 +661,7 @@ adds(G.Math, {
     const styles = ['full','long','medium','short'];
     choice('dateStyle', styles);
     choice('timeStyle', styles);
+    const raw = Object.assign(Object.create(null), out);
     const fields = list => list.some(k => out[k] !== undefined);
     const date = fields(['weekday','year','month','day']);
     const time = fields(['hour','minute','second','dayPeriod','fractionalSecondDigits']);
@@ -672,8 +673,10 @@ adds(G.Math, {
       if (!justTime) out.year = out.month = out.day = 'numeric';
       if (method && !justDate) out.hour = out.minute = out.second = 'numeric';
     }
+    hide(out, RAW_OPTS, raw);
     return out;
   };
+  const RAW_OPTS = $.symbol('date raw options');
   // Formats alike share what they worked out.
   const shared = new Map();
   const setUp = (self, cls, l, o) => {
@@ -684,7 +687,7 @@ adds(G.Math, {
       : cls === 'DateTimeFormat' ? dateOptions(o)
       : cls === 'DurationFormat' ? durationOptions(o)
       : otherOptions(cls, o);
-    const s = { cls, locales: list.length ? list : [speak()], options, memo: null, resolved: null };
+    const s = { cls, locales: list.length ? list : [speak()], options, raw: options?.[RAW_OPTS] || null, memo: null, resolved: null };
     const key = JSON.stringify([cls, s.locales, options]);
     let m = shared.get(key);
     if (!m) { m = { resolved: ask({ ...head(s), method: 'resolvedOptions' }), memo: new Map() }; if (shared.size > 200) shared.clear(); shared.set(key, m); }
@@ -787,7 +790,46 @@ adds(G.Math, {
     if (!(Math.abs(t) <= 8.64e15)) throw new RangeError('Invalid time value');
     return Math.trunc(t);
   };
-  const DateTimeFormat = define('DateTimeFormat', true, withGetter(parts('DateTimeFormat', date), bound('DateTimeFormat', 'format', s => v => run(s, 'format', [date(v)])), 'format'));
+  const runTemporal = (s, method, kind, opts, vals) => {
+    const args = vals.map(wire);
+    const key = method + ':' + kind + JSON.stringify(opts) + JSON.stringify(args);
+    if (s.memo.has(key)) return s.memo.get(key);
+    const r = ask({ cls: s.cls, locales: s.locales, options: opts, method, args });
+    if (s.memo.size > 5000) s.memo.clear();
+    s.memo.set(key, r);
+    return r;
+  };
+  const dateFormatOne = (s, method, v) => {
+    if (v !== undefined && K.isTemporalDateTime?.(v)) {
+      const { kind, opts, ms } = K.handleTemporalDateTime(s, v);
+      const r = runTemporal(s, method, kind, opts, [ms]);
+      return method === 'formatToParts' ? copy(r) : r;
+    }
+    const r = run(s, method, [date(v)]);
+    return method === 'formatToParts' ? copy(r) : r;
+  };
+  const dateFormatRange = (s, method, a, b) => {
+    if (a === undefined || b === undefined) throw new TypeError('startDate or endDate cannot be undefined');
+    const ta = K.isTemporalDateTime?.(a), tb = K.isTemporalDateTime?.(b);
+    const x = ta ? a : +a;
+    const y = tb ? b : +b;
+    if (ta || tb) {
+      if (!ta || !tb || K.temporalKind(x) !== K.temporalKind(y))
+        throw new TypeError('DateTimeFormat.prototype.' + method + ' requires matching Temporal types');
+      const h1 = K.handleTemporalDateTime(s, x);
+      const h2 = K.handleTemporalDateTime(s, y);
+      const r = runTemporal(s, method, h1.kind, h1.opts, [h1.ms, h2.ms]);
+      return method === 'formatRangeToParts' ? copy(r) : r;
+    }
+    if (!(Math.abs(x) <= 8.64e15) || !(Math.abs(y) <= 8.64e15)) throw new RangeError('Invalid time value');
+    const r = run(s, method, [Math.trunc(x), Math.trunc(y)]);
+    return method === 'formatRangeToParts' ? copy(r) : r;
+  };
+  const DateTimeFormat = define('DateTimeFormat', true, withGetter({
+    formatToParts(v) { return dateFormatOne(stateOf(this, 'DateTimeFormat'), 'formatToParts', v); },
+    formatRange(a, b) { return dateFormatRange(stateOf(this, 'DateTimeFormat'), 'formatRange', a, b); },
+    formatRangeToParts(a, b) { return dateFormatRange(stateOf(this, 'DateTimeFormat'), 'formatRangeToParts', a, b); },
+  }, bound('DateTimeFormat', 'format', s => v => dateFormatOne(s, 'format', v)), 'format'));
   const Collator = define('Collator', true, withGetter({}, bound('Collator', 'compare', s => {
     const compare = (a, b) => run(s, 'compare', [str(a), str(b)]);
     Object.defineProperty(compare, 'name', { value: '', configurable: true });
@@ -822,6 +864,8 @@ adds(G.Math, {
     return d;
   };
   const duration = input => {
+    const td = K.temporalDuration?.(input);
+    if (td) return td;
     const d = typeof input === 'string' ? durationString(input) : input;
     if (!d || typeof d !== 'object' && typeof d !== 'function') throw new TypeError('Invalid duration');
     const record = Object.create(null);
@@ -923,6 +967,9 @@ adds(G.Math, {
     supportedValuesOf(key) { return ask({ cls: 'Intl', method: 'supportedValuesOf', args: [str(key)] }); },
   });
   named(Intl, 'Intl');
+  K.intlAsk = ask;
+  K.intlZones = zones;
+  K.intlSpeak = speak;
   expose('Intl', Intl);
 
   // Intrinsic prototypes are shared. Replacing localeCompare twice

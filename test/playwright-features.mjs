@@ -4213,6 +4213,60 @@ T.intlUnits = async ({page}) => {
   assert.deepEqual(values,['1.25 kilometers per hour',['integer','decimal','fraction','literal','unit'],
     '1.25 kilometers per hour','1 minute','3,5 kg',true,true,'RangeError','long','unit']);
 };
+T.temporalIntl = async ({page}) => {
+  await page.goto(base);
+  const values = await page.evaluate(() => {
+    const err = fn => { try { fn(); return null; } catch (e) { return e.name; } };
+    const pd = new Temporal.PlainDate(2024, 2, 29);
+    const pt = new Temporal.PlainTime(14, 30, 5, 123, 456, 789);
+    const pdt = new Temporal.PlainDateTime(2024, 2, 29, 14, 30, 5, 123, 456, 789);
+    const pym = new Temporal.PlainYearMonth(2024, 2);
+    const pmd = new Temporal.PlainMonthDay(2, 29);
+    const inst = Temporal.Instant.from('2024-02-29T14:30:05.123456789Z');
+    const dur = new Temporal.Duration(0, 0, 0, 0, 1, 2, 3);
+    const zdt = new Temporal.ZonedDateTime(inst.epochNanoseconds, 'UTC');
+    const dtf = new Intl.DateTimeFormat('en-US', { calendar: 'iso8601' });
+    const dtfLong = new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', calendar: 'iso8601' });
+    const minDate = new Temporal.PlainDate(-271821, 4, 19);
+    const maxDate = new Temporal.PlainDate(275760, 9, 13);
+    const df = new Intl.DurationFormat('en', { style: 'digital' });
+    const cals = Intl.supportedValuesOf('calendar');
+    return {
+      iso: [pd.toString(), pt.toString(), pdt.toString(), pym.toString(), pmd.toString(), inst.toString(), dur.toString()],
+      valueOfErr: [err(() => +pd), err(() => +pt), err(() => +inst), err(() => +dur)],
+      invalidDate: err(() => new Temporal.PlainDate(2023, 2, 29)),
+      zdtErr: err(() => dtf.format(zdt)),
+      calMismatch: err(() => new Intl.DateTimeFormat('en', { calendar: 'hebrew' }).format(new Temporal.PlainDate(2024, 1, 1, 'gregory'))),
+      dissimilarErr: err(() => dtf.formatRange(pd, pym)),
+      pdFmt: dtf.format(pd),
+      rangeFmt: dtf.formatRange(pd, new Temporal.PlainDate(2024, 3, 2)).includes('2024'),
+      minOk: dtfLong.format(minDate).includes('19') && (dtfLong.format(minDate).includes('271821') || dtfLong.format(minDate).includes('271822')),
+      maxOk: dtfLong.format(maxDate).includes('13') && dtfLong.format(maxDate).includes('275760'),
+      durFmt: df.format(dur),
+      recFmt: df.format({ hours: 1, minutes: 2, seconds: 3 }),
+      noDeprecatedIslamic: !cals.includes('islamic') && !cals.includes('islamic-rgsa'),
+      islamicFallback: new Intl.DateTimeFormat('en', { calendar: 'islamic' }).resolvedOptions().calendar,
+      islamicLocaleFallback: new Intl.DateTimeFormat('ar-SA', { calendar: 'islamic' }).resolvedOptions().calendar,
+      dateStillWorks: new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' }).format(Date.UTC(2024, 1, 29)),
+    };
+  });
+  assert.deepEqual(values.iso, ['2024-02-29', '14:30:05.123456789', '2024-02-29T14:30:05.123456789', '2024-02', '02-29', '2024-02-29T14:30:05.123456789Z', 'PT1H2M3S']);
+  assert.deepEqual(values.valueOfErr, ['TypeError', 'TypeError', 'TypeError', 'TypeError']);
+  assert.equal(values.invalidDate, 'RangeError');
+  assert.equal(values.zdtErr, 'TypeError');
+  assert.equal(values.calMismatch, 'RangeError');
+  assert.equal(values.dissimilarErr, 'TypeError');
+  assert.equal(values.rangeFmt, true);
+  assert.equal(values.minOk, true);
+  assert.equal(values.maxOk, true);
+  assert.equal(values.durFmt, values.recFmt);
+  if (!real) {
+    assert.equal(values.noDeprecatedIslamic, true);
+    assert.notEqual(values.islamicFallback, 'islamic');
+    assert.notEqual(values.islamicLocaleFallback, 'islamic');
+  }
+  assert.equal(values.dateStillWorks, '2/29/2024');
+};
 
 T.hkdf = async ({page}) => {
   await page.goto(base);

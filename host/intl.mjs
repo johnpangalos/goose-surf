@@ -32,6 +32,39 @@ const locale = (tag, options) => {
 };
 
 const run = ({ cls, method, locales, options, args }) => {
+  if (cls === 'Temporal') {
+    const cal = options.calendar === 'islamicc' ? 'islamic-civil' : options.calendar === 'ethiopic-amete-alem' ? 'ethioaa' : options.calendar;
+    let d;
+    if (method === 'calFields') {
+      d = new Temporal.PlainDate(options.year, options.month, options.day, cal);
+    } else if (method === 'calResolve') {
+      const bag = { calendar: cal, year: options.year, day: options.day };
+      if (options.monthCode) bag.monthCode = options.monthCode;
+      else bag.month = options.month;
+      d = Temporal.PlainDate.from(bag, { overflow: 'constrain' });
+    } else throw new TypeError('unknown Temporal helper');
+    const iso = d.withCalendar('iso8601');
+    const out = { isoYear: iso.year, isoMonth: iso.month, isoDay: iso.day, year: d.year, month: d.month, monthCode: d.monthCode, day: d.day, monthsInYear: d.monthsInYear, daysInMonth: d.daysInMonth };
+    if (d.eraYear !== undefined) out.eraYear = d.eraYear;
+    // Align chinese/dangi with Node's ICU4C DateTimeFormat when ICU4X Temporal differs by 1 day.
+    if (cal === 'chinese' || cal === 'dangi') {
+      const probe = Date.UTC(iso.year, iso.month - 1, iso.day, 12);
+      if (Number.isFinite(probe)) {
+        const pts = formatter('DateTimeFormat', `en-u-ca-${cal}`, { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(probe);
+        const dayPart = pts.find(p => p.type === 'day')?.value;
+        const monPart = pts.find(p => p.type === 'month')?.value;
+        const ryPart = pts.find(p => p.type === 'relatedYear')?.value;
+        if (dayPart && /^\d+$/.test(dayPart)) out.day = Number(dayPart);
+        if (ryPart && /^-?\d+$/.test(ryPart)) out.year = Number(ryPart);
+        if (monPart) {
+          const leap = monPart.endsWith('bis');
+          const mn = parseInt(monPart, 10);
+          if (mn >= 1 && mn <= 12) out.monthCode = 'M' + String(mn).padStart(2, '0') + (leap ? 'L' : '');
+        }
+      }
+    }
+    return out;
+  }
   if (cls === 'Locale') return locale(locales[0], options);
   if (cls === 'Intl') {
     if (method === 'getCanonicalLocales') return Intl.getCanonicalLocales(locales);
@@ -49,7 +82,13 @@ const run = ({ cls, method, locales, options, args }) => {
   // An unsupported option does not supersede a usable Unicode locale keyword.
   if (options?.numberingSystem && !Intl.supportedValuesOf('numberingSystem').includes(options.numberingSystem))
     options = {...options, numberingSystem:undefined};
+  let temporalKind = null;
   if (cls === 'DateTimeFormat') {
+    if (options?._temporal) {
+      temporalKind = options._temporal;
+      options = { ...options };
+      delete options._temporal;
+    }
     const depCal = c => c === 'islamic' || c === 'islamic-rgsa';
     if (depCal(options?.calendar)) options = { ...options, calendar: 'islamic-tbla' };
     if (Array.isArray(locales) && locales.some(l => typeof l === 'string' && /-u-(?:.*-)?ca-(?:islamic(?:-rgsa)?)(?=-|$)/i.test(l))) {
@@ -57,6 +96,65 @@ const run = ({ cls, method, locales, options, args }) => {
     }
   }
   const f = formatter(cls, locales, options);
+  if (cls === 'DateTimeFormat' && temporalKind && (method === 'format' || method === 'formatToParts' || method === 'formatRange' || method === 'formatRangeToParts')) {
+    const decodeMs = ms => {
+      const z = Math.floor(ms / 86400000);
+      const rem = ms - z * 86400000;
+      const h = Math.floor(rem / 3600000), mi = Math.floor((rem % 3600000) / 60000), sec = Math.floor((rem % 60000) / 1000), milli = Math.floor(rem % 1000);
+      const zz = z + 719468, era = Math.floor(zz / 146097), doe = zz - era * 146097;
+      const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+      let y = yoe + era * 400;
+      const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+      const mp = Math.floor((5 * doy + 2) / 153);
+      const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+      const m = mp + (mp < 10 ? 3 : -9);
+      if (m <= 2) y++;
+      return { y, m, d, h, mi, sec, milli };
+    };
+    const makeNodeTemporal = ({ y, m, d, h, mi, sec, milli }) => {
+      const cal = f.resolvedOptions().calendar;
+      if (temporalKind === 'PlainDate') return new Temporal.PlainDate(y, m, d, cal);
+      if (temporalKind === 'PlainDateTime') return new Temporal.PlainDateTime(y, m, d, h, mi, sec, milli, 0, 0, cal);
+      if (temporalKind === 'PlainYearMonth') return new Temporal.PlainYearMonth(y, m, cal, d);
+      if (temporalKind === 'PlainMonthDay') return new Temporal.PlainMonthDay(m, d, cal, y);
+      if (temporalKind === 'PlainTime') return new Temporal.PlainTime(h, mi, sec, milli);
+      return 0;
+    };
+    const toNodeTemporal = ms => makeNodeTemporal(decodeMs(ms));
+    // Node 26 rejects out-of-TimeClip PlainDate/PlainDateTime and applies a Julian cutover to ancient gregory dates;
+    // project proleptic Gregorian/ISO extreme dates modulo 400 years (exact weekday/leap congruence) and patch the year.
+    const clipped = args.some(a => typeof a === 'number' && Math.abs(a) > 8.64e15 - 86400000);
+    if (!clipped) {
+      return f[method](...args.map(toNodeTemporal));
+    }
+    const formatExtreme = ms => {
+      const ro = f.resolvedOptions();
+      const parts = decodeMs(ms);
+      if (ro.calendar === 'iso8601' || ro.calendar === 'gregory') {
+        const yRef = ((parts.y % 400) + 400) % 400 + 2000;
+        const pts = f.formatToParts(makeNodeTemporal({ ...parts, y: yRef }));
+        const numFmt = formatter('NumberFormat', ro.locale, { numberingSystem: ro.numberingSystem, useGrouping: false });
+        const dispYear = ro.calendar === 'gregory' && parts.y <= 0 ? 1 - parts.y : parts.y;
+        const yearStr = numFmt.format(dispYear);
+        const bcEra = ro.era && parts.y <= 0 && ro.calendar === 'gregory'
+          ? formatter('DateTimeFormat', ro.locale, { era: ro.era, year: 'numeric', calendar: 'gregory', timeZone: 'UTC' }).formatToParts(Date.UTC(-1000, 5, 15)).find(p => p.type === 'era')?.value
+          : null;
+        return pts.map(p => {
+          if (p.type === 'year') return { ...p, value: yearStr };
+          if (p.type === 'era' && bcEra) return { ...p, value: bcEra };
+          return p;
+        });
+      }
+      return f.formatToParts(toNodeTemporal(ms));
+    };
+    if (method === 'formatToParts') return formatExtreme(args[0]);
+    if (method === 'format') return formatExtreme(args[0]).map(p => p.value).join('');
+    const p1 = formatExtreme(args[0]).map(p => ({ ...p, source: 'startRange' }));
+    const p2 = formatExtreme(args[1]).map(p => ({ ...p, source: 'endRange' }));
+    const same = p1.length === p2.length && p1.every((p, i) => p.type === p2[i].type && p.value === p2[i].value);
+    const out = same ? p1.map(p => ({ ...p, source: 'shared' })) : [...p1, { type: 'literal', value: ' \u2013 ', source: 'shared' }, ...p2];
+    return method === 'formatRangeToParts' ? out : out.map(p => p.value).join('');
+  }
   if (cls === 'DurationFormat' && (method === 'format' || method === 'formatToParts')) {
     const {locale, numberingSystem} = f.resolvedOptions();
     return durationText(options, args[0], method === 'formatToParts', {

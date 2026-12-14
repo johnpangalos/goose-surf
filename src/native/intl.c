@@ -1,6 +1,7 @@
 /* Locale data for the native adapter. The page owns Intl objects and caches
  * their results. Keep only the most recently used collator per thread. */
 #include <glib.h>
+#include <math.h>
 #include <json-c/json.h>
 #include <unicode/ubrk.h>
 #include <unicode/ucal.h>
@@ -234,10 +235,47 @@ static json_object *date_pattern(const char *loc, json_object *o) {
     return out;
 }
 
-// ECMAScript dates use Gregorian rules before the 1582 cutover too.
+// ECMAScript dates use proleptic Gregorian rules across the full Temporal range.
 static void date_calendar(UCalendar *cal, UErrorCode *status) {
     const char *type = ucal_getType(cal, status);
-    if (type && !strcmp(type, "gregorian")) ucal_setGregorianChange(cal, -8640000000000000.0, status);
+    if (type && (!strcmp(type, "gregorian") || !strcmp(type, "iso8601")))
+        ucal_setGregorianChange(cal, -1e20, status);
+}
+
+static void copy_symbol_table(UDateFormat *dst, UDateFormat *src, UDateFormatSymbolType kind) {
+    UErrorCode st = U_ZERO_ERROR;
+    int32_t count = udat_countSymbols(src, kind);
+    for (int32_t i = 0; i < count; i++) {
+        UChar sym[128];
+        st = U_ZERO_ERROR;
+        int32_t len = udat_getSymbols(src, kind, i, sym, G_N_ELEMENTS(sym), &st);
+        if (U_SUCCESS(st) && len > 0) udat_setSymbols(dst, kind, i, sym, len, &st);
+    }
+}
+
+static void fill_iso_months(UDateFormat *fmt, const char *loc) {
+    if (udat_countSymbols(fmt, UDAT_MONTHS) > 0) return;
+    UErrorCode st = U_ZERO_ERROR;
+    char greg[ULOC_FULLNAME_CAPACITY];
+    g_strlcpy(greg, loc, sizeof greg);
+    char *ca = strstr(greg, "calendar=iso8601");
+    if (ca) {
+        g_autofree char *prefix = g_strndup(greg, (gsize)(ca - greg));
+        g_snprintf(greg, sizeof greg, "%scalendar=gregorian%s", prefix, ca + 16);
+    } else if ((ca = strstr(greg, "-ca-iso8601"))) {
+        g_autofree char *prefix = g_strndup(greg, (gsize)(ca - greg));
+        g_snprintf(greg, sizeof greg, "%s-ca-gregory%s", prefix, ca + 11);
+    } else {
+        g_strlcat(greg, "@calendar=gregorian", sizeof greg);
+    }
+    UDateFormat *ref = udat_open(UDAT_NONE, UDAT_LONG, greg, NULL, 0, NULL, 0, &st);
+    if (!ref) return;
+    static const UDateFormatSymbolType kinds[] = {
+        UDAT_MONTHS, UDAT_SHORT_MONTHS, UDAT_NARROW_MONTHS,
+        UDAT_STANDALONE_MONTHS, UDAT_STANDALONE_SHORT_MONTHS, UDAT_STANDALONE_NARROW_MONTHS,
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(kinds); i++) copy_symbol_table(fmt, ref, kinds[i]);
+    udat_close(ref);
 }
 
 static void copy_era_symbol(UDateFormat *fmt, UDateFormatSymbolType kind, int32_t from, int32_t to) {
@@ -265,13 +303,14 @@ static json_object *date(const char *loc, json_object *o, double input) {
     if (!fmt) return NULL;
     const UCalendar *calendar = udat_getCalendar(fmt);
     const char *type = calendar ? ucal_getType(calendar, &status) : NULL;
-    if (type && !strcmp(type, "gregorian")) {
+    if (type && (!strcmp(type, "gregorian") || !strcmp(type, "iso8601"))) {
         UCalendar *cal = ucal_clone(calendar, &status);
         if (cal) {
             date_calendar(cal, &status);
             if (U_SUCCESS(status)) udat_setCalendar(fmt, cal);
             ucal_close(cal);
         }
+        if (!strcmp(type, "iso8601")) fill_iso_months(fmt, loc);
     } else if (type && (!strcmp(type, "coptic") || g_str_has_prefix(type, "islamic"))) {
         UErrorCode cst = U_ZERO_ERROR;
         UCalendar *cal = ucal_clone(calendar, &cst);
@@ -427,12 +466,24 @@ static json_object *date_range(const char *loc, json_object *o, double a, double
     g_autofree UChar *skeleton = g_utf8_to_utf16(field(o, "skeleton"), -1, NULL, NULL, NULL);
     g_autofree UChar *tz = g_utf8_to_utf16(field(o, "timeZone"), -1, NULL, NULL, NULL);
     UErrorCode status = U_ZERO_ERROR;
-    UDateIntervalFormat *fmt = udtitvfmt_open(loc, skeleton, -1, tz, -1, &status);
+    char fmt_loc[ULOC_FULLNAME_CAPACITY];
+    const char *use_loc = loc;
+    const char *ca = strstr(loc, "calendar=iso8601");
+    if (ca) {
+        g_autofree char *prefix = g_strndup(loc, (gsize)(ca - loc));
+        g_snprintf(fmt_loc, sizeof fmt_loc, "%scalendar=gregorian%s", prefix, ca + 16);
+        use_loc = fmt_loc;
+    } else if ((ca = strstr(loc, "-ca-iso8601"))) {
+        g_autofree char *prefix = g_strndup(loc, (gsize)(ca - loc));
+        g_snprintf(fmt_loc, sizeof fmt_loc, "%s-ca-gregory%s", prefix, ca + 11);
+        use_loc = fmt_loc;
+    }
+    UDateIntervalFormat *fmt = udtitvfmt_open(use_loc, skeleton, -1, tz, -1, &status);
     if (!fmt) return NULL;
     UFormattedDateInterval *res = udtitvfmt_openResult(&status);
     json_object *out = NULL;
     if (res) {
-        UCalendar *from = ucal_open(tz, -1, loc, UCAL_DEFAULT, &status);
+        UCalendar *from = ucal_open(tz, -1, use_loc, UCAL_DEFAULT, &status);
         if (from) {
             date_calendar(from, &status);
             UCalendar *to = ucal_clone(from, &status);
@@ -1054,6 +1105,178 @@ static json_object *number_locale(const char *loc, gboolean plural) {
     return json_object_new_string("");
 }
 
+static int64_t days_from_civil(int64_t y, int64_t m, int64_t d) {
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void civil_from_days(int64_t z, int64_t *y, int64_t *m, int64_t *d) {
+    z += 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    *y = yoe + era * 400;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    *d = doy - (153 * mp + 2) / 5 + 1;
+    *m = mp + (mp < 10 ? 3 : -9);
+    *y += (*m <= 2);
+}
+
+static const char *icu_calendar_id(const char *cal) {
+    if (!strcmp(cal, "gregory")) return "gregorian";
+    if (!strcmp(cal, "ethioaa") || !strcmp(cal, "ethiopic-amete-alem")) return "ethiopic-amete-alem";
+    if (!strcmp(cal, "islamicc")) return "islamic-civil";
+    return cal;
+}
+
+static int32_t cal_eyr_offset(UCalendar *cal, const char *cal_id) {
+    if (strcmp(cal_id, "chinese") && strcmp(cal_id, "dangi")) return 0;
+    UErrorCode st = U_ZERO_ERROR;
+    ucal_setMillis(cal, days_from_civil(1970, 6, 1) * 86400000.0 + 43200000.0, &st);
+    int32_t eyr = ucal_get(cal, UCAL_EXTENDED_YEAR, &st);
+    return U_SUCCESS(st) ? eyr - 1970 : 0;
+}
+
+static void format_month_code(const char *cal_id, int32_t month_f, int32_t ordm, int32_t is_leap,
+                              int32_t months_in_year, char out[8]) {
+    if (!strcmp(cal_id, "hebrew")) {
+        if (months_in_year == 13) {
+            if (ordm < 5) g_snprintf(out, 8, "M%02d", ordm + 1);
+            else if (ordm == 5) g_strlcpy(out, "M05L", 8);
+            else g_snprintf(out, 8, "M%02d", ordm);
+        } else {
+            g_snprintf(out, 8, "M%02d", ordm + 1);
+        }
+    } else if (!strcmp(cal_id, "chinese") || !strcmp(cal_id, "dangi")) {
+        g_snprintf(out, 8, "M%02d%s", month_f + 1, is_leap ? "L" : "");
+    } else {
+        g_snprintf(out, 8, "M%02d", ordm + 1);
+    }
+}
+
+static json_object *cal_read_fields(UCalendar *cal, const char *cal_id, int32_t eyr_off,
+                                    int64_t iso_y, int64_t iso_m, int64_t iso_d) {
+    UErrorCode st = U_ZERO_ERROR;
+    int32_t eyr = ucal_get(cal, UCAL_EXTENDED_YEAR, &st);
+    int32_t uyr = ucal_get(cal, UCAL_YEAR, &st);
+    int32_t month_f = ucal_get(cal, UCAL_MONTH, &st);
+    int32_t ordm = ucal_get(cal, UCAL_ORDINAL_MONTH, &st);
+    int32_t is_leap = ucal_get(cal, UCAL_IS_LEAP_MONTH, &st);
+    int32_t day = ucal_get(cal, UCAL_DATE, &st);
+    int32_t months_in_year = ucal_getLimit(cal, UCAL_ORDINAL_MONTH, UCAL_ACTUAL_MAXIMUM, &st) + 1;
+    int32_t days_in_month = ucal_getLimit(cal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
+    if (U_FAILURE(st)) return NULL;
+    int32_t year = eyr, era_year = uyr;
+    gboolean has_era = TRUE;
+    if (!strcmp(cal_id, "buddhist")) { year = eyr + 543; era_year = year; }
+    else if (!strcmp(cal_id, "roc")) { year = eyr - 1911; era_year = uyr; }
+    else if (!strcmp(cal_id, "chinese") || !strcmp(cal_id, "dangi")) { year = eyr - eyr_off; has_era = FALSE; }
+    else if (!strcmp(cal_id, "iso8601")) { has_era = FALSE; }
+    char mc[8];
+    format_month_code(cal_id, month_f, ordm, is_leap, months_in_year, mc);
+    json_object *out = json_object_new_object();
+    json_object_object_add(out, "isoYear", json_object_new_int64(iso_y));
+    json_object_object_add(out, "isoMonth", json_object_new_int64(iso_m));
+    json_object_object_add(out, "isoDay", json_object_new_int64(iso_d));
+    json_object_object_add(out, "year", json_object_new_int(year));
+    if (has_era) json_object_object_add(out, "eraYear", json_object_new_int(era_year));
+    json_object_object_add(out, "month", json_object_new_int(ordm + 1));
+    json_object_object_add(out, "monthCode", json_object_new_string(mc));
+    json_object_object_add(out, "day", json_object_new_int(day));
+    json_object_object_add(out, "monthsInYear", json_object_new_int(months_in_year));
+    json_object_object_add(out, "daysInMonth", json_object_new_int(days_in_month));
+    return out;
+}
+
+static json_object *cal_fields(json_object *o) {
+    const char *cal_id = field(o, "calendar");
+    int64_t iy = json_object_get_int64(json_object_object_get(o, "year"));
+    int64_t im = json_object_get_int64(json_object_object_get(o, "month"));
+    int64_t id = json_object_get_int64(json_object_object_get(o, "day"));
+    char loc[128];
+    g_snprintf(loc, sizeof loc, "en@calendar=%s", icu_calendar_id(cal_id));
+    static const UChar utc[] = { 'U', 'T', 'C', 0 };
+    UErrorCode st = U_ZERO_ERROR;
+    UCalendar *cal = ucal_open(utc, 3, loc, UCAL_DEFAULT, &st);
+    if (!cal) return NULL;
+    date_calendar(cal, &st);
+    int32_t eyr_off = cal_eyr_offset(cal, cal_id);
+    ucal_setMillis(cal, days_from_civil(iy, im, id) * 86400000.0 + 43200000.0, &st);
+    json_object *out = U_SUCCESS(st) ? cal_read_fields(cal, cal_id, eyr_off, iy, im, id) : NULL;
+    ucal_close(cal);
+    return out;
+}
+
+static json_object *cal_resolve(json_object *o) {
+    const char *cal_id = field(o, "calendar");
+    int32_t year = (int32_t)json_object_get_int64(json_object_object_get(o, "year"));
+    json_object *mo = json_object_object_get(o, "month");
+    const char *mc_want = field(o, "monthCode");
+    int32_t day = (int32_t)json_object_get_int64(json_object_object_get(o, "day"));
+    char loc[128];
+    g_snprintf(loc, sizeof loc, "en@calendar=%s", icu_calendar_id(cal_id));
+    static const UChar utc[] = { 'U', 'T', 'C', 0 };
+    UErrorCode st = U_ZERO_ERROR;
+    UCalendar *cal = ucal_open(utc, 3, loc, UCAL_DEFAULT, &st);
+    if (!cal) return NULL;
+    date_calendar(cal, &st);
+    int32_t eyr_off = cal_eyr_offset(cal, cal_id);
+    int32_t eyr = year;
+    if (!strcmp(cal_id, "buddhist")) eyr = year - 543;
+    else if (!strcmp(cal_id, "roc")) eyr = year + 1911;
+    else if (!strcmp(cal_id, "chinese") || !strcmp(cal_id, "dangi")) eyr = year + eyr_off;
+    ucal_clear(cal);
+    ucal_set(cal, UCAL_EXTENDED_YEAR, eyr);
+    ucal_set(cal, UCAL_ORDINAL_MONTH, 0);
+    ucal_set(cal, UCAL_DATE, 1);
+    ucal_set(cal, UCAL_HOUR_OF_DAY, 12);
+    int32_t max_ordm = ucal_getLimit(cal, UCAL_ORDINAL_MONTH, UCAL_ACTUAL_MAXIMUM, &st);
+    int32_t months_in_year = max_ordm + 1;
+    int32_t ordm = 0;
+    if (mc_want && *mc_want) {
+        gboolean found = FALSE;
+        for (int32_t i = 0; i <= max_ordm; i++) {
+            ucal_set(cal, UCAL_ORDINAL_MONTH, i);
+            ucal_set(cal, UCAL_DATE, 1);
+            char mc[8];
+            format_month_code(cal_id, ucal_get(cal, UCAL_MONTH, &st), i,
+                              ucal_get(cal, UCAL_IS_LEAP_MONTH, &st), months_in_year, mc);
+            if (!strcmp(mc, mc_want)) { ordm = i; found = TRUE; break; }
+        }
+        if (!found) {
+            int32_t n = (int32_t)g_ascii_strtoll(mc_want + 1, NULL, 10);
+            ordm = n - 1;
+            if (ordm < 0) ordm = 0;
+            if (ordm > max_ordm) ordm = max_ordm;
+        }
+    } else {
+        ordm = (mo ? (int32_t)json_object_get_int64(mo) : 1) - 1;
+        if (ordm < 0) ordm = 0;
+        if (ordm > max_ordm) ordm = max_ordm;
+    }
+    ucal_set(cal, UCAL_ORDINAL_MONTH, ordm);
+    ucal_set(cal, UCAL_DATE, 1);
+    int32_t max_day = ucal_getLimit(cal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
+    if (day < 1) day = 1;
+    if (day > max_day) day = max_day;
+    ucal_set(cal, UCAL_DATE, day);
+    double ms = ucal_getMillis(cal, &st);
+    json_object *out = NULL;
+    if (U_SUCCESS(st)) {
+        int64_t z = (int64_t)floor(ms / 86400000.0);
+        int64_t iy, im, id;
+        civil_from_days(z, &iy, &im, &id);
+        out = cal_read_fields(cal, cal_id, eyr_off, iy, im, id);
+    }
+    ucal_close(cal);
+    return out;
+}
+
 static json_object *operate(json_object *req) {
     const char *method = field(req, "method"), *tag = field(req, "locale");
     UErrorCode status = U_ZERO_ERROR;
@@ -1164,6 +1387,8 @@ static json_object *operate(json_object *req) {
         return out;
     }
     if (!strcmp(method, "datePattern")) return date_pattern(loc, o);
+    if (!strcmp(method, "calFields")) return cal_fields(o);
+    if (!strcmp(method, "calResolve")) return cal_resolve(o);
     if (!strcmp(method, "list")) return list_format(loc, o, a);
     if (!json_object_is_type(a, json_type_string)) return NULL;
     const char *input = json_object_get_string(a);

@@ -319,12 +319,13 @@ function datePlan(tag, options, call) {
   const system = option('nu','numberingSystem', k => k && availableValues('numberingSystem', call).includes(k));
   const extend = list => base + (list.length ? '-u-' + list.join('-') : '');
   const locale = extend(formatKeys);
+  const defaultCal = call('calendar', locale);
   const resolved = {
-    locale:extend(localeKeys), calendar:calendar || call('calendar', locale),
+    locale:extend(localeKeys), calendar:calendar || (defaultCal === 'islamic' || defaultCal === 'islamic-rgsa' ? 'islamic-tbla' : defaultCal),
     numberingSystem:system || call('digits', locale), timeZone:namedZone(options.timeZone || 'UTC', call)
   };
   const timeZone = /^[+-]/.test(resolved.timeZone) ? 'GMT' + resolved.timeZone : resolved.timeZone;
-  const {dateStyle, timeStyle} = options;
+  const {dateStyle, timeStyle, _temporal} = options;
   const fields = {weekday:'E', era:'G', year:'y', month:'M', day:'d', dayPeriod:'B',
     hour:hourCodes[cycle] || 'j', minute:'m', second:'s'};
   let skeleton = '';
@@ -332,7 +333,14 @@ function datePlan(tag, options, call) {
     if (options[k] !== undefined) skeleton += ch.repeat(dateWidths[options[k]]);
   if (options.fractionalSecondDigits) skeleton += 'S'.repeat(options.fractionalSecondDigits);
   if (options.timeZoneName) skeleton += dateZones[options.timeZoneName];
-  const chosen = call('datePattern', locale, {skeleton,dateStyle,timeStyle});
+  let chosen = call('datePattern', locale, {skeleton,dateStyle,timeStyle});
+  if (_temporal && (dateStyle || timeStyle)) {
+    let fskel = chosen.skeleton;
+    if (_temporal === 'PlainYearMonth') fskel = fskel.replace(/[^GyYuUrML]/g, '');
+    else if (_temporal === 'PlainMonthDay') fskel = fskel.replace(/[^MLd]/g, '');
+    else if (_temporal === 'PlainTime' || _temporal === 'PlainDateTime') fskel = fskel.replace(/[zZvVOxX]/g, '');
+    if (fskel && fskel !== chosen.skeleton) chosen = call('datePattern', locale, {skeleton:fskel});
+  }
   let pattern = chosen.pattern;
   skeleton = chosen.skeleton;
   if (timeStyle && formatKeys.includes('hc')) {
@@ -393,6 +401,7 @@ function nativeIntl({cls, method, locales = [], options = {}, args = []}) {
   };
   const unsupported = {error:'Unsupported native Intl operation', name:'TypeError'};
   try {
+    if (cls === 'Temporal') return {value:call(method, 'en', options)};
     const tags = [...new Set(locales.map(l => canonicalLocale(l, call)))];
     if (method === 'supportedValuesOf') return {value:availableValues(args[0],call)};
     if (method === 'getCanonicalLocales') return {value:tags};
