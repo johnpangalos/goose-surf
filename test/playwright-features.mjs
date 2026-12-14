@@ -3593,6 +3593,9 @@ T.renderer = async ({page,context}) => {
   const c = await context.newCDPSession(page);
   const info = () => c.send('Kitesurf.getRendererInfo');
   const capture = () => c.send('Page.captureScreenshot',{format:'png'});
+  // Tiled and full rasters may use different Deflate matches. Compare
+  // every decoded channel, including after dropping all retained data.
+  const rgb = ({data}) => colors(Buffer.from(data,'base64'),640,480);
   const toggle = enabled => c.send('Kitesurf.setPartialRaster',{enabled});
   const drop = () => c.send('Kitesurf.disposeRenderer');
   try {
@@ -3604,7 +3607,8 @@ T.renderer = async ({page,context}) => {
     assert.deepEqual(Object.keys(first), ['data']);
     await page.evaluate(() => {moves[0].currentTime=680;moves[1].currentTime=1260;});
     const second = await capture();
-    assert.notEqual(first.data,second.data);
+    const expected = rgb(second);
+    assert.ok(!rgb(first).equals(expected));
     const partial = await info();
     assert.ok(partial.active && partial.enabled);
     assert.equal(partial.initialRes,'640x480');
@@ -3612,22 +3616,26 @@ T.renderer = async ({page,context}) => {
     assert.equal(partial.partialFramesRendered,before.partialFramesRendered+1);
     assert.deepEqual(await toggle(false),{enabled:false});
     assert.equal((await info()).partialRaster,false);
-    assert.deepEqual(await capture(),second);
+    assert.ok(rgb(await capture()).equals(expected));
     assert.equal((await info()).partialFramesRendered,partial.partialFramesRendered);
     assert.deepEqual(await toggle(true),{enabled:true});
     assert.deepEqual(await drop(),{disposed:true});
     assert.equal((await info()).active,false);
-    assert.deepEqual(await capture(),second);
+    assert.ok(rgb(await capture()).equals(expected));
     const again = await info();
     assert.equal(again.relaunchCount,partial.relaunchCount+1);
     assert.equal(again.framesRendered,partial.framesRendered+2);
     assert.equal(again.rendererWasmBytes,null);
     await page.evaluate(() => {document.querySelector('#b').style.filter='blur(2px)'});
     const complex = await capture();
-    assert.notEqual(complex.data,second.data);
+    assert.ok(!rgb(complex).equals(expected));
+    const filtered = await info();
     await page.evaluate(() => {moves[0].currentTime=1280;});
-    await capture();
-    assert.equal((await info()).partialFramesRendered,partial.partialFramesRendered);
+    const moved = rgb(await capture());
+    assert.ok(!moved.equals(rgb(complex)));
+    assert.equal((await info()).partialFramesRendered,filtered.partialFramesRendered+1);
+    await toggle(false);
+    assert.ok(moved.equals(rgb(await capture())));
   } finally {
     await toggle(true);
     await c.detach();

@@ -311,25 +311,52 @@ fn cv_mix(es: Es&, at: i64, op: i64, r: f64, g: f64, b: f64, a: f64, clip: f64) 
 fn cv_blur(es: Es&, w: i64, h: i64, sigma: f64) {
     let reach = ceil_f(sigma * 3.0) as! i64;
     let at = es.cv_cov.len - w * h;
+    let cov = es.cv_cov[at..at + w * h];
+    var ix0 = w; var iy0 = h; var ix1: i64 = 0; var iy1: i64 = 0;
+    for y in h {
+        let row = y * w;
+        var l: i64 = 0;
+        while l < w && cov[row + l] == 0.0 { l += 1; }
+        if l < w {
+            var r = w;
+            while r > l && cov[row + r - 1] == 0.0 { r -= 1; }
+            if l < ix0 { ix0 = l; }
+            if r > ix1 { ix1 = r; }
+            if y < iy0 { iy0 = y; }
+            iy1 = y + 1;
+        }
+    }
+    if ix1 <= ix0 || iy1 <= iy0 { return; }
     es.acc.clear();
     var total = 0.0;
     for i in reach * 2 + 1 { let d = (i - reach) as f64; let k = m_exp(-d * d / (2.0 * sigma * sigma)); es.acc.push(k); total += k; }
     let tmp = es.acc.len;
     es.acc.resize(tmp + max(w, h), 0.0);
-    for y in h {
-        for x in w { es.acc[tmp + x] = es.cv_cov[at + y * w + x]; }
-        for x in w {
+    let kern = es.acc[0..tmp];
+    let buf = es.acc[tmp..tmp + max(w, h)];
+    let hx0 = max(0, ix0 - reach);
+    let hx1 = min(w, ix1 + reach);
+    for y in iy0..iy1 {
+        let row = y * w;
+        for x in ix0..ix1 { buf[x] = cov[row + x]; }
+        for x in hx0..hx1 {
             var s = 0.0;
-            for k in max(-reach, -x)..min(reach, w - 1 - x) + 1 { s += es.acc[k + reach] * es.acc[tmp + x + k]; }
-            es.cv_cov[at + y * w + x] = s / total;
+            let k0 = max(ix0, x - reach);
+            let k1 = min(ix1, x + reach + 1);
+            for xx in k0..k1 { s += kern[xx - x + reach] * buf[xx]; }
+            cov[row + x] = s / total;
         }
     }
-    for x in w {
-        for y in h { es.acc[tmp + y] = es.cv_cov[at + y * w + x]; }
-        for y in h {
+    let vy0 = max(0, iy0 - reach);
+    let vy1 = min(h, iy1 + reach);
+    for x in hx0..hx1 {
+        for y in iy0..iy1 { buf[y] = cov[y * w + x]; }
+        for y in vy0..vy1 {
             var s = 0.0;
-            for k in max(-reach, -y)..min(reach, h - 1 - y) + 1 { s += es.acc[k + reach] * es.acc[tmp + y + k]; }
-            es.cv_cov[at + y * w + x] = s / total;
+            let k0 = max(iy0, y - reach);
+            let k1 = min(iy1, y + reach + 1);
+            for yy in k0..k1 { s += kern[yy - y + reach] * buf[yy]; }
+            cov[y * w + x] = s / total;
         }
     }
 }
@@ -360,6 +387,61 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
     let op = es.cv_num[q + 2] as! i64;
     let evenodd = es.cv_num[q + 3] != 0.0;
     cv_flatten(es, pf, pn, true);
+    // Fast path for integer axis-aligned solid fillRect / clearRect without shadow or clip.
+    if hn == 0 && clips.k != VK_OBJ && qn >= 14 && (es.cv_num[q] as! i64) == CV_SOLID &&
+       (op == 0 || op == 6) && alpha == 1.0 && es.cv_num[q + 13] == 1.0 && es.segs.len == 16 {
+        let s = es.segs[0..16];
+        let closed = s[2] == s[4] && s[3] == s[5] && s[6] == s[8] && s[7] == s[9] &&
+                     s[10] == s[12] && s[11] == s[13] && s[14] == s[0] && s[15] == s[1];
+        let rect_hv = (s[1] == s[3] && s[0] != s[2] && s[4] == s[6] && s[5] != s[7] &&
+                       s[9] == s[11] && s[8] != s[10] && s[12] == s[14] && s[13] != s[15]) ||
+                      (s[0] == s[2] && s[1] != s[3] && s[5] == s[7] && s[4] != s[6] &&
+                       s[8] == s[10] && s[9] != s[11] && s[13] == s[15] && s[12] != s[14]);
+        if closed && rect_hv {
+            let rx0 = min(s[0], s[8]); let rx1 = max(s[0], s[8]);
+            let ry0 = min(s[1], s[9]); let ry1 = max(s[1], s[9]);
+            if rx1 > rx0 && ry1 > ry0 &&
+               rx0 == floor(rx0) && rx1 == floor(rx1) && ry0 == floor(ry0) && ry1 == floor(ry1) &&
+               abs_f(rx0) < 1.0e8 && abs_f(rx1) < 1.0e8 && abs_f(ry0) < 1.0e8 && abs_f(ry1) < 1.0e8 {
+                let ix0 = max(0, rx0 as! i64); let ix1 = min(m.w, rx1 as! i64);
+                let iy0 = max(0, ry0 as! i64); let iy1 = min(m.h, ry1 as! i64);
+                if ix1 <= ix0 || iy1 <= iy0 { return; }
+                bitmap_written(es, img, iy0, iy1);
+                let r8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 10]) * 255.0) as! u8 };
+                let g8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 11]) * 255.0) as! u8 };
+                let b8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 12]) * 255.0) as! u8 };
+                let a8 = if op == 6 { 0 as u8 } else { 255 as u8 };
+                let rw = ix1 - ix0;
+                let row_bytes = rw * 4;
+                for y in iy0..iy1 {
+                    let base = m.at + (y * m.w + ix0) * 4;
+                    let dst = es.ipix[base..base + row_bytes];
+                    var off: i64 = 0;
+                    if op == 6 {
+                        while off + 16 <= row_bytes {
+                            let d = dst[off..off + 16];
+                            const for <J> in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] { d[J] = 0; }
+                            off += 16;
+                        }
+                        while off < row_bytes { dst[off] = 0; off += 1; }
+                    } else {
+                        while off + 16 <= row_bytes {
+                            let d = dst[off..off + 16];
+                            const for <J> in [0, 4, 8, 12] {
+                                d[J] = r8; d[J + 1] = g8; d[J + 2] = b8; d[J + 3] = a8;
+                            }
+                            off += 16;
+                        }
+                        while off < row_bytes {
+                            dst[off] = r8; dst[off + 1] = g8; dst[off + 2] = b8; dst[off + 3] = a8;
+                            off += 4;
+                        }
+                    }
+                }
+                return;
+            }
+        }
+    }
     // the part of the image that can change
     var x0: i64 = 0; var y0: i64 = 0; var x1 = m.w; var y1 = m.h;
     let wide = op == 1 || op == 2 || op == 5 || op == 7 || op == 9;

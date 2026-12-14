@@ -22,7 +22,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'stream', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'stream', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'effects', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -350,11 +350,17 @@ function verifyStream(samples, timeline, count) {
 
 // Seek rather than race a live clock. Every browser paints the same 14
 // frames. The first two warm up the renderer and PNG encoder.
-const nestedCards = ['layers','children','masks','backdrop'].includes(workload);
+const nestedCards = ['layers','children','masks','backdrop','effects'].includes(workload);
 async function animatedCards(page) {
   const nested = nestedCards ? `
     strong{display:block;position:absolute;left:8px;top:3px;transform:rotate(-7deg);opacity:.83;color:white;font:14px Arial;filter:saturate(.7)}
     canvas{position:absolute;top:26px;left:12px}
+    ${workload === 'effects' ? `
+      div{mix-blend-mode:screen;filter:drop-shadow(3px 4px 2px #1228)}
+      div:nth-child(3n+2){mix-blend-mode:multiply;filter:blur(1.5px);background:#f86}
+      div:nth-child(3n){clip-path:inset(1px round 18px);filter:saturate(1.4)}
+      aside{position:absolute;width:135px;height:53px;border-radius:20px;
+            backdrop-filter:blur(3px) contrast(160%);background:#0876}` : ''}
     ${workload === 'masks' ? 'strong{mask-image:linear-gradient(to right,#0003,black 70%)}' : ''}
     ${workload === 'backdrop' ? 'strong{transform:none;backdrop-filter:invert(.8)}' : ''}` : '';
   await page.setContent(`<style>body{margin:0;background:#112139}div{width:80px;height:60px;border-radius:20%;position:absolute;background:teal}${nested}</style>`);
@@ -393,6 +399,15 @@ async function animatedCards(page) {
       a.pause();
       return a;
     });
+    if (scene === 'effects') {
+      // Fixed panels read the pixels behind both moving and stationary cards.
+      for (const [left,top] of [[120,51],[384,192],[630,420]]) {
+        const panel = document.createElement('aside');
+        panel.style.left = left + 'px';
+        panel.style.top = top + 'px';
+        document.body.append(panel);
+      }
+    }
     if (scene === 'sparse' || scene === 'separated' || nested) {
       // Keep 46 cards fixed. Move two neighbours or two opposite corners.
       const second = scene === 'separated' ? window.anims.length - 1 : 1;
@@ -462,6 +477,18 @@ async function measurePaint(page) {
       if (before.readUIntBE(at,3)!==after.readUIntBE(at,3)) changed++;
     }
     assert(changed>100, 'The stationary card did not update');
+  }
+  if (workload === 'effects') {
+    // Movement shows through the first panel. The third panel and the
+    // bottom two rows of filtered cards must stay unchanged.
+    let changes = 0;
+    for (let y=53; y<102; y++) for (let x=126; x<245; x++) {
+      const at = 3 * (1280 * y + x);
+      if (before.readUIntBE(at, 3) !== after.readUIntBE(at, 3)) changes++;
+    }
+    assert(changes > 100, 'The backdrop did not update');
+    const from = 3 * 1280 * 400;
+    assert(before.subarray(from).equals(after.subarray(from)), 'Stationary effects changed');
   }
   for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
   const mid = samples => (samples[5] + samples[6]) / 2;
@@ -827,7 +854,7 @@ async function measure(lane, i) {
       await page.setViewportSize({width:1280, height:workload==='scene' ? 720 : 800});
       page.on('pageerror', e => errors.push(e.message));
     }
-    const run = {scene:measureScene, motion:measureMotion, stream:measureStream, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, collation:measureCollation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
+    const run = {scene:measureScene, motion:measureMotion, stream:measureStream, paint:measurePaint, canvas:measurePaint, mixed:measurePaint, cards:measurePaint, sparse:measurePaint, separated:measurePaint, layers:measurePaint, children:measurePaint, masks:measurePaint, backdrop:measurePaint, effects:measurePaint, static:measureRows, script:measureRows, dom:measureScript, app:measureScript, compute:measureScript, wasmValidation:measureWasmValidation, wasmDecode:measureWasmDecode, typedArrays:measureTypedArrays, typedInputs:measureTypedInputs, collation:measureCollation, array:measureArray, collections:measureCollections, resize:measureRows}[workload];
     const cpu = env.CPU_TIME === '1' && pid ? new Map() : null;
     // A fresh launch includes all CPU time from process creation through
     // the first PNG. The other workloads start with an existing page.

@@ -378,7 +378,8 @@ struct Hs {
 
 struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
 
-struct PngBand { at: i64, end: i64, sum: i64, crc: u32 = 0 }
+struct PngBand { at: i64, end: i64, sum: i64, crc: u32 = 0, b64_at: i32 = -1, b64_end: i32 = 0, b64_cap: i32 = 0 }
+struct BandTileRow { at: i32 = 0, nbits: i32 = -2, s1: i32 = 0, s2: i64 = 0 }
 struct InkRect { x: i64 = 0, y: i64 = 0, end: i64 = 0, bottom: i64 = 0 }
 struct PaintSpan { ink: InkRect, color: i64 = 0, mask: i64 = -1, step: i64 = 0, image: i64 = -1 }
 struct SpanImage { src: i64, serial: i64, x: f64, y: f64, kx: f64, ky: f64 }
@@ -386,6 +387,8 @@ struct FrameLayer {
     revision: i64 = 0,
     node: i64 = -1, key: f64[15] = [0.0;15],
     ink: InkRect = InkRect {}, tight: InkRect = InkRect {}, item: i64 = -1, kind: u8 = 0,
+    clip_box: i32 = -1, clip_rbox: i32 = -1, clip_bounds: f64[4] = [0.0;4], bd_spread: bool = false,
+    dl_len: i32 = 0, motion_rev: i64 = -2, img_id: i32 = -2, raster_slot: i32 = -1,
 }
 struct PaintSample { mark: i64 = 0, signature: u64 = 0, changed: bool = false }
 // One document of a process, with its own global object.
@@ -648,6 +651,7 @@ struct ColShare { c: Col, w: f64 }
 struct RasterLayer {
     revision: i64 = 0,
     node: i64, x: f64, y: f64, scale: f64, w: i64, h: i64, at: i64, room: i64 = 0,
+    tag_at: i64 = -1, kind: u8 = 0, clip_key: i64 = -1,
     ink: i64[4] = [0; 4], primary: u32 = 0,
     projection: f64[14] = [0.0; 14], patch: i64 = -1, capacity: i64 = 0, ready: bool = false,
 }
@@ -1182,11 +1186,15 @@ root struct Es {
     fb_at: i64 = 0,    // start of the active layer in the RGB stack
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
-    scan_row: u8[>..] = [],
+    scan_row: u8[>..] = [], scan_row_bg: i64 = -1,
+    bg_stripe: u8[>..] = [], bg_stripe_color: i64 = -1,
+    alpha_op: f64 = -1.0, alpha_lut: u8[256] = [0; 256],
     fill_ink: i64[4] = [0; 4],
     fill_tag_at: i64 = -1,
     frame_ready: bool = false, frame_allow: bool = false, frame_partial: bool = false,
-    frame_direct: bool = false,
+    frame_direct: bool = false, frame_item_clip: bool = false,
+    frame_bounds_item: i64 = -1, frame_lb: f64[4] = [0.0; 4],
+    frame_layer_idx: i64 = -1, frame_rev: i64 = -1, frame_rslot: i64 = -1,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
@@ -1196,11 +1204,14 @@ root struct Es {
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
     idat_crc: i64 = -1,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
+    png_b64: u8[>..] = [], png_b64_ok: bool = false,
+    tile_band_slot: i32[>..] = [], tile_rows: BandTileRow[>..] = [], tile_bits: u8[>..] = [],
     // A transform or group opacity can change without altering a layer's
     // own pixels. Record the last change inside each such group on the same
     // clock as image allocations and canvas writes.
-    raster_ver: i64 = -1, in_replace: i64 = 0, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
+    raster_ver: i64 = -1, in_replace: i64 = 0, in_promote: i64 = 0, raster_motion: dictionary<i64, i64> = dictionary<i64, i64> {},
     raster_layers: RasterLayer[>..] = [], raster_rgba: u8[>..] = [], raster_tags: u8[>..] = [], raster_patches: u8[>..] = [],
+    tmp_tags: u8[>..] = [],
     fill_mask: u8[>..] = [], fill_tags: u8[>..] = [], fill_cache: FillMask[>..] = [], fill_at: i64 = 0,
     lay: u8[>..] = [],        // a finished layer, 4 bytes a pixel
     in_layer: bool = false,
@@ -1208,8 +1219,10 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
-    cmask: u8[>..] = [],      // what the rounded clips let through
+    cmask: u8[>..] = [],      // what the rounded clips let through (tight bbox cm_x0..cm_x1 x cm_y0..cm_y1)
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
+    cm_rb: i64 = -1, cm_convex: bool = false, cm_x0: i64 = 0, cm_y0: i64 = 0, cm_x1: i64 = 0, cm_y1: i64 = 0,
+    cm_px: f64 = 0.0, cm_py: f64 = 0.0, cm_ps: f64 = 0.0, cm_pw: i64 = 0, cm_ph: i64 = 0,
     any_blend: bool = false,
     css_decode_bytes: dictionary<i64, i64> = dictionary<i64, i64> {},
     css_free: i64[>..] = [],

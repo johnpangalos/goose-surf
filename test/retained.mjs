@@ -8,6 +8,23 @@ import { crc32, inflateSync } from 'node:zlib';
 // A baseline engine must load the web bindings from its own revision.
 const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
 
+// A tile boundary can change compression without changing any samples.
+// Hash the header and the full set of losslessly decoded scanlines.
+function frameDigest(data) {
+  const png=Buffer.from(data,'base64');
+  // Reused and freshly encoded bands must compose a valid PNG, including
+  // the IDAT checksum. Inflating just the payload cannot catch a stale CRC.
+  for (let at=8; at<png.length;) {
+    const end=at+8+png.readUInt32BE(at);
+    assert.equal(png.readUInt32BE(end),crc32(png.subarray(at+4,end)), 'PNG chunk checksum');
+    at=end+4;
+  }
+  assert.equal(png.toString('ascii',37,41),'IDAT');
+  const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+  assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));
+  return createHash('sha256').update(png.subarray(16,29)).update(rgb).digest('hex');
+}
+
 const changes = [
   '', "box.style.transform='rotate(63deg)'",
   "box.style.transform='rotate(90deg)'",
@@ -53,7 +70,7 @@ function series(engine, reference) {
   const images=[];
   for (const line of lines) {
     assert(!line.error && !line.result?.exceptionDetails, JSON.stringify(line.error ?? line.result?.exceptionDetails));
-    if (line.result?.data) images.push(createHash('sha256').update(line.result.data).digest('hex'));
+    if (line.result?.data) images.push(frameDigest(line.result.data));
   }
   assert.equal(new Set(images).size, changes.length);
   return images;
@@ -99,7 +116,7 @@ function cards(engine, repaint, stationary = false) {
   const images=[];
   for(const line of lines){
     assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,250));
-    if(line.result?.data) images.push(createHash('sha256').update(line.result.data).digest('hex'));
+    if(line.result?.data) images.push(frameDigest(line.result.data));
   }
   assert.equal(new Set(images).size,24);
   return images;
@@ -151,7 +168,7 @@ function layoutChanges(engine, fresh, extra, edits) {
   for(const line of lines) {
     assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,250));
     if(line.result?.result) results.push(line.result.result.value);
-    if(line.result?.data) results.push(createHash('sha256').update(line.result.data).digest('hex'));
+    if(line.result?.data) results.push(frameDigest(line.result.data));
   }
   assert.equal(results.length,edits.length*2);
   return results;
@@ -190,18 +207,7 @@ function captureFrames(engine, commands) {
     assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
     if(line.raster) modes.push(line.partial);
     if(!line.result?.data)continue;
-    const png=Buffer.from(line.result.data,'base64');
-    // Reused and freshly encoded bands must compose a valid PNG, including
-    // the IDAT checksum. Inflating just the payload cannot catch a stale CRC.
-    for (let at=8; at<png.length;) {
-      const end=at+8+png.readUInt32BE(at);
-      assert.equal(png.readUInt32BE(end),crc32(png.subarray(at+4,end)), 'PNG chunk checksum');
-      at=end+4;
-    }
-    assert.equal(png.toString('ascii',37,41),'IDAT');
-    const rgb=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
-    assert.equal(rgb.length,(png.readUInt32BE(16)*3+1)*png.readUInt32BE(20));
-    images.push(createHash('sha256').update(rgb).digest('hex'));
+    images.push(frameDigest(line.result.data));
   }
   return {images, modes};
 }
@@ -500,3 +506,55 @@ for (const scale of [1,1.25,2]) {
   }
 }
 console.log('96 frames match full redraws under gradient masks and isolated backdrop filters');
+
+
+// A transformed canvas can have an opaque interior and translucent edges.
+// The backdrop must still show through those edges. Separately, moving
+// pixels behind a stationary blurred backdrop can change adjacent tiles.
+function compositedFrames(engine, scale, fresh) {
+  const commands = [{t:'commit', url:'https://fixture.invalid/',
+    metrics:{width:519,height:307,deviceScaleFactor:scale},
+    html:`<!doctype html><style>
+      body{margin:0;background:#f6eeef}
+      div,aside,b,canvas{position:absolute}
+      div{left:10px;top:15px;width:255px;height:230px;background:linear-gradient(32deg,#639,#eb5)}
+      canvas{left:18px;top:16px;transform:translate(.25px,0) scale(.99)}
+      b{top:43px;left:2px;width:62px;height:53px;border-radius:33%;background:#c72799}
+      aside{left:104px;top:45px;width:110px;height:84px;border-radius:26px;
+            backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;background:#0876}
+    </style>
+    <div></div><canvas width="242" height="180"></canvas><b></b><aside></aside>
+    <script>
+      const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
+      ctx.fillStyle='#336688';
+      ctx.fillRect(0,0,180,156);
+      ctx.clearRect(120,9,20,60);
+      ctx.fillStyle='#88ee';
+      ctx.fillRect(112,38,120,56);
+      const moving=document.querySelector('b').animate({
+        transform:['translate(0px,0px) rotate(7deg)','translate(420px,40px) rotate(7deg)']},1000);
+      moving.pause();
+    </script>`}];
+  const positions = [0,70,130,177,240,240,390,410,820,830,830,850,14,66,1000,0];
+  const edits = {
+    5:'ctx.clearRect(130,20,36,49);',
+    10:'document.querySelector("aside").style.backdropFilter="blur(1.5px)";'
+  };
+  for (const [i,t] of positions.entries()) {
+    commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
+      'moving.currentTime='+t+';'+(edits[i]||'')+
+      (fresh?'document.documentElement.toggleAttribute("data-force");':'')}});
+    commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot',
+      params:{format:'png',skipPartial:fresh,reportRaster:true}});
+  }
+  const {images,modes}=captureFrames(engine,commands);
+  assert.equal(images.length,positions.length);
+  assert.ok(new Set(images).size>=14);
+  if (!fresh) assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
+  return images;
+}
+for (const scale of [1,1.25,1.5]) {
+  const full=compositedFrames('out/ks-engine',scale,true);
+  assert.deepEqual(compositedFrames('out/ks-engine',scale,false),full);
+}
+console.log('48 moving frames match full redraws across translucent canvases and overlapping effects');
