@@ -1232,6 +1232,42 @@ fn tok_char(es: const Es&, m: i64, end: i64, c: i64) -> i64 {
     for i in m..end { if es.vt[i].t == VT_CHAR && es.vt[i].s == c { return i; } }
     return end;
 }
+struct ClipVertex { x: f64, y: f64 }
+// Trim each adjacent edge at its tangent point. Reserving at most half
+// of each edge keeps neighboring arcs from crossing on short segments.
+fn rounded_polygon(es: Es&, points: const ClipVertex[:], radius: f64) {
+    let n = points.len;
+    if n < 3 { return; }
+    for i in n {
+        let v = points[i];
+        let a = points[(i + n - 1) % n];
+        let b = points[(i + 1) % n];
+        let ax = a.x - v.x; let ay = a.y - v.y;
+        let bx = b.x - v.x; let by = b.y - v.y;
+        let la = sqrt(ax * ax + ay * ay);
+        let lb = sqrt(bx * bx + by * by);
+        let cross = ax * by - ay * bx;
+        let dot = ax * bx + ay * by;
+        if la == 0.0 || lb == 0.0 || abs_f(cross) <= la * lb * 1.0e-10 {
+            if i == 0 { path_move(es, v.x, v.y); } else { path_line(es, v.x, v.y); }
+            continue;
+        }
+        // tan(angle / 2), choosing the form that avoids cancellation.
+        let tangent = if dot > 0.0 { abs_f(cross) / (la * lb + dot) } else { (la * lb - dot) / abs_f(cross) };
+        let trim = min(radius / tangent, 0.5 * min(la, lb));
+        let r = trim * tangent;
+        let x = v.x + ax * (trim / la); let y = v.y + ay * (trim / la);
+        let ex = v.x + bx * (trim / lb); let ey = v.y + by * (trim / lb);
+        if i == 0 { path_move(es, x, y); }
+        if dot == 0.0 {
+            path_corner(es, x, y, v.x, v.y, ex, ey, 1.0);
+        } else {
+            if i != 0 { path_line(es, x, y); }
+            path_arc(es, x, y, r, r, 0.0, false, cross < 0.0, ex, ey);
+        }
+    }
+    path_close(es);
+}
 // Adds a basic shape function's path. Does it take the even-odd rule?
 fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
     let mark = es.vt.len;
@@ -1301,20 +1337,33 @@ fn path_basic(es: Es&, t: VTok, r: Rect, fs: f64) -> bool {
     else if str_eq_ascii(es, t.s, "polygon") {
         var i = mark;
         var first = true;
+        var radius = 0.0;
+        var points: ClipVertex[>..] = [];
+        if i < end && es.vt[i].t == VT_IDENT {
+            let c = tok_char(es, i, end, ',');
+            odd = str_eq_ascii(es, es.vt[i].s, "evenodd");
+            let at = tok_find(es, i, c, "round");
+            if at + 1 < c {
+                let t0 = es.vt[at + 1];
+                radius = css_calc_tok(es, t0, fs, r.w);
+            }
+            i = c + 1;
+        }
         while i < end {
             let c = tok_char(es, i, end, ',');
-            let a = es.vt[i];
-            if a.t == VT_IDENT { if str_eq_ascii(es, a.s, "evenodd") { odd = true; } i = c + 1; continue; }
             if c - i >= 2 {
-                let b = es.vt[i + 1];
+                let a = es.vt[i]; let b = es.vt[i + 1];
                 let x = r.x + css_calc_tok(es, a, fs, r.w);
                 let y = r.y + css_calc_tok(es, b, fs, r.h);
-                if first { path_move(es, x, y); } else { path_line(es, x, y); }
+                if radius > 0.0 { points.push(ClipVertex { x: x, y: y }); }
+                else if first { path_move(es, x, y); }
+                else { path_line(es, x, y); }
                 first = false;
             }
             i = c + 1;
         }
-        if !first { path_close(es); }
+        if radius > 0.0 { rounded_polygon(es, points[..], radius); }
+        else if !first { path_close(es); }
     }
     else if str_eq_ascii(es, t.s, "path") {
         for i in mark..end {

@@ -1584,7 +1584,17 @@ fn physical_ratio(es: Es&, b: i64) -> f64 {
         var a = 0.0;
         var d = 1.0;
         var k: i64 = 0;
-        for i in mark..es.vt.len { if es.vt[i].t == VT_NUM { if k == 0 { a = es.vt[i].a; } else if k == 1 { d = es.vt[i].a; } k += 1; } }
+        // A ratio component can be any number-valued math expression.
+        // Resolve numerator and denominator separately, including functions
+        // such as sin() whose arguments contain angles.
+        let end = es.vt.len;
+        for i in mark..end {
+            let t = es.vt[i];
+            if t.t != VT_NUM && (t.t != VT_FUNC || !css_is_math(es, t.s)) { continue; }
+            let number = if t.t == VT_NUM { t.a } else { css_calc_tok(es, t, s_fs(es, st), 0.0) };
+            if k == 0 { a = number; } else if k == 1 { d = number; }
+            k += 1;
+        }
         es.vt.resize(mark);
         if a > 0.0 && d > 0.0 { return a / d; }
     }

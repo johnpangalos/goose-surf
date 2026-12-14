@@ -339,7 +339,7 @@ const transformPlan = (from, to) => {
 };
 // The transform list that does nothing but matches t's functions.
 const stillness = t => t.replace(/([a-z0-9]+)\(([^)]*)\)/gi, (m, f, args) => { let i = 0; return f + '(' + args.replace(NUMBER, () => { const k = i++; return /^scale/i.test(f) ? '1' : /^matrix$/i.test(f) ? (k === 0 || k === 3 ? '1' : '0') : '0'; }) + ')'; });
-const lengthParts = t => { const m = /^(-?[\d.]+)(px|%)$/.exec(t); if (m) return m[2] === 'px' ? [+m[1], 0] : [0, +m[1]]; const c = /^calc\((-?[\d.]+)% \+ (-?[\d.]+)px\)$/.exec(t); return c ? [+c[2], +c[1]] : null; };
+const lengthParts = t => { const m = /^(-?[\d.]+)(px|%)$/.exec(t); if (m) return m[2] === 'px' ? [+m[1], 0] : [0, +m[1]]; const c = /^calc\((-?[\d.]+)% ([-+]) (-?[\d.]+)px\)$/.exec(t); return c ? [c[2] === '-' ? -c[3] : +c[3], +c[1]] : null; };
 // Filter functions pair up; what one list lacks is the other's doing nothing.
 const FILTER_REST = { brightness: '1', contrast: '1', saturate: '1', opacity: '1', grayscale: '0', sepia: '0', invert: '0', 'hue-rotate': '0deg', blur: '0px', 'drop-shadow': 'rgba(0, 0, 0, 0) 0px 0px 0px' };
 const filterList = t => {
@@ -450,10 +450,108 @@ const sizePlan = (target, a, b, add = false) => {
   if (add) return () => start + '(' + x.term + ') + (' + y.term + '))';
   return p => start + round(1 - p, 8) + ' * (' + x.term + ') + ' + round(p, 8) + ' * (' + y.term + '))';
 };
+// Basic shapes interpolate their computed length-percentage components.
+// Expand shared sides and radii before matching the two sets of coordinates.
+const shapeProperty = k => k === 'clip-path' || k === 'shape-outside' || k === 'offset-path';
+const shapeEndpoint = (el, prop, text) => {
+  if (!/^(circle|ellipse|inset|polygon|rect|xywh)\(/.test(text)) return text;
+  const value = COMPUTED.compute(COMPUTED.contextOf(el, ''), prop, text);
+  return value ? COMPUTED.insetsOf(value) : text;
+};
+const basicParts = (prop, text) => {
+  const match = /^(circle|ellipse|inset|polygon)\((.*)\)(.*)$/.exec(text);
+  if (!match) return null;
+  let [, type, body, box] = match;
+  if (box === ' border-box' && prop !== 'shape-outside') box = '';
+  let values, fill = '', radiusStart = 0, radiusEnd = 0;
+  if (type === 'polygon') {
+    const points = CSSP.splitList(body);
+    const options = /^(evenodd|nonzero|round)\b/.test(points[0]) ? CSSP.splitTop(points.shift()) : [];
+    if (options[0] === 'evenodd') fill = 'evenodd';
+    const radius = options.indexOf('round');
+    values = [radius < 0 ? '0px' : options[radius + 1]];
+    radiusEnd = 1;
+    for (const point of points) {
+      const pair = CSSP.splitTop(point.trim());
+      if (pair.length !== 2) return null;
+      values.push(...pair);
+    }
+  } else if (type === 'inset') {
+    const four = ([a, b = a, c = a, d = b]) => [a,b,c,d];
+    const [sides, radius = '0px'] = body.split(' round ');
+    const [x, y = x] = radius.split(/\s*\/\s*/);
+    values = [...four(CSSP.splitTop(sides)), ...four(CSSP.splitTop(x)), ...four(CSSP.splitTop(y))];
+    radiusStart = 4;
+    radiusEnd = 12;
+  } else {
+    radiusEnd = type === 'circle' ? 1 : 2;
+    const [r, center = '50% 50%'] = body.split(' at ');
+    values = [...CSSP.splitTop(r), ...CSSP.splitTop(center)];
+    // closest-side and farthest-side have no fixed radius to interpolate.
+    if (values.length !== radiusEnd + 2) return null;
+  }
+  return { type, values, fill, box, radiusStart, radiusEnd, explicitCenter: body.includes(' at ') };
+};
+const coordinatePlan = (from, to, clamp, add) => {
+  const x = lengthParts(from), y = lengthParts(to);
+  if (!x || !y) return null;
+  const percent = from.includes('%') || to.includes('%');
+  const combine = add ? (a, b) => a + b : lerp;
+  return t => {
+    const px = round(combine(x[0], y[0], t), 6), pct = round(combine(x[1], y[1], t), 6);
+    if (!percent) return (clamp ? Math.max(0, px) : px) + 'px';
+    if (!px) return (clamp ? Math.max(0, pct) : pct) + '%';
+    return 'calc(' + pct + '% ' + (px < 0 ? '- ' : '+ ') + Math.abs(px) + 'px)';
+  };
+};
+const basicPlan = (prop, from, to, add = false) => {
+  const a = basicParts(prop, from), b = basicParts(prop, to);
+  if (!a || !b || a.type !== b.type || a.box !== b.box || a.fill !== b.fill || a.values.length !== b.values.length) return null;
+  const terms = [];
+  for (let i = 0; i < a.values.length; i++) {
+    const term = coordinatePlan(a.values[i], b.values[i], i >= a.radiusStart && i < a.radiusEnd, add);
+    if (!term) return null;
+    terms.push(term);
+  }
+  return t => {
+    const v = terms.map(term => term(t));
+    let body;
+    if (a.type === 'polygon') {
+      const pairs = [];
+      for (let i = 1; i < v.length; i += 2) pairs.push(v[i] + ' ' + v[i+1]);
+      const prefix = [a.fill, v[0] === '0px' ? '' : 'round ' + v[0]].filter(Boolean).join(' ');
+      if (prefix) pairs.unshift(prefix);
+      body = pairs.join(', ');
+    } else if (a.type === 'inset') {
+      body = CSSP.four(v).join(' ');
+      const x = CSSP.four(v.slice(4, 8)).join(' '), y = CSSP.four(v.slice(8)).join(' ');
+      if (x !== '0px' || y !== '0px') body += ' round ' + x + (x === y ? '' : ' / ' + y);
+    } else {
+      body = v.slice(0, a.radiusEnd).join(' ');
+      const position = v.slice(a.radiusEnd).join(' ');
+      if (position !== '50% 50%' || (a.explicitCenter && b.explicitCenter)) body += ' at ' + position;
+    }
+    return a.type + '(' + body + ')' + a.box;
+  };
+};
+const addShape = (k, base, extra) => {
+  if (k === 'offset-path' && base.startsWith('ray(')) {
+    const ray = /^ray\((-?[\d.]+)deg(.*)$/;
+    const a = ray.exec(base), b = ray.exec(extra);
+    if (a && b && a[2] === b[2]) return 'ray(' + (+a[1] + +b[1]) + 'deg' + a[2];
+    return extra;
+  }
+  const plan = k === 'shape-margin' ? coordinatePlan(base, extra, true, true) : basicPlan(k, base, extra, true);
+  return plan ? plan(1) : extra;
+};
 // Text between a and b at p, or null when the two do not mix.
 // A radius is never below zero.
 const above0 = t => t.replace(/-\d*\.?\d+(?:e[-+]?\d+)?(?=px|%)/g, '0');
 const mix = (prop, a, b, p) => {
+  if (shapeProperty(prop) && /^(circle|ellipse|inset|polygon)\(/.test(a)) {
+    const plan = basicPlan(prop, a, b);
+    return plan ? plan(p) : null;
+  }
   const t = mixed(prop, a, b, p);
   // An overshooting easing can move a gap outside its allowed range.
   // Clamp the sampled length before it can be rejected as a declaration.
@@ -680,8 +778,13 @@ const tracksOf = s => {
       if (k === 'interpolate-size') continue;
       let value = (k === 'clip-path' || k === 'shape-outside') && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
+      if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
       const composite = f.composite === 'auto' ? s.composite : f.composite;
+      if (composite !== 'replace' && (shapeProperty(k) || k === 'shape-margin')) {
+        const base = underlyingValue(s.target, k);
+        value = addShape(k, shapeProperty(k) ? shapeEndpoint(s.target, k, base) : base, value);
+      }
       if (composite !== 'replace' && sizingProperty.test(k)) {
         const add = sizePlan(s.target, underlyingValue(s.target, k), value, true);
         if (add) value = add();
@@ -744,6 +847,9 @@ const sampleInto = (a, out, sample) => {
     const p = y.at === x.at ? 1 : (progress - x.at) / (y.at - x.at);
     if (x.plan === undefined) {
       if (k === 'transform') x.plan = transformPlan(x.value, y.value);
+      else if (k === 'shape-margin') x.plan = coordinatePlan(x.value, y.value, true, false);
+      else if (shapeProperty(k) && /^(circle|ellipse|inset|polygon)\(/.test(x.value))
+        x.plan = basicPlan(k, x.value, y.value) || (p => p < 0.5 ? x.value : y.value);
       else if (k === 'opacity' && Number.isFinite(+x.value) && Number.isFinite(+y.value)) {
         const from = +x.value, delta = +y.value - from;
         x.plan = p => str(Math.round((from + delta * p) * 1e6) / 1e6);
@@ -1059,6 +1165,10 @@ const startTransition = (n, prop, was, now) => {
   if (i < 0 || from === now || prop === 'interpolate-size') return;
   const duration = millis(cyclic(motionList(COMPUTED.get(n, 'transition-duration', '')), i)), delay = millis(cyclic(motionList(COMPUTED.get(n, 'transition-delay', '')), i));
   if (Math.max(0, duration) + delay <= 0) return;
+  if (shapeProperty(prop)) {
+    from = shapeEndpoint(n, prop, from);
+    now = shapeEndpoint(n, prop, now);
+  }
   const size = sizingProperty.test(prop) && (sizeEndpoint(from) || sizeEndpoint(now));
   const plan = size ? sizePlan(n, from, now) : null;
   if ((size ? !plan : mix(prop, from, now, 0.5) === null) && cyclic(motionList($.style(n, 'transition-behavior')), i) !== 'allow-discrete') return;

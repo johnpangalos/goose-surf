@@ -70,7 +70,7 @@ rect() = rect( [ <lp> | auto ]{4} [ round <radius> ]? )
 radius = <lp0>{1,4} [ / <lp0>{1,4} ]?
 circle() = circle( [ <radial-extent> | <lp0> ]? [ at <position> ]? )
 ellipse() = ellipse( [ [ <radial-extent> | <lp0> ]{2} ]? [ at <position> ]? )
-polygon() = polygon( [ [ nonzero | evenodd ] , ]? [ <lp> <lp> ]# )
+polygon() = polygon( [ [ [ nonzero | evenodd ] [ round <length [0,∞]> ]? | round <length [0,∞]> ] , ]? [ <lp> <lp> ]# )
 path() = path( [ [ nonzero | evenodd ] , ]? <path-string> )
 shape() = shape( [ nonzero | evenodd ]? from <shape-point> , <shape-command># )
 shape-point = <position>
@@ -656,7 +656,15 @@ SERIAL['xywh()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['rect()'] = ps => roundZero(texts(ps), x => x);
 SERIAL['circle()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side') s.shift(); return s; };
 SERIAL['ellipse()'] = ps => { const s = texts(ps); if (s[0] === 'closest-side' && s[1] === 'closest-side') s.splice(0, 2); return s; };
-SERIAL['polygon()'] = SERIAL['path()'] = ps => { const s = texts(ps); return s[0] === 'nonzero' ? s.slice(2) : s; };
+SERIAL['polygon()'] = ps => {
+  const s = texts(ps);
+  if (s[0] === 'nonzero') s.shift();
+  const i = s.indexOf('round');
+  if (i >= 0 && s[i + 1] === '0px') s.splice(i, 2);
+  if (s[0] === ',') s.shift();
+  return s;
+};
+SERIAL['path()'] = ps => { const s = texts(ps); return s[0] === 'nonzero' ? s.slice(2) : s; };
 SERIAL['arc-end'] = ps => { const s = texts(ps), r = s.indexOf('rotate'); if (r >= 0 && /^0(deg|rad|grad|turn)$/.test(s[r + 1])) s.splice(r, 2); return s.filter(x => x !== 'small' && x !== 'ccw'); };
 SERIAL['to-control'] = ps => { const s = texts(ps); return s[s.length - 2] === 'from' && s[s.length - 1] === 'origin' ? s.slice(0, -2) : s; };
 SERIAL['by-control'] = ps => { const s = texts(ps); return s[s.length - 2] === 'from' && s[s.length - 1] === 'start' ? s.slice(0, -2) : s; };

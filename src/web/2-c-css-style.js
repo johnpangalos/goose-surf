@@ -647,7 +647,7 @@ const style = (el, pe) => makeStyle({
   get: p => { if (!p.startsWith('--') && !CSSP.isProperty(p)) return ''; K.motionCheck(); return get(el, p, pe); },
   priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
 });
-return { style, get, customs, contextOf, compute, longhands, physical, turned, keyframed, underlying, native };
+return { style, get, customs, contextOf, compute, longhands, physical, turned, keyframed, underlying, native, insetsOf };
 })();
 
 // Inspect the same declarations and resolved values used by the CSSOM.

@@ -3917,6 +3917,40 @@ T.cssConditions = async ({page}) => {
     return snapshots;
   }), [['36px','same'], ['13px','same'], ['8px','same']]);
 };
+T.shapeAnimation = async ({page}) => {
+  await page.setContent(`<!doctype html><main style="position:absolute;inset:0 auto auto 0;
+    width:200px;aspect-ratio:1 / sin(60deg);background:green;
+    clip-path:polygon(round 50px, 0 0,100% 0,100% 100%,0 100%)"></main>`);
+  const result = await page.evaluate(() => {
+    const el = document.querySelector('main');
+    const sample = (from, to) => {
+      const animation = el.animate({clipPath:[from, to]}, {duration:100, fill:'both'});
+      animation.pause();
+      animation.currentTime = 25;
+      const value = getComputedStyle(el).clipPath;
+      animation.cancel();
+      return value;
+    };
+    return [
+      Math.round(el.getBoundingClientRect().height),
+      document.elementFromPoint(2, 2) === el, document.elementFromPoint(20, 20) === el,
+      sample('inset(20px)', 'inset(40%)'),
+      sample('circle(10px at 25px 75%)', 'circle(50px at 50px center)'),
+      sample('inset(20% 40% 50% 60% round 8% 2px)', 'inset(40% 50% 60% 70%)'),
+      sample('polygon(10px 20px,50px 70%)', 'polygon(20% 30px,40% 50px)'),
+      sample('inset(20px)', 'inset(40px) padding-box')
+    ];
+  });
+  assert.deepEqual(result, [
+    173, false, true,
+    'inset(calc(10% + 15px))',
+    'circle(20px at 31.25px 68.75%)',
+    'inset(25% 42.5% 52.5% 62.5% round 6% 1.5px)',
+    'polygon(calc(5% + 7.5px) 22.5px, calc(10% + 37.5px) calc(52.5% + 12.5px))',
+    'inset(20px)'
+  ]);
+};
+
 T.siblingAnimations = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     @property --delay { syntax: "<time>"; inherits: false; initial-value: 0s }
