@@ -22,7 +22,7 @@ const show = (keys, v) => {
   }
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, show(keys, x)]));
 };
-const METHODS = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']);
+const METHODS = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey', 'encapsulateBits', 'encapsulateKey', 'decapsulateBits', 'decapsulateKey', 'getPublicKey']);
 export const subtle = async (context, { method, args }) => {
   const keys = context.keys ??= new Map();
   try {

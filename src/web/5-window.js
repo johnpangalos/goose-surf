@@ -1639,7 +1639,8 @@ K.start = (url, html, o) => {
   originTicks = $.clockTicks();
   K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
-  const secure = G.isSecureContext; if (!secure && !o.worker) K.insecure(); if (!secure) navInsecure(); K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; K.base = o.base; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
+  const secure = o.worker?.service ? true : G.isSecureContext; if (!secure) { K.insecure(); navInsecure(); } K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
   K.localLoad = o.frame?.localLoad;
   K.tabHistory = o.tabHistory;
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;

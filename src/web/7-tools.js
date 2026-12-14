@@ -192,7 +192,7 @@ mixin(Document, { get modelContext() {
   return m;
 } });
 const wasInsecure = K.insecure;
-K.insecure = () => { wasInsecure(); for (const k of ['ModelContext', 'Tool', 'ToolActivatedEvent', 'ToolCancelEvent']) delete G[k]; delete Document.prototype.modelContext; };
+K.insecure = () => { wasInsecure(); for (const k of ['ModelContext', 'Tool', 'ToolActivatedEvent', 'ToolCancelEvent']) delete G[k]; if (G.Document) delete G.Document.prototype.modelContext; };
 
 // CDP uses the same registration, form validation and cancellation paths
 // as document.modelContext. Only start observing when a client subscribes.

@@ -71,7 +71,40 @@ const DOMException = (() => {
 })();
 tag(DOMException, 'DOMException');
 for (const [c, n] of 'INDEX_SIZE_ERR DOMSTRING_SIZE_ERR HIERARCHY_REQUEST_ERR WRONG_DOCUMENT_ERR INVALID_CHARACTER_ERR NO_DATA_ALLOWED_ERR NO_MODIFICATION_ALLOWED_ERR NOT_FOUND_ERR NOT_SUPPORTED_ERR INUSE_ATTRIBUTE_ERR INVALID_STATE_ERR SYNTAX_ERR INVALID_MODIFICATION_ERR NAMESPACE_ERR INVALID_ACCESS_ERR VALIDATION_ERR TYPE_MISMATCH_ERR SECURITY_ERR NETWORK_ERR ABORT_ERR URL_MISMATCH_ERR QUOTA_EXCEEDED_ERR TIMEOUT_ERR INVALID_NODE_TYPE_ERR DATA_CLONE_ERR'.split(' ').entries()) for (const o of [DOMException, DOMException.prototype]) Object.defineProperty(o, n, { value: c + 1, enumerable: true });
-const fail = (name, msg) => { throw new DOMException(msg, name); };
+const QUOTA_ERR = $.symbol('quota error');
+const QuotaExceededError = (() => {
+  const Q = function QuotaExceededError(message = '', options = {}) {
+    if (!new.target) throw new TypeError("Failed to construct 'QuotaExceededError': Please use the 'new' operator");
+    if (options !== undefined && options !== null && typeof options !== 'object') throw new TypeError("Failed to construct 'QuotaExceededError': The provided value is not of type 'QuotaExceededErrorOptions'.");
+    const o = options || {};
+    const readOpt = k => {
+      const v = o[k];
+      if (v === undefined || v === null) return null;
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new TypeError(`Failed to construct 'QuotaExceededError': The ${k} value is not finite.`);
+      if (n < 0) throw new RangeError(`Failed to construct 'QuotaExceededError': The ${k} value cannot be negative.`);
+      return n;
+    };
+    const quota = readOpt('quota'), requested = readOpt('requested');
+    if (quota !== null && requested !== null && requested < quota) throw new RangeError("Failed to construct 'QuotaExceededError': requested must not be less than quota.");
+    const e = new DOMException(str(message), 'QuotaExceededError');
+    Object.setPrototypeOf(e, new.target.prototype);
+    hide(e, QUOTA_ERR, { quota, requested });
+    return e;
+  };
+  Q.prototype = Object.create(DOMException.prototype, { constructor: { value: Q, writable: true, configurable: true } });
+  Object.setPrototypeOf(Q, DOMException);
+  Object.defineProperty(Q, 'prototype', { writable: false });
+  Object.defineProperty(Q, 'length', { value: 0, configurable: true });
+  const of = t => { if (!t || !t[QUOTA_ERR]) throw new TypeError('Illegal invocation'); return t[QUOTA_ERR]; };
+  for (const k of ['quota', 'requested']) {
+    const desc = Object.getOwnPropertyDescriptor({ get [k]() { return of(this)[k]; } }, k);
+    Object.defineProperty(Q.prototype, k, { get: desc.get, enumerable: true, configurable: true });
+  }
+  return Q;
+})();
+tag(QuotaExceededError, 'QuotaExceededError');
+const fail = (name, msg) => { throw name === 'QuotaExceededError' ? new QuotaExceededError(msg) : new DOMException(msg, name); };
 
 // ---------------------------------------------------------------- events
 const LIST = $.symbol('listeners'), HAND = $.symbol('handlers'), EV = $.symbol('event');

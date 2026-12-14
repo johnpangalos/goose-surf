@@ -13,6 +13,7 @@ const wireNumber = n => (Number.isFinite(n) && !Object.is(n, -0) ? n : Object.is
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // Objects of these interfaces are copied: [to a list of plain values, and back].
 const CLONES = {
+  QuotaExceededError: [v => [v.message, v.quota, v.requested, str(v.stack)], ([message, quota, requested, stack]) => { const e = new QuotaExceededError(message, { quota, requested }); hide(e, 'stack', stack); return e; }],
   DOMException: [v => [v.message, v.name, str(v.stack)], ([message, name, stack]) => { const e = new DOMException(message, name); hide(e, 'stack', stack); return e; }],
   File: [v => [v[BLOB_BYTES], v.name, v.type, v.lastModified], ([d, name, type, at]) => makeFile(d, name, type, at)],
   Blob: [v => [v[BLOB_BYTES], v.type], ([d, type]) => makeBlob(d, type)],
@@ -23,7 +24,7 @@ for (const [name, cls] of CLONED) CLONES[name] = [v => { const s = v[SHAPE]; ret
     if (name === 'DOMQuad') return new cls(...l.map(p => { const [x, y, z, w] = p.map(Number); return { x, y, z, w }; }));
     return new cls(...l.map(Number));
   }];
-const clonesAs = v => (v[DOMEX] ? 'DOMException' : hasOwn(v,BLOB_BYTES) ? (hasOwn(v,FILE_META) ? 'File' : 'Blob') : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
+const clonesAs = v => (v[QUOTA_ERR] ? 'QuotaExceededError' : v[DOMEX] ? 'DOMException' : hasOwn(v,BLOB_BYTES) ? (hasOwn(v,FILE_META) ? 'File' : 'Blob') : v[SHAPE] ? v[GEOMETRY] : v[PIXELS] ? 'ImageData' : v[KEY] ? 'CryptoKey' : wasmIs(v, 'Module') ? 'WasmModule' : null);
 // Whether an interface of the platform made an object.
 const isPlatform = v => { if (v === G) return true; for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) if (PLATFORM.has(p)) return true; return false; };
 

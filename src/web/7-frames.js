@@ -679,6 +679,8 @@ K.enterWorker = o => {
   tag(WorkerGlobalScope, 'WorkerGlobalScope'); tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
   delete G.indexedDB;
   Object.defineProperty(WorkerGlobalScope.prototype, 'indexedDB', Object.getOwnPropertyDescriptor({ get indexedDB() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.indexedDB; } }, 'indexedDB'));
+  delete G.crypto;
+  Object.defineProperty(WorkerGlobalScope.prototype, 'crypto', Object.getOwnPropertyDescriptor({ get crypto() { if (!(this instanceof WorkerGlobalScope)) throw new TypeError('Illegal invocation'); return K.crypto; } }, 'crypto'));
   onHandlers(WorkerGlobalScope.prototype, ['error', 'unhandledrejection', 'rejectionhandled', 'online', 'offline']);
   onHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
   Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
