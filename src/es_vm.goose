@@ -974,7 +974,7 @@ recursive fn set_index(es: Es&, base: Val, n: f64, v: Val) -> bool {
         let cls = es.objs[o].cls;
         if cls == OC_ARRAY && direct_array_write(es, o, i) {
             if i <= (es.objs[o].el_len as i64) + 1000000 { el_set(es, o, i, v); return true; }
-        } else if cls == OC_HOST && es.objs[o].a < TK_I64 {
+        } else if cls == OC_HOST && es.objs[o].a != TK_I64 && es.objs[o].a != TK_U64 {
             let x, ok = to_number(es, v);
             if ok { typed_put(es, o, i, x); }
             return ok;
@@ -3720,6 +3720,12 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     if idx >= 0 {
                         var o: i64 = pv_r(u1);
                         let cls = es.objs[o].cls;
+                        if cls == OC_HOST {
+                            let tv = typed_get(es, o, idx);
+                            let sp = es.sp;
+                            if sp < es.stack.len { es.stack[sp] = tv; es.sp = sp + 1; } else { push_grow(es, tv); }
+                            continue;
+                        }
                         if cls == OC_PROXY { o = live_snapshot(es, o); }
                         else if cls != OC_ARRAY && cls != OC_ARGUMENTS { o = -1; }
                         if o >= 0 {
@@ -3766,6 +3772,9 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                                 continue;
                             }
                         }
+                    } else if es.objs[o].cls == OC_HOST && v.k == VK_NUM && es.objs[o].a != TK_I64 && es.objs[o].a != TK_U64 {
+                        let idx = f64_to_index(f64_from(u2));
+                        if idx >= 0 { typed_put(es, o, idx, v.n); continue; }
                     }
                 }
                 ok = slow_set_local_elem_pop(es, env_start + s1, env_start + s2, v, fi, pc);
@@ -3878,6 +3887,13 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     if es.objs[o].cls == OC_ARRAY {
                         if !(f64_from(u1) < (es.objs[o].el_len as f64)) { pc = code_base + tgt; }
                         continue;
+                    }
+                    if es.objs[o].cls == OC_HOST {
+                        let tlen = typed_plain_length(es, o, pc);
+                        if tlen >= 0 {
+                            if !(f64_from(u1) < (tlen as f64)) { pc = code_base + tgt; }
+                            continue;
+                        }
                     }
                 }
                 let take, ok2 = slow_cond_jf(es, OP_LT_LEN_JF, env_start + s1, env_start + s2, fi, pc);
@@ -4231,6 +4247,9 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                                     if v.k != VK_HOLE { es.stack[es.sp - 1] = v; continue; }
                                 }
                             }
+                        } else if cls == OC_HOST {
+                            es.stack[es.sp - 1] = typed_get(es, o, idx);
+                            continue;
                         }
                     }
                     es.frames[fi].pc = pc;
@@ -4261,6 +4280,9 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     if idx >= 0 && direct_array_write(es, o, idx) && idx <= el_len + 1000000 {
                         el_set(es, o, idx, v); es.stack[es.sp - 1] = v; continue;
                     }
+                } else if k.k == VK_NUM && b.k == VK_OBJ && es.objs[b.r].cls == OC_HOST && v.k == VK_NUM && es.objs[b.r].a != TK_I64 && es.objs[b.r].a != TK_U64 {
+                    let idx = f64_to_index(k.n);
+                    if idx >= 0 { typed_put(es, b.r, idx, v.n); es.stack[es.sp - 1] = v; continue; }
                 }
                 ok = exec_set_elem_slow(es, b, k, v, fi, pc);
                 if ok { es.stack[es.sp - 1] = v; }
@@ -4280,6 +4302,9 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     if idx >= 0 && direct_array_write(es, o, idx) && idx <= el_len + 1000000 {
                         el_set(es, o, idx, v); es.sp -= 1; continue;
                     }
+                } else if k.k == VK_NUM && b.k == VK_OBJ && es.objs[b.r].cls == OC_HOST && v.k == VK_NUM && es.objs[b.r].a != TK_I64 && es.objs[b.r].a != TK_U64 {
+                    let idx = f64_to_index(k.n);
+                    if idx >= 0 { typed_put(es, b.r, idx, v.n); es.sp -= 1; continue; }
                 }
                 ok = exec_set_elem_slow(es, b, k, v, fi, pc);
                 if ok { es.sp -= 1; }

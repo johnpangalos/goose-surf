@@ -182,3 +182,67 @@ T(() => {
   });
   return [a, walk([1,2,3], items => { items.length = 1; })];
 });
+// Captured variables, bitwise/mod ops, right-associated expressions, and
+// Array.from array-like fast paths must match JS semantics on every bailout.
+T(() => {
+  function makeAdder(bias) { return (_, i) => (i + bias) & 65535; }
+  const f1 = makeAdder(3), f2 = makeAdder(7);
+  const a1 = Array.from({length: 40}, f1);
+  const a2 = Array.from({length: 40}, f2);
+  let dyn = 10;
+  const mulAdd = (x, i) => x + i * 3;
+  const isEven = x => (x & 1) === 0;
+  const revEq = x => 0 === (x & 1);
+  const shiftMask = x => (x >> 2) & 7;
+  const modCheck = x => x % 3 === 0;
+  const withCap = x => (x ^ dyn) | 1;
+  const mapped = a1.map(mulAdd);
+  const evens = mapped.filter(isEven);
+  const revEvens = mapped.filter(revEq);
+  const shifted = a1.map(shiftMask);
+  const mods = a1.filter(modCheck);
+  const capped1 = a1.map(withCap);
+  dyn = '2';
+  const cappedStr = withCap(5);
+  const extremes = [0, -0, 0.5, -0.5, -1.9, 2147483648, -2147483648, 4294967296, 1e20, -1e20, 1e300, NaN, Infinity, -Infinity];
+  const bitOut = extremes.map(x => [x & 0xffffffff, (x | 0), (x << 1), (x >> 1), (x >>> 1)]);
+  // Closures capturing per-iteration let bindings share one template.
+  const fns = [];
+  for (let k = 0; k < 4; k++) fns.push(x => x + k * 2);
+  let sharedSum = 0;
+  for (let i = 0; i < 40; i++) sharedSum += fns[i & 3](i);
+  // Captured var changing from number -> undefined -> object -> number across warmup.
+  function mutCapTest() {
+    let v = 5;
+    const read = x => x + v;
+    let s = 0;
+    for (let i = 0; i < 30; i++) s += read(i);
+    v = undefined;
+    const u = Number.isNaN(read(1));
+    v = {valueOf() { return 10; }};
+    const o = read(2);
+    v = 3;
+    return [s, u, o, read(4)];
+  }
+  // Array.from array-like snapshot invalidation when callback mutates source or prototype.
+  const srcObj = {length: 40};
+  const mutated = Array.from(srcObj, (v, i) => { if (i === 20) srcObj[25] = 999; return v ?? i; });
+  const protoObj = {length: 40};
+  let protoRes;
+  try {
+    protoRes = Array.from(protoObj, (v, i) => {
+      if (i === 20) Object.prototype[26] = 888;
+      return v ?? i;
+    });
+  } finally { delete Object.prototype[26]; }
+  const nonNumSeed = '4';
+  const strMapped = Array.from({length: 24}, (_, i) => (i + nonNumSeed) & 255);
+  return [
+    a1[0], a1[39], a2[0], a2[39],
+    mapped[0], mapped[39], evens.length, revEvens.length, shifted[15], mods.length,
+    capped1[5], cappedStr, bitOut, sharedSum, mutCapTest(),
+    mutated[24], mutated[25], protoRes[25], protoRes[26],
+    strMapped[0], strMapped[10],
+    mulAdd('a', 2), isEven({valueOf() { return 4; }}),
+  ];
+});

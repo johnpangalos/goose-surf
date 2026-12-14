@@ -17,7 +17,7 @@ fn var_slot(es: const Es&, env: i64, pc: i64) -> i64, i64 {
 
 // An index term has no array. A bad array guard stops before the next
 // observable operation. The ordinary VM handles holes, proxies and coercion.
-struct Series { start: i64 = -1, scalar: f64 = 0.0, len: i64 = 0, field: i64 = -1, site: i64 = 0 }
+struct Series { start: i64 = -1, scalar: f64 = 0.0, len: i64 = 0, field: i64 = -1, site: i64 = 0, view_kind: i64 = -1, view_size: i64 = 0 }
 fn invariant_term(v: Val) -> Series {
     if v.k == VK_NUM { return Series { start: -2, scalar: v.n }; }
     return Series { start: 0 };
@@ -28,9 +28,15 @@ fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
     if op == OP_GET_LOCAL_ELEM {
         let slot = es.envs[env].start + code_operand(es, pc + 1);
         let a = val_unpack(es.env_vals[slot]);
-        if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
+        if a.k != VK_OBJ { return Series { start: 0 }; }
         var key: i64 = -1;
         if es.code[pc + 3] == OP_GET_PROP { key = code_operand(es, pc + 4); }
+        if es.objs[a.r].cls == OC_HOST {
+            if key >= 0 || es.objs[a.r].a == TK_I64 || es.objs[a.r].a == TK_U64 { return Series { start: 0 }; }
+            let vbase, vlen, vkind, vsize = typed_span(es, a.r);
+            return Series { start: vbase, len: vlen, view_kind: vkind, view_size: vsize };
+        }
+        if es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
         return Series { start: es.objs[a.r].el_start, len: es.objs[a.r].el_len, field: key, site: pc };
     }
     let slot, next = var_slot(es, env, pc);
@@ -41,16 +47,23 @@ fn series(es: const Es&, env: i64, pc: i64, index: i64) -> Series {
     if nlen == 0 || es.code[next + nlen] != OP_GET_ELEM {
         return invariant_term(a);
     }
-    if a.k != VK_OBJ || es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
+    if a.k != VK_OBJ { return Series { start: 0 }; }
     var key: i64 = -1;
     let after = next + nlen + 1;
     if es.code[after] == OP_GET_PROP { key = code_operand(es, after + 1); }
+    if es.objs[a.r].cls == OC_HOST {
+        if key >= 0 || es.objs[a.r].a == TK_I64 || es.objs[a.r].a == TK_U64 { return Series { start: 0 }; }
+        let vbase, vlen, vkind, vsize = typed_span(es, a.r);
+        return Series { start: vbase, len: vlen, view_kind: vkind, view_size: vsize };
+    }
+    if es.objs[a.r].cls != OC_ARRAY || el_compact(es, a.r) { return Series { start: 0 }; }
     return Series { start: es.objs[a.r].el_start, len: es.objs[a.r].el_len, field: key, site: pc };
 }
 fn series_value(es: Es&, s: Series, i: i64) -> Val {
     if s.start == -2 { return v_num(s.scalar); }
     if s.start < 0 { return v_int(i); }
     if i >= s.len { return v_undef(); }
+    if s.view_kind >= 0 { return v_num(typed_read_num(es, s.start + i * s.view_size, s.view_kind)); }
     let v = val_unpack(es.els[s.start + i]);
     if s.field < 0 { return v; }
     if v.k != VK_OBJ || es.objs[v.r].cls != OC_PLAIN { return v_undef(); }
@@ -85,8 +98,13 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
     var n: f64 = 0.0;
     if lim_op == OP_LT_LEN_JF {
         let v = val_unpack(es.env_vals[es.envs[env].start + code_operand(es, limit + 2)]);
-        if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARRAY { return top; }
-        n = es.objs[v.r].el_len as f64;
+        if v.k != VK_OBJ { return top; }
+        if es.objs[v.r].cls == OC_ARRAY { n = es.objs[v.r].el_len as f64; }
+        else if es.objs[v.r].cls == OC_HOST {
+            let tlen = typed_plain_length(es, v.r, limit);
+            if tlen < 0 { return top; }
+            n = tlen as f64;
+        } else { return top; }
     } else if lim_op == OP_LT_LOCAL_JF {
         let v = val_unpack(es.env_vals[es.envs[env].start + code_operand(es, limit + 2)]);
         if v.k != VK_NUM { return top; }
@@ -95,8 +113,13 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
         n = code_operand(es, limit + 2) as f64;
     } else if lim_op == OP_GET_LOCAL_PROP {
         let v = val_unpack(es.env_vals[es.envs[env].start + code_operand(es, limit + 1)]);
-        if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARRAY { return top; }
-        n = es.objs[v.r].el_len as f64;
+        if v.k != VK_OBJ { return top; }
+        if es.objs[v.r].cls == OC_ARRAY { n = es.objs[v.r].el_len as f64; }
+        else if es.objs[v.r].cls == OC_HOST {
+            let tlen = typed_plain_length(es, v.r, limit);
+            if tlen < 0 { return top; }
+            n = tlen as f64;
+        } else { return top; }
     } else if lim_op == OP_CONST {
         let v = val_unpack(es.consts[code_operand(es, limit + 1)]);
         if v.k != VK_NUM { return top; }
@@ -105,8 +128,13 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
         let lslot, lafter = var_slot(es, env, limit);
         let v = val_unpack(es.env_vals[lslot]);
         if es.code[lafter] == OP_GET_PROP {
-            if v.k != VK_OBJ || es.objs[v.r].cls != OC_ARRAY { return top; }
-            n = es.objs[v.r].el_len as f64;
+            if v.k != VK_OBJ { return top; }
+            if es.objs[v.r].cls == OC_ARRAY { n = es.objs[v.r].el_len as f64; }
+            else if es.objs[v.r].cls == OC_HOST {
+                let tlen = typed_plain_length(es, v.r, limit);
+                if tlen < 0 { return top; }
+                n = tlen as f64;
+            } else { return top; }
         } else {
             if v.k != VK_NUM { return top; }
             n = v.n;
@@ -120,7 +148,22 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
     var i = start_i;
     if left.start == -1 && right.start == -1 && plan.acc_op == OP_ADD && plan.term_op == OP_MUL {
         while (i as f64) < n { sum += (i as f64) * (i as f64); i += 1; }
-    } else if plan.right < 0 && plan.acc_op == OP_ADD && left.start >= 0 && left.field < 0 {
+    } else if plan.right < 0 && plan.acc_op == OP_ADD && left.view_kind >= 0 {
+        let lim_n = f64_to_pos_uint52(n);
+        let lim = min(left.len, if lim_n >= 0 { lim_n } else { ceil(n) as! i64 });
+        while i < lim {
+            sum += typed_read_num(es, left.start + i * left.view_size, left.view_kind);
+            i += 1;
+        }
+    } else if plan.right >= 0 && left.view_kind >= 0 && right.start == -2 {
+        let lim_n = f64_to_pos_uint52(n);
+        let lim = min(left.len, if lim_n >= 0 { lim_n } else { ceil(n) as! i64 });
+        let sc = right.scalar;
+        while i < lim {
+            sum = leaf_math(plan.acc_op, sum, leaf_math(plan.term_op, typed_read_num(es, left.start + i * left.view_size, left.view_kind), sc));
+            i += 1;
+        }
+    } else if plan.right < 0 && plan.acc_op == OP_ADD && left.start >= 0 && left.field < 0 && left.view_kind < 0 {
         // A dense sum has no per-element operator or field dispatch. A
         // hole or non-number returns to the VM at exactly that index.
         let lim_n = f64_to_pos_uint52(n);
@@ -133,7 +176,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
                 i += 1;
             }
         }
-    } else if plan.right >= 0 && left.start >= 0 && left.field < 0 && right.start == -2 {
+    } else if plan.right >= 0 && left.start >= 0 && left.field < 0 && left.view_kind < 0 && right.start == -2 {
         // Dense array combined with an invariant scalar (e.g. s -= a[i] * rate).
         let lim_n = f64_to_pos_uint52(n);
         let lim = min(left.len, if lim_n >= 0 { lim_n } else { ceil(n) as! i64 });
@@ -160,7 +203,7 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
                 }
             }
         }
-    } else if left.start >= 0 && left.field >= 0 && (plan.right < 0 || (right.start == left.start && right.field >= 0)) {
+    } else if left.start >= 0 && left.field >= 0 && left.view_kind < 0 && (plan.right < 0 || (right.start == left.start && right.field >= 0 && right.view_kind < 0)) {
         // Dense array of homogeneous plain records (e.g. t += rows[i].price * rows[i].qty).
         let lim_n = f64_to_pos_uint52(n);
         let lim = min(left.len, if lim_n >= 0 { lim_n } else { ceil(n) as! i64 });
@@ -277,8 +320,9 @@ fn reduce_loop(es: Es&, id: i64, base: i64, env: i64, keep: bool) -> i64 {
 
 // Compile frequently called leaves to native expression
 // templates. No frame or environment is needed unless a guard fails.
-// An operand is a parameter, literal or own field of a parameter
-// or receiver. Reject captured slots (including lexical 'this' in arrows).
+// An operand is a parameter, literal, captured lexical variable, or own field
+// of one of those (or receiver). Reject uninitialized TDZ / seed slots at run time.
+// arg >= 0: parameter index; arg == -1: receiver; arg <= -2: captured (-2 - (((hops - 1) << 16) | slot)).
 // constant >= 0 encodes es.consts[constant]; constant <= -2 encodes string atom (-2 - constant).
 fn leaf_operand(es: const Es&, t: i64, start: i64, end: i64) -> Operand, i64 {
     var x = Operand { site: start as i32 };
@@ -311,9 +355,15 @@ fn leaf_operand(es: const Es&, t: i64, start: i64, end: i64) -> Operand, i64 {
             if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
         }
         p += 2;
-    } else if p + 3 <= end && es.code[p] == OP_GET_VAR && code_operand(es, p + 1) == 0 {
-        x.arg = (code_operand(es, p + 2) - es.tmpls[t].param_start) as i32;
-        if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
+    } else if p + 3 <= end && es.code[p] == OP_GET_VAR {
+        let hops = code_operand(es, p + 1);
+        let slot = code_operand(es, p + 2);
+        if hops == 0 {
+            x.arg = (slot - es.tmpls[t].param_start) as i32;
+            if x.arg < 0 || x.arg >= es.tmpls[t].nparams { return x, -1; }
+        } else if hops > 0 && hops <= 32767 && slot >= 0 && slot <= 65535 {
+            x.arg = (-2 - (((hops - 1) << 16) | slot)) as i32;
+        } else { return x, -1; }
         p += 3;
     } else if p + 4 <= end && es.code[p] == OP_GET_VAR_CHK && code_operand(es, p + 1) == 0 &&
         code_operand(es, p + 2) == es.tmpls[t].this_slot && code_operand(es, p + 3) == A_THIS_PSEUDO {
@@ -322,9 +372,142 @@ fn leaf_operand(es: const Es&, t: i64, start: i64, end: i64) -> Operand, i64 {
     if p + 2 <= end && es.code[p] == OP_GET_PROP { x.key = code_operand(es, p + 1) as i32; p += 2; }
     return x, p;
 }
-fn leaf_op(op: i64) -> bool { return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV; }
+fn leaf_op(op: i64) -> bool {
+    return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
+        op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL || op == OP_SAR || op == OP_SHR;
+}
 fn leaf_cmp_op(op: i64) -> bool { return (op >= OP_LT && op <= OP_GE) || op == OP_SEQ || op == OP_SNE; }
 fn leaf_term_op(op: i64) -> bool { return op == OP_RETURN || op == OP_JF_KEEP || op == OP_JT_KEEP; }
+fn leaf_is_pure(es: const Es&, start_idx: i64) -> bool {
+    var idx = start_idx;
+    while idx >= 0 {
+        if es.leaves[idx].store { return false; }
+        idx = es.leaves[idx].next_leaf;
+    }
+    return true;
+}
+// Pre-resolved scalar numeric leaf: constants and loop-invariant captured
+// lexical numbers are hoisted once before a pure callback loop.
+// Source tags: 0 = hoisted f64 constant/capture, 1 = arg0, 2 = arg1, 3 = arg2.
+struct NumLeaf {
+    va: f64 = 0.0, vb: f64 = 0.0, vc: f64 = 0.0, vd: f64 = 0.0,
+    sa: i8 = 0, sb: i8 = 0, sc: i8 = 0, sd: i8 = 0,
+    first: i8 = 0, second: i8 = 0, combine: i8 = 0,
+    right_assoc: bool = false,
+}
+// The mask names arguments whose numeric value the caller supplies.
+// A missing array-like item is undefined. A TypedArray callback's final
+// argument is the view and can run user code during coercion. In either
+// case a leaf that reads it must use the ordinary value path.
+const LEAF_INDEX: i64 = 2;
+const LEAF_ITEM_INDEX: i64 = 3;
+const LEAF_ACC_ITEM_INDEX: i64 = 7;
+fn resolve_num_operand(es: const Es&, x: const Operand&, callee_env: i64, numeric_args: i64) -> f64, i8, bool {
+    if x.key >= 0 { return 0.0, 0, false; }
+    let c: i64 = x.constant;
+    if c >= 0 {
+        let u = es.consts[c];
+        if u >= PV_TAG { return 0.0, 0, false; }
+        return f64_from(u), 0, true;
+    }
+    if c <= -2 { return 0.0, 0, false; }
+    let a: i64 = x.arg;
+    if a >= 0 && a <= 2 {
+        if (numeric_args & (1 << a)) == 0 { return 0.0, 0, false; }
+        return 0.0, (a + 1) as! i8, true;
+    }
+    if a <= -2 {
+        let enc = -2 - a;
+        var e = callee_env;
+        var h = enc >> 16;
+        while h > 0 && e >= 0 { e = es.envs[e].parent; h -= 1; }
+        if e < 0 { return 0.0, 0, false; }
+        let slot = enc & 65535;
+        if slot >= es.envs[e].len { return 0.0, 0, false; }
+        let u = es.env_vals[es.envs[e].start + slot];
+        if u >= PV_TAG { return 0.0, 0, false; }
+        return f64_from(u), 0, true;
+    }
+    return 0.0, 0, false;
+}
+fn prepare_num_leaf(es: const Es&, leaf_id: i64, callee: i64, numeric_args: i64) -> NumLeaf, bool {
+    if es.fp >= 2000 { return NumLeaf {}, false; }
+    let lf = es.leaves[leaf_id];
+    if lf.store || lf.choose || lf.next_leaf >= 0 || lf.first == 0 { return NumLeaf {}, false; }
+    let cenv: i64 = es.objs[callee].b;
+    let va, sa, oka = resolve_num_operand(es, lf.a, cenv, numeric_args);
+    if !oka { return NumLeaf {}, false; }
+    let vb, sb, okb = resolve_num_operand(es, lf.b, cenv, numeric_args);
+    if !okb { return NumLeaf {}, false; }
+    var nl = NumLeaf {
+        va: va, vb: vb, sa: sa, sb: sb,
+        first: lf.first as! i8, second: lf.second as! i8, combine: lf.combine as! i8,
+        right_assoc: lf.right_assoc,
+    };
+    if lf.combine != 0 {
+        let vc, sc, okc = resolve_num_operand(es, lf.c, cenv, numeric_args);
+        if !okc { return NumLeaf {}, false; }
+        nl.vc = vc; nl.sc = sc;
+        if lf.second != 0 {
+            let vd, sd, okd = resolve_num_operand(es, lf.d, cenv, numeric_args);
+            if !okd { return NumLeaf {}, false; }
+            nl.vd = vd; nl.sd = sd;
+        }
+    }
+    return nl, true;
+}
+fn num_leaf_is_bool(nl: const NumLeaf&) -> bool {
+    if nl.combine != 0 { return leaf_cmp_op(nl.combine as i64); }
+    return !nl.right_assoc && leaf_cmp_op(nl.first as i64);
+}
+fn nl_val(tag: i8, c: f64, a0: f64, a1: f64, a2: f64) -> f64 {
+    if tag == 0 { return c; }
+    if tag == 1 { return a0; }
+    if tag == 2 { return a1; }
+    return a2;
+}
+fn eval_num_leaf_f64(nl: NumLeaf, a0: f64, a1: f64, a2: f64) -> f64 {
+    let ax = nl_val(nl.sa, nl.va, a0, a1, a2);
+    let bx = nl_val(nl.sb, nl.vb, a0, a1, a2);
+    let comb: i64 = nl.combine;
+    if comb == 0 { return leaf_math(nl.first as i64, ax, bx); }
+    let cx = nl_val(nl.sc, nl.vc, a0, a1, a2);
+    if nl.right_assoc { return leaf_math(comb, ax, leaf_math(nl.first as i64, bx, cx)); }
+    var rhs = cx;
+    if nl.second != 0 {
+        let dx = nl_val(nl.sd, nl.vd, a0, a1, a2);
+        rhs = leaf_math(nl.second as i64, cx, dx);
+    }
+    return leaf_math(comb, leaf_math(nl.first as i64, ax, bx), rhs);
+}
+fn eval_num_leaf_bool(nl: NumLeaf, a0: f64, a1: f64, a2: f64) -> bool {
+    let ax = nl_val(nl.sa, nl.va, a0, a1, a2);
+    let bx = nl_val(nl.sb, nl.vb, a0, a1, a2);
+    let comb: i64 = nl.combine;
+    if comb == 0 {
+        let fop: i64 = nl.first;
+        if leaf_cmp_op(fop) { return leaf_num_cmp(fop, ax, bx); }
+        let n = leaf_math(fop, ax, bx);
+        return !(n == 0.0 || n != n);
+    }
+    let cx = nl_val(nl.sc, nl.vc, a0, a1, a2);
+    var lhs: f64 = 0.0;
+    var rhs: f64 = 0.0;
+    if nl.right_assoc {
+        lhs = ax;
+        rhs = leaf_math(nl.first as i64, bx, cx);
+    } else {
+        lhs = leaf_math(nl.first as i64, ax, bx);
+        rhs = cx;
+        if nl.second != 0 {
+            let dx = nl_val(nl.sd, nl.vd, a0, a1, a2);
+            rhs = leaf_math(nl.second as i64, cx, dx);
+        }
+    }
+    if leaf_cmp_op(comb) { return leaf_num_cmp(comb, lhs, rhs); }
+    let n = leaf_math(comb, lhs, rhs);
+    return !(n == 0.0 || n != n);
+}
 fn lower_clause(es: const Es&, t: i64, start: i64, end: i64, allow_store: bool) -> Leaf, i64 {
     let code_start: i64 = es.tmpls[t].code_start;
     if start + 4 < end && (es.code[start] == OP_LT_LOCAL_JF || es.code[start] == OP_LE_LOCAL_JF) {
@@ -364,7 +547,7 @@ fn lower_clause(es: const Es&, t: i64, start: i64, end: i64, allow_store: bool) 
     // Compound assignment followed immediately by returning the same
     // field. No observable write is made before all guards have passed.
     if allow_store && p + 3 <= end && es.code[p] == OP_DUP && es.code[p + 1] == OP_GET_PROP &&
-        a.key < 0 && a.constant == -1 {
+        a.key < 0 && a.constant == -1 && a.arg >= -1 {
         leaf.store = true;
         leaf.a.key = code_operand(es, p + 2) as i32;
         p += 3;
@@ -373,10 +556,23 @@ fn lower_clause(es: const Es&, t: i64, start: i64, end: i64, allow_store: bool) 
         let b, bp = leaf_operand(es, t, p, end);
         if bp < 0 || bp >= end { return Leaf {}, -1; }
         let bop = es.code[bp];
-        if !leaf_op(bop) && (leaf.store || !leaf_cmp_op(bop)) { return Leaf {}, -1; }
-        leaf.b = b;
-        leaf.first = bop as i32;
-        p = bp + 1;
+        if leaf_op(bop) || (!leaf.store && leaf_cmp_op(bop)) {
+            leaf.b = b;
+            leaf.first = bop as i32;
+            p = bp + 1;
+        } else if !leaf.store {
+            // Right-associated binary expression: a combine (b first c).
+            let c, cp = leaf_operand(es, t, bp, end);
+            if cp < 0 || cp + 1 >= end || !leaf_op(es.code[cp]) { return Leaf {}, -1; }
+            let outer = es.code[cp + 1];
+            if !leaf_op(outer) && !leaf_cmp_op(outer) { return Leaf {}, -1; }
+            leaf.b = b;
+            leaf.c = c;
+            leaf.first = es.code[cp] as i32;
+            leaf.combine = outer as i32;
+            leaf.right_assoc = true;
+            p = cp + 2;
+        } else { return Leaf {}, -1; }
     }
     if leaf.store {
         if leaf.first == 0 { return Leaf {}, -1; }
@@ -389,7 +585,7 @@ fn lower_clause(es: const Es&, t: i64, start: i64, end: i64, allow_store: bool) 
         let result, rp = leaf_operand(es, t, after_store, end);
         if rp < 0 || result.arg != a.arg || result.key != leaf.a.key { return Leaf {}, -1; }
         p = rp;
-    } else if leaf_cmp_op(leaf.first) {
+    } else if !leaf.right_assoc && leaf_cmp_op(leaf.first) {
         // Recognize a ternary or an early return. Both paths must join
         // at a return without skipping any other bytecode.
         if p + 2 < end && es.code[p] == OP_JF {
@@ -408,19 +604,19 @@ fn lower_clause(es: const Es&, t: i64, start: i64, end: i64, allow_store: bool) 
             leaf.d = d;
             p = dp;
         }
-    } else if p < end && !leaf_term_op(es.code[p]) {
+    } else if !leaf.right_assoc && p < end && !leaf_term_op(es.code[p]) {
         let c, cp = leaf_operand(es, t, p, end);
         if cp < 0 || cp >= end { return Leaf {}, -1; }
         leaf.c = c;
         p = cp;
-        if !leaf_op(es.code[p]) {
+        if !leaf_op(es.code[p]) && !leaf_cmp_op(es.code[p]) {
             let d, dp = leaf_operand(es, t, p, end);
             if dp < 0 || dp >= end || !leaf_op(es.code[dp]) { return Leaf {}, -1; }
             leaf.d = d;
             leaf.second = es.code[dp] as i32;
             p = dp + 1;
         }
-        if p >= end || !leaf_op(es.code[p]) { return Leaf {}, -1; }
+        if p >= end || (!leaf_op(es.code[p]) && !leaf_cmp_op(es.code[p])) { return Leaf {}, -1; }
         leaf.combine = es.code[p] as i32;
         p += 1;
     }
@@ -482,6 +678,19 @@ fn leaf_field(es: Es&, o: i64, key: i64, site: i64) -> i64 {
     if p < 0 || (es.props[p].flags & PF_ACCESSOR) != 0 { return -2; }
     return p;
 }
+// Read a captured outer lexical slot from the callee's closure chain.
+fn leaf_captured_u(es: const Es&, arg: i64, base: i64) -> u64 {
+    let enc = -2 - arg;
+    var e: i64 = es.objs[es.stack[base - 2].r].b;
+    var h = enc >> 16;
+    while h > 0 && e >= 0 { e = es.envs[e].parent; h -= 1; }
+    if e < 0 { return PV_HOLE; }
+    let slot = enc & 65535;
+    if slot >= es.envs[e].len { return PV_HOLE; }
+    let u = es.env_vals[es.envs[e].start + slot];
+    if u == PV_TDZ || u == PV_HOLE || pv_k(u) == VK_SEED { return PV_HOLE; }
+    return u;
+}
 // Read a leaf operand as a packed u64 (returns PV_HOLE on guard miss).
 fn leaf_read_u(es: Es&, x: const Operand&, base: i64, argc: i64) -> u64 {
     let c: i64 = x.constant;
@@ -490,9 +699,17 @@ fn leaf_read_u(es: Es&, x: const Operand&, base: i64, argc: i64) -> u64 {
         return pv_tag(VK_STR, (-2 - c) as i32);
     }
     let a: i64 = x.arg;
+    let key: i64 = x.key;
+    if a <= -2 {
+        let u = leaf_captured_u(es, a, base);
+        if u == PV_HOLE || key < 0 { return u; }
+        if u < PV_TAG || ((u >> 32) & 0xFFFF) != VK_OBJ { return PV_HOLE; }
+        let p = leaf_field(es, pv_r(u), key, x.site as i64);
+        if p < 0 { return PV_HOLE; }
+        return es.props[p].v;
+    }
     if a >= argc { return PV_HOLE; }
     let v = es.stack[base + a];
-    let key: i64 = x.key;
     if key < 0 {
         if a < 0 && v.k != VK_OBJ { return PV_HOLE; }
         return val_pack(v);
@@ -508,11 +725,29 @@ fn number_compare(op: i64, x: f64, y: f64) -> bool {
     if op == OP_LE { return x <= y; }
     return x >= y;
 }
+fn leaf_num_cmp(op: i64, x: f64, y: f64) -> bool {
+    if op == OP_SEQ { return x == y; }
+    if op == OP_SNE { return x != y; }
+    return number_compare(op, x, y);
+}
+fn leaf_math_slow(op: i64, x: f64, y: f64) -> f64 {
+    if op == OP_MOD { return fmod(x, y); }
+    if op == OP_BOR { return (to_int32(x) | to_int32(y)) as f64; }
+    if op == OP_BXOR { return (to_int32(x) ^ to_int32(y)) as f64; }
+    if op == OP_SHL {
+        let u = (to_uint32(x) << (to_uint32(y) & 31)) & 4294967295;
+        return (if u >= 2147483648 { u - 4294967296 } else { u }) as f64;
+    }
+    if op == OP_SAR { return (to_int32(x) >> (to_uint32(y) & 31)) as f64; }
+    return (to_uint32(x) >> (to_uint32(y) & 31)) as f64;
+}
 fn leaf_math(op: i64, x: f64, y: f64) -> f64 {
     if op == OP_ADD { return x + y; }
     if op == OP_SUB { return x - y; }
     if op == OP_MUL { return x * y; }
-    return x / y;
+    if op == OP_BAND { return (to_int32(x) & to_int32(y)) as f64; }
+    if op == OP_DIV { return x / y; }
+    return leaf_math_slow(op, x, y);
 }
 fn leaf_truthy_u(es: const Es&, u: u64) -> bool {
     if u < PV_TAG { let n = f64_from(u); return !(n == 0.0 || n != n); }
@@ -551,11 +786,17 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
             let a_c: i64 = es.leaves[idx].a.constant;
             if a_key < 0 && a_c == -1 {
                 let a_arg: i64 = es.leaves[idx].a.arg;
-                if a_arg >= argc || a_arg < 0 { return false; }
-                let av = es.stack[base + a_arg];
-                if av.k != VK_NUM { return false; }
-                ax = av.n;
-            } else if a_key >= 0 && a_c == -1 {
+                if a_arg >= 0 {
+                    if a_arg >= argc { return false; }
+                    let av = es.stack[base + a_arg];
+                    if av.k != VK_NUM { return false; }
+                    ax = av.n;
+                } else if a_arg <= -2 {
+                    let au = leaf_captured_u(es, a_arg, base);
+                    if au >= PV_TAG { return false; }
+                    ax = f64_from(au);
+                } else { return false; }
+            } else if a_key >= 0 && a_c == -1 && es.leaves[idx].a.arg >= -1 {
                 let a_arg: i64 = es.leaves[idx].a.arg;
                 if a_arg >= argc { return false; }
                 let av = es.stack[base + a_arg];
@@ -575,11 +816,17 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
             let b_c: i64 = es.leaves[idx].b.constant;
             if b_key < 0 && b_c == -1 {
                 let b_arg: i64 = es.leaves[idx].b.arg;
-                if b_arg >= argc || b_arg < 0 { return false; }
-                let bv = es.stack[base + b_arg];
-                if bv.k != VK_NUM { return false; }
-                bx = bv.n;
-            } else if b_key >= 0 && b_c == -1 {
+                if b_arg >= 0 {
+                    if b_arg >= argc { return false; }
+                    let bv = es.stack[base + b_arg];
+                    if bv.k != VK_NUM { return false; }
+                    bx = bv.n;
+                } else if b_arg <= -2 {
+                    let bu = leaf_captured_u(es, b_arg, base);
+                    if bu >= PV_TAG { return false; }
+                    bx = f64_from(bu);
+                } else { return false; }
+            } else if b_key >= 0 && b_c == -1 && es.leaves[idx].b.arg >= -1 {
                 let b_arg: i64 = es.leaves[idx].b.arg;
                 if b_arg >= argc { return false; }
                 let bv = es.stack[base + b_arg];
@@ -598,7 +845,7 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
                 if bu >= PV_TAG { return false; }
                 bx = f64_from(bu);
             }
-            if first >= OP_LT {
+            if !es.leaves[idx].right_assoc && first >= OP_LT && first <= OP_GE {
                 let yes = number_compare(first, ax, bx);
                 if !es.leaves[idx].choose {
                     if chain == 0 || (chain == OP_JF_KEEP && !yes) || (chain == OP_JT_KEEP && yes) {
@@ -652,8 +899,9 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
                 idx = es.leaves[idx].next_leaf;
                 continue;
             }
-            // Arithmetic: a op b, optionally combined with c (or c op2 d), optionally stored to a.
-            var n = leaf_math(first, ax, bx);
+            // Arithmetic/bitwise: a op b, optionally combined with c (or c op2 d),
+            // or right-associated a combine (b first c), optionally compared or stored.
+            var n: f64 = 0.0;
             let combine: i64 = es.leaves[idx].combine;
             if combine != 0 {
                 var cx: f64 = 0.0;
@@ -661,11 +909,17 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
                 let c_c: i64 = es.leaves[idx].c.constant;
                 if c_key < 0 && c_c == -1 {
                     let c_arg: i64 = es.leaves[idx].c.arg;
-                    if c_arg >= argc || c_arg < 0 { return false; }
-                    let cv = es.stack[base + c_arg];
-                    if cv.k != VK_NUM { return false; }
-                    cx = cv.n;
-                } else if c_key >= 0 && c_c == -1 {
+                    if c_arg >= 0 {
+                        if c_arg >= argc { return false; }
+                        let cv = es.stack[base + c_arg];
+                        if cv.k != VK_NUM { return false; }
+                        cx = cv.n;
+                    } else if c_arg <= -2 {
+                        let cu = leaf_captured_u(es, c_arg, base);
+                        if cu >= PV_TAG { return false; }
+                        cx = f64_from(cu);
+                    } else { return false; }
+                } else if c_key >= 0 && c_c == -1 && es.leaves[idx].c.arg >= -1 {
                     let c_arg: i64 = es.leaves[idx].c.arg;
                     if c_arg >= argc { return false; }
                     let cv = es.stack[base + c_arg];
@@ -684,36 +938,62 @@ fn run_leaf(es: Es&, start_idx: i64, base: i64, argc: i64) -> bool {
                     if cu >= PV_TAG { return false; }
                     cx = f64_from(cu);
                 }
-                var m = cx;
-                let second: i64 = es.leaves[idx].second;
-                if second != 0 {
-                    var dx: f64 = 0.0;
-                    let d_key: i64 = es.leaves[idx].d.key;
-                    let d_c: i64 = es.leaves[idx].d.constant;
-                    if d_key < 0 && d_c == -1 {
-                        let d_arg: i64 = es.leaves[idx].d.arg;
-                        if d_arg >= argc || d_arg < 0 { return false; }
-                        let dv = es.stack[base + d_arg];
-                        if dv.k != VK_NUM { return false; }
-                        dx = dv.n;
-                    } else if d_key >= 0 && d_c == -1 {
-                        let d_arg: i64 = es.leaves[idx].d.arg;
-                        if d_arg >= argc { return false; }
-                        let dv = es.stack[base + d_arg];
-                        if dv.k != VK_OBJ { return false; }
-                        let dp = leaf_field(es, dv.r, d_key, es.leaves[idx].d.site as i64);
-                        if dp < 0 { return false; }
-                        let du = es.props[dp].v;
-                        if du >= PV_TAG { return false; }
-                        dx = f64_from(du);
-                    } else {
-                        let du = leaf_read_u(es, es.leaves[idx].d, base, argc);
-                        if du >= PV_TAG { return false; }
-                        dx = f64_from(du);
+                var lhs: f64 = 0.0;
+                var rhs: f64 = 0.0;
+                if es.leaves[idx].right_assoc {
+                    lhs = ax;
+                    rhs = leaf_math(first, bx, cx);
+                } else {
+                    lhs = leaf_math(first, ax, bx);
+                    rhs = cx;
+                    let second: i64 = es.leaves[idx].second;
+                    if second != 0 {
+                        var dx: f64 = 0.0;
+                        let d_key: i64 = es.leaves[idx].d.key;
+                        let d_c: i64 = es.leaves[idx].d.constant;
+                        if d_key < 0 && d_c == -1 {
+                            let d_arg: i64 = es.leaves[idx].d.arg;
+                            if d_arg >= 0 {
+                                if d_arg >= argc { return false; }
+                                let dv = es.stack[base + d_arg];
+                                if dv.k != VK_NUM { return false; }
+                                dx = dv.n;
+                            } else if d_arg <= -2 {
+                                let du = leaf_captured_u(es, d_arg, base);
+                                if du >= PV_TAG { return false; }
+                                dx = f64_from(du);
+                            } else { return false; }
+                        } else if d_key >= 0 && d_c == -1 && es.leaves[idx].d.arg >= -1 {
+                            let d_arg: i64 = es.leaves[idx].d.arg;
+                            if d_arg >= argc { return false; }
+                            let dv = es.stack[base + d_arg];
+                            if dv.k != VK_OBJ { return false; }
+                            let dp = leaf_field(es, dv.r, d_key, es.leaves[idx].d.site as i64);
+                            if dp < 0 { return false; }
+                            let du = es.props[dp].v;
+                            if du >= PV_TAG { return false; }
+                            dx = f64_from(du);
+                        } else {
+                            let du = leaf_read_u(es, es.leaves[idx].d, base, argc);
+                            if du >= PV_TAG { return false; }
+                            dx = f64_from(du);
+                        }
+                        rhs = leaf_math(second, cx, dx);
                     }
-                    m = leaf_math(second, cx, dx);
                 }
-                n = leaf_math(combine, n, m);
+                if leaf_cmp_op(combine) {
+                    let yes = leaf_num_cmp(combine, lhs, rhs);
+                    if chain == 0 || (chain == OP_JF_KEEP && !yes) || (chain == OP_JT_KEEP && yes) {
+                        es.stack[base - 2] = v_bool(yes);
+                        es.sp = base - 1;
+                        return true;
+                    }
+                    idx = es.leaves[idx].next_leaf;
+                    continue;
+                }
+                n = leaf_math(combine, lhs, rhs);
+            } else {
+                n = leaf_math(first, ax, bx);
             }
             if es.leaves[idx].store {
                 if prop < 0 || (es.props[prop].flags & PF_WRITE) == 0 { return false; }

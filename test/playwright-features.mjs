@@ -1640,6 +1640,186 @@ T.typedInputs = async ({page}) => {
     true, false, 0, false, false, 'ordinary', false, false, true, 4]);
 };
 
+T.typedFastPaths = async ({page}) => {
+  const actual = await page.evaluate(() => {
+    'use strict';
+    // Edge numeric conversions across all non-BigInt TypedArray kinds.
+    const edgeNums = [0, -0, 0.5, -0.5, 1.5, 2.5, -1, -1.9, 255, 256, -256, 32768, 65535, 65536,
+      2147483647, 2147483648, -2147483648, 4294967296, 1e20, -1e20, 1e300, NaN, Infinity, -Infinity];
+    const kindResults = [
+      Uint8Array, Int8Array, Uint8ClampedArray, Uint16Array, Int16Array,
+      Uint32Array, Int32Array, Float32Array, Float64Array, Float16Array,
+    ].map(C => {
+      const a = new C(edgeNums);
+      const b = C.from(edgeNums);
+      const c = new C(edgeNums.length);
+      c.set(edgeNums);
+      const eq = Array.from(a).every((v, i) => Object.is(v, b[i]) && Object.is(v, c[i]));
+      return [C.name, eq, Array.from(a, v => Number.isNaN(v) ? 'NaN' : Object.is(v, -0) ? '-0' : v === Infinity ? 'Inf' : v === -Infinity ? '-Inf' : v)];
+    });
+
+    // Pure numeric callbacks past warmup (HOT_CALLS = 16) and filter growth (> 1024).
+    const big = new Uint16Array(2048);
+    big.fill(7);
+    const seed = 13;
+    const mapped = big.map((x, i) => x + i * 3);
+    const filtered = mapped.filter(x => (x & 1) === 0);
+    const emptyFilter = mapped.filter(x => x < 0);
+    const allFilter = mapped.filter(x => x >= 0);
+    const sum = filtered.reduce((acc, x) => acc + x, 0);
+    const rsum = filtered.reduceRight((acc, x) => acc + x, 0);
+    const boolMap = mapped.subarray(0, 40).map(x => x > 50);
+    const someHit = mapped.some(x => x === 100);
+    const everyPos = mapped.every(x => x >= 0);
+
+    // Custom species in filter: non-zero byteOffset, different element kind, and too-small error.
+    const backing = new ArrayBuffer(200);
+    const spSrc = new Uint16Array(Array.from({length: 40}, (_, i) => i + 1));
+    spSrc.constructor = { [Symbol.species]: function(n) { return new Uint16Array(backing, 8, n); } };
+    const spOffset = spSrc.filter(x => (x & 1) === 0);
+    spSrc.constructor = { [Symbol.species]: function(n) { return new Float32Array(n); } };
+    const spDiffKind = spSrc.filter(x => (x & 1) === 0);
+    spSrc.constructor = { [Symbol.species]: function() { return new Uint16Array(2); } };
+    let spTooSmall = false;
+    try { spSrc.filter(x => (x & 1) === 0); } catch (e) { spTooSmall = e instanceof TypeError; }
+    // Callback mutates constructor before species selection.
+    const mutSp = new Uint16Array(Array.from({length: 30}, (_, i) => i));
+    let spUsed = 0;
+    const mutOut = mutSp.filter((x, i) => {
+      if (i === 25) mutSp.constructor = { get [Symbol.species]() { spUsed++; return Float64Array; } };
+      return (x & 1) === 0;
+    });
+
+    // Cross-realm filter must construct in the receiver's realm via species.
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const otherView = new frame.contentWindow.Uint16Array(Array.from({length: 40}, (_, i) => i));
+    const crossFiltered = Uint16Array.prototype.filter.call(otherView, x => (x & 1) === 0);
+    const crossRealmOk = crossFiltered instanceof frame.contentWindow.Uint16Array && !(crossFiltered instanceof Uint16Array);
+    frame.remove();
+
+    // Resizable buffer shrunk mid-map past warmup, plus aliasing map target.
+    const rab = new ArrayBuffer(64, {maxByteLength: 128});
+    const rview = new Uint16Array(rab);
+    for (let i = 0; i < rview.length; i++) rview[i] = i + 1;
+    const shrunk = rview.map((x, i) => { if (i === 20) rab.resize(20); return (x ?? 99) + 1; });
+    const aliasView = new Uint16Array([1, 2, 3, 4, 5, 6]);
+    aliasView.constructor = { [Symbol.species]: function() { return new Uint16Array(aliasView.buffer, 0, 6); } };
+    const aliasMapped = aliasView.map(x => x * 2);
+
+    // TypedArray.prototype.set bailout on hole, getter, valueOf detaching buffer, BigInt.
+    const setDst = new Uint16Array(4);
+    let setValCalls = 0;
+    const sparse = [10, , 30];
+    let holeRes;
+    try {
+      Array.prototype[1] = 22;
+      setDst.set(sparse, 1);
+      holeRes = Array.from(setDst);
+    } finally { delete Array.prototype[1]; }
+    const detachDst = new Uint16Array(4);
+    detachDst.set([1, {valueOf() { setValCalls++; detachDst.buffer.transfer(); return 7; }}, 3]);
+    const bigSrc = new BigInt64Array(40);
+    for (let i = 0; i < 40; i++) bigSrc[i] = BigInt(i - 20);
+    const bigFilt = bigSrc.filter(x => x > 0n);
+    const bigSet = new BigInt64Array(3);
+    bigSet.set([1n, -2n, 3n]);
+
+    // NaN-boxing safety: negative quiet NaN payload (0xFFF8000000000000) in Float64Array.
+    const nanBuf = new ArrayBuffer(8 * 24);
+    const nanU32 = new Uint32Array(nanBuf);
+    for (let i = 0; i < 24; i++) { nanU32[i * 2] = 0; nanU32[i * 2 + 1] = 0xfff80000; }
+    const nanF64 = new Float64Array(nanBuf);
+    const nanMapped = nanF64.map(x => x + 1);
+    const nanFiltered = nanF64.filter(x => x !== x);
+    const nanArray = Array.from(nanF64);
+    const nanOk = typeof nanF64[0] === 'number' && Number.isNaN(nanF64[0]) &&
+      Number.isNaN(nanMapped[23]) && nanFiltered.length === 24 && nanArray.every(v => typeof v === 'number' && Number.isNaN(v));
+
+    // VM loop indexing, strict out-of-bounds write, custom length override, indexOf/includes.
+    const loopArr = new Uint16Array(40);
+    for (let i = 0; i < loopArr.length; i++) loopArr[i] = i * 2;
+    loopArr[100] = 5; // strict mode: must not throw
+    function sumLoop(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; }
+    const loopBefore = sumLoop(loopArr);
+    Object.defineProperty(loopArr, 'length', {value: 5, configurable: true});
+    const loopOverridden = sumLoop(loopArr);
+    delete loopArr.length;
+    const loopAfter = sumLoop(loopArr);
+    const fArr = new Float64Array([1, NaN, -0, 4]);
+    const searchRes = [fArr.indexOf(NaN), fArr.includes(NaN), fArr.indexOf(0), fArr.lastIndexOf(0), fArr.includes(-0)];
+
+    // Array.from(typedArray) pristine + overridden iterator + detached error.
+    const fromTyped = Array.from(new Uint16Array([10, 20, 30]));
+    const detView = new Uint16Array([1, 2]);
+    detView.buffer.transfer();
+    let detFromErr = false;
+    try { Array.from(detView); } catch (e) { detFromErr = e instanceof TypeError; }
+    const fromWithSeed = Array.from({length: 40}, (_, i) => (i + seed) & 65535);
+
+    return {
+      kindResults,
+      bigChecks: [filtered.length, emptyFilter.length, allFilter.length, sum, rsum, boolMap[0], boolMap[39], someHit, everyPos],
+      species: [spOffset.byteOffset, spOffset.length, spOffset[0], spOffset[19],
+        spDiffKind instanceof Float32Array, spDiffKind.length, spDiffKind[19],
+        spTooSmall, spUsed, mutOut instanceof Float64Array, mutOut.length, crossRealmOk],
+      resizable: [shrunk[0], shrunk[20], shrunk[21], shrunk[31], Array.from(aliasMapped)],
+      setChecks: [holeRes, setValCalls, detachDst.buffer.detached, bigFilt.length, Number(bigFilt[0]), Number(bigFilt[18]), Array.from(bigSet, Number)],
+      nanOk,
+      loopChecks: [loopBefore, loopOverridden, loopAfter, loopArr[100] === undefined, searchRes],
+      fromChecks: [fromTyped, detFromErr, fromWithSeed[0], fromWithSeed[39]],
+    };
+  });
+  assert.equal(actual.kindResults.every(r => r[1]), true);
+  assert.deepEqual(actual.bigChecks, [1024, 0, 2048, 3152896, 3152896, 0, 1, true, true]);
+  assert.deepEqual(actual.species, [8, 20, 2, 40, true, 20, 40, true, 1, true, 15, true]);
+  assert.deepEqual(actual.resizable, [2, 22, 100, 100, [2, 4, 6, 8, 10, 12]]);
+  assert.deepEqual(actual.setChecks, [[0, 10, 22, 30], 1, true, 19, 1, 19, [1, -2, 3]]);
+  assert.equal(actual.nanOk, true);
+  assert.deepEqual(actual.loopChecks, [1560, 20, 1560, true, [-1, true, 2, 2, true]]);
+  assert.deepEqual(actual.fromChecks, [[10, 20, 30], true, 13, 52]);
+  // Verify every single edge conversion across all 10 numeric TypedArray kinds.
+  assert.deepEqual(actual.kindResults.find(r => r[0] === 'Uint8ClampedArray')[2],
+    [0, 0, 0, 0, 2, 2, 0, 0, 255, 255, 0, 255, 255, 255, 255, 255, 0, 255, 255, 0, 255, 0, 255, 0]);
+  assert.deepEqual(actual.kindResults.find(r => r[0] === 'Int16Array')[2],
+    [0, 0, 0, 0, 1, 2, -1, -1, 255, 256, -256, -32768, -1, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(actual.kindResults.find(r => r[0] === 'Int32Array')[2],
+    [0, 0, 0, 0, 1, 2, -1, -1, 255, 256, -256, 32768, 65535, 65536,
+      2147483647, -2147483648, -2147483648, 0, 1661992960, -1661992960, 0, 0, 0, 0]);
+};
+
+T.typedCallbackInputs = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const source = new Uint16Array(192).fill(2);
+    // Warm up the same callbacks before adding an observable conversion.
+    const add = (value, index, input) => value + input;
+    const keep = (value, index, input) => input > value;
+    const numeric = (value, index, input) => input === 0;
+    source.map(add);
+    source.filter(keep);
+    source.some(numeric);
+    source.every(numeric);
+    let calls = 0;
+    source.valueOf = () => ++calls;
+    const mapped = source.map(add);
+    const out = [mapped[0], mapped[180], calls];
+    calls = 0;
+    out.push(source.filter(keep).length, calls, source.some(numeric), source.every(numeric));
+    calls = 0;
+    source.valueOf = () => { if (++calls === 43) throw new RangeError(); return 4; };
+    try { source.map(add); } catch (e) { out.push(e.name, calls); }
+    const indexOf = Array.prototype.indexOf;
+    let copy;
+    try {
+      Array.prototype.indexOf = () => 1;
+      copy = Uint16Array.from([500, 1000]);
+    } finally { Array.prototype.indexOf = indexOf; }
+    out.push(copy[1], copy.byteLength);
+    return out;
+  });
+  assert.deepEqual(values, [3,183,192,190,192,false,false,'RangeError',43,1000,4]);
+};
+
 T.arrayResults = async ({page}) => {
   const values = await page.evaluate(() => {
     const handlers = Array.prototype.concat(null, 'ready').filter(Boolean);

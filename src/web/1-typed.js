@@ -114,7 +114,12 @@ const checkView = (out, kind, n) => {
   return out;
 };
 const viewResult = (view, n) => {
-  const kind = $.typedInfo(view, 0), C = speciesOf(view, MAKERS[kind]);
+  const kind = $.typedInfo(view, 0), own = MAKERS[kind], C = speciesOf(view, own);
+  if (C === own) {
+    const size = KINDS[kind][1];
+    if (n * size > 2147483647) throw new RangeError('Invalid typed array length');
+    return $.typed(kind, $.buffer(n * size, ArrayBuffer.prototype), 0, n, own.prototype);
+  }
   return checkView(new C(n), kind, n);
 };
 const viewFromLength = (C, n) => {
@@ -172,7 +177,7 @@ class TypedArray {
       if (src == null) throw new TypeError('Cannot convert undefined or null to object');
       const s = Object(src), n = Math.max(0, Math.trunc(+s.length) || 0);
       if (at + n > len) throw new RangeError('offset is out of bounds');
-      for (let i = 0; i < n; i++) this[at + i] = s[i];
+      if (!$.typedCopyFrom(this, s, at, n)) for (let i = 0; i < n; i++) this[at + i] = s[i];
       return;
     }
     // A view's public properties and iterator can be overridden. Read
@@ -263,9 +268,19 @@ class TypedArray {
   }
   filter(f, t = undefined) {
     // Filter chooses the species only once the kept values are known.
-    const kept = applyViewCallback($.viewFilter, this, [f, t]);
-    const out = viewResult(this, kept.length);
-    for (let i = 0; i < kept.length; i++) out[i] = kept[i];
+    const kind = $.typedInfo(usable(this), 0), own = MAKERS[kind];
+    const kept = applyViewCallback($.viewFilter, this, [f, t, own.prototype, ArrayBuffer.prototype]);
+    const isView = $.typedInfo(kept, 0) >= 0;
+    const n = isView ? $.typedInfo(kept, 3) : kept.length;
+    const C = speciesOf(this, own);
+    if (isView && C === own) return kept;
+    const out = checkView(new C(n), kind, n);
+    if (isView) {
+      if ($.typedInfo(out, 0) === kind) $.bytesCopy($.typedInfo(kept, 1), 0, $.typedInfo(out, 1), $.typedInfo(out, 2), n * KINDS[kind][1]);
+      else for (let i = 0; i < n; i++) out[i] = kept[i];
+    } else if (!$.typedCopyFrom(out, kept, 0, n)) {
+      for (let i = 0; i < n; i++) out[i] = kept[i];
+    }
     return out;
   }
   sort(compare) { return sortView(this, compare, false); }
@@ -301,10 +316,21 @@ class TypedArray {
   }
   static from(src, f = undefined, t = undefined) {
     if (f !== undefined && typeof f !== 'function') throw new TypeError('Mapper is not a function');
+    if (f === undefined) {
+      // Resolve the intrinsic constructor without calling a mutable
+      // Array method. A subclass must still run its own constructor.
+      for (let k = 0; k < MAKERS.length; k++) {
+        if (this !== MAKERS[k]) continue;
+        const fast = $.typedNumbers(src, k, this.prototype, ArrayBuffer.prototype);
+        if (fast) return fast;
+        break;
+      }
+    }
     const input = viewInput(src);
     const n = Math.min(9007199254740991, Math.max(0, Math.trunc(+input.length) || 0));
     const out = viewFromLength(this, n);
-    for (let i = 0; i < n; i++) out[i] = f === undefined ? input[i] : applyViewCallback(f, t, [input[i], i]);
+    if (f !== undefined || !$.typedCopyFrom(out, input, 0, n))
+      for (let i = 0; i < n; i++) out[i] = f === undefined ? input[i] : applyViewCallback(f, t, [input[i], i]);
     return out;
   }
   static of(...items) {

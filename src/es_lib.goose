@@ -1997,6 +1997,226 @@ recursive fn native_array(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
     }
     return v, ok;
 }
+// Out-of-line numeric-leaf loops keep native_array_impl compact and hold
+// NumLeaf by value plus local buffer slices so byte stores cannot alias them.
+fn array_from_num_leaf(es: Es&, out_start: i64, start_i: i64, len: i64, nl: NumLeaf) {
+    let out_els = es.els[out_start..out_start + len];
+    var i = start_i;
+    if num_leaf_is_bool(nl) {
+        while i < len {
+            out_els[i] = if eval_num_leaf_bool(nl, 0.0, i as f64, 0.0) { PV_TRUE } else { PV_FALSE };
+            i += 1;
+        }
+    } else {
+        while i < len {
+            out_els[i] = val_pack_num(eval_num_leaf_f64(nl, 0.0, i as f64, 0.0));
+            i += 1;
+        }
+    }
+}
+fn typed_map_num_leaf(es: Es&, src_base: i64, dst_base: i64, src_kind: i64, dst_kind: i64, src_size: i64, dst_size: i64, start_i: i64, bound: i64, nl: NumLeaf) {
+    var i = start_i;
+    if num_leaf_is_bool(nl) {
+        while i < bound {
+            let x = typed_read_num(es, src_base + i * src_size, src_kind);
+            typed_write_num(es, dst_base + i * dst_size, dst_kind, if eval_num_leaf_bool(nl, x, i as f64, 0.0) { 1.0 } else { 0.0 });
+            i += 1;
+        }
+        return;
+    }
+    if src_kind == dst_kind {
+        let bytes = es.bytes[..];
+        var sat = src_base + i * src_size;
+        var dat = dst_base + i * dst_size;
+        match src_kind {
+            TK_U8 => {
+                while i < bound {
+                    bytes[dat] = ((eval_num_leaf_f64(nl, bytes[sat] as f64, i as f64, 0.0) as! i64) & 255) as! u8;
+                    sat += 1; dat += 1; i += 1;
+                }
+                return;
+            },
+            TK_I8 => {
+                while i < bound {
+                    bytes[dat] = ((eval_num_leaf_f64(nl, ((bytes[sat] as! i8) as i64) as f64, i as f64, 0.0) as! i64) & 255) as! u8;
+                    sat += 1; dat += 1; i += 1;
+                }
+                return;
+            },
+            TK_U16 => {
+                while i < bound {
+                    let x = ((bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8)) as f64;
+                    let u = eval_num_leaf_f64(nl, x, i as f64, 0.0) as! i64;
+                    bytes[dat] = (u & 255) as! u8;
+                    bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                    sat += 2; dat += 2; i += 1;
+                }
+                return;
+            },
+            TK_I16 => {
+                while i < bound {
+                    let rv = (bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8);
+                    let x = (if rv >= 32768 { rv - 65536 } else { rv }) as f64;
+                    let u = eval_num_leaf_f64(nl, x, i as f64, 0.0) as! i64;
+                    bytes[dat] = (u & 255) as! u8;
+                    bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                    sat += 2; dat += 2; i += 1;
+                }
+                return;
+            },
+            TK_U32, TK_I32 => {
+                while i < bound {
+                    let raw = (bytes[sat] as u64) | ((bytes[sat + 1] as u64) << 8) |
+                        ((bytes[sat + 2] as u64) << 16) | ((bytes[sat + 3] as u64) << 24);
+                    let x = if src_kind == TK_I32 { ((raw as! i32) as i64) as f64 } else { raw as f64 };
+                    let u = eval_num_leaf_f64(nl, x, i as f64, 0.0) as! i64;
+                    bytes[dat] = (u & 255) as! u8;
+                    bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                    bytes[dat + 2] = ((u >> 16) & 255) as! u8;
+                    bytes[dat + 3] = ((u >> 24) & 255) as! u8;
+                    sat += 4; dat += 4; i += 1;
+                }
+                return;
+            },
+            TK_F32 => {
+                while i < bound {
+                    let rb = (bytes[sat] as u32) | ((bytes[sat + 1] as u32) << 8) |
+                        ((bytes[sat + 2] as u32) << 16) | ((bytes[sat + 3] as u32) << 24);
+                    let u = binary::bits_of_f32(eval_num_leaf_f64(nl, binary::f32_of_bits(rb) as f64, i as f64, 0.0) as! f32);
+                    bytes[dat] = (u & 255) as! u8;
+                    bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                    bytes[dat + 2] = ((u >> 16) & 255) as! u8;
+                    bytes[dat + 3] = ((u >> 24) & 255) as! u8;
+                    sat += 4; dat += 4; i += 1;
+                }
+                return;
+            },
+            TK_F64 => {
+                while i < bound {
+                    let rb = (bytes[sat] as u64) | ((bytes[sat + 1] as u64) << 8) |
+                        ((bytes[sat + 2] as u64) << 16) | ((bytes[sat + 3] as u64) << 24) |
+                        ((bytes[sat + 4] as u64) << 32) | ((bytes[sat + 5] as u64) << 40) |
+                        ((bytes[sat + 6] as u64) << 48) | ((bytes[sat + 7] as u64) << 56);
+                    let u = f64_bits(eval_num_leaf_f64(nl, f64_from(rb), i as f64, 0.0));
+                    bytes[dat] = (u & 255) as! u8;
+                    bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                    bytes[dat + 2] = ((u >> 16) & 255) as! u8;
+                    bytes[dat + 3] = ((u >> 24) & 255) as! u8;
+                    bytes[dat + 4] = ((u >> 32) & 255) as! u8;
+                    bytes[dat + 5] = ((u >> 40) & 255) as! u8;
+                    bytes[dat + 6] = ((u >> 48) & 255) as! u8;
+                    bytes[dat + 7] = ((u >> 56) & 255) as! u8;
+                    sat += 8; dat += 8; i += 1;
+                }
+                return;
+            },
+            _ => {},
+        }
+    }
+    while i < bound {
+        let x = typed_read_num(es, src_base + i * src_size, src_kind);
+        typed_write_num(es, dst_base + i * dst_size, dst_kind, eval_num_leaf_f64(nl, x, i as f64, 0.0));
+        i += 1;
+    }
+}
+fn typed_filter_chunk(es: Es&, src_base: i64, buf_start: i64, src_kind: i64, src_size: i64, start_i: i64, chunk_end: i64, kept_in: i64, nl: NumLeaf) -> i64 {
+    let bytes = es.bytes[..];
+    var i = start_i;
+    var kept = kept_in;
+    var sat = src_base + i * src_size;
+    var dat = buf_start + kept * src_size;
+    let raw_int = src_kind != TK_F32 && src_kind != TK_F64 && src_kind != TK_F16;
+    if raw_int && src_size == 2 {
+        while i < chunk_end {
+            let b0 = bytes[sat];
+            let b1 = bytes[sat + 1];
+            let u = (b0 as i64) | ((b1 as i64) << 8);
+            let x = (if src_kind == TK_I16 && u >= 32768 { u - 65536 } else { u }) as f64;
+            if eval_num_leaf_bool(nl, x, i as f64, 0.0) {
+                bytes[dat] = b0;
+                bytes[dat + 1] = b1;
+                dat += 2;
+                kept += 1;
+            }
+            sat += 2;
+            i += 1;
+        }
+    } else if raw_int && src_size == 1 {
+        while i < chunk_end {
+            let b0 = bytes[sat];
+            let x = if src_kind == TK_I8 { ((b0 as! i8) as i64) as f64 } else { b0 as f64 };
+            if eval_num_leaf_bool(nl, x, i as f64, 0.0) {
+                bytes[dat] = b0;
+                dat += 1;
+                kept += 1;
+            }
+            sat += 1;
+            i += 1;
+        }
+    } else if raw_int && src_size == 4 {
+        while i < chunk_end {
+            let b0 = bytes[sat];
+            let b1 = bytes[sat + 1];
+            let b2 = bytes[sat + 2];
+            let b3 = bytes[sat + 3];
+            let raw = (b0 as u64) | ((b1 as u64) << 8) | ((b2 as u64) << 16) | ((b3 as u64) << 24);
+            let x = if src_kind == TK_I32 { ((raw as! i32) as i64) as f64 } else { raw as f64 };
+            if eval_num_leaf_bool(nl, x, i as f64, 0.0) {
+                bytes[dat] = b0;
+                bytes[dat + 1] = b1;
+                bytes[dat + 2] = b2;
+                bytes[dat + 3] = b3;
+                dat += 4;
+                kept += 1;
+            }
+            sat += 4;
+            i += 1;
+        }
+    } else {
+        while i < chunk_end {
+            let x = typed_read_num(es, sat, src_kind);
+            if eval_num_leaf_bool(nl, x, i as f64, 0.0) {
+                typed_write_num(es, dat, src_kind, x);
+                dat += src_size;
+                kept += 1;
+            }
+            sat += src_size;
+            i += 1;
+        }
+    }
+    return kept;
+}
+fn typed_reduce_num_leaf(es: const Es&, src_base: i64, src_kind: i64, src_size: i64, len: i64, rev: bool, start_k: i64, bound: i64, acc_in: f64, nl: NumLeaf) -> f64 {
+    let bytes = es.bytes[..];
+    var acc_n = acc_in;
+    var k = start_k;
+    if !rev && src_kind == TK_U16 {
+        var sat = src_base + k * 2;
+        while k < bound {
+            let x = ((bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8)) as f64;
+            acc_n = eval_num_leaf_f64(nl, acc_n, x, k as f64);
+            sat += 2;
+            k += 1;
+        }
+        return acc_n;
+    }
+    if !rev && (src_kind == TK_U8 || src_kind == TK_U8C) {
+        var sat = src_base + k;
+        while k < bound {
+            acc_n = eval_num_leaf_f64(nl, acc_n, bytes[sat] as f64, k as f64);
+            sat += 1;
+            k += 1;
+        }
+        return acc_n;
+    }
+    while k < bound {
+        let idx = if rev { len - 1 - k } else { k };
+        let x = typed_read_num(es, src_base + idx * src_size, src_kind);
+        acc_n = eval_num_leaf_f64(nl, acc_n, x, idx as f64);
+        k += 1;
+    }
+    return acc_n;
+}
 recursive fn sequence_length(es: Es&, o: Val, view: bool) -> i64, bool {
     if view { return typed_len(es, o.r), true; }
     return len_of(es, o);
@@ -2039,6 +2259,23 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if !is_callable(es, im) { return v_undef(), throw_type(es, "Symbol.iterator is not callable"); }
             let out, fresh, made = array_factory(es, this, -1);
             if !made { return v_undef(), false; }
+            // Fast path for unmapped Array.from(typedArray) with pristine built-in iterator.
+            if fresh && mapper.k == VK_UNDEF && a0.k == VK_OBJ && es.objs[a0.r].cls == OC_HOST &&
+                im.k == VK_OBJ && es.objs[im.r].cls == OC_NATIVE && es.objs[im.r].a == 338 + TYPED_METHOD_OFFSET &&
+                !typed_lost(es, a0.r) {
+                let nextp = own_prop(es, P_ARRAY_ITER, A_NEXT);
+                let src_base, src_len, src_kind, src_size = typed_span(es, a0.r);
+                if nextp >= 0 && es.props[nextp].v == pv_tag(VK_OBJ, NATIVE_ITER_NEXT_OBJ as i32) &&
+                    src_kind != TK_I64 && src_kind != TK_U64 && src_len <= 10000000 {
+                    el_reserve(es, out, src_len);
+                    let out_start: i64 = es.objs[out].el_start;
+                    for i in src_len {
+                        es.els[out_start + i] = val_pack_num(typed_read_num(es, src_base + i * src_size, src_kind));
+                    }
+                    es.objs[out].el_len = src_len as u32;
+                    return v_obj(out), true;
+                }
+            }
             let it, nx, ok2 = iterator_from_method(es, a0, im);
             if !ok2 { return v_undef(), false; }
             var i: i64 = 0;
@@ -2066,16 +2303,88 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
         if !ok5 { return v_undef(), false; }
         let out, fresh, made = array_factory(es, this, len);
         if !made { return v_undef(), false; }
-        for i in len {
-            let v, ok6 = get_index(es, a0, i as f64);
-            if !ok6 { return v_undef(), false; }
+        if fresh && len <= 10000000 { el_reserve(es, out, len); }
+        // A plain array-like object with no indexed own or inherited properties
+        // (such as {length: n}) reads undefined at every array index without
+        // interning numeric keys. Re-verify the snapshot if a callback can mutate it.
+        var plain_empty = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_PLAIN && es.objs[a0.r].seed_idx < 0 &&
+            es.objs[a0.r].count <= 16 &&
+            (es.objs[a0.r].proto < 0 || (es.objs[a0.r].proto == P_OBJECT && plain_array_prototypes(es))) &&
+            !indexed_properties(es, a0.r);
+        let a0_last: i64 = if plain_empty { es.objs[a0.r].last } else { -1 };
+        let a0_count: i64 = if plain_empty { es.objs[a0.r].count } else { -1 };
+        let a0_proto: i64 = if plain_empty { es.objs[a0.r].proto } else { -1 };
+        let pver = es.proto_ver;
+        if mapper.k == VK_UNDEF && plain_empty && fresh && len <= 10000000 && es.objs[out].el_cap >= len {
+            let out_start: i64 = es.objs[out].el_start;
+            for i in len { es.els[out_start + i] = PV_UNDEF; }
+            es.objs[out].el_len = len as u32;
+            return v_obj(out), true;
+        }
+        let cb_plain_fn = mapper.k == VK_OBJ && es.objs[mapper.r].cls == OC_FUNC &&
+            (es.tmpls[es.objs[mapper.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
+        var leaf_fast = true;
+        var i: i64 = 0;
+        while i < len {
+            if plain_empty && (i >= 4294967295 || es.objs[a0.r].count != a0_count || es.objs[a0.r].last != a0_last ||
+                es.objs[a0.r].proto != a0_proto || es.proto_ver != pver) {
+                plain_empty = false;
+            }
+            if plain_empty && fresh && cb_plain_fn && leaf_fast && es.objs[out].el_cap >= len && len <= 4294967295 {
+                let tier: i64 = es.tmpl_tier[es.objs[mapper.r].a];
+                if tier >= HOT_CALLS && leaf_is_pure(es, tier - HOT_CALLS) {
+                    let leaf_id = tier - HOT_CALLS;
+                    let out_start: i64 = es.objs[out].el_start;
+                    let nl, nl_ok = prepare_num_leaf(es, leaf_id, mapper.r, LEAF_INDEX);
+                    if nl_ok {
+                        array_from_num_leaf(es, out_start, i, len, nl);
+                        es.objs[out].el_len = len as u32;
+                        break;
+                    }
+                    let base = es.sp;
+                    push(es, mapper); push(es, this_arg); push(es, v_undef()); push(es, v_int(0));
+                    while i < len {
+                        es.stack[base] = mapper;
+                        es.stack[base + 3] = v_int(i);
+                        es.sp = base + 4;
+                        if !run_leaf(es, leaf_id, base + 2, 2) { leaf_fast = false; break; }
+                        es.els[out_start + i] = val_pack(es.stack[base]);
+                        i += 1;
+                    }
+                    es.sp = base;
+                    es.objs[out].el_len = i as u32;
+                    if i >= len { break; }
+                }
+            }
+            var v = v_undef();
+            if !plain_empty {
+                let gv, ok6 = get_index(es, a0, i as f64);
+                if !ok6 { return v_undef(), false; }
+                v = gv;
+            }
             var x = v;
             if mapper.k != VK_UNDEF {
-                let r, ok7 = call2(es, mapper, this_arg, v, v_int(i));
-                if !ok7 { return v_undef(), false; }
-                x = r;
+                if cb_plain_fn {
+                    let base = es.sp;
+                    push(es, mapper); push(es, this_arg); push(es, v); push(es, v_int(i));
+                    if try_leaf(es, es.objs[mapper.r].a, base + 2, 2) {
+                        x = pop(es);
+                    } else {
+                        let r, ok7 = call_at(es, base + 2, 2);
+                        if !ok7 { return v_undef(), false; }
+                        x = r;
+                    }
+                } else {
+                    let r, ok7 = call2(es, mapper, this_arg, v, v_int(i));
+                    if !ok7 { return v_undef(), false; }
+                    x = r;
+                }
             }
-            if !array_result_write(es, out, fresh, i, x) { return v_undef(), false; }
+            if fresh && i < 4294967295 && es.objs[out].el_cap >= len {
+                es.els[(es.objs[out].el_start as i64) + i] = val_pack(x);
+                es.objs[out].el_len = (i + 1) as u32;
+            } else if !array_result_write(es, out, fresh, i, x) { return v_undef(), false; }
+            i += 1;
         }
         if !array_result_length(es, out, fresh, len) { return v_undef(), false; }
         return v_obj(out), true;
@@ -2407,7 +2716,19 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                     if x < 0.0 { i = ((len as f64) + x) as! i64; }
                     else if x < (len as f64) { i = x as! i64; }
                 }
-                if view { i = min(i, typed_len(es, o.r) - 1); }
+                if view {
+                    let sbase, slen, skind, ssize = typed_span(es, o.r);
+                    i = min(i, slen - 1);
+                    if a0.k == VK_NUM && skind != TK_I64 && skind != TK_U64 {
+                        let target = a0.n;
+                        if target != target { return v_int(-1), true; }
+                        while i >= 0 {
+                            if typed_read_num(es, sbase + i * ssize, skind) == target { return v_int(i), true; }
+                            i -= 1;
+                        }
+                        return v_int(-1), true;
+                    }
+                }
                 while i >= 0 {
                     if view {
                         if strict_eq(es, typed_get(es, o.r, i), a0) { return v_int(i), true; }
@@ -2425,6 +2746,31 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 let n, converted = to_number(es, a1);
                 if !converted { return v_undef(), false; }
                 i = rel_index(n, len);
+            }
+            if view && a0.k == VK_NUM {
+                let sbase, slen, skind, ssize = typed_span(es, o.r);
+                if skind != TK_I64 && skind != TK_U64 {
+                    let bound = min(len, slen);
+                    let target = a0.n;
+                    if target != target {
+                        if id == 319 { return v_int(-1), true; }
+                        while i < bound {
+                            let x = typed_read_num(es, sbase + i * ssize, skind);
+                            if x != x { return v_bool(true), true; }
+                            i += 1;
+                        }
+                        return v_bool(false), true;
+                    }
+                    while i < bound {
+                        if typed_read_num(es, sbase + i * ssize, skind) == target {
+                            if id == 321 { return v_bool(true), true; }
+                            return v_int(i), true;
+                        }
+                        i += 1;
+                    }
+                    if id == 321 { return v_bool(false), true; }
+                    return v_int(-1), true;
+                }
             }
             // indexOf skips indices lost during conversion. includes
             // reads those positions as undefined.
@@ -2454,12 +2800,29 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if !ok { return v_undef(), false; }
             if !is_callable(es, a0) { throw_type(es, "predicate is not a function"); return v_undef(), false; }
             let rev = id == 324 || id == 325;
+            let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
+                (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
             for k in len {
                 var i = k;
                 if rev { i = len - 1 - k; }
-                let v, ok2 = get_index(es, o, i as f64);
-                if !ok2 { return v_undef(), false; }
-                let r, ok3 = call3(es, a0, a1, v, v_int(i), o);
+                var v = v_undef();
+                if view { v = typed_get(es, o.r, i); }
+                else {
+                    let gv, ok2 = get_index(es, o, i as f64);
+                    if !ok2 { return v_undef(), false; }
+                    v = gv;
+                }
+                var r = v_undef();
+                var ok3 = true;
+                if cb_plain_fn {
+                    let base = es.sp;
+                    push(es, a0); push(es, a1); push(es, v); push(es, v_int(i)); push(es, o);
+                    if try_leaf(es, es.objs[a0.r].a, base + 2, 3) { r = pop(es); }
+                    else { let rv, okc = call_at(es, base + 2, 3); r = rv; ok3 = okc; }
+                } else {
+                    let rv, okc = call3(es, a0, a1, v, v_int(i), o);
+                    r = rv; ok3 = okc;
+                }
                 if !ok3 { return v_undef(), false; }
                 if truthy(es, r) {
                     if id == 322 || id == 324 { return v, true; }
@@ -2505,19 +2868,193 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             }
             let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
                 (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
-            for i in len {
+            var leaf_fast = true;
+            var i: i64 = 0;
+            while i < len {
+                if view && leaf_fast && cb_plain_fn {
+                    let tier: i64 = es.tmpl_tier[es.objs[a0.r].a];
+                    if tier >= HOT_CALLS && leaf_is_pure(es, tier - HOT_CALLS) {
+                        let src_base, src_len, src_kind, src_size = typed_span(es, o.r);
+                        if src_kind != TK_I64 && src_kind != TK_U64 && i < src_len {
+                            let leaf_id = tier - HOT_CALLS;
+                            if mapping && es.objs[out].cls == OC_HOST {
+                                let dst_base, dst_len, dst_kind, dst_size = typed_span(es, out);
+                                if dst_kind != TK_I64 && dst_kind != TK_U64 && i < dst_len {
+                                    let bound = min(len, min(src_len, dst_len));
+                                    let nl, nl_ok = prepare_num_leaf(es, leaf_id, a0.r, LEAF_ITEM_INDEX);
+                                    if nl_ok {
+                                        typed_map_num_leaf(es, src_base, dst_base, src_kind, dst_kind, src_size, dst_size, i, bound, nl);
+                                        i = bound;
+                                        if i >= len { break; }
+                                        continue;
+                                    }
+                                    let base = es.sp;
+                                    push(es, a0); push(es, a1); push(es, v_undef()); push(es, v_int(0)); push(es, o);
+                                    var wrote_non_num = false;
+                                    while i < bound {
+                                        let x = typed_read_num(es, src_base + i * src_size, src_kind);
+                                        es.stack[base] = a0;
+                                        es.stack[base + 2] = v_num(x);
+                                        es.stack[base + 3] = v_int(i);
+                                        es.sp = base + 5;
+                                        if !run_leaf(es, leaf_id, base + 2, 3) { leaf_fast = false; break; }
+                                        let r = es.stack[base];
+                                        if r.k != VK_NUM {
+                                            es.sp = base;
+                                            leaf_fast = false;
+                                            if !set_index(es, v_obj(out), i as f64, r) { return v_undef(), false; }
+                                            i += 1;
+                                            wrote_non_num = true;
+                                            break;
+                                        }
+                                        typed_write_num(es, dst_base + i * dst_size, dst_kind, r.n);
+                                        i += 1;
+                                    }
+                                    if !wrote_non_num { es.sp = base; }
+                                    if i >= len { break; }
+                                    if wrote_non_num { continue; }
+                                }
+                            } else if id == 326 && fresh {
+                                let bound = min(len, src_len);
+                                let nl, nl_ok = prepare_num_leaf(es, leaf_id, a0.r, LEAF_ITEM_INDEX);
+                                if nl_ok {
+                                    // If the filter wrapper passed view and buffer prototypes and all
+                                    // elements are in bounds, collect directly into a packed buffer so
+                                    // standard species needs neither an intermediate JS array nor a copy.
+                                    let view_proto = arg(es, ab, argc, 2);
+                                    let buf_proto = arg(es, ab, argc, 3);
+                                    if bound == len && argc >= 4 && view_proto.k == VK_OBJ && buf_proto.k == VK_OBJ &&
+                                        es.objs[out].el_len <= es.objs[out].el_cap && kept <= (es.objs[out].el_len as i64) {
+                                        let init_start: i64 = es.objs[out].el_start;
+                                        var init_ok = true;
+                                        for k0 in kept { if es.els[init_start + k0] >= PV_TAG { init_ok = false; break; } }
+                                        if init_ok {
+                                            let buf_start = es.bytes.len;
+                                            var buf_cap = min(len, max(kept + 64, 1024));
+                                            es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                            if kept > 0 { let _ = typed_write_els_checked(es, buf_start, src_kind, init_start, kept); }
+                                            if init_start + (es.objs[out].el_cap as i64) == es.els.len {
+                                                es.els.resize(init_start);
+                                                es.objs[out].el_len = 0;
+                                                es.objs[out].el_cap = 0;
+                                            }
+                                            while i < bound {
+                                                if kept >= buf_cap {
+                                                    buf_cap = min(len, max(buf_cap * 2, kept + 64));
+                                                    es.bytes.resize(buf_start + buf_cap * src_size, 0);
+                                                }
+                                                let chunk_end = min(bound, i + (buf_cap - kept));
+                                                kept = typed_filter_chunk(es, src_base, buf_start, src_kind, src_size, i, chunk_end, kept, nl);
+                                                i = chunk_end;
+                                            }
+                                            let final_bytes = kept * src_size;
+                                            es.bytes.resize(buf_start + final_bytes);
+                                            let buf = obj_new(es, buf_proto.r, OC_BUFFER);
+                                            es.objs[buf].a = buf_start;
+                                            es.objs[buf].b = final_bytes;
+                                            return v_obj(typed_new(es, src_kind, buf, 0, kept, view_proto.r)), true;
+                                        }
+                                    }
+                                    if es.objs[out].el_cap < min(bound, 1024) {
+                                        es.objs[out].el_len = kept as u32;
+                                        el_reserve(es, out, min(bound, 1024));
+                                    }
+                                    var out_start: i64 = es.objs[out].el_start;
+                                    var out_cap: i64 = es.objs[out].el_cap;
+                                    while i < bound {
+                                        let x = typed_read_num(es, src_base + i * src_size, src_kind);
+                                        if eval_num_leaf_bool(nl, x, i as f64, 0.0) {
+                                            if kept >= out_cap {
+                                                es.objs[out].el_len = kept as u32;
+                                                el_reserve(es, out, min(len, max(kept * 2, 64)));
+                                                out_start = es.objs[out].el_start;
+                                                out_cap = es.objs[out].el_cap;
+                                            }
+                                            es.els[out_start + kept] = val_pack_num(x);
+                                            kept += 1;
+                                        }
+                                        i += 1;
+                                    }
+                                    es.objs[out].el_len = kept as u32;
+                                    if i >= len { break; }
+                                    continue;
+                                }
+                                if es.objs[out].el_cap < min(bound, 1024) {
+                                    es.objs[out].el_len = kept as u32;
+                                    el_reserve(es, out, min(bound, 1024));
+                                }
+                                var out_start: i64 = es.objs[out].el_start;
+                                var out_cap: i64 = es.objs[out].el_cap;
+                                let base = es.sp;
+                                push(es, a0); push(es, a1); push(es, v_undef()); push(es, v_int(0)); push(es, o);
+                                while i < bound {
+                                    let x = typed_read_num(es, src_base + i * src_size, src_kind);
+                                    es.stack[base] = a0;
+                                    es.stack[base + 2] = v_num(x);
+                                    es.stack[base + 3] = v_int(i);
+                                    es.sp = base + 5;
+                                    if !run_leaf(es, leaf_id, base + 2, 3) { leaf_fast = false; break; }
+                                    if truthy(es, es.stack[base]) {
+                                        if kept >= out_cap {
+                                            es.objs[out].el_len = kept as u32;
+                                            el_reserve(es, out, min(len, max(kept * 2, 64)));
+                                            out_start = es.objs[out].el_start;
+                                            out_cap = es.objs[out].el_cap;
+                                        }
+                                        es.els[out_start + kept] = val_pack_num(x);
+                                        kept += 1;
+                                    }
+                                    i += 1;
+                                }
+                                es.sp = base;
+                                es.objs[out].el_len = kept as u32;
+                                if i >= len { break; }
+                            } else if id == 331 || id == 332 {
+                                let bound = min(len, src_len);
+                                let nl, nl_ok = prepare_num_leaf(es, leaf_id, a0.r, LEAF_ITEM_INDEX);
+                                if nl_ok {
+                                    while i < bound {
+                                        let x = typed_read_num(es, src_base + i * src_size, src_kind);
+                                        let tr = eval_num_leaf_bool(nl, x, i as f64, 0.0);
+                                        if id == 331 && tr { return v_bool(true), true; }
+                                        if id == 332 && !tr { return v_bool(false), true; }
+                                        i += 1;
+                                    }
+                                    if i >= len { break; }
+                                    continue;
+                                }
+                                let base = es.sp;
+                                push(es, a0); push(es, a1); push(es, v_undef()); push(es, v_int(0)); push(es, o);
+                                while i < bound {
+                                    let x = typed_read_num(es, src_base + i * src_size, src_kind);
+                                    es.stack[base] = a0;
+                                    es.stack[base + 2] = v_num(x);
+                                    es.stack[base + 3] = v_int(i);
+                                    es.sp = base + 5;
+                                    if !run_leaf(es, leaf_id, base + 2, 3) { leaf_fast = false; break; }
+                                    let tr = truthy(es, es.stack[base]);
+                                    if id == 331 && tr { es.sp = base; return v_bool(true), true; }
+                                    if id == 332 && !tr { es.sp = base; return v_bool(false), true; }
+                                    i += 1;
+                                }
+                                es.sp = base;
+                                if i >= len { break; }
+                            }
+                        }
+                    }
+                }
                 var v = v_undef();
                 if is_arr {
                     v = el_get(es, o.r, i);
                     if v.k == VK_HOLE && es.objs[o.r].count == 0 && es.objs[o.r].seed_idx < 0 &&
-                        es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) { continue; }
+                        es.objs[o.r].proto == P_ARRAY && plain_array_prototypes(es) { i += 1; continue; }
                 }
                 if view { v = typed_get(es, o.r, i); }
                 else if !is_arr || v.k == VK_HOLE {
                     if o.k == VK_OBJ {
                         let gv, read = splice_read(es, o.r, i);
                         if !read { return v_undef(), false; }
-                        if gv.k == VK_HOLE { continue; }
+                        if gv.k == VK_HOLE { i += 1; continue; }
                         v = gv;
                     } else {
                         let gv, read = get_index(es, o, i as f64);
@@ -2549,7 +3086,9 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 }
                 else if id == 327 {
                     if mapping {
-                        if !set_index(es, v_obj(out), i as f64, r) { return v_undef(), false; }
+                        if r.k == VK_NUM && es.objs[out].cls == OC_HOST && es.objs[out].a != TK_I64 && es.objs[out].a != TK_U64 {
+                            typed_put(es, out, i, r.n);
+                        } else if !set_index(es, v_obj(out), i as f64, r) { return v_undef(), false; }
                     } else if !fresh {
                         if !array_result_write(es, out, false, i, r) { return v_undef(), false; }
                     } else if es.objs[out].el_cap >= len {
@@ -2560,6 +3099,7 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                 }
                 else if id == 331 { if truthy(es, r) { return v_bool(true), true; } }
                 else if id == 332 { if !truthy(es, r) { return v_bool(false), true; } }
+                i += 1;
             }
             if id == 327 && fresh && es.objs[out].el_len < len { set_length(es, out, v_int(len)); }
             if id == 326 || id == 327 { return v_obj(out), true; }
@@ -2578,7 +3118,45 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
             if have { acc = a1; }
             let cb_plain_fn = a0.k == VK_OBJ && es.objs[a0.r].cls == OC_FUNC &&
                 (es.tmpls[es.objs[a0.r].a].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) == 0;
+            var leaf_fast = true;
             while k < len {
+                if view && have && leaf_fast && cb_plain_fn {
+                    let tier: i64 = es.tmpl_tier[es.objs[a0.r].a];
+                    if tier >= HOT_CALLS && leaf_is_pure(es, tier - HOT_CALLS) {
+                        let src_base, src_len, src_kind, src_size = typed_span(es, o.r);
+                        if src_kind != TK_I64 && src_kind != TK_U64 {
+                            let bound = if !rev { min(len, src_len) } else if src_len >= len { len } else { 0 };
+                            if k < bound {
+                                let leaf_id = tier - HOT_CALLS;
+                                if acc.k == VK_NUM {
+                                    let nl, nl_ok = prepare_num_leaf(es, leaf_id, a0.r, LEAF_ACC_ITEM_INDEX);
+                                    if nl_ok && !num_leaf_is_bool(nl) {
+                                        acc = v_num(typed_reduce_num_leaf(es, src_base, src_kind, src_size, len, rev, k, bound, acc.n, nl));
+                                        k = bound;
+                                        if k >= len { break; }
+                                        continue;
+                                    }
+                                }
+                                let base = es.sp;
+                                push(es, a0); push(es, v_undef()); push(es, acc); push(es, v_undef()); push(es, v_int(0)); push(es, o);
+                                while k < bound {
+                                    let idx = if rev { len - 1 - k } else { k };
+                                    let x = typed_read_num(es, src_base + idx * src_size, src_kind);
+                                    es.stack[base] = a0;
+                                    es.stack[base + 2] = acc;
+                                    es.stack[base + 3] = v_num(x);
+                                    es.stack[base + 4] = v_int(idx);
+                                    es.sp = base + 6;
+                                    if !run_leaf(es, leaf_id, base + 2, 4) { leaf_fast = false; break; }
+                                    acc = es.stack[base];
+                                    k += 1;
+                                }
+                                es.sp = base;
+                                if k >= len { break; }
+                            }
+                        }
+                    }
+                }
                 var i = k;
                 if rev { i = len - 1 - k; }
                 k += 1;

@@ -69,11 +69,38 @@ fn buffer_resize(es: Es&, o: i64, size: i64) {
 // Elements a view has now.
 fn typed_len(es: const Es&, o: i64) -> i64 {
     let x = es.objs[o];
-    let n = es.objs[x.b].b;
-    if (buffer_flags(es, x.b) & BF_DETACHED) != 0 { return 0; }
+    let b = es.objs[x.b];
+    if b.d >= 0 && (b.d & BF_DETACHED) != 0 { return 0; }
+    let n = b.b;
     if x.d < 0 { if x.c > n { return 0; } return (n - x.c) / typed_size(x.a); }
     if x.c + x.d * typed_size(x.a) > n { return 0; }
     return x.d;
+}
+// Byte start, element count, kind, and element size in a single object/buffer read.
+fn typed_span(es: const Es&, o: i64) -> i64, i64, i64, i64 {
+    let x = es.objs[o];
+    let b = es.objs[x.b];
+    let size = typed_size(x.a);
+    if b.d >= 0 && (b.d & BF_DETACHED) != 0 { return 0, 0, x.a, size; }
+    let n = b.b;
+    if x.d < 0 {
+        if x.c > n { return 0, 0, x.a, size; }
+        return b.a + x.c, (n - x.c) / size, x.a, size;
+    }
+    if x.c + x.d * size > n { return 0, 0, x.a, size; }
+    return b.a + x.c, x.d, x.a, size;
+}
+// Original inherited %TypedArray%.prototype.length getter check, or -1 if overridden.
+fn typed_plain_length(es: Es&, o: i64, site: i64) -> i64 {
+    if es.objs[o].count != 0 || es.objs[o].seed_idx >= 0 { return -1; }
+    let p = cached_proto_prop(es, site, es.objs[o].proto, A_LENGTH);
+    if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
+        let g = es.accessors[prop_access(es.props[p])].getter;
+        if g >= 0 && es.objs[g].cls == OC_FUNC && es.tmpl_tier[es.objs[g].a] == -11 {
+            return typed_len(es, o);
+        }
+    }
+    return -1;
 }
 // Is all of it outside of its buffer?
 fn typed_lost(es: const Es&, o: i64) -> bool {
@@ -182,23 +209,112 @@ fn bytes_store(es: Es&, at: i64, u: u64, little: bool) {
         es.bytes[at + j] = ((u >> ((i * 8) as! u64)) & 255) as! u8;
     }
 }
+fn typed_read_num(es: const Es&, at: i64, k: i64) -> f64 {
+    match k {
+        TK_U8, TK_U8C => { return es.bytes[at] as f64; },
+        TK_I8 => { return ((es.bytes[at] as! i8) as i64) as f64; },
+        TK_U16 => { return ((es.bytes[at] as i64) | ((es.bytes[at + 1] as i64) << 8)) as f64; },
+        TK_I16 => {
+            let u = (es.bytes[at] as i64) | ((es.bytes[at + 1] as i64) << 8);
+            return (if u >= 32768 { u - 65536 } else { u }) as f64;
+        },
+        TK_U32 => {
+            let u = (es.bytes[at] as u64) | ((es.bytes[at + 1] as u64) << 8) |
+                ((es.bytes[at + 2] as u64) << 16) | ((es.bytes[at + 3] as u64) << 24);
+            return u as f64;
+        },
+        TK_I32 => {
+            let u = (es.bytes[at] as i64) | ((es.bytes[at + 1] as i64) << 8) |
+                ((es.bytes[at + 2] as i64) << 16) | ((es.bytes[at + 3] as i64) << 24);
+            return (if u >= 2147483648 { u - 4294967296 } else { u }) as f64;
+        },
+        TK_F32 => {
+            let u = (es.bytes[at] as u32) | ((es.bytes[at + 1] as u32) << 8) |
+                ((es.bytes[at + 2] as u32) << 16) | ((es.bytes[at + 3] as u32) << 24);
+            return binary::f32_of_bits(u) as f64;
+        },
+        TK_F64 => {
+            let u = (es.bytes[at] as u64) | ((es.bytes[at + 1] as u64) << 8) |
+                ((es.bytes[at + 2] as u64) << 16) | ((es.bytes[at + 3] as u64) << 24) |
+                ((es.bytes[at + 4] as u64) << 32) | ((es.bytes[at + 5] as u64) << 40) |
+                ((es.bytes[at + 6] as u64) << 48) | ((es.bytes[at + 7] as u64) << 56);
+            return f64_from(u);
+        },
+        TK_F16 => {
+            let u = (es.bytes[at] as u64) | ((es.bytes[at + 1] as u64) << 8);
+            return half_to(u);
+        },
+        _ => { return bytes_read(es, at, k, true); },
+    }
+}
+fn typed_write_num(es: Es&, at: i64, k: i64, x: f64) {
+    match k {
+        TK_U8, TK_I8 => {
+            es.bytes[at] = ((x as! i64) & 255) as! u8;
+        },
+        TK_U8C => {
+            var c = x;
+            if !(c > 0.0) { c = 0.0; }
+            if c > 255.0 { c = 255.0; }
+            let f = floor(c);
+            var i = f as! i64;
+            if c - f > 0.5 || (c - f == 0.5 && (i & 1) == 1) { i += 1; }
+            es.bytes[at] = i as! u8;
+        },
+        TK_U16, TK_I16 => {
+            let u = x as! i64;
+            es.bytes[at] = (u & 255) as! u8;
+            es.bytes[at + 1] = ((u >> 8) & 255) as! u8;
+        },
+        TK_U32, TK_I32 => {
+            let u = x as! i64;
+            es.bytes[at] = (u & 255) as! u8;
+            es.bytes[at + 1] = ((u >> 8) & 255) as! u8;
+            es.bytes[at + 2] = ((u >> 16) & 255) as! u8;
+            es.bytes[at + 3] = ((u >> 24) & 255) as! u8;
+        },
+        TK_F32 => {
+            let u = binary::bits_of_f32(x as! f32);
+            es.bytes[at] = (u & 255) as! u8;
+            es.bytes[at + 1] = ((u >> 8) & 255) as! u8;
+            es.bytes[at + 2] = ((u >> 16) & 255) as! u8;
+            es.bytes[at + 3] = ((u >> 24) & 255) as! u8;
+        },
+        TK_F64 => {
+            let u = f64_bits(x);
+            es.bytes[at] = (u & 255) as! u8;
+            es.bytes[at + 1] = ((u >> 8) & 255) as! u8;
+            es.bytes[at + 2] = ((u >> 16) & 255) as! u8;
+            es.bytes[at + 3] = ((u >> 24) & 255) as! u8;
+            es.bytes[at + 4] = ((u >> 32) & 255) as! u8;
+            es.bytes[at + 5] = ((u >> 40) & 255) as! u8;
+            es.bytes[at + 6] = ((u >> 48) & 255) as! u8;
+            es.bytes[at + 7] = ((u >> 56) & 255) as! u8;
+        },
+        TK_F16 => {
+            let u = half_of(x);
+            es.bytes[at] = (u & 255) as! u8;
+            es.bytes[at + 1] = ((u >> 8) & 255) as! u8;
+        },
+        _ => { bytes_write(es, at, k, x, true); },
+    }
+}
 fn typed_at(es: const Es&, o: i64, i: i64) -> i64 {
     let x = es.objs[o];
     return es.objs[x.b].a + x.c + i * typed_size(x.a);
 }
 // Element i of a view, undefined when out of range.
 fn typed_get(es: Es&, o: i64, i: i64) -> Val {
-    if i < 0 || i >= typed_len(es, o) { return v_undef(); }
-    let kd = es.objs[o].a;
-    let at = typed_at(es, o, i);
+    let base, len, kd, size = typed_span(es, o);
+    if i < 0 || i >= len { return v_undef(); }
+    let at = base + i * size;
     if kd == TK_I64 || kd == TK_U64 { return big_of_u64(es, bytes_load(es, at, 8, true), kd == TK_I64); }
-    return v_num(bytes_read(es, at, kd, true));
+    return v_num(typed_read_num(es, at, kd));
 }
 fn typed_put(es: Es&, o: i64, i: i64, x: f64) {
-    if i < 0 || i >= typed_len(es, o) { return; }
-    let at = typed_at(es, o, i);
-    let k = es.objs[o].a;
-    bytes_write(es, at, k, x, true);
+    let base, len, k, size = typed_span(es, o);
+    if i < 0 || i >= len { return; }
+    typed_write_num(es, base + i * size, k, x);
 }
 
 // ToBigInt: the atom.
@@ -286,14 +402,9 @@ fn host_get(es: Es&, o: i64, key: i64, receiver: Val) -> Val, bool, bool {
     if key == A_LENGTH {
         // Unlike an Array, a view inherits length. Only the original
         // getter applied to the view itself can read its size directly.
-        if receiver.k == VK_OBJ && receiver.r == o && es.objs[o].count == 0 && es.objs[o].seed_idx < 0 {
-            let p = cached_proto_prop(es, o, es.objs[o].proto, key);
-            if p >= 0 && (es.props[p].flags & PF_ACCESSOR) != 0 {
-                let g = es.accessors[prop_access(es.props[p])].getter;
-                if g >= 0 && es.objs[g].cls == OC_FUNC && es.tmpl_tier[es.objs[g].a] == -11 {
-                    return v_int(typed_len(es, o)), true, true;
-                }
-            }
+        if receiver.k == VK_OBJ && receiver.r == o {
+            let n = typed_plain_length(es, o, o);
+            if n >= 0 { return v_int(n), true, true; }
         }
         return v_undef(), false, true;
     }
@@ -333,8 +444,14 @@ fn buffer_new(es: Es&, n: i64, proto: i64) -> i64 {
     return o;
 }
 fn buffer_copy(es: Es&, from: i64, to: i64, n: i64) {
-    if from < to { for i in n { es.bytes[to + n - 1 - i] = es.bytes[from + n - 1 - i]; } }
-    else { for i in n { es.bytes[to + i] = es.bytes[from + i]; } }
+    if n <= 0 || from == to { return; }
+    if to + n <= from || from + n <= to {
+        es.bytes[to..to + n].copy_from(es.bytes[from..from + n]);
+    } else if from < to {
+        for i in n { es.bytes[to + n - 1 - i] = es.bytes[from + n - 1 - i]; }
+    } else {
+        for i in n { es.bytes[to + i] = es.bytes[from + i]; }
+    }
 }
 fn typed_new(es: Es&, kind: i64, buf: i64, offset: i64, length: i64, proto: i64) -> i64 {
     let o = obj_new(es, proto, OC_HOST);
@@ -344,9 +461,134 @@ fn typed_new(es: Es&, kind: i64, buf: i64, offset: i64, length: i64, proto: i64)
     es.objs[o].d = length;
     return o;
 }
+// Single-pass verified bulk write of n packed VK_NUM values from es.els[els_start..]
+// into es.bytes[at..]. Returns false if any element is not a packed number.
+fn typed_write_els_checked(es: Es&, at: i64, kind: i64, els_start: i64, n: i64) -> bool {
+    if n <= 0 { return true; }
+    let els = es.els[els_start..els_start + n];
+    match kind {
+        TK_U8, TK_I8 => {
+            let dst = es.bytes[at..at + n];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                dst[i] = ((f64_from(bits) as! i64) & 255) as! u8;
+            }
+            return true;
+        },
+        TK_U8C => {
+            let dst = es.bytes[at..at + n];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                var c = f64_from(bits);
+                if !(c > 0.0) { c = 0.0; }
+                if c > 255.0 { c = 255.0; }
+                let f = floor(c);
+                var iv = f as! i64;
+                if c - f > 0.5 || (c - f == 0.5 && (iv & 1) == 1) { iv += 1; }
+                dst[i] = iv as! u8;
+            }
+            return true;
+        },
+        TK_U16, TK_I16 => {
+            let dst = es.bytes[at..at + n * 2];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                let u = f64_from(bits) as! i64;
+                dst[i * 2] = (u & 255) as! u8;
+                dst[i * 2 + 1] = ((u >> 8) & 255) as! u8;
+            }
+            return true;
+        },
+        TK_U32, TK_I32 => {
+            let dst = es.bytes[at..at + n * 4];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                let u = f64_from(bits) as! i64;
+                let p = i * 4;
+                dst[p] = (u & 255) as! u8;
+                dst[p + 1] = ((u >> 8) & 255) as! u8;
+                dst[p + 2] = ((u >> 16) & 255) as! u8;
+                dst[p + 3] = ((u >> 24) & 255) as! u8;
+            }
+            return true;
+        },
+        TK_F32 => {
+            let dst = es.bytes[at..at + n * 4];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                let u = binary::bits_of_f32(f64_from(bits) as! f32);
+                let p = i * 4;
+                dst[p] = (u & 255) as! u8;
+                dst[p + 1] = ((u >> 8) & 255) as! u8;
+                dst[p + 2] = ((u >> 16) & 255) as! u8;
+                dst[p + 3] = ((u >> 24) & 255) as! u8;
+            }
+            return true;
+        },
+        TK_F64 => {
+            let dst = es.bytes[at..at + n * 8];
+            for i in n {
+                let u = els[i];
+                if u >= PV_TAG { return false; }
+                let p = i * 8;
+                dst[p] = (u & 255) as! u8;
+                dst[p + 1] = ((u >> 8) & 255) as! u8;
+                dst[p + 2] = ((u >> 16) & 255) as! u8;
+                dst[p + 3] = ((u >> 24) & 255) as! u8;
+                dst[p + 4] = ((u >> 32) & 255) as! u8;
+                dst[p + 5] = ((u >> 40) & 255) as! u8;
+                dst[p + 6] = ((u >> 48) & 255) as! u8;
+                dst[p + 7] = ((u >> 56) & 255) as! u8;
+            }
+            return true;
+        },
+        TK_F16 => {
+            let dst = es.bytes[at..at + n * 2];
+            for i in n {
+                let bits = els[i];
+                if bits >= PV_TAG { return false; }
+                let u = half_of(f64_from(bits));
+                dst[i * 2] = (u & 255) as! u8;
+                dst[i * 2 + 1] = ((u >> 8) & 255) as! u8;
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+// Copy count primitive items from a packed Array into a TypedArray at offset.
+// Returns false if any hole, accessor, custom prototype or value conversion hook is possible.
+fn typed_copy_from(es: Es&, dst: Val, src: Val, offset: i64, count: i64) -> bool {
+    if dst.k != VK_OBJ || es.objs[dst.r].cls != OC_HOST || src.k != VK_OBJ || es.objs[src.r].cls != OC_ARRAY { return false; }
+    if offset < 0 || count < 0 { return false; }
+    let a = es.objs[src.r];
+    if count > (a.el_len as i64) || a.el_len > a.el_cap { return false; }
+    if a.proto != P_ARRAY || !plain_array_prototypes(es) { return false; }
+    if (a.count > 0 || a.seed_idx >= 0) && indexed_properties(es, src.r) { return false; }
+    let base, len, kind, size = typed_span(es, dst.r);
+    if typed_lost(es, dst.r) || offset + count > len { return false; }
+    if count == 0 { return true; }
+    let start: i64 = a.el_start;
+    let els = es.els[start..start + count];
+    if kind == TK_I64 || kind == TK_U64 {
+        for u in els { if u < PV_TAG || ((u >> 32) & 0xFFFF) != VK_BIG { return false; } }
+        for i in count {
+            let u = big_to_u64(es, pv_r(es.els[start + i]));
+            bytes_store(es, base + (offset + i) * 8, u, true);
+        }
+        return true;
+    }
+    for u in els { if u >= PV_TAG { return false; } }
+    return typed_write_els_checked(es, base + offset * size, kind, start, count);
+}
 // Reading a packed array of numbers needs no observable calls, so it is
-// already the snapshot required by IterableToList. Bail out before allocating
-// for accessors, custom iteration, holes and values with conversion hooks.
+// already the snapshot required by IterableToList. Bail out before publishing
+// any objects for accessors, custom iteration, holes and values with conversion hooks.
 fn typed_numbers(es: Es&, src: Val, kind: i64, proto: i64, buffer_proto: i64) -> Val {
     if src.k != VK_OBJ || es.objs[src.r].cls != OC_ARRAY || kind == TK_I64 || kind == TK_U64 { return v_undef(); }
     let a = es.objs[src.r];
@@ -355,12 +597,18 @@ fn typed_numbers(es: Es&, src: Val, kind: i64, proto: i64, buffer_proto: i64) ->
     if n > a.el_cap || n * size > 2147483647 || !array_iter_pristine(es, src.r) { return v_undef(); }
     let next = own_prop(es, P_ARRAY_ITER, A_NEXT);
     if next < 0 || es.props[next].v != pv_tag(VK_OBJ, NATIVE_ITER_NEXT_OBJ as i32) { return v_undef(); }
-    for i in n { if es.els[a.el_start + i] >= PV_TAG { return v_undef(); } }
-    let buf = buffer_new(es, n * size, buffer_proto);
-    let at = es.objs[buf].a;
-    for i in n {
-        bytes_write(es, at + i * size, kind, binary::f64_of_bits(es.els[a.el_start + i]), true);
+    let start: i64 = a.el_start;
+    if n > 0 && es.els[start] >= PV_TAG { return v_undef(); }
+    let byte_start = es.bytes.len;
+    let byte_len = n * size;
+    es.bytes.resize(byte_start + byte_len, 0);
+    if !typed_write_els_checked(es, byte_start, kind, start, n) {
+        es.bytes.resize(byte_start);
+        return v_undef();
     }
+    let buf = obj_new(es, buffer_proto, OC_BUFFER);
+    es.objs[buf].a = byte_start;
+    es.objs[buf].b = byte_len;
     return v_obj(typed_new(es, kind, buf, 0, n, proto));
 }
 // Primitives for web/1-typed.js, which checks every argument.
@@ -382,6 +630,7 @@ recursive fn native_bytes(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_obj(typed_new(es, a0.n as! i64, a1.r, a2.n as! i64, a3.n as! i64, a4.r)), true;
     }
     if id == 1614 { return typed_numbers(es, a0, a1.n as! i64, a2.r, a3.r), true; }
+    if id == 1621 { return v_bool(typed_copy_from(es, a0, a1, a2.n as! i64, a3.n as! i64)), true; }
     if id == 1467 { // typedInfo(x, 0 kind | 1 buffer | 2 offset | 3 length); kind -1 when not a view
         if a0.k != VK_OBJ || es.objs[a0.r].cls != OC_HOST { return v_int(-1), true; }
         let x = es.objs[a0.r];

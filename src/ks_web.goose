@@ -237,6 +237,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "bufferLength", 1465);
     web_fn(es, o, "typed", 1466);
     web_fn(es, o, "typedNumbers", 1614);
+    web_fn(es, o, "typedCopyFrom", 1621);
     web_fn(es, o, "typedInfo", 1467);
     web_fn(es, o, "bytesCopy", 1468);
     web_fn(es, o, "bytesGet", 1469);
@@ -1079,7 +1080,7 @@ fn image_base64(es: Es&, text: i64) -> bool {
 // consuming drawing data or sending a CDP reply has no such side effect.
 fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
-        1429, 1438, 1453, 1576, 1578, 1619, 1620 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles
+        1429, 1438, 1453, 1576, 1578, 1614, 1619, 1620, 1621 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
@@ -1520,7 +1521,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
     if id == 1460 { dom_touch(es); return v_undef(), true; }
-    if id == 1614 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
+    if id == 1614 || id == 1621 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
         for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
         // A listener dispatched by a promise reaction must finish before

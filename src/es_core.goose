@@ -207,6 +207,7 @@ struct Operand { arg: i32 = -1, constant: i32 = -1, key: i32 = -1, site: i32 = 0
 struct Leaf {
     a: Operand = Operand {}, b: Operand = Operand {}, c: Operand = Operand {}, d: Operand = Operand {},
     first: i32 = 0, second: i32 = 0, combine: i32 = 0, store: bool = false, choose: bool = false,
+    right_assoc: bool = false,
     chain_op: i16 = 0, next_leaf: i16 = -1,
 }
 const HOT_CALLS: i64 = 16;
@@ -2322,25 +2323,10 @@ fn f64_to_pos_uint52(n: f64) -> i64 {
     return -1;
 }
 
-// ToInt32 / ToUint32
-fn to_int32(n: f64) -> i64 {
-    if n >= -2147483648.0 && n < 2147483648.0 { return n as! i64; }
-    if n >= 2147483648.0 && n < 4294967296.0 { return (n as! i64) - 4294967296; }
-    if n != n || n - n != 0.0 { return 0; }
-    var t = trunc_f(n);
-    // modulo 2^32
-    let two32 = 4294967296.0;
-    var m = t - floor(t / two32) * two32;
-    var u = m as! i64;
-    if u >= 2147483648 { u -= 4294967296; }
-    return u;
-}
-fn to_uint32(n: f64) -> i64 {
-    if n >= 0.0 && n < 4294967296.0 { return n as! i64; }
-    let v = to_int32(n);
-    if v < 0 { return v + 4294967296; }
-    return v;
-}
+// ToInt32 / ToUint32: Goose's `as! i64` truncates toward zero, maps NaN/±Inf
+// to 0, and wraps modulo 2^64, whose low 32 bits match ECMAScript modulo 2^32.
+fn to_int32(n: f64) -> i64 { return ((n as! i64) as! i32) as i64; }
+fn to_uint32(n: f64) -> i64 { return ((n as! i64) as! u32) as i64; }
 fn trunc_f(n: f64) -> f64 { if n < 0.0 { return -floor(-n); } return floor(n); }
 fn to_integer_f(n: f64) -> f64 {
     if n != n { return 0.0; }
