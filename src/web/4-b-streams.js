@@ -6,17 +6,18 @@ const isA = (o, kind) => o !== null && (typeof o === 'object' || typeof o === 'f
 const pledge = () => { const d = {}; d.promise = new Promise((a, b) => { d.resolve = v => { d.state = d.state || 'resolved'; a(v); }; d.reject = e => { d.state = d.state || 'rejected'; b(e); }; }); return d; };
 const quietly = p => { then(p, undefined, () => {}); return p; };
 const promiseThen = Promise.prototype.then;
-const then = (p, f, g) => promiseThen.call(p, f, g);
+const stApply = Reflect.apply;
+const then = (p, f, g) => stApply(promiseThen, p, [f, g]);
 const resolvedWith = v => new Promise(r => r(v));
 const rejectedWith = e => new Promise((r, j) => j(e));
 const refused = e => { const d = pledge(); quietly(d.promise); d.reject(e); return d; };
 const settled = v => { const d = pledge(); d.resolve(v); return d; };
 // Calls a method of a source, sink or transformer, for a promise.
-const invokeP = (f, self, ...args) => { try { return resolvedWith(f.apply(self, args)); } catch (e) { return rejectedWith(e); } };
+const invokeP = (f, self, ...args) => { try { return resolvedWith(stApply(f, self, args)); } catch (e) { return rejectedWith(e); } };
 const method = (o, k, what) => { const f = o[k]; if (f === undefined) return undefined; if (typeof f !== 'function') throw new TypeError(`${what}: '${k}' is not a function.`); return f; };
 const asObject = (v, what) => { if (v === undefined || v === null) return {}; if (typeof v !== 'object' && typeof v !== 'function') throw new TypeError(`${what}: The provided value is not of type 'object'.`); return v; };
 const highWater = (st, d) => { const h = st.highWaterMark; if (h === undefined) return d; const n = Number(h); if (Number.isNaN(n) || n < 0) throw new RangeError('A queuing strategy\'s highWaterMark property must be a nonnegative, non-NaN number'); return n; };
-const sizeOf = st => { const f = st.size; if (f === undefined) return () => 1; if (typeof f !== 'function') throw new TypeError("The queuing strategy's size property must be a function"); return c => f.call(undefined, c); };
+const sizeOf = st => { const f = st.size; if (f === undefined) return () => 1; if (typeof f !== 'function') throw new TypeError("The queuing strategy's size property must be a function"); return c => stApply(f, undefined, [c]); };
 const strategy = (o, what) => { o = asObject(o, what); const h = o.highWaterMark, s = o.size; if (s !== undefined && typeof s !== 'function') throw new TypeError("The queuing strategy's size property must be a function"); return { highWaterMark: h === undefined ? undefined : Number(h), size: s }; };
 // Queues with sizes.
 const enqueueSized = (s, value, size) => { size = Number(size); if (Number.isNaN(size) || size < 0 || size === Infinity) throw new RangeError('Size must be a finite, non-NaN, non-negative number.'); s.queue.push({ value, size }); s.total += size; };
@@ -150,7 +151,7 @@ const setupBytes = (r, start, pull, cancel, hwm, auto) => {
   const c = Object.create(ReadableByteStreamController.prototype);
   const s = { kind: 'byte controller', stream: r, queue: [], total: 0, started: false, closing: false, again: false, pulling: false, hwm, pull, cancel, auto, byob: null, into: [] };
   hide(c, ST, s);
-  s.cancelSteps = why => { clearInto(s); s.queue = []; s.total = 0; const f = s.cancel; s.pull = s.cancel = undefined; return f(why); };
+  s.cancelSteps = why => { clearInto(s); s.into = []; s.queue = []; s.total = 0; const f = s.cancel; s.pull = s.cancel = undefined; return f(why); };
   s.pullSteps = q => {
     if (s.total > 0) { byteFromQueue(c, q); return; }
     if (s.auto !== undefined) {
@@ -366,11 +367,11 @@ class ReadableStreamBYOBReader {
     if (!s) return no('Illegal invocation');
     if (!ArrayBuffer.isView(view)) return no("Failed to execute 'read' on 'ReadableStreamBYOBReader': parameter 1 is not of type 'ArrayBufferView'.");
     let min;
-    try { min = options === null || options === undefined || options.min === undefined ? 1 : Number(options.min); } catch (e) { return no(e); }
+    try { options = asObject(options, "Failed to execute 'read' on 'ReadableStreamBYOBReader'"); min = options.min === undefined ? 1 : Number(options.min); } catch (e) { return no(e); }
     if (!Number.isFinite(min) || min < 0 || min > Number.MAX_SAFE_INTEGER) return no("Value is outside the 'unsigned long long' value range.");
     min = Math.trunc(min);
-    if (view.byteLength === 0 || view.buffer.byteLength === 0) return no('This readable byte stream reader cannot be used with a zero-length view');
     if ($.detached(view.buffer)) return no("The view's buffer has been detached");
+    if (view.byteLength === 0 || view.buffer.byteLength === 0) return no('This readable byte stream reader cannot be used with a zero-length view');
     if (min === 0) return no('options.min must be greater than 0');
     if (view instanceof DataView ? min > view.byteLength : min > view.length) return rejectedWith(new RangeError("options.min must be less than or equal to view's length"));
     if (!s.stream) return no('This readable stream reader has been released and cannot be used to read from its previous owner stream');
@@ -395,7 +396,7 @@ class ReadableStream {
     let type = src.type;
     if (type !== undefined) { type = str(type); if (type !== 'bytes') throw new TypeError(`${what}: The provided value '${type}' is not a valid enum value of type ReadableStreamType.`); }
     if (auto !== undefined) { auto = Number(auto); if (!Number.isFinite(auto) || auto < 0) throw new TypeError(`${what}: autoAllocateChunkSize is out of range`); auto = Math.trunc(auto); }
-    const run = c => (start ? start.call(src, c) : undefined), more = pull ? c => invokeP(pull, src, c) : () => resolvedWith(undefined), end = cancel ? w => invokeP(cancel, src, w) : () => resolvedWith(undefined);
+    const run = c => (start ? stApply(start, src, [c]) : undefined), more = pull ? c => invokeP(pull, src, c) : () => resolvedWith(undefined), end = cancel ? w => invokeP(cancel, src, w) : () => resolvedWith(undefined);
     if (type === 'bytes') {
       if (st.size !== undefined) throw new RangeError(`${what}: The strategy for a byte stream cannot have a size function`);
       const h = highWater(st, 0);
@@ -451,6 +452,13 @@ Object.defineProperty(ReadableStream, 'from', { enumerable: true });
 tag(ReadableStream, 'ReadableStream');
 Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, { value: ReadableStream.prototype.values, writable: true, configurable: true, enumerable: false });
 const asyncIteratorProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype));
+const runIteratorStep = (s, fn) => {
+  let p;
+  const clear = () => { if (s.going === p) s.going = null; };
+  p = then(s.going ? then(s.going, fn, fn) : fn(), v => { clear(); return v; }, e => { clear(); throw e; });
+  s.going = p;
+  return p;
+};
 const streamIterator = Object.create(asyncIteratorProto, {
   next: { value: function next() {
     if (!isA(this, 'iterator')) return rejectedWith(new TypeError('Illegal invocation'));
@@ -465,8 +473,7 @@ const streamIterator = Object.create(asyncIteratorProto, {
       });
       return d.promise;
     };
-    s.going = s.going ? then(s.going, go, go) : go();
-    return s.going;
+    return runIteratorStep(s, go);
   }, writable: true, configurable: true, enumerable: true },
   return: { value: { return(value) {
     if (!isA(this, 'iterator')) return rejectedWith(new TypeError('Illegal invocation'));
@@ -478,23 +485,22 @@ const streamIterator = Object.create(asyncIteratorProto, {
       releaseReader(s.reader);
       return resolvedWith({ value, done: true });
     };
-    s.going = s.going ? then(s.going, end, end) : end();
-    return s.going;
+    return runIteratorStep(s, end);
   } }.return, writable: true, configurable: true, enumerable: true },
 });
 const readableFrom = iterable => {
-  if (iterable === null || iterable === undefined) throw new TypeError('ReadableStream.from: the value is not iterable');
+  if (iterable === null || (typeof iterable !== 'object' && typeof iterable !== 'function')) throw new TypeError('ReadableStream.from: the value is not iterable');
   let f = iterable[Symbol.asyncIterator], sync = false;
   if (f === undefined || f === null) { f = iterable[Symbol.iterator]; sync = true; }
   if (typeof f !== 'function') throw new TypeError('ReadableStream.from: the value is not iterable');
-  const it = f.call(iterable);
+  const it = stApply(f, iterable, []);
   if (it === null || (typeof it !== 'object' && typeof it !== 'function')) throw new TypeError('ReadableStream.from: the iterator is not an object');
   const { next } = it;
   return makeReadable(() => {}, c => {
     let p;
-    try { p = resolvedWith(next.call(it)); } catch (e) { return rejectedWith(e); }
+    try { p = resolvedWith(stApply(next, it, [])); } catch (e) { return rejectedWith(e); }
     return then(p, r => {
-      if (r === null || typeof r !== 'object') throw new TypeError('The iterator did not return an object');
+      if (r === null || (typeof r !== 'object' && typeof r !== 'function')) throw new TypeError('The iterator did not return an object');
       if (r.done) { closeDefault(c); return; }
       const v = r.value;
       if (sync) return then(resolvedWith(v), x => enqueueDefault(c, x));
@@ -505,8 +511,8 @@ const readableFrom = iterable => {
     try { g = it.return; } catch (e) { return rejectedWith(e); }
     if (g === undefined || g === null) return resolvedWith(undefined);
     let p;
-    try { if (typeof g !== 'function') throw new TypeError("the iterator's return is not a function"); p = resolvedWith(g.call(it, why)); } catch (e) { return rejectedWith(e); }
-    return then(p, r => { if (!sync && (r === null || typeof r !== 'object')) throw new TypeError('The iterator did not return an object'); });
+    try { if (typeof g !== 'function') throw new TypeError("the iterator's return is not a function"); p = resolvedWith(stApply(g, it, [why])); } catch (e) { return rejectedWith(e); }
+    return then(p, r => { if (r === null || (typeof r !== 'object' && typeof r !== 'function')) throw new TypeError('The iterator did not return an object'); });
   }, 0);
 };
 const pipeOptions = (o, what) => {
@@ -610,8 +616,8 @@ const teeBytes = r => {
         reading = false;
         if (!c1) closeBytes(b1[ST].ctl);
         if (!c2) closeBytes(b2[ST].ctl);
-        if (b1[ST].ctl[ST].into.length) respondWith(b1[ST].ctl, 0);
-        if (b2[ST].ctl[ST].into.length) respondWith(b2[ST].ctl, 0);
+        if (!c1 && b1[ST].state === 'closed' && b1[ST].ctl[ST].into.length) respondWith(b1[ST].ctl, 0);
+        if (!c2 && b2[ST].state === 'closed' && b2[ST].ctl[ST].into.length) respondWith(b2[ST].ctl, 0);
         if (!c1 || !c2) d.resolve(undefined);
       },
       error: () => { reading = false; },
@@ -637,13 +643,13 @@ const teeBytes = r => {
         const mineOff = second ? c2 : c1, otherOff = second ? c1 : c2;
         if (!mineOff) closeBytes(mine[ST].ctl);
         if (!otherOff) closeBytes(other[ST].ctl);
-        if (chunk !== undefined) { if (!mineOff) newView(mine[ST].ctl, chunk); if (!otherOff && other[ST].ctl[ST].into.length) respondWith(other[ST].ctl, 0); }
+        if (chunk !== undefined) { if (!mineOff) newView(mine[ST].ctl, chunk); if (!otherOff && other[ST].state === 'closed' && other[ST].ctl[ST].into.length) respondWith(other[ST].ctl, 0); }
         if (!mineOff || !otherOff) d.resolve(undefined);
       },
       error: () => { reading = false; },
     });
   };
-  const newView = (c, view) => { const s = c[ST], p = s.into[0]; p.buffer = takeBuffer(view.buffer); respondInner(c, view.byteLength); };
+  const newView = (c, view) => { const s = c[ST], p = s.into[0], n = view.byteLength; p.buffer = takeBuffer(view.buffer); respondInner(c, n); };
   const pull1 = () => { if (reading) { again1 = true; return resolvedWith(undefined); } reading = true; const q = b1[ST].ctl.byobRequest; if (!q) pullDefault(); else pullInto(q[ST].view, false); return resolvedWith(undefined); };
   const pull2 = () => { if (reading) { again2 = true; return resolvedWith(undefined); } reading = true; const q = b2[ST].ctl.byobRequest; if (!q) pullDefault(); else pullInto(q[ST].view, true); return resolvedWith(undefined); };
   b1 = makeByteReadable(() => {}, pull1, why => { c1 = true; why1 = why; if (c2) d.resolve(cancelReadable(r, [why1, why2])); return d.promise; });
@@ -785,7 +791,7 @@ class WritableStream {
     const abort = method(k, 'abort', what), close = method(k, 'close', what), start = method(k, 'start', what), type = k.type, write = method(k, 'write', what);
     if (type !== undefined) throw new RangeError(`${what}: Invalid type is specified`);
     const size = sizeOf(st);
-    setupWritable(this, c => (start ? start.call(k, c) : undefined), write ? (v, c) => invokeP(write, k, v, c) : () => resolvedWith(undefined), close ? () => invokeP(close, k) : () => resolvedWith(undefined), abort ? w => invokeP(abort, k, w) : () => resolvedWith(undefined), highWater(st, 1), size);
+    setupWritable(this, c => (start ? stApply(start, k, [c]) : undefined), write ? (v, c) => invokeP(write, k, v, c) : () => resolvedWith(undefined), close ? () => invokeP(close, k) : () => resolvedWith(undefined), abort ? w => invokeP(abort, k, w) : () => resolvedWith(undefined), highWater(st, 1), size);
   }
   get locked() { slot(this, 'writable'); return writableLocked(this); }
   abort(reason = undefined) { if (!isA(this, 'writable')) return rejectedWith(new TypeError('Illegal invocation')); if (writableLocked(this)) return rejectedWith(new TypeError("Failed to execute 'abort' on 'WritableStream': Cannot abort a stream that already has a writer")); return abortWritable(this, reason); }
@@ -864,7 +870,7 @@ const transformEnqueue = (c, chunk) => {
   if (!canEnqueue(r[ST])) throw new TypeError("Failed to execute 'enqueue' on 'TransformStreamDefaultController': Readable side is not in a state that permits enqueue");
   try { enqueueDefault(r, chunk); } catch (e) { t.errorWritable(e); throw t.readable[ST].error; }
   const s = r[ST], on = !((readableLocked(s.stream) && readCount(s.stream) > 0) || desired(s) > 0);
-  if (on !== t.pressure) t.setPressure(true);
+  if (on !== t.pressure) t.setPressure(on);
 };
 class TransformStreamDefaultController {
   constructor() { illegal(); }
@@ -883,7 +889,7 @@ class TransformStream {
     if (readableType !== undefined) throw new RangeError(`${what}: Invalid readableType specified`);
     if (writableType !== undefined) throw new RangeError(`${what}: Invalid writableType specified`);
     const rh = highWater(rs, 0), rz = sizeOf(rs), wh = highWater(ws, 1), wz = sizeOf(ws);
-    setupTransform(this, c => (start ? start.call(o, c) : undefined), transform ? (v, c) => invokeP(transform, o, v, c) : (v, c) => { try { transformEnqueue(c, v); return resolvedWith(undefined); } catch (e) { return rejectedWith(e); } }, flush ? c => invokeP(flush, o, c) : () => resolvedWith(undefined), cancel ? w => invokeP(cancel, o, w) : () => resolvedWith(undefined), wh, wz, rh, rz);
+    setupTransform(this, c => (start ? stApply(start, o, [c]) : undefined), transform ? (v, c) => invokeP(transform, o, v, c) : (v, c) => { try { transformEnqueue(c, v); return resolvedWith(undefined); } catch (e) { return rejectedWith(e); } }, flush ? c => invokeP(flush, o, c) : () => resolvedWith(undefined), cancel ? w => invokeP(cancel, o, w) : () => resolvedWith(undefined), wh, wz, rh, rz);
   }
   get readable() { return slot(this, 'transform').readable; }
   get writable() { return slot(this, 'transform').writable; }
