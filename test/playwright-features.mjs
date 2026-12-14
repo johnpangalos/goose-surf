@@ -2137,6 +2137,67 @@ T.compression = async ({ page }) => {
     assert.ok(result.invalid && result.truncated && result.extra, format);
   }
 };
+T.compressionStreaming = async ({ page }) => {
+  // Mix repeating and high-entropy spans so compressed output exceeds zlib's
+  // internal block buffer before close() in both Goose and Chromium.
+  const raw = Buffer.alloc(131072);
+  let seed = 1;
+  for (let i = 0; i < raw.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    raw[i] = (i & 128) ? (i & 31) : (seed >>> 24);
+  }
+  for (const [format, pack, unpack] of [
+    ['gzip', gzipSync, gunzipSync], ['deflate', deflateSync, inflateSync],
+    ['deflate-raw', deflateRawSync, inflateRawSync],
+  ]) {
+    const packed = pack(raw);
+    const res = await page.evaluate(async ({ format, rawArr, packedArr }) => {
+      const feedAndMeasure = async (Ctor, src, step) => {
+        const s = new Ctor(format);
+        const w = s.writable.getWriter(), r = s.readable.getReader();
+        const chunks = [];
+        let emittedBeforeClose = 0, closed = false;
+        const reading = (async () => {
+          for (;;) {
+            const { value, done } = await r.read();
+            if (done) break;
+            chunks.push(value);
+            if (!closed) emittedBeforeClose += value.byteLength;
+          }
+        })();
+        const t0 = performance.now();
+        for (let i = 0; i < src.length; i += step) {
+          await w.write(new Uint8Array(src.slice(i, i + step)));
+        }
+        closed = true;
+        await w.close();
+        await reading;
+        const ms = performance.now() - t0;
+        const total = chunks.reduce((a, c) => a + c.byteLength, 0);
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+        return { out: Array.from(out), emittedBeforeClose, ms };
+      };
+      const enc = await feedAndMeasure(CompressionStream, rawArr, 1024);
+      const dec = await feedAndMeasure(DecompressionStream, packedArr, 256);
+      // Cancel many streams mid-flight to verify handle reuse without leaking slots.
+      for (let i = 0; i < 64; i++) {
+        const cs = new CompressionStream(format), ds = new DecompressionStream(format);
+        const cw = cs.writable.getWriter(), dw = ds.writable.getWriter();
+        cw.write(new Uint8Array(rawArr.slice(0, 128))).catch(() => {});
+        dw.write(new Uint8Array(packedArr.slice(0, 16))).catch(() => {});
+        await cs.readable.cancel();
+        await ds.readable.cancel();
+      }
+      return { enc, dec };
+    }, { format, rawArr: [...raw], packedArr: [...packed] });
+    assert.deepEqual(unpack(Buffer.from(res.enc.out)), raw, format + ' enc roundtrip');
+    assert.ok(res.enc.emittedBeforeClose > 0, format + ' enc emitted before close');
+    assert.deepEqual(Buffer.from(res.dec.out), raw, format + ' dec roundtrip');
+    assert.ok(res.dec.emittedBeforeClose > 0, format + ' dec emitted before close');
+  }
+};
 T.collectionChanges = async ({page}) => {
   await page.setContent('<main>' + '<b></b>'.repeat(80) + '</main>');
   const result = await page.evaluate(() => {

@@ -246,10 +246,10 @@ bytes and evict independently. Disabling Network or detaching clears that
 session’s cache. A new top-level document commit keeps only its own
 response. Durable messages are unsupported. HTTP content decoding uses libsoup,
 including Brotli on builds with that decoder. Character decoding is limited.
-Both hosts use the page engine’s Goose codec for gzip, deflate and
-deflate-raw in CompressionStream and DecompressionStream. Compression
-buffers the input until close. Decompression reprocesses the accumulated
-input on each write, which can be expensive for many small chunks.
+Both hosts use the page engine’s stateful Goose codec for gzip, deflate
+and deflate-raw in CompressionStream and DecompressionStream, emitting
+output incrementally with a bounded 32 KiB sliding window per active
+stream so small chunks run in linear time without replaying prior input.
 The native host admits up to 128 simultaneous page engines by default.
 Set `KS_MAX_ENGINES` to change this. `KS_MAX_PAGE_BYTES` defaults to
 134217728 (128 MiB). It limits each reply line and the pending write

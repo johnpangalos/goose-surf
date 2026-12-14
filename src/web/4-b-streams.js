@@ -896,7 +896,7 @@ class TransformStream {
 }
 tag(TransformStream, 'TransformStream');
 // A pair of streams the prelude transforms between.
-const makeTransform = (transform, flush) => { const t = {}; setupTransform(t, () => {}, (v, c) => { try { return resolvedWith(transform(v, x => transformEnqueue(c, x))); } catch (e) { return rejectedWith(e); } }, c => { try { return resolvedWith(flush(x => transformEnqueue(c, x))); } catch (e) { return rejectedWith(e); } }, () => resolvedWith(undefined), 1, () => 1, 0, () => 1); return t[ST]; };
+const makeTransform = (transform, flush, cancel) => { const t = {}; setupTransform(t, () => {}, (v, c) => { try { return resolvedWith(transform(v, x => transformEnqueue(c, x))); } catch (e) { return rejectedWith(e); } }, c => { try { return resolvedWith(flush(x => transformEnqueue(c, x))); } catch (e) { return rejectedWith(e); } }, cancel ? w => { try { return resolvedWith(cancel(w)); } catch (e) { return rejectedWith(e); } } : () => resolvedWith(undefined), 1, () => 1, 0, () => 1); return t[ST]; };
 const sizeFunctions = { count: { size() { return 1; } }.size, bytes: { size(chunk) { return chunk.byteLength; } }.size };
 for (const f of Object.values(sizeFunctions)) Object.defineProperty(f, 'name', { value: 'size', configurable: true });
 for (const [name, size] of [['CountQueuingStrategy', sizeFunctions.count], ['ByteLengthQueuingStrategy', sizeFunctions.bytes]]) {

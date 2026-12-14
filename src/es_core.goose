@@ -1320,6 +1320,12 @@ root struct Es {
     // 8,192 entries for PNG bands, 65,536 for small images, WebP or zlib.
     zhash: i32[>..] = [],
     zhash_base: i64 = 1,
+    // Persistent CompressionStream / DecompressionStream codec handles.
+    codecs: CodecStream[>..] = [],
+    codec_win: u8[>..] = [],
+    codec_tail: u8[>..] = [],
+    codec_huf: i64[>..] = [],
+    codec_hash: i32[>..] = [],
     root_box: i64 = -1,
     // WebAssembly: what the modules say
     w_src: u8[>..] = [],
@@ -1421,6 +1427,27 @@ struct WMod {
     datas: i64 = 0, ndatas: i64 = 0, count: i64 = -1, codes: i64 = 0, ncodes: i64 = 0, fcalls: i64 = 0, customs: i64 = 0, ncustoms: i64 = 0, refs: i64 = 0, src: i64 = 0, len: i64 = 0,
 }
 struct WInst { owner: i64 = -1, mod: i64 = 0, funcs: i64 = 0, tabs: i64 = 0, mems: i64 = 0, globs: i64 = 0, tags: i64 = 0, elems: i64 = 0, datas: i64 = 0 }
+const CODEC_WIN: i64 = 32768;
+const CODEC_TAIL: i64 = 65536;
+const CODEC_HUF: i64 = 912; // 3 * (16 + 288)
+const CODEC_HASH: i64 = 8192;
+struct CodecStream {
+    live: bool = false,
+    decode: bool = false,
+    fmt: u8 = 0,          // 0=deflate, 1=deflate-raw, 2=gzip
+    phase: u8 = 0,
+    bfinal: bool = false,
+    header_sent: bool = false,
+    acc: u64 = 0,
+    nbits: i64 = 0,
+    check: i64 = 0,
+    total: i64 = 0,
+    total_all: i64 = 0,
+    stored_rem: i64 = 0,
+    win_len: i64 = 0,
+    win_origin: i64 = 1,
+    tail_len: i64 = 0,
+}
 struct WFn { escaped: bool = false, ty: i64 = 0, inst: i64 = -1, code: i64 = -1, idx: i64 = 0, ps: i64 = 0, rs: i64 = 0, host: Val = Val {}, js: i64 = -1 }
 struct WTab { t: i64 = 0, start: i64 = 0, len: i64 = 0, cap: i64 = 0, hi: u64 = 0, has: bool = false, big: bool = false }
 struct WSharedView { memory: i64, buffer: i64 }

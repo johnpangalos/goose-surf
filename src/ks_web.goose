@@ -461,6 +461,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "thrownAt", 1569);
     web_fn(es, o, "feedLines", 1570);
     web_fn(es, o, "codec", 1580);
+    web_fn(es, o, "codecOpen", 1623);
+    web_fn(es, o, "codecStep", 1624);
+    web_fn(es, o, "codecClose", 1625);
     web_fn(es, o, "dropTimers", 1571);
     web_fn(es, o, "selection", 1568);
     web_fn(es, o, "highlight", 1613);
@@ -1752,6 +1755,18 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1580 {
         if a0.k != VK_STR || a1.k != VK_STR { return v_undef(), true; }
         return stream_codec(es, a0.r, a1.r, a2.r != 0, arg(es, ab, argc, 3).r != 0), true;
+    }
+    if id == 1623 {
+        if a0.k != VK_STR { return v_int(-1), true; }
+        return v_int(codec_open(es, a0.r, truthy(es, a1))), true;
+    }
+    if id == 1624 {
+        if a1.k != VK_STR { return v_undef(), true; }
+        return codec_step(es, a0.n as! i64, a1.r, truthy(es, a2)), true;
+    }
+    if id == 1625 {
+        codec_close(es, a0.n as! i64);
+        return v_undef(), true;
     }
     if id == 1570 { return v_int(es.hp_lines), true; } // feedLines(): the lines that the last feed went through
     if id == 1566 { let u = web_str(es, a0); return v_int(ns_index(es, u)), true; }

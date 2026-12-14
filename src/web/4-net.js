@@ -483,10 +483,11 @@ class TextEncoderStream {
 }
 transformMembers(TextEncoderStream);
 tag(TextEncoderStream, 'TextEncoderStream');
-// Reuse the page's image codecs. Only Brotli needs the optional host.
+// Reuse the page's image codecs with persistent streaming handles. Only Brotli needs the optional host.
 const codec = (format, bytes, decode, last) => format === 'brotli'
   ? K.ask(decode ? 'decompress' : 'compress', { format, bytes, last })
   : $.codec(format, bytes, decode, last);
+const codecRegistry = G.FinalizationRegistry ? new G.FinalizationRegistry(box => { if (box.h >= 0) { const h = box.h; box.h = -1; $.codecClose(h); } }) : null;
 const FORMATS = ['deflate', 'deflate-raw', 'gzip', 'brotli'];
 const formatOf = (f, what) => { f = str(f); if (!FORMATS.includes(f)) throw new TypeError(`Failed to construct '${what}': Unsupported compression format: '${f}'`); return f; };
 const chunkBytes = v => { if (v === null || typeof v !== 'object' || (!ArrayBuffer.isView(v) && !isBuffer(v)) || $.bufferInfo(ArrayBuffer.isView(v) ? v.buffer : v, 1)) throw new TypeError('The provided value is not of type \'(ArrayBuffer or ArrayBufferView)\''); return pack(v); };
@@ -494,8 +495,31 @@ class CompressionStream {
   constructor(format) {
     need(1, arguments, "'CompressionStream'");
     format = formatOf(format, 'CompressionStream');
-    let all = '';
-    hide(this, TS, makeTransform(chunk => { all += chunkBytes(chunk); }, put => { put(unpack(codec(format, all, false, true).bytes)); }));
+    if (format === 'brotli') {
+      let all = '';
+      hide(this, TS, makeTransform(chunk => { all += chunkBytes(chunk); }, put => { put(unpack(codec(format, all, false, true).bytes)); }));
+      return;
+    }
+    const box = { h: $.codecOpen(format, false) };
+    if (codecRegistry) codecRegistry.register(this, box, box);
+    const close = () => {
+      if (box.h >= 0) { const h = box.h; box.h = -1; $.codecClose(h); }
+      if (codecRegistry) codecRegistry.unregister(box);
+    };
+    hide(this, TS, makeTransform((chunk, put) => {
+      const b = chunkBytes(chunk);
+      if (b === '') return;
+      const r = $.codecStep(box.h, b, false);
+      if (r.bytes) put(unpack(r.bytes));
+      if (r.error) { close(); throw new TypeError(r.error); }
+    }, put => {
+      if (box.h < 0) return;
+      const h = box.h; box.h = -1;
+      if (codecRegistry) codecRegistry.unregister(box);
+      const r = $.codecStep(h, '', true);
+      if (r.bytes) put(unpack(r.bytes));
+      if (r.error) throw new TypeError(r.error);
+    }, close));
   }
 }
 transformMembers(CompressionStream);
@@ -504,15 +528,46 @@ class DecompressionStream {
   constructor(format) {
     need(1, arguments, "'DecompressionStream'");
     format = formatOf(format, 'DecompressionStream');
-    let all = '', given = 0, ended = false;
-    const go = (put, last) => {
-      const r = codec(format, all, true, last);
-      if (r.bytes && r.bytes.length > given) { const t = r.bytes.slice(given); given = r.bytes.length; put(unpack(t)); }
+    if (format === 'brotli') {
+      let all = '', given = 0, ended = false;
+      const go = (put, last) => {
+        const r = codec(format, all, true, last);
+        if (r.bytes && r.bytes.length > given) { const t = r.bytes.slice(given); given = r.bytes.length; put(unpack(t)); }
+        if (r.error) throw new TypeError(r.error);
+        ended = r.ended;
+        if (r.extra) throw new TypeError('Junk found after end of compressed data.');
+      };
+      hide(this, TS, makeTransform((chunk, put) => { const b = chunkBytes(chunk); if (b === '') return; if (ended) throw new TypeError('Junk found after end of compressed data.'); all += b; go(put, false); }, put => { go(put, true); }));
+      return;
+    }
+    const box = { h: $.codecOpen(format, true) };
+    if (codecRegistry) codecRegistry.register(this, box, box);
+    let ended = false;
+    const close = () => {
+      if (box.h >= 0) { const h = box.h; box.h = -1; $.codecClose(h); }
+      if (codecRegistry) codecRegistry.unregister(box);
+    };
+    hide(this, TS, makeTransform((chunk, put) => {
+      const b = chunkBytes(chunk);
+      if (b === '') return;
+      if (ended) { close(); throw new TypeError('Junk found after end of compressed data.'); }
+      const r = $.codecStep(box.h, b, false);
+      if (r.bytes) put(unpack(r.bytes));
+      if (r.error) { close(); throw new TypeError(r.error); }
+      ended = r.ended;
+      if (ended) { box.h = -1; if (codecRegistry) codecRegistry.unregister(box); }
+      if (r.extra) throw new TypeError('Junk found after end of compressed data.');
+    }, put => {
+      if (ended) { close(); return; }
+      if (box.h < 0) throw new TypeError('Invalid or incomplete compressed data');
+      const h = box.h; box.h = -1;
+      if (codecRegistry) codecRegistry.unregister(box);
+      const r = $.codecStep(h, '', true);
+      if (r.bytes) put(unpack(r.bytes));
       if (r.error) throw new TypeError(r.error);
       ended = r.ended;
       if (r.extra) throw new TypeError('Junk found after end of compressed data.');
-    };
-    hide(this, TS, makeTransform((chunk, put) => { const b = chunkBytes(chunk); if (b === '') return; if (ended) throw new TypeError('Junk found after end of compressed data.'); all += b; go(put, false); }, put => { go(put, true); }));
+    }, close));
   }
 }
 transformMembers(DecompressionStream);
