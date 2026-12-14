@@ -476,7 +476,8 @@ struct Counter { name: i64, n: i64, rev: bool }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
-struct StyleExtra { full: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1 }
+struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
+struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -978,6 +979,8 @@ root struct Es {
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> declarations of its running animations
+    anim_watch: dictionary<i64,i64> = dictionary<i64,i64> {}, // dynamic keyframe targets: 0 clean, 1 queued
+    anim_restyle: i64[>..] = [],
     css_moving: i64[>..] = [],              // elements with an animation-name
     css_slot: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> its place in css_base
     anim_slot: dictionary<i64, i64> = dictionary<i64, i64> {}, anim_base: CVal[>..] = [], anim_new: i64[>..] = [],   // what elements' animations were, and whose are not
@@ -1072,6 +1075,7 @@ root struct Es {
     mkeys: i64[>..] = [],
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
+    motion_values: MotionValue[>..] = [],
     cvals: CVal[>..] = [],
     axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},

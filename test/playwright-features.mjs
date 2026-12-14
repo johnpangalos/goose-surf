@@ -4528,6 +4528,85 @@ T.shapeAnimation = async ({page}) => {
   ]);
 };
 
+T.animationContext = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    @keyframes slide { from { margin-left: 1em } to { margin-left: 20px } }
+    @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  </style><main><i></i><div></div></main>`);
+  const result = await page.evaluate(() => {
+    const n = document.querySelector('div'), sheet = document.querySelector('style');
+    const style = getComputedStyle(n), result = [];
+    n.style.animation = 'fade 1s linear -.5s both paused, fade 2s linear -.5s both paused';
+    const [first, second] = n.getAnimations();
+    result.push([n.getAnimations().length, first !== second, style.opacity]);
+    n.style.animationName = 'fade';
+    result.push([n.getAnimations()[0] === first, n.getAnimations().length, style.opacity]);
+    n.style.animation = 'slide 1s linear -.5s both paused';
+    n.style.fontSize = '10px';
+    const a = n.getAnimations()[0];
+    result.push(style.marginLeft);
+    n.style.fontSize = '30px';
+    result.push(style.marginLeft);
+    sheet.textContent = '@keyframes slide {from{margin-left:20px} to{margin-left:40px}}';
+    result.push([style.marginLeft, n.getAnimations()[0] === a]);
+    a.effect.setKeyframes({marginLeft:['4px','12px']});
+    sheet.textContent = '@keyframes slide {from{margin-left:10px} to{margin-left:40px}}';
+    result.push(a.effect.getKeyframes().map(f => f.marginLeft));
+    sheet.textContent = '';
+    result.push([style.marginLeft, n.getAnimations().length]);
+    n.style.setProperty('--shift', '10px');
+    const effect = n.animate({left:['var(--shift)', '20px'],
+      transform:['translateX(0)', 'translateX(calc(10px * sibling-index()))']}, {duration:100, fill:'both'});
+    effect.pause();
+    effect.currentTime = 50;
+    result.push([style.left, style.transform]);
+    n.style.setProperty('--shift', '60px');
+    n.parentNode.prepend(n);
+    result.push([style.left, style.transform]);
+    effect.cancel();
+    n.style.setProperty('--shift', '30px');
+    effect.play();
+    effect.pause();
+    effect.currentTime = 50;
+    result.push(style.left);
+    const owner = new Animation(effect.effect, document.timeline);
+    owner.pause();
+    owner.currentTime = 50;
+    n.style.setProperty('--shift', '70px');
+    result.push(style.left);
+    return result;
+  });
+  assert.deepEqual(result, [[2,true,'0.25'],[true,1,'0.5'],'15px','25px',['30px',true],['4px','12px'],['0px',0],
+    ['15px','matrix(1, 0, 0, 1, 10, 0)'], ['40px','matrix(1, 0, 0, 1, 5, 0)'],'25px','45px']);
+};
+T.underlyingEffects = async ({page}) => {
+  await page.setContent('<!doctype html><div style="opacity:.8;margin-left:8px"></div>');
+  const samples = await page.evaluate(() => {
+    const n = document.querySelector('div'), style = getComputedStyle(n);
+    const start = (opacity, marginLeft) => {
+      const a = n.animate({opacity:[opacity], marginLeft:[marginLeft]}, {duration:100, fill:'both'});
+      a.pause();
+      a.currentTime = 50;
+      return a;
+    };
+    const read = () => [style.opacity,style.marginLeft];
+    const a = start(.5, '18px'), out = [read()];
+    n.style.opacity = '.3';
+    n.style.marginLeft = '30px';
+    out.push(read());
+    const b = start(.8, '8px');
+    out.push(read());
+    a.currentTime = 75;
+    out.push(read());
+    a.cancel();
+    out.push(read());
+    b.cancel();
+    out.push(read());
+    return out;
+  });
+  assert.deepEqual(samples, [['0.65','13px'],['0.4','24px'],['0.6','16px'],
+    ['0.625','14.5px'],['0.55','19px'],['0.3','30px']]);
+};
 T.siblingAnimations = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     @property --delay { syntax: "<time>"; inherits: false; initial-value: 0s }

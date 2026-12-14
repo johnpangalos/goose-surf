@@ -1328,8 +1328,24 @@ fn css_wide_all(es: Es&, code: i64, v: CVal, imp: bool) {
 // Which part of a transition or animation a token is, given how many times
 // came before it.
 fn css_motion_part(es: const Es&, anim: bool, t: VTok, times: i64, named: bool) -> i64 {
-    if t.t == VT_DIM { if times == 0 { return 1; } return 3; }
-    if t.t == VT_FUNC { return 2; }
+    if t.t == VT_DIM { if times == 0 && t.a >= 0.0 { return 1; } return 3; }
+    if t.t == VT_FUNC {
+        if !css_is_math(es, t.s) { return 2; }
+        // Time calculations occupy the same slots as dimensions. A
+        // number calculation can instead supply the iteration count.
+        for i in t.lo..t.hi {
+            if ascii_lower(es.units[i] as i64) != 's' || i == t.lo { continue; }
+            var prev = i - 1;
+            if prev > t.lo && ascii_lower(es.units[prev] as i64) == 'm' { prev -= 1; }
+            if es.units[prev] >= '0' && es.units[prev] <= '9' {
+                if times == 0 { return 1; }
+                return 3;
+            }
+        }
+        if anim { return 4; }
+        if times == 0 { return 1; }
+        return 3;
+    }
     if t.t == VT_NUM { return 4; }
     if t.t == VT_IDENT {
         if str_eq_ascii(es, t.s, "ease") || str_eq_ascii(es, t.s, "linear") || str_eq_ascii(es, t.s, "ease-in") || str_eq_ascii(es, t.s, "ease-out") || str_eq_ascii(es, t.s, "ease-in-out") || str_eq_ascii(es, t.s, "step-start") || str_eq_ascii(es, t.s, "step-end") { return 2; }
@@ -1337,6 +1353,7 @@ fn css_motion_part(es: const Es&, anim: bool, t: VTok, times: i64, named: bool) 
             if str_eq_ascii(es, t.s, "normal") || str_eq_ascii(es, t.s, "allow-discrete") { return 4; }
             return 0;
         }
+        if str_eq_ascii(es, t.s, "auto") && times == 0 { return 1; }
         if str_eq_ascii(es, t.s, "infinite") { return 4; }
         if str_eq_ascii(es, t.s, "normal") || str_eq_ascii(es, t.s, "reverse") || str_eq_ascii(es, t.s, "alternate") || str_eq_ascii(es, t.s, "alternate-reverse") { return 5; }
         if str_eq_ascii(es, t.s, "forwards") || str_eq_ascii(es, t.s, "backwards") || str_eq_ascii(es, t.s, "both") || str_eq_ascii(es, t.s, "none") { return 6; }
@@ -1363,7 +1380,7 @@ fn css_motion_parts(es: Es&, anim: bool, m: i64, n: i64, imp: bool) {
             while i < m + n && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
                 let t = es.vt[i];
                 var part = css_motion_part(es, anim, t, times, found);
-                if t.t == VT_DIM { times += 1; }
+                if part == 1 { times += 1; }
                 // a keyword whose part is taken is the name
                 if anim && t.t == VT_IDENT && part > 0 { if used / (1 << part) % 2 == 1 { part = 0; } else { used += 1 << part; } }
                 if part == f && !found {
@@ -3195,6 +3212,7 @@ fn style_update(es: Es&) {
     es.sh_cache_gen += 1;
     es.styles.clear();
     es.style_ext.clear();
+    es.motion_values.clear();
     style_row_gen += 1;
     font_cache_gen += 1;
     es.feats_used = false;
@@ -3346,6 +3364,12 @@ fn match_syntax(es: const Es&, s: i64) -> i64 {
 }
 // Resolve definitions after all active sheets have established layer order.
 fn css_named_rules(es: Es&) {
+    // Reconcile running animations on a sheet rebuild. The name and all
+    // eight timing properties can be unchanged even if the rule went away.
+    if es.anim_slot.count > 0 && (es.keyframes.count > 0 || es.named_use.len > 0) {
+        es.anim_slot.clear();
+        es.anim_base.clear();
+    }
     es.keyframes.clear();
     es.named_at.clear();
     for i in es.named_use.len {
@@ -4452,6 +4476,12 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
 // Note what moves on element n: its animations, what changed under a
 // transition; then put the values of running animations over its style.
 fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
+    // Relative keyframes follow the cascade for this element. Report a
+    // target at most once until the page asks for its next motion update.
+    if es.anim_watch.count > 0 && dict_or(es.anim_watch,n,-1) == 0 {
+        es.anim_watch.insert(n,1);
+        es.anim_restyle.push(n);
+    }
     if sv(es, st, X_ANIMATION_NAME).k == CV_STR && s_kw(es, st, X_DISPLAY) != W_NONE {
         es.css_moving.push(n);
         var at = dict_or(es.anim_slot, n, -1);
@@ -4529,6 +4559,14 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64) {
         var local = false;
         for j in dn {
             let p = decl_prop(es, st, es.decls[m + j]);
+            // Keep only the longhands replaced by the overlay. A missing
+            // keyframe inherits the current cascade underneath the effect.
+            if p >= 0 && p < NX {
+                let x = st_ext_at(es, st);
+                let before = MotionValue { previous: es.style_ext[x].underlying, prop: p as i32, value: sv(es, st, p) };
+                es.style_ext[x].underlying = es.motion_values.len as i32;
+                es.motion_values.push(before);
+            }
             if p == X_TRANSFORM || p == X_OPACITY { moving = true; }
             else { local = true; }
         }
@@ -4563,11 +4601,24 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     style_now(es);
     let src = es.nodes[n].style;
     if src < 0 { return 0; }
-    let from = es.styles[src];
+    var from = es.styles[src];
+    let prev_node = es.cx_node;
+    let prev_st = es.cx_st;
+    let prev_lh = es.cx_lh;
     let st = es.styles.len;
+    es.cx_node = n; es.cx_st = st; es.cx_lh = st;
     es.styles.push(from);
     es.styles[st].values = es.cvals.len as i32;
     for p in NX { let v = es.cvals[es.styles[src].values + p]; es.cvals.push(v); }
+    if from.extra >= 0 {
+        var i: i64 = es.style_ext[from.extra].underlying;
+        while i >= 0 {
+            let item = es.motion_values[i];
+            es.cvals[es.styles[st].values + item.prop] = item.value;
+            i = item.previous;
+        }
+    }
+    if from.plain_vars != -2 { from.vars = from.plain_vars; es.styles[st].vars = from.vars; }
     es.fs_base = 16.0;
     if from.parent >= 0 { es.fs_base = s_fs(es, from.parent); }
     es.fs_base *= style_grown(es, st);
@@ -4612,6 +4663,7 @@ fn style_values(es: Es&, n: i64, text: i64) -> i64 {
     es.decls.resize(m);
     es.cvals.resize(es.styles[st].values);
     es.styles.resize(st);
+    es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
     return k;
 }
 // Presentational attributes.
@@ -6104,7 +6156,10 @@ fn css_units_color(es: Es&, c: i64) {
 }
 // Text of a computed value.
 fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
-    var v = sv(es, st, p);
+    return css_longhand_text(es, st, p, sv(es, st, p));
+}
+fn css_longhand_text(es: Es&, st: i64, p: i64, value: CVal) -> i64 {
+    var v = value;
     if v.k == CV_STR { return v.s; }
     let z = st_zoom(es, st);
     if v.k == CV_LEN { if p == X_FONT_SIZE { v.a = min(10000.0, v.a); } v.a = v.a / z; }
@@ -6138,7 +6193,8 @@ fn css_value_text(es: Es&, st: i64, p: i64) -> i64 {
     }
     if v.k == CV_KW && !(v.s == W_CURRENTCOLOR) { return v.s; }
     let u0 = es.units.len;
-    if v.k == CV_COLOR || v.k == CV_KW { css_units_color(es, s_color(es, st, p)); }
+    if v.k == CV_COLOR { css_units_color(es, cv_rgba(v)); }
+    else if v.k == CV_KW { css_units_color(es, if p == X_COLOR { 0 } else { s_color_own(es, st) }); }
     else if v.k == CV_NUM {
         if p == X_LINE_HEIGHT { units_num(es, v.a * s_fs(es, st) / z); units_ascii(es, "px"); }
         else if css_whole(p) { num_to_units(es.units, v.a, es.buf); }

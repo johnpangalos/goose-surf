@@ -275,6 +275,7 @@ fn gc_text(es: Es&) {
         for v in es.css_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for v in es.css_base_was { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for v in es.anim_base { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
+        for u in es.motion_values { if u.value.k != CV_COLOR { gc_keep_text(es, u.value.s); } }
         for v in es.css_prev { if v.k != CV_COLOR { gc_keep_text(es, v.s); } }
         for m in es.css_moves { gc_keep_text(es, m.was); gc_keep_text(es, m.now); }
         // This memo uses string IDs. Rebuild it on demand after recycling.
@@ -1446,7 +1447,7 @@ fn gc_dom(es: Es&) {
         let d = es.nodes[i];
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
         if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 ||
-            es.css_slot.contains(i) || es.anim_slot.contains(i) || es.css_over.contains(i) { continue; }
+            es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
         var a: i64 = d.attr;
         while a >= 0 {
             let next: i64 = es.attrs[a].next;

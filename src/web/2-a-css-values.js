@@ -2,7 +2,7 @@
 // Reads CSS values into tokens, matches them against the value definition
 // syntax of the specifications, and prints them in their canonical form.
 const CSSV = (() => {
-const low = s => (/[A-Z]/.test(s) ? s.replace(/[A-Z]+/g, x => x.toLowerCase()) : s);
+const low = s => $.asciiLower(typeof s === 'string' ? s : str(s));
 
 // ------------------------------------------------------------- tokens
 // {t: kind, w: whitespace came before, s, e: range in the text}. Kinds:
@@ -181,13 +181,14 @@ const rawText = T => { let o = ''; T.forEach((t, i) => { o += (t.w && i ? ' ' : 
 // -------------------------------------------------------------- units
 // While a computed value is wanted, C says what relative things mean.
 let C = null;
+let ctxUsed = false, urlUsed = false, lastPure = 0;
 const LENGTHS = { px: 1, cm: 96 / 2.54, mm: 9.6 / 2.54, q: 2.4 / 2.54, in: 96, pt: 4 / 3, pc: 16 };
 const RELATIVE = new Set('em rem ex rex cap rcap ch rch ic ric lh rlh vw vh vi vb vmin vmax svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax cqw cqh cqi cqb cqmin cqmax'.split(' '));
 const UNITS = { deg: ['angle', 1], grad: ['angle', 0.9], rad: ['angle', 180 / Math.PI], turn: ['angle', 360], s: ['time', 1], ms: ['time', 0.001], hz: ['frequency', 1], khz: ['frequency', 1000], dppx: ['resolution', 1], x: ['resolution', 1], dpi: ['resolution', 1 / 96], dpcm: ['resolution', 2.54 / 96], fr: ['flex', 1] };
 for (const u in LENGTHS) UNITS[u] = ['length', LENGTHS[u]];
 for (const u of RELATIVE) UNITS[u] = ['length', 0];
 const CANON = { length: 'px', angle: 'deg', time: 's', frequency: 'hz', resolution: 'dppx', flex: 'fr' };
-const perUnit = u => { if (!C) return 0; const v = C.unit(u); return v === undefined ? 0 : v; };
+const perUnit = u => { if (!C) return 0; ctxUsed = true; const v = C.unit(u); return v === undefined ? 0 : v; };
 // A numeric value in canonical units, as far as it is known now.
 const canon = (v, u) => {
   const d = UNITS[u];
@@ -254,7 +255,7 @@ const mathFn = t => {
   let name = t.l;
   if (name === '-webkit-calc' || name === '-moz-calc') name = 'calc';
   if (name === 'anchor' || name === 'anchor-size') { const s = anchors(t); return s ? { k: 'x', s, type: 'length' } : null; }
-  if (name === 'sibling-index' || name === 'sibling-count') { if (t.a.length) return null; const v = C && C.sibling ? C.sibling(name) : undefined; return v === undefined ? { k: 'x', s: name + '()', type: '' } : N(v); }
+  if (name === 'sibling-index' || name === 'sibling-count') { if (t.a.length) return null; if (C && C.sibling) ctxUsed = true; const v = C && C.sibling ? C.sibling(name) : undefined; return v === undefined ? { k: 'x', s: name + '()', type: '' } : N(v); }
   const ar = ARITY[name];
   if (!ar) return null;
   const parts = splitComma(t.a);
@@ -466,7 +467,12 @@ const numeric = (t, want, lo, hi) => {
 };
 const LEAF = {
   string: t => (t.t === 's' ? strText(t.v) : null),
-  url: t => (t.t === 'u' ? urlText(C && C.url ? C.url(t.v) : t.v) : t.t === 'f' && t.l === 'url' && t.a.length && t.a[0].t === 's' && t.a.length === 1 ? urlText(C && C.url ? C.url(t.a[0].v) : t.a[0].v) : t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's' ? `src(${strText(t.a[0].v)})` : null),
+  url: t => {
+    if (t.t === 'u') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.v) : t.v); }
+    if (t.t === 'f' && t.l === 'url' && t.a.length === 1 && t.a[0].t === 's') { if (C && C.url) urlUsed = true; return urlText(C && C.url ? C.url(t.a[0].v) : t.a[0].v); }
+    if (t.t === 'f' && t.l === 'src' && t.a.length === 1 && t.a[0].t === 's') return `src(${strText(t.a[0].v)})`;
+    return null;
+  },
   ident: t => (t.t === 'i' ? idText(t.v) : null),
   'custom-ident': t => (t.t === 'i' && !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null),
   'dashed-ident': t => (t.t === 'i' && t.v.startsWith('--') ? idText(t.v) : null),
@@ -578,11 +584,11 @@ const readColor = t => {
     return { sp: 'srgb', c: n.slice(0, 3).map(x => x / 255), a: n.length > 3 ? n[3] / 255 : 1, old: true };
   }
   if (t.t === 'i') {
-    if (t.l === 'currentcolor') return C ? C.color() : { text: 'currentcolor' };
+    if (t.l === 'currentcolor') { if (C) ctxUsed = true; return C ? C.color() : { text: 'currentcolor' }; }
     if (t.l === 'transparent') return C ? { sp: 'srgb', c: [0, 0, 0], a: 0, old: true } : { text: 'transparent' };
     const n = bytesOf(t);
     if (n) return C ? { sp: 'srgb', c: n.slice(0, 3).map(x => x / 255), a: 1, old: true } : { text: t.l };
-    if (SYSTEM.has(t.l)) { if (!C) return { text: t.l }; const s = C.system && C.system(t.l); return s ? { sp: 'srgb', c: s.slice(0, 3).map(x => x / 255), a: s[3] === undefined ? 1 : s[3], old: true } : { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; }
+    if (SYSTEM.has(t.l)) { if (!C) return { text: t.l }; ctxUsed = true; const s = C.system && C.system(t.l); return s ? { sp: 'srgb', c: s.slice(0, 3).map(x => x / 255), a: s[3] === undefined ? 1 : s[3], old: true } : { sp: 'srgb', c: [0, 0, 0], a: 1, old: true }; }
     return null;
   }
   if (t.t !== 'f') return null;
@@ -594,6 +600,7 @@ const readColor = t => {
     if (p.length !== 2 || p.some(x => x.length !== 1)) return null;
     const a = readColor(p[0][0]), b = readColor(p[1][0]);
     if (!a || !b) return null;
+    if (C) ctxUsed = true;
     return C ? (C.dark && C.dark() ? b : a) : { text: `light-dark(${colText(a)}, ${colText(b)})` };
   }
   if (name === 'color-mix') return colorMix(t.a);
@@ -865,10 +872,10 @@ const repMatch = (m, lo, hi, comma) => (T, i, k) => {
   return step(0, i, []);
 };
 const fnMatch = (name, inner) => {
-  const ser = SERIAL[name + '()'];
+  const ser = SERIAL[name + '()'], lo = low(name);
   return (T, i, k) => {
     const t = T[i];
-    if (!t || t.t !== 'f' || t.l !== low(name)) return null;
+    if (!t || t.t !== 'f' || t.l !== lo) return null;
     let p = inner(t.a, 0, (j, p) => (j === t.a.length ? p : null));
     if (!p) return null;
     if (ser) { p = ser(p); if (!p) return null; }
@@ -934,5 +941,16 @@ return {
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,
+  runTracked(f) {
+    const prevCtx = ctxUsed, prevUrl = urlUsed;
+    ctxUsed = false; urlUsed = false;
+    try { return f(); }
+    finally {
+      lastPure = (ctxUsed ? 1 : 0) | (urlUsed ? 2 : 0);
+      ctxUsed = prevCtx || ctxUsed;
+      urlUsed = prevUrl || urlUsed;
+    }
+  },
+  pureFlags: () => lastPure,
 };
 })();

@@ -1028,10 +1028,36 @@ short('border-radius', CORNERS.map(c => `border-${c}-radius`), T => {
   const r = {};
   CORNERS.forEach((c, i) => { const x = v[0][i], y = (v[1] || v[0])[i]; r[`border-${c}-radius`] = x === y ? x : `${x} ${y}`; });
   return r;
-}, g => { const v = CORNERS.map(c => tokenize(g(`border-${c}-radius`)).map(t => CSSV.tokText(t))), raw = CORNERS.map(c => splitTop(g(`border-${c}-radius`))); const a = four(raw.map(x => x[0])).join(' '), b = four(raw.map(x => x[1] || x[0])).join(' '); return a === b ? a : `${a} / ${b}`; });
+}, g => { const raw = CORNERS.map(c => splitTop(g(`border-${c}-radius`))); const a = four(raw.map(x => x[0])).join(' '), b = four(raw.map(x => x[1] || x[0])).join(' '); return a === b ? a : `${a} / ${b}`; });
 // A value's parts, split on spaces outside brackets.
-const splitTop = s => { const out = []; let d = 0, q = '', cur = ''; for (const c of s) { if (q) { cur += c; if (c === q) q = ''; continue; } if (c === '"') q = c; if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; if (c === ' ' && !d) { if (cur) out.push(cur); cur = ''; } else cur += c; } if (cur) out.push(cur); return out; };
-const splitList = s => { const out = []; let d = 0, q = '', cur = ''; for (const c of s) { if (q) { cur += c; if (c === q) q = ''; continue; } if (c === '"') q = c; if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; if (c === ',' && !d) { out.push(cur.trim()); cur = ''; } else cur += c; } out.push(cur.trim()); return out; };
+const splitTop = s => {
+  if (!s.includes(' ')) return s ? [s] : [];
+  const out = []; let d = 0, q = '', start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = ''; continue; }
+    if (c === '"') q = c;
+    else if (c === '(' || c === '[') d++;
+    else if (c === ')' || c === ']') d--;
+    else if (c === ' ' && !d) { if (i > start) out.push(s.slice(start, i)); start = i + 1; }
+  }
+  if (start < s.length) out.push(s.slice(start));
+  return out;
+};
+const splitList = s => {
+  if (!s.includes(',')) return [s.trim()];
+  const out = []; let d = 0, q = '', start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = ''; continue; }
+    if (c === '"') q = c;
+    else if (c === '(' || c === '[') d++;
+    else if (c === ')' || c === ']') d--;
+    else if (c === ',' && !d) { out.push(s.slice(start, i).trim()); start = i + 1; }
+  }
+  out.push(s.slice(start).trim());
+  return out;
+};
 for (const [name, list] of [['corner-shape', CORNERS], ['corner-top-shape', ['top-left', 'top-right']], ['corner-right-shape', ['top-right', 'bottom-right']], ['corner-bottom-shape', ['bottom-left', 'bottom-right']], ['corner-left-shape', ['top-left', 'bottom-left']], ['corner-block-start-shape', ['start-start', 'start-end']], ['corner-block-end-shape', ['end-start', 'end-end']], ['corner-inline-start-shape', ['start-start', 'end-start']], ['corner-inline-end-shape', ['start-end', 'end-end']]]) {
   const longs = list.map(c => `corner-${c}-shape`);
   if (longs.length === 4) boxShort(name, longs.join(' ')); else pairShort(name, ...longs);
@@ -1145,23 +1171,48 @@ short('mask', [...MK, ...MB], T => {
 // Lists of animations and transitions.
 const ANIM = [['animation-duration', t => value('animation-duration', [t])], ['animation-timing-function', t => value('animation-timing-function', [t])], ['animation-delay', t => value('animation-delay', [t])], ['animation-iteration-count', t => value('animation-iteration-count', [t])], ['animation-direction', t => value('animation-direction', [t])], ['animation-fill-mode', t => value('animation-fill-mode', [t])], ['animation-play-state', t => value('animation-play-state', [t])], ['animation-name', t => value('animation-name', [t])], ['animation-timeline', () => null]];
 const listed = (parts, table) => { const o = {}; for (const t of parts) { let hit = false; for (const [p, f] of table) { if (p in o) continue; const s = f(t); if (s === null) continue; o[p] = s; hit = true; break; } if (!hit) return null; } for (const [p] of table) if (!(p in o)) o[p] = initial(p); return o; };
+const ANIM_NAMES = ANIM.slice(0, 8).map(x => x[0]);
+const TRANS_NAMES = ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior'];
 short('animation', [...ANIM.map(x => x[0]), 'animation-range-start', 'animation-range-end'], T => { const r = layers(T, p => listed(p, ANIM)); if (!r) return null; r['animation-range-start'] = 'normal'; r['animation-range-end'] = 'normal'; r['animation-timeline'] = 'auto'; return r; }, g => {
   if (g('animation-range-start') !== 'normal' || g('animation-range-end') !== 'normal' || g('animation-timeline') !== 'auto') return '';
-  const names = ANIM.slice(0, 8).map(x => x[0]), v = columns(g, names);
+  const d = g('animation-duration'), f = g('animation-timing-function'), l = g('animation-delay'), ic = g('animation-iteration-count'), dir = g('animation-direction'), fm = g('animation-fill-mode'), ps = g('animation-play-state'), name = g('animation-name');
+  if (!d.includes(',') && !f.includes(',') && !l.includes(',') && !ic.includes(',') && !dir.includes(',') && !fm.includes(',') && !ps.includes(',') && !name.includes(',')) {
+    const out = [];
+    if ((d !== 'auto' && d !== '0s') || l !== '0s' || low(name) === 'auto') out.push(d);
+    if (f !== 'ease' || clash('animation-timing-function', name)) out.push(f);
+    if (l !== '0s') out.push(l);
+    if (ic !== '1' || clash('animation-iteration-count', name)) out.push(ic);
+    if (dir !== 'normal' || clash('animation-direction', name)) out.push(dir);
+    if (fm !== 'none' || clash('animation-fill-mode', name)) out.push(fm);
+    if (ps !== 'running' || clash('animation-play-state', name)) out.push(ps);
+    if (name !== 'none') out.push(name);
+    return out.length ? out.join(' ') : 'none';
+  }
+  const v = columns(g, ANIM_NAMES);
   if (!v) return '';
   return v[0].map((_, i) => {
-    const o = names.map((n, j) => [n, v[j][i]]), name = o[7][1], show = (n, x, j) => (n === 'animation-duration' ? x !== 'auto' && (x !== '0s' || v[2][i] !== '0s') : x !== initial(n)) || clash(n, name);
+    const o = ANIM_NAMES.map((n, j) => [n, v[j][i]]), nm = o[7][1], show = (n, x, j) => (n === 'animation-duration' ? (x !== 'auto' && x !== '0s') || v[2][i] !== '0s' || low(nm) === 'auto' : x !== initial(n)) || clash(n, nm);
     const out = o.slice(0, 7).filter(([n, x], j) => show(n, x, j)).map(x => x[1]);
-    if (name !== 'none') out.push(name);
+    if (nm !== 'none') out.push(nm);
     return out.length ? out.join(' ') : 'none';
   }).join(', ');
 });
 const clash = (p, name) => { const id = low(name); if (id === 'none') return false; switch (p) { case 'animation-timing-function': return /^(linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end)$/.test(id); case 'animation-iteration-count': return id === 'infinite'; case 'animation-direction': return /^(normal|reverse|alternate|alternate-reverse)$/.test(id); case 'animation-fill-mode': return /^(forwards|backwards|both)$/.test(id); case 'animation-play-state': return /^(running|paused)$/.test(id); } return false; };
 const TRANS = [['transition-property', () => null], ['transition-duration', t => value('transition-duration', [t])], ['transition-timing-function', t => value('transition-timing-function', [t])], ['transition-delay', t => value('transition-delay', [t])], ['transition-behavior', t => value('transition-behavior', [t])], ['transition-property', t => (t.t === 'i' ? value('transition-property', [t]) : null)]];
-short('transition', ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior'], T => { const n = chars(T, ',').length; return layers(T, p => { const r = listed(p, TRANS.slice(1)); return r && r['transition-property'] === 'none' && n > 1 ? null : r; }); }, g => {
-  const names = ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior'], v = columns(g, names);
+short('transition', TRANS_NAMES, T => { const n = chars(T, ',').length; return layers(T, p => { const r = listed(p, TRANS.slice(1)); return r && r['transition-property'] === 'none' && n > 1 ? null : r; }); }, g => {
+  const p = g('transition-property'), d = g('transition-duration'), f = g('transition-timing-function'), l = g('transition-delay'), b = g('transition-behavior');
+  if (!p.includes(',') && !d.includes(',') && !f.includes(',') && !l.includes(',') && !b.includes(',')) {
+    const o = [];
+    if (p !== 'all') o.push(p);
+    if (d !== '0s' || l !== '0s') o.push(d);
+    if (f !== 'ease') o.push(f);
+    if (l !== '0s') o.push(l);
+    if (b !== 'normal') o.push(b);
+    return o.join(' ') || 'all';
+  }
+  const v = columns(g, TRANS_NAMES);
   if (!v) return '';
-  return v[0].map((_, i) => { const [p, d, f, l, b] = v.map(c => c[i]), o = []; if (p !== 'all') o.push(p); if (d !== '0s' || l !== '0s') o.push(d); if (f !== 'ease') o.push(f); if (l !== '0s') o.push(l); if (b !== 'normal') o.push(b); return o.join(' ') || 'all'; }).join(', ');
+  return v[0].map((_, i) => { const [tp, td, tf, tl, tb] = v.map(c => c[i]), o = []; if (tp !== 'all') o.push(tp); if (td !== '0s' || tl !== '0s') o.push(td); if (tf !== 'ease') o.push(tf); if (tl !== '0s') o.push(tl); if (tb !== 'normal') o.push(tb); return o.join(' ') || 'all'; }).join(', ');
 });
 short('animation-range', ['animation-range-start', 'animation-range-end'], T => layers(T, p => {
   for (let i = p.length; i >= 1; i--) {
@@ -1430,9 +1481,73 @@ const wellFormed = T => T.every(t => {
 const resolveName = p => ALIAS[p] || p;
 const isProperty = p => PROPS.has(p) || SHORTS.has(p) || p in ALIAS;
 const cache = new Map();
+const computedCache = new Map();
+let urlCacheBase = '';
+const urlComputedCache = new Map();
+// Cached document base URL: avoids repeated `base[href]` DOM queries on
+// pages with no <base> element, while tracking tree and attribute mutations.
+let baseVer = -1, baseTreeVer = -1, baseOwn = '', baseDoc = null, baseHasEl = false, baseVal = '';
+const baseURL = () => {
+  const own = K.base || K.url || '', doc = G.document;
+  if (!doc) return own;
+  if (doc === baseDoc && own === baseOwn) {
+    if (!baseHasEl) {
+      if ($.version(true) === baseTreeVer) return baseVal;
+    } else if ($.version() === baseVer) {
+      return baseVal;
+    }
+  }
+  baseDoc = doc;
+  baseOwn = own;
+  baseTreeVer = $.version(true);
+  baseVer = $.version();
+  const b = $.query(doc, 'base', false);
+  baseHasEl = !!b;
+  if (!b) return baseVal = own;
+  const bh = $.attr(b, 'href') !== null ? b : $.query(doc, 'base[href]', false);
+  if (bh) try { return baseVal = new URL($.attr(bh, 'href'), own).href; } catch {}
+  return baseVal = own;
+};
+const peekComputed = (p, text) => {
+  if (text.length > 1024) return undefined;
+  const key = p + '\0' + text;
+  let r = computedCache.get(key);
+  if (r !== undefined) return r;
+  if (urlComputedCache.size) {
+    const base = baseURL();
+    if (base === urlCacheBase) return urlComputedCache.get(key);
+    urlComputedCache.clear();
+    urlCacheBase = base;
+  }
+  return undefined;
+};
 // The canonical text of a longhand's value, or null when it can't have it.
 const parseLonghand = (p, text) => {
-  if (text.length > 1024 || CSSV.computed()) return longhandNow(p, text);
+  const c = CSSV.computed();
+  if (text.length > 1024) return longhandNow(p, text);
+  if (c) {
+    if (c.typed || c.exactOrigin) return longhandNow(p, text);
+    const key = p + '\0' + text;
+    let r = computedCache.get(key);
+    if (r !== undefined) return r;
+    if (c.stdUrl && urlComputedCache.size) {
+      const base = baseURL();
+      if (base !== urlCacheBase) { urlComputedCache.clear(); urlCacheBase = base; }
+      else { r = urlComputedCache.get(key); if (r !== undefined) return r; }
+    }
+    r = CSSV.runTracked(() => longhandNow(p, text));
+    const flags = CSSV.pureFlags();
+    if (flags === 0) {
+      if (computedCache.size >= 2048) computedCache.clear();
+      computedCache.set(key, r);
+    } else if (flags === 2 && c.stdUrl) {
+      const base = baseURL();
+      if (base !== urlCacheBase) { urlComputedCache.clear(); urlCacheBase = base; }
+      if (urlComputedCache.size >= 1024) urlComputedCache.clear();
+      urlComputedCache.set(key, r);
+    }
+    return r;
+  }
   const key = p + '\0' + text;
   let r = cache.get(key);
   if (r === undefined) { if (cache.size > 4000) cache.clear(); r = longhandNow(p, text); cache.set(key, r); }
@@ -1469,5 +1584,5 @@ const parseNow = (p, text) => {
 const customText = text => { const s = text.trim(); let d = [], q = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (q) { if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return s + '*/'; i = e + 1; } else if (c === '(') d.push(')'); else if (c === '[') d.push(']'); else if (c === '{') d.push('}'); else if (c === ')' || c === ']' || c === '}') d.pop(); } return s + q + d.reverse().join(''); };
 const bad = T => T.some(t => t.t === '!' || (t.t === 'c' && (t.v === ';' || t.v === '!'))) || some(T, t => t.t === '!');
 
-return { PROPS, SHORTS, ALIAS, parse, parseLonghand, resolveName, isProperty, initial, splitTop, splitList, four, customText, substitutes, value, pathData, pathValue };
+return { PROPS, SHORTS, ALIAS, parse, parseLonghand, peekComputed, baseURL, resolveName, isProperty, initial, splitTop, splitList, four, customText, substitutes, value, pathData, pathValue };
 })();

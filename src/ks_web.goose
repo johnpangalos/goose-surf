@@ -104,7 +104,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -461,6 +461,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "selection", 1568);
     web_fn(es, o, "highlight", 1613);
     web_fn(es, o, "style", 1452);
+    web_fn(es, o, "animStyles", 1619);
+    web_fn(es,o,"watchMotion",1620);
     web_fn(es, o, "metrics", 1453);
     web_fn(es, o, "scrollTo", 1454);
     web_fn(es, o, "scrollUpdates", 1609);
@@ -1077,7 +1079,7 @@ fn image_base64(es: Es&, text: i64) -> bool {
 // consuming drawing data or sending a CDP reply has no such side effect.
 fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
     match id {
-        1429, 1438, 1453, 1576, 1578 => { return; }, // connected, isNode, metrics, zoom, walkNext
+        1429, 1438, 1453, 1576, 1578, 1619, 1620 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
@@ -1159,8 +1161,26 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 { sync_frame_layout(es, r); }
         show_realm(es, r);
+    }
+    if id == 1620 {
+        let n = node_of(es,a0);
+        if n >= 0 {
+            if truthy(es,arg(es,ab,argc,1)) { es.anim_watch.insert(n,0); es.css_motion = true; }
+            else { es.anim_watch.remove(n); }
+        }
+        return v_undef(), true;
+    }
+    if id == 1619 {
+        let n = node_of(es, a0);
+        if n < 0 || !in_flat_tree(es, n) { return v_null(), true; }
+        style_now(es);
+        let st: i64 = es.nodes[n].style;
+        if st < 0 { return v_null(), true; }
+        let o = array_new(es);
+        for i in 8 { el_push(es, o, v_str(css_value_text(es, st, MOTION_PROPS[i]))); }
+        return v_obj(o), true;
     }
     if (id >= 1490 && id < 1500) || id == 1601 || id == 1602 || id == 1606 || id == 1607 || id == 1608 { return native_page(es, id, f, this, ab, argc); }
     if id == 1574 { // fontGot(number, bytes): the file of a font that had none yet; false if it can't be read

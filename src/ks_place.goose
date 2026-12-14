@@ -2694,6 +2694,25 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if st < 0 { return v_undef(), true; }
     let s = web_str(es, a1);
     let id = dict_or(es.css_ids, intern(es, s), -1);
+    if a2.k == VK_BOOL {
+        // computed(element, name, true) asks for the value below the
+        // overlay. Let the usual computed-value path handle the rest.
+        let x = es.styles[st].extra;
+        if x >= 0 && id >= 0 {
+            var i: i64 = es.style_ext[x].underlying;
+            while i >= 0 {
+                let item = es.motion_values[i];
+                if item.prop == id { return v_str(css_longhand_text(es, st, id, item.value)), true; }
+                i = item.previous;
+            }
+        }
+        let vars = es.styles[st].plain_vars;
+        if vars >= 0 && id < 0 {
+            let value = css_var_value(es, vars, intern(es, s));
+            if value >= 0 { return v_str(value), true; }
+        }
+        return v_undef(), true;
+    }
     if id < 0 { return v_undef(), true; }
     if id >= X_BORDER_TOP_WIDTH && id <= X_BORDER_LEFT_WIDTH {
         let line = sv(es, st, X_BORDER_TOP_STYLE + id - X_BORDER_TOP_WIDTH);
@@ -3064,6 +3083,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         for i in es.anim_new.len { let w = v_node(es, es.anim_new[i]); el_push(es, others, w); }
         es.anim_new.clear();
         el_push(es, o, v_obj(others));
+        if es.anim_restyle.len > 0 {
+            let changes = array_new(es);
+            for k in es.anim_restyle {
+                if dict_or(es.anim_watch,k,-1) != 1 { continue; }
+                es.anim_watch.insert(k,0);
+                let node = v_node(es,k);
+                el_push(es,changes,node);
+            }
+            es.anim_restyle.clear();
+            el_push(es,o,v_obj(changes));
+        }
         return v_obj(o), true;
     }
     if id == 1478 {
