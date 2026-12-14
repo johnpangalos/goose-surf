@@ -3393,7 +3393,7 @@ fn inl_extent(es: Es&, st: i64) -> f64, f64 {
 }
 // Extent of an atomic inline above and below the baseline; or its full
 // height when it aligns to the line box.
-fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
+fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64 {
     let mt = bx_mt(es, b);
     let full = es.boxes[b].h + mt + bx_mb(es, b);
     let st = es.boxes[b].st;
@@ -3414,7 +3414,7 @@ fn atom_extent(es: const Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64,
     }
     if (fl & LF_VA_BASELINE) == 0 {
         let v = sv(es, st, X_VERTICAL_ALIGN);
-        if v.k == CV_LEN { up = up + v.a; }
+        if v.k == CV_LEN { up += v.a; if v.b != 0.0 { up += v.b * line_height(es, st) / 100.0; } }
         else if v.k == CV_KW {
             if v.s == W_MIDDLE { up = full / 2.0 + xh / 2.0; }
             else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full; }

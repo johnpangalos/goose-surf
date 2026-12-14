@@ -337,6 +337,26 @@ fn change_text(es: Es&, n: i64, data: i64) {
     }
 }
 
+// A partial restyle only visits connected nodes. Forget the old
+// transition destinations when taking a styled subtree out of the tree,
+// so reinsertion can use its own @starting-style again.
+recursive fn motion_detach(es: Es&, root: i64) {
+    var n = root;
+    let parts = if es.pseudo_motion { 4 } else { 1 };
+    while n >= 0 {
+        if es.nodes[n].kind == NK_ELEMENT {
+            es.nodes[n].style = -1;
+            es.nodes[n].style_told = -1;
+            for part in parts {
+                let slot = es.css_slot.get(motion_key(n, part));
+                if slot { es.css_held[slot] = false; }
+            }
+            let shadow = nd_shadow(es, n);
+            if shadow >= 0 { motion_detach(es, shadow); }
+        }
+        n = node_next(es, n, root);
+    }
+}
 fn node_detach(es: Es&, n: i64) {
     let d = es.nodes[n];
     if d.parent < 0 { return; }
@@ -344,6 +364,9 @@ fn node_detach(es: Es&, n: i64) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }
     touch_tree(es, d.parent, n, true);
+    if d.style >= 0 && es.css_motion && (es.starting_rules.count > 0 || es.css_slot.count > 0) {
+        motion_detach(es, n);
+    }
     if d.prev >= 0 { es.nodes[d.prev].next = d.next; } else { es.nodes[d.parent].first = d.next; }
     if d.next >= 0 { es.nodes[d.next].prev = d.prev; } else { es.nodes[d.parent].last = d.prev; }
     es.nodes[n].parent = -1;

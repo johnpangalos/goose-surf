@@ -4619,6 +4619,158 @@ T.frameAnimations = async ({page}) => {
   assert.deepEqual(result, [true,true,true,true,false,1,1]);
 };
 
+T.pseudoAnimations = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    div { position:relative; left:1px }
+    div::before, div::after { content:"x"; position:relative; left:10px }
+    div::after { left:30px }
+    @keyframes shift { from { left:20px } to { left:100px } }
+    .run::before { animation: shift 1s linear -.5s both paused }
+    .run::after { animation: shift 1s linear -.25s both paused }
+    .gone::before { content:none }
+  </style><div></div><div></div>`);
+  const result = await page.evaluate(() => {
+    const [a,b] = document.querySelectorAll('div');
+    const read = n => [getComputedStyle(n).left, getComputedStyle(n,'::before').left,
+      getComputedStyle(n,'::after').left, n.getAnimations().length, n.getAnimations({subtree:true}).length];
+    const seek = (pseudoElement,end) => {
+      const x = a.animate({left:['0px',end+'px']},{duration:1000,fill:'both',pseudoElement});
+      x.pause();
+      x.currentTime = 500;
+      return x;
+    };
+    const parent = seek(null,30), before = seek(':before',50), after = seek('::after',70);
+    const out = [read(a)];
+    before.effect.target = b;
+    out.push(read(a),read(b));
+    before.effect.pseudoElement = '::after';
+    out.push(read(b));
+    for (const x of [parent,before,after]) x.cancel();
+    a.className = 'run';
+    out.push(read(a),a.getAnimations({subtree:true}).map(x => [x.effect.target === a,x.effect.pseudoElement]));
+    a.className = 'run gone';
+    out.push(read(a));
+    return out;
+  });
+  assert.deepEqual(result, [
+    ['15px','25px','35px',1,3], ['15px','10px','35px',1,2], ['1px','25px','30px',0,1],
+    ['1px','10px','25px',0,1], ['1px','60px','40px',0,2], [[true,'::before'],[true,'::after']],
+    ['1px','10px','40px',0,1],
+  ]);
+};
+
+T.pseudoTransitions = async ({page}) => {
+  // A full restyle must retain the previous values of both generated boxes
+  // even when a large set of style rows is compacted.
+  await page.setContent(`<!doctype html><style>
+    i::before, i::after { content:""; display:inline-block; width:10px; height:4px }
+    i::after { width:20px }
+    .wide i::before, .wide i::after { transition:width 40s linear; width:50px }
+  </style><main>${'<i></i>'.repeat(96)}</main>`);
+  const result = await page.evaluate(() => {
+    const main = document.querySelector('main'), sheet = document.createElement('style');
+    document.head.append(sheet);
+    const widths = () => [getComputedStyle(main.lastChild,'::before').width,
+      getComputedStyle(main.firstChild,'::after').width];
+    const list = () => main.getAnimations({subtree:true});
+    const out = [widths()];
+    main.className = 'wide';
+    sheet.textContent = 'main{margin:0}';
+    const effects = list();
+    for (const a of effects) { a.pause(); a.currentTime = 20000; }
+    out.push(effects.length, widths());
+    sheet.textContent = 'i::before{content:none}';
+    out.push(list().length, widths());
+    return out;
+  });
+  assert.deepEqual(result, [['10px','20px'],192,['30px','35px'],96,['50px','35px']]);
+};
+
+T.startingStyle = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { transition:background-color 100s steps(2,start); background:white }
+    @starting-style { section { background:black } }
+  </style><section hidden></section>`);
+  const result = await page.evaluate(async () => {
+    const n = document.querySelector('section');
+    const changed = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const read = () => [getComputedStyle(n).backgroundColor, n.getAnimations().length];
+    const out = [read()];
+    n.hidden = false;
+    await changed();
+    out.push(read());
+    n.hidden = true;
+    out.push(read());
+    n.hidden = false;
+    await changed();
+    out.push(read());
+    n.remove();
+    await changed();
+    out.push(n.getAnimations().length);
+    document.body.appendChild(n);
+    await changed();
+    out.push(read());
+    return out;
+  });
+  const start = ['rgb(128, 128, 128)', 1], hidden = ['rgb(255, 255, 255)', 0];
+  assert.deepEqual(result, [hidden, start, hidden, start, 0, start]);
+};
+
+T.inheritedTransitions = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { background-color:red; margin-left:10px; height:100px; color:rgb(20,0,0) }
+    div { background-color:inherit; margin-left:inherit; height:inherit }
+    section, div { transition:margin-left 10s linear, height 10s linear, color 10s linear }
+    .end { background-color:blue; margin-left:60px; height:200px; color:rgb(120,0,0) }
+  </style><section><div></div></section>`);
+  const result = await page.evaluate(() => {
+    const parent = document.querySelector('section'), child = parent.firstElementChild;
+    const read = node => {
+      const s = getComputedStyle(node);
+      return [s.marginLeft, s.height, s.color, s.backgroundColor];
+    };
+    read(child);
+    parent.className = 'end';
+    const list = document.getAnimations();
+    for (const a of list) a.pause();
+    const out = [list.length];
+    for (const t of [2000,6000,4000]) {
+      for (const a of list) a.currentTime = t;
+      out.push(read(parent), read(child), child.getAnimations().every(a => list.includes(a)), child.getAnimations().length);
+    }
+    return out;
+  });
+  const a = ['20px','120px','rgb(40, 0, 0)','rgb(0, 0, 255)'], b = ['40px','160px','rgb(80, 0, 0)','rgb(0, 0, 255)'], c = ['30px','140px','rgb(60, 0, 0)','rgb(0, 0, 255)'];
+  assert.deepEqual(result, [6, a,a,true,3, b,b,true,3, c,c,true,3]);
+};
+
+T.paintInterpolation = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    @keyframes shade {
+      from { background:oklch(0% 0 0deg) }
+      to { background:oklch(from oklch(0% 0 0deg) calc(l + 0.5) c h) }
+    }
+    span { font-size:10px; animation:shade 1s linear -.5s both paused }
+  </style><span>Text</span>`);
+  const result = await page.evaluate(() => {
+    const n = document.querySelector('span'), s = getComputedStyle(n);
+    const a = n.animate({
+      textShadow:['orange 10px 30px 10px','green 20px 20px 20px'],
+      boxShadow:['none','green 10px 10px 10px 2px'],
+      textDecorationInset:['auto','10px'],
+      verticalAlign:['25%','10px'],
+    }, {duration:100,fill:'both'});
+    a.pause();
+    a.currentTime = 50;
+    const out = [s.backgroundColor,s.textShadow,s.boxShadow,s.textDecorationInset,s.verticalAlign];
+    n.style.fontSize = '40px';
+    a.currentTime = 50;
+    return [...out,s.textDecorationInset];
+  });
+  assert.deepEqual(result, ['oklab(0.25 0 0)','rgb(128, 147, 0) 15px 25px 15px',
+    'rgba(0, 128, 0, 0.5) 5px 5px 5px 1px','5.5px','calc(12.5% + 5px)','6px']);
+};
+
 T.composedTransform = async ({page}) => {
   await page.setContent('<!doctype html><main style="transform:matrix(0,1,-1,0,100,0)"></main>');
   const samples = await page.evaluate(() => {

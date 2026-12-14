@@ -1275,7 +1275,7 @@ fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], thro
             let v = parts[parts.len - i - 1];
             if v.st.st >= 0 && sv(es, v.st.st, X_TEXT_DECORATION_LINE).a > 0.0 {
                 let left, right = part_bounds(es, f, v.lo, v.hi);
-                draw_line_part(es, v.st.st, fi, fi, x, left, right, through);
+                draw_line_part(es, v.st.st, fi, fi, x, left, right, through, -1);
             }
         }
     }
@@ -1753,14 +1753,111 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool) {
         let q = es.boxes[p];
         if q.st >= 0 && q.st != was && (first || !q.anon) {
             was = q.st;
-            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through);
+            draw_line_part(es, q.st, fi, last, x, 0.0, wide, through, p);
         }
         if !first && (q.kind != BX_INLINE && q.inl || q.out != 0) { break; }
         first = false;
         p = q.parent;
     }
 }
-fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool) {
+// An underline belongs to its decorating ancestor. Adjacent runs can
+// have different fonts, baselines and bidi levels. Only the two outside
+// edges take insets, even when those edges land on different lines.
+fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
+    var i = start + step;
+    while i >= 0 && i < es.frags.len {
+        let f = es.frags[i];
+        if f.k == 1 {
+            var b: i64 = f.box;
+            while b >= 0 {
+                if b == owner { return i; }
+                let q = es.boxes[b];
+                if q.out != 0 || q.kind != BX_INLINE && q.kind != BX_TEXT && q.inl { break; }
+                b = q.parent;
+            }
+            return -1;
+        }
+        i += step;
+    }
+    return -1;
+}
+fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64) -> f64, f64 {
+    if es.styles[st].vars < 0 { return 0.0, 0.0; }
+    let prop = atom(es, "text-decoration-inset");
+    let v = style_kept_value(es, st, prop);
+    if v.k != CV_STR { return 0.0, 0.0; }
+    var owner = b;
+    if owner < 0 { owner = es.frags[fi].box; }
+    while es.boxes[owner].parent >= 0 && es.boxes[es.boxes[owner].parent].st == st {
+        owner = es.boxes[owner].parent;
+    }
+    let sep = atom(es, "box-decoration-break");
+    let split = style_kept_value(es, st, sep);
+    let clone = split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+    let first = es.frags[fi];
+    let prev = deco_neighbour(es, fi, -1, owner);
+    let next = deco_neighbour(es, last, 1, owner);
+    let rtl = is_rtl(es, owner);
+    let at_start = prev < 0;
+    let at_end = next < 0;
+    // Lines advance top to bottom here, but runs inside a line are
+    // stored in physical order. The first RTL line owns the right edge.
+    let starts_line = at_start || es.frags[prev].base != first.base;
+    let ends_line = at_end || es.frags[next].base != first.base;
+    var left = at_start || clone && starts_line;
+    var right = at_end || clone && ends_line;
+    if rtl && !clone {
+        left = starts_line && at_end;
+        right = ends_line && at_start;
+        if starts_line && !ends_line {
+            var j = next;
+            while j >= 0 && es.frags[j].base == first.base { j = deco_neighbour(es, j, 1, owner); }
+            left = j < 0;
+        }
+        if ends_line && !starts_line {
+            var j = prev;
+            while j >= 0 && es.frags[j].base == first.base { j = deco_neighbour(es, j, -1, owner); }
+            right = j < 0;
+        }
+    }
+    if !left && !right { return 0.0, 0.0; }
+
+    let fs = s_fs(es, st);
+    let zoom = st_zoom(es, st);
+    var a = min(2.0 * zoom, max(zoom, fs / 20.0));
+    var z = a;
+    if !str_eq_ascii(es, v.s, "auto") {
+        let mark = es.vt.len;
+        let s = es.strs[v.s];
+        css_tokens(es, s.start, s.start + s.len);
+        if es.vt.len <= mark || es.vt.len > mark + 2 { es.vt.resize(mark); return 0.0, 0.0; }
+        let t1 = es.vt[mark];
+        let t2 = es.vt[es.vt.len - 1];
+        // For slice, percentages use the combined width of all lines.
+        // Clone gives each line its own independent decoration.
+        var span = wide;
+        if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
+            var i = prev;
+            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += es.frags[i].w; i = deco_neighbour(es, i, -1, owner); }
+            i = next;
+            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += es.frags[i].w; i = deco_neighbour(es, i, 1, owner); }
+        }
+        let old = es.cx_st;
+        let old_zoom = es.cx_zoom;
+        es.cx_st = st;
+        es.cx_zoom = zoom;
+        a = css_finite(css_calc_tok(es, t1, fs, span));
+        z = css_finite(css_calc_tok(es, t2, fs, span));
+        es.cx_st = old;
+        es.cx_zoom = old_zoom;
+        es.vt.resize(mark);
+    }
+    if rtl { let t = a; a = z; z = t; }
+    if !left { a = 0.0; }
+    if !right { z = 0.0; }
+    return a, z;
+}
+fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64) {
     let f = es.frags[fi];
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
     var want = lines & 3;
@@ -1775,8 +1872,10 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         var c = s_color(es, st, X_TEXT_DECORATION_COLOR);
         if c == 0 { c = s_color_own(es, st); }
         let style = s_kw(es, st, X_TEXT_DECORATION_STYLE);
-        let x0 = dev_x(es, x + lo);
-        let x1 = dev_x(es, x + hi);
+        let l, r = deco_insets(es, st, owner, fi, last, hi - lo);
+        let x0 = dev_x(es, x + lo + l);
+        let x1 = dev_x(es, x + hi - r);
+        if x1 <= x0 { return; }
         if (want & 1) != 0 {
             let y = base + deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, max(1.0, ceil_f(th / 2.0)), false);
             es.gaps.clear();

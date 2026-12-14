@@ -314,6 +314,21 @@ const NK_DOCUMENT: i64 = 9;
 const NK_DOCTYPE: i64 = 10;
 const NK_FRAGMENT: i64 = 11;
 const OC_NODE: i64 = 40;     // a = DOM node id
+// Motion is keyed by the generated box. Real elements retain their node
+// id. Negative keys distinguish ::before, ::after and ::marker on one node
+// without inventing DOM nodes or exposing the private key to page script.
+fn motion_key(n: i64, part: i64) -> i64 {
+    if part == 0 { return n; }
+    return -(n * 4 + part);
+}
+fn motion_node(key: i64) -> i64 {
+    if key >= 0 { return key; }
+    return -key / 4;
+}
+fn motion_part(key: i64) -> i64 {
+    if key >= 0 { return 0; }
+    return -key & 3;
+}
 struct CssMove { node: i64, prop: i64, was: i64, now: i64 }
 struct BackendNode { node: i32, realm: i32 }
 struct DNodeExt {
@@ -477,7 +492,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1 }
+struct StyleExtra { full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -978,7 +993,11 @@ root struct Es {
     names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     css_motion: bool = false,  // some style animates or transitions
-    css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // node -> declarations of its running animations
+    css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
+    pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
+    pseudo_motion: bool = false,
+    starting_rules: dictionary<i64,i64> = dictionary<i64,i64> {},
+    include_starting: bool = false, matched_starting: bool = false,
     anim_watch: dictionary<i64,i64> = dictionary<i64,i64> {}, // dynamic keyframe targets: 0 clean, 1 queued
     anim_restyle: i64[>..] = [],
     css_moving: i64[>..] = [],              // elements with an animation-name
@@ -1076,6 +1095,7 @@ root struct Es {
     styles: Style[>..] = [],
     style_ext: StyleExtra[>..] = [],
     motion_values: MotionValue[>..] = [],
+    motion_inherits: bool[>..] = [], track_inheritance: bool = false,
     cvals: CVal[>..] = [],
     axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},

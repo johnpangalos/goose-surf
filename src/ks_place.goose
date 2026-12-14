@@ -2686,15 +2686,20 @@ fn native_unit_px(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     es.cx_lh = -1;
     return v_num(r), true;
 }
+fn motion_arg(v: Val) -> i64 {
+    if v.k == VK_NUM && v.n >= 1.0 && v.n <= 3.0 { return v.n as! i64; }
+    return 0;
+}
 fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     let n = node_of(es, a0);
     var pe: i64 = -1;
     if a2.k == VK_STR { pe = a2.r; }
+    if a2.k == VK_NUM { pe = motion_name(es, motion_arg(a2)); }
     let st = style_of(es, n, pe);
     if st < 0 { return v_undef(), true; }
     let s = web_str(es, a1);
     let id = dict_or(es.css_ids, intern(es, s), -1);
-    if a2.k == VK_BOOL {
+    if a2.k == VK_BOOL || a2.k == VK_NUM {
         // computed(element, name, true) asks for the value below the
         // overlay. Let the usual computed-value path handle the rest.
         let x = es.styles[st].extra;
@@ -2784,6 +2789,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
         }
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
+        if has_ascii_end(es, pe, "marker") && st_marker(es, st) >= 0 { return st_marker(es, st); }
         if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") {
             let s = es.strs[pe];
             var at = s.start;
@@ -2946,6 +2952,16 @@ fn resize_sizes(es: Es&, n: i64) -> Val {
     return v_obj(o);
 }
 
+// Use plain node wrappers in the common case. A pseudo-element also
+// identifies its box, while keeping the same originating DOM element.
+fn motion_target(es: Es&, key: i64) -> Val {
+    let v = v_node(es, motion_node(key));
+    if key >= 0 { return v; }
+    let o = array_new(es);
+    el_push(es, o, v);
+    el_push(es, o, v_int(motion_part(key)));
+    return v_obj(o);
+}
 // Same-origin documents share style storage but have independent
 // animation lists. Keep an unconsumed change for its own document,
 // dropping it when the target or its browsing context has gone away.
@@ -3067,17 +3083,17 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         if !es.css_motion { return v_null(), true; }
         let o = array_new(es);
         let els = array_new(es);
-        for i in es.css_moving.len { let w = v_node(es, es.css_moving[i]); el_push(es, els, w); }
+        for i in es.css_moving.len { let w = motion_target(es, es.css_moving[i]); el_push(es, els, w); }
         let moves = array_new(es);
         var keep: i64 = 0;
         for i in es.css_moves.len {
             let c = es.css_moves[i];
-            let owner = motion_owner(es, c.node);
+            let owner = motion_owner(es, motion_node(c.node));
             if owner != es.doc {
                 if owner >= 0 { es.css_moves[keep] = c; keep += 1; }
                 continue;
             }
-            let w = v_node(es, c.node);
+            let w = motion_target(es, c.node);
             el_push(es, moves, w);
             el_push(es, moves, v_str(es.css_names[c.prop]));
             el_push(es, moves, v_str(c.was));
@@ -3100,8 +3116,8 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         keep = 0;
         for i in es.anim_new.len {
             let target = es.anim_new[i];
-            let owner = motion_owner(es, target);
-            if owner == es.doc { let w = v_node(es, target); el_push(es, others, w); }
+            let owner = motion_owner(es, motion_node(target));
+            if owner == es.doc { let w = motion_target(es, target); el_push(es, others, w); }
             else if owner >= 0 { es.anim_new[keep] = target; keep += 1; }
         }
         es.anim_new.resize(keep);
@@ -3171,9 +3187,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // animate(element, declarations or null): what its animations say now
-        let reuse = es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n) && mark_motion_parents(es, n);
-        if a1.k == VK_STR { es.css_over.insert(n, a1.r); }
-        else { es.css_over.remove(n); es.raster_motion.remove(n); }
+        let key = motion_key(n, motion_arg(a2));
+        if key != n { es.pseudo_motion = true; es.raster_ver = -1; }
+        let reuse = key == n && es.raster_ver == es.dom_ver && a1.k == VK_STR && es.raster_motion.contains(n) && mark_motion_parents(es, n);
+        if a1.k == VK_STR { es.css_over.insert(key, a1.r); }
+        else { es.css_over.remove(key); es.raster_motion.remove(n); }
         es.css_motion = true;
         if touch_node(es, n) { style_mark(es, n); }
         if reuse { es.raster_ver = es.dom_ver; }
@@ -3182,7 +3200,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1479 {
         // longhands(element, declarations): [property, computed value, ...]
         let s = web_str(es, a1);
-        let k = style_values(es, n, s);
+        let k = style_values(es, n, s, motion_arg(a2));
         let o = array_new(es);
         let m = es.css_moves.len - k;
         for i in m..es.css_moves.len { let c = es.css_moves[i]; var nm: i64 = 0; if c.prop < 0 { nm = -1 - c.prop; } else { nm = es.css_names[c.prop]; } el_push(es, o, v_str(nm)); el_push(es, o, v_str(c.was)); }

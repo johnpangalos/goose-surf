@@ -639,17 +639,17 @@ let castOf = 0;
 const withCast = (c, f) => { castOf = c; try { return f(); } finally { castOf = 0; } };
 // [before, after] of the kept longhands of a property that has changed since motion was last looked at.
 // [longhand, computed value, ...] of a declaration of something kept, for an animation.
-const keyframed = (el, name, text) => {
+const keyframed = (el, name, text, pe = '') => {
   const out = [], r = CSSP.parse(CSSP.resolveName(name), text);
   if (r) for (const l of longsOf(name)) {
     if (!PROPS.has(l) || native(l) || !(l in r)) continue;
-    const p = physical(l, el, ''), t = r[l], up = el.parentElement;
-    let v = WIDEWORD.has(lc(t)) ? t === 'inherit' || t === 'unset' && PROPS.get(p).inherited ? (up ? get(up, p, '') : initial(el, p, '')) : /^revert/.test(t) ? withCast(1, () => get(el, p, '')) : initial(el, p, '') : computeFor(el, '', p, t);
-    if (v !== null) out.push([p, finish(el, p, v, '', true)]);
+    const p = physical(l, el, pe), t = r[l], up = pe ? el : el.parentElement;
+    let v = WIDEWORD.has(lc(t)) ? t === 'inherit' || t === 'unset' && PROPS.get(p).inherited ? (up ? get(up, p, '') : initial(el, p, pe)) : /^revert/.test(t) ? withCast(1, () => get(el, p, pe)) : initial(el, p, pe) : computeFor(el, pe, p, t);
+    if (v !== null) out.push([p, finish(el, p, v, pe, true)]);
   }
   return out;
 };
-const underlying = (el, p) => p.startsWith('--') || native(p) ? $.style(el, p) : withCast(1, () => get(el, p, ''));
+const underlying = (el, p, pe = '') => p.startsWith('--') || native(p) ? $.style(el, p, pe) : withCast(1, () => get(el, p, pe));
 const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
 const turned = (el, moved, list, out) => {
   const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
@@ -906,7 +906,14 @@ const style = (el, pe) => makeStyle({
   get: p => { if (!p.startsWith('--') && !CSSP.isProperty(p)) return ''; K.motionCheck(); return get(el, p, pe); },
   priority: () => '', text: () => '', set: p => locked(p), setText: () => locked(''),
 });
-return { style, get, customs, contextOf, compute, computeFor, motionProp, longhands, physical, turned, keyframed, underlying, native, insetsOf };
+// Normalize the lengths, color position and omitted components through
+// the same path used by getComputedStyle before interpolating a shadow.
+const shadow = (el, pe, p, text) => {
+  if (!text || text === 'none') return 'none';
+  const value = computeFor(el, pe, p, text);
+  return value ? finish(el, p, value, pe, true) : text;
+};
+return { style, get, customs, contextOf, compute, computeFor, shadow, motionProp, longhands, physical, turned, keyframed, underlying, native, insetsOf };
 })();
 
 // Inspect the same declarations and resolved values used by the CSSOM.

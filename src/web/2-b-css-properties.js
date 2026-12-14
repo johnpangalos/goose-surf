@@ -488,7 +488,7 @@ text-box-edge ~ auto | text | ideographic | ideographic-ink | [ text | cap | ex 
 text-box-trim ~ none | trim-start | trim-end | trim-both ~ none
 text-combine-upright ~ none | all | digits <integer [2,4]>? ~ none ~ i
 text-decoration-color ~ <color> ~ currentcolor
-text-decoration-inset ~ auto | <length>{1,2} ~ 0px
+text-decoration-inset ~ auto | <lp>{1,2} ~ 0px
 text-decoration-line ~ none | underline || overline || line-through || blink | spelling-error | grammar-error ~ none
 text-decoration-skip-ink ~ auto | none | all ~ auto ~ i
 text-decoration-style ~ solid | double | dotted | dashed | wavy ~ solid

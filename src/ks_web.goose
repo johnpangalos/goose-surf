@@ -1149,6 +1149,9 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // another document's current styles. Mutations invalidate styled_ver.
     if id == 1476 || id == 1515 {
         let r = realm_now(es);
+        // An explicit getAnimations() must take account of an iframe
+        // resize even before the next host viewport notification.
+        if id == 1476 && r > 0 && a0.k == VK_BOOL { sync_frame_layout(es, r); }
         if es.realms[r].styled_ver == max(es.render_all, es.realms[r].render_ver) {
             if id == 1476 && !es.css_motion { return v_null(), true; }
             if id == 1515 {
@@ -1176,7 +1179,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let n = node_of(es, a0);
         if n < 0 || !in_flat_tree(es, n) { return v_null(), true; }
         style_now(es);
-        let st: i64 = es.nodes[n].style;
+        let st = motion_style(es, n, motion_arg(arg(es, ab, argc, 1)));
         if st < 0 { return v_null(), true; }
         let o = array_new(es);
         for i in 8 { el_push(es, o, v_str(css_value_text(es, st, MOTION_PROPS[i]))); }

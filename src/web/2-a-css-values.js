@@ -936,7 +936,7 @@ const matchAll = (m, T) => m(T, 0, (j, p) => (j === T.length ? p : null));
 const PROPS = new Map();
 
 return {
-  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
+  tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, rgbText, mathTextOf, readMethod, methodText, convert,
   sizeMath,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },

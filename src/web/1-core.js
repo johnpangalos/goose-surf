@@ -161,6 +161,7 @@ const subEvent = (name, Base, fields, extra) => {
       if (name === 'PromiseRejectionEvent' && (!init || init.promise === undefined)) throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
       const d = this[DATA] || hide(this, DATA, {});
       for (const k of keys) d[k] = member(k, init ? init[k] : undefined, fields[k]);
+      if (fields.elapsedTime !== undefined && !Number.isFinite(d.elapsedTime)) throw new TypeError('elapsedTime must be finite');
       if (aimed && d.source !== null && !($.isNode(d.source) && $.kind(d.source) === 1)) throw new TypeError(`Failed to construct '${name}': Failed to read the 'source' property from '${name}Init': Failed to convert value to 'Element'.`);
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
       if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
@@ -207,8 +208,8 @@ const SubmitEvent = subEvent('SubmitEvent', Event, { submitter: null, agentInvok
 const CompositionEvent = subEvent('CompositionEvent', UIEvent, { data: '' }, { initCompositionEvent: initMethod('initCompositionEvent', ['view', 'data']) });
 const TouchEvent = subEvent('TouchEvent', UIEvent, { touches: [], targetTouches: [], changedTouches: [], ...MODS });
 subEvent('ClipboardEvent', Event, { clipboardData: null });
-subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '' });
-subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '' });
+subEvent('AnimationEvent', Event, { animationName: '', elapsedTime: 0, pseudoElement: '', animation: null });
+subEvent('TransitionEvent', Event, { propertyName: '', elapsedTime: 0, pseudoElement: '', animation: null });
 const ErrorEvent = subEvent('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: undefined });
 const PromiseRejectionEvent = subEvent('PromiseRejectionEvent', Event, { promise: null, reason: undefined });
 const MessageEvent = subEvent('MessageEvent', Event, { data: null, origin: '', lastEventId: '', source: null, ports: Object.freeze([]) }, { initMessageEvent: initMethod('initMessageEvent', ['data', 'origin', 'lastEventId', 'source', 'ports']) });

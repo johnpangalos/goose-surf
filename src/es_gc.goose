@@ -251,6 +251,12 @@ fn gc_text(es: Es&) {
         let node = es.nodes[i];
         let animated = es.css_over.get(i);
         if animated { gc_keep_text(es, animated); }
+        if es.pseudo_motion && es.css_over.count > 0 && node.kind == NK_ELEMENT {
+            for part in 1..4 {
+                let text = es.css_over.get(motion_key(i, part));
+                if text { gc_keep_text(es, text); }
+            }
+        }
         if node.kind != 0 && node.ext >= 0 {
             let ex = es.node_ext[node.ext];
             if ex.creation_trace >= 0 { gc_keep_text(es, ex.creation_trace); }
@@ -1448,6 +1454,14 @@ fn gc_dom(es: Es&) {
         if d.kind != NK_ELEMENT && d.kind != NK_TEXT && d.kind != NK_DOCUMENT && d.kind != NK_DOCTYPE { continue; }
         if d.style >= 0 || d.box >= 0 || nd_shadow(es, i) >= 0 || nd_content(es, i) >= 0 ||
             es.css_slot.contains(i) || es.anim_slot.contains(i) || es.anim_watch.contains(i) || es.css_over.contains(i) { continue; }
+        if es.pseudo_motion && d.kind == NK_ELEMENT {
+            var held = false;
+            for part in 1..4 {
+                let key = motion_key(i, part);
+                if es.css_slot.contains(key) || es.anim_slot.contains(key) || es.css_over.contains(key) { held = true; break; }
+            }
+            if held { continue; }
+        }
         var a: i64 = d.attr;
         while a >= 0 {
             let next: i64 = es.attrs[a].next;

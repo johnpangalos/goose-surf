@@ -2,6 +2,34 @@
 // Animations and transitions. Values are sampled when the engine wakes and
 // before each animation frame, and laid over the cascade as declarations.
 const MOTION = $.symbol('animation');
+// Only generated boxes need an extra identity. Keep their CSS owners
+// separate from an effect's mutable target and pseudoElement.
+const pseudoBoxes = new WeakMap();
+const pseudoNames = [null, '::before', '::after', '::marker'];
+const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : 0;
+const boxFor = (node, part) => {
+  let boxes = pseudoBoxes.get(node);
+  if (!boxes) pseudoBoxes.set(node, boxes = []);
+  return boxes[part] || (boxes[part] = [node, part]);
+};
+const boxNode = box => Array.isArray(box) ? box[0] : box;
+const boxPart = box => Array.isArray(box) ? box[1] : 0;
+const boxPseudo = box => pseudoNames[boxPart(box)];
+const effectBox = s => {
+  if (!s.pseudo || !s.target) return s.target;
+  const part = pseudoPart(s.pseudo);
+  return part ? boxFor(s.target, part) : null;
+};
+const applyMotion = (box, text) => {
+  if (Array.isArray(box)) $.animate(box[0], text, box[1]);
+  else $.animate(box, text);
+};
+const resolveBoxes = (list, stride) => {
+  for (let i = 0; i < list.length; i += stride) {
+    const b = list[i];
+    if (Array.isArray(b)) list[i] = boxFor(b[0], b[1]);
+  }
+};
 const live = new Set();       // animations in effect or still to come
 // Composite order and sharing change when effects enter, leave or move
 // between targets. A seek alone changes neither.
@@ -46,10 +74,25 @@ const resumeTarget = target => {
   composition = null;
   soonDirty = true;
 };
+// An Animation constructed in one document can target a node in
+// another local frame. getAnimations follows the target, not its clock.
+const FOREIGN_MOTION = $.symbol('foreign animations');
+const foreignEffects = new Set();
+hide(Document.prototype, FOREIGN_MOTION, foreignEffects);
+const registerTarget = (a, st) => {
+  const node = st.effect && st.effect[MOTION].target;
+  const doc = node && node.ownerDocument;
+  const set = doc && doc !== G.document && doc[FOREIGN_MOTION];
+  if (st.foreign === set) return;
+  if (st.foreign) st.foreign.delete(a);
+  st.foreign = set;
+  if (set) set.add(a);
+};
 const activate = a => {
   const st = a[MOTION];
+  if (K.realms || K.frameParent || st.foreign) registerTarget(a,st);
   if (st.heldTarget) resumeTarget(st.heldTarget);
-  if (held.size && st.effect) resumeTarget(st.effect[MOTION].target);
+  if (held.size && st.effect) resumeTarget(effectBox(st.effect[MOTION]));
   st.applied = false;
   st.lastClock = NaN;
   st.dirty = true;
@@ -67,6 +110,10 @@ const deactivate = a => {
   a[MOTION].dirty = true;
   dirtyEffects.delete(a);
   live.delete(a);
+  if (a[MOTION].foreign) {
+    a[MOTION].foreign.delete(a);
+    a[MOTION].foreign = null;
+  }
   if (a[MOTION].watching) {
     // Style can change while a cancelled or finished animation is not
     // observed. A subsequent play must resolve the endpoints again.
@@ -96,6 +143,10 @@ const animationListOrder = (a, b) => {
     if (x.target !== y.target) {
       const pos = Node.prototype.compareDocumentPosition.call(x.target, y.target);
       if (!(pos & 1)) return pos & 4 ? -1 : 1;
+    } else if (x.box !== y.box) {
+      // The element precedes ::marker, ::before, then ::after.
+      const order = [0, 2, 3, 1];
+      return order[boxPart(x.box)] - order[boxPart(y.box)];
     } else if (x.kind === 'transition') {
       return x.generation - y.generation || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
     }
@@ -109,7 +160,7 @@ const compose = () => {
   for (let i = 0; i < sorted.length; i++) {
     const st = sorted[i][MOTION];
     if (st.replaceState === 'removed') continue;
-    const effect = st.effect, target = effect && effect[MOTION].target;
+    const effect = st.effect, target = effect && effectBox(effect[MOTION]);
     if (!target) continue;
     if (targets.has(target)) shared.add(target);
     else targets.add(target);
@@ -181,11 +232,12 @@ const spaceOut = (list, key) => {
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 const rgba = t => { const m = /^rgba?\(([^)]*)\)$/.exec(t); if (!m) return null; const p = m[1].split(',').map(Number); return p.length === 3 ? [...p, 1] : p; };
 const round = (x, n) => { const k = Math.pow(10, n); return Math.round(x * k) / k; };
-const mixColor = (a, b, p) => {
+const mixColor = (a, b, p, clipAlpha = false) => {
   // Legacy CSS rgba() values enter interpolation with byte alpha. Keep
   // those bytes through premultiplication and round at output precision.
   const x = Math.round(a[3] * 255), y = Math.round(b[3] * 255);
-  const alpha = x + (y - x) * p;
+  const rawAlpha = x + (y - x) * p;
+  const alpha = clipAlpha ? Math.min(255, rawAlpha) : rawAlpha;
   if (alpha <= 0) return 'rgba(0, 0, 0, 0)';
   const c = [0, 1, 2].map(i => {
     const sample = (a[i] * x + (b[i] * y - a[i] * x) * p) / alpha;
@@ -505,12 +557,17 @@ const mixFilter = (a, b, p, accumulate = false) => {
 const sizingProperty = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis)$/;
 const sizeWord = /^(?:auto|min-content|max-content|fit-content|stretch|content)$/;
 const sizeEndpoint = value => sizeWord.test(value) || value.startsWith('calc-size(');
-const underlyingValue = (target, prop) => {
+const underlyingValue = (s, prop) => {
+  const target = s.target, pe = s.pseudo || '';
+  if (shadowProperty(prop)) {
+    const raw = $.computed(target, prop, pe ? pseudoPart(pe) : true);
+    return COMPUTED.shadow(target, pe, prop, raw === undefined ? $.style(target, prop, pe) : raw);
+  }
   // Longhands kept as tokens need their normal CSSOM computation too.
-  if (!COMPUTED.native(prop) && !prop.startsWith('--')) return COMPUTED.underlying(target, prop);
-  const base = $.computed(target, prop, true);
-  if (base !== undefined) return base;
-  return sizingProperty.test(prop) || prop === 'transform' ? $.computed(target, prop, '') : COMPUTED.underlying(target, prop);
+  if (!COMPUTED.native(prop) && !prop.startsWith('--')) return COMPUTED.underlying(target, prop, pe);
+  const base = $.computed(target, prop, pe ? pseudoPart(pe) : true);
+  if (base !== undefined) return computedPaint(target, pe, prop, base);
+  return sizingProperty.test(prop) || prop === 'transform' ? $.computed(target, prop, pe) : computedPaint(target, pe, prop, COMPUTED.underlying(target, prop, pe));
 };
 const sizeOperand = value => {
   if (sizeWord.test(value)) return { basis: value, term: 'size' };
@@ -638,6 +695,25 @@ const coordinatePlan = (from, to, clamp, add) => {
     if (!px) return (clamp ? Math.max(0, pct) : pct) + '%';
     return 'calc(' + pct + '% ' + (px < 0 ? '- ' : '+ ') + Math.abs(px) + 'px)';
   };
+};
+// A single decoration inset applies to both ends of a line. Keep auto
+// when both endpoints are auto. Otherwise resolve it in the element's
+// current font and mix the two length-percentage pairs independently.
+const insetPlan = (target, pe, from, to, add = false) => {
+  if (from === 'auto' && to === 'auto') return () => 'auto';
+  const ends = value => {
+    if (value !== 'auto') return CSSP.splitTop(value);
+    const size = parseFloat($.style(target, 'font-size', pe));
+    return [Math.max(1, Math.min(2, size / 20)) + 'px'];
+  };
+  const x = ends(from), y = ends(to);
+  const a = coordinatePlan(x[0], y[0], false, add);
+  if (!a || (x.length === 1 && y.length === 1)) return a;
+  const b = coordinatePlan(x[1] || x[0], y[1] || y[0], false, add);
+  return b && (at => {
+    const l = a(at), r = b(at);
+    return l === r ? l : l + ' ' + r;
+  });
 };
 const basicPlan = (prop, from, to, add = false) => {
   const a = basicParts(prop, from), b = basicParts(prop, to);
@@ -789,7 +865,88 @@ const geometryPlan = (prop, a, b) => {
   } else if (prop !== 'd') return;
   if (a.startsWith('path(') && b.startsWith('path(')) return pathPlan(a, b);
 };
+// Pair shadow lists by index. The shorter list is padded with transparent
+// zero shadows of the corresponding type. Inset and outer shadows cannot
+// interpolate with one another, even if other pairs in the list match.
+const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
+const computedPaint = (el, pe, prop, text) => {
+  if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
+  if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
+      /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text))
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
+  return text;
+};
+const colorStop = text => {
+  const tokens = CSSV.tokenize(text);
+  if (tokens.length !== 1) return null;
+  const color = CSSV.readColor(tokens[0]);
+  return color && !color.text ? color : null;
+};
+const modernColors = /^(?:color|oklch|oklab|lch|lab|color-mix)\(/;
+const oklabPlan = (from, to) => {
+  const a = colorStop(from), b = colorStop(to);
+  if (!a || !b) return null;
+  return at => {
+    const color = CSSV.blend({sp:'oklab'}, a, b, 1-at);
+    if (color.a !== null) color.a = Math.max(0, Math.min(1, color.a));
+    if (color.c[0] !== null) color.c[0] = Math.max(0, Math.min(1, color.c[0]));
+    for (let i=1;i<3;i++) if (Math.abs(color.c[i]) < 1e-7 && color.c[i] !== null) color.c[i] = 0;
+    return CSSV.colText(color);
+  };
+};
+const shadowList = (p, value) => {
+  if (value === 'none') return [];
+  const count = p === 'text-shadow' ? 3 : 4, list = [];
+  for (const item of CSSP.splitList(value)) {
+    const parts = CSSP.splitTop(item.trim());
+    const inset = parts[parts.length-1] === 'inset';
+    const color = parts[0];
+    if (!color || parts.length !== count + 1 + (inset ? 1 : 0)) return null;
+    const lengths = [];
+    for (let i=1; i<=count; i++) {
+      const t = parts[i], v = parseFloat(t);
+      if (!t.endsWith('px') || !Number.isFinite(v)) return null;
+      lengths.push(v);
+    }
+    list.push({color, lengths, inset});
+  }
+  return list;
+};
+const shadowPlan = (k, from, to) => {
+  const x = shadowList(k, from), y = shadowList(k, to);
+  if (!x || !y) return null;
+  const count = Math.max(x.length, y.length);
+  if (!count) return () => 'none';
+  const zero = inset => ({color:'rgba(0, 0, 0, 0)', lengths:[0,0,0,0], inset});
+  for (let i=0; i<count; i++) {
+    if (!x[i]) x[i] = zero(y[i].inset);
+    if (!y[i]) y[i] = zero(x[i].inset);
+    if (x[i].inset !== y[i].inset) return null;
+    const a = rgba(x[i].color), b = rgba(y[i].color);
+    x[i].paint = a && b ? at => mixColor(a,b,at,true) : oklabPlan(x[i].color, y[i].color);
+    if (!x[i].paint) return null;
+  }
+  const size = k === 'text-shadow' ? 3 : 4;
+  return at => {
+    let result = '';
+    for (let i=0; i<count; i++) {
+      const a = x[i], b = y[i];
+      if (i) result += ', ';
+      result += a.paint(at);
+      for (let j=0; j<size; j++) {
+        const d = lerp(a.lengths[j], b.lengths[j], at);
+        result += ' ' + round(j === 2 ? Math.max(0, d) : d, 6) + 'px';
+      }
+      if (a.inset) result += ' inset';
+    }
+    return result;
+  };
+};
 const mix = (prop, a, b, p) => {
+  if (shadowProperty(prop)) {
+    const plan = shadowPlan(prop,a,b);
+    return plan && plan(p);
+  }
   const shape = geometryPlan(prop, a, b);
   if (shape !== undefined) return shape && shape(p);
   const t = mixed(prop, a, b, p);
@@ -808,6 +965,10 @@ const mixed = (prop, a, b, p) => {
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
+  if (modernColors.test(a) || modernColors.test(b)) {
+    const plan = oklabPlan(a,b);
+    if (plan) return plan(p);
+  }
   if (prop === 'filter' || prop === 'backdrop-filter') return mixFilter(a, b, p);
   if (prop === 'transform') {
     const plan = transformPlan(a, b);
@@ -1023,9 +1184,10 @@ const publicFrame = f => {
 };
 const animationPseudo = value => {
   if (value == null) return null;
-  let name = lc(value);
+  const raw = str(value), paren = raw.indexOf('(');
+  let name = paren < 0 ? lc(raw) : lc(raw.slice(0, paren)) + raw.slice(paren);
   if (/^:(before|after|first-line|first-letter)$/.test(name)) name = ':' + name;
-  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|view-transition(?:-(?:group|image-pair|old|new)\([^)]+\))?)$/.test(name))
+  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|(?:highlight|part)\([^)]+\)|view-transition(?:-(?:group|image-pair|old|new)\([^)]+\))?)$/.test(name))
     fail('SyntaxError', 'Invalid animation pseudo-element');
   return name;
 };
@@ -1083,7 +1245,12 @@ class KeyframeEffect extends AnimationEffect {
   set pseudoElement(value) {
     const s = this[MOTION];
     if (!s) illegal();
-    s.pseudo = animationPseudo(value);
+    const pe = animationPseudo(value);
+    if (pe === s.pseudo) return;
+    composition = null;
+    needSweep = true;
+    s.pseudo = pe;
+    s.tracks = null;
     if (s.owner) animChanged(s.owner, s.owner[MOTION]);
   }
   get composite() { return this[MOTION].composite; }
@@ -1136,7 +1303,16 @@ const accumulateMatrix = (base, extra, target) => {
   depth[3] -= 1;
   return compose3D(q, add('shear'), depth, add('offset'), add('scale').map(n => n - 1));
 };
-const compositeValue = (k, base, extra, op, target) => {
+const compositeValue = (k, base, extra, op, target, pe = '') => {
+  if (k === 'text-decoration-inset') {
+    const plan = insetPlan(target, pe, base, extra, true);
+    return plan ? plan(1) : extra;
+  }
+  if (shadowProperty(k)) {
+    if (base === 'none') return extra;
+    if (extra === 'none') return base;
+    return base + ', ' + extra;
+  }
   if (k === 'filter' || k === 'backdrop-filter' || k === 'transform') {
     if (base === 'none') return extra;
     if (extra === 'none') return base;
@@ -1154,13 +1330,32 @@ const compositeValue = (k, base, extra, op, target) => {
     const value = k === 'scale' ? (op === 'add' ? +x[1] * +y[1] : +x[1] + +y[1] - 1) : +x[1] + +y[1];
     return round(value, 6) + x[2];
   }
+  // Combine lengths and percentages in their own units. The unit
+  // conversion can depend on layout and belongs after composition.
+  if (!k.startsWith('--')) {
+    const plan = coordinatePlan(base, extra, false, true);
+    if (plan) return plan(1);
+  }
   return extra;
 };
 const frameLonghands = (s, text) => {
-  const l = $.longhands(s.target, text);
+  const l = s.pseudo ? $.longhands(s.target, text, pseudoPart(s.pseudo)) : $.longhands(s.target, text);
   const seen = new Map();
-  for (let i = 0; i < l.length; i += 2) if (!/^(?:animation|transition)-/.test(l[i])) seen.set(l[i], l[i].startsWith('--') && /^(?:revert|revert-layer|unset)$/i.test(l[i + 1]) ? $.style(s.target, l[i]) : l[i + 1]);
-  for (const [k, v] of [...seen]) if (!k.startsWith('--') && !COMPUTED.native(k)) { seen.delete(k); for (const [p, t] of COMPUTED.keyframed(s.target, k, v)) seen.set(p, t); }
+  for (let i=0; i<l.length; i+=2) {
+    const p = l[i];
+    if (/^(?:animation|transition)-/.test(p)) continue;
+    let v = l[i+1];
+    if (!p.startsWith('--')) v = computedPaint(s.target, s.pseudo || '', p, v);
+    else if (/^(?:revert|revert-layer|unset)$/i.test(v)) v = $.style(s.target,p,s.pseudo || '');
+    seen.set(p,v);
+  }
+  // The cascade keeps some shorthands as tokens as well as expanding
+  // their native longhands. Reapplying that token after interpolation
+  // would overwrite the sampled longhands with a discrete jump.
+  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || CSSP.SHORTS.has(k))) {
+    seen.delete(k);
+    for (const [p, t] of COMPUTED.keyframed(s.target, k, v, s.pseudo || '')) seen.set(p, t);
+  }
   return seen;
 };
 const frameIDL = p => p === 'float' ? 'cssFloat' : p === 'offset' ? 'cssOffset' :
@@ -1229,7 +1424,7 @@ const computedKeyframes = s => {
         dest = {offset, computedOffset:offset, easing:base, composite:'replace'};
         groups.push(dest);
       }
-      dest[key] = frameValue(s.target, p, underlyingValue(s.target, p));
+      dest[key] = frameValue(s.target, p, underlyingValue(s, p));
     }
   }
   return groups.sort((a,b) => a.offset - b.offset);
@@ -1241,7 +1436,7 @@ const tracksOf = s => {
   // empty set of tracks for the rest of the animation.
   if (!$.connected(s.target)) return [];
   const tracks = new Map();
-  let tree = false, local = false;
+  let tree = false, local = !!s.pseudo;
   for (const f of s.frames) {
     const text = Object.keys(f.props).map(k => `${keyName(k)}:${f.props[k]}`).join(';');
     if (!text) continue;
@@ -1252,19 +1447,20 @@ const tracksOf = s => {
       // Normalize equivalent shape commands once, before comparing
       // their control points and interpolating the coordinates.
       if (k === 'interpolate-size') continue;
+      if (k === 'text-decoration-inset') local = true;
       let value = shapeProperty(k) && /^shape\(/i.test(v)
         ? CSSP.parseLonghand(k, v) || v : v;
       if (shapeProperty(k) && COMPUTED.native(k)) value = shapeEndpoint(s.target, k, value);
       if (k === 'transform' && value.includes('%')) local = true;
       if (k.startsWith('--') && treeFunction.test(value)) value = registeredFrame(s.target, k, value);
-      if (k === 'transform' && /\([^()]*\(/.test(value)) value = COMPUTED.computeFor(s.target, '', k, value) || value;
+      if (k === 'transform' && /\([^()]*\(/.test(value)) value = COMPUTED.computeFor(s.target, s.pseudo || '', k, value) || value;
       const composite = f.composite === 'auto' ? s.composite : f.composite;
       if (composite !== 'replace' && (shapeProperty(k) || k === 'shape-margin')) {
-        const base = underlyingValue(s.target, k);
+        const base = underlyingValue(s, k);
         value = addShape(k, shapeProperty(k) ? shapeEndpoint(s.target, k, base) : base, value);
       }
       if (composite !== 'replace' && sizingProperty.test(k)) {
-        const add = sizePlan(s.target, underlyingValue(s.target, k), value, true);
+        const add = sizePlan(s.target, underlyingValue(s, k), value, true);
         if (add) value = add();
       }
       if (!tracks.has(k)) tracks.set(k, []);
@@ -1274,7 +1470,7 @@ const tracksOf = s => {
         if (!sizingProperty.test(k) && !shapeProperty(k) && k !== 'shape-margin') {
           part.operation = composite;
           part.specified = value;
-          part.value = compositeValue(k, underlyingValue(s.target,k), value, composite, s.target);
+          part.value = compositeValue(k, underlyingValue(s,k), value, composite, s.target, s.pseudo || '');
         }
       }
       tracks.get(k).push(part);
@@ -1283,7 +1479,7 @@ const tracksOf = s => {
   for (const [k, l] of tracks) {
     if (l[0].at > 0 || l[l.length - 1].at < 1) {
       local = true;
-      const base = underlyingValue(s.target, k);
+      const base = underlyingValue(s, k);
       if (l[0].at > 0) l.unshift({ at: 0, value: base, underlying: true, ease: s.rest || straight });
       if (l[l.length - 1].at < 1) l.push({ at: 1, value: base, underlying: true, ease: straight });
     }
@@ -1322,7 +1518,7 @@ const sharedSamples = list => {
 };
 const sampleInto = (a, out, sample) => {
   const eff = a[MOTION].effect, s = eff && eff[MOTION];
-  if (!s || !s.target || s.pseudo) return '';
+  if (!s || !s.target || (s.pseudo && !pseudoPart(s.pseudo))) return '';
   const { progress } = sample || effectNow(s);
   if (progress === null) return '';
   let text = '';
@@ -1341,13 +1537,16 @@ const sampleInto = (a, out, sample) => {
     // instant. Do not retain a plan tied to it on the resolved segment.
     if (out && (x.underlying || y.underlying || x.operation || y.operation) && out.has(k)) {
       const base = out.get(k);
-      const endpoint = f => f.underlying ? base : f.operation ? compositeValue(k, base, f.specified, f.operation, s.target) : f.value;
+      const endpoint = f => f.underlying ? base : f.operation ? compositeValue(k, base, f.specified, f.operation, s.target, s.pseudo || '') : f.value;
       x = { at: x.at, ease: x.ease, value: endpoint(x) };
       y = { at: y.at, value: endpoint(y) };
     }
     const p = y.at === x.at ? 1 : (progress - x.at) / (y.at - x.at);
     if (x.plan === undefined) {
       if (k === 'transform') x.plan = transformPlan(x.value, y.value, s.target);
+      else if (shadowProperty(k)) x.plan = shadowPlan(k, x.value, y.value) || (p => p < .5 ? x.value : y.value);
+      else if (modernColors.test(x.value) || modernColors.test(y.value)) x.plan = oklabPlan(x.value,y.value);
+      else if (k === 'text-decoration-inset') x.plan = insetPlan(s.target, s.pseudo || '', x.value, y.value);
       else if (k === 'shape-margin') x.plan = coordinatePlan(x.value, y.value, true, false);
       else if (shapeProperty(k) || k === 'd') {
         const plan = geometryPlan(k, x.value, y.value);
@@ -1733,14 +1932,22 @@ tag(CSSAnimation, 'CSSAnimation');
 class CSSTransition extends Animation { get transitionProperty() { return this[MOTION].name; } }
 tag(CSSTransition, 'CSSTransition');
 
-const relevant = (a, sample) => { const eff = a[MOTION].effect, s = eff && eff[MOTION]; if (!s) return false; const n = sample || effectNow(s); return n.phase === 'before' || n.phase === 'active' || n.progress !== null; };
+const relevant = (a, sample) => {
+  const st = a[MOTION], effect = st.effect;
+  if (!effect) return false;
+  const n = sample || effectNow(effect[MOTION]);
+  return n.progress !== null || n.phase === 'active' ||
+    (st.rate > 0 && n.phase === 'before') || (st.rate < 0 && n.phase === 'after');
+};
 const listAnimations = keep => {
   // A newly inserted sheet can start the document's first transition
   // before a layout read or timer has discovered it.
   K.motion(true);
-  return [...live].filter(a => { const e = a[MOTION].effect; return e && e[MOTION].target && relevant(a) && keep(e[MOTION].target); }).sort(animationListOrder);
+  const animations = [...live];
+  if (foreignEffects.size) for (const a of foreignEffects) animations.push(a);
+  return animations.filter(a => { const e = a[MOTION].effect; return e && e[MOTION].target && relevant(a) && keep(e[MOTION].target, e[MOTION].pseudo); }).sort(animationListOrder);
 };
-const within = (root, n) => { for (; n; n = n.parentNode || n.host) if (n === root) return true; return false; };
+const within = (root, n) => { for (; n; n = n.parentNode) if (n === root) return true; return false; };
 Object.defineProperties(Element.prototype, {
   animate: { value: function animate(frames, opts = undefined) {
     if (!$.isNode(this) || $.kind(this) !== 1) illegal();
@@ -1760,7 +1967,11 @@ Object.defineProperties(Element.prototype, {
     tracksOf(a[MOTION].effect[MOTION]);
     return a;
   }, writable: true, configurable: true, enumerable: true },
-  getAnimations: { value: function getAnimations(o = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); return listAnimations(o && o.subtree ? n => within(this, n) : n => n === this); }, writable: true, configurable: true, enumerable: true },
+  getAnimations: { value: function getAnimations(o = undefined) {
+    if (!$.isNode(this) || $.kind(this) !== 1) illegal();
+    const pe = animationPseudo(o?.pseudoElement), subtree = !!o?.subtree;
+    return listAnimations((n, pseudo) => subtree ? within(this,n) && (!pe || pseudo === pe) : n === this && pseudo === pe);
+  }, writable: true, configurable: true, enumerable: true },
 });
 const ANIMATE_ELEMENT = $.symbol('animate element');
 hide(Element.prototype, ANIMATE_ELEMENT, Element.prototype.animate);
@@ -1813,7 +2024,34 @@ const readKeyframes = body => {
   }
   return frames;
 };
-const fireMotion = (cls, type, target, data) => fire(target, new cls(type, { bubbles: true, ...data }));
+// A single style update may cross several animation boundaries.
+// Queue the scheduled time, then break ties by composite order. Reading
+// getComputedStyle between seeks can produce several batches in one task.
+let fireSoon = [], eventTask = false;
+const queueMotion = (a, type, elapsed, delay = 0) => {
+  const st = a[MOTION], cancel = type === 'animationcancel' || type === 'transitioncancel';
+  const offset = (elapsed + delay) / (st.rate || 1);
+  // A cancellation has no scheduled timeline time. A pending play
+  // can still resolve its start time before this batch is dispatched.
+  const time = cancel ? -Infinity : st.start === null ? null : st.start + offset;
+  fireSoon.push({a, type, elapsed, offset, time});
+};
+const dispatchMotion = () => {
+  eventTask = false;
+  const events = fireSoon;
+  fireSoon = [];
+  if (events.length > 1) {
+    for (const e of events) if (e.time === null) e.time = (e.a[MOTION].start || 0) + e.offset;
+    events.sort((x,y) => x.a === y.a ? 0 : x.time - y.time || animationListOrder(x.a,y.a));
+  }
+  for (const {a, type, elapsed} of events) {
+    const st = a[MOTION], css = st.kind === 'css';
+    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
+    if (css) init.animationName = st.name;
+    else init.propertyName = st.name;
+    fire(st.target, css ? new AnimationEvent(type, init) : new TransitionEvent(type, init));
+  }
+};
 const SIMPLE_POS_TIME = /^(?:\d+\.?\d*|\.\d+)m?s$/;
 const SIMPLE_TIME = /^-?(?:\d+\.?\d*|\.\d+)m?s$/;
 const SIMPLE_POS_NUM = /^(?:\d+\.?\d*|\.\d+)$/;
@@ -1838,7 +2076,8 @@ const cssFrames = (body, ease) => {
   }
   return parsedFrames;
 };
-const startCssOne = (n, by, name, dur, ease, del, iters, dir, fill, paused, key=name, index=0) => {
+const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, key=name, index=0) => {
+  const n = boxNode(box), pseudo = boxPseudo(box);
   const timing = { duration: dur, delay: del, iterations: iters, direction: dir, fill };
   const had = by && by.get(key);
   const body = $.keyframes(name);
@@ -1846,8 +2085,8 @@ const startCssOne = (n, by, name, dur, ease, del, iters, dir, fill, paused, key=
     if (had) { by.delete(key); stopCss(had); }
     return by;
   }
-  const compositionMode = cyclic(motionList(COMPUTED.get(n, 'animation-composition', '')), index) || 'replace';
-  const timelineMode = cyclic(motionList(COMPUTED.get(n, 'animation-timeline', '')), index);
+  const compositionMode = cyclic(motionList(COMPUTED.get(n, 'animation-composition', pseudo || '')), index) || 'replace';
+  const timelineMode = cyclic(motionList(COMPUTED.get(n, 'animation-timeline', pseudo || '')), index);
   const line = timelineMode === 'none' ? null : timeline;
   if (had) {
     // Preserve current time and script changes to unrelated properties.
@@ -1886,13 +2125,13 @@ const startCssOne = (n, by, name, dur, ease, del, iters, dir, fill, paused, key=
     return by;
   }
   const fullTiming = { delay: del, endDelay: 0, fill: FILLS.includes(fill) ? fill : 'none', iterationStart: 0, iterations: iters >= 0 ? iters : 1, duration: dur === 'auto' || dur >= 0 ? dur : 0, direction: DIRECTIONS.includes(dir) ? dir : 'normal', easing: 'linear' };
-  const e = makeEffect(n, cssFrames(body, ease), fullTiming, compositionMode);
+  const e = makeEffect(n, cssFrames(body, ease), fullTiming, compositionMode, pseudo);
   e[MOTION].cssBody = body;
   e[MOTION].cssEase = ease;
   e[MOTION].rest = easing(ease) || EASINGS.ease;
   const a = new CSSAnimation(e, line), st = a[MOTION];
-  st.kind = 'css'; st.cssTiming = timing; st.name = name; st.css = paused; st.target = n;
-  if (!by) { by = new Map(); by.group = st.seq; cssAnims.set(n,by); }
+  st.kind = 'css'; st.cssTiming = timing; st.name = name; st.css = paused; st.target = n; st.box = box;
+  if (!by) { by = new Map(); by.group = st.seq; cssAnims.set(box,by); }
   st.group = by.group;
   st.index = index;
   by.set(key,a);
@@ -1906,8 +2145,9 @@ const startCssOne = (n, by, name, dur, ease, del, iters, dir, fill, paused, key=
   }
   return by;
 };
-const startCss = n => {
-  const raw = $.animStyles(n);
+const startCss = box => {
+  const n = boxNode(box), part = boxPart(box);
+  const raw = part ? $.animStyles(n, part) : $.animStyles(n);
   if (!raw) return null;
   const nameStr = raw[0];
   if (!nameStr.includes(',')) {
@@ -1925,11 +2165,11 @@ const startCss = n => {
     const dir = (dirRaw === 'normal' || dirRaw === 'reverse' || dirRaw === 'alternate' || dirRaw === 'alternate-reverse') ? dirRaw : motionList(COMPUTED.motionProp(n, 'animation-direction', dirRaw))[0];
     const fill = (fillRaw === 'none' || fillRaw === 'forwards' || fillRaw === 'backwards' || fillRaw === 'both') ? fillRaw : motionList(COMPUTED.motionProp(n, 'animation-fill-mode', fillRaw))[0];
     const paused = playRaw === 'paused' ? true : playRaw === 'running' ? false : motionList(COMPUTED.motionProp(n, 'animation-play-state', playRaw))[0] === 'paused';
-    startCssOne(n, cssAnims.get(n), name, dur, ease, del, iters, dir, fill, paused);
+    startCssOne(box, cssAnims.get(box), name, dur, ease, del, iters, dir, fill, paused);
     return [name];
   }
   const names = motionList(nameStr), keys = animationKeys(names);
-  let by = cssAnims.get(n);
+  let by = cssAnims.get(box);
   const durations = motionList(COMPUTED.motionProp(n, 'animation-duration', raw[1]));
   const eases = motionList(raw[2]);
   const delays = motionList(COMPUTED.motionProp(n, 'animation-delay', raw[3]));
@@ -1942,7 +2182,7 @@ const startCss = n => {
     if (name === 'none') continue;
     const count = cyclic(counts, i);
     const duration = cyclic(durations, i);
-    by = startCssOne(n, by, name, duration === 'auto' ? 'auto' : millis(duration), cyclic(eases, i), millis(cyclic(delays, i)), count === 'infinite' ? Infinity : parseFloat(count), cyclic(directions, i), cyclic(fills, i), cyclic(plays, i) === 'paused',keys[i],i);
+    by = startCssOne(box, by, name, duration === 'auto' ? 'auto' : millis(duration), cyclic(eases, i), millis(cyclic(delays, i)), count === 'infinite' ? Infinity : parseFloat(count), cyclic(directions, i), cyclic(fills, i), cyclic(plays, i) === 'paused',keys[i],i);
   }
   return keys;
 };
@@ -1957,8 +2197,7 @@ const stopCss = a => {
   st.finished = null;
   st.told = false;
   if (was !== 'idle' && was !== 'after' && st.target.isConnected) {
-    const elapsedTime = Math.max(0, (at || 0) - (timing?.delay || 0)) / 1000;
-    fireSoon.push(() => fireMotion(AnimationEvent, 'animationcancel', st.target, { animationName: st.name, elapsedTime }));
+    queueMotion(a, 'animationcancel', Math.max(0, (at || 0) - (timing?.delay || 0)));
   }
   deactivate(a);
 };
@@ -1966,16 +2205,17 @@ const stopCss = a => {
 // transition-property in the same writing mode when starting or stopping.
 const NO_TRANSITION = new Set(['will-change', 'direction', 'unicode-bidi', 'writing-mode', 'text-orientation', 'contain', 'container-type', 'container-name']);
 const nonTransitionable = p => p.startsWith('animation-') || p.startsWith('transition-') || NO_TRANSITION.has(p);
-const transitionProps = n => {
-  const raw = $.style(n, 'transition-property', '');
+const transitionProps = box => {
+  const n = boxNode(box), pe = boxPseudo(box) || '';
+  const raw = $.style(n, 'transition-property', pe);
   if (!raw.includes(',')) {
     const p = raw.trim();
-    return [p === 'all' || p === 'none' || p.startsWith('--') ? p : COMPUTED.physical(CSSP.resolveName(p), n, '')];
+    return [p === 'all' || p === 'none' || p.startsWith('--') ? p : COMPUTED.physical(CSSP.resolveName(p), n, pe)];
   }
   const list = motionList(raw);
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
-    if (p !== 'all' && p !== 'none' && !p.startsWith('--')) list[i] = COMPUTED.physical(CSSP.resolveName(p), n, '');
+    if (p !== 'all' && p !== 'none' && !p.startsWith('--')) list[i] = COMPUTED.physical(CSSP.resolveName(p), n, pe);
   }
   return list;
 };
@@ -1989,9 +2229,10 @@ const controlledProperties = (n, changed) => {
       const st = a[MOTION];
       if (!st.effect || (st.kind === 'transition' && !st.gone)) continue;
       const s = st.effect[MOTION];
-      if (!s.target || s.pseudo) continue;
-      let list = effects.get(s.target);
-      if (!list) effects.set(s.target, list = []);
+      const box = effectBox(s);
+      if (!box) continue;
+      let list = effects.get(box);
+      if (!list) effects.set(box, list = []);
       list.push(s);
     }
   }
@@ -2005,29 +2246,35 @@ const controlledProperties = (n, changed) => {
   changed.effects.set(n, props);
   return props;
 };
-const startTransition = (n, prop, was, now, cachedProps, changed) => {
+const startTransition = (box, prop, was, now, cachedProps, changed) => {
+  const n = boxNode(box), pseudo = boxPseudo(box);
   if (nonTransitionable(prop)) return;
-  const props = cachedProps || transitionProps(n);
+  const props = cachedProps || transitionProps(box);
   let i = -1;
   for (let k = 0; k < props.length; k++) {
     const p = props[k];
     if (p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left'))) i = k;
   }
-  let by = transitions.get(n);
+  let by = transitions.get(box);
   const running = by && by.get(prop);
-  if (!running && i >= 0 && live.size && controlledProperties(n, changed)?.has(prop)) return;
+  if (!running && i >= 0 && live.size && controlledProperties(box, changed)?.has(prop)) return;
   if (running && running[MOTION].to === now && animPlayState(running[MOTION]) === 'running') return;
   let from = was;
   if (running) { const out = new Map(); sampleInto(running, out); if (out.has(prop)) from = out.get(prop); by.delete(prop); endTransition(running); }
   if (i < 0 || from === now || prop === 'interpolate-size') return;
-  const durRaw = $.style(n, 'transition-duration', '');
+  const durRaw = $.style(n, 'transition-duration', pseudo || '');
   const duration = durRaw === '0s' ? 0 : SIMPLE_POS_TIME.test(durRaw) ? millis(durRaw) : millis(cyclic(motionList(COMPUTED.motionProp(n, 'transition-duration', durRaw)), i));
-  const delRaw = $.style(n, 'transition-delay', '');
+  const delRaw = $.style(n, 'transition-delay', pseudo || '');
   const delay = delRaw === '0s' ? 0 : SIMPLE_TIME.test(delRaw) ? millis(delRaw) : millis(cyclic(motionList(COMPUTED.motionProp(n, 'transition-delay', delRaw)), i));
   if (Math.max(0, duration) + delay <= 0) return;
   if (shapeProperty(prop)) {
     from = shapeEndpoint(n, prop, from);
     now = shapeEndpoint(n, prop, now);
+  }
+  if (!prop.startsWith('--')) {
+    from = computedPaint(n, pseudo || '', prop, from);
+    now = computedPaint(n, pseudo || '', prop, now);
+    if (from === now) return;
   }
   const size = sizingProperty.test(prop) && (sizeEndpoint(from) || sizeEndpoint(now));
   let plan = size ? sizePlan(n, from, now) : undefined;
@@ -2040,6 +2287,12 @@ const startTransition = (n, prop, was, now, cachedProps, changed) => {
     if (geo !== undefined) {
       interpolable = geo !== null;
       plan = geo === null ? (p => p < 0.5 ? from : now) : geo;
+    } else if (prop === 'text-decoration-inset') {
+      plan = insetPlan(n, pseudo || '', from, now);
+      interpolable = !!plan;
+    } else if (shadowProperty(prop)) {
+      plan = shadowPlan(prop, from, now);
+      interpolable = plan !== null;
     } else if (prop === 'transform') {
       const tp = transformPlan(from, now, n);
       plan = tp;
@@ -2049,38 +2302,41 @@ const startTransition = (n, prop, was, now, cachedProps, changed) => {
     }
   }
   if (!interpolable) {
-    const behRaw = $.style(n, 'transition-behavior', '');
+    const behRaw = $.style(n, 'transition-behavior', pseudo || '');
     const beh = !behRaw.includes(',') ? behRaw.trim() : cyclic(motionList(behRaw), i);
     if (beh !== 'allow-discrete') return;
   }
-  const easeRaw = $.style(n, 'transition-timing-function', '');
+  const easeRaw = $.style(n, 'transition-timing-function', pseudo || '');
   const ease = !easeRaw.includes(',') ? easeRaw.trim() : cyclic(motionList(easeRaw), i);
   const easeStr = easing(ease) ? ease : 'ease';
   const frames = [
     { offset: null, at: 0, easing: 'linear', composite: 'auto', props: { [prop]: from } },
     { offset: null, at: 1, easing: 'linear', composite: 'auto', props: { [prop]: now } },
   ];
-  const e = makeEffect(n, frames, { delay, endDelay: 0, fill: 'backwards', iterationStart: 0, iterations: 1, duration: duration >= 0 ? duration : 0, direction: 'normal', easing: easeStr });
+  const e = makeEffect(n, frames, { delay, endDelay: 0, fill: 'backwards', iterationStart: 0, iterations: 1, duration: duration >= 0 ? duration : 0, direction: 'normal', easing: easeStr }, 'replace', pseudo);
   const track = [[prop, [{ at: 0, value: from, ease: straight }, { at: 1, value: now, ease: straight }]]];
   track.stable = !prop.startsWith('--');
   if (plan !== undefined) track[0][1][0].plan = plan;
   e[MOTION].tracks = track;
   const a = new CSSTransition(e), st = a[MOTION];
-  Object.assign(st, { kind: 'transition', name: prop, to: now, target: n, duration, generation: transitionGeneration });
-  if (!by) transitions.set(n, (by = new Map()));
+  Object.assign(st, { kind: 'transition', name: prop, to: now, target: n, box, duration, generation: transitionGeneration });
+  if (!by) transitions.set(box, (by = new Map()));
   by.set(prop, a);
   a.play();
-  fireSoon.push(() => fireMotion(TransitionEvent, 'transitionrun', n, { propertyName: prop, elapsedTime: 0 }));
+  if (prop === 'text-decoration-inset' && (from === 'auto' || now === 'auto')) watchContext(a, n);
+  queueMotion(a, 'transitionrun', Math.max(0, Math.min(-delay, duration)));
 };
 const endTransition = a => {
   becomeReady(a, true);
   const st = a[MOTION];
-  if (st.phase !== 'after' && st.start !== null) { st.gone = true; const n = st.target, at = Math.max(0, animNow(st) || 0) / 1000; fireSoon.push(() => fireMotion(TransitionEvent, 'transitioncancel', n, { propertyName: st.name, elapsedTime: at })); }
+  if (st.phase !== 'after' && st.phase !== 'idle') {
+    const delay = st.effect ? st.effect[MOTION].timing.delay : 0;
+    queueMotion(a, 'transitioncancel', Math.max(0, Math.min(st.duration, (animNow(st) || 0) - delay)));
+  }
   st.gone = true;
   st.start = st.hold = null;
   deactivate(a);
 };
-let fireSoon = [];
 // What changed in an animation since last time: events to fire.
 const passPhase = (a, n) => {
   const st = a[MOTION];
@@ -2092,7 +2348,7 @@ const passPhase = (a, n) => {
   if (!effect) n = { phase: animNow(st) === null ? 'idle' : 'after' };
   st.phase = n.phase;
   if (st.kind === 'css') {
-    const say = (type, elapsed) => fireSoon.push(() => fireMotion(AnimationEvent, type, st.target, { animationName: st.name, elapsedTime: elapsed / 1000 }));
+    const say = (type, elapsed) => queueMotion(a, type, elapsed, t.delay);
     const active = effect ? effect.active : 0;
     const start = Math.max(0, Math.min(-t.delay, active));
     const end = effect ? Math.max(0, Math.min(effect.end - t.delay, active)) : 0;
@@ -2110,7 +2366,7 @@ const passPhase = (a, n) => {
       say('animationcancel', Math.max(0, Math.min(active, (st.cancelTime || 0) - t.delay)));
     }
   } else {
-    const say = (type, elapsed) => fireSoon.push(() => fireMotion(TransitionEvent, type, st.target, { propertyName: st.name, elapsedTime: elapsed / 1000 }));
+    const say = (type, elapsed) => queueMotion(a, type, elapsed, t.delay);
     if ((was === 'idle' || was === 'before') && (n.phase === 'active' || n.phase === 'after')) say('transitionstart', Math.max(0, -t.delay));
     if (n.phase === 'after' && was !== 'after') say('transitionend', st.duration);
   }
@@ -2129,7 +2385,7 @@ K.motionNow = () => {
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       if (incremental && !pendingEffects.has(a)) continue;
-      const st = a[MOTION], effect = st.effect, s = effect && effect[MOTION], t = st.replaceState !== 'removed' && s && s.target;
+      const st = a[MOTION], effect = st.effect, s = effect && effect[MOTION], t = st.replaceState !== 'removed' && s && effectBox(s);
       // Seek-driven effects change every frame. Wait for one unchanged
       // sample before taking an effect out of the sorted list.
       if (t && st.applied) {
@@ -2147,7 +2403,7 @@ K.motionNow = () => {
            (st.paused && st.hold !== null && st.lastLocal === st.hold))) {
         const text = st.lastText;
         if ((painted.get(t) || '') !== text) {
-          if (text) { painted.set(t, text); $.animate(t, text); } else { painted.delete(t); $.animate(t, null); }
+          if (text) { painted.set(t, text); applyMotion(t, text); } else { painted.delete(t); applyMotion(t, null); }
         }
         if (st.timeline !== timeline) allClean = false;
         continue;
@@ -2158,7 +2414,7 @@ K.motionNow = () => {
       if (t) {
         const text = sampleInto(a, null, sample);
         if ((painted.get(t) || '') !== text) {
-          if (text) { painted.set(t, text); $.animate(t, text); } else { painted.delete(t); $.animate(t, null); }
+          if (text) { painted.set(t, text); applyMotion(t, text); } else { painted.delete(t); applyMotion(t, null); }
         }
         st.applied = st.paused && (st.kind === 'script' || st.kind === 'css') && s.tracks && s.tracks.stable;
         if (st.applied) dirtyEffects.add(a);
@@ -2178,11 +2434,11 @@ K.motionNow = () => {
       }
       if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !relevant(a, sample) && animPlayState(st) !== 'paused') {
         deactivate(a);
-        if (st.kind === 'transition') { const by = transitions.get(st.target); if (by && by.get(st.name) === a) by.delete(st.name); }
+        if (st.kind === 'transition') { const by = transitions.get(st.box); if (by && by.get(st.name) === a) by.delete(st.name); }
       }
     }
     if (needSweep && painted.size) {
-      for (const n of painted.keys()) if (!targets.has(n)) { painted.delete(n); $.animate(n, null); }
+      for (const n of painted.keys()) if (!targets.has(n)) { painted.delete(n); applyMotion(n, null); }
     }
     needSweep = false;
     lastNowClock = allClean ? clock : NaN;
@@ -2193,7 +2449,7 @@ K.motionNow = () => {
     const over = new Map();
     for (let i = 0; i < sorted.length; i++) {
       const a = sorted[i];
-      const st = a[MOTION], effect = st.effect, s = effect && effect[MOTION], t = st.replaceState !== 'removed' && s && s.target;
+      const st = a[MOTION], effect = st.effect, s = effect && effect[MOTION], t = st.replaceState !== 'removed' && s && effectBox(s);
       const single = t && !shared.has(t);
       if (single && st.applied) {
         st.heldTarget = t;
@@ -2237,7 +2493,7 @@ K.motionNow = () => {
       }
       if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !relevant(a, sample) && animPlayState(st) !== 'paused') {
         deactivate(a);
-        if (st.kind === 'transition') { const by = transitions.get(st.target); if (by && by.get(st.name) === a) by.delete(st.name); }
+        if (st.kind === 'transition') { const by = transitions.get(st.box); if (by && by.get(st.name) === a) by.delete(st.name); }
       }
     }
     for (const [n, m] of over) {
@@ -2245,11 +2501,11 @@ K.motionNow = () => {
       if (typeof m === 'string') text = m;
       else for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v;
       if ((painted.get(n) || '') === text) continue;
-      if (text) { painted.set(n, text); $.animate(n, text); } else { painted.delete(n); $.animate(n, null); }
+      if (text) { painted.set(n, text); applyMotion(n, text); } else { painted.delete(n); applyMotion(n, null); }
     }
-    for (const n of painted.keys()) if (!over.has(n)) { painted.delete(n); $.animate(n, null); }
+    for (const n of painted.keys()) if (!over.has(n)) { painted.delete(n); applyMotion(n, null); }
   }
-  if (fireSoon.length) { const l = fireSoon; fireSoon = []; setTimeout(() => { for (const f of l) f(); }, 0); }
+  if (fireSoon.length && !eventTask) { eventTask = true; setTimeout(dispatchMotion, 0); }
   K.motionSoon();
 };
 // Wake up when the next animation starts, turns over or ends.
@@ -2285,16 +2541,17 @@ const removeCovered = () => {
   const covered = new Map(), removed = [];
   for (let i=sorted.length-1; i>=0; i--) {
     const a = sorted[i], st = a[MOTION], s = st.effect && st.effect[MOTION];
-    if (!s || !shared.has(s.target) || !s.tracks || s.pseudo || (st.kind !== 'script' && !st.gone) ||
+    if (!s || !shared.has(effectBox(s)) || !s.tracks || (st.kind !== 'script' && !st.gone) ||
         !(st.timeline instanceof DocumentTimeline) || animPlayState(st) !== 'finished' ||
         effectNow(s).progress === null) continue;
-    let props = covered.get(s.target);
+    const box = effectBox(s);
+    let props = covered.get(box);
     if (props && st.replaceState === 'active' && s.tracks.every(track => props.has(track[0]))) {
       st.replaceState = 'removed';
       removed.push([a, animNow(st), animClock(st)]);
       deactivate(a);
     } else {
-      if (!props) covered.set(s.target, props = new Set());
+      if (!props) covered.set(box, props = new Set());
       for (const [k] of s.tracks) props.add(k);
     }
   }
@@ -2302,7 +2559,7 @@ const removeCovered = () => {
   // Removing a lower additive effect can change the surviving sample.
   for (const a of sorted) {
     const e = a[MOTION].effect;
-    if (e && covered.has(e[MOTION].target) && live.has(a)) activate(a);
+    if (e && covered.has(effectBox(e[MOTION])) && live.has(a)) activate(a);
   }
   K.motionNow();
   queueMicrotask(() => setTimeout(() => {
@@ -2344,6 +2601,9 @@ K.motion = fresh => {
         !found[0].length && !found[1].length && !found[2].length && !found[3].length) found = null;
     if (found) {
       const f0 = found[0], f1 = found[1], f2 = found[2], f3 = found[3];
+      if (f0.length) resolveBoxes(f0, 1);
+      if (f1.length) resolveBoxes(f1, 4);
+      if (f3.length) resolveBoxes(f3, 1);
       const treeVer = $.version(true);
       const treeChanged = treeVer !== lastTreeVer || G.document !== lastMotionDoc;
       lastTreeVer = treeVer;
@@ -2368,9 +2628,9 @@ K.motion = fresh => {
         }
         if (cssAnims.size && (!on || other || treeChanged || !allInAnims || on.size !== cssAnims.size)) {
           for (const [n, by] of cssAnims) {
-            const conn = !treeChanged || $.connected(n);
+            const conn = !treeChanged || $.connected(boxNode(n));
             if (on && on.has(n) && !(other && other.has(n)) && conn) continue;
-            const names = on && on.has(n) && conn ? (checkedNames && checkedNames.has(n) ? checkedNames.get(n) : animationKeys(motionList($.style(n, 'animation-name')))) : null;
+            const names = on && on.has(n) && conn ? (checkedNames && checkedNames.has(n) ? checkedNames.get(n) : animationKeys(motionList($.style(boxNode(n), 'animation-name', boxPseudo(n) || '')))) : null;
             for (const [name, a] of [...by].sort((x, y) => sequenceOrder(x[1], y[1]))) if (!names || !names.includes(name)) { by.delete(name); stopCss(a); }
             if (!by.size) cssAnims.delete(n);
           }
@@ -2378,17 +2638,28 @@ K.motion = fresh => {
       }
       if (transitions.size) {
         let anew = null;
-        for (let i = 0; i < f1.length; i += 4) if (f1[i + 1] === 'transition-property') (anew || (anew = new Set())).add(f1[i]);
+        for (let i = 0; i < f1.length; i += 4) {
+          if (f1[i + 1] !== 'transition-property') continue;
+          const box = f1[i];
+          if (f1[i + 2] === '' && f1[i + 3] === '') {
+            // No before-change style remains for this box.
+            const by = transitions.get(box);
+            if (by) { for (const a of by.values()) endTransition(a); transitions.delete(box); }
+          } else (anew || (anew = new Set())).add(box);
+        }
         if (anew) {
           for (const n of anew) {
             const by = transitions.get(n);
-            if (!by || (treeChanged && !$.connected(n))) continue;
+            if (!by || (treeChanged && !$.connected(boxNode(n)))) continue;
             const props = transitionProps(n);
             for (const [prop, a] of [...by]) if (!props.some(p => p === 'all' || p === prop || prop.startsWith(p + '-') || (p === 'inset' && (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left')))) { by.delete(prop); endTransition(a); }
           }
         }
-        if (treeChanged) {
-          for (const [n, by] of transitions) if (!$.connected(n)) { for (const a of by.values()) endTransition(a); transitions.delete(n); }
+        for (const [box, by] of transitions) {
+          if ((treeChanged && !$.connected(boxNode(box))) || (Array.isArray(box) && !$.animStyles(box[0],box[1]))) {
+            for (const a of by.values()) endTransition(a);
+            transitions.delete(box);
+          }
         }
       }
       for (let i = 0; i < f2.length; i += 2) {
