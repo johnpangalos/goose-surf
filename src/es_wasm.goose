@@ -648,9 +648,9 @@ fn w_rank(id: i64) -> i64 {
 // The module of the bytes w_src[from..]; -1 when they are none, and w_msg says why.
 // A module number identifies immutable code. Instance state and the JS
 // Module wrapper are always new. Compare bytes, including custom sections.
+const W_CHECK_LIMIT: i64 = 524288;
 fn w_same_source(es: const Es&, at: i64, data: const u8[:]) -> bool {
-    for i in data.len { if es.bytes[at + i] != data[i] { return false; } }
-    return true;
+    return es.bytes[at..at + data.len] == data;
 }
 fn w_recent_module(es: const Es&, at: i64, n: i64) -> i64 {
     for i in min(es.w_mods.len, 4) {
@@ -677,7 +677,7 @@ fn w_read_module(es: Es&, from: i64, check: bool) -> i64 {
     if !check && result >= 0 { return result; }
     let id = es.w_mods.len - 1;
     let m = es.w_mods[id];
-    if check && m.len <= 524288 {
+    if check && m.len <= W_CHECK_LIMIT {
         es.w_checked.clear();
         es.w_checked.append(es.w_src[from..]);
         es.w_valid = result >= 0;
@@ -708,6 +708,8 @@ fn w_module(es: Es&, from: i64) -> i64 {
     let magic: u8[8] = [0, 'a', 's', 'm', 1, 0, 0, 0];
     for i in 8 { let b = w_u8(es); if b != magic[i] as i64 { w_fail(es, "expected magic word 00 61 73 6d and version 1"); } }
     var last: i64 = 0;
+    var checked_code: i64 = 0;
+    var reused = false;
     while es.w_pos < fin && !es.w_bad {
         let sec = w_u8(es);
         let size = w_count(es);
@@ -722,15 +724,25 @@ fn w_module(es: Es&, from: i64) -> i64 {
             if rank == 0 { w_fail(es, "malformed section id"); }
             else if rank <= last { w_fail(es, "unexpected content after last section"); }
             last = rank;
-            if !es.w_bad { w_section(es, id, sec, stop); }
+            // All declarations used to type-check code precede it. Reuse
+            // validation only for an identical prefix including the entire
+            // code section. Still parse data, custom sections and their
+            // lengths, even if a previous input failed after the code.
+            if !es.w_bad && sec == 10 && es.w_checking && es.w_checked_code == stop - from
+                    && es.w_src[from..stop] == es.w_checked[..es.w_checked_code] {
+                es.w_pos = stop;
+                reused = true;
+            } else if !es.w_bad { w_section(es, id, sec, stop); }
             if !es.w_bad && es.w_pos != stop { w_fail(es, "section size mismatch"); }
+            if !es.w_bad && sec == 10 { checked_code = stop - from; }
         }
         if es.w_bad { break; }
         es.w_end = fin;
     }
+    if es.w_checking && n <= W_CHECK_LIMIT { es.w_checked_code = checked_code; }
     if !es.w_bad {
         let m = es.w_mods[id];
-        if es.w_codes.len - m.codes != es.w_ftypes.len - m.funcs - m.ifuncs { w_fail(es, "function and code section have inconsistent lengths"); }
+        if !reused && es.w_codes.len - m.codes != es.w_ftypes.len - m.funcs - m.ifuncs { w_fail(es, "function and code section have inconsistent lengths"); }
         if m.count >= 0 && m.count != es.w_mdatas.len - m.datas { w_fail(es, "data count and data section have inconsistent lengths"); }
     }
     if es.w_bad { return -1; }
@@ -777,7 +789,20 @@ fn w_section(es: Es&, id: i64, sec: i64, stop: i64) {
     }
     if sec == 12 { let c = w_u32(es); es.w_mods[id].count = c; return; }
     let n = w_count(es);
-    if sec == 10 && n != es.w_ftypes.len - es.w_mods[id].funcs - es.w_mods[id].ifuncs { w_fail(es, "function and code section have inconsistent lengths"); }
+    if sec == 10 {
+        if n != es.w_ftypes.len - es.w_mods[id].funcs - es.w_mods[id].ifuncs {
+            w_fail(es, "function and code section have inconsistent lengths");
+            return;
+        }
+        var previous: i64 = -1;
+        for i in n {
+            let at = es.w_pos;
+            w_body(es, id, i, previous);
+            if es.w_bad { return; }
+            previous = at;
+        }
+        return;
+    }
     for i in n {
         if es.w_bad { return; }
         match sec {
@@ -789,7 +814,6 @@ fn w_section(es: Es&, id: i64, sec: i64, stop: i64) {
             6 => { var g = w_globaltype(es); let at = w_const(es, g.t); g.init = at; es.w_mglobs.push(g); },
             7 => { w_export(es, id); },
             9 => { w_elem(es, id); },
-            10 => { w_body(es, id, i); },
             11 => { w_data(es, id); },
             13 => { let t = w_tagtype(es); es.w_mtags.push(t); },
             _ => {},
@@ -1038,7 +1062,8 @@ fn w_const(es: Es&, t: i64) -> i64 {
 }
 fn v_local(es: Es&, t: i64, set: i64) { es.v_l.push(t); es.v_ls.push(es.v_h); es.v_li.push(set); es.v_h += w_wide(t); }
 // Function i of those the module has itself.
-fn w_body(es: Es&, id: i64, i: i64) {
+fn w_body(es: Es&, id: i64, i: i64, previous: i64) {
+    let start = es.w_pos;
     let size = w_count(es);
     if es.w_bad { return; }
     let outer = es.w_end;
@@ -1046,6 +1071,18 @@ fn w_body(es: Es&, id: i64, i: i64) {
     es.w_end = stop;
     let m = es.w_mods[id];
     let ty = es.w_ftypes[m.funcs + m.ifuncs + i];
+    // Adjacent generated functions in this module can share instructions
+    // and exception tables. Each still gets its own code entry, function
+    // reference, and call frame. Compare the locals and body byte for byte.
+    if previous >= 0 && start - previous == stop - start {
+        let c = es.w_codes[es.w_codes.len - 1];
+        if c.ty == ty && es.w_src[previous..start] == es.w_src[start..stop] {
+            es.w_codes.push(c);
+            es.w_pos = stop;
+            es.w_end = outer;
+            return;
+        }
+    }
     let t = es.w_types[ty];
     es.v_l.clear(); es.v_ls.clear(); es.v_li.clear();
     es.v_h = 0;

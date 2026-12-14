@@ -1267,6 +1267,7 @@ root struct Es {
     w_src: u8[>..] = [],
     w_group_keys: i64[>..] = [], // canonical types inserted by this parse
     w_checked: u8[>..] = [], // last validated input, bounded independently of compiled modules
+    w_checked_code: i64 = 0, // length of the validated prefix through the code section
     w_valid: bool = false,
     w_checking: bool = false, // validate without emitting code
     w_pos: i64 = 0,

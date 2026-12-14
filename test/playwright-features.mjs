@@ -2777,6 +2777,41 @@ T.wasmModules = async ({page}) => {
   });
   assert.deepEqual(values, [true,[1,2,1,3,2],[7,7,8],[true,false,false,false,false,true,true]]);
 };
+T.wasmValidation = async ({page}) => {
+  const values = await page.evaluate(() => {
+    const section = (id, bytes) => [id, bytes.length, ...bytes];
+    // Data sections follow the code, while the declared count precedes it.
+    const build = (type, op, count, data) => new Uint8Array([
+      0,97,115,109,1,0,0,0, ...section(1, [1,0x60,0,1,type]),
+      ...section(3, [1,0]), ...section(12, [count]),
+      ...section(10, [1,4,0,op,11,0x0b]), ...section(11, data),
+    ]);
+    const results = [];
+    for (const [type,op,count,data] of [
+      [0x7f,0x41,1,[1,1,1,7]], [0x7f,0x41,1,[0]],
+      [0x7f,0x41,1,[1,1,1,8]], [0x7e,0x41,1,[1,1,1,8]],
+      [0x7e,0x42,1,[1,1,1,8]], [0x7e,0x42,0,[1,1,1,8]],
+      [0x7e,0x42,0,[0]], [0x7e,0x41,0,[0]],
+    ]) {
+      const bytes = build(type, op, count, data);
+      results.push(WebAssembly.validate(bytes));
+    }
+    // Equal bodies can share instructions. Their references and function
+    // names remain distinct, and the second signature still matters.
+    const buildPair = t => new Uint8Array([
+      0,97,115,109,1,0,0,0, ...section(1, [2,0x60,0,1,0x7f,0x60,0,1,0x7e]),
+      ...section(3, [2,0,t]), ...section(7, [2,1,97,0,0,1,98,0,1]),
+      ...section(10, [2,4,0,0x41,7,0x0b,4,0,0x41,7,0x0b]),
+    ]);
+    const {a,b} = new WebAssembly.Instance(new WebAssembly.Module(buildPair(0))).exports;
+    results.push(a !== b, a.name !== b.name, a(), b(), WebAssembly.validate(buildPair(1)));
+    try { new WebAssembly.Module(buildPair(1)); results.push(false); }
+    catch (e) { results.push(e instanceof WebAssembly.CompileError); }
+    return results;
+  });
+  assert.deepEqual(values, [true,false,true,false,true,false,true,false, true,true,7,7,false,true]);
+};
+
 T.wasmCalls = async ({page}) => {
   const values = await page.evaluate(() => {
     const section = (id, data) => [id, data.length, ...data];
