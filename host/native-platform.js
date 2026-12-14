@@ -65,7 +65,7 @@ async function answer(network, frame, o) {
     case 'editing': return {text: bridge(10)};
     case 'load': return network.loadForPage(frame, o, {control() {}});
     case 'domain': return bridge(12, 0, o.text);
-    case 'font': return bridge(23, o.cp * 4 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0)) || null;
+    case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;
     case 'intl': return nativeIntl(o);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
     case 'crypto': {

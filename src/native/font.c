@@ -6,14 +6,15 @@
 
 // A page asks for a code point and style, never a path. Keep the same
 // system font roots and face index convention as the Node adapter.
-GBytes *ks_font(int64_t cp, gboolean bold, gboolean emoji) {
+GBytes *ks_font(int64_t cp, gboolean bold, gboolean emoji, gboolean mono) {
     if (cp < 0 || cp > 0x10ffff) return NULL;
     FcPattern *p = FcPatternCreate();
     FcCharSet *chars = FcCharSetCreate();
     FcCharSetAddChar(chars, cp);
     FcPatternAddCharSet(p, FC_CHARSET, chars);
     FcCharSetDestroy(chars);
-    if (emoji) FcPatternAddString(p, FC_FAMILY, (const FcChar8 *)"emoji");
+    if (mono) FcPatternAddString(p, FC_FAMILY, (const FcChar8 *)"monospace");
+    else if (emoji) FcPatternAddString(p, FC_FAMILY, (const FcChar8 *)"emoji");
     else FcPatternAddBool(p, FC_SCALABLE, FcTrue);
     if (bold) FcPatternAddInteger(p, FC_WEIGHT, FC_WEIGHT_BOLD);
     FcConfigSubstitute(NULL, p, FcMatchPattern);

@@ -339,6 +339,13 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
             while z > i && text[z - 1] == ' ' { z -= 1; }
             if es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
             r = family_word(text[i..e]);
+            if r == 2 && es.hosted && z-i == 9 && has_sub(text[i..z],"monospace") {
+                let mono = system_mono(es,kind);
+                if mono >= 0 {
+                    if es.links.len == from { return mono; }
+                    return face_chain(es,from,mono);
+                }
+            }
         }
         while e < text.len && text[e] != ',' { e += 1; }
         i = e + 1;

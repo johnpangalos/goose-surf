@@ -19,7 +19,7 @@
    The working directory and --assets only supply data. */
 typedef struct { gboolean tried; void *entry; } Service;
 typedef GBytes *(*JsonService)(const char *, gsize);
-typedef GBytes *(*FontService)(int64_t, gboolean, gboolean);
+typedef GBytes *(*FontService)(int64_t, gboolean, gboolean, gboolean);
 
 static void *load_service(Service *service, const char *file, const char *entry) {
     if (service->tried) return service->entry;
@@ -633,7 +633,7 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
 #ifdef KS_FONTCONFIG
         static Service font;
         FontService run = load_service(&font, "font.so", "ks_font");
-        if (run) current.data = run(id >> 2, id & 1, id & 2);
+        if (run) current.data = run(id >> 3, id & 1, id & 2, id & 4);
 #endif
         return -2;
     }

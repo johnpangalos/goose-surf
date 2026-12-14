@@ -7,13 +7,14 @@ import dictionary;
 
 // ------------------------------------------------------- fonts for characters
 // What the host says of a font: the face, or -1, and whether it's bold itself.
-fn ask_font(es: Es&, cp: i64, bold: bool, emoji: bool) -> i64, bool {
+fn ask_font(es: Es&, cp: i64, bold: bool, emoji: bool, mono: bool) -> i64, bool {
     if !es.hosted { return -1, false; }
     line_open(es);
     out(es, "{\"dialog\":\"sync\",\"message\":\"{\\\"what\\\":\\\"font\\\",\\\"cp\\\":");
     out_int(es, cp);
     if bold { out(es, ",\\\"bold\\\":true"); }
     if emoji { out(es, ",\\\"emoji\\\":true"); }
+    if mono { out(es, ",\\\"mono\\\":true"); }
     out(es, "}\"}\n");
     out_flush(es);
     loop {
@@ -40,6 +41,20 @@ fn ask_font(es: Es&, cp: i64, bold: bool, emoji: bool) -> i64, bool {
     let face = face_file(es, name, index);
     es.file_faces.push(FileFace { name: name, index: index, face: face });
     return face, heavy;
+}
+// Generic monospace follows the system choice when available. Named
+// Courier and Liberation faces still resolve to the bundled fonts.
+fn system_mono(es: Es&, kind: i64) -> i64 {
+    let key = 0x110000*4 + kind;
+    let hit = es.falls.get(key);
+    if hit { return hit; }
+    let base, heavy = ask_font(es,0x30,kind & 1 != 0,false,true);
+    var face: i64 = -1;
+    if base >= 0 && face_gid(es,base,0x30) != 0 {
+        face = face_styled(es,base,400.0,if heavy { 700.0 } else { 400.0 },if kind & 1 != 0 { 700.0 } else { 400.0 },kind & 2 != 0,false);
+    }
+    es.falls.insert(key,face);
+    return face;
 }
 // The face of a font file, or -1.
 fn face_file(es: Es&, name: i64, index: i64) -> i64 {
@@ -76,7 +91,7 @@ fn fallback_face(es: Es&, cp: i64, kind: i64) -> i64 {
         for f in es.fall_list { if f.index == kind && face_gid(es, f.face, cp) != 0 { found = f.face; break; } }
     } else { es.falls_asked.insert(pk, 1); }
     if found < 0 {
-        let base, heavy = ask_font(es, cp, kind & 1 != 0, false);
+        let base, heavy = ask_font(es, cp, kind & 1 != 0, false, false);
         if base >= 0 && face_gid(es, base, cp) != 0 {
             found = face_styled(es, base, 400.0, if heavy { 700.0 } else { 400.0 }, if kind & 1 != 0 { 700.0 } else { 400.0 }, kind & 2 != 0, false);
             es.faces[found].whole = kind == 0;
@@ -156,7 +171,7 @@ fn emoji_span(u: const u16[:], at: i64) -> i64 {
 // The face emoji are in, or -1.
 fn emoji_face(es: Es&) -> i64 {
     if es.emoji_is == -2 {
-        let f, _b = ask_font(es, 0x1F600, false, true);
+        let f, _b = ask_font(es, 0x1F600, false, true, false);
         es.emoji_is = -1;
         if f >= 0 && es.faces[f].cblc > 0 {
             es.emoji_is = f;

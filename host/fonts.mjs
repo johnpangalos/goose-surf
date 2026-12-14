@@ -16,7 +16,11 @@ let all = null; // the system's fonts, the likeliest first
 const heavy = new Map();
 // The font for a character: `1|0|/a/file.ttc` for a bold one that's the first
 // of a file, or nothing.
-export const fontFor = async ({ cp, bold, emoji }) => {
+export const fontFor = async ({ cp, bold, emoji, mono }) => {
+  if (mono) {
+    const [f] = await match([bold ? 'monospace:bold' : 'monospace']);
+    return f && has(f, cp) ? said(f) : null;
+  }
   if (emoji) { const [f] = await match(['emoji']); return f && has(f, cp) ? said(f) : null; }
   const font = (await (all ??= match(['-s', ':scalable=true']))).find(f => has(f, cp));
   if (!font) return null;
